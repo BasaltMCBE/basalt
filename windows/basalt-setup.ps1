@@ -490,6 +490,53 @@ function Get-Package {
     }
     return Build-FromSource
 }
+function Install-Data {
+    # Donnees du jeu a jour (depot BasaltMCBE/bedrock-data, produit automatiquement a chaque
+    # version du serveur officiel) : pour chaque protocole, les paquets releves aupres du
+    # serveur officiel, ranges dans data\<protocole>\packets. BASALT_NO_DATA_UPDATE pour s'en passer.
+    if ($env:BASALT_NO_DATA_UPDATE) { return }
+    $dataDir = Join-Path $InstallDir 'data'
+    if (-not (Test-Path $dataDir)) { return }
+    $base = 'https://raw.githubusercontent.com/BasaltMCBE/bedrock-data/main'
+    try {
+        $index = Invoke-RestMethod -Uri "$base/index.json" -UseBasicParsing
+    } catch {
+        Warn 'Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées.'
+        return
+    }
+    foreach ($p in $index.protocols.PSObject.Properties) {
+        $proto = $p.Name; $bds = [string]$p.Value
+        if ($proto -notmatch '^[0-9]+$' -or $bds -notmatch '^[0-9.]+$') { continue }
+        $stamp = Join-Path $dataDir "$proto\bedrock-data.txt"
+        if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $bds)) { continue }
+        $files = @('actor_identifiers.bin', 'biome_definitions.bin', 'crafting_data.bin', 'creative_content.bin', 'item_registry.bin', 'trim_data.bin')
+        try {
+            $manifest = Invoke-RestMethod -Uri "$base/versions/$bds/manifest.json" -UseBasicParsing
+            if ($manifest.files) { $files = @($manifest.files) }
+        } catch { }
+        $tmp = Join-Path $env:TEMP "basalt-packets-$proto"
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+        $got = 0
+        foreach ($f in $files) {
+            if ($f -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') { continue }
+            try {
+                Invoke-WebRequest -Uri "$base/versions/$bds/packets/$f" -OutFile (Join-Path $tmp $f) -UseBasicParsing
+                $got++
+            } catch { }
+        }
+        if ($got -gt 0 -and (Test-Path (Join-Path $tmp 'item_registry.bin'))) {
+            $dest = Join-Path $dataDir "$proto\packets"
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Copy-Item (Join-Path $tmp '*') $dest -Force
+            Set-Content -Path $stamp -Value $bds -NoNewline
+            Say "Données du jeu pour le protocole $proto (Minecraft $bds) : $got fichiers."
+        } else {
+            Warn "Données du protocole $proto incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées."
+        }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 function Do-Install {
     Say "Installation dans $InstallDir"
@@ -498,6 +545,7 @@ function Do-Install {
     Install-Files $package
     Install-Lua
     Install-Structures
+    Install-Data
     Add-Firewall
     Add-Shortcuts
     Say "Basalt $($package.Version) est installé."
@@ -531,6 +579,7 @@ function Do-Update {
     Install-Files $package
     Install-Lua
     Install-Structures
+    Install-Data
     Add-Firewall
     Say "Basalt est à jour ($($package.Version)). La version précédente est gardée dans basalt.exe.bak."
     Say 'server.properties, basalt.yml et vos plugins n''ont pas été modifiés.'

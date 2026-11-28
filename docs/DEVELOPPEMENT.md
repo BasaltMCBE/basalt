@@ -90,3 +90,15 @@ réseau sont le hachage FNV-1a que calcule le jeu ; un bloc déjà connu garde s
 d'états, un bloc nouveau prend toutes celles de la liste et l'outil le signale (code de
 sortie 3). Sur la 1.26.60, la palette produite est exactement celle de BedrockData : pour le
 vérifier, posez `mojang-blocks.json` dans `target/` et lancez `cargo test gen_palette`.
+
+### Données à jour : le dépôt bedrock-data
+
+[BasaltMCBE/bedrock-data](https://github.com/BasaltMCBE/bedrock-data) se met à jour tout seul :
+chaque heure, une tâche GitHub regarde si le serveur officiel a une nouvelle version ; si oui,
+elle compile Basalt (branche `dev`), produit la palette (`gen-palette`), lance le serveur
+officiel et capture ses paquets (`capture --synthetic`), puis range le tout dans
+`versions/<version>/`. `index.json` donne, pour chaque protocole, la version la plus
+récente. L'installation et la mise à jour de Basalt y prennent les paquets de chaque protocole
+(`data/<protocole>/packets/`, version notée dans `data/<protocole>/bedrock-data.txt`).
+La palette des blocs n'est pas encore remplacée ainsi : Basalt n'en a qu'une pour tous les
+protocoles qu'il accepte, elle se met à jour avec le code.

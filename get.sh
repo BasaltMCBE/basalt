@@ -249,6 +249,42 @@ EOF
     fi
 fi
 
+# Données du jeu à jour (dépôt BasaltMCBE/bedrock-data, produit automatiquement à chaque
+# version du serveur officiel) : pour chaque protocole, les paquets relevés auprès du serveur
+# officiel, rangés dans data/<protocole>/packets/. BASALT_NO_DATA_UPDATE=1 pour s'en passer.
+DATA_URL="https://raw.githubusercontent.com/BasaltMCBE/bedrock-data/main"
+if [ -d data ] && [ -z "${BASALT_NO_DATA_UPDATE:-}" ]; then
+    INDEX=$(curl -sSfL --proto '=https' "$DATA_URL/index.json" 2>/dev/null || true)
+    PAIRS=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"protocols":{\([^}]*\)}.*/\1/p' | tr ',' '\n' | tr -d '"')
+    if [ -z "$PAIRS" ]; then
+        warn "Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées."
+    fi
+    for PAIR in $PAIRS; do
+        PROTO=${PAIR%%:*}; BDSV=${PAIR#*:}
+        case "$PROTO$BDSV" in *[!0-9.]*) continue ;; esac
+        STAMP="data/$PROTO/bedrock-data.txt"
+        if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ]; then continue; fi
+        MANIFEST=$(curl -sSfL --proto '=https' "$DATA_URL/versions/$BDSV/manifest.json" 2>/dev/null || true)
+        FILES=$(printf '%s' "$MANIFEST" | tr -d ' \n' | sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '"')
+        [ -n "$FILES" ] || FILES="actor_identifiers.bin biome_definitions.bin crafting_data.bin creative_content.bin item_registry.bin trim_data.bin"
+        mkdir -p "$TMP/packets-$PROTO"
+        GOT=0
+        for F in $FILES; do
+            case "$F" in *[!A-Za-z0-9_.-]* | .*) continue ;; esac
+            curl -sSfL --proto '=https' -o "$TMP/packets-$PROTO/$F" "$DATA_URL/versions/$BDSV/packets/$F" && GOT=$((GOT + 1))
+        done
+        if [ "$GOT" -gt 0 ] && [ -f "$TMP/packets-$PROTO/item_registry.bin" ]; then
+            mkdir -p "data/$PROTO/packets"
+            cp "$TMP/packets-$PROTO"/* "data/$PROTO/packets/"
+            printf '%s' "$BDSV" > "$STAMP"
+            ok "Données du jeu pour le protocole $PROTO (Minecraft $BDSV) : $GOT fichiers."
+        else
+            warn "Données du protocole $PROTO incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées."
+        fi
+        rm -rf "$TMP/packets-$PROTO"
+    done
+fi
+
 # Nouveautés de la version installée (sa section du journal des versions)
 if [ -f CHANGELOG.md ]; then
     case "$VERSION" in
