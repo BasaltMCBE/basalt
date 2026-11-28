@@ -5,7 +5,7 @@
 #   ./update.sh -v v0.2.0  une version précise
 set -eu
 cd "$(dirname "$0")"
-REPO="${BASALT_REPO:-ZoumiSurGithub/basalt}"
+REPO="${BASALT_REPO:-BasaltMCBE/basalt}"
 # Le script d'installation est pris sur la branche dev quand c'est elle qu'on demande :
 # il peut être plus récent que celui de la branche principale
 BRANCH=main

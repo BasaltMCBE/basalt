@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/images/banniere-github.png" alt="Basalt, serveur Minecraft Bedrock écrit en Rust, extensible en Lua" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/ZoumiSurGithub/basalt/releases"><img src="https://img.shields.io/github/downloads/ZoumiSurGithub/basalt/total?label=t%C3%A9l%C3%A9chargements&color=4c1" alt="Nombre de téléchargements"></a>
-  <a href="https://github.com/ZoumiSurGithub/basalt/releases/latest"><img src="https://img.shields.io/github/v/release/ZoumiSurGithub/basalt?label=version" alt="Dernière version"></a>
+  <a href="https://github.com/BasaltMCBE/basalt/releases"><img src="https://img.shields.io/github/downloads/BasaltMCBE/basalt/total?label=t%C3%A9l%C3%A9chargements&color=4c1" alt="Nombre de téléchargements"></a>
+  <a href="https://github.com/BasaltMCBE/basalt/releases/latest"><img src="https://img.shields.io/github/v/release/BasaltMCBE/basalt?label=version" alt="Dernière version"></a>
   <a href="https://discord.gg/dc7evQZ77u"><img src="https://img.shields.io/badge/Discord-rejoindre-5865F2?logo=discord&logoColor=white" alt="Rejoindre le Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="Licence MIT"></a>
   <br>
@@ -80,7 +80,7 @@ dans **[docs/INSTALLER.md](docs/INSTALLER.md)**.
 
 ```sh
 mkdir basalt && cd basalt
-curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
+curl -sSfL https://raw.githubusercontent.com/BasaltMCBE/basalt/main/get.sh | sh
 ./start.sh
 ```
 

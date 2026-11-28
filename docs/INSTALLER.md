@@ -35,7 +35,7 @@ prête. Ouvrez le dossier `basalt\windows`, cliquez dans la barre d'adresse de l
 tapez `cmd` puis Entrée. Dans la fenêtre noire qui s'ouvre, tapez :
 
 ```
-Installer.cmd -Repo ZoumiSurGithub/basalt
+Installer.cmd -Repo BasaltMCBE/basalt
 ```
 
 **En compilant le code** (plus long, utile pour essayer des changements pas encore
@@ -91,7 +91,7 @@ Rien à compiler : la dernière version publiée est téléchargée dans le doss
 ```sh
 sudo apt install curl unzip
 mkdir basalt && cd basalt
-curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
+curl -sSfL https://raw.githubusercontent.com/BasaltMCBE/basalt/main/get.sh | sh
 ```
 
 Le script vérifie l'archive (empreinte SHA-256), installe Basalt et Lua (pour les plugins),
@@ -122,7 +122,7 @@ Pour un serveur permanent, qui redémarre tout seul avec la machine, installez B
 sudo useradd --system --home /opt/basalt --shell /usr/sbin/nologin basalt
 sudo mkdir -p /opt/basalt && sudo chown basalt:basalt /opt/basalt
 cd /opt/basalt
-sudo -u basalt sh -c 'curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh'
+sudo -u basalt sh -c 'curl -sSfL https://raw.githubusercontent.com/BasaltMCBE/basalt/main/get.sh | sh'
 sudo cp /opt/basalt/basalt.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now basalt
@@ -174,7 +174,7 @@ Ouvrez le **Terminal** (Applications > Utilitaires), puis :
 
 ```sh
 mkdir ~/Basalt && cd ~/Basalt
-curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
+curl -sSfL https://raw.githubusercontent.com/BasaltMCBE/basalt/main/get.sh | sh
 ```
 
 Comme sous Linux : l'archive est vérifiée, Basalt et Lua (pour les plugins) sont installés,

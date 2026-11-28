@@ -138,7 +138,7 @@ jobs:
   # macOS : un seul executable pour les Mac a processeur Apple (arm64) et les Mac Intel
   # (x86_64), et Lua 5.4 compile de meme a cote de lui
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # macOS 11 (Big Sur) ou plus recent
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -199,7 +199,7 @@ jobs:
   # Tests sous macOS (processeur Apple) : signalent ce qui ne marche que sous Linux. Ils ne
   # bloquent pas la publication des autres versions.
   tests-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
