@@ -58,6 +58,26 @@ fn install_signals() {
 #[cfg(not(any(unix, windows)))]
 fn install_signals() {}
 
+/// Si le dossier courant n'a pas de `data` mais que celui du programme en a un, s'y place et
+/// renvoie ce dossier. Un double-clic sur `basalt` dans le Finder lance le serveur depuis le
+/// dossier personnel : sans cela, il y créait son monde et ses réglages, sans les données du
+/// jeu. Un serveur lancé depuis son dossier (start.sh, Basalt.command, service) n'est pas
+/// touché.
+fn move_to_server_folder() -> Option<std::path::PathBuf> {
+    if Path::new("data").is_dir() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    // Le vrai fichier, si le programme est appelé par un lien symbolique
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let dir = exe.parent()?.to_path_buf();
+    if !dir.join("data").is_dir() {
+        return None;
+    }
+    std::env::set_current_dir(&dir).ok()?;
+    Some(dir)
+}
+
 /// Lit server.properties, démarre le serveur et la console, puis tourne jusqu'à l'arrêt.
 fn main() {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
@@ -90,6 +110,9 @@ fn main() {
         }
         return;
     }
+    // Lancé depuis un autre dossier (double-clic dans le Finder de macOS : le Terminal part du
+    // dossier personnel) : le serveur se place dans son propre dossier, avant de rien y écrire
+    let moved = move_to_server_folder();
     basalt::console::init();
     // La flèche du haut retrouve aussi les commandes des sessions précédentes
     basalt::console::load_history(Path::new("logs/console-history.txt"));
@@ -101,6 +124,9 @@ fn main() {
     match option_env!("BASALT_BUILD") {
         Some(build) if !build.is_empty() => info!("Basalt {} ({}) — serveur Minecraft Bedrock", basalt::VERSION, build),
         _ => info!("Basalt {} — serveur Minecraft Bedrock", basalt::VERSION),
+    }
+    if let Some(dir) = moved {
+        info!("Dossier du serveur : {} (celui du programme : le dossier de lancement n'a pas de « data »)", dir.display());
     }
     let cfg = Config::load(Path::new("server.properties"));
     info!(

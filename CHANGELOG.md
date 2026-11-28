@@ -9,6 +9,10 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+### Corrigé
+
+- macOS : un double-clic sur `basalt` dans le Finder lançait le serveur depuis le dossier personnel. Il n'y trouvait pas les données du jeu (« Données du jeu absentes ») et y créait son monde et ses réglages. Le serveur se place maintenant dans son propre dossier quand celui d'où il est lancé n'a pas de dossier `data`, et le dit dans le journal.
+
 ## [0.0.8] — 2026-11-28
 
 - Le dépôt passe dans l'organisation GitHub **BasaltMCBE** : `https://github.com/BasaltMCBE/basalt`. `get.sh`, `update.sh`, le README et le guide d'installation pointent vers la nouvelle adresse ; les installations existantes continuent de se mettre à jour (GitHub redirige l'ancienne).
