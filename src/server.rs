@@ -3999,7 +3999,6 @@ impl Server {
             None => clean,
         };
         info!("<{}> {}", name, clean);
-        self.emit("chat", &[LVal::Player(name.clone()), LVal::Str(clean.clone())]);
         // Le nom affiché a pu être changé par un plugin (y compris pendant cet événement)
         let shown = self.addr_of(&name).and_then(|a| self.clients.get(&a)).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or(name);
         // Envoyé comme un message du serveur, « <pseudo> message », et non comme un message de
@@ -4139,24 +4138,6 @@ impl Server {
             Cause::Block(contact::Hazard::Magma) => ("FIRE", None),
             Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
         };
-        // server.on("damage") : faux annule le coup, un nombre le remplace
-        if self.plugins.hears("damage") {
-            let victim = self.clients.get(addr).and_then(|c| c.name.clone()).unwrap_or_default();
-            let by = match (&cause, &damager) {
-                (_, Some(player)) => LVal::Player(player.clone()),
-                (Cause::Mob(what), _) => LVal::Str(what.to_string()),
-                _ => LVal::Nil,
-            };
-            match self.emit("damage", &[LVal::Player(victim), LVal::Num(amount as f64), LVal::Str(label.to_lowercase()), by]).first() {
-                Some(LVal::Bool(false)) => return,
-                Some(LVal::Num(n)) if n.is_finite() => amount = n.clamp(0.0, 1.0e6) as f32,
-                Some(LVal::Int(n)) => amount = (*n as f32).clamp(0.0, 1.0e6),
-                _ => {}
-            }
-            if amount <= 0.0 {
-                return;
-            }
-        }
         if self.plugins.listens("EntityDamageEvent") {
             let mut fields = vec![("entity", self.name_json(addr)), ("cause", Json::Str(label.into())), ("baseDamage", Json::Num(amount as f64))];
             if let Some(by) = damager {
@@ -4295,13 +4276,6 @@ impl Server {
             vec![("player", self.name_json(addr)), ("deathMessage", Json::Str(message.clone())), ("keepInventory", Json::Bool(self.cfg.keep_inventory))],
         );
         let message = text_of(&out, "deathMessage", 512).unwrap_or(message);
-        // server.on("death") : un texte remplace le message de mort, faux le supprime
-        let player = self.clients.get(addr).and_then(|c| c.name.clone()).unwrap_or_default();
-        let message = match self.emit("death", &[LVal::Player(player), LVal::Str(message.clone())]).first() {
-            Some(LVal::Str(text)) => text.chars().filter(|c| !c.is_control()).take(512).collect(),
-            Some(LVal::Bool(false)) => String::new(),
-            _ => message,
-        };
         let keep = out.as_ref().and_then(|v| v.get("keepInventory")).and_then(|k| k.as_bool()).unwrap_or(self.cfg.keep_inventory);
         self.actor_event_around(addr, id, bedrock::EVENT_DEATH);
         // Son inventaire tombe au sol autour de lui, sauf avec keep-inventory=true. Si le jeu
@@ -4640,8 +4614,6 @@ impl Server {
             }
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
-        let player = self.clients.get(addr).and_then(|c| c.name.clone()).unwrap_or_default();
-        self.emit("respawn", &[LVal::Player(player)]);
     }
 
     /// Un joueur en frappe un autre.
@@ -7270,27 +7242,10 @@ impl Server {
             proto,
             if authenticated { "compte Xbox vérifié" } else { "non authentifié" }
         );
-        let player = LVal::Map(vec![
-            ("name", LVal::Str(login.name.clone())),
-            ("xuid", LVal::Str(login.xuid.clone())),
-            ("address", LVal::Str(addr.ip().to_string())),
-            ("game_version", LVal::Str(login.game_version.clone())),
-            ("protocol", LVal::Int(proto as i64)),
-            ("authenticated", LVal::Bool(authenticated)),
-        ]);
         let mut refusal = None;
         if !self.is_whitelisted(&login.name) {
             info!("{} refusé : absent de la liste blanche", login.name);
             refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
-        }
-        let answers = if refusal.is_none() { self.emit("login", &[player]) } else { Vec::new() };
-        for r in answers {
-            match r {
-                LVal::Str(s) => refusal = Some(s),
-                LVal::Bool(false) => refusal = Some(crate::lang::tr(&lang, "login.refused", &[])),
-                _ => continue,
-            }
-            break;
         }
         if refusal.is_none() {
             let refused = crate::lang::tr(&lang, "login.refused", &[]);
@@ -8223,9 +8178,6 @@ impl Server {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
                     self.send_commands(&addr);
-                    // Le jeu s'inscrit lui-même dans sa liste des joueurs (« Vous ») : lui envoyer sa
-                    // propre entrée l'y ferait figurer deux fois
-                    self.emit("join", &[LVal::Player(name)]);
                 }
                 _ => {}
             }
@@ -8462,16 +8414,6 @@ impl Server {
             // Pour essayer le rapport de plantage (crashdumps/) : arrête le serveur sur une
             // erreur interne volontaire, après l'enregistrement de secours
             "debug-crash" => panic!("plantage demandé depuis la console (debug-crash)"),
-            // Essai : renvoie tel quel l'objet au sol relevé auprès du serveur officiel (un bloc de
-            // terre en 0,8 -59,3 0,8). Sert à savoir si le jeu l'affiche venant de Basalt.
-            "testitem" => {
-                let packet = bedrock::add_item_actor_recorded();
-                let targets: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined).map(|(a, _)| *a).collect();
-                for a in &targets {
-                    self.send(a, bedrock::ID_ADD_ITEM_ACTOR, &packet);
-                }
-                info!("Objet de terre du relevé envoyé à {} joueur(s), en 0.8 -59.3 0.8 (allez voir près de 0 -60 0)", targets.len());
-            }
             "help" | "aide" | "?" => {
                 info!("Commandes disponibles :");
                 info!("  help      affiche cette aide");

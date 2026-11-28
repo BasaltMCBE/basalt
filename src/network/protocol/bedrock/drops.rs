@@ -56,7 +56,9 @@ pub fn add_item_actor_kind(entity_id: i64, item: i16, count: u8, block: u32, met
     w.0
 }
 
-/// Le paquet relevé, à l'identique (identifiants compris : 34 à l'exécution). Pour un essai.
+/// Le paquet relevé, à l'identique (identifiants compris : 34 à l'exécution), qui sert de
+/// référence aux tests.
+#[cfg(test)]
 pub fn add_item_actor_recorded() -> Vec<u8> {
     let pos = (0.7581789493560791, -59.28812789916992, 0.8182617425918579);
     let motion = (-0.07429742068052292, 0.20000000298023224, -0.054183147847652435);

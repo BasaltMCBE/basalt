@@ -227,16 +227,6 @@ function Build-FromSource {
         }
     }
     if ($code -ne 0) {
-        # L'outil de capture est recent : en cas d'echec, on garde au moins le serveur complet
-        Warn 'Compilation complete impossible : nouvel essai sans l''outil de capture...'
-        Copy-Item $buildLog (Join-Path $SourceDir 'build-errors-capture.txt') -Force -ErrorAction SilentlyContinue
-        & $cargo build --release --no-default-features --features nethernet --manifest-path $manifest 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $buildLog | Out-Host
-        $code = $LASTEXITCODE
-        if ($code -eq 0) {
-            Warn "Serveur compile sans l'outil de capture. Envoyez le fichier build-errors-capture.txt pour le faire corriger."
-        }
-    }
-    if ($code -ne 0) {
         Warn 'La compilation avec NetherNet (liaison WebRTC) a échoué.'
         Warn "Les erreurs sont enregistrées dans : $buildLog"
         Warn 'Nouvel essai sans NetherNet pour garder un serveur utilisable...'
@@ -504,11 +494,15 @@ function Install-Data {
         Warn 'Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées.'
         return
     }
+    Say "Données du jeu : dernière version sur bedrock-data, Minecraft $($index.latest)."
     foreach ($p in $index.protocols.PSObject.Properties) {
         $proto = $p.Name; $bds = [string]$p.Value
         if ($proto -notmatch '^[0-9]+$' -or $bds -notmatch '^[0-9.]+$') { continue }
         $stamp = Join-Path $dataDir "$proto\bedrock-data.txt"
-        if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $bds)) { continue }
+        if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $bds)) {
+            Say "Données du protocole $proto déjà à jour (Minecraft $bds)."
+            continue
+        }
         $files = @('actor_identifiers.bin', 'biome_definitions.bin', 'crafting_data.bin', 'creative_content.bin', 'item_registry.bin', 'trim_data.bin')
         try {
             $manifest = Invoke-RestMethod -Uri "$base/versions/$bds/manifest.json" -UseBasicParsing

@@ -10,6 +10,8 @@ auth-keys.json
 /logs/
 server-identity.key
 build-errors.txt
+build-errors-capture.txt
+test-results.txt
 /world/
 ops.txt
 white-list.txt

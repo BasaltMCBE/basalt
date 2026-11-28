@@ -60,15 +60,6 @@ impl Val {
     }
 }
 
-pub fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut h = 0x811c_9dc5u32;
-    for b in bytes {
-        h ^= *b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    h
-}
-
 pub fn fnv1_64(bytes: &[u8]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for b in bytes {
@@ -83,7 +74,7 @@ pub fn fnv1_64(bytes: &[u8]) -> u64 {
 fn network_id(name: &str, states: &[(String, Val)]) -> u32 {
     let mut sorted: Vec<(String, Tag)> = states.iter().map(|(k, v)| (k.clone(), v.tag())).collect();
     sorted.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    fnv1a_32(&crate::nbt::write_le(&Tag::Compound(vec![("name".to_string(), Tag::string(name)), ("states".to_string(), Tag::Compound(sorted))])))
+    crate::world::mojang::fnv1a(&crate::nbt::write_le(&Tag::Compound(vec![("name".to_string(), Tag::string(name)), ("states".to_string(), Tag::Compound(sorted))])))
 }
 
 /// Palette précédente : par bloc, ses états (dans l'ordre du fichier) et le numéro `version`.

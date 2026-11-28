@@ -9,13 +9,10 @@ license = "MIT"
 # NetherNet (liaison WebRTC exigée par les jeux 1.26.60 et plus) s'appuie sur des
 # bibliothèques externes, toutes en Rust pur : aucun compilateur C ni OpenSSL requis.
 #   cargo build --release                         avec NetherNet (par défaut)
-#   cargo build --release --no-default-features --features nethernet   sans l'outil de capture
 #   cargo build --release --no-default-features   sans NetherNet, sans dépendance
 [features]
-default = ["nethernet", "capture"]
+default = ["nethernet"]
 nethernet = ["dep:str0m", "dep:p384"]
-# Outil « basalt capture » : enregistre les données du jeu auprès du serveur officiel
-capture = ["nethernet"]
 
 [dependencies]
 str0m = { version = "0.25", default-features = false, features = ["rust-crypto"], optional = true }

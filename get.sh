@@ -259,11 +259,16 @@ if [ -d data ] && [ -z "${BASALT_NO_DATA_UPDATE:-}" ]; then
     if [ -z "$PAIRS" ]; then
         warn "Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées."
     fi
+    LATEST=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"latest":"\([0-9.]*\)".*/\1/p')
+    [ -z "$LATEST" ] || say "Données du jeu : dernière version sur bedrock-data, Minecraft $LATEST."
     for PAIR in $PAIRS; do
         PROTO=${PAIR%%:*}; BDSV=${PAIR#*:}
         case "$PROTO$BDSV" in *[!0-9.]*) continue ;; esac
         STAMP="data/$PROTO/bedrock-data.txt"
-        if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ]; then continue; fi
+        if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ]; then
+            say "Données du protocole $PROTO déjà à jour (Minecraft $BDSV)."
+            continue
+        fi
         MANIFEST=$(curl -sSfL --proto '=https' "$DATA_URL/versions/$BDSV/manifest.json" 2>/dev/null || true)
         FILES=$(printf '%s' "$MANIFEST" | tr -d ' \n' | sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '"')
         [ -n "$FILES" ] || FILES="actor_identifiers.bin biome_definitions.bin crafting_data.bin creative_content.bin item_registry.bin trim_data.bin"

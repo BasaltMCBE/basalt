@@ -7,8 +7,8 @@
 //! peut ensuite les renvoyer tels quels aux joueurs de la même version.
 //!
 //! Ce fichier contient la logique du dialogue, indépendante du réseau (et testée) ;
-//! le transport est dans `capture_rak.rs` (RakNet, celui qui sert) et `capture_net.rs`
-//! (NetherNet, que le serveur officiel refuse sans compte Xbox).
+//! le transport est dans `capture_rak.rs` (RakNet : le serveur officiel refuse NetherNet à
+//! un joueur sans compte Xbox).
 //!
 //! Le serveur officiel doit être réglé avec `online-mode=false` : le faux joueur
 //! signe lui-même son identité, sans compte Xbox.
