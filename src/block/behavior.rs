@@ -67,7 +67,7 @@ pub fn needs_floor(name: &str) -> bool {
             "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wither_rose" | "blue_orchid" | "wheat" | "carrots" | "potatoes"
                 | "beetroot" | "snow_layer" | "bush" | "firefly_bush" | "wildflowers" | "sweet_berry_bush" | "unpowered_repeater" | "powered_repeater" | "unpowered_comparator"
                 | "powered_comparator" | "reeds" | "cactus" | "cake" | "pitcher_plant" | "lilac" | "rose_bush" | "peony" | "nether_wart" | "crimson_roots" | "warped_roots"
-                | "crimson_fungus" | "warped_fungus" | "nether_sprouts" | "bamboo"
+                | "crimson_fungus" | "warped_fungus" | "nether_sprouts" | "bamboo" | "kelp" | "seagrass"
         )
 }
 

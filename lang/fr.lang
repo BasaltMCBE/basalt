@@ -1,0 +1,30 @@
+# Basalt — messages en français.
+# Format : clé=valeur. {0}, {1}… sont remplacés par les valeurs du message (pseudos…).
+# Les codes § sont les couleurs de Minecraft. Un fichier du même nom dans le dossier
+# « lang » du serveur remplace ces lignes ; un nouveau fichier (de.lang…) ajoute une langue.
+
+player.joined=§8[§a+§8] §f{0} §7a rejoint la partie
+player.left=§8[§c-§8] §f{0} §7a quitté la partie
+
+death.fall={0} s'est écrasé au sol
+death.void={0} est tombé hors du monde
+death.player={0} a été tué par {1}
+death.generic={0} est mort
+death.hunger={0} est mort de faim
+death.poison={0} est mort empoisonné
+death.magic={0} a été tué par magie
+death.fire={0} a brûlé vif
+death.drown={0} s'est noyé
+death.mob={0} a été tué par {1}
+death.cactus={0} s'est piqué à mort
+death.magma={0} a découvert que le sol était de la lave
+death.berries={0} s'est fait piquer à mort par un buisson de baies sucrées
+death.wall={0} a suffoqué dans un mur
+
+command.no_permission=§cVous n'avez pas la permission d'utiliser cette commande.
+command.unknown=§cCommande inconnue : /{0}
+
+login.whitelist=Ce serveur est en liste blanche : vous n'y êtes pas inscrit.
+login.refused=Connexion refusée.
+login.full=Le serveur est plein.
+login.name_taken=Un joueur porte déjà ce pseudo.

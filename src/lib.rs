@@ -52,7 +52,7 @@ pub use security::{auth, crypto};
 pub use security::identity;
 #[cfg(feature = "nethernet")]
 pub use network::nethernet_client;
-pub use utils::{background, config, console, inflate, json, log, timings, yaml};
+pub use utils::{background, config, console, inflate, json, lang, log, timings, yaml};
 
 /// Numéro de version : celui que la publication GitHub inscrit d'après l'étiquette (v0.0.7 ->
 /// 0.0.7 ; 0.0.6-dev.abc1234 pour la branche dev), sinon celui de Cargo.toml. L'étiquette fait

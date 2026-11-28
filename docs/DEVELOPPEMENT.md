@@ -78,3 +78,15 @@ Les versions acceptées sont décrites dans `src/network/protocol/versions.rs`. 
 version est ajoutée, mettez aussi à jour le tableau et les deux badges « Minecraft Bedrock »
 et « protocole » en tête du `README.md`, ainsi que le tableau de `docs/RESEAU.md` : ils sont
 écrits à la main.
+
+### Produire la palette des blocs d'une nouvelle version
+
+`basalt gen-palette <mojang-blocks.json>` produit `block_palette.nbt` à partir de la liste des
+blocs que Mojang publie pour chaque version dans
+[Mojang/bedrock-samples](https://github.com/Mojang/bedrock-samples)
+(`metadata/vanilladata_modules/mojang-blocks.json`) et de la palette précédente
+(`data/block_palette.nbt`, ou un autre fichier en deuxième argument). Les identifiants
+réseau sont le hachage FNV-1a que calcule le jeu ; un bloc déjà connu garde ses valeurs
+d'états, un bloc nouveau prend toutes celles de la liste et l'outil le signale (code de
+sortie 3). Sur la 1.26.60, la palette produite est exactement celle de BedrockData : pour le
+vérifier, posez `mojang-blocks.json` dans `target/` et lancez `cargo test gen_palette`.

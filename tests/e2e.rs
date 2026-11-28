@@ -239,7 +239,7 @@ impl Client {
         let skin = "A".repeat(6000); // force la fragmentation
         let client = format!(
             "e30.{}.sig",
-            b64(format!(r#"{{"GameVersion":"1.26.40","SkinData":"{}"}}"#, skin).as_bytes())
+            b64(format!(r#"{{"GameVersion":"1.26.40","LanguageCode":"fr_FR","SkinData":"{}"}}"#, skin).as_bytes())
         );
         self.login_raw(protocol, &chain, &client, compressed);
     }
@@ -317,6 +317,10 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
         cfg.api_test = dir.join("api").exists();
         // Déplacements libres (grands pas d'un coup), sur fichier témoin
         cfg.movement_check = !dir.join("deplacements-libres").exists();
+        // Jeu figé repéré en 2 secondes au lieu d'une minute, sur fichier témoin
+        if dir.join("gel-court").exists() {
+            cfg.freeze_after = Duration::from_secs(2);
+        }
         cfg.view_distance = 3;
         cfg.max_per_ip = max_per_ip;
         cfg.xbox_auth = xbox_auth;
@@ -2613,14 +2617,16 @@ fn tamed_horses_have_a_foal() {
         steve.game(30, &click, Some(0xff));
         std::thread::sleep(Duration::from_millis(200));
     }
-    let mut foal = false;
+    let (mut foal, mut orb) = (false, false);
     let started = std::time::Instant::now();
-    while !foal && started.elapsed() < Duration::from_secs(40) {
+    while !(foal && orb) && started.elapsed() < Duration::from_secs(40) {
         if let Some((13, body)) = steve.poll_game(Duration::from_millis(300)) {
             foal |= body.windows(15).any(|w| w == b"minecraft:horse") && !horses.contains(&body[1]);
+            orb |= body.windows(16).any(|w| w == b"minecraft:xp_orb");
         }
     }
     assert!(foal, "un poulain est né");
+    assert!(orb, "l'éleveur gagne de l'expérience (une orbe tombe à la naissance)");
     // Né apprivoisé : enregistré comme tel à l'arrêt
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
@@ -4539,6 +4545,624 @@ end)
     command(&mut steve, "/compte");
     expect_text(&mut steve, "en main []");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dégâts de l'environnement : debout sur du magma, la tête dans la pierre, collé à un cactus ;
+/// rien sur un sol ordinaire.
+#[test]
+fn cactus_magma_and_walls_hurt_players() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-contact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "pieges",
+        r#"
+local Pieges = {}
+function Pieges:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Pieges)
+local ox, oy, oz
+local poses = {}
+local function pose(w, x, y, z, b)
+  w:setBlock(x, y, z, b)
+  poses[#poses + 1] = { x, y, z }
+end
+server.command("piege", "pose un piège", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  if not ox then
+    local x, y, z = joueur:getPosition()
+    ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  end
+  for _, p in ipairs(poses) do w:setBlock(p[1], p[2], p[3], "minecraft:air") end
+  poses = {}
+  local kind = args[1]
+  if kind == "magma" then
+    pose(w, ox, oy - 1, oz, "minecraft:magma")
+    joueur:teleport(ox + 0.5, oy, oz + 0.5)
+  elseif kind == "mur" then
+    pose(w, ox, oy + 1, oz, "minecraft:stone")
+    joueur:teleport(ox + 0.5, oy, oz + 0.5)
+  elseif kind == "baies" then
+    pose(w, ox, oy, oz, "minecraft:sweet_berry_bush[growth=3]")
+    joueur:teleport(ox + 0.3, oy, oz + 0.5)
+    -- (il faut bouger dans le buisson pour s'y piquer : deux pas)
+    server.afterSeconds(0.6, function() joueur:teleport(ox + 0.6, oy, oz + 0.5) end)
+    server.afterSeconds(1.2, function() joueur:teleport(ox + 0.35, oy, oz + 0.5) end)
+  elseif kind == "cactus" then
+    pose(w, ox + 1, oy - 1, oz, "minecraft:sand")
+    pose(w, ox + 1, oy, oz, "minecraft:cactus")
+    joueur:teleport(ox + 1 + 1 / 16 - 0.3, oy, oz + 0.5)
+  else
+    pose(w, ox, oy - 1, oz, "minecraft:stone")
+    joueur:teleport(ox + 0.5, oy, oz + 0.5)
+  end
+  joueur:sendMessage("pret " .. tostring(kind))
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Messages reçus pendant `wait` : le texte des messages de tchat
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    // Un sol ordinaire : rien
+    command(&mut steve, "/piege rien");
+    let seen = listen(&mut steve, Duration::from_millis(1500));
+    assert!(seen.contains("pret rien"), "{}", seen);
+    assert!(!seen.contains("degat"), "aucun dégât sur un sol ordinaire : {}", seen);
+    for (kind, cause) in [("magma", "degat FIRE"), ("mur", "degat SUFFOCATION"), ("baies", "degat CONTACT"), ("cactus", "degat CONTACT")] {
+        command(&mut steve, &format!("/piege {}", kind));
+        let seen = listen(&mut steve, Duration::from_millis(2000));
+        assert!(seen.contains(&format!("pret {}", kind)), "{}", seen);
+        assert!(seen.contains(cause), "{} : {} attendu, reçu : {}", kind, cause, seen);
+        // (une seule sorte de dégât à la fois)
+        assert_eq!(seen.matches("degat ").filter(|_| true).count(), seen.matches(cause).count(), "{}", seen);
+    }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un joueur mort reste sur l'écran de mort (ou dans le tchat) sans envoyer de mouvements : il
+/// n'est pas pris pour un jeu figé. Un joueur vivant muet, lui, l'est.
+#[test]
+fn a_dead_player_is_not_taken_for_a_frozen_game() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-gel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("gel-court"), "").unwrap();
+    write_plugin(
+        &dir,
+        "gel",
+        r#"
+server.command("mort", "tue le joueur", function(args, joueur) joueur:setHealth(0) end)
+server.command("la", "répond", function(args, joueur) joueur:sendMessage("toujours la " .. joueur.name) end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Vrai si le joueur répond encore (message reçu dans le délai)
+    let answers = |c: &mut Client, name: &str| -> bool {
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            if let Some((9, body)) = c.poll_game(Duration::from_millis(100)) {
+                if String::from_utf8_lossy(&body).contains(&format!("toujours la {}", name)) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    // Tous deux bougent une fois : le serveur sait que leur jeu envoie des mouvements
+    steve.walk_to(0.5, 0.5);
+    alex.walk_to(0.6, 0.6);
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/mort");
+    // Plus aucun mouvement pendant 4 secondes (le double du délai)
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < until {
+        steve.drain_games(Duration::from_millis(100));
+        alex.drain_games(Duration::from_millis(100));
+    }
+    command(&mut steve, "/la");
+    assert!(answers(&mut steve, "Steve"), "le joueur mort est resté connecté");
+    command(&mut alex, "/la");
+    assert!(!answers(&mut alex, "Alex"), "le joueur vivant et muet a été coupé (jeu figé)");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Coffre de l'Ender : le contenu suit le joueur d'un coffre de l'Ender à l'autre, chacun a le
+/// sien, et il est enregistré avec le joueur.
+#[test]
+fn the_ender_chest_belongs_to_each_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-ender-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (x, -59, 1)
+    let click = |x: u8| -> Vec<u8> {
+        let hex = format!(
+            "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001{:02x}7502\
+             0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100",
+            x * 2
+        );
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let close = |c: &mut Client| {
+        c.game(47, &[2, 0, 0], Some(0xff));
+        assert_eq!(c.wait_for(47), vec![2, 0, 0]);
+    };
+    // Ouvre le coffre en (x, -59, 1) : rend le contenu envoyé (fenêtre 2)
+    let open = |c: &mut Client, x: u8| -> Vec<u8> {
+        c.game(30, &click(x), Some(0xff));
+        let screen = c.wait_for(46);
+        assert_eq!(screen[..2], [2, 0], "écran de coffre : {:02x?}", screen);
+        loop {
+            let content = c.wait_for(49);
+            if content[0] == 2 {
+                return content;
+            }
+        }
+    };
+
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/setblock 1 -59 1 ender_chest");
+    steve.wait_for(21);
+    command(&mut steve, "/setblock 3 -59 1 ender_chest");
+    steve.wait_for(21);
+    command(&mut steve, "/give @s diamond 3");
+    steve.wait_for(9);
+    steve.wait_for(9);
+
+    // Premier coffre : 27 cases vides ; les 3 diamants y passent (barre 28:0 -> coffre 7:5)
+    let empty = open(&mut steve, 1);
+    assert_eq!(empty[1], 27);
+    let mut request = vec![1, 0x05, 1, 1, 1, 3];
+    request.extend_from_slice(&[28, 0, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&[7, 0, 5, 0, 0, 0, 0]);
+    request.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &request, Some(0xff));
+    let answer = steve.wait_for(148);
+    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    close(&mut steve);
+
+    // L'autre coffre de l'Ender montre le même contenu
+    let other = open(&mut steve, 3);
+    assert!(other.len() > empty.len(), "les diamants suivent le joueur d'un coffre de l'Ender à l'autre");
+
+    // Alex, au même coffre (en même temps que Steve) : le sien, vide
+    let mut alex = Client::join(addr, "Alex");
+    std::thread::sleep(Duration::from_millis(300));
+    let his = open(&mut alex, 3);
+    assert_eq!(his.len(), empty.len(), "chacun son coffre de l'Ender");
+    close(&mut alex);
+    close(&mut steve);
+
+    drop(steve);
+    drop(alex);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    // Enregistré avec le joueur (case 5 : 3 diamants)
+    let kept = basalt::player::PlayerData::load(&dir, "Steve").unwrap().unwrap();
+    assert!(kept.items.iter().any(|(c, slot, item, count)| c == "ender" && *slot == 5 && item == "minecraft:diamond" && *count == 3), "{:?}", kept.items);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Haut fourneau : il s'allume à l'extérieur quand il cuit (bloc « lit_blast_furnace »), et
+/// le lingot qu'on en sort rapporte de l'expérience.
+#[test]
+fn a_furnace_lights_up_and_pays_experience() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-four-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    // Une demande d'inventaire d'une action : prendre (0) ou poser (1)
+    let request = |id: u8, kind: u8, count: u8, from: (u8, u8), to: (u8, u8)| -> Vec<u8> {
+        let mut r = vec![1, id, 1, 1, kind, count];
+        r.extend_from_slice(&[from.0, 0, from.1, 0, 0, 0, 0]);
+        r.extend_from_slice(&[to.0, 0, to.1, 0, 0, 0, 0]);
+        r.extend_from_slice(&[0, 0, 0, 0, 0]);
+        r
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/setblock 1 -59 1 blast_furnace");
+    steve.wait_for(21);
+    command(&mut steve, "/give @s coal 1");
+    steve.wait_for(9);
+    command(&mut steve, "/give @s raw_gold 1");
+    steve.wait_for(9);
+    std::thread::sleep(Duration::from_millis(300));
+    steve.drain_games(Duration::from_millis(200));
+
+    // Charbon dans la case du combustible (24:1), or brut dans celle de l'ingrédient (25:0)
+    steve.game(30, &click, Some(0xff));
+    steve.wait_for(46);
+    steve.game(147, &request(0x03, 1, 1, (28, 0), (24, 1)), Some(0xff));
+    assert_eq!(steve.wait_for(148)[1], 0, "charbon posé");
+    steve.game(147, &request(0x05, 1, 1, (28, 1), (25, 0)), Some(0xff));
+    assert_eq!(steve.wait_for(148)[1], 0, "or brut posé");
+    // Le four s'allume : son bloc change pour tout le monde
+    let lit = steve.wait_for(21);
+    assert!(!lit.is_empty());
+    // Cuisson : 100 ticks dans un haut fourneau (5 s), puis le lingot sort (26:2 -> barre 28:2)
+    std::thread::sleep(Duration::from_millis(5600));
+    steve.drain_games(Duration::from_millis(100));
+    steve.game(147, &request(0x07, 0, 1, (26, 2), (28, 2)), Some(0xff));
+    // Un point d'expérience (1 par lingot d'or) : une orbe tombe aux pieds du joueur (elle
+    // part avant la réponse à la demande)
+    let (mut orb, mut answer) = (false, None);
+    let started = std::time::Instant::now();
+    while !(orb && answer.is_some()) && started.elapsed() < Duration::from_secs(3) {
+        match steve.poll_game(Duration::from_millis(100)) {
+            Some((13, body)) => orb |= body.windows(16).any(|w| w == b"minecraft:xp_orb"),
+            Some((148, body)) => answer = Some(body),
+            _ => {}
+        }
+    }
+    assert_eq!(answer.map(|a| a[1]), Some(0), "lingot sorti");
+    assert!(orb, "le lingot sorti du four rapporte de l'expérience");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Abeilles : sous la pluie, une abeille rentre dans la ruche voisine ; une ruche pleine se
+/// récolte aux cisailles (le miel retombe à 0), et sans feu de camp les abeilles sortent.
+#[test]
+fn bees_go_home_and_a_full_hive_is_harvested() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-abeilles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "ruche",
+        r#"
+server.command("ruche", "pose une ruche pleine", function(args, joueur)
+  server.getWorld():setBlock(1, -59, 1, "minecraft:beehive[honey_level=5,direction=0]")
+end)
+server.command("niveau", "dit le niveau de miel", function(args, joueur)
+  local s = server.getWorld():getBlock(1, -59, 1).state
+  local dit = false
+  for n = 0, 5 do
+    if s == server.blockState("minecraft:beehive[honey_level=" .. n .. ",direction=0]") then joueur:sendMessage("miel " .. n) dit = true end
+  end
+  if not dit then joueur:sendMessage("miel inconnu " .. tostring(s) .. " " .. tostring(server.blockName(s))) end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..60 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/time set 1000");
+    command(&mut steve, "/ruche");
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/niveau");
+    expect_text(&mut steve, "miel 5");
+    // Une abeille devant la porte (au sud), puis la pluie : elle rentre (elle disparaît)
+    command(&mut steve, "/summon bee 1.5 -58.8 2.5");
+    let mut bee = None;
+    let started = std::time::Instant::now();
+    while bee.is_none() && started.elapsed() < Duration::from_secs(5) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(100)) {
+            if body.windows(13).any(|w| w == b"minecraft:bee") {
+                bee = Some(ids_of(&body).0);
+            }
+        }
+    }
+    let bee = bee.expect("abeille montrée");
+    command(&mut steve, "/weather rain");
+    let mut home = false;
+    let started = std::time::Instant::now();
+    while !home && started.elapsed() < Duration::from_secs(20) {
+        if let Some((14, body)) = steve.poll_game(Duration::from_millis(100)) {
+            home = body == bee;
+        }
+    }
+    assert!(home, "sous la pluie, l'abeille est rentrée dans la ruche");
+    // Récolte aux cisailles, en survie : le miel retombe à 0, et l'abeille sort, fâchée
+    command(&mut steve, "/weather clear");
+    command(&mut steve, "/give @s shears");
+    command(&mut steve, "/gamemode survival");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    let mut out = false;
+    let started = std::time::Instant::now();
+    while !out && started.elapsed() < Duration::from_secs(3) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(100)) {
+            out = body.windows(13).any(|w| w == b"minecraft:bee");
+        }
+    }
+    assert!(out, "sans feu de camp, les abeilles sortent de la ruche récoltée");
+    // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur : on laisse passer le délai)
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/niveau");
+    expect_text(&mut steve, "miel 0");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bannière et tête posées : le jeu reçoit leurs données (couleur de la bannière, sorte et
+/// orientation de la tête), sans lesquelles il les dessine sans couleur ou de face.
+#[test]
+fn banners_and_heads_keep_their_looks() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-banniere-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le dessus du bloc (x, -59, 1)
+    let click = |x: u8| -> Vec<u8> {
+        let hex = format!(
+            "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001{:02x}7502\
+             0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100",
+            x * 2
+        );
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    // Données d'un bloc (BlockActorData) contenant ce mot, attendues quelques secondes
+    let actor_data = |c: &mut Client, word: &[u8]| -> Option<Vec<u8>> {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            if let Some((56, body)) = c.poll_game(Duration::from_millis(100)) {
+                if body.windows(word.len()).any(|w| w == word) {
+                    return Some(body);
+                }
+            }
+        }
+        None
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/setblock 1 -59 1 stone");
+    command(&mut steve, "/setblock 3 -59 1 stone");
+    // Une bannière bleue (variante 4) posée sur la pierre
+    command(&mut steve, "/give @s banner 1 4");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click(1), Some(0xff));
+    let banner = actor_data(&mut steve, b"Banner").expect("données de la bannière envoyées");
+    // (champ « Base », entier : la variante 4, en entier zigzag)
+    assert!(banner.windows(5).any(|w| w == [b'B', b'a', b's', b'e', 8]), "couleur de la bannière : {:02x?}", banner);
+    // Une tête de squelette posée au sol : sa sorte et son orientation
+    command(&mut steve, "/clear");
+    command(&mut steve, "/give @s skeleton_skull");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click(3), Some(0xff));
+    let skull = actor_data(&mut steve, b"Skull").expect("données de la tête envoyées");
+    assert!(skull.windows(8).any(|w| w == b"Rotation"), "orientation de la tête : {:02x?}", skull);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    // Enregistrées avec le monde : relues au redémarrage
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    assert!(actor_data(&mut steve, b"Banner").is_some() || actor_data(&mut steve, b"Banner").is_some(), "bannière renvoyée après un redémarrage");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tortues : nourries d'herbe marine, deux tortues adultes s'éprennent (cœurs).
+#[test]
+fn turtles_take_seagrass_and_fall_in_love() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-tortues-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    command(&mut steve, "/give @s seagrass 8");
+    std::thread::sleep(Duration::from_millis(800));
+    command(&mut steve, "/summon turtle ~2 ~ ~2");
+    command(&mut steve, "/summon turtle ~-2 ~ ~2");
+    let mut turtles: Vec<u8> = Vec::new();
+    let started = std::time::Instant::now();
+    while turtles.len() < 2 && started.elapsed() < Duration::from_secs(10) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(300)) {
+            if body.windows(16).any(|w| w == b"minecraft:turtle") && !turtles.contains(&body[1]) {
+                turtles.push(body[1]);
+            }
+        }
+    }
+    assert_eq!(turtles.len(), 2, "deux tortues montrées");
+    for t in &turtles {
+        let mut click = vec![0x00, 0x03, 0x00, *t, 0x00];
+        click.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+        steve.game(30, &click, Some(0xff));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // Cœurs (événement 21 de l'acteur) au-dessus des tortues nourries
+    let mut love = false;
+    let started = std::time::Instant::now();
+    while !love && started.elapsed() < Duration::from_secs(5) {
+        if let Some((27, body)) = steve.poll_game(Duration::from_millis(200)) {
+            love = body.len() > 1 && turtles.contains(&body[0]) && body[1] == 21;
+        }
+    }
+    assert!(love, "les tortues nourries d'herbe marine s'éprennent");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Panneau : posé, son éditeur s'ouvre ; le texte écrit revient au serveur et part chez les
+/// autres joueurs. Liane : accrochée au flanc du bloc cliqué.
+#[test]
+fn signs_are_written_and_vines_cling_to_the_side() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-panneau-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "liane",
+        r#"
+server.command("liane", "dit la liane posée", function(args, joueur)
+  local s = server.getWorld():getBlock(3, -59, 0).state
+  for bits = 0, 15 do
+    if s == server.blockState("minecraft:vine[vine_direction_bits=" .. bits .. "]") then joueur:sendMessage("liane " .. bits) end
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65) sur le bloc (x, -59, 1), face au choix
+    let click = |x: u8, face: u8| -> Vec<u8> {
+        let hex = format!(
+            "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001{:02x}7502{:02x}\
+             00001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100",
+            x * 2,
+            face
+        );
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let wait = |c: &mut Client, id: u32, word: &[u8]| -> Option<Vec<u8>> {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            if let Some((got, body)) = c.poll_game(Duration::from_millis(100)) {
+                if got == id && (word.is_empty() || body.windows(word.len()).any(|w| w == word)) {
+                    return Some(body);
+                }
+            }
+        }
+        None
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 stone");
+    command(&mut steve, "/setblock 3 -59 1 stone");
+    command(&mut steve, "/give @s oak_sign");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(200));
+    // Le panneau posé sur la pierre : l'éditeur s'ouvre (OpenSign, en (1, -58, 1))
+    steve.game(30, &click(1, 1), Some(0xff));
+    let open = wait(&mut steve, 303, &[]).expect("éditeur du panneau ouvert");
+    assert_eq!(open, vec![2, 0x73, 2, 1], "position du panneau et face avant");
+    // Le texte écrit revient : Alex le reçoit
+    alex.drain_games(Duration::from_millis(200));
+    let tag = basalt::nbt::Tag::compound(vec![("id", basalt::nbt::Tag::string("Sign")), ("FrontText", basalt::nbt::Tag::compound(vec![("Text", basalt::nbt::Tag::string("Bonjour Basalt"))]))]);
+    let mut body = vec![2, 0x73, 2];
+    body.extend_from_slice(&basalt::nbt::write_network(&tag));
+    steve.game(56, &body, Some(0xff));
+    assert!(wait(&mut alex, 56, b"Bonjour Basalt").is_some(), "le texte du panneau part chez les autres joueurs");
+    // Liane posée sur la face nord de la pierre (en (3, -59, 0)) : accrochée au sud de sa case
+    command(&mut steve, "/clear");
+    command(&mut steve, "/give @s vine");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click(3, 2), Some(0xff));
+    std::thread::sleep(Duration::from_millis(400));
+    command(&mut steve, "/liane");
+    assert!(wait(&mut steve, 9, b"liane 1").is_some(), "liane accrochée au bloc cliqué (bit sud)");
+    stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

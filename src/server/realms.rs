@@ -440,7 +440,7 @@ impl Server {
         for set in [&mut c.visible, &mut c.items_seen, &mut c.mobs_seen] {
             set.clear();
         }
-        for set in [&mut c.beds_seen, &mut c.pairs_seen, &mut c.pairs_stale] {
+        for set in [&mut c.beds_seen, &mut c.pairs_seen, &mut c.pairs_stale, &mut c.decor_seen] {
             set.clear();
         }
         // Le terrain : tout est à renvoyer. Les chunks de l'ancien monde encore en cours

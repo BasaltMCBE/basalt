@@ -369,10 +369,13 @@ function Install-Structures {
     # Plans officiels des structures (villages, avant-postes, cites antiques, ruines de
     # piste) : pris une seule fois dans le serveur officiel de Mojang, telecharge depuis
     # minecraft.net. Ils ne sont pas publies avec Basalt (ils appartiennent a Mojang).
+    # Du meme telechargement : les regles d'apparition des creatures (dossier spawn_rules).
     $target = Join-Path $InstallDir 'structures'
-    if ((Test-Path $target) -or (Test-Path (Join-Path $InstallDir 'structures.zip'))) { return }
-    if ($env:BASALT_NO_STRUCTURES) { return }
-    Say 'Plans officiels des structures : téléchargement du serveur de Mojang (une seule fois).'
+    $rulesDir = Join-Path $InstallDir 'spawn_rules'
+    $wantPlans = -not ((Test-Path $target) -or (Test-Path (Join-Path $InstallDir 'structures.zip')) -or $env:BASALT_NO_STRUCTURES)
+    $wantRules = -not ((Test-Path $rulesDir) -or $env:BASALT_NO_SPAWN_RULES)
+    if (-not $wantPlans -and -not $wantRules) { return }
+    Say 'Plans des structures et règles d''apparition officiels : téléchargement du serveur de Mojang (une seule fois).'
     Say 'En le téléchargeant, vous acceptez le CLUF de Minecraft : https://www.minecraft.net/eula'
     $zip = Join-Path $env:TEMP 'basalt-bds.zip'
     try {
@@ -384,20 +387,32 @@ function Install-Structures {
         $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
         $prefix = 'behavior_packs/vanilla/structures/'
         $count = 0
+        $rules = 0
         try {
             foreach ($entry in $archive.Entries) {
                 $name = $entry.FullName -replace '\\', '/'
-                if (-not $name.StartsWith($prefix) -or $name.EndsWith('/') -or $name.Contains('..')) { continue }
-                $dest = Join-Path $target ($name.Substring($prefix.Length) -replace '/', '\')
+                if ($name.EndsWith('/') -or $name.Contains('..')) { continue }
+                $dest = $null
+                if ($wantPlans -and $name.StartsWith($prefix)) {
+                    $dest = Join-Path $target ($name.Substring($prefix.Length) -replace '/', '\')
+                    $count++
+                } elseif ($wantRules -and ($name -eq 'behavior_packs/vanilla/__brarchive/spawn_rules.brarchive' -or ($name.StartsWith('behavior_packs/vanilla/spawn_rules/') -and $name.EndsWith('.json')))) {
+                    $dest = Join-Path $rulesDir ($name.Substring($name.LastIndexOf('/') + 1))
+                    $rules++
+                }
+                if (-not $dest) { continue }
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
                 [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
-                $count++
             }
         } finally { $archive.Dispose() }
-        Say "Plans des structures installés ($count fichiers)."
+        if ($wantPlans) { Say "Plans des structures installés ($count fichiers)." }
+        if ($wantRules) {
+            if ($rules -gt 0) { Say "Règles d'apparition installées ($rules fichier(s))." } else { Warn 'Règles d''apparition introuvables dans le serveur officiel : valeurs de Basalt.' }
+        }
     } catch {
-        Warn "Plans des structures non installés ($($_.Exception.Message)) : structures faites à la main."
-        Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue
+        Warn "Fichiers officiels non installés ($($_.Exception.Message)) : structures et règles d'apparition de Basalt."
+        if ($wantPlans) { Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($wantRules) { Remove-Item $rulesDir -Recurse -Force -ErrorAction SilentlyContinue }
     } finally {
         Remove-Item $zip -Force -ErrorAction SilentlyContinue
     }

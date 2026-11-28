@@ -75,6 +75,21 @@ pub fn smelt_result(short: &str) -> Option<(&'static str, bool, bool)> {
     }
 }
 
+/// Expérience gagnée par objet cuit, en sortant le résultat du four (valeurs des recettes du
+/// jeu ; un reste fractionnaire donne un point de plus, au hasard).
+pub fn smelt_xp(result_short: &str) -> f32 {
+    match result_short {
+        "netherite_scrap" => 2.0,
+        "gold_ingot" | "diamond" | "emerald" | "green_dye" => 1.0,
+        "iron_ingot" | "copper_ingot" => 0.7,
+        "cooked_beef" | "cooked_porkchop" | "cooked_chicken" | "cooked_mutton" | "cooked_rabbit" | "cooked_cod" | "cooked_salmon" | "baked_potato" | "hardened_clay" => 0.35,
+        "redstone" | "brick" => 0.3,
+        "lapis_lazuli" | "quartz" => 0.2,
+        "charcoal" | "sponge" => 0.15,
+        _ => 0.1,
+    }
+}
+
 pub struct FurnaceTile {
     kind: TileType,
     inventory: FurnaceInventory,
@@ -193,6 +208,10 @@ impl Tile for FurnaceTile {
             self.cook = self.cook.saturating_sub(2);
         }
         before != (self.burn_left, self.cook)
+    }
+
+    fn lit(&self) -> Option<bool> {
+        Some(self.burn_left > 0)
     }
 
     /// Jauges affichées : cuisson et combustible restant.

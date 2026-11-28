@@ -846,13 +846,19 @@ end)
 #[test]
 fn data_files_cannot_fill_the_disk_nor_reach_devices() {
     let code = r#"
-server.command("remplir", function()
-  local bloc = string.rep("x", 1024 * 1024)
-  server.append("gros.txt", bloc)
-  local petits = 0
-  for i = 1, 2500 do if server.write("f" .. i .. ".txt", "a") then petits = petits + 1 end end
-  local ok = 0
-  for i = 1, 100 do if server.append("gros.txt", bloc) then ok = ok + 1 end end
+-- (en plusieurs commandes : chacune a sa propre limite de temps, et une machine chargée
+-- ne fait pas échouer le test)
+local bloc = string.rep("x", 1024 * 1024)
+local petits, ok, suivant = 0, 0, 1
+server.command("remplir1", function()
+  if suivant == 1 then server.append("gros.txt", bloc) end
+  for i = suivant, suivant + 499 do if server.write("f" .. i .. ".txt", "a") then petits = petits + 1 end end
+  suivant = suivant + 500
+end)
+server.command("remplir2", function()
+  for i = 1, 20 do if server.append("gros.txt", bloc) then ok = ok + 1 end end
+end)
+server.command("remplir3", function()
   local remplace = server.write("gros.txt", "petit")
   local apres = server.append("f1.txt", bloc)
   server.setMotd(ok .. "|" .. petits .. "|" .. tostring(remplace) .. "|" .. tostring(apres))
@@ -874,7 +880,10 @@ end)
         m.take_actions(),
         vec![Action::SetMotd("con=false,NUL.txt=false,dossier/aux.json=false,com1=false,LPT9.log=false,console.txt=true,nulle.txt=true".into())]
     );
-    m.run_command("remplir", &[]);
+    // (2 500 petits fichiers en cinq fois, 100 ajouts d'un Mo en cinq fois)
+    for c in ["remplir1", "remplir1", "remplir1", "remplir1", "remplir1", "remplir2", "remplir2", "remplir2", "remplir2", "remplir2", "remplir3"] {
+        m.run_command(c, &[]);
+    }
     // 2000 fichiers par lancement (gros.txt et les deux du test précédent compris) ; 64 Mo au plus : après 1 Mo et les
     // petits fichiers, 62 ajouts d'un Mo passent, pas le suivant ; réécrire un fichier
     // en plus petit libère la place

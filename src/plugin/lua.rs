@@ -921,17 +921,19 @@ unsafe extern "C" fn l_setblocks(l: L) -> c_int {
     }
 }
 
-/// `server.blockState(nom)` : état par défaut d'un bloc (« stone » ou « minecraft:stone »).
+/// `server.blockState(nom)` : état par défaut d'un bloc (« stone » ou « minecraft:stone »),
+/// ou un état précis : « minecraft:sweet_berry_bush[growth=3] ».
 unsafe extern "C" fn l_block_state(l: L) -> c_int {
     let c = ctx(l);
     let name = match arg_str(c, l, 1) {
         Some(n) => n.trim().to_lowercase(),
         None => return 0,
     };
-    let full = if name.contains(':') { name } else { format!("minecraft:{}", name) };
-    match c.info.blocks.as_ref().and_then(|b| b.defaults.get(&full)) {
+    let bare = name.split('[').next().unwrap_or("");
+    let full = if bare.contains(':') { name } else { format!("minecraft:{}", name) };
+    match c.info.blocks.as_ref().and_then(|b| b.state_from_spec(&full)) {
         Some(s) => {
-            (c.api.pushinteger)(l, *s as i64);
+            (c.api.pushinteger)(l, s as i64);
             1
         }
         None => 0,

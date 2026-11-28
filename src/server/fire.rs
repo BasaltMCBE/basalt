@@ -35,7 +35,7 @@ fn fire_slice((x, y, z): (i32, i32, i32)) -> u64 {
 const AROUND: [(i32, i32, i32); 6] = [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)];
 
 impl Server {
-    fn block_is(&self, state: u32, wanted: &[&str]) -> bool {
+    pub(super) fn block_is(&self, state: u32, wanted: &[&str]) -> bool {
         self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| wanted.contains(&n.trim_start_matches("minecraft:"))).unwrap_or(false)
     }
 
@@ -353,7 +353,8 @@ impl Server {
     /// l'air libre il le retrouve vite. La respiration aquatique l'en dispense.
     pub(super) fn air_tick(&mut self) {
         let water = self.world.generator().blocks.water;
-        let mut changed: Vec<(SocketAddr, i64, i32, bool, i64)> = Vec::new();
+        // (indicateurs joints seulement quand la tête entre dans l'eau ou en sort)
+        let mut changed: Vec<(SocketAddr, i64, i32, Option<bool>, i64)> = Vec::new();
         let mut drowned: Vec<SocketAddr> = Vec::new();
         for (addr, c) in self.clients.iter_mut().filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none()) {
             let head = (c.pos.0.floor() as i32, c.pos.1.floor() as i32, c.pos.2.floor() as i32);
@@ -370,14 +371,26 @@ impl Server {
             } else if !under {
                 c.air = (c.air + 25).min(300);
             }
-            if c.air != before {
-                changed.push((*addr, c.id, c.air.max(0), under, (c.burn_until > 0) as i64 | Self::posture_flags(c) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 }));
+            // Les indicateurs (nage comprise) ne partent que quand la tête plonge ou ressort.
+            // Les joindre à chaque bouffée d'air renvoyait au jeu un « il nage » déjà périmé :
+            // le joueur qui sortait de l'eau sur une marche d'un bloc était remis à la nage,
+            // couché, et ne pouvait pas y monter.
+            let flip = (under != c.shown_under).then_some(under);
+            c.shown_under = under;
+            if c.air != before || flip.is_some() {
+                changed.push((*addr, c.id, c.air.max(0), flip, (c.burn_until > 0) as i64 | Self::posture_flags(c) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 }));
             }
         }
-        for (addr, id, air, under, extra) in changed {
-            // (l'indicateur « respire » retiré : c'est lui qui fait apparaître les bulles)
-            let flags = (bedrock::OWN_PLAYER_FLAGS | extra) & !(if under { 1i64 << 35 } else { 0 });
-            self.send(&addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(flags)), (7, bedrock::Meta::Short(air as i16))]));
+        for (addr, id, air, flip, extra) in changed {
+            let packet = match flip {
+                Some(under) => {
+                    // (l'indicateur « respire » retiré : c'est lui qui fait apparaître les bulles)
+                    let flags = (bedrock::OWN_PLAYER_FLAGS | extra) & !(if under { 1i64 << 35 } else { 0 });
+                    bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(flags)), (7, bedrock::Meta::Short(air as i16))])
+                }
+                None => bedrock::set_actor_data(id, &[(7, bedrock::Meta::Short(air as i16))]),
+            };
+            self.send(&addr, bedrock::ID_SET_ACTOR_DATA, &packet);
         }
         for addr in drowned {
             self.hurt(&addr, 2.0, Cause::Drown);

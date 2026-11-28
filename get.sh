@@ -183,8 +183,14 @@ fi
 # pris une seule fois dans le serveur officiel de Mojang, téléchargé depuis minecraft.net.
 # Ils ne sont pas publiés avec Basalt (ils appartiennent à Mojang). BASALT_NO_STRUCTURES=1
 # pour s'en passer : les structures sont alors faites à la main.
-if [ ! -e structures ] && [ ! -e structures.zip ] && [ -z "${BASALT_NO_STRUCTURES:-}" ]; then
-    say "Plans officiels des structures : téléchargement du serveur de Mojang (une seule fois)."
+# Du même téléchargement : les règles d'apparition des créatures (dossier spawn_rules ;
+# BASALT_NO_SPAWN_RULES=1 pour garder les valeurs écrites dans Basalt).
+WANT_PLANS=0
+WANT_RULES=0
+if [ ! -e structures ] && [ ! -e structures.zip ] && [ -z "${BASALT_NO_STRUCTURES:-}" ]; then WANT_PLANS=1; fi
+if [ ! -e spawn_rules ] && [ -z "${BASALT_NO_SPAWN_RULES:-}" ]; then WANT_RULES=1; fi
+if [ "$WANT_PLANS" = 1 ] || [ "$WANT_RULES" = 1 ]; then
+    say "Plans des structures et règles d'apparition officiels : téléchargement du serveur de Mojang (une seule fois)."
     say "En le téléchargeant, vous acceptez le CLUF de Minecraft : https://www.minecraft.net/eula"
     LINKS=$(curl -sSfL --proto '=https' -A "Mozilla/5.0" "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links" 2>/dev/null || true)
     BDS_URL=$(printf '%s' "$LINKS" | tr '{}' '\n\n' | grep '"serverBedrockLinux"' | sed -n 's/.*"downloadUrl" *: *"\([^"]*\)".*/\1/p' | head -n 1)
@@ -193,31 +199,52 @@ if [ ! -e structures ] && [ ! -e structures.zip ] && [ -z "${BASALT_NO_STRUCTURE
         *) BDS_URL="" ;;
     esac
     if [ -z "$BDS_URL" ]; then
-        warn "Adresse du serveur officiel introuvable : structures faites à la main (réessayez avec ./update.sh)."
+        warn "Adresse du serveur officiel introuvable : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)."
     elif ! curl -sSfL --proto '=https' -A "Mozilla/5.0" -o "$TMP/bds.zip" "$BDS_URL"; then
-        warn "Téléchargement du serveur officiel impossible : structures faites à la main (réessayez avec ./update.sh)."
+        warn "Téléchargement du serveur officiel impossible : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)."
     else
         mkdir -p "$TMP/bds"
         EXTRACTED=0
         if command -v unzip >/dev/null 2>&1; then
-            unzip -qo "$TMP/bds.zip" 'behavior_packs/vanilla/structures/*' -d "$TMP/bds" && EXTRACTED=1
+            unzip -qo "$TMP/bds.zip" 'behavior_packs/vanilla/structures/*' 'behavior_packs/vanilla/__brarchive/spawn_rules.brarchive' 'behavior_packs/vanilla/spawn_rules/*' -d "$TMP/bds" >/dev/null 2>&1 || true
+            # (code 11 : un des motifs absent de l'archive, les autres sont extraits)
+            [ -d "$TMP/bds/behavior_packs" ] && EXTRACTED=1
         elif command -v python3 >/dev/null 2>&1; then
             python3 - "$TMP/bds.zip" "$TMP/bds" <<'EOF' && EXTRACTED=1
 import sys, zipfile, os
 z = zipfile.ZipFile(sys.argv[1])
 for n in z.namelist():
-    if n.startswith("behavior_packs/vanilla/structures/") and ".." not in n and not n.endswith("/"):
+    keep = n.startswith("behavior_packs/vanilla/structures/") or n == "behavior_packs/vanilla/__brarchive/spawn_rules.brarchive" or (n.startswith("behavior_packs/vanilla/spawn_rules/") and n.endswith(".json"))
+    if keep and ".." not in n and not n.endswith("/"):
         z.extract(n, sys.argv[2])
 EOF
         fi
-        if [ "$EXTRACTED" = 1 ] && [ -d "$TMP/bds/behavior_packs/vanilla/structures" ]; then
-            rm -rf ./structures.new
-            mv "$TMP/bds/behavior_packs/vanilla/structures" ./structures.new
-            mv ./structures.new ./structures
-            ok "Plans des structures installés ($(find structures -name '*.nbt' | wc -l) fichiers)."
-        else
-            warn "Impossible d'extraire les plans (installez unzip : sudo apt install unzip)."
+        V="$TMP/bds/behavior_packs/vanilla"
+        if [ "$EXTRACTED" != 1 ]; then
+            warn "Impossible d'extraire les fichiers officiels (installez unzip : sudo apt install unzip)."
         fi
+        if [ "$EXTRACTED" = 1 ] && [ "$WANT_PLANS" = 1 ]; then
+            if [ -d "$V/structures" ]; then
+                rm -rf ./structures.new
+                mv "$V/structures" ./structures.new
+                mv ./structures.new ./structures
+                ok "Plans des structures installés ($(find structures -name '*.nbt' | wc -l) fichiers)."
+            else
+                warn "Plans des structures introuvables dans le serveur officiel : structures faites à la main."
+            fi
+        fi
+        if [ "$EXTRACTED" = 1 ] && [ "$WANT_RULES" = 1 ]; then
+            mkdir -p ./spawn_rules
+            [ -f "$V/__brarchive/spawn_rules.brarchive" ] && cp "$V/__brarchive/spawn_rules.brarchive" ./spawn_rules/
+            [ -d "$V/spawn_rules" ] && cp "$V"/spawn_rules/*.json ./spawn_rules/ 2>/dev/null
+            if [ -n "$(ls -A ./spawn_rules 2>/dev/null)" ]; then
+                ok "Règles d'apparition installées ($(ls ./spawn_rules | wc -l) fichier(s))."
+            else
+                rmdir ./spawn_rules
+                warn "Règles d'apparition introuvables dans le serveur officiel : valeurs de Basalt."
+            fi
+        fi
+        rm -rf "$TMP/bds"
         rm -f "$TMP/bds.zip"
     fi
 fi

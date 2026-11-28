@@ -9,6 +9,11 @@ use std::path::Path;
 pub struct Config {
     pub server_name: String,
     pub sub_motd: String,
+    /// Langue des messages du serveur (`server.language`), celle des joueurs dont la langue
+    /// du jeu n'est pas traduite
+    pub language: String,
+    /// Fuseau des heures du journal (`server.timezone`) : auto, UTC, +01:00…
+    pub timezone: String,
     pub ip: String,
     pub port: u16,
     pub max_players: u32,
@@ -52,6 +57,10 @@ pub struct Config {
     pub identity_domain: String,
     pub identity_cpk_jwk: bool,
     pub movement_check: bool,
+    /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
+    /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
+    /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
+    pub freeze_after: std::time::Duration,
     pub show_players: bool,
     /// Animaux (vaches, cochons, moutons, poules) autour des joueurs
     pub spawn_animals: bool,
@@ -101,6 +110,8 @@ impl Default for Config {
         Config {
             server_name: "Serveur Basalt".into(),
             sub_motd: "Basalt".into(),
+            language: "en".into(),
+            timezone: "auto".into(),
             ip: "0.0.0.0".into(),
             port: 19132,
             max_players: 20,
@@ -131,6 +142,7 @@ impl Default for Config {
             identity_domain: "basalt.local".into(),
             identity_cpk_jwk: true,
             movement_check: true,
+            freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
             spawn_monsters: true,
@@ -245,6 +257,12 @@ const YML: &str = "\
 server:
   # Seconde ligne affichée dans la liste des serveurs
   sub-motd: \"Basalt\"
+  # Langue des messages (en, fr, ou un fichier ajouté dans le dossier lang). Chaque joueur
+  # reçoit ceux du jeu dans la langue de son jeu quand Basalt l'a ; sinon, celle-ci
+  language: en
+  # Fuseau horaire des heures du journal : auto (celui du système, heure d'été comprise),
+  # UTC, ou un décalage comme +01:00
+  timezone: auto
 
 network:
   # Port UDP de la liaison WebRTC (transport NetherNet) : à ouvrir aussi dans le pare-feu
@@ -712,6 +730,8 @@ impl Config {
         let on = |k: &str, d: bool| map.get(k).and_then(|v| truth(v)).unwrap_or(d);
         c.server_name = text_of("server.name", &c.server_name);
         c.sub_motd = text_of("server.sub-motd", &c.sub_motd);
+        c.language = text_of("server.language", &c.language);
+        c.timezone = text_of("server.timezone", &c.timezone);
         c.ip = text_of("network.ip", &c.ip);
         c.game_version = text_of("versions.game-version", &c.game_version);
         c.gamemode = text_of("server.gamemode", &c.gamemode);

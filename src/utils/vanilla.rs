@@ -43,6 +43,7 @@ vanilla! {
     fall_damage, "fall-damage", "Les dégâts de chute.";
     fire_damage, "fire-damage", "Les dégâts du feu et de la lave.";
     drowning, "drowning", "La noyade des joueurs et des créatures.";
+    block_damage, "block-damage", "Le cactus, le bloc de magma et les buissons de baies blessent ; on étouffe la tête dans un bloc.";
     pvp, "pvp", "Les joueurs peuvent se blesser entre eux.";
     daylight_burn, "daylight-burn", "Zombies et squelettes brûlent au soleil.";
     lightning, "lightning", "La foudre tombe pendant les orages.";

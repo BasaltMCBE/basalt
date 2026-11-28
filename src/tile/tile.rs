@@ -41,6 +41,25 @@ pub trait Tile {
         None
     }
 
+    /// Four allumé (vrai) ou éteint ; None pour ce qui n'est pas un four.
+    fn lit(&self) -> Option<bool> {
+        None
+    }
+
+    /// Données à montrer aux joueurs (BlockActorData) pour que le bloc s'affiche bien : tête
+    /// tournée, bannière colorée. None : le bloc s'affiche seul.
+    fn client_tag(&self, _pos: (i32, i32, i32)) -> Option<Tag> {
+        None
+    }
+
+    /// Ruche : les abeilles rentrées, (ticks avant de ressortir, chargée de nectar).
+    fn bees(&self) -> Option<&Vec<(u32, bool)>> {
+        None
+    }
+    fn bees_mut(&mut self) -> Option<&mut Vec<(u32, bool)>> {
+        None
+    }
+
     /// État propre à sauvegarder, en plus de l'inventaire : (clé NBT, valeur).
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
         Vec::new()
@@ -189,6 +208,29 @@ impl Tile for SignTile {
             self.set_text(text);
         }
     }
+    /// Le texte montré aux joueurs : face avant (la face arrière reste vide).
+    fn client_tag(&self, pos: (i32, i32, i32)) -> Option<Tag> {
+        let side = |text: &str| {
+            Tag::compound(vec![
+                ("Text", Tag::string(text)),
+                ("TextOwner", Tag::string("")),
+                ("SignTextColor", Tag::Int(-16_777_216)),
+                ("IgnoreLighting", Tag::Byte(0)),
+                ("HideGlowOutline", Tag::Byte(0)),
+                ("PersistFormatting", Tag::Byte(1)),
+            ])
+        };
+        Some(Tag::compound(vec![
+            ("id", Tag::string("Sign")),
+            ("x", Tag::Int(pos.0)),
+            ("y", Tag::Int(pos.1)),
+            ("z", Tag::Int(pos.2)),
+            ("FrontText", side(&self.text)),
+            ("BackText", side("")),
+            ("IsWaxed", Tag::Byte(0)),
+            ("isMovable", Tag::Byte(1)),
+        ]))
+    }
 }
 
 /// Lit : sa couleur (0 blanc … 14 rouge, 15 noir), celle de l'objet qui l'a posé.
@@ -211,6 +253,165 @@ impl Tile for BedTile {
         if let ("color", Some(c)) = (key, value.as_i64()) {
             self.color = c.clamp(0, 15) as u8;
         }
+    }
+}
+
+/// Abeilles dans une ruche (ou un nid) : trois au plus.
+#[derive(Default)]
+pub struct BeehiveTile {
+    pub bees: Vec<(u32, bool)>,
+}
+
+/// Abeilles qu'une ruche peut abriter
+pub const HIVE_ROOM: usize = 3;
+
+impl Tile for BeehiveTile {
+    fn tile_type(&self) -> TileType {
+        TileType::Beehive
+    }
+    fn network_id(&self) -> &'static str {
+        "Beehive"
+    }
+    fn bees(&self) -> Option<&Vec<(u32, bool)>> {
+        Some(&self.bees)
+    }
+    fn bees_mut(&mut self) -> Option<&mut Vec<(u32, bool)>> {
+        Some(&mut self.bees)
+    }
+    /// Le temps passe pour les abeilles rentrées (elles ne ressortent qu'au feu vert du serveur)
+    fn tick(&mut self, _ctx: &mut dyn TileContext) -> bool {
+        for bee in self.bees.iter_mut() {
+            bee.0 = bee.0.saturating_sub(1);
+        }
+        false
+    }
+    fn save_extra(&self) -> Vec<(&'static str, Tag)> {
+        let list: Vec<Tag> = self.bees.iter().map(|(t, n)| Tag::compound(vec![("Ticks", Tag::Int(*t as i32)), ("Nectar", Tag::Byte(*n as i8))])).collect();
+        vec![("BasaltBees", if list.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(list) })]
+    }
+    fn load_extra(&mut self, key: &str, value: &Tag) {
+        if key == "BasaltBees" {
+            for bee in value.as_list().unwrap_or(&[]).iter().take(HIVE_ROOM) {
+                let ticks = bee.get("Ticks").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 24_000) as u32;
+                let nectar = bee.get("Nectar").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+                self.bees.push((ticks, nectar));
+            }
+        }
+    }
+}
+
+/// Tête de créature. Sa sorte est celle de son bloc (`skeleton_skull`, `zombie_head`…) ; le
+/// jeu attend aussi `SkullType`, et pour une tête posée au sol son orientation (`Rotation`,
+/// en degrés, par seizièmes de tour). Noms et types des champs : ceux de PocketMine (MobHead).
+#[derive(Default)]
+pub struct SkullTile {
+    pub kind: i8,
+    /// Orientation au sol, de 0 à 15
+    pub rot: u8,
+}
+
+/// `SkullType` d'après le nom du bloc (numérotation du jeu, celle de PocketMine).
+pub fn skull_kind(short: &str) -> i8 {
+    match short {
+        "wither_skeleton_skull" => 1,
+        "zombie_head" => 2,
+        "player_head" => 3,
+        "creeper_head" => 4,
+        "dragon_head" => 5,
+        "piglin_head" => 6,
+        _ => 0,
+    }
+}
+
+impl Tile for SkullTile {
+    fn tile_type(&self) -> TileType {
+        TileType::Skull
+    }
+    fn network_id(&self) -> &'static str {
+        "Skull"
+    }
+    fn save_extra(&self) -> Vec<(&'static str, Tag)> {
+        vec![("SkullType", Tag::Byte(self.kind)), ("Rotation", Tag::Float(self.rot as f32 * 22.5))]
+    }
+    fn load_extra(&mut self, key: &str, value: &Tag) {
+        match key {
+            "SkullType" => self.kind = value.as_i64().unwrap_or(0).clamp(0, 6) as i8,
+            "Rotation" => {
+                let deg = match value {
+                    Tag::Float(f) => *f as f64,
+                    other => other.as_i64().unwrap_or(0) as f64,
+                };
+                if deg.is_finite() {
+                    self.rot = ((deg * 16.0 / 360.0 + 0.5).floor() as i64 & 15) as u8;
+                }
+            }
+            "Rot" => self.rot = (value.as_i64().unwrap_or(0) & 15) as u8,
+            _ => {}
+        }
+    }
+    fn client_tag(&self, pos: (i32, i32, i32)) -> Option<Tag> {
+        Some(Tag::compound(vec![
+            ("id", Tag::string("Skull")),
+            ("x", Tag::Int(pos.0)),
+            ("y", Tag::Int(pos.1)),
+            ("z", Tag::Int(pos.2)),
+            ("SkullType", Tag::Byte(self.kind)),
+            ("Rotation", Tag::Float(self.rot as f32 * 22.5)),
+            ("MouthMoving", Tag::Byte(0)),
+            ("MouthTickCount", Tag::Int(0)),
+            ("isMovable", Tag::Byte(1)),
+        ]))
+    }
+}
+
+/// Bannière. `Base` : sa couleur, numérotée à l'envers comme la variante de l'objet bannière
+/// (0 noire… 15 blanche), si bien que `Base` vaut la variante de l'objet posé. Les motifs
+/// (`Patterns`) d'une bannière venue d'un monde du jeu sont gardés et renvoyés tels quels ;
+/// Basalt ne garde pas de données dans les objets, une bannière cassée rend sa couleur seule.
+#[derive(Default)]
+pub struct BannerTile {
+    pub base: i32,
+    /// 0 normale, 1 bannière de pillard
+    pub kind: i32,
+    pub patterns: Option<Tag>,
+}
+
+impl Tile for BannerTile {
+    fn tile_type(&self) -> TileType {
+        TileType::Banner
+    }
+    fn network_id(&self) -> &'static str {
+        "Banner"
+    }
+    fn save_extra(&self) -> Vec<(&'static str, Tag)> {
+        let mut out = vec![("Base", Tag::Int(self.base)), ("Type", Tag::Int(self.kind))];
+        if let Some(p) = &self.patterns {
+            out.push(("Patterns", p.clone()));
+        }
+        out
+    }
+    fn load_extra(&mut self, key: &str, value: &Tag) {
+        match key {
+            "Base" => self.base = value.as_i64().unwrap_or(0).clamp(0, 15) as i32,
+            "Type" => self.kind = value.as_i64().unwrap_or(0).clamp(0, 1) as i32,
+            "Patterns" if value.as_list().map(|l| l.len() <= 16).unwrap_or(false) => self.patterns = Some(value.clone()),
+            _ => {}
+        }
+    }
+    fn client_tag(&self, pos: (i32, i32, i32)) -> Option<Tag> {
+        let mut fields = vec![
+            ("id", Tag::string("Banner")),
+            ("x", Tag::Int(pos.0)),
+            ("y", Tag::Int(pos.1)),
+            ("z", Tag::Int(pos.2)),
+            ("Base", Tag::Int(self.base)),
+            ("Type", Tag::Int(self.kind)),
+            ("isMovable", Tag::Byte(1)),
+        ];
+        if let Some(p) = &self.patterns {
+            fields.push(("Patterns", p.clone()));
+        }
+        Some(Tag::compound(fields))
     }
 }
 
@@ -244,6 +445,9 @@ pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
         TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => Box::new(super::furnace::FurnaceTile::new(kind)),
         TileType::Sign => Box::new(SignTile::new()),
         TileType::Bed => Box::new(BedTile::default()),
+        TileType::Beehive => Box::new(BeehiveTile::default()),
+        TileType::Skull => Box::new(SkullTile::default()),
+        TileType::Banner => Box::new(BannerTile::default()),
         TileType::EnderChest => Box::new(GenericTile { kind }),
         TileType::Other => return None,
     })
@@ -265,14 +469,20 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::BrewingStand => "BrewingStand",
         TileType::Sign => "Sign",
         TileType::Bed => "Bed",
+        TileType::Beehive => "Beehive",
+        TileType::Skull => "Skull",
+        TileType::Banner => "Banner",
         TileType::Other => "Other",
     }
 }
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 13] = [
+    const ALL: [TileType; 16] = [
         TileType::Bed,
+        TileType::Beehive,
+        TileType::Skull,
+        TileType::Banner,
         TileType::Chest, TileType::Barrel, TileType::ShulkerBox, TileType::EnderChest, TileType::Furnace, TileType::BlastFurnace, TileType::Smoker,
         TileType::Hopper, TileType::Dispenser, TileType::Dropper, TileType::BrewingStand, TileType::Sign,
     ];

@@ -1685,7 +1685,9 @@ impl Vanilla {
                 if roll < 100 && (on_grass || ground == p.named.get("podzol").copied().unwrap_or(0)) {
                     named("fern")
                 } else if roll < 110 && biome != B::SnowyTaiga && on_grass {
-                    named("sweet_berry_bush")
+                    // (comme dans le jeu, les buissons naissent poussés, avec leurs baies : à leur
+                    // premier stade ils ne donnaient rien et ne piquaient pas)
+                    named("sweet_berry_bush[growth=3]").or_else(|| named("sweet_berry_bush"))
                 } else if roll < 115 && on_grass {
                     named("brown_mushroom")
                 } else {

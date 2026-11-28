@@ -71,7 +71,8 @@ Ces plans appartiennent à Mojang : ils ne sont pas publiés avec Basalt. L'inst
 récupère toute seule, une fois : elle télécharge le serveur officiel depuis minecraft.net
 (ce qui revient à accepter le [CLUF de Minecraft](https://www.minecraft.net/eula)), en
 garde le dossier `behavior_packs/vanilla/structures` (rangé dans `structures` à côté de
-Basalt) et jette le reste. `BASALT_NO_STRUCTURES=1` pour s'en passer. On peut aussi les
+Basalt) et ses règles d'apparition (rangées dans `spawn_rules`, voir plus bas), et jette le
+reste. `BASALT_NO_STRUCTURES=1` pour se passer des plans. On peut aussi les
 copier soi-même : dossier `structures`, ou archive `structures.zip`, à côté de
 `server.properties`. Le journal du démarrage indique combien de plans ont été chargés.
 Les lits gardent leur couleur ; les bannières des plans ne sont pas posées, et les
@@ -237,6 +238,27 @@ groupes de 2 à 4. Les espèces que ces fichiers ne décrivent pas (chèvre, gre
 abeille, squelette des marais, créatures du Nether) gardent des valeurs choisies d'après le
 jeu. Le moteur du jeu ajoute ses propres limites de population, que Basalt approche par sa
 limite de créatures par joueur.
+
+**Lire les règles du jeu elles-mêmes.** Ces valeurs sont écrites dans le code de Basalt, mais
+Basalt lit les fichiers du jeu s'ils sont dans un dossier `spawn_rules` à côté du serveur.
+Ils appartiennent à Mojang et ne sont pas publiés avec Basalt : l'installation et la mise à
+jour les récupèrent toutes seules, une fois, dans le même téléchargement du serveur
+officiel que les plans des structures (l'archive
+`behavior_packs/vanilla/__brarchive/spawn_rules.brarchive`). `BASALT_NO_SPAWN_RULES=1`
+pour s'en passer. On peut aussi y poser soi-même des fichiers `.json`, ceux d'un pack de
+comportement par exemple. Au démarrage, le
+journal l'annonce (`Règles d'apparition : 43 créatures lues depuis spawn_rules`). Les fichiers
+sont lus par ordre alphabétique : un fichier qui décrit une créature déjà lue la remplace.
+
+Ce qui est lu, pour les animaux, les monstres de la surface et des grottes, et la vie de
+l'eau : le poids (`weight`), la taille des groupes (`herd`), le filtre de biome
+(`biome_filter` : `has_biome_tag`, `is_snow_covered`, `all_of`, `any_of`, `none_of`), le
+lieu (`spawns_on_surface`, `spawns_underground`, `spawns_underwater`), la hauteur
+(`height_filter`), la densité de la vie de l'eau (`density_limit`) et les remplacements
+(`permute_type`, le zombie villageois). Les étiquettes des biomes viennent de
+`data/biome_definitions.nbt`, fourni avec Basalt ; sous terre, c'est le biome de la surface
+qui compte. La lumière, le bloc du sol, la difficulté, les patrouilles et le Nether suivent
+toujours les règles de Basalt, comme les créatures que ces fichiers ne décrivent pas.
 
 ### Comment la lumière est calculée
 

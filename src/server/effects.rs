@@ -204,7 +204,7 @@ impl Server {
         let Some(c) = self.clients.get(addr) else { return };
         let (id, sneaking, sprinting) = (c.id, c.sneaking, c.sprinting);
         let extra = (on as i64) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 };
-        let own = bedrock::OWN_PLAYER_FLAGS | extra | Self::posture_flags(c);
+        let own = Self::own_flags(c) | extra;
         self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]));
         let packet = bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(Self::remote_flags(sneaking, sprinting) | extra))]);
         let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();

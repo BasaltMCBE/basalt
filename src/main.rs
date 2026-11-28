@@ -58,6 +58,98 @@ fn install_signals() {
 #[cfg(not(any(unix, windows)))]
 fn install_signals() {}
 
+/// `basalt capture --compare` : compare, clé par clé, le modèle relevé auprès du vrai jeu
+/// (`logs/client-data.b64`) et le modèle fabriqué, sans écrire les valeurs qui identifient le
+/// joueur (identifiants, skin) : types, tailles, réglages anodins. Résultat dans le journal de
+/// la capture (logs/capture.log).
+fn compare_models() {
+    basalt::log::init_capture_file();
+    let real = match std::fs::read_to_string("logs/client-data.b64") {
+        Ok(r) => r,
+        Err(e) => {
+            error!("Modèle du vrai jeu introuvable (logs/client-data.b64) : {}", e);
+            basalt::log::flush();
+            return;
+        }
+    };
+    let made = basalt::tools::capture::synthetic_client_payload("1.26.65", 7);
+    let a = basalt::tools::capture::describe_model(&real);
+    let b = basalt::tools::capture::describe_model(&made);
+    info!("Comparaison des modèles (vrai jeu / fabriqué), sans valeurs personnelles :");
+    let mut keys: Vec<&String> = a.iter().map(|(k, _)| k).chain(b.iter().map(|(k, _)| k)).collect();
+    keys.sort();
+    keys.dedup();
+    for k in keys {
+        let x = a.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str()).unwrap_or("(absent)");
+        let y = b.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str()).unwrap_or("(absent)");
+        if x == y {
+            info!("  = {} : {}", k, x);
+        } else {
+            warn!("  ≠ {} : vrai jeu {} / fabriqué {}", k, x, y);
+        }
+    }
+    basalt::log::flush();
+}
+
+/// `basalt gen-palette <mojang-blocks.json> [palette précédente] [sortie]` (voir
+/// `tools/gen_palette.rs`). Code de sortie : 0 si tout est sûr, 3 si des états de blocs
+/// nouveaux sont à vérifier, 1 en cas d'erreur.
+fn gen_palette(args: &[String]) -> i32 {
+    let Some(list) = args.first() else {
+        eprintln!("Usage : basalt gen-palette <mojang-blocks.json> [palette précédente, data/block_palette.nbt] [sortie, block_palette.nbt]");
+        return 2;
+    };
+    let previous = args.get(1).map(String::as_str).unwrap_or("data/block_palette.nbt");
+    let output = args.get(2).map(String::as_str).unwrap_or("block_palette.nbt");
+    let run = || -> Result<basalt::tools::gen_palette::Report, String> {
+        let json = std::fs::read_to_string(list).map_err(|e| format!("{} : {}", list, e))?;
+        let old = basalt::nbt::load_file(Path::new(previous))?.ok_or_else(|| format!("{} introuvable", previous))?;
+        let (palette, report) = basalt::tools::gen_palette::generate(&json, &old)?;
+        basalt::nbt::save_file(Path::new(output), &palette).map_err(|e| format!("{} : {}", output, e))?;
+        Ok(report)
+    };
+    match run() {
+        Ok(r) => {
+            println!("Palette écrite dans {} : {} blocs, {} états", output, r.blocks, r.states);
+            if !r.added.is_empty() {
+                println!("Blocs nouveaux ({}) : {}", r.added.len(), r.added.join(", "));
+            }
+            if !r.kept.is_empty() {
+                println!("Gardés de la palette précédente, absents de la liste ({}) : {}", r.kept.len(), r.kept.join(", "));
+            }
+            if r.unchecked.is_empty() {
+                0
+            } else {
+                println!("À vérifier : états de blocs nouveaux pris avec toutes les valeurs de la liste ({}) :", r.unchecked.len());
+                for (b, s) in &r.unchecked {
+                    println!("  {} : {}", b, s);
+                }
+                3
+            }
+        }
+        Err(e) => {
+            eprintln!("Palette non produite : {}", e);
+            1
+        }
+    }
+}
+
+/// Si le dossier courant n'a pas de dossier `data` mais que celui du programme en a un
+/// (liens symboliques suivis), s'y place. Renvoie le nouveau dossier, ou rien si on reste.
+fn server_dir() -> Option<std::path::PathBuf> {
+    if Path::new("data").is_dir() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    let here = std::env::current_dir().ok().and_then(|d| d.canonicalize().ok());
+    if here.as_deref() == Some(dir.as_path()) || !dir.join("data").is_dir() {
+        return None;
+    }
+    std::env::set_current_dir(&dir).ok()?;
+    Some(dir)
+}
+
 /// Lit server.properties, démarre le serveur et la console, puis tourne jusqu'à l'arrêt.
 fn main() {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
@@ -69,6 +161,11 @@ fn main() {
         capture(&args[2..]);
         basalt::log::flush();
         return;
+    }
+    // « basalt gen-palette mojang-blocks.json » : la palette des blocs produite à partir de la
+    // liste publiée par Mojang (bedrock-samples), sans démarrer le serveur
+    if args.get(1).map(|a| a == "gen-palette").unwrap_or(false) {
+        std::process::exit(gen_palette(&args[2..]));
     }
     // « basalt encrypt-pack monpack.mcpack » : chiffre un pack, sans démarrer le serveur
     if args.get(1).map(|a| a == "encrypt-pack").unwrap_or(false) {
@@ -90,6 +187,10 @@ fn main() {
         }
         return;
     }
+    // Lancé ailleurs que dans son dossier (double-clic dans le Finder de macOS : le Terminal
+    // s'ouvre dans le dossier personnel) : il se place dans le dossier du programme, avant
+    // d'écrire quoi que ce soit, pour ne pas semer server.properties, worlds/ et logs/ ailleurs
+    let moved_to = server_dir();
     basalt::console::init();
     // La flèche du haut retrouve aussi les commandes des sessions précédentes
     basalt::console::load_history(Path::new("logs/console-history.txt"));
@@ -102,7 +203,19 @@ fn main() {
         Some(build) if !build.is_empty() => info!("Basalt {} ({}) — serveur Minecraft Bedrock", basalt::VERSION, build),
         _ => info!("Basalt {} — serveur Minecraft Bedrock", basalt::VERSION),
     }
+    if let Some(dir) = &moved_to {
+        info!("Dossier du serveur : {}", dir.display());
+    }
     let cfg = Config::load(Path::new("server.properties"));
+    // Fuseau des heures du journal, langues des messages (fichiers du dossier lang en plus)
+    if !basalt::log::set_timezone(&cfg.timezone) {
+        warn!("Fuseau horaire « {} » non compris (auto, UTC ou +01:00) : celui du système", cfg.timezone);
+    }
+    let extra = basalt::lang::load_dir(Path::new("lang"));
+    if !extra.is_empty() {
+        info!("Langues lues dans lang/ : {}", extra.join(", "));
+    }
+    basalt::lang::set_default(&cfg.language);
     info!(
         "Versions acceptées : Bedrock {} à {} (protocoles {} à {})",
         basalt::versions::name(cfg.min_protocol),
@@ -142,18 +255,50 @@ fn main() {
 }
 
 /// `basalt capture [adresse] [port]` : enregistre les données du jeu auprès d'un serveur officiel.
+///
+/// `--synthetic <version du jeu>` : sans le modèle d'un vrai jeu (`logs/client-data.b64`), avec
+/// des données client fabriquées (machine de compilation, tâche automatique).
 fn capture(args: &[String]) {
-    let host = args.first().map(|s| s.as_str()).unwrap_or("127.0.0.1");
-    let port: u16 = args.get(1).and_then(|p| p.parse().ok()).unwrap_or(19132);
+    let mut positional: Vec<&str> = Vec::new();
+    let mut synthetic: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--compare" {
+            compare_models();
+            return;
+        }
+        if a == "--synthetic" {
+            synthetic = Some(it.next().cloned().unwrap_or_else(|| "1.26.65".to_string()));
+        } else {
+            positional.push(a);
+        }
+    }
+    let host = positional.first().copied().unwrap_or("127.0.0.1");
+    let port: u16 = positional.get(1).and_then(|p| p.parse().ok()).unwrap_or(19132);
     basalt::log::init_capture_file();
+    // Modèle des données client : celui d'un vrai jeu, ou un fabriqué
+    let model = match &synthetic {
+        Some(version) => {
+            let path = Path::new("logs/client-data-synthetic.b64");
+            let _ = std::fs::create_dir_all("logs");
+            if let Err(e) = std::fs::write(path, basalt::tools::capture::synthetic_client_payload(version, 7)) {
+                error!("Capture impossible : {} ({})", path.display(), e);
+                return;
+            }
+            info!("Données client fabriquées (version du jeu {})", version);
+            path
+        }
+        None => Path::new("logs/client-data.b64"),
+    };
     info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 16, RakNet, avec témoin, objet au sol, téléportation, terrain et dimensions)", host, port);
     // Le témoin repart avant le joueur de la capture (20 s contre 35 s en jeu) : celui-ci reçoit
     // alors aussi le paquet qui retire un joueur de la liste.
     // Un second faux joueur, le « témoin », entre d'abord et reste en jeu : le serveur officiel
     // enverra alors au joueur de la capture le paquet qui fait apparaître un autre joueur.
     let witness_host = host.to_string();
+    let witness_model = model.to_path_buf();
     let witness = std::thread::spawn(move || {
-        basalt::tools::capture_rak::run_as(&witness_host, port, None, Path::new("logs/client-data.b64"), "BasaltTemoin", std::time::Duration::from_secs(20), ("", ""))
+        basalt::tools::capture_rak::run_as(&witness_host, port, None, &witness_model, "BasaltTemoin", std::time::Duration::from_secs(20), ("", ""))
     });
     std::thread::sleep(std::time::Duration::from_secs(8));
     info!("==================================================================================");
@@ -187,7 +332,7 @@ fn capture(args: &[String]) {
     let mut result = Err("aucun essai".to_string());
     for (label, mid, xid) in attempts.iter() {
         info!("Joueur de capture : essai avec {}", label);
-        result = basalt::tools::capture_rak::run_as(host, port, Some(Path::new("data")), Path::new("logs/client-data.b64"), "BasaltCapture", std::time::Duration::from_secs(60), (mid, xid));
+        result = basalt::tools::capture_rak::run_as(host, port, Some(Path::new("data")), model, "BasaltCapture", std::time::Duration::from_secs(60), (mid, xid));
         match &result {
             // Tout refus au moment du login : on passe à l'identité suivante
             Err(e) if e.contains("Login") => warn!("Refusé ({}) : essai suivant", e),

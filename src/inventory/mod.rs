@@ -22,7 +22,7 @@ pub use self::base_inventory::BaseInventory;
 pub use self::containers::{ArmorInventory, ChestInventory, CraftingGrid, CraftingResultInventory, FurnaceInventory, PlayerCursorInventory, PlayerOffHandInventory};
 pub use self::inventory::Inventory;
 pub use self::player_inventory::{HeldSlot, PlayerInventory, HOTBAR_SIZE};
-pub use self::player_windows::PlayerWindows;
+pub use self::player_windows::{PlayerWindows, ENDER_SLOTS};
 pub use self::transaction::{protocol_name, resolve, Action, Target};
 pub use crate::item::{ItemStack, MAX_STACK};
 

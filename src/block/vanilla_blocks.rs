@@ -381,6 +381,15 @@ impl VanillaBlocks {
         if short == "bed" {
             return Box::new(WithTile { base, tile: TileType::Bed, item: renamed });
         }
+        if short.ends_with("_head") || short.ends_with("_skull") {
+            return Box::new(WithTile { base, tile: TileType::Skull, item: renamed });
+        }
+        if short == "standing_banner" || short == "wall_banner" {
+            return Box::new(WithTile { base, tile: TileType::Banner, item: renamed });
+        }
+        if short == "beehive" || short == "bee_nest" {
+            return Box::new(WithTile { base, tile: TileType::Beehive, item: renamed });
+        }
         if has_other_tile(short) {
             return Box::new(WithTile { base, tile: TileType::Other, item: renamed });
         }

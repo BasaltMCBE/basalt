@@ -10,8 +10,8 @@ mod furnace;
 mod tile;
 mod tile_map;
 
-pub use self::furnace::{fuel_time, smelt_result, FurnaceTile};
-pub use self::tile::{create, ContainerTile, GenericTile, SignTile, Tile, TileContext};
+pub use self::furnace::{fuel_time, smelt_result, smelt_xp, FurnaceTile};
+pub use self::tile::{create, skull_kind, BannerTile, BeehiveTile, ContainerTile, GenericTile, SignTile, SkullTile, Tile, TileContext, HIVE_ROOM};
 pub use self::tile_map::TileMap;
 
 #[cfg(test)]

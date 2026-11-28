@@ -20,6 +20,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 ## 2. Administration
 
 - [x] Console, journaux, `status`, `timings`
+- [x] Fuseau horaire du journal (`timezone` : celui du système par défaut)
+- [x] Langues (`lang/`, anglais par défaut, chaque joueur dans la langue de son jeu) : arrivées, départs, morts, refus de connexion, erreurs de commande
+- [ ] Langues : réponses des commandes, menus, formulaires, journal de la console
 - [x] Opérateurs, liste blanche, `kick`
 - [x] Permissions
 - [x] Installation et mise à jour par script (Linux, Windows, macOS)
@@ -36,7 +39,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
 - [ ] Bannissements (joueur, adresse)
 - [ ] Sauvegardes planifiées
-- [ ] Règles du jeu (`/gamerule`) et difficulté
+- [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo) et difficulté
 
 ## 3. Monde
 
@@ -46,11 +49,15 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Cycle jour et nuit
 - [x] Générateurs de terrain écrits en Lua
 - [x] Météo : pluie, orage et foudre, cycle naturel, `/weather`
-- [ ] Nether et End, portails
+- [x] Terrain du Nether et de l'End (générateurs `nether` et `end`)
+- [x] Portails du Nether et de l'End qui s'allument et s'éteignent ; le plugin décide où ils mènent (`PlayerPortalEvent`)
+- [ ] Nether et End jouables d'eux-mêmes : passage par les portails sans plugin, retour, position correspondante
 - [x] Mondes multiples (ouverts à la fois, `/world`, API des plugins)
-- [x] Mondes au format du jeu (LevelDB) : enregistrement, ouverture d'un monde du jeu ou d'un `.mcworld` (blocs ; coffres et créatures à venir)
-- [ ] Monuments océaniques, bastions, forteresses
+- [x] Mondes au format du jeu (LevelDB) : enregistrement, ouverture d'un monde du jeu ou d'un `.mcworld` (blocs, coffres, fours, panneaux et créatures ; bannières, têtes et autres blocs à données gardés tels quels sans être gérés)
+- [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
+- [ ] Monuments océaniques, forteresses du Nether, bastions, forts (stronghold), cités de l'End, trésors enfouis
 - [ ] Lacs, aquifères, filons géants de fer et de cuivre
+- [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 
 ## 4. Blocs et physique
 
@@ -69,6 +76,12 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [ ] Glace et neige qui fondent
+- [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
+- [ ] Entonnoirs, distributeurs, droppers : ils s'ouvrent et gardent leurs objets, mais ne font rien (pas de redstone)
+- [ ] Crafter : écran pas encore géré
+- [x] Bannières (au sol et au mur, couleur gardée) et têtes (sorte, orientation au sol)
+- [ ] Motifs des bannières (métier à tisser) : les objets ne gardent pas encore de données
+- [ ] Livres écrits (livre et plume), puis lutrin
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
 ## 5. Joueur
@@ -82,7 +95,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Expérience et niveaux, orbes
 - [x] Dormir pour passer la nuit, point de réapparition au lit
 - [x] Effets de potion
-
+- [x] Dégâts de l'environnement : cactus, bloc de magma, buissons de baies, étouffement dans un bloc (`block-damage`)
 ## 6. Objets et inventaires
 
 - [x] Inventaire, objets au sol, `/give`, `/clear`
@@ -97,13 +110,16 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Règles des enchantements (objets acceptés, exclusions), semelles givrantes, fortune sur le gravier, les feuilles et les cultures
 - [ ] Table d'enchantement, enclume, livres enchantés ; enchantements de trident, d'arbalète et de pêche
 - [x] Arc
-- [ ] Arbalète, trident, bouclier
 - [x] Arbalète (charge rapide, tir multiple)
+- [ ] Bouclier
 - [x] Section `gameplay` de `basalt.yml` : chaque mécanique du jeu se coupe d'une ligne
 - [x] `server.properties` aux réglages de PocketMine-MP, `basalt.yml` structuré pour le reste
 - [x] Plugins à la PocketMine : `plugin.yml`, `src/`, `resources/`, `plugin_data/`, événements seulement
 - [x] Animaux dans les enclos des villages
-- [ ] Créatures manquantes : abeille, allay, renard, ocelot, perroquet, panda, ours polaire, tortue, grenouille, chameau, tatou, renifleur, chauve-souris, calmar, poissons, dauphin, axolotl, golem de neige, marchand ambulant, évocateur, ravageur, gardien…
+- [x] Autres créatures : abeille, allay, renard, ocelot, perroquet, panda, ours polaire, tortue, grenouille et têtard, chameau, tatou, renifleur, chauve-souris, calmars, poissons, dauphin, axolotl, golem de neige, marchand ambulant, évocateur, ravageur, squelette des marais, warden, piglins, hoglin, zoglin, arpenteur, cube de magma, endermite, chevaux squelette et zombie
+- [ ] Créatures encore absentes : gardien et gardien ancien, vex, breeze, shulker, creaking
+- [x] Abeilles : ruches et nids adoptés, butinage, retour la nuit et sous la pluie, miel (cisailles, flacon), colère sans feu de camp, pollinisation des cultures
+- [x] Expérience à chaque naissance (une orbe de 1 à 7 points, si un joueur est à 10 blocs)
 - [x] Trident et ses enchantements, noyés armés
 - [x] Pêche (poissons, rebuts, trésors ; appât et chance de la mer)
 - [ ] Ateliers : tailleur de pierre, métier à tisser, table de forgeron
@@ -134,9 +150,12 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Feu sur les blocs et les créatures
 - [x] Effets des joueurs : `/effect`, plugins, affichage chez le joueur
 - [ ] Ralentissement de la flèche du vagabond
+- [x] Taux d'apparition, tailles de groupe et densités tirés des règles du jeu (`spawn_rules`)
+- [x] Fichiers `spawn_rules` du jeu ou d'un pack lus au démarrage (dossier `spawn_rules`)
 - [x] Apparition selon la lumière (grottes, torches qui protègent)
-- [ ] Créatures aquatiques
-- [ ] Boss : Ender Dragon, Wither, Warden
+- [x] Créatures aquatiques (poissons, calmars, dauphin, axolotl), apparition calée sur les règles du jeu
+- [x] Warden (onde sonique)
+- [ ] Boss : Ender Dragon, Wither
 - [ ] Raids de pillards
 - [x] Bateaux à deux places
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
@@ -150,16 +169,19 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Loups qui défendent leur maître, golems qui défendent le village
 - [ ] Coups critiques et temps de recharge
 - [x] Projectiles (flèches, boules de feu, potions)
-- [ ] Messages de mort complets
+- [x] Messages de mort selon la cause (chute, créature, joueur, feu, magie…)
+- [ ] Messages de mort complets (toutes les causes et variantes du jeu)
 
 ## 9. Commandes
 
 - [x] `/tp` `/gamemode` `/give` `/kill` `/time` `/summon`
 - [x] `/setblock` `/fill` `/locate` `/list` `/say`
 - [x] `/effect`
-- [ ] `/enchant` `/weather` `/xp`
+- [x] `/enchant` `/weather` `/gamerule` (cycle du jour et de la météo) `/clear` `/kick` `/op`
+- [ ] `/xp`
 - [ ] `/scoreboard` `/title` `/bossbar`
-- [ ] Sélecteurs (`@a`, `@p`, `@e`…) complets
+- [x] Sélecteurs simples : `@s`, `@p`, `@a`
+- [ ] Sélecteurs complets (`@e`, `@r`, arguments `[type=…, r=…]`)
 - [ ] Blocs de commande
 
 ## 10. Plugins (Lua)
@@ -170,8 +192,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Générateurs de terrain
 - [x] Minuteries, données enregistrées, `config.yml`
 - [x] Plugins fournis : EasyEdit, Archipel
-- [ ] Inventaires et coffres personnalisés
-- [ ] Formulaires (menus à boutons)
+- [x] Inventaires et coffres personnalisés (`server.inventory`), objets nommés et décrits
+- [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
 - [x] Modifier les objets et les blocs du jeu (butin, dégâts, durabilité, chute…)
 - [x] Objets créés : aliments, armes, menu créatif et groupes
@@ -195,12 +217,13 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Limites de débit et de taille par joueur
 - [x] Paquets malformés, bombes de décompression, inondations
 - [x] Contrôle des déplacements, fabrication et échanges vérifiés
+- [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
 - [ ] Anti-triche : portée des coups, vitesse de minage
 
 ## 13. Qualité et versions
 
 - [x] Tests automatiques et faux client de bout en bout
-- [x] Journal des changements et versions publiées sur GitHub
+- [x] Journal des changements et versions publiées sur GitHub (Linux, Windows, macOS)
 - [ ] Image Docker
 - [ ] Site de documentation
 - [ ] Version 1.0 : une survie complète, jouable de bout en bout

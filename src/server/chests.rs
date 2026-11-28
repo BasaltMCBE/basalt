@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// OpenSign : le jeu ouvre l'éditeur du panneau (identifiant de PocketMine, OPEN_SIGN_PACKET)
+const ID_OPEN_SIGN: u32 = 303;
+
 type Pos = (i32, i32, i32);
 
 /// Le son d'un bloc qui s'ouvre ou se ferme (nom sans `minecraft:`). Le jeu choisit lui-même
@@ -265,6 +268,140 @@ impl Server {
         }
         for (addr, packet) in out {
             self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// Ouvre le coffre de l'Ender de ce joueur, par le coffre de l'Ender en `pos` : ses 27
+    /// cases à lui, les mêmes quel que soit le coffre. Plusieurs joueurs peuvent ouvrir le
+    /// même coffre à la fois, chacun voyant son propre contenu.
+    pub(super) fn open_ender_chest(&mut self, addr: &SocketAddr, pos: Pos) {
+        const WINDOW: u8 = 2;
+        let slots = {
+            let next = &mut self.tile_net_id;
+            let Some(c) = self.clients.get_mut(addr) else { return };
+            // Numéros de pile propres au serveur, comme pour un coffre
+            for s in c.inv.ender.iter_mut().filter(|s| !s.is_empty()) {
+                *next = if *next >= i32::MAX - 1 { 1_000_000_000 } else { *next + 1 };
+                s.net_id = *next;
+            }
+            c.inv.open_window = WINDOW;
+            c.inv.block_is_furnace = false;
+            c.inv.block_pos = Some(pos);
+            c.inv.ender_open = true;
+            c.inv.block.slots = c.inv.ender.clone();
+            c.inv.ender.clone()
+        };
+        if self.cfg.debug {
+            info!("{} : ouverture du coffre de l'Ender en {} {} {}", addr, pos.0, pos.1, pos.2);
+        }
+        self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_block(WINDOW, 0, pos));
+        self.send_block_content(addr, &slots);
+        self.lid(pos, true);
+    }
+
+    /// Un four vient de s'allumer ou de s'éteindre : son bloc devient le four allumé (feu et
+    /// fumée, lumière) ou redevient éteint, tourné du même côté.
+    pub(super) fn furnace_lit(&mut self, pos: Pos, lit: bool) {
+        let Some(d) = self.data.clone() else { return };
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let Some(name) = d.block_name(state) else { return };
+        let short = name.trim_start_matches("minecraft:");
+        let base = short.trim_start_matches("lit_");
+        if !matches!(base, "furnace" | "blast_furnace" | "smoker") || short.starts_with("lit_") == lit {
+            return;
+        }
+        let wanted = if lit { format!("minecraft:lit_{}", base) } else { format!("minecraft:{}", base) };
+        let facing = match d.prop(state, "minecraft:cardinal_direction") {
+            Some(Prop::Str(f)) => format!("[minecraft:cardinal_direction={}]", f),
+            _ => String::new(),
+        };
+        let Some(next) = d.state_from_spec(&format!("{}{}", wanted, facing)).or_else(|| d.state_from_spec(&wanted)) else { return };
+        if next != state && self.world.set(pos.0, pos.1, pos.2, next) {
+            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, next), None);
+        }
+    }
+
+    /// Le joueur vient de sortir des objets cuits d'un four : l'expérience de leur cuisson
+    /// tombe à ses pieds, comme dans le jeu.
+    pub(super) fn furnace_taken(&mut self, addr: &SocketAddr, before: inventory::ItemStack, after: inventory::ItemStack) {
+        if before.is_empty() {
+            return;
+        }
+        let taken = if after.id == before.id { before.count.saturating_sub(after.count) } else { before.count };
+        if taken == 0 {
+            return;
+        }
+        let Some(name) = self.data.as_ref().and_then(|d| d.item_by_id(before.id)).map(|i| i.name.clone()) else { return };
+        let total = crate::tile::smelt_xp(name.trim_start_matches("minecraft:")) * taken as f32;
+        let mut xp = total.floor() as i32;
+        if self.mob_rng.unit() < (total - total.floor()) as f64 {
+            xp += 1;
+        }
+        let Some(at) = self.clients.get(addr).map(|c| (c.pos.0, c.pos.1 - crate::player::EYE_HEIGHT + 0.5, c.pos.2)) else { return };
+        self.drop_xp(at, xp);
+    }
+
+    /// Ouvre l'éditeur d'un panneau chez ce joueur (paquet OpenSign : position, face avant).
+    pub(super) fn open_sign_editor(&mut self, addr: &SocketAddr, pos: Pos) {
+        let mut w = bedrock::W::default();
+        w.vari32(pos.0);
+        w.vari32(pos.1);
+        w.vari32(pos.2);
+        w.0.push(1);
+        self.send(addr, ID_OPEN_SIGN, &w.0);
+    }
+
+    /// Clic droit sur un panneau : on en réécrit le texte (pas accroupi, comme dans le jeu).
+    pub(super) fn click_sign(&mut self, addr: &SocketAddr, pos: Pos) -> bool {
+        let is_sign = self.world.tiles.get(pos).map(|t| t.tile_type() == crate::block::TileType::Sign).unwrap_or(false);
+        let ok = self.clients.get(addr).map(|c| !c.sneaking && c.mode.can_build()).unwrap_or(false);
+        if !is_sign || !ok {
+            return false;
+        }
+        self.open_sign_editor(addr, pos);
+        true
+    }
+
+    /// Le jeu renvoie le panneau qu'on vient d'écrire (BlockActorData) : son texte est gardé et
+    /// montré à tous.
+    pub(super) fn on_sign_text(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let mut at = 0;
+        let (Some(x), Some(y), Some(z)) = (bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at)) else { return };
+        let pos = (x, y, z);
+        let Some(tag) = crate::nbt::read_network(body, &mut at) else { return };
+        let Some(c) = self.clients.get(addr) else { return };
+        let near = (c.pos.0 - x as f32 - 0.5).powi(2) + (c.pos.1 - y as f32 - 0.5).powi(2) + (c.pos.2 - z as f32 - 0.5).powi(2) <= 10.0 * 10.0;
+        if !near || !c.mode.can_build() {
+            return;
+        }
+        // Le texte de la face avant (ou l'ancien champ « Text »)
+        let mut text = tag.get("FrontText").and_then(|f| f.str_of("Text")).or_else(|| tag.str_of("Text")).unwrap_or("").to_string();
+        if self.world.tiles.get(pos).map(|t| t.tile_type()) != Some(crate::block::TileType::Sign) {
+            return;
+        }
+        // Écouteurs : annuler la réécriture, ou changer le texte
+        if self.plugins.listens("SignChangeEvent") {
+            let state = self.world.get(x, y, z);
+            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(state, pos)), ("text", Json::Str(text.clone()))];
+            let out = self.fire("SignChangeEvent", fields);
+            if cancelled(&out) {
+                // (le joueur voit déjà son texte : on lui renvoie l'ancien)
+                if let Some(c) = self.clients.get_mut(addr) {
+                    c.decor_seen.remove(&pos);
+                }
+                return;
+            }
+            if let Some(t) = out.as_ref().and_then(|v| v.get("text")).and_then(|t| t.as_str()) {
+                // (retours à la ligne gardés : un par ligne du panneau)
+                text = t.chars().filter(|c| *c == '\n' || !c.is_control()).take(512).collect();
+            }
+        }
+        let Some(tile) = self.world.tiles.get_mut(pos) else { return };
+        tile.load_extra("Text", &crate::nbt::Tag::string(&text));
+        self.world.tiles.dirty = true;
+        // (les joueurs le reçoivent au prochain passage de `sync_decor`)
+        for c in self.clients.values_mut() {
+            c.decor_seen.remove(&pos);
         }
     }
 }

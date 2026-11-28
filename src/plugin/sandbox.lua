@@ -850,6 +850,7 @@ local EVENTS = {
   ServerCommandEvent = { cancellable = true, fields = { { "command", "string", true } } },
   BlockBreakEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "drops", "drops", true } } },
   BlockPlaceEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" } } },
+  SignChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "text", "string", true } } },
   PlayerInteractEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "action", "number" } } },
   EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" } } },
   PlayerDeathEvent = { fields = { { "player", "player" }, { "deathMessage", "string", true }, { "keepInventory", "boolean", true } } },
@@ -883,7 +884,7 @@ local EVENTS = {
 -- Événements « enfants » : un écouteur de EntityDamageByEntityEvent ne reçoit que les dégâts
 -- causés par un autre joueur (et un écouteur de EntityDamageEvent reçoit tout).
 local CHILDREN = { EntityDamageByEntityEvent = { parent = "EntityDamageEvent", when = function(d) return d.damager ~= nil end } }
-EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM" }
+EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM", CAUSE_STARVATION = "STARVATION", CAUSE_MAGIC = "MAGIC", CAUSE_FIRE = "FIRE", CAUSE_FIRE_TICK = "FIRE_TICK", CAUSE_DROWNING = "DROWNING", CAUSE_CONTACT = "CONTACT", CAUSE_SUFFOCATION = "SUFFOCATION" }
 PlayerInteractEvent = { LEFT_CLICK_BLOCK = 0, RIGHT_CLICK_BLOCK = 1 }
 
 -- Petit encodeur JSON pour rendre l'état modifié au serveur

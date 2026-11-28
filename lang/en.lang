@@ -1,0 +1,68 @@
+# Basalt — English messages (default language).
+# Format: key=value. {0}, {1}… are replaced by the message's values (player names…).
+# § codes are Minecraft colors. A file with the same name in the server's « lang » folder
+# overrides these lines; a new file (de.lang, es.lang…) adds a language. Players get the
+# language of their game when Basalt has it, otherwise the server's (language in basalt.yml).
+
+player.joined=§8[§a+§8] §f{0} §7joined the game
+player.left=§8[§c-§8] §f{0} §7left the game
+
+death.fall={0} hit the ground too hard
+death.void={0} fell out of the world
+death.player={0} was slain by {1}
+death.generic={0} died
+death.hunger={0} starved to death
+death.poison={0} died of poison
+death.magic={0} was killed by magic
+death.fire={0} burned to death
+death.drown={0} drowned
+death.mob={0} was slain by {1}
+death.cactus={0} was pricked to death
+death.magma={0} discovered the floor was lava
+death.berries={0} was poked to death by a sweet berry bush
+death.wall={0} suffocated in a wall
+
+command.no_permission=§cYou do not have permission to use this command.
+command.unknown=§cUnknown command: /{0}
+
+login.whitelist=This server is whitelisted: you are not on the list.
+login.refused=Connection refused.
+login.full=The server is full.
+login.name_taken=A player with this name is already online.
+
+# Killers, as Basalt names them in French (key) and their name in this language
+killer.un zombie=Zombie
+killer.une araignée=Spider
+killer.un squelette=Skeleton
+killer.un creeper=Creeper
+killer.un blaze=Blaze
+killer.un cube de magma=Magma Cube
+killer.un dauphin=Dolphin
+killer.un enderman=Enderman
+killer.un ghast=Ghast
+killer.un hoglin=Hoglin
+killer.un noyé=Drowned
+killer.un ours polaire=Polar Bear
+killer.un phantom=Phantom
+killer.un piglin=Piglin
+killer.un piglin barbare=Piglin Brute
+killer.un piglin zombifié=Zombified Piglin
+killer.un pillard=Pillager
+killer.un poisson d'argent=Silverfish
+killer.un ravageur=Ravager
+killer.un slime=Slime
+killer.un squelette des marais=Bogged
+killer.un vagabond=Stray
+killer.un vindicateur=Vindicator
+killer.un warden=Warden
+killer.un wither squelette=Wither Skeleton
+killer.un zoglin=Zoglin
+killer.un zombie momifié=Husk
+killer.un zombie-villageois=Zombie Villager
+killer.un évocateur=Evoker
+killer.une abeille=Bee
+killer.une araignée venimeuse=Cave Spider
+killer.une endermite=Endermite
+killer.une sorcière=Witch
+killer.une chèvre=Goat
+killer.la foudre=Lightning

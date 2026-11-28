@@ -8,6 +8,7 @@ pub mod inflate;
 pub mod image;
 pub mod deflate;
 pub mod json;
+pub mod lang;
 pub mod yaml;
 pub mod console;
 pub mod crash;

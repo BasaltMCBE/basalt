@@ -162,6 +162,10 @@ function Event:setDrops(butin) end
 function Event:getMessage() end
 ---@param texte string
 function Event:setMessage(texte) end
+---@return string texte du panneau, une ligne par retour à la ligne (SignChangeEvent)
+function Event:getText() end
+---@param texte string
+function Event:setText(texte) end
 ---@return string
 function Event:getJoinMessage() end
 ---@param texte string "" : aucun message
@@ -272,7 +276,7 @@ function Form:send(joueur) end
 ---| "PlayerDataSaveEvent" | "PlayerDisconnectEvent"
 ---| "PlayerLoginEvent" | "PlayerJoinEvent" | "PlayerQuitEvent" | "PlayerChatEvent"
 ---| "PlayerCommandPreprocessEvent" | "ServerCommandEvent" | "BlockBreakEvent" | "BlockPlaceEvent"
----| "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
+---| "SignChangeEvent" | "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
 ---| "PlayerRespawnEvent" | "PlayerDropItemEvent" | "EntityItemPickupEvent" | "PlayerGameModeChangeEvent"
 ---| "ProjectileHitEvent" | "ExplosionEvent"
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
@@ -583,6 +587,6 @@ function server.removeNpcs() end
 GameMode = { SURVIVAL = 0, CREATIVE = 1, ADVENTURE = 2, SPECTATOR = 3 }
 EventPriority = { LOWEST = "LOWEST", LOW = "LOW", NORMAL = "NORMAL", HIGH = "HIGH", HIGHEST = "HIGHEST", MONITOR = "MONITOR" }
 PlayerInteractEvent = { LEFT_CLICK_BLOCK = 0, RIGHT_CLICK_BLOCK = 1 }
-EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM" }
+EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM", CAUSE_STARVATION = "STARVATION", CAUSE_MAGIC = "MAGIC", CAUSE_FIRE = "FIRE", CAUSE_FIRE_TICK = "FIRE_TICK", CAUSE_DROWNING = "DROWNING", CAUSE_CONTACT = "CONTACT", CAUSE_SUFFOCATION = "SUFFOCATION" }
 ---@type table<string, string> couleurs et styles du chat (TextFormat.GREEN, RED, GOLD…)
 TextFormat = {}

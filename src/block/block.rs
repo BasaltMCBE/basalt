@@ -123,6 +123,12 @@ pub enum TileType {
     Sign,
     /// Lit : sa couleur
     Bed,
+    /// Ruche ou nid d'abeilles : les abeilles qui y sont rentrées
+    Beehive,
+    /// Tête de créature : sa sorte et son orientation au sol
+    Skull,
+    /// Bannière : sa couleur (et ses motifs, pour celles venues d'un monde du jeu)
+    Banner,
     /// Bloc qui a des données propres que le serveur ne gère pas encore en détail
     /// (lit, bannière, tête, pot de fleurs, balise, générateur…)
     Other,

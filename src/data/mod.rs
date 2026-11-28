@@ -36,11 +36,48 @@ pub enum Prop {
 }
 
 /// Noms des blocs pour les plugins (qui tournent sur leur propre fil) : état -> nom, et nom
-/// -> état par défaut.
+/// -> état par défaut ; et de quoi trouver un état d'après ses propriétés.
 #[derive(Default)]
 pub struct BlockNames {
     pub names: HashMap<u32, String>,
     pub defaults: HashMap<String, u32>,
+    /// Tous les états de chaque bloc
+    pub states: HashMap<String, Vec<u32>>,
+    /// Propriétés de chaque état
+    pub props: HashMap<u32, Vec<(String, Prop)>>,
+}
+
+impl BlockNames {
+    /// État d'un bloc décrit par un texte : `minecraft:sweet_berry_bush[growth=3]` (sans
+    /// crochets : l'état par défaut). Une propriété ou une valeur inconnue donne `None`.
+    pub fn state_from_spec(&self, spec: &str) -> Option<u32> {
+        let (name, props) = split_spec(spec);
+        let base = *self.defaults.get(name)?;
+        if props.is_empty() {
+            return Some(base);
+        }
+        let mut wanted = self.props.get(&base)?.clone();
+        for (key, value) in props {
+            wanted.iter_mut().find(|(k, _)| *k == key)?.1 = value;
+        }
+        self.states.get(name)?.iter().copied().find(|s| self.props.get(s) == Some(&wanted))
+    }
+}
+
+/// `nom[clé=valeur,…]` -> (nom, propriétés) ; un nombre devient une valeur entière.
+fn split_spec(spec: &str) -> (&str, Vec<(&str, Prop)>) {
+    let (name, props) = match spec.find('[') {
+        Some(i) => (&spec[..i], spec[i + 1..].trim_end_matches(']')),
+        None => (spec, ""),
+    };
+    let props = props
+        .split(',')
+        .filter_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            Some((k.trim(), v.trim().parse::<i32>().map(Prop::Int).unwrap_or_else(|_| Prop::Str(v.trim().trim_matches('"').to_string()))))
+        })
+        .collect();
+    (name, props)
 }
 
 #[derive(Clone)]
@@ -348,21 +385,11 @@ impl GameData {
     /// État d'un bloc décrit par un texte : `minecraft:pink_petals[growth=3,direction=north]`
     /// (sans crochets : l'état par défaut). Une propriété inconnue donne `None`.
     pub fn state_from_spec(&self, spec: &str) -> Option<u32> {
-        let (name, props) = match spec.find('[') {
-            Some(i) => (&spec[..i], spec[i + 1..].trim_end_matches(']')),
-            None => (spec, ""),
-        };
+        let (name, changes) = split_spec(spec);
         let base = self.default_state(name)?;
-        if props.is_empty() {
+        if changes.is_empty() {
             return Some(base);
         }
-        let changes: Vec<(&str, Prop)> = props
-            .split(',')
-            .filter_map(|kv| {
-                let (k, v) = kv.split_once('=')?;
-                Some((k.trim(), v.trim().parse::<i32>().map(Prop::Int).unwrap_or_else(|_| Prop::Str(v.trim().to_string()))))
-            })
-            .collect();
         self.with_props(base, &changes)
     }
 
@@ -371,6 +398,8 @@ impl GameData {
         BlockNames {
             names: self.block_names.clone(),
             defaults: self.block_states.iter().filter_map(|(n, s)| s.first().map(|d| (n.clone(), *d))).collect(),
+            states: self.block_states.clone(),
+            props: self.state_props.clone(),
         }
     }
 
@@ -403,6 +432,13 @@ impl GameData {
                 "redstone" => "redstone_wire",
                 "string" => "trip_wire",
                 "sweet_berries" => "sweet_berry_bush",
+                "banner" => "standing_banner",
+                // Panneaux : l'objet « oak_sign » pose « standing_sign » (« darkoak » en un mot)
+                "oak_sign" => "standing_sign",
+                "dark_oak_sign" => "darkoak_standing_sign",
+                other if other.ends_with("_sign") && !other.ends_with("_hanging_sign") => {
+                    return self.default_state(&format!("minecraft:{}_standing_sign", other.trim_end_matches("_sign")));
+                }
                 "glow_berries" => "cave_vines",
                 "cocoa_beans" => "cocoa",
                 "repeater" => "unpowered_repeater",
@@ -422,6 +458,17 @@ impl GameData {
             "grass_block" | "grass_path" | "farmland" | "mycelium" | "podzol" => "minecraft:dirt",
             "stone" => "minecraft:cobblestone",
             "bedrock" | "air" | "fire" | "water" | "lava" | "flowing_water" | "flowing_lava" => return None,
+            "standing_banner" | "wall_banner" => "minecraft:banner",
+            "standing_sign" | "wall_sign" => "minecraft:oak_sign",
+            "darkoak_standing_sign" | "darkoak_wall_sign" => "minecraft:dark_oak_sign",
+            n if n.ends_with("_standing_sign") || (n.ends_with("_wall_sign") && !n.ends_with("hanging_sign")) => {
+                let wood = n.trim_end_matches("_standing_sign").trim_end_matches("_wall_sign");
+                return self.item(&format!("{}_sign", wood)).map(|i| i.id);
+            }
+            // (un four allumé rend un four)
+            "lit_furnace" => "minecraft:furnace",
+            "lit_blast_furnace" => "minecraft:blast_furnace",
+            "lit_smoker" => "minecraft:smoker",
             _ if short.ends_with("glass") || short.ends_with("glass_pane") || short.ends_with("leaves") => return None,
             _ => self.block_to_item.get(name).map(|s| s.as_str()).unwrap_or(name),
         };
@@ -480,6 +527,12 @@ mod tests {
         assert_eq!(d.drop_for_block(grass), d.item("dirt").map(|i| i.id));
         assert_eq!(d.drop_for_block(stone), d.item("cobblestone").map(|i| i.id));
         assert_eq!(d.drop_for_block(d.default_state("minecraft:glass").unwrap()), None);
+        // un four allumé, tourné à l'est, existe et rend un four éteint
+        for base in ["furnace", "blast_furnace", "smoker"] {
+            let lit = d.state_from_spec(&format!("minecraft:lit_{}[minecraft:cardinal_direction=east]", base)).expect(base);
+            assert_eq!(d.prop(lit, "minecraft:cardinal_direction"), Some(Prop::Str("east".into())));
+            assert_eq!(d.drop_for_block(lit), d.item(base).map(|i| i.id), "{}", base);
+        }
         // une porte : le bloc et l'objet portent des noms différents
         let door = d.item("acacia_door").unwrap().id;
         assert_eq!(d.block_name(d.block_for_item(door).unwrap()), Some("minecraft:acacia_door"));

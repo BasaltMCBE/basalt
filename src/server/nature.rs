@@ -337,10 +337,12 @@ impl Server {
                 if !(leans_here && !self.can_support(&d, here, &name)) && !lost_top {
                     continue;
                 }
-                if !self.world.set(n.0, n.1, n.2, air) {
+                // (une algue, une herbe marine laisse son eau derrière elle)
+                let gone = self.world.left_behind(n.0, n.1, n.2);
+                if !self.world.set(n.0, n.1, n.2, gone) {
                     continue;
                 }
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(n.0, n.1, n.2, air), None);
+                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(n.0, n.1, n.2, gone), None);
                 let centre = (n.0 as f32 + 0.5, n.1 as f32 + 0.5, n.2 as f32 + 0.5);
                 self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32));
                 // Un seul objet pour un bloc en deux moitiés : celle du bas le rend, sauf si
@@ -628,7 +630,7 @@ impl Server {
     }
 
     /// Change un bloc qui a poussé (les plugins peuvent s'y opposer) et l'annonce à tous.
-    fn grow_to(&mut self, (x, y, z): (i32, i32, i32), state: u32) -> bool {
+    pub(super) fn grow_to(&mut self, (x, y, z): (i32, i32, i32), state: u32) -> bool {
         if self.plugins.listens("BlockGrowEvent") {
             let out = self.fire("BlockGrowEvent", vec![("block", self.block_json(state, (x, y, z)))]);
             if cancelled(&out) {

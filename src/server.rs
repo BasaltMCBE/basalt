@@ -6,6 +6,8 @@ mod api;
 mod effects;
 mod boats;
 mod chests;
+mod contact;
+mod spawn_rules;
 mod menus;
 mod forms;
 mod fire;
@@ -196,9 +198,6 @@ const MAX_STEP: f32 = 5.0;
 const MAX_STEP_VERTICAL: f32 = 8.0;
 /// Les listes de joueurs visibles sont recalculées tous les N ticks.
 const VISIBILITY_EVERY: u64 = 5;
-/// Sans aucun mouvement reçu pendant ce temps, un joueur en jeu est tenu pour figé et coupé.
-/// Large : un jeu mis en pause ou réduit dans la barre des tâches se tait un moment.
-const FREEZE_AFTER: Duration = Duration::from_secs(60);
 /// Logins en attente de vérification ; au-delà, les nouveaux sont refusés poliment.
 const MAX_PENDING_LOGINS: usize = 512;
 
@@ -395,6 +394,14 @@ struct Client {
     sprinting: bool,
     /// Nage (sprint dans l'eau), d'après ce que son jeu annonce
     swimming: bool,
+    /// Langue de son jeu (`fr_fr`…), vide avant la connexion : celle du serveur
+    lang: String,
+    /// Tête sous l'eau, telle que son jeu l'a reçue en dernier (indicateur « respire »)
+    shown_under: bool,
+    /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
+    contact_at: Option<(f32, f32, f32)>,
+    /// Tours de suite passés la tête dans un bloc plein (étouffement)
+    in_wall: u8,
     /// Apparence annoncée par le jeu à la connexion (None : apparence par défaut)
     skin: Option<Arc<crate::player::Skin>>,
     /// Tick du dernier geste du bras relayé aux autres joueurs
@@ -469,6 +476,8 @@ struct Client {
     eating: Option<u64>,
     /// Lits de couleur déjà annoncés à ce joueur
     beds_seen: HashSet<(i32, i32, i32)>,
+    /// Têtes et bannières dont le joueur a reçu les données
+    decor_seen: HashSet<(i32, i32, i32)>,
     /// Coffres doubles déjà annoncés à ce joueur, et coffres dont l'union vient de changer
     pairs_seen: HashSet<(i32, i32, i32)>,
     pairs_stale: HashSet<(i32, i32, i32)>,
@@ -610,6 +619,10 @@ pub struct Server {
     orbs: HashMap<i64, survival::Orb>,
     /// Créatures blessées par une armure à épines, à traiter après leur tour : (créature, dégâts)
     thorned: Vec<(i64, f32)>,
+    /// Abeilles arrivées devant leur ruche ce tick : (créature, ruche, chargée de nectar)
+    bees_home: Vec<(i64, (i32, i32, i32), bool)>,
+    /// Règles d'apparition du jeu, si ses fichiers sont posés dans `spawn_rules`
+    spawn_rules: Option<std::sync::Arc<spawn_rules::SpawnRules>>,
     /// Crocs d'évocateur : (tick d'apparition, identifiant, position, lanceur)
     fangs: Vec<(u64, i64, (f32, f32, f32), i64)>,
     /// Bruits du tick pour les wardens : (où, qui, colère qu'il suscite)
@@ -806,6 +819,8 @@ enum Cause {
     Drown,
     /// Empoisonné (araignée venimeuse) : l'armure n'y fait rien, et il ne tue pas
     Poison,
+    /// Un bloc : cactus, magma, buisson de baies, étouffement (voir `contact`)
+    Block(contact::Hazard),
 }
 
 /// Sens d'un lit, du pied vers l'oreiller, d'après sa propriété `direction` (numérotation du
@@ -982,6 +997,8 @@ impl Server {
             leaves: HashMap::new(),
             orbs: HashMap::new(),
             thorned: Vec::new(),
+            bees_home: Vec::new(),
+            spawn_rules: spawn_rules::SpawnRules::load(std::path::Path::new("spawn_rules"), std::path::Path::new("data")).map(std::sync::Arc::new),
             fangs: Vec::new(),
             vibrations: Vec::new(),
             heard_later: Vec::new(),
@@ -1404,8 +1421,8 @@ impl Server {
         d.items.clear();
         d.kinds.clear();
         let name_of = |id: i16| self.data.as_ref().and_then(|g| g.item_by_id(id)).map(|i| i.name.clone());
-        let groups: [(&str, &[inventory::ItemStack]); 3] =
-            [("main", &c.inv.main.slots), ("armor", &c.inv.armor.slots), ("offhand", &c.inv.offhand.slots)];
+        let groups: [(&str, &[inventory::ItemStack]); 4] =
+            [("main", &c.inv.main.slots), ("armor", &c.inv.armor.slots), ("offhand", &c.inv.offhand.slots), ("ender", &c.inv.ender)];
         for (container, slots) in groups {
             for (i, s) in slots.iter().enumerate() {
                 if !s.is_empty() {
@@ -2662,7 +2679,10 @@ impl Server {
         };
         if let Some(def) = VanillaCommands::get(&command) {
             if def.op && !self.ops.is_op(&name) {
-                self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw("§cVous n'avez pas la permission d'utiliser cette commande."));
+                {
+                    let text = self.t(addr, "command.no_permission", &[]);
+                    self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
+                }
                 return;
             }
             if self.cfg.debug {
@@ -2674,14 +2694,18 @@ impl Server {
         }
         let args: Vec<&str> = parts.take(32).collect();
         if !self.plugins.commands().iter().any(|c| c.0 == command) {
-            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&format!("§cCommande inconnue : /{}", crate::log::clean(&command, 32))));
+            let text = self.t(addr, "command.unknown", &[crate::log::clean(&command, 32).as_str()]);
+            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             return;
         }
         // La permission exigée par le plugin.yml du plugin, si la commande en a une
         if let Some(node) = self.plugins.command_permission(&command) {
             let own = self.clients.get(addr).and_then(|c| c.data.as_ref()).map(|d| d.permissions.clone()).unwrap_or_default();
             if !permission::check(self.ops.is_op(&name), &own, &self.plugins.permissions(), &node) {
-                self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw("§cVous n'avez pas la permission d'utiliser cette commande."));
+                {
+                    let text = self.t(addr, "command.no_permission", &[]);
+                    self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
+                }
                 return;
             }
         }
@@ -2744,6 +2768,27 @@ impl Server {
     }
 
     /// Réponse à l'auteur d'une commande : dans son chat, ou dans la console.
+    /// Un texte des fichiers de langue (lang/) dans la langue de ce joueur (celle du serveur
+    /// s'il n'est pas là, ou si Basalt n'a pas la sienne).
+    fn t(&self, addr: &SocketAddr, key: &str, args: &[&str]) -> String {
+        let lang = self.clients.get(addr).map(|c| c.lang.as_str()).unwrap_or("");
+        crate::lang::tr(lang, key, args)
+    }
+
+    /// Les joueurs en jeu de tous les mondes (ceux qui reçoivent le tchat) et leur langue.
+    fn readers(&self) -> Vec<(SocketAddr, String)> {
+        self.everyone().into_iter().filter(|(_, _, c)| c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL).map(|(_, a, c)| (*a, c.lang.clone())).collect()
+    }
+
+    /// Un message des fichiers de langue à tous les joueurs, chacun dans sa langue.
+    fn broadcast_tr(&mut self, key: &str, args: &[String]) {
+        let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
+        let readers: Vec<(SocketAddr, String)> = self.readers().into_iter().map(|(a, lang)| (a, crate::lang::tr(&lang, key, &args))).collect();
+        for (a, text) in readers {
+            self.send(&a, bedrock::ID_TEXT, &bedrock::text_raw(&text));
+        }
+    }
+
     fn reply(&mut self, sender: Option<SocketAddr>, message: &str) {
         match sender {
             Some(addr) => self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&Self::styled(message))),
@@ -3674,6 +3719,34 @@ impl Server {
         }
     }
 
+    /// Annonce à chaque joueur les têtes et les bannières des chunks qu'il a reçus : sans
+    /// leurs données, le jeu dessine une tête de face et une bannière sans couleur.
+    fn sync_decor(&mut self) {
+        if self.world.tiles.decor().is_empty() {
+            return;
+        }
+        let mut out: Vec<(SocketAddr, Vec<u8>)> = Vec::new();
+        let decor: Vec<(i32, i32, i32)> = self.world.tiles.decor().iter().copied().collect();
+        for (addr, c) in self.clients.iter_mut() {
+            if !(c.joined && c.stage == Stage::InGame) {
+                continue;
+            }
+            let delivered = &c.delivered;
+            c.decor_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            for pos in &decor {
+                if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && !c.decor_seen.contains(pos) {
+                    if let Some(tag) = self.world.tiles.get(*pos).and_then(|t| t.client_tag(*pos)) {
+                        c.decor_seen.insert(*pos);
+                        out.push((*addr, bedrock::block_actor_data(*pos, &tag)));
+                    }
+                }
+            }
+        }
+        for (addr, packet) in out {
+            self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
+        }
+    }
+
     /// Annonce à chaque joueur la couleur des lits posés dans les chunks qu'il a reçus (le
     /// jeu dessine un lit rouge tant qu'il ne la connaît pas).
     fn sync_beds(&mut self) {
@@ -4016,6 +4089,7 @@ impl Server {
             Cause::Fall => !rules.fall_damage,
             Cause::Fire => !rules.fire_damage,
             Cause::Drown => !rules.drowning,
+            Cause::Block(_) => !rules.block_damage,
             Cause::Player(_) => !rules.pvp,
             _ => false,
         };
@@ -4061,6 +4135,9 @@ impl Server {
             Cause::Poison | Cause::Magic => ("MAGIC", None),
             Cause::Fire => ("FIRE_TICK", None),
             Cause::Drown => ("DROWNING", None),
+            Cause::Block(contact::Hazard::Cactus | contact::Hazard::Berries) => ("CONTACT", None),
+            Cause::Block(contact::Hazard::Magma) => ("FIRE", None),
+            Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
         };
         // server.on("damage") : faux annule le coup, un nombre le remplace
         if self.plugins.hears("damage") {
@@ -4102,19 +4179,21 @@ impl Server {
         if let Some(already) = shielded {
             amount = (amount - already).max(0.0);
         }
-        // L'armure absorbe une part des coups (pas la chute, la faim ni le vide), et s'use
-        if matches!(cause, Cause::Player(_) | Cause::Mob(_)) && amount > 0.0 {
+        // L'armure absorbe une part des coups (pas la chute, la faim, le vide ni l'étouffement),
+        // et s'use ; le cactus, le magma et les baies comptent comme des coups
+        let blow = matches!(cause, Cause::Player(_) | Cause::Mob(_) | Cause::Block(contact::Hazard::Cactus | contact::Hazard::Magma | contact::Hazard::Berries));
+        if blow && amount > 0.0 {
             amount = self.armour_takes(addr, amount);
         }
         // Armure enchantée : chaque point de protection retire 4 % (80 % au plus). La
         // protection vaut un point par niveau contre tout ; la protection contre le feu deux
         // contre le feu, la chute amortie trois contre les chutes, les protections contre les
         // projectiles et les explosions deux contre les leurs.
-        if matches!(cause, Cause::Player(_) | Cause::Mob(_) | Cause::Fire | Cause::Fall) && amount > 0.0 {
+        if (blow || matches!(cause, Cause::Fire | Cause::Fall)) && amount > 0.0 {
             use crate::item::enchant::{BLAST_PROTECTION, FEATHER_FALLING, FIRE_PROTECTION, PROJECTILE_PROTECTION, PROTECTION};
             let by = self.hurt_by;
             let points: u32 = self.clients.get(addr).map(|c| c.inv.armor.slots.iter().filter(|s| !s.is_empty()).map(|s| {
-                s.ench.level(PROTECTION) as u32 + if matches!(cause, Cause::Fire) { 2 * s.ench.level(FIRE_PROTECTION) as u32 } else { 0 } + if matches!(cause, Cause::Fall) { 3 * s.ench.level(FEATHER_FALLING) as u32 } else { 0 }
+                s.ench.level(PROTECTION) as u32 + if matches!(cause, Cause::Fire | Cause::Block(contact::Hazard::Magma)) { 2 * s.ench.level(FIRE_PROTECTION) as u32 } else { 0 } + if matches!(cause, Cause::Fall) { 3 * s.ench.level(FEATHER_FALLING) as u32 } else { 0 }
                     + if by == 1 { 2 * s.ench.level(PROJECTILE_PROTECTION) as u32 } else { 0 } + if by == 2 { 2 * s.ench.level(BLAST_PROTECTION) as u32 } else { 0 }
             }).sum()).unwrap_or(0);
             amount *= 1.0 - points.min(20) as f32 * 0.04;
@@ -4178,21 +4257,38 @@ impl Server {
             }
             _ => return,
         };
-        let message = match &cause {
-            Cause::Fall => format!("{} s'est écrasé au sol", name),
-            Cause::Void => format!("{} est tombé hors du monde", name),
+        // Message de mort : une clé des fichiers de langue (lang/), et le tueur
+        let (key, other, mob) = match &cause {
+            Cause::Fall => ("death.fall", None, false),
+            Cause::Void => ("death.void", None, false),
             Cause::Player(by) => {
                 let shown = self.addr_of(by).and_then(|a| self.clients.get(&a)).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or_else(|| by.clone());
-                format!("{} a été tué par {}", name, shown)
+                ("death.player", Some(shown), false)
             }
-            Cause::Command | Cause::Plugin => format!("{} est mort", name),
-            Cause::Hunger => format!("{} est mort de faim", name),
-            Cause::Poison => format!("{} est mort empoisonné", name),
-            Cause::Magic => format!("{} a été tué par magie", name),
-            Cause::Fire => format!("{} a brûlé vif", name),
-            Cause::Drown => format!("{} s'est noyé", name),
-            Cause::Mob(by) => format!("{} a été tué par {}", name, by),
+            Cause::Command | Cause::Plugin => ("death.generic", None, false),
+            Cause::Hunger => ("death.hunger", None, false),
+            Cause::Poison => ("death.poison", None, false),
+            Cause::Magic => ("death.magic", None, false),
+            Cause::Fire => ("death.fire", None, false),
+            Cause::Drown => ("death.drown", None, false),
+            Cause::Mob(by) => ("death.mob", Some(by.to_string()), true),
+            Cause::Block(contact::Hazard::Cactus) => ("death.cactus", None, false),
+            Cause::Block(contact::Hazard::Magma) => ("death.magma", None, false),
+            Cause::Block(contact::Hazard::Berries) => ("death.berries", None, false),
+            Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
         };
+        // (le tueur d'une créature est nommé en français dans Basalt : son nom dans la langue
+        // du lecteur vient des lignes « killer. » de lang/, sinon il reste tel quel)
+        let render = |lang: &str| -> String {
+            let reader = if lang.is_empty() { crate::lang::default_lang() } else { lang.to_string() };
+            let other = other.as_deref().map(|o| if mob { crate::lang::exact(&reader, &format!("killer.{}", o)).unwrap_or_else(|| o.to_string()) } else { o.to_string() });
+            match &other {
+                Some(o) => crate::lang::tr(lang, key, &[name.as_str(), o.as_str()]),
+                None => crate::lang::tr(lang, key, &[name.as_str()]),
+            }
+        };
+        let message = render("");
+        let default = message.clone();
         // Écouteurs : message de mort, inventaire gardé
         let out = self.fire(
             "PlayerDeathEvent",
@@ -4242,8 +4338,11 @@ impl Server {
                 self.send_inventory_with(addr, true);
             }
         }
+        // (inchangé par un plugin : chacun le lit dans sa langue)
+        let translated = message == default;
         if !self.refused_extras.contains(&bedrock::ID_DEATH_INFO) {
-            self.send(addr, bedrock::ID_DEATH_INFO, &bedrock::death_info(&message));
+            let own = if translated { render(&self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default()) } else { message.clone() };
+            self.send(addr, bedrock::ID_DEATH_INFO, &bedrock::death_info(&own));
         }
         if !self.refused_extras.contains(&bedrock::ID_RESPAWN) {
             let spawn = self.spawn_point();
@@ -4251,7 +4350,14 @@ impl Server {
         }
         if !message.is_empty() {
             info!("{}", crate::log::clean(&message, 128));
-            self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
+            if translated {
+                let readers = self.readers();
+                for (a, lang) in readers {
+                    self.send(&a, bedrock::ID_TEXT, &bedrock::text_raw(&render(&lang)));
+                }
+            } else {
+                self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
+            }
         }
     }
 
@@ -4468,6 +4574,8 @@ impl Server {
     fn respawn(&mut self, addr: &SocketAddr) {
         if let Some(c) = self.clients.get_mut(addr) {
             c.drawing = None;
+            // (le temps passé mort ne compte pas pour la surveillance des jeux figés)
+            c.last_input = Instant::now();
         }
         // La mort efface tous les effets, éteint le feu et repose le joueur
         self.clear_effects(addr, None);
@@ -5285,6 +5393,17 @@ impl Server {
                     .collect();
             }
         }
+        // Ruche habitée cassée : les abeilles sortent, fâchées (sauf toucher de soie)
+        if self.world.tiles.get((x, y, z)).and_then(|t| t.bees()).map(|b| !b.is_empty()).unwrap_or(false) {
+            let silk = self.clients.get(addr).map(|c| c.inv.held().ench.level(crate::item::enchant::SILK_TOUCH) > 0).unwrap_or(false);
+            // (avec le toucher de soie, le jeu les garde dans l'objet ruche ; Basalt ne garde pas
+            // de données dans les objets : elles sortent, calmes)
+            if silk {
+                self.release_bees((x, y, z), None, true);
+            } else {
+                self.anger_bees((x, y, z), *addr);
+            }
+        }
         // Coffre de structure jamais ouvert : son butin tombe quand on le casse
         let unopened_loot = if self.world.tiles.get((x, y, z)).is_none() { self.world.structure_chest((x, y, z)) } else { None };
         // Une plante aquatique (ou un corail immergé) laisse son eau derrière elle
@@ -5378,11 +5497,17 @@ impl Server {
             }
         }
         self.unpair_chest((x, y, z));
+        // Bannière : l'objet rendu garde sa couleur
+        let mut banner_base: Option<u16> = None;
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
             if let Some(inv) = tile.inventory() {
                 loot.extend(inv.contents().into_iter().map(|(_, item)| (item.id, item.count)));
             }
+            if tile.tile_type() == crate::block::TileType::Banner {
+                banner_base = tile.save_extra().into_iter().find(|(k, _)| *k == "Base").and_then(|(_, v)| v.as_i64()).map(|b| b.clamp(0, 15) as u16);
+            }
         }
+        let banner_item = banner_base.and_then(|_| self.item_id("banner"));
         // Lit : l'objet rendu garde sa couleur
         let bed_colour = self.bed_colors.remove(&(x, y, z));
         let bed_item = bed_colour.and_then(|_| self.item_id("bed"));
@@ -5390,7 +5515,13 @@ impl Server {
         // les objets au sol)
         for (n, (id, count)) in loot.into_iter().enumerate() {
             let vel = self.scatter(n as u64, 0.2);
-            let meta = if Some(id) == bed_item { bed_colour.unwrap_or(0) as u16 } else { 0 };
+            let meta = if Some(id) == bed_item {
+                bed_colour.unwrap_or(0) as u16
+            } else if Some(id) == banner_item {
+                banner_base.unwrap_or(0)
+            } else {
+                0
+            };
             let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench: Default::default() };
             if !self.drop_stack((x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5), vel, stack, 10) {
                 if let Some(c) = self.clients.get_mut(addr) {
@@ -5545,6 +5676,7 @@ impl Server {
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.open_window = 0;
             c.inv.block_pos = None;
+            c.inv.ender_open = false;
             c.inv.block_mob = None;
             c.inv.trade_mob = None;
             c.inv.block.slots.clear();
@@ -5933,6 +6065,14 @@ impl Server {
         if self.pick_berries(addr, pos) {
             return true;
         }
+        // Ruche pleine : rayons de miel (cisailles) ou fiole de miel (flacon)
+        if self.harvest_hive(addr, pos) {
+            return true;
+        }
+        // Panneau : on en réécrit le texte
+        if self.click_sign(addr, pos) {
+            return true;
+        }
         // Bateau en main : il est posé
         if self.place_boat(addr, pos) {
             return true;
@@ -6015,7 +6155,7 @@ impl Server {
         use crate::block::ContainerType as C;
         // Type d'écran du jeu ; None : écran pas encore géré par le serveur
         let (screen, furnace) = match container {
-            C::Chest | C::Barrel | C::ShulkerBox => (Some(0u8), false),
+            C::Chest | C::Barrel | C::ShulkerBox | C::EnderChest => (Some(0u8), false),
             C::CraftingTable => (Some(1), false),
             C::Furnace => (Some(2), true),
             C::BlastFurnace => (Some(27), true),
@@ -6038,6 +6178,12 @@ impl Server {
             // Le jeu répète le clic tant que le bouton est tenu : un seul écran à la fois
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
             _ => return,
+        }
+        // Coffre de l'Ender : l'inventaire du joueur lui-même, quel que soit le coffre ; chacun
+        // ouvre le sien, à plusieurs en même temps
+        if container == C::EnderChest {
+            self.open_ender_chest(addr, pos);
+            return;
         }
         // Un seul joueur à la fois dans un même bloc, pour que personne ne voie un contenu périmé
         let has_inventory = container != C::CraftingTable;
@@ -6168,6 +6314,10 @@ impl Server {
             Some(p) => p,
             None => return true,
         };
+        if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.ender_open) {
+            c.inv.block.slots = c.inv.ender.clone();
+            return true;
+        }
         let slots: Option<Vec<inventory::ItemStack>> = self.container_view(pos);
         match (slots, self.clients.get_mut(addr)) {
             (Some(slots), Some(c)) => {
@@ -6190,14 +6340,25 @@ impl Server {
             self.store_mob_inventory(addr, mob, &slots);
             return;
         }
-        let (pos, slots) = match self.clients.get(addr) {
+        if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.ender_open) {
+            c.inv.ender = c.inv.block.slots.clone();
+            c.inv.ender.resize(inventory::ENDER_SLOTS, inventory::ItemStack::EMPTY);
+            c.inv_touched = true;
+            return;
+        }
+        let (pos, slots, furnace) = match self.clients.get(addr) {
             Some(c) => match c.inv.block_pos {
-                Some(p) => (p, c.inv.block.slots.clone()),
+                Some(p) => (p, c.inv.block.slots.clone(), c.inv.block_is_furnace),
                 None => return,
             },
             None => return,
         };
+        // Four : ce qui sort de la case du résultat rapporte de l'expérience
+        let result_before = if furnace { self.container_view(pos).and_then(|v| v.get(2).copied()) } else { None };
         self.container_store(pos, &slots);
+        if let (Some(before), Some(after)) = (result_before, slots.get(2).copied()) {
+            self.furnace_taken(addr, before, after);
+        }
     }
 
     /// Ferme d'autorité l'écran ouvert chez un joueur (bloc cassé, joueur trop loin).
@@ -6207,6 +6368,7 @@ impl Server {
             Some(c) if c.inv.open_window != 0 => {
                 let w = c.inv.open_window;
                 c.inv.block_pos = None;
+                c.inv.ender_open = false;
                 c.inv.block_mob = None;
                 c.inv.block.slots.clear();
                 w
@@ -6226,6 +6388,14 @@ impl Server {
             .collect();
         for (addr, pos, at, seen, furnace, window) in viewers {
             let (dx, dy, dz) = (at.0 - pos.0 as f32 - 0.5, at.1 - pos.1 as f32 - 0.5, at.2 - pos.2 as f32 - 0.5);
+            // Coffre de l'Ender : seuls comptent la distance et le coffre toujours là
+            if self.clients.get(&addr).map(|c| c.inv.ender_open).unwrap_or(false) {
+                let state = self.world.get(pos.0, pos.1, pos.2);
+                if dx * dx + dy * dy + dz * dz > 10.0 * 10.0 || !self.block_is(state, &["ender_chest"]) {
+                    self.force_close(&addr);
+                }
+                continue;
+            }
             let state = self.container_view(pos).map(|slots| (slots, self.world.tiles.get(pos).and_then(|t| t.gauges())));
             let (now, gauges) = match state {
                 Some(s) if dx * dx + dy * dy + dz * dz <= 10.0 * 10.0 => s,
@@ -6290,6 +6460,64 @@ impl Server {
                 // Bloc créé par un plugin : son orientation, d'après la face cliquée et le regard
                 if let Some((custom, _)) = crate::block::custom::variant_of(default) {
                     placed = custom.placed_state(face, looks);
+                }
+                // Orientation au sol par seizièmes de tour, face au joueur (panneau, bannière)
+                let sixteenth = (((yaw + 180.0) * 16.0 / 360.0 + 0.5).floor() as i32) & 15;
+                if d.prop(placed, "ground_sign_direction").is_some() {
+                    placed = d.with_props(placed, &[("ground_sign_direction", Prop::Int(sixteenth))]).unwrap_or(placed);
+                }
+                // Panneau : contre un mur, c'est le panneau mural ; pas sous un plafond
+                if let Some(wood) = d.block_name(placed).and_then(|n| n.strip_suffix("standing_sign")).map(|w| w.to_string()) {
+                    match face {
+                        2..=5 => {
+                            if let Some(wall) = d.state_from_spec(&format!("{}wall_sign[facing_direction={}]", wood, face)) {
+                                placed = wall;
+                            }
+                        }
+                        0 => {
+                            self.send_inventory(addr);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                // Bannière : contre un mur, c'est la bannière murale ; pas sous un plafond
+                if d.block_name(placed) == Some("minecraft:standing_banner") {
+                    match face {
+                        2..=5 => {
+                            if let Some(wall) = d.state_from_spec(&format!("minecraft:wall_banner[facing_direction={}]", face)) {
+                                placed = wall;
+                            }
+                        }
+                        0 => {
+                            self.send_inventory(addr);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                // Liane : accrochée au bloc cliqué, sur le flanc de sa case qui le touche (bits de
+                // `vine_direction_bits` : 1 sud, 2 ouest, 4 nord, 8 est) ; pas sur le dessus ni
+                // le dessous d'un bloc
+                if d.block_name(placed) == Some("minecraft:vine") {
+                    let bits = match face {
+                        2 => 1, // face nord cliquée : le bloc est au sud de la liane
+                        3 => 4,
+                        4 => 8,
+                        5 => 2,
+                        _ => {
+                            self.send_inventory(addr);
+                            let current = self.world.get(x, y, z);
+                            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+                            return;
+                        }
+                    };
+                    placed = d.with_props(placed, &[("vine_direction_bits", Prop::Int(bits))]).unwrap_or(placed);
+                }
+                // Tête : pas sous un plafond (le jeu non plus)
+                if face == 0 && d.block_name(placed).map(|n| n.ends_with("_head") || n.ends_with("_skull")).unwrap_or(false) {
+                    self.send_inventory(addr);
+                    return;
                 }
                 // Feuilles posées à la main : elles ne dépérissent pas
                 if d.block_name(placed).map(|n| n.contains("leaves")).unwrap_or(false) {
@@ -6374,9 +6602,33 @@ impl Server {
             }
             // Coffre : il s'unit à son voisin
             self.pair_chest(addr, (x, y, z));
+            // Panneau : son éditeur s'ouvre chez le poseur
+            if kind == crate::block::TileType::Sign {
+                self.open_sign_editor(addr, (x, y, z));
+            }
             // Lit : il prend la couleur de l'objet posé
             if kind == crate::block::TileType::Bed {
                 self.set_bed_color((x, y, z), item.meta.min(15) as u8);
+            }
+            // Tête : sa sorte, et au sol l'orientation face au joueur ; bannière : sa couleur
+            if matches!(kind, crate::block::TileType::Skull | crate::block::TileType::Banner) {
+                let short = self.data.as_ref().and_then(|d| d.block_name(block)).unwrap_or("").trim_start_matches("minecraft:").to_string();
+                // (une tête se règle sur le regard même du joueur, sans le demi-tour d'un panneau :
+                // avec, elle tournait le dos au joueur, constaté en jeu)
+                let facing_player = ((yaw * 16.0 / 360.0 + 0.5).floor() as i32) & 15;
+                if let Some(t) = self.world.tiles.get_mut((x, y, z)) {
+                    if kind == crate::block::TileType::Skull {
+                        t.load_extra("SkullType", &crate::nbt::Tag::Byte(tile::skull_kind(&short)));
+                        if face == 1 {
+                            t.load_extra("Rot", &crate::nbt::Tag::Byte(facing_player as i8));
+                        }
+                    } else {
+                        t.load_extra("Base", &crate::nbt::Tag::Int(item.meta.min(15) as i32));
+                    }
+                }
+                for c in self.clients.values_mut() {
+                    c.decor_seen.remove(&(x, y, z));
+                }
             }
         }
         if self.cfg.debug {
@@ -6515,6 +6767,12 @@ impl Server {
         // l'eau était interrompu à chaque mise à jour de l'air)
         let using = c.eating.is_some() || c.drawing.map(|t| t != u64::MAX).unwrap_or(false);
         (if c.sneaking { bedrock::FLAG_SNEAKING } else { 0 }) | (if c.sprinting { bedrock::FLAG_SPRINTING } else { 0 }) | (if c.swimming { bedrock::FLAG_SWIMMING } else { 0 }) | (if using { 1 << 4 } else { 0 })
+    }
+
+    /// Indicateurs qu'un joueur reçoit pour lui-même : les siens, sa posture, et « respire »
+    /// retiré tant qu'il a la tête sous l'eau (sinon ses bulles d'air disparaissent)
+    fn own_flags(c: &Client) -> i64 {
+        (bedrock::OWN_PLAYER_FLAGS | Self::posture_flags(c)) & !(if c.shown_under { 1i64 << 35 } else { 0 })
     }
 
     fn remote_flags(sneaking: bool, sprinting: bool) -> i64 {
@@ -6802,6 +7060,9 @@ impl Server {
             if state == self.world.air {
                 self.support_check(pos);
                 self.portal_broken(pos);
+            } else if state == self.world.generator().blocks.water {
+                // (une algue cassée laisse de l'eau : ce qui reposait dessus tombe aussi)
+                self.support_check(pos);
             }
         }
     }
@@ -6931,7 +7192,13 @@ impl Server {
             if c.protocol < 2225 || c.inputs == 0 || !(c.stage == Stage::Spawning || c.stage == Stage::InGame) {
                 continue;
             }
-            if now.duration_since(c.last_input) > FREEZE_AFTER {
+            // Mort : sur l'écran de mort (ou encore dans le tchat), le jeu n'envoie plus de
+            // mouvements jusqu'à « Réapparaître ». Ce n'est pas un jeu figé : il restait
+            // connecté une minute, puis était coupé.
+            if c.dead.is_some() {
+                continue;
+            }
+            if now.duration_since(c.last_input) > self.cfg.freeze_after {
                 frozen.push((*addr, c.inputs));
             }
         }
@@ -6991,7 +7258,9 @@ impl Server {
         let skin = crate::player::Skin::from_client_jwt(&login.client_jwt).map(Arc::new);
         if let Some(c) = self.clients.get_mut(&addr) {
             c.skin = skin;
+            c.lang = login.language.clone();
         }
+        let lang = login.language.clone();
         let proto = self.clients.get(&addr).map(|c| c.protocol).unwrap_or(0);
         info!(
             "{} se connecte depuis {} (Bedrock {}, protocole {}, {})",
@@ -7012,29 +7281,30 @@ impl Server {
         let mut refusal = None;
         if !self.is_whitelisted(&login.name) {
             info!("{} refusé : absent de la liste blanche", login.name);
-            refusal = Some("Ce serveur est en liste blanche : vous n'y êtes pas inscrit.".to_string());
+            refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
         }
         let answers = if refusal.is_none() { self.emit("login", &[player]) } else { Vec::new() };
         for r in answers {
             match r {
                 LVal::Str(s) => refusal = Some(s),
-                LVal::Bool(false) => refusal = Some("Connexion refusée.".to_string()),
+                LVal::Bool(false) => refusal = Some(crate::lang::tr(&lang, "login.refused", &[])),
                 _ => continue,
             }
             break;
         }
         if refusal.is_none() {
-            let out = self.fire("PlayerLoginEvent", vec![("player", Json::Str(login.name.clone())), ("kickMessage", Json::Str("Connexion refusée.".into()))]);
+            let refused = crate::lang::tr(&lang, "login.refused", &[]);
+            let out = self.fire("PlayerLoginEvent", vec![("player", Json::Str(login.name.clone())), ("kickMessage", Json::Str(refused.clone()))]);
             if cancelled(&out) {
-                refusal = Some(text_of(&out, "kickMessage", 256).unwrap_or_else(|| "Connexion refusée.".into()));
+                refusal = Some(text_of(&out, "kickMessage", 256).unwrap_or(refused));
             }
         }
         let names = self.players();
         if refusal.is_none() && names.len() >= self.cfg.max_players as usize {
-            refusal = Some("Le serveur est plein.".to_string());
+            refusal = Some(crate::lang::tr(&lang, "login.full", &[]));
         }
         if refusal.is_none() && names.iter().any(|n| n.eq_ignore_ascii_case(&login.name)) {
-            refusal = Some("Un joueur porte déjà ce pseudo.".to_string());
+            refusal = Some(crate::lang::tr(&lang, "login.name_taken", &[]));
         }
         if let Some(message) = refusal {
             info!("{} : connexion refusée ({})", login.name, crate::log::clean(&message, 200));
@@ -7760,6 +8030,7 @@ impl Server {
                     }
                 }
                 (Stage::InGame, bedrock::ID_MOVE_ACTOR_ABSOLUTE) => self.on_rider_move(&addr, &body),
+                (Stage::InGame, bedrock::ID_BLOCK_ACTOR_DATA) => self.on_sign_text(&addr, &body),
                 (Stage::InGame, bedrock::ID_CONTAINER_CLOSE) => self.on_close_container(&addr, &body),
                 (Stage::InGame, forms::ID_FORM_RESPONSE) => self.on_form_response(&addr, &body),
                 (Stage::InGame, bedrock::ID_ITEM_STACK_REQUEST) => self.on_stack_request(&addr, &body),
@@ -7939,12 +8210,16 @@ impl Server {
                     }
                     let shown = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or_else(|| name.clone());
                     info!("{} a rejoint la partie", name);
-                    let mut message = format!("§8[§a+§8] §f{} §7a rejoint la partie", shown);
+                    let default = crate::lang::tr("", "player.joined", &[shown.as_str()]);
+                    let mut message = default.clone();
                     let out = self.fire("PlayerJoinEvent", vec![("player", Json::Str(name.clone())), ("joinMessage", Json::Str(message.clone()))]);
                     if let Some(m) = text_of(&out, "joinMessage", 512) {
                         message = m;
                     }
-                    if !message.is_empty() {
+                    // (inchangé par un plugin : chacun le lit dans sa langue)
+                    if message == default {
+                        self.broadcast_tr("player.joined", &[shown.clone()]);
+                    } else if !message.is_empty() {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
                     self.send_commands(&addr);
@@ -8011,6 +8286,10 @@ impl Server {
                         sneaking: false,
                         sprinting: false,
                         swimming: false,
+                        lang: String::new(),
+                        shown_under: false,
+                        contact_at: None,
+                        in_wall: 0,
                         skin: None,
                         last_swing: 0,
                         shown_held: None,
@@ -8049,6 +8328,7 @@ impl Server {
                         food_timer: 0,
                         eating: None,
                         beds_seen: HashSet::new(),
+                        decor_seen: HashSet::new(),
                         pairs_seen: HashSet::new(),
                         pairs_stale: HashSet::new(),
                         sleeping: None,
@@ -8134,7 +8414,8 @@ impl Server {
                         self.store_player(&c);
                         let shown = c.data.as_ref().map(|d| d.display_name.clone()).unwrap_or_else(|| n.clone());
                         info!("{} a quitté la partie", n);
-                        let mut message = format!("§8[§c-§8] §f{} §7a quitté la partie", shown);
+                        let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
+                        let mut message = default.clone();
                         let reason = fault.map(|f| f.to_string()).unwrap_or_else(|| "Déconnexion".into());
                         let out = self.fire(
                             "PlayerQuitEvent",
@@ -8143,7 +8424,9 @@ impl Server {
                         if let Some(m) = text_of(&out, "quitMessage", 512) {
                             message = m;
                         }
-                        if !message.is_empty() {
+                        if message == default {
+                            self.broadcast_tr("player.left", &[shown.clone()]);
+                        } else if !message.is_empty() {
                             self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                         }
                     }
@@ -9027,7 +9310,10 @@ impl Server {
             // Les fours cuisent, qu'un joueur les regarde ou non
             let _t = timings::scope("Tick — blocs à données (fours…)");
             let mut ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
-            self.world.tiles.tick(&mut ctx);
+            let flips = self.world.tiles.tick(&mut ctx);
+            for (pos, lit) in flips {
+                self.furnace_lit(pos, lit);
+            }
         }
         self.portals_tick();
         if !self.ground.is_empty() {
@@ -9058,6 +9344,7 @@ impl Server {
             }
             if self.tick % 10 == 0 {
                 self.sync_beds();
+                self.sync_decor();
             }
         }
         {
@@ -9089,6 +9376,7 @@ impl Server {
             if !self.mobs.is_empty() {
                 self.move_mobs();
             }
+            self.hives_tick();
             if !self.spits.is_empty() {
                 self.move_spits();
             }
@@ -9130,6 +9418,10 @@ impl Server {
         }
         if self.tick % 5 == 1 {
             self.air_tick();
+        }
+        if self.tick % 10 == 6 {
+            let _t = timings::scope("Tick — cactus, magma, étouffement");
+            self.contact_tick();
         }
         if self.tick % 2 == 0 {
             self.frost_tick();

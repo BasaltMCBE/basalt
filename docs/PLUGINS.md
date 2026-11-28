@@ -273,6 +273,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `ServerCommandEvent` | oui | `getCommand()` (commande tapée dans la console) | `setCommand(texte)` |
 | `BlockBreakEvent` | oui | `getPlayer()`, `getBlock()`, `getDrops()` | `setDrops({ { name = "minecraft:dirt", count = 2 } })` |
 | `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé) | — |
+| `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
 | `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs | `setBaseDamage(n)` |
@@ -298,7 +299,10 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 `getY()`, `getZ()`, `getPosition()`. `getItem()` et `getDrops()` renvoient des tables
 `{ name = "minecraft:stone", count = 3 }`. Les causes de dégâts sont dans
 `EntityDamageEvent.CAUSE_FALL`, `CAUSE_VOID`, `CAUSE_ENTITY_ATTACK`, `CAUSE_SUICIDE`
-(`/kill`) et `CAUSE_CUSTOM` (vie changée par un plugin).
+(`/kill`), `CAUSE_CUSTOM` (vie changée par un plugin), `CAUSE_STARVATION` (faim),
+`CAUSE_MAGIC` (poison, effets), `CAUSE_FIRE_TICK` (en feu), `CAUSE_FIRE` (bloc de magma),
+`CAUSE_DROWNING` (noyade), `CAUSE_CONTACT` (cactus, buisson de baies) et
+`CAUSE_SUFFOCATION` (la tête dans un bloc).
 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
@@ -422,7 +426,7 @@ world:setBlocks({ x, y, z, etat, x, y, z, etat })  -- beaucoup de blocs en une f
 | `world:getBlocks(x1, y1, z1, x2, y2, z2)` | états de tout un volume (1 000 000 de blocs au plus), dans une table plate rangée par y, puis x, puis z |
 | `world:setBlock(x, y, z, bloc)` | pose un bloc |
 | `world:setBlocks(t)` | pose beaucoup de blocs : `t` = `{ x, y, z, état, x, y, z, état, … }` (1 000 000 au plus) |
-| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou nil s'il n'existe pas |
+| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`) ; nil s'il n'existe pas |
 | `server.blockName(état)` | nom du bloc d'un état |
 
 Un **état** est un entier qui désigne un bloc avec toutes ses propriétés (orientation d'un

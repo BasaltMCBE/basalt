@@ -216,6 +216,18 @@ impl Player {
         if let Some((name, count)) = doc.get("OffHandItem").and_then(item_of) {
             p.items.push(("offhand".to_string(), 0, name, count));
         }
+        // Coffre de l'Ender (cases 0 à 26, comme PocketMine)
+        for item in doc.get("EnderChestInventory").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(27) {
+            let slot = item.get("Slot").and_then(|t| t.as_i64()).unwrap_or(-1);
+            let (Some((name, count)), 0..=26) = (item_of(item), slot) else { continue };
+            let meta = item.get("Damage").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 32767) as u16;
+            let wear = item.get("Wear").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 65535) as u16;
+            let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
+            if meta != 0 || wear != 0 || ench != 0 {
+                p.kinds.push(("ender".to_string(), slot as u8, meta, wear, ench));
+            }
+            p.items.push(("ender".to_string(), slot as u8, name, count));
+        }
         let perms = own.and_then(|o| o.get("Permissions")).or_else(|| doc.get("Permissions"));
         for perm in perms.and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(256) {
             if let Some(node) = perm.str_of("Name").map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty() && n.len() <= 64) {
@@ -337,6 +349,7 @@ impl Player {
             }
         }
         let mut inventory = Vec::new();
+        let mut ender = Vec::new();
         for (container, slot, name, count) in &self.items {
             // Variante et usure, pour les objets qui en ont
             let kind = self.kinds.iter().find(|k| k.0 == *container && k.1 == *slot).map(|k| (k.2, k.3, k.4)).unwrap_or((0, 0, 0));
@@ -345,12 +358,13 @@ impl Player {
                 "main" if *slot < 36 => inventory.push(item(Some(*slot as i8 + 9), name, *count)),
                 "armor" if *slot < 4 => inventory.push(item(Some(100 + *slot as i8), name, *count)),
                 "offhand" => entries.push(("OffHandItem", item(None, name, *count))),
+                "ender" if *slot < 27 => ender.push(item(Some(*slot as i8), name, *count)),
                 _ => {}
             }
         }
         // Une liste vide doit quand même annoncer le type de ses éléments (sections)
         entries.push(("Inventory", if inventory.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(inventory) }));
-        entries.push(("EnderChestInventory", Tag::List(10, Vec::new())));
+        entries.push(("EnderChestInventory", if ender.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(ender) }));
         let perms: Vec<Tag> = self.permissions.iter().map(|(node, granted)| Tag::compound(vec![("Name", Tag::string(node)), ("Granted", Tag::Byte(*granted as i8))])).collect();
         entries.push((
             "Basalt",
@@ -400,6 +414,9 @@ mod tests {
         p.world = "world".into();
         p.items.push(("armor".into(), 1, "minecraft:iron_chestplate".into(), 1));
         p.items.push(("offhand".into(), 0, "minecraft:shield".into(), 1));
+        // Coffre de l'Ender, avec une épée usée
+        p.items.push(("ender".into(), 5, "minecraft:diamond_sword".into(), 1));
+        p.kinds.push(("ender".into(), 5, 0, 120, 0));
         p.save(&dir).unwrap();
         assert_eq!(PlayerData::load(&dir, "Enzo").unwrap(), Some(p.clone()));
         // Le pseudo ne permet pas de sortir du dossier

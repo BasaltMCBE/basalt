@@ -8,6 +8,9 @@ use super::player_inventory::{HeldSlot, PlayerInventory};
 use super::transaction::{Action, Target};
 use crate::item::{ItemStack, MAX_STACK};
 
+/// Cases du coffre de l'Ender
+pub const ENDER_SLOTS: usize = 27;
+
 #[derive(Debug, Clone)]
 pub struct PlayerWindows {
     pub main: PlayerInventory,
@@ -27,6 +30,10 @@ pub struct PlayerWindows {
     pub block: BaseInventory,
     /// Position du bloc ouvert
     pub block_pos: Option<(i32, i32, i32)>,
+    /// Le bloc ouvert est un coffre de l'Ender : sa vue est `ender`, l'inventaire du joueur
+    pub ender_open: bool,
+    /// Coffre de l'Ender du joueur : 27 cases, les mêmes dans tous les coffres de l'Ender
+    pub ender: Vec<ItemStack>,
     /// Monture dont l'inventaire est ouvert (selle, armure ou tapis, coffre) : il prend la
     /// place de celui d'un bloc
     pub block_mob: Option<i64>,
@@ -67,6 +74,8 @@ impl PlayerWindows {
             open_window: 0,
             block: BaseInventory::new("bloc", 0),
             block_pos: None,
+            ender_open: false,
+            ender: vec![ItemStack::EMPTY; ENDER_SLOTS],
             block_mob: None,
             block_mob_carpet: false,
             trade_mob: None,
@@ -202,6 +211,11 @@ impl PlayerWindows {
             "offhand" if slot < self.offhand.size() && free(&self.offhand) => {
                 let net_id = self.fresh_net_id();
                 self.offhand.set_item(slot, ItemStack { count, net_id, ..stack })
+            }
+            // (le coffre de l'Ender : ses numéros de pile sont donnés à l'ouverture)
+            "ender" if slot < self.ender.len() && self.ender[slot].is_empty() => {
+                self.ender[slot] = ItemStack { count, net_id: 0, ..stack };
+                true
             }
             _ => false,
         };

@@ -10,8 +10,11 @@
 //! tondent et refont leur laine en broutant, les vaches se traient, les poules pondent.
 
 use super::*;
+
+mod bees;
 use crate::world::generator::Rng;
 use crate::world::vanilla::B;
+use super::spawn_rules::Place;
 
 /// Qui tient la laisse : un joueur, ou un nœud attaché à une barrière (son identifiant et
 /// la position de la barrière).
@@ -351,7 +354,8 @@ impl Species {
             Species::Ghast => Some(0.08),
             Species::Phantom => Some(0.3),
             Species::Bat => Some(0.1),
-            Species::Bee => Some(0.1),
+            // (« flying_speed » 0.15 des fiches du jeu)
+            Species::Bee => Some(0.15),
             Species::Parrot => Some(0.12),
             Species::Allay => Some(0.1),
             _ => None,
@@ -1482,6 +1486,17 @@ pub(super) struct Mob {
     asleep: Option<(f32, f32, f32)>,
     /// Villageois : son poste de travail (le bloc qui fait son métier)
     station: Option<(i32, i32, i32)>,
+    /// Abeille : chargée de nectar (elle rentre à sa ruche, `station`)
+    nectar: bool,
+    /// Abeille : la fleur qu'elle butine, et depuis combien de ticks
+    flower: Option<(i32, i32, i32)>,
+    pollen: u32,
+    /// Abeille : cultures qu'elle peut encore faire pousser en rentrant
+    crops: u8,
+    /// Abeille : ticks de repos avant de chercher une fleur
+    bee_rest: u32,
+    /// Ticks passés coincée contre un bloc (l'abeille finit par renoncer à son but)
+    bee_stuck: u32,
     /// Pas de nouvelle recherche de poste avant ce tick
     job_wait: u64,
     /// Villageois : chemin calculé vers sa destination (points restants, le prochain à la fin)
@@ -1527,9 +1542,15 @@ impl Mob {
         if self.burning {
             f |= 1; // en feu
         }
-        // Vindicateur en chasse : il décroise les bras et brandit sa hache
-        if self.species == Species::Vindicator && self.attack.is_some() {
+        // Vindicateur en chasse : il décroise les bras et brandit sa hache ; abeille fâchée :
+        // ses yeux rougissent (texture « angry » du jeu, `query.is_angry`)
+        if matches!(self.species, Species::Vindicator | Species::Bee) && self.attack.is_some() {
             f |= bedrock::FLAG_ANGRY;
+        }
+        // Abeille chargée de nectar : pollen sur le corps et gouttes (`query.is_powered` dans les
+        // fichiers du jeu : drapeau « powered », bit 9)
+        if self.species == Species::Bee && self.nectar {
+            f |= 1 << 9;
         }
         if self.fuse > 0 {
             f |= 1 << 10; // mèche allumée : le creeper gonfle et clignote
@@ -1775,8 +1796,10 @@ pub(super) struct MobRecord {
     pub trade_uses: Vec<i32>,
     /// Villageois : dernier réassort connu (-1 : jamais regardé)
     pub trade_restock: i64,
-    /// Villageois : son poste de travail
+    /// Villageois : son poste de travail ; abeille : sa ruche
     pub station: Option<(i32, i32, i32)>,
+    /// Abeille chargée de nectar
+    pub nectar: bool,
 }
 
 impl MobRecord {
@@ -1822,6 +1845,7 @@ impl MobRecord {
                 Some((x, y, z)) => Json::Arr(vec![Json::Num(x as f64), Json::Num(y as f64), Json::Num(z as f64)]),
                 None => Json::Null,
             }),
+            ("nectar".into(), Json::Bool(self.nectar)),
             ("trade_xp".into(), Json::Num(self.trade_xp as f64)),
             ("trade_uses".into(), Json::Arr(self.trade_uses.iter().map(|u| Json::Num(*u as f64)).collect())),
             ("trade_restock".into(), Json::Num(self.trade_restock as f64)),
@@ -1867,6 +1891,7 @@ impl MobRecord {
                 [x, y, z] => Some((x.as_f64()? as i32, y.as_f64()? as i32, z.as_f64()? as i32)),
                 _ => None,
             }),
+            nectar: v.get("nectar").and_then(|s| s.as_bool()).unwrap_or(false),
             trade_xp: num("trade_xp").unwrap_or(0.0).clamp(0.0, 100_000.0) as i32,
             trade_restock: num("trade_restock").map(|n| n.clamp(-1.0, 1.0e15) as i64).unwrap_or(-1),
             trade_uses: v.get("trade_uses").and_then(|k| k.as_arr()).map(|k| k.iter().take(16).map(|u| u.as_f64().unwrap_or(0.0).clamp(0.0, 64.0) as i32).collect()).unwrap_or_default(),
@@ -1922,6 +1947,7 @@ impl Mob {
             trade_uses: self.trade_uses.clone(),
             trade_restock: self.trade_restock,
             station: self.station,
+            nectar: self.nectar,
             items: self.items.iter().enumerate().filter_map(|(i, it)| it.as_ref().map(|(n, c)| (i as u8, n.clone(), *c))).collect(),
         }
     }
@@ -2049,9 +2075,12 @@ impl Server {
                     if ocean && !frozen {
                         table.push((S::Dolphin, 7));
                     }
+                    // (règles du jeu lues dans `spawn_rules`, s'il y en a)
+                    const WATER: [Species; 6] = [S::Cod, S::Salmon, S::TropicalFish, S::Pufferfish, S::Squid, S::Dolphin];
+                    self.ruled_table(&mut table, &WATER, biome, Place::Water, y);
                     let Some(species) = pick_weighted(&mut self.mob_rng, &table) else { continue };
                     // Densité (« density_limit ») : au plus tant de cette espèce autour du joueur
-                    let limit = match species {
+                    let limit = self.ruled_density(species, biome, Place::Water, y).map(|n| n as usize).unwrap_or(match species {
                         S::Cod | S::TropicalFish => 20,
                         S::Salmon if river => 4,
                         S::Salmon => 10,
@@ -2059,16 +2088,16 @@ impl Server {
                         S::Squid => 4,
                         S::Dolphin => 5,
                         _ => 10,
-                    };
+                    });
                     let same = self.mobs.values().filter(|m| m.natural && m.species == species && m.dead.is_none() && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0).count();
                     if same >= limit {
                         continue;
                     }
-                    let (lo, hi) = match species {
+                    let (lo, hi) = self.ruled_herd(species, biome, Place::Water, y).unwrap_or(match species {
                         S::Cod => (4, 7),
                         S::Squid => (2, 4),
                         _ => (3, 5),
-                    };
+                    });
                     (species, lo + self.mob_rng.below(hi - lo + 1))
                 }
             } else if self.mob_free(x, y, z) && here != water && self.mob_free(x, y + 1, z) && y < 63 && self.mob_rng.below(3) == 0 && self.dark_for_monsters(x, y, z, false) && self.light_at(x, y, z).sky == 0 {
@@ -2285,6 +2314,63 @@ impl Server {
         }
     }
 
+    /// Règles d'apparition lues dans `spawn_rules` (s'il y en a), appliquées à une table de
+    /// Basalt : les créatures de `candidates` qui ont des règles y prennent le poids de leur
+    /// condition qui vaut ici (ou n'y figurent plus), de même que celles qu'une règle fait
+    /// apparaître à sa place (zombie villageois) ; les autres gardent la valeur de Basalt.
+    fn ruled_table(&self, table: &mut Vec<(Species, u32)>, candidates: &[Species], biome: Option<B>, place: Place, y: i32) {
+        let (Some(r), Some(b)) = (self.spawn_rules.as_deref(), biome) else { return };
+        let mut ruled: Vec<Species> = candidates.iter().copied().filter(|s| r.has(s.id())).collect();
+        for s in ruled.clone() {
+            for t in r.permuted(s.id()) {
+                if let Some(t) = Species::from_id(&t) {
+                    if !ruled.contains(&t) {
+                        ruled.push(t);
+                    }
+                }
+            }
+        }
+        table.retain(|(s, _)| !ruled.contains(s));
+        for s in candidates {
+            if let Some(rule) = r.matching(s.id(), b, place, y) {
+                if rule.weight > 0 {
+                    table.push((*s, rule.weight));
+                }
+            }
+        }
+    }
+
+    /// Taille de groupe (« herd ») des règles lues, pour cette créature ici
+    fn ruled_herd(&self, s: Species, biome: Option<B>, place: Place, y: i32) -> Option<(u32, u32)> {
+        let (r, b) = (self.spawn_rules.as_deref()?, biome?);
+        r.matching(s.id(), b, place, y)?.herd
+    }
+
+    /// Densité permise (« density_limit ») des règles lues, pour cette créature ici
+    fn ruled_density(&self, s: Species, biome: Option<B>, place: Place, y: i32) -> Option<u32> {
+        let (r, b) = (self.spawn_rules.as_deref()?, biome?);
+        r.matching(s.id(), b, place, y)?.density(place)
+    }
+
+    /// « permute_type » des règles lues : la créature tirée en devient parfois une autre
+    /// (un zombie sur vingt naît zombie villageois)
+    fn ruled_permute(&mut self, s: Species, biome: Option<B>, place: Place, y: i32) -> Species {
+        let (Some(r), Some(b)) = (self.spawn_rules.clone(), biome) else { return s };
+        let Some(rule) = r.matching(s.id(), b, place, y) else { return s };
+        let total: u32 = rule.permute.iter().map(|p| p.0).sum();
+        if total == 0 {
+            return s;
+        }
+        let mut roll = self.mob_rng.below(total);
+        for (w, kind) in &rule.permute {
+            if roll < *w {
+                return kind.as_deref().and_then(Species::from_id).unwrap_or(s);
+            }
+            roll -= w;
+        }
+        s
+    }
+
     /// Un troupeau dans ce chunk, de l'espèce qui convient au biome (règles d'apparition du
     /// jeu : chevaux et ânes dans les plaines, lamas sur les collines venteuses et les plateaux
     /// de savane, chèvres sur les sommets, champimeuhs dans les champs de champignons).
@@ -2367,11 +2453,18 @@ impl Server {
                 }
             }
         }
+        // (règles du jeu lues dans `spawn_rules`, s'il y en a)
+        let ground = self.surface_y(x, z, near_y).unwrap_or(near_y);
+        {
+            use Species as S;
+            const ANIMALS: [Species; 16] = [S::Sheep, S::Pig, S::Chicken, S::Cow, S::Horse, S::Donkey, S::Llama, S::Wolf, S::Rabbit, S::Fox, S::PolarBear, S::Ocelot, S::Parrot, S::Panda, S::Mooshroom, S::Turtle];
+            self.ruled_table(&mut table, &ANIMALS, biome, Place::Surface, ground);
+        }
         let Some(species) = pick_weighted(&mut self.mob_rng, &table) else { return };
         // Taille du troupeau, part de petits et pelage commun (règles du jeu)
         // (tailles de groupe : « minecraft:herd » des règles d'apparition du jeu ; chèvre,
         // grenouille, tatou et abeille n'en ont pas)
-        let (lo, hi, babies) = match species {
+        let (mut lo, mut hi, babies) = match species {
             Species::Rabbit if biome == Some(B::FlowerForest) => (2, 4, 0),
             Species::Rabbit => (2, 3, 0),
             Species::Sheep | Species::Cow => (2, 3, 0),
@@ -2395,6 +2488,9 @@ impl Server {
             Species::Bee => (2, 3, 0),
             _ => (2, 4, 0),
         };
+        if let Some((a, b)) = self.ruled_herd(species, biome, Place::Surface, ground) {
+            (lo, hi) = (a, b);
+        }
         let herd_variant = match species {
             Species::Rabbit => match biome {
                 Some(B::Desert) => 4,
@@ -2852,6 +2948,12 @@ impl Server {
             trade_restock: -1,
             asleep: None,
             station: None,
+            nectar: false,
+            flower: None,
+            pollen: 0,
+            crops: 0,
+            bee_rest: 0,
+            bee_stuck: 0,
             job_wait: 0,
             path: Vec::new(),
             door: 0,
@@ -3274,6 +3376,12 @@ impl Server {
                 m.sent_tilt = m.tilt;
                 let packet = bedrock::move_actor_absolute(m.id, m.pos, m.tilt, m.yaw, m.yaw, m.on_ground);
                 self.send_to_viewers(m.id, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
+                // L'abeille : sa vitesse aussi, que le jeu lisse son vol et règle son
+                // bourdonnement (joué par le jeu lui-même, plus fort quand elle file)
+                if m.species == Species::Bee {
+                    let motion = (m.pos.0 - before.0, m.pos.1 - before.1, m.pos.2 - before.2);
+                    self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(m.id, motion));
+                }
                 self.mobs_dirty = true;
             }
             // Monture quittée en plein saut, retombée : son état est renvoyé à tous (le jeu de
@@ -4274,6 +4382,11 @@ impl Server {
             // sorcière 5 ; au désert, zombie momifié 240 en plus ; dans le froid, le vagabond
             // (120) remplace le squelette. Squelette des marais et slime des marécages : sans
             // fichier de règles, gardés à la main.
+            // (règles du jeu lues dans `spawn_rules` : elles regardent le biome de la surface,
+            // même sous terre)
+            let open_sky = !elsewhere && self.light_at(x, y, z).sky > 0;
+            let place = if open_sky { Place::Surface } else { Place::Underground };
+            let rule_biome = if elsewhere { None } else { self.world.generator().vanilla().map(|v| v.surface_biome_at(x, z)) };
             let species = if elsewhere {
                 match self.other_species(x, y, z) {
                     Some(s) => s,
@@ -4281,7 +4394,6 @@ impl Server {
                 }
             } else {
                 use Species as S;
-                let open_sky = self.light_at(x, y, z).sky > 0;
                 let biome = if open_sky { self.world.generator().vanilla().map(|v| v.surface_biome_at(x, z)) } else { None };
                 let frozen = matches!(biome, Some(b) if b.snowy());
                 let mut table: Vec<(Species, u32)> = vec![(S::Zombie, 95), (S::ZombieVillager, 5), (S::Creeper, 100), (S::Spider, 100), (S::Enderman, 10), (S::Witch, 5)];
@@ -4289,7 +4401,10 @@ impl Server {
                 if biome == Some(B::Desert) {
                     table.push((S::Husk, 240));
                 }
+                const MONSTERS: [Species; 9] = [S::Zombie, S::ZombieVillager, S::Creeper, S::Spider, S::Enderman, S::Witch, S::Skeleton, S::Stray, S::Husk];
+                self.ruled_table(&mut table, &MONSTERS, rule_biome, place, y);
                 let Some(picked) = pick_weighted(&mut self.mob_rng, &table) else { continue };
+                let picked = self.ruled_permute(picked, rule_biome, place, y);
                 match (picked, biome) {
                     (S::Skeleton, Some(B::Swamp | B::MangroveSwamp)) if self.mob_rng.below(5) != 0 => S::Bogged,
                     (S::Creeper, Some(B::Swamp)) if self.mob_rng.below(2) == 0 => S::Slime,
@@ -4299,11 +4414,11 @@ impl Server {
             // Groupe (« minecraft:herd ») : zombies et zombies momifiés de 2 à 4, squelettes,
             // vagabonds et endermen de 1 à 2, les autres seuls ; chacun sur un sol libre et
             // sombre autour du premier, sans dépasser la limite de monstres par joueur
-            let (lo, hi) = match species {
+            let (lo, hi) = self.ruled_herd(species, rule_biome, place, y).unwrap_or(match species {
                 Species::Zombie | Species::Husk => (2, 4),
                 Species::Skeleton | Species::Stray | Species::Enderman => (1, 2),
                 _ => (1, 1),
-            };
+            });
             let group = ((lo + self.mob_rng.below(hi - lo + 1)) as usize).min(MONSTERS_PER_PLAYER - around);
             let mut spots = vec![(x, y, z)];
             for _ in 0..group.saturating_sub(1) * 4 {
@@ -4726,8 +4841,10 @@ impl Server {
                 }
             }
         }
+        // Abeille : sa ruche, ses fleurs (voir `bees`) ; sans but, elle flâne comme les autres
+        let busy_bee = m.species == Species::Bee && self.bee_mind(m);
         // Attiré par ce qu'il aime (l'abeille par une fleur, l'axolotl par un seau de poisson)
-        let tempt = m.species.tempt();
+        let tempt = if busy_bee { &[][..] } else { m.species.tempt() };
         if !tempt.is_empty() {
             let lure = players.iter().filter(|(_, held)| tempt.contains(&held.as_str())).map(|(p, _)| *p).find(|p| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.1).powi(2) + (p.2 - m.pos.2).powi(2) < 8.0 * 8.0);
             if let Some(p) = lure {
@@ -4735,7 +4852,7 @@ impl Server {
                 m.anchor_y = p.1 + 1.0;
             }
         }
-        if m.target.is_none() || self.mob_rng.below(120) == 0 {
+        if !busy_bee && (m.target.is_none() || self.mob_rng.below(120) == 0) {
             let a = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
             let far = 3.0 + self.mob_rng.unit() as f32 * 7.0;
             m.target = Some((m.pos.0 + a.cos() * far, m.pos.2 + a.sin() * far));
@@ -4758,12 +4875,19 @@ impl Server {
         let (dx, dy, dz) = (tx - m.pos.0, m.anchor_y - m.pos.1, tz - m.pos.2);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
         if d < 0.4 {
-            m.vel = (0.0, 0.0, 0.0);
+            // (l'abeille freine en vol stationnaire au lieu de se figer net)
+            m.vel = if m.species == Species::Bee { (m.vel.0 * 0.5, m.vel.1 * 0.5, m.vel.2 * 0.5) } else { (0.0, 0.0, 0.0) };
             m.target = None;
             return;
         }
         let step = (speed * 0.6).min(d);
-        let vel = (dx / d * step, dy / d * step, dz / d * step);
+        let mut vel = (dx / d * step, dy / d * step, dz / d * step);
+        // L'abeille vole en douceur : elle infléchit sa course au lieu de virer d'un coup, et
+        // flotte en se balançant un peu (« random_hover » des fiches du jeu)
+        if m.species == Species::Bee {
+            let bob = ((self.tick as f32 + m.id as f32 * 7.0) * 0.15).sin() * 0.02;
+            vel = (m.vel.0 * 0.75 + vel.0 * 0.25, m.vel.1 * 0.75 + (vel.1 + bob) * 0.25, m.vel.2 * 0.75 + vel.2 * 0.25);
+        }
         // (un nageur ne sort pas de l'eau : il fait demi-tour avant)
         if swimmer && !self.mob_water(m.pos.0 + vel.0 * 6.0, m.pos.1 + vel.1 * 6.0 + 0.1, m.pos.2 + vel.2 * 6.0) {
             m.vel = (0.0, 0.0, 0.0);
@@ -4773,7 +4897,9 @@ impl Server {
         m.vel = vel;
         // (il tourne peu à peu vers sa route, 10° par tick au plus, au lieu de pivoter d'un coup)
         let want = (-dx).atan2(dz).to_degrees();
-        let turn = ((want - m.yaw + 540.0).rem_euclid(360.0) - 180.0).clamp(-10.0, 10.0);
+        // (l'abeille se tourne vite dans le sens où elle vole)
+        let rate = if m.species == Species::Bee { 30.0 } else { 10.0 };
+        let turn = ((want - m.yaw + 540.0).rem_euclid(360.0) - 180.0).clamp(-rate, rate);
         m.yaw = (m.yaw + turn).rem_euclid(360.0);
     }
 
@@ -4825,6 +4951,7 @@ impl Server {
             }
         };
         let mut blocked = false;
+        let mut wall = false;
         for axis in 0..3 {
             let mut next = m.pos;
             match axis {
@@ -4836,6 +4963,39 @@ impl Server {
                 m.pos = next;
             } else {
                 blocked = true;
+                // (l'élan contre le bloc est perdu : il ne la plaque pas contre lui au tick suivant)
+                match axis {
+                    0 => m.vel.0 = 0.0,
+                    1 => m.vel.1 = 0.0,
+                    _ => m.vel.2 = 0.0,
+                }
+                wall |= axis != 1;
+            }
+        }
+        // L'abeille arrêtée par un mur passe par-dessus : elle monte, et garde un peu de cet
+        // élan pour franchir l'obstacle ; coincée trop longtemps, elle renonce à son but
+        if m.species == Species::Bee {
+            if wall {
+                let up = (m.pos.0, m.pos.1 + 0.12, m.pos.2);
+                if up.1 < crate::world::MAX_Y as f32 && free(self, up) {
+                    m.pos = up;
+                    m.vel.1 = m.vel.1.max(0.08);
+                }
+                m.bee_stuck += 1;
+                if m.bee_stuck > 60 {
+                    m.bee_stuck = 0;
+                    m.flower = None;
+                    m.pollen = 0;
+                    m.bee_rest = 100;
+                    // (sa ruche : elle la cherchera de nouveau, peut-être une autre)
+                    if !m.nectar {
+                        m.station = None;
+                    }
+                    let a = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
+                    m.vel = (a.cos() * 0.1, 0.1, a.sin() * 0.1);
+                }
+            } else {
+                m.bee_stuck = m.bee_stuck.saturating_sub(2);
             }
         }
         // Coincée contre un mur : elle choisira une autre direction
@@ -5514,7 +5674,6 @@ impl Server {
                     }
                 }
                 self.send_to_viewers(a.0, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(a.0, bedrock::EVENT_LOVE_PARTICLES, 0));
-                // Un peu d'expérience pour l'éleveur, comme dans le jeu : pas encore gérée
             }
         }
     }
@@ -7654,7 +7813,7 @@ impl Server {
             extra = vec![(57, bedrock::Meta::Byte(on)), (58, bedrock::Meta::Float(90.0 * on as f32)), (59, bedrock::Meta::Byte(on)), (60, bedrock::Meta::Float(-90.0 * on as f32))];
         }
         let seat = seat.unwrap_or((0.0, 0.0, 0.0));
-        let own = bedrock::OWN_PLAYER_FLAGS | riding | Self::posture_flags(c);
+        let own = Self::own_flags(c) | riding;
         let mut entries = vec![(0, bedrock::Meta::Long(own)), (bedrock::META_SEAT_POSITION, bedrock::Meta::Vec3(seat.0, seat.1, seat.2))];
         entries.extend(extra);
         let packet = bedrock::set_actor_data(id, &entries);
@@ -8178,6 +8337,7 @@ impl Server {
                 m.home = r.home;
             }
             m.station = r.station;
+            m.nectar = r.nectar;
             m.trade_xp = r.trade_xp;
             m.trade_uses = r.trade_uses;
             m.trade_restock = r.trade_restock;
@@ -8715,6 +8875,7 @@ mod tests {
             trade_uses: vec![3, 0, 12],
             trade_restock: 7,
             station: Some((12, 70, -5)),
+            nectar: true,
         };
         assert_eq!(MobRecord::from_json(&r.to_json()), Some(r.clone()));
         // Loup apprivoisé : son maître, assis, collier, vie d'un loup apprivoisé

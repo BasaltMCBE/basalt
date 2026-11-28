@@ -16,6 +16,8 @@ const MAX_TILES: usize = 200_000;
 #[derive(Default)]
 pub struct TileMap {
     tiles: HashMap<Pos, Box<dyn Tile>>,
+    /// Blocs dont les données se montrent aux joueurs (têtes, bannières)
+    decor: std::collections::HashSet<Pos>,
     /// Modifié depuis le dernier enregistrement
     pub dirty: bool,
 }
@@ -54,6 +56,11 @@ impl TileMap {
         if self.tiles.len() >= MAX_TILES && !self.tiles.contains_key(&pos) {
             return false;
         }
+        if tile.client_tag(pos).is_some() {
+            self.decor.insert(pos);
+        } else {
+            self.decor.remove(&pos);
+        }
         self.tiles.insert(pos, tile);
         self.dirty = true;
         true
@@ -65,7 +72,13 @@ impl TileMap {
         if tile.is_some() {
             self.dirty = true;
         }
+        self.decor.remove(&pos);
         tile
+    }
+
+    /// Blocs dont les données se montrent aux joueurs (têtes, bannières).
+    pub fn decor(&self) -> &std::collections::HashSet<Pos> {
+        &self.decor
     }
 
     /// Positions de tous les blocs porteurs de données.
@@ -74,12 +87,20 @@ impl TileMap {
     }
 
     /// Fait avancer toutes les tiles d'un tick (fours).
-    pub fn tick(&mut self, ctx: &mut dyn TileContext) {
+    /// Un tick pour chaque bloc à données. Rend les fours qui viennent de s'allumer (vrai) ou
+    /// de s'éteindre, pour que leur bloc change d'aspect.
+    pub fn tick(&mut self, ctx: &mut dyn TileContext) -> Vec<(Pos, bool)> {
         let mut changed = false;
-        for tile in self.tiles.values_mut() {
+        let mut flips = Vec::new();
+        for (pos, tile) in self.tiles.iter_mut() {
+            let before = tile.lit();
             changed |= tile.tick(ctx);
+            if let Some(now) = tile.lit().filter(|now| Some(*now) != before) {
+                flips.push((*pos, now));
+            }
         }
         self.dirty |= changed;
+        flips
     }
 
     /// Enregistre dans `tiles.nbt` : une section par bloc, avec sa position, son type, ses

@@ -133,6 +133,95 @@ fn b64url(data: &[u8]) -> String {
     base64_encode(data, true, false)
 }
 
+/// Description d'un modèle de données client, sans rien qui identifie le joueur : pour chaque
+/// clé, son type, la taille de sa valeur (et celle du contenu décodé pour les champs en
+/// base64), et la valeur seulement pour les réglages anodins (appareil, interface, géométrie).
+pub fn describe_model(payload_b64: &str) -> Vec<(String, String)> {
+    use crate::json::Value;
+    const SHOWN: [&str; 22] = [
+        "ArmSize", "CurrentInputMode", "DefaultInputMode", "DeviceOS", "GraphicsMode", "GuiScale", "MemoryTier", "PlatformType", "UIProfile", "SkinImageHeight", "SkinImageWidth", "CapeImageHeight", "CapeImageWidth", "MaxViewDistance", "LanguageCode", "GameVersion",
+        "SkinColor", "CapeOnClassicSkin", "PremiumSkin", "PersonaSkin", "TrustedSkin", "OverrideSkin",
+    ];
+    // (contenu décodé montré : version du moteur, et nom de la géométrie)
+    const DECODED: [&str; 2] = ["SkinGeometryDataEngineVersion", "SkinResourcePatch"];
+    let Some(doc) = crate::json::base64_decode(payload_b64.trim()).and_then(|b| String::from_utf8(b).ok()).and_then(|j| crate::json::parse(&j).ok()) else {
+        return vec![("(modèle)".into(), "illisible".into())];
+    };
+    let Value::Obj(entries) = doc else { return vec![("(modèle)".into(), "pas un objet".into())] };
+    let mut out = Vec::new();
+    for (k, v) in entries {
+        let text = match &v {
+            Value::Null => "null".to_string(),
+            Value::Bool(b) => format!("booléen {}", b),
+            Value::Num(n) if SHOWN.contains(&k.as_str()) => format!("nombre {}", n),
+            Value::Num(n) => format!("nombre ({})", if n.fract() == 0.0 { "entier" } else { "décimal" }),
+            Value::Arr(a) => format!("liste de {} élément(s){}", a.len(), a.first().map(|f| format!(", le premier : {}", match f { Value::Obj(o) => format!("objet [{}]", o.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")), Value::Str(_) => "texte".into(), _ => "autre".into() })).unwrap_or_default()),
+            Value::Obj(o) => format!("objet [{}]", o.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")),
+            Value::Str(s) if SHOWN.contains(&k.as_str()) => format!("texte « {} »", s),
+            Value::Str(s) => {
+                let decoded = crate::json::base64_decode(s);
+                let mut t = format!("texte de {} caractères", s.chars().count());
+                if let Some(d) = decoded.filter(|_| !s.is_empty() && s.len() % 4 == 0) {
+                    t.push_str(&format!(", base64 de {} octets", d.len()));
+                    if DECODED.contains(&k.as_str()) {
+                        let inner = String::from_utf8_lossy(&d);
+                        t.push_str(&format!(" : {}", inner.chars().filter(|c| !c.is_control()).take(160).collect::<String>()));
+                    }
+                }
+                t
+            }
+        };
+        out.push((k, text));
+    }
+    out
+}
+
+/// Données client fabriquées, pour capturer sans le modèle d'un vrai jeu (sur une machine de
+/// compilation, par exemple) : un joueur Windows au clavier, avec un skin uni de 64 × 64 et la
+/// géométrie classique. Mêmes champs que ceux qu'envoie le jeu (d'après PocketMine, `ClientData`).
+/// Renvoie le JSON en base64 pour les URL, comme la partie centrale du jeton du jeu.
+pub fn synthetic_client_payload(game_version: &str, seed: u64) -> String {
+    // Identifiants stables pour une même graine (le témoin en change, voir `vary_client_payload_with`)
+    let hex = |n: u64, len: usize| format!("{:016x}{:016x}", n.wrapping_mul(0x9e37_79b9_7f4a_7c15), n ^ 0x5bd1_e995).chars().take(len).collect::<String>();
+    let uuid = |n: u64| {
+        let h = hex(n, 32);
+        format!("{}-{}-4{}-a{}-{}", &h[0..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+    };
+    let std64 = |d: &[u8]| base64_encode(d, false, true);
+    // Skin uni (gris clair, opaque)
+    let skin: Vec<u8> = std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect();
+    let patch = std64(br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
+    // (mêmes clés que le jeu 1.26.65 sous Windows, relevées par `basalt capture --compare`)
+    let profile: Vec<u8> = (0..32u64).map(|i| (seed.wrapping_mul(31).wrapping_add(i).wrapping_mul(0x9e37_79b9) >> 7) as u8).collect();
+    let json = format!(
+        concat!(
+            "{{",
+            r##""AnimatedImageData":[],"ArmSize":"wide","CapeData":"","CapeId":"","CapeImageHeight":0,"CapeImageWidth":0,"CapeOnClassicSkin":false,"##,
+            r##""ClientEditorConnectionIntent":0,"ClientIsEditorCapable":false,"ClientRandomId":{random},"CompatibleWithClientSideChunkGen":true,"##,
+            r##""CurrentInputMode":1,"DefaultInputMode":1,"DeviceId":"{device}","DeviceModel":"Basalt Capture","DeviceOS":8,"##,
+            r##""FilterProfanity":false,"GameVersion":"{version}","GraphicsMode":1,"GuiScale":0,"LanguageCode":"en_US","MaxViewDistance":32,"MemoryTier":2,"##,
+            r##""OverrideSkin":false,"PersonaPieces":[],"PersonaSkin":false,"PieceTintColors":[],"PlatformOfflineId":"","PlatformOnlineId":"","PlatformType":0,"##,
+            r##""PremiumSkin":false,"ProfileHash":"{profile}","SelfSignedId":"{selfid}","ServerAddress":"127.0.0.1:19132","##,
+            r##""SkinAnimationData":"","SkinColor":"#b0b0b0","SkinData":"{skin}","SkinGeometryData":"{geometry}","SkinGeometryDataEngineVersion":"{engine}","##,
+            r##""SkinId":"Basalt_Capture_{seed}.Custom","SkinImageHeight":64,"SkinImageWidth":64,"SkinResourcePatch":"{patch}","##,
+            r##""ThirdPartyName":"BasaltCapture","TrustedSkin":true,"UIProfile":0"##,
+            "}}"
+        ),
+        random = (seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 1) as i64,
+        device = hex(seed, 32),
+        version = game_version,
+        profile = std64(&profile),
+        selfid = uuid(seed ^ 0x1234),
+        skin = std64(&skin),
+        // (skin classique : pas de géométrie propre, celle du jeu nommée dans le patch)
+        geometry = std64(b"null\n"),
+        engine = std64(b"1.14.0"),
+        seed = seed,
+        patch = patch,
+    );
+    b64url(json.as_bytes())
+}
+
 /// Donne au témoin d'autres identifiants d'appareil que ceux du joueur de capture. Les deux
 /// partent du même modèle (relevé auprès du vrai jeu) ; or le serveur officiel refuse un second
 /// joueur portant les mêmes identifiants (« raison 44 », conflit d'identifiant).
@@ -614,6 +703,20 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_synthetic_client_data_is_valid_json_with_a_skin() {
+        let b64 = synthetic_client_payload("1.26.65", 1);
+        let json = String::from_utf8(crate::json::base64_decode(&b64).unwrap()).unwrap();
+        let doc = crate::json::parse(&json).unwrap();
+        assert_eq!(doc.get("GameVersion").and_then(|v| v.as_str()), Some("1.26.65"));
+        let skin = crate::json::base64_decode(doc.get("SkinData").unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(skin.len(), 64 * 64 * 4);
+        // Le témoin en tire d'autres identifiants, comme d'un vrai modèle
+        let (_, changed, _) = vary_client_payload_with(&b64, true, 2);
+        assert!(changed.iter().any(|k| k == "DeviceId"), "{:?}", changed);
+        assert_ne!(synthetic_client_payload("1.26.65", 1), synthetic_client_payload("1.26.65", 2));
+    }
 
     #[test]
     fn the_witness_gets_other_device_identifiers() {

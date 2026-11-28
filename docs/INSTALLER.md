@@ -366,6 +366,7 @@ cultures.
 | `keep-inventory` | `true` : on garde son inventaire à la mort |
 | `hunger`, `natural-regeneration` | la faim ; la vie qui remonte seule |
 | `fall-damage`, `fire-damage`, `drowning` | les dégâts de chute, du feu et de la lave, la noyade |
+| `block-damage` | les piqûres du cactus et des buissons de baies, la brûlure du bloc de magma, l'étouffement dans un bloc |
 | `daylight-burn`, `lightning`, `snow-and-ice` | les morts-vivants qui brûlent au soleil, la foudre, la neige et la glace sous la pluie |
 | `crop-growth`, `tree-growth`, `grass-spread`, `leaf-decay`, `bone-meal` | la pousse des cultures et des arbres, l'herbe qui s'étend, les feuilles qui tombent, la poudre d'os |
 | `liquid-flow`, `tnt` | l'eau et la lave qui coulent, la TNT |

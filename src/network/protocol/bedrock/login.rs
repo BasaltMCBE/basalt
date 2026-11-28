@@ -37,6 +37,8 @@ pub struct Login {
     pub name: String,
     pub xuid: String,
     pub game_version: String,
+    /// Langue du jeu (« LanguageCode » : `fr_FR`, `en_US`…), vide si absente
+    pub language: String,
     /// Jeton Xbox présenté par le client, s'il y en a un (non vérifié ici).
     pub token: Option<String>,
     /// Données du client (JWT signé par la clé du joueur).
@@ -105,9 +107,11 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
     }
 
     let mut game_version = String::new();
+    let mut language = String::new();
     let client_jwt = std::str::from_utf8(client).map_err(|_| "login : UTF-8 invalide")?.to_string();
     if let Some(p) = json::jwt_payload(&client_jwt) {
         game_version = text(p.get("GameVersion")).unwrap_or_default();
+        language = text(p.get("LanguageCode")).map(|l| crate::lang::normalize(&l)).unwrap_or_default();
         name = name.or_else(|| text(p.get("ThirdPartyName")));
     }
 
@@ -120,6 +124,7 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
         name,
         xuid: crate::log::clean(&xuid.unwrap_or_default(), 32),
         game_version: crate::log::clean(&game_version, 24),
+        language,
         token,
         client_jwt,
     })

@@ -36,6 +36,8 @@ data/*/packets/available_commands.bin
 # Plans de structures de Mojang (non publiés)
 /structures/
 /structures.zip
+# Règles d'apparition de Mojang (non publiées)
+/spawn_rules/
 notes.md
 
 # Packs de ressources du serveur (propres à chaque installation)
