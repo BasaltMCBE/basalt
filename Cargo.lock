@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "basalt"
-version = "0.0.8"
+version = "0.0.6"
 dependencies = [
  "p384 0.13.1",
  "str0m",

@@ -1,6 +1,6 @@
 [package]
 name = "basalt"
-version = "0.0.8"
+version = "0.0.6"
 edition = "2021"
 description = "Serveur Minecraft Bedrock léger, écrit en Rust, avec plugins Lua"
 license = "MIT"

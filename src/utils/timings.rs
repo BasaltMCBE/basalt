@@ -457,7 +457,10 @@ mod tests {
         let (_, ticks, lines) = snapshot().unwrap();
         assert_eq!(ticks, 2);
         assert_eq!(lines[0].name, "étape lente", "la plus coûteuse en premier");
-        assert!(lines[0].total_ms >= 12.0 && lines[0].calls == 1 && lines[0].slow == 0);
+        // (« lente » au-delà d'un tick : une machine partagée peut faire durer la pause de 12 ms
+        // bien plus longtemps, ce qui ne dit rien de la mesure elle-même)
+        let over_a_tick = lines[0].total_ms > TICK.as_secs_f64() * 1000.0;
+        assert!(lines[0].total_ms >= 12.0 && lines[0].calls == 1 && lines[0].slow == u64::from(over_a_tick), "{:?}", (lines[0].total_ms, lines[0].slow));
         assert_eq!(lines.iter().find(|l| l.name == "paquet 0").map(|l| l.calls), Some(2));
         let text = report(&["Basalt de test".to_string()]).unwrap();
         assert!(text.contains("étape lente") && text.contains("Basalt de test") && text.contains("2 ticks"));
