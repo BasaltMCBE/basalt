@@ -10,6 +10,14 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+### Ajouté
+
+- macOS : Basalt fonctionne sur Mac, à puce Apple comme Intel (macOS 10.13 et plus). La commande d'installation de Linux (`get.sh`) installe aussi la version macOS, livrée avec Lua pour les plugins, et `./update.sh` la met à jour. La console y lit les touches une à une (historique des commandes avec les flèches) et `status` affiche la mémoire occupée. Chaque version publiée a son archive `basalt-macos.tar.gz`. Voir « macOS » dans `docs/INSTALLER.md`.
+
+### Corrigé
+
+- Lua : une bibliothèque d'une autre version que la 5.4 (5.3, 5.5…) qui porte le même nom n'est plus chargée ; les plugins sont désactivés avec un message clair au lieu de risquer un plantage.
+
 ## [0.0.6] — 2026-11-25
 
 ### Ajouté

@@ -56,10 +56,12 @@ section pour elle. La préversion de la branche `dev` affiche la section « Non 
 
 Tests sur GitHub : à chaque envoi sur une branche, les tests rapides (sans connexion) ;
 pour une étiquette `v…`, tous les tests, y compris ceux de bout en bout avec de vrais
-joueurs simulés. Les tests et les deux compilations (Linux, Windows) tournent en même
-temps ; rien n'est publié, ni pour Linux ni pour Windows, si un test échoue.
+joueurs simulés. Les tests et les trois compilations (Linux, Windows, macOS) tournent en
+même temps ; rien n'est publié, pour aucun système, si un test échoue. La compilation
+macOS repasse aussi les tests rapides sur Mac.
 
-GitHub compile Basalt pour Linux et Windows et publie les archives ; `get.sh` et
+GitHub compile Basalt pour Linux, Windows et macOS (un binaire universel, puce Apple et
+Intel, livré avec `liblua.5.4.dylib`) et publie les archives ; `get.sh` et
 `update.sh` installent toujours la dernière. Chaque envoi sur la branche `dev` publie la
 préversion `dev-latest` (`./update.sh -v dev`).
 

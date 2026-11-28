@@ -1,8 +1,8 @@
 #!/bin/sh
-# Installation de Basalt sous Debian / Ubuntu (et autres Linux avec cargo déjà installé).
+# Installation de Basalt sous Debian / Ubuntu, macOS (et autres Linux avec cargo déjà installé).
 #
 #   ./install.sh              compile et installe dans ./dist
-#   sudo ./install.sh --service   installe dans /opt/basalt et crée un service systemd
+#   sudo ./install.sh --service   installe dans /opt/basalt et crée un service systemd (Linux)
 set -eu
 
 # Affichage en couleur quand la sortie est un terminal.
@@ -20,6 +20,10 @@ cd "$(dirname "$0")"
 SERVICE=0
 [ "${1:-}" = "--service" ] && SERVICE=1
 
+if [ "$SERVICE" = 1 ] && [ "$(uname -s)" = "Darwin" ]; then
+    fail "L'option --service crée un service systemd : elle n'existe que sous Linux."
+    exit 1
+fi
 if [ "$SERVICE" = 1 ] && [ "$(id -u)" != 0 ]; then
     fail "L'option --service doit être lancée avec sudo."
     exit 1
@@ -39,6 +43,24 @@ if command -v apt-get >/dev/null 2>&1; then
         else
             sudo apt-get update && sudo apt-get install -y $PKGS
         fi
+    fi
+elif [ "$(uname -s)" = "Darwin" ]; then
+    # macOS : le compilateur d'Apple (outils en ligne de commande), Rust et, avec Homebrew, Lua
+    if ! xcode-select -p >/dev/null 2>&1; then
+        fail "Les outils de développement d'Apple sont absents. Installez-les, puis relancez :"
+        warn "    xcode-select --install"
+        exit 1
+    fi
+    if ! command -v cargo >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+        fail "cargo est introuvable. Installez Rust, puis relancez :"
+        warn "    curl https://sh.rustup.rs -sSf | sh -s -- -y"
+        exit 1
+    fi
+    if command -v brew >/dev/null 2>&1; then
+        # « lua » est passé à la version 5.5 : il faut la 5.4
+        brew list lua@5.4 >/dev/null 2>&1 || { say "Installation de Lua 5.4 (Homebrew)…"; brew install lua@5.4; }
+    else
+        warn "Homebrew est absent : installez Lua 5.4 pour les plugins (https://brew.sh, puis brew install lua@5.4)."
     fi
 elif ! command -v cargo >/dev/null 2>&1; then
     fail "cargo est introuvable. Installez Rust (https://rustup.rs) et Lua 5.4, puis relancez."

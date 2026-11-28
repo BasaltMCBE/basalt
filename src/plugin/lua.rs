@@ -1,6 +1,6 @@
 //! Plugins Lua 5.4.
 //!
-//! La bibliothèque Lua est chargée à l'exécution (liblua5.4.so / lua54.dll) :
+//! La bibliothèque Lua est chargée à l'exécution (liblua5.4.so / liblua.5.4.dylib / lua54.dll) :
 //! le serveur démarre même sans elle, les plugins sont alors désactivés.
 
 use std::collections::HashMap;
@@ -134,6 +134,20 @@ mod dl {
         "liblua.so\0",
         "liblua.dylib\0",
     ];
+    /// Emplacements du système hors des chemins de recherche par défaut : sous macOS,
+    /// Homebrew (`brew install lua@5.4` ; /opt/homebrew sur les puces Apple, /usr/local sur
+    /// Intel) et MacPorts.
+    #[cfg(target_os = "macos")]
+    pub const SYSTEM: &[&str] = &[
+        "/opt/homebrew/opt/lua@5.4/lib/liblua.5.4.dylib\0",
+        "/usr/local/opt/lua@5.4/lib/liblua.5.4.dylib\0",
+        "/opt/homebrew/lib/liblua.5.4.dylib\0",
+        "/usr/local/lib/liblua.5.4.dylib\0",
+        "/opt/local/lib/liblua.5.4.dylib\0",
+        "/opt/local/lib/liblua5.4.dylib\0",
+    ];
+    #[cfg(not(target_os = "macos"))]
+    pub const SYSTEM: &[&str] = &[];
     /// Ouvre une bibliothèque (nom terminé par \0) ; nul si elle est absente.
     pub unsafe fn open(name: &str) -> *mut c_void {
         dlopen(name.as_ptr() as *const c_char, 2)
@@ -154,6 +168,7 @@ mod dl {
         fn GetProcAddress(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
     pub const NAMES: &[&str] = &["lua54.dll\0", "lua5.4.dll\0", "lua.dll\0"];
+    pub const SYSTEM: &[&str] = &[];
     /// Ouvre une bibliothèque (nom terminé par \0) ; nul si elle est absente.
     pub unsafe fn open(name: &str) -> *mut c_void {
         LoadLibraryA(name.as_ptr() as *const c_char)
@@ -211,6 +226,27 @@ macro_rules! sym {
     }};
 }
 
+/// Ouvre une bibliothèque Lua (nom terminé par \0) et la garde si c'est bien Lua 5.4 :
+/// une autre version (5.3, 5.5…) porte parfois le même nom (liblua.so, liblua.dylib) et
+/// n'a pas la même API. Nul sinon.
+unsafe fn open_lua54(name: &str) -> *mut c_void {
+    let h = dl::open(name);
+    if h.is_null() {
+        return h;
+    }
+    let version = dl::sym(h, "lua_version\0");
+    if version.is_null() {
+        return std::ptr::null_mut();
+    }
+    // lua_version(NULL) : 504 pour Lua 5.4 (l'état n'est pas lu)
+    let version: unsafe extern "C" fn(L) -> f64 = std::mem::transmute(version);
+    if version(std::ptr::null_mut()) == 504.0 {
+        h
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
 impl Api {
     /// La bibliothèque Lua, chargée une fois pour tout le serveur (`None` si absente).
     pub(crate) fn shared() -> Option<&'static Api> {
@@ -238,18 +274,18 @@ impl Api {
                         continue;
                     }
                     if let Some(text) = path.to_str() {
-                        h = dl::open(&format!("{}\0", text));
+                        h = open_lua54(&format!("{}\0", text));
                         if !h.is_null() {
                             break;
                         }
                     }
                 }
             }
-            for name in dl::NAMES {
+            for name in dl::NAMES.iter().chain(dl::SYSTEM) {
                 if !h.is_null() {
                     break;
                 }
-                h = dl::open(name);
+                h = open_lua54(name);
             }
             if h.is_null() {
                 return Err("bibliothèque Lua 5.4 introuvable".into());

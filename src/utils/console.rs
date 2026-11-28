@@ -334,8 +334,9 @@ mod platform {
     use super::Terminal;
     use std::sync::Mutex;
 
-    /// Réglages du terminal (disposition de Linux ; seule cible Unix prise en charge pour la
-    /// saisie touche par touche).
+    /// Réglages du terminal, disposition de Linux (la saisie touche par touche n'est
+    /// activée que sous Linux et macOS : voir RAW_SUPPORTED).
+    #[cfg(not(target_os = "macos"))]
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Termios {
@@ -349,17 +350,48 @@ mod platform {
         ospeed: u32,
     }
 
+    #[cfg(not(target_os = "macos"))]
+    mod flags {
+        pub const ICANON: u32 = 0o2;
+        pub const ECHO: u32 = 0o10;
+        pub const VTIME: usize = 5;
+        pub const VMIN: usize = 6;
+    }
+
+    /// Réglages du terminal, disposition de macOS (champs de 64 bits, 20 caractères de
+    /// contrôle).
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Termios {
+        iflag: u64,
+        oflag: u64,
+        cflag: u64,
+        lflag: u64,
+        cc: [u8; 20],
+        ispeed: u64,
+        ospeed: u64,
+    }
+
+    #[cfg(target_os = "macos")]
+    mod flags {
+        pub const ICANON: u64 = 0x100;
+        pub const ECHO: u64 = 0x8;
+        pub const VMIN: usize = 16;
+        pub const VTIME: usize = 17;
+    }
+
+    use flags::*;
+
+    /// Saisie touche par touche prise en charge (disposition de termios connue).
+    const RAW_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
     extern "C" {
         /// Fonctions du terminal (termios).
         fn isatty(fd: i32) -> i32;
         fn tcgetattr(fd: i32, termios: *mut Termios) -> i32;
         fn tcsetattr(fd: i32, actions: i32, termios: *const Termios) -> i32;
     }
-
-    const ICANON: u32 = 0o2;
-    const ECHO: u32 = 0o10;
-    const VTIME: usize = 5;
-    const VMIN: usize = 6;
 
     static SAVED: Mutex<Option<Termios>> = Mutex::new(None);
 
@@ -369,8 +401,9 @@ mod platform {
         let in_tty = unsafe { isatty(0) } == 1;
         let dumb = std::env::var("TERM").map(|t| t == "dumb").unwrap_or(false);
         let mut raw_input = false;
-        if cfg!(target_os = "linux") && in_tty && out_tty && !dumb {
-            let mut t = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, line: 0, cc: [0; 32], ispeed: 0, ospeed: 0 };
+        if RAW_SUPPORTED && in_tty && out_tty && !dumb {
+            // Rempli entièrement par tcgetattr
+            let mut t: Termios = unsafe { std::mem::zeroed() };
             if unsafe { tcgetattr(0, &mut t) } == 0 {
                 if let Ok(mut saved) = SAVED.lock() {
                     *saved = Some(t);

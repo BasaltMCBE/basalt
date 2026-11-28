@@ -71,12 +71,44 @@ fn packet_label(id: u32) -> &'static str {
     }
 }
 
-/// Mémoire occupée par le serveur, en Mo (Linux uniquement : lue dans /proc).
+/// Mémoire occupée par le serveur, en Mo (Linux : lue dans /proc ; macOS : demandée au
+/// noyau ; inconnue ailleurs).
+#[cfg(not(target_os = "macos"))]
 fn memory_mb() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024)
+}
+
+/// Même chose sous macOS : mémoire résidente du processus, donnée par le noyau.
+#[cfg(target_os = "macos")]
+fn memory_mb() -> Option<u64> {
+    /// Ce que le noyau renvoie (mach_task_basic_info, 48 octets)
+    #[repr(C, packed(4))]
+    #[derive(Default)]
+    struct TaskBasicInfo {
+        virtual_size: u64,
+        resident_size: u64,
+        resident_size_max: u64,
+        user_time: [i32; 2],
+        system_time: [i32; 2],
+        policy: i32,
+        suspend_count: i32,
+    }
+    extern "C" {
+        /// Le processus courant (ce que renvoie mach_task_self)
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut TaskBasicInfo, count: *mut u32) -> i32;
+    }
+    const MACH_TASK_BASIC_INFO: i32 = 20;
+    let mut info = TaskBasicInfo::default();
+    let mut count = (std::mem::size_of::<TaskBasicInfo>() / 4) as u32;
+    if unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info, &mut count) } != 0 {
+        return None;
+    }
+    let resident = info.resident_size;
+    Some(resident / (1024 * 1024))
 }
 
 /// Le paquet de déplacement (MovePlayer) en mode normal (déplacement d'un autre joueur) n'est

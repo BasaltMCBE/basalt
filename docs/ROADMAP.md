@@ -22,7 +22,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Console, journaux, `status`, `timings`
 - [x] Opérateurs, liste blanche, `kick`
 - [x] Permissions
-- [x] Installation et mise à jour par script (Linux, Windows)
+- [x] Installation et mise à jour par script (Linux, Windows, macOS)
 - [x] API de gestion à distance : lecture (état, joueurs, objets, blocs) et actions (désactiver un objet ou un bloc, recharger les plugins, commande de console), deux jetons
 - [x] Chiffrement des packs de ressources (commande, console, API)
 - [x] Tableau de bord web : navigation, thèmes sombre et clair, gestion des joueurs, images des objets et blocs

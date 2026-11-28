@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installe ou met à jour Basalt dans le dossier courant, à partir de la dernière version
-# publiée sur GitHub. Rien à compiler.
+# Installe ou met à jour Basalt dans le dossier courant (Linux ou macOS), à partir de la
+# dernière version publiée sur GitHub. Rien à compiler.
 #
 #   mkdir basalt && cd basalt
 #   curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
@@ -43,10 +43,16 @@ case "$REPO" in
 esac
 command -v curl >/dev/null 2>&1 || die "curl est introuvable (sudo apt install curl)."
 command -v tar >/dev/null 2>&1 || die "tar est introuvable (sudo apt install tar)."
-[ "$(uname -s)" = "Linux" ] || die "Ce script est prévu pour Linux. Sous Windows, utilisez windows\\Installer.cmd."
-case "$(uname -m)" in
-    x86_64 | amd64) ASSET="basalt-linux-x64.tar.gz" ;;
-    *) die "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" ;;
+OS=$(uname -s)
+case "$OS" in
+    Linux)
+        case "$(uname -m)" in
+            x86_64 | amd64) ASSET="basalt-linux-x64.tar.gz" ;;
+            *) die "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" ;;
+        esac ;;
+    # Un seul programme pour les Mac à puce Apple et les Mac Intel
+    Darwin) ASSET="basalt-macos.tar.gz" ;;
+    *) die "Ce script est prévu pour Linux et macOS. Sous Windows, utilisez windows\\Installer.cmd." ;;
 esac
 [ -w . ] || die "Le dossier courant n'est pas accessible en écriture."
 
@@ -89,7 +95,7 @@ elif [ -n "$CURRENT" ]; then
 else
     say "Installation de Basalt $VERSION dans $(pwd)"
 fi
-say "Téléchargement de $ASSET…"
+say "Téléchargement de ${ASSET}…"
 if ! curl -sSfL --proto '=https,file' -o "$TMP/$ASSET" "$BASE/$ASSET"; then
     warn "La version $VERSION n'est pas (encore) publiée. Après l'envoi d'une étiquette, GitHub met"
     warn "une dizaine de minutes à la compiler : https://github.com/$REPO/actions"
@@ -141,7 +147,7 @@ if [ -d "$SRC/plugins" ]; then
         cp -r "$d". "plugins/$(basename "$d")/"
     done
 fi
-for f in start.sh update.sh README.md CHANGELOG.md LICENSE LICENCE-Lua.txt liblua5.4.so.0 basalt.service; do
+for f in start.sh update.sh README.md CHANGELOG.md LICENSE LICENCE-Lua.txt liblua5.4.so.0 liblua.5.4.dylib basalt.service; do
     [ -f "$SRC/$f" ] && cp "$SRC/$f" "./$f"
 done
 [ -f start.sh ] && chmod 755 start.sh
@@ -151,12 +157,16 @@ printf '%s\n' "$VERSION" > .version
 
 # Lua 5.4 (pour les plugins) est livré avec le serveur ; à défaut, celui du système sert
 HAS_LUA=0
-for lib in ./liblua5.4.so.0 /usr/lib/*/liblua5.4.so* /usr/lib/liblua5.4.so* /usr/lib64/liblua*5.4* /usr/local/lib/liblua*5.4*; do
+for lib in ./liblua5.4.so.0 ./liblua.5.4.dylib /usr/lib/*/liblua5.4.so* /usr/lib/liblua5.4.so* /usr/lib64/liblua*5.4* /usr/local/lib/liblua*5.4* /opt/homebrew/opt/lua@5.4/lib/liblua*5.4* /usr/local/opt/lua@5.4/lib/liblua*5.4* /opt/homebrew/lib/liblua*5.4* /opt/local/lib/liblua*5.4*; do
     [ -e "$lib" ] && HAS_LUA=1
 done
 if [ "$HAS_LUA" = 0 ]; then
     warn "Lua 5.4 est absent : les plugins ne se chargeront pas. Installez-le avec :"
-    warn "    sudo apt install liblua5.4-0"
+    if [ "$OS" = "Darwin" ]; then
+        warn "    brew install lua@5.4"
+    else
+        warn "    sudo apt install liblua5.4-0"
+    fi
 fi
 
 # Plans officiels des structures (villages, avant-postes, cités antiques, ruines de piste) :
@@ -194,7 +204,7 @@ EOF
             rm -rf ./structures.new
             mv "$TMP/bds/behavior_packs/vanilla/structures" ./structures.new
             mv ./structures.new ./structures
-            ok "Plans des structures installés ($(find structures -name '*.nbt' | wc -l) fichiers)."
+            ok "Plans des structures installés ($(find structures -name '*.nbt' | wc -l | tr -d ' ') fichiers)."
         else
             warn "Impossible d'extraire les plans (installez unzip : sudo apt install unzip)."
         fi

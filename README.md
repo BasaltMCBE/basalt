@@ -72,7 +72,7 @@ Ce qui reste à faire est suivi dans la [feuille de route](docs/ROADMAP.md).
 Le guide pas à pas, de l'installation à l'ouverture du serveur aux joueurs d'Internet, est
 dans **[docs/INSTALLER.md](docs/INSTALLER.md)**.
 
-**Linux, en une commande** (rien à compiler) :
+**Linux et macOS, en une commande** (rien à compiler) :
 
 ```sh
 mkdir basalt && cd basalt
@@ -114,7 +114,7 @@ end)
 
 | Page | Contenu |
 |---|---|
-| [Installer Basalt](docs/INSTALLER.md) | Windows, Linux, connexion, ouverture à Internet, réglages |
+| [Installer Basalt](docs/INSTALLER.md) | Windows, Linux, macOS, connexion, ouverture à Internet, réglages |
 | [Console, commandes et couleurs](docs/CONSOLE.md) | toutes les commandes, codes de couleur du chat |
 | [API de gestion à distance](docs/API.md) | tableau de bord web ; état du serveur, joueurs, objets et blocs en JSON, actions d'administration |
 | [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, graine et type de monde |

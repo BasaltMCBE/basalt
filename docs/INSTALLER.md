@@ -1,7 +1,7 @@
 # Installer Basalt
 
-Ce guide explique, pas à pas, comment installer un serveur Basalt sur **Windows** ou sur
-**Linux**, le démarrer, s'y connecter depuis Minecraft et le mettre à jour.
+Ce guide explique, pas à pas, comment installer un serveur Basalt sur **Windows**, sur
+**Linux** ou sur **macOS**, le démarrer, s'y connecter depuis Minecraft et le mettre à jour.
 
 Il faut le jeu **Minecraft Bedrock** (Windows, mobile, console) en version **1.26.60 ou
 plus**. Le serveur, lui, fonctionne sur n'importe quel PC ou serveur récent : 1 Go de
@@ -9,6 +9,7 @@ mémoire libre et une connexion Internet suffisent pour commencer.
 
 - [Windows](#windows)
 - [Linux](#linux)
+- [macOS](#macos)
 - [Se connecter au serveur](#se-connecter-au-serveur)
 - [Ouvrir le serveur aux joueurs d'Internet](#ouvrir-le-serveur-aux-joueurs-dinternet)
 - [Régler le serveur](#régler-le-serveur)
@@ -158,6 +159,76 @@ code (installe Rust et les outils nécessaires avec apt, puis compile dans `./di
 
 ---
 
+## macOS
+
+Pour les Mac à puce Apple (M1 et suivants) comme pour les Mac Intel, macOS 10.13 ou plus
+récent : un seul programme sert aux deux.
+
+### 1. Installer en une commande
+
+Ouvrez le **Terminal** (dans *Applications > Utilitaires*), puis tapez :
+
+```sh
+mkdir basalt && cd basalt
+curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
+```
+
+Rien à compiler ni à installer autour : le script vérifie l'archive (empreinte SHA-256),
+installe Basalt avec Lua (pour les plugins), puis télécharge une fois le serveur officiel
+de Mojang pour en garder les plans des structures ; vous acceptez alors le
+[contrat de licence de Minecraft](https://www.minecraft.net/eula). Le dossier `basalt` est
+créé là où se trouve le Terminal (votre dossier personnel, à l'ouverture).
+
+### 2. Démarrer
+
+```sh
+./start.sh
+```
+
+La console du serveur s'affiche. Tapez `stop` pour l'arrêter proprement (le monde est
+alors enregistré). Les réglages (`server.properties`), le monde et les plugins sont dans
+le dossier `basalt`.
+
+- Si le pare-feu de macOS est activé, il demande au premier démarrage s'il faut accepter
+  les connexions entrantes pour `basalt` : répondez **Autoriser**, sinon les autres
+  appareils ne pourront pas se connecter.
+- Un Mac qui se met en veille coupe le serveur. Pour l'en empêcher tant que le serveur
+  tourne : `caffeinate -i ./start.sh`.
+
+### 3. Mettre à jour
+
+```sh
+cd basalt
+./update.sh               # dernière version publiée
+./update.sh -v dev        # ou : dernière version de développement
+```
+
+Puis redémarrez le serveur. Vos réglages, votre monde, vos listes et vos plugins ne sont
+jamais touchés.
+
+### Télécharger l'archive à la main (facultatif)
+
+L'archive `basalt-macos.tar.gz` est aussi sur la page des versions. Téléchargée avec un
+navigateur, elle est marquée « venue d'Internet » et macOS refuse d'ouvrir le programme,
+qui n'est pas signé par un développeur identifié. Une fois l'archive extraite, levez cette
+marque depuis le dossier `basalt` :
+
+```sh
+xattr -dr com.apple.quarantine .
+```
+
+La commande d'installation ci-dessus n'a pas ce problème.
+
+### Compiler soi-même (facultatif)
+
+`./install.sh` depuis le dossier du code compile Basalt dans `./dist`. Il faut les outils
+de développement d'Apple (`xcode-select --install`) et Rust
+(`curl https://sh.rustup.rs -sSf | sh`) ; Lua 5.4 est installé avec
+[Homebrew](https://brew.sh) s'il est présent (`brew install lua@5.4` : le paquet `lua` de
+Homebrew est en version 5.5, que Basalt ne prend pas).
+
+---
+
 ## Se connecter au serveur
 
 Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
@@ -170,7 +241,7 @@ Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
 
 Il faut être connecté à un compte Microsoft (Xbox) dans le jeu : Basalt vérifie l'identité
 des joueurs. Pour trouver l'adresse locale d'un PC : `ipconfig` sous Windows,
-`ip addr` sous Linux.
+`ip addr` sous Linux, `ipconfig getifaddr en0` sous macOS.
 
 ## Ouvrir le serveur aux joueurs d'Internet
 
@@ -188,6 +259,7 @@ Le serveur doit être joignable sur ces ports :
 - **Sur un serveur loué (VPS)** : ouvrez ces ports dans son pare-feu, par exemple
   `sudo ufw allow 19132/tcp` et `sudo ufw allow 19140/udp`.
 - **Sous Windows**, l'installateur a déjà ouvert le pare-feu de Windows pour Basalt.
+- **Sous macOS**, autorisez `basalt` quand le pare-feu le demande (voir [macOS](#macos)).
 
 ## Régler le serveur
 
@@ -232,7 +304,11 @@ op VotrePseudo
   Mojang n'ont pas pu être téléchargés (pas d'Internet, `unzip` absent sous Linux).
   Relancez la mise à jour ; en attendant, Basalt utilise ses structures faites à la main.
 - **Les plugins ne se chargent pas** : Lua 5.4 est absent. Sous Linux :
-  `sudo apt install liblua5.4-0` ; sous Windows, relancez l'installateur.
+  `sudo apt install liblua5.4-0` ; sous macOS : `./update.sh -f` (Lua est livré avec
+  Basalt) ou `brew install lua@5.4` ; sous Windows, relancez l'installateur.
+- **macOS : « basalt ne peut pas être ouvert »** : l'archive a été téléchargée avec un
+  navigateur ; `xattr -dr com.apple.quarantine .` dans le dossier `basalt` (voir
+  [macOS](#macos)).
 - **Le serveur saccade** : en jeu, `/timings on`, jouez quelques minutes, puis
   `/timings report` ; le rapport (dossier `timings`) montre ce qui prend du temps.
 
