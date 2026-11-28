@@ -1,0 +1,14 @@
+name: Spawn
+version: 1.0.0
+main: main.lua
+api: 1
+description: Point de rendez-vous : /setspawn et /spawn
+author: Basalt
+
+commands:
+  setspawn:
+    description: Enregistre le point de rendez-vous (opérateurs)
+    usage: "/setspawn"
+  spawn:
+    description: Va au point de rendez-vous
+    usage: "/spawn"

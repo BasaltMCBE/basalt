@@ -60,11 +60,11 @@ et toutes les liaisons tombaient d'un coup vers 250. Dans l'ordre :
 - **Connexions** : un lot illisible isolé n'exclut plus le joueur, 30 s pour se connecter au
   lieu de 10, et une nouvelle connexion arrivant du même port qu'un joueur en jeu ne le coupe
   plus (le système réutilise les ports).
-- **Fils NetherNet automatiques** (`nethernet-threads=auto`) : un pour 150 places, la moitié
+- **Fils NetherNet automatiques** (`threads: auto` dans `basalt.yml`) : un pour 150 places, la moitié
   des cœurs au plus.
 
-Pour refaire la mesure : `local-bots=true` et `max-players` assez grand dans
-`server.properties`, `/timings on` dans la console, puis
+Pour refaire la mesure : `local-bots: true` dans `basalt.yml` (section `players`) et
+`max-players` assez grand dans `server.properties`, `/timings on` dans la console, puis
 `cargo run --release --example bots -- 600 127.0.0.1:19132 2000 --fils=12`, et
 `/timings report` au bout de quelques minutes. Le journal écrit aussi un bilan de chaque fil
 NetherNet toutes les 5 s au-delà de 50 sessions.
@@ -94,12 +94,12 @@ Les quatre lignes du tableau datent d'avant cette fonction.
 Cas le plus dur, 1 000 joueurs partant du même point et se voyant entre eux (48
 joueurs affichés chacun) : 31 % d'un cœur, 12 Mo, 20,0 ticks par seconde, aucun joueur
 perdu, mais **environ 110 Mbit/s envoyés**. Dans une foule, c'est la bande passante
-qui limite, pas le processeur ; `max-visible-players` et `player-view-distance`
+qui limite, pas le processeur ; `max-visible` et `view-distance` (section `players` de `basalt.yml`)
 permettent de la réduire.
 
-Par défaut (`max-visible-players=0`), il n'y a pas de plafond : chacun voit tous les joueurs
-à portée de vue (`player-view-distance`). Le trafic croît alors avec le carré du nombre de
-joueurs réunis ; pour un hub très fréquenté, un plafond (`max-visible-players=48` par
+Par défaut (`max-visible: 0`), il n'y a pas de plafond : chacun voit tous les joueurs
+à portée de vue (`view-distance` de la section `players`). Le trafic croît alors avec le carré du nombre de
+joueurs réunis ; pour un hub très fréquenté, un plafond (`max-visible: 48` par
 exemple) le réduit.
 
 **Ce que ces chiffres mesurent** : le transport réseau (réception, accusés,
@@ -110,12 +110,12 @@ chaque fonction ajoutée, et une vraie connexion Internet perd des paquets, ce q
 machine locale ne reproduit pas. Sur le serveur Debian de test, avec deux vrais joueurs, la
 commande `timings` relève 20 ticks par seconde.
 
-**Compression réseau** (`network-compression=true`, par défaut) : les paquets de plus de
+**Compression réseau** (`compression: true` dans la section `network` de `basalt.yml`, par défaut) : les paquets de plus de
 512 octets partent compressés (DEFLATE, compresseur intégré à Basalt). Avec 400 joueurs
 simulés, chaque joueur reçoit environ 110 Ko pour entrer en jeu au lieu de 825 Ko, pour un
 coût processeur négligeable : les chunks sont compressés sur les fils de travail, et les
 gros paquets identiques pour tous (objets, biomes) une seule fois au démarrage. Sur un
-réseau local très rapide, `network-compression=false` économise ce petit travail.
+réseau local très rapide, `compression: false` économise ce petit travail.
 
 Choix d'architecture faits pour tenir la charge :
 

@@ -1,8 +1,8 @@
 -- /set, /replace, /walls, /count
-local selection = require("src.selection")
-local pattern = require("src.pattern")
-local editor = require("src.editor")
-local command = require("src.commands.util").command
+local selection = require("selection")
+local pattern = require("pattern")
+local editor = require("editor")
+local command = require("commands.util").command
 
 local world = server.getWorld()
 local AIR = server.blockState("minecraft:air")
@@ -11,8 +11,7 @@ command("set", "/set <bloc>", function(player, args)
   if not args[1] then return false end
   local r, choose = selection.region(player), pattern(player, args[1])
   if not (r and choose) then return end
-  local keys, news = editor.fill(r, nil, choose)
-  editor.enqueue(player, "Remplissage", keys, news)
+  editor.region(player, "Remplissage", r, nil, choose)
 end)
 
 command("replace", "/replace <ancien> <nouveau>", function(player, args)
@@ -24,46 +23,67 @@ command("replace", "/replace <ancien> <nouveau>", function(player, args)
     player:sendMessage("§cBloc inconnu : " .. args[1])
     return
   end
-  -- Tous les états de l'ancien bloc (orientation, couleur…) sont remplacés
+  -- Tous les états de l'ancien bloc (orientation, couleur…) sont remplacés ; chaque bloc est
+  -- lu au moment de le traiter
   local from_name = server.blockName(from)
-  local states = world:getBlocks(r.x1, r.y1, r.z1, r.x2, r.y2, r.z2)
-  local i = 0
-  local keys, news = editor.fill(r, function()
-    i = i + 1
-    return server.blockName(states[i]) == from_name
+  local names = {}
+  editor.region(player, "Remplacement", r, function(x, y, z)
+    local state = world:getBlockState(x, y, z)
+    if not state then return false end
+    local name = names[state]
+    if name == nil then
+      name = server.blockName(state) or false
+      names[state] = name
+    end
+    return name == from_name
   end, choose)
-  editor.enqueue(player, "Remplacement", keys, news)
 end)
 
 command("walls", "/walls <bloc>", function(player, args)
   if not args[1] then return false end
   local r, choose = selection.region(player), pattern(player, args[1])
   if not (r and choose) then return end
-  local keys, news = editor.fill(r, function(x, _, z)
+  editor.region(player, "Murs", r, function(x, _, z)
     return x == r.x1 or x == r.x2 or z == r.z1 or z == r.z2
   end, choose)
-  editor.enqueue(player, "Murs", keys, news)
 end)
 
 command("count", "/count [bloc]", function(player, args)
   local r = selection.region(player)
   if not r then return end
-  local states = world:getBlocks(r.x1, r.y1, r.z1, r.x2, r.y2, r.z2)
-  local count = 0
+  local name
   if args[1] then
     local wanted = server.blockState(args[1])
     if not wanted then
       player:sendMessage("§cBloc inconnu : " .. args[1])
       return
     end
-    local name = server.blockName(wanted)
-    for _, s in ipairs(states) do
-      if server.blockName(s) == name then count = count + 1 end
-    end
-  else
-    for _, s in ipairs(states) do
-      if s ~= AIR then count = count + 1 end
-    end
+    name = server.blockName(wanted)
   end
-  player:sendMessage("§a" .. count .. " blocs.")
+  -- Compté couche par couche, quelques millièmes de seconde par tick : une très grande
+  -- sélection ne bloque pas le serveur
+  local who, y, count, names = player:getName(), r.y1, 0, {}
+  server.everySeconds(0.05, function(timer)
+    local start = server.millis()
+    while y <= r.y2 and server.millis() - start < 15 do
+      for _, s in ipairs(world:getBlocks(r.x1, y, r.z1, r.x2, y, r.z2)) do
+        if name then
+          local n = names[s]
+          if n == nil then
+            n = server.blockName(s) or false
+            names[s] = n
+          end
+          if n == name then count = count + 1 end
+        elseif s ~= AIR then
+          count = count + 1
+        end
+      end
+      y = y + 1
+    end
+    if y > r.y2 then
+      timer:stop()
+      local p = server.getPlayer(who)
+      if p then p:sendMessage("§a" .. count .. " blocs.") end
+    end
+  end)
 end)

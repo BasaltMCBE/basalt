@@ -124,7 +124,7 @@ la [feuille de route](ROADMAP.md).
 Dans `server.properties` :
 
 - `level-type=vanilla` (comme le jeu ; `normal` est accepté et veut dire la même chose),
-  `level-type=flat` (plat), ou `level-type=plugin:<nom>`
+  `level-type=flat` (plat), `level-type=void` (vide, avec une plateforme), ou `level-type=plugin:<nom>`
   pour un générateur écrit en Lua par un plugin (relief, décorations, structures : voir
   [docs/PLUGINS.md](PLUGINS.md#générateurs-de-terrain) et l'exemple `plugins/Archipel`) ;
 - `level-seed=` : un nombre ou un texte ; vide, la graine est tirée au hasard.
@@ -166,7 +166,7 @@ serveur et non à un monde (`players/`), pour pouvoir passer d'un monde à l'aut
 Déposez le dossier du monde (celui qui contient `level.dat` et `db/`) dans `worlds/`, ou
 simplement son fichier `.mcworld` : il est déballé au démarrage (ou à `/world load`). Le nom
 du dossier ne doit contenir que des lettres, des chiffres, `-` et `_`. Puis `/world load
-<nom>`, ou `level-name=<nom>` pour en faire le monde principal.
+<nom>`, ou `level-name=<nom>` (dans `server.properties`) pour en faire le monde principal.
 
 Ses chunks enregistrés sont servis tels quels ; au-delà, le terrain est généré par Basalt
 (avec la graine du monde, mais ce n'est pas le terrain exact du jeu : la jonction se voit).
@@ -225,8 +225,18 @@ poursuivent et frappent les joueurs qu'ils voient.
   jeu sans dormir ni mourir, quand ils sont à ciel ouvert. Une nuit dormie les écarte.
 - Les créatures ne se traversent plus : elles se poussent, et un joueur les pousse aussi.
 - Aucun n'apparaît autour d'un joueur en créatif ou en spectateur.
-- `spawn-monsters=false` dans `server.properties` donne un monde paisible. Les monstres
+- `spawn-monsters: false` (section `gameplay` de `basalt.yml`) donne un monde paisible. Les monstres
   qu'on fait apparaître soi-même (`summon zombie`) restent possibles.
+
+**D'où viennent les taux d'apparition.** Les poids (quelle espèce, à quelle fréquence), les
+tailles de groupe, les densités et les distances des animaux, des monstres de la surface et de
+la vie aquatique suivent les règles d'apparition du jeu (les fichiers `spawn_rules` de son
+pack de comportement, version 1.26.6x). Par exemple, la nuit : zombie 100 (dont 5 % de zombies
+villageois), squelette 80, creeper 100, araignée 100, enderman 10, sorcière 5 ; zombies en
+groupes de 2 à 4. Les espèces que ces fichiers ne décrivent pas (chèvre, grenouille, tatou,
+abeille, squelette des marais, créatures du Nether) gardent des valeurs choisies d'après le
+jeu. Le moteur du jeu ajoute ses propres limites de population, que Basalt approche par sa
+limite de créatures par joueur.
 
 ### Comment la lumière est calculée
 

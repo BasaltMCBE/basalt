@@ -10,9 +10,24 @@ use std::net::UdpSocket;
 
 /// Demande au système des tampons d'envoi et de réception de `bytes` octets (il peut en
 /// accorder moins). Renvoie faux si le système a refusé.
+///
+/// Linux réduit de lui-même une taille trop grande ; macOS la refuse (au-delà de
+/// `kern.ipc.maxsockbuf`, 8 Mo par défaut) : on redemande alors deux fois moins, jusqu'à 1 Mo.
 pub fn enlarge(socket: &UdpSocket, bytes: usize) -> bool {
     let size = bytes.min(i32::MAX as usize) as i32;
-    imp::set(socket, imp::SO_RCVBUF, size) & imp::set(socket, imp::SO_SNDBUF, size)
+    let ask = |name: i32| {
+        let mut size = size;
+        loop {
+            if imp::set(socket, name, size) {
+                return true;
+            }
+            if size <= 1 << 20 {
+                return false;
+            }
+            size /= 2;
+        }
+    };
+    ask(imp::SO_RCVBUF) & ask(imp::SO_SNDBUF)
 }
 
 #[cfg(windows)]

@@ -397,7 +397,7 @@ impl NetherNet {
         let port = socket.local_addr().map(|a| a.port()).unwrap_or(port);
         let public_ip = match public_ip.trim() {
             "" => None,
-            text => Some(text.parse::<IpAddr>().map_err(|_| format!("public-ip invalide : {}", text))?),
+            text => Some(text.parse::<IpAddr>().map_err(|_| format!("public-ip (basalt.yml) invalide : {}", text))?),
         };
         let identity = Arc::new(ServerIdentity::load_or_generate(Path::new("server-identity.key"), domain, cpk_as_jwk)?);
         let (jobs, prepared) = start_preparers(identity.clone(), port, public_ip);

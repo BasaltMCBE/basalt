@@ -1,8 +1,6 @@
-//! `vanilla.properties` : les mécaniques du jeu que l'on peut couper une à une. Tout est
-//! activé par défaut ; un serveur de mini-jeux, par exemple, coupe la faim, la météo ou la
-//! pousse des cultures. Le fichier est créé au premier démarrage, à côté de server.properties.
-
-use std::path::Path;
+//! Les mécaniques du jeu que l'on peut couper une à une (section `gameplay` de basalt.yml,
+//! et `pvp` de server.properties). Tout est activé par défaut ; un serveur de mini-jeux, par
+//! exemple, coupe la faim, la météo ou la pousse des cultures.
 
 macro_rules! vanilla {
     ($( $field:ident, $key:literal, $doc:literal; )*) => {
@@ -69,8 +67,8 @@ vanilla! {
     village_animals, "village-animals", "Les enclos et les étables des villages sont peuplés d'animaux.";
 }
 
-/// Les réglages qui vivaient dans server.properties avant ce fichier : (clé, explication). Ils y
-/// sont toujours lus ; écrits ici, c'est ce fichier qui l'emporte.
+/// Les autres réglages de la section `gameplay` de basalt.yml, rangés à part dans la
+/// configuration : (clé, explication).
 pub const MOVED: [(&str, &str); 6] = [
     ("spawn-animals", "Les animaux apparaissent dans le monde."),
     ("spawn-monsters", "Les monstres apparaissent la nuit et dans le noir."),
@@ -80,77 +78,15 @@ pub const MOVED: [(&str, &str); 6] = [
     ("keep-inventory", "Les joueurs gardent leur inventaire en mourant."),
 ];
 
-/// Le fichier créé au premier démarrage. `moved` : la valeur actuelle des réglages hérités.
-pub fn template(moved: &dyn Fn(&str) -> bool) -> String {
-    let mut text = String::from(
-        "# Les mécaniques du jeu, une par ligne : true (activée) ou false (coupée).\n# Tout ce qui est coupé ici l'est pour tout le serveur. Redémarrez après un changement.\n# Un plugin peut aller plus loin au cas par cas (annuler un dégât, changer un message de mort) :\n# voir docs/PLUGINS.md.\n\n",
-    );
-    for (key, doc) in MOVED {
-        text.push_str(&format!("# {}\n{}={}\n\n", doc, key, moved(key)));
-    }
-    for (key, doc) in Vanilla::KEYS {
-        text.push_str(&format!("# {}\n{}=true\n\n", doc, key));
-    }
-    text
-}
-
-/// Lit le texte du fichier : les réglages connus, et les réglages hérités qui y figurent.
-pub fn parse(text: &str) -> (Vanilla, Vec<(String, bool)>, Vec<String>) {
-    let (mut v, mut moved, mut unknown) = (Vanilla::default(), Vec::new(), Vec::new());
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let (key, on) = (key.trim(), value.trim() != "false");
-        if MOVED.iter().any(|m| m.0 == key) {
-            moved.push((key.to_string(), on));
-        } else if !v.set(key, on) {
-            unknown.push(key.to_string());
-        }
-    }
-    (v, moved, unknown)
-}
-
-/// Lit vanilla.properties ; s'il n'existe pas, le crée.
-pub fn load(path: &Path, moved: &dyn Fn(&str) -> bool) -> (Vanilla, Vec<(String, bool)>) {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => {
-            let fresh = template(moved);
-            match std::fs::write(path, &fresh) {
-                Ok(()) => crate::info!("{} créé : les mécaniques du jeu s'y coupent une à une", path.display()),
-                Err(e) => crate::warn!("Impossible de créer {} : {}", path.display(), e),
-            }
-            fresh
-        }
-    };
-    let (v, moved, unknown) = parse(&text);
-    for key in unknown {
-        crate::warn!("vanilla.properties : réglage inconnu « {} »", crate::log::clean(&key, 48));
-    }
-    let off: Vec<&str> = Vanilla::KEYS.iter().map(|k| k.0).filter(|k| v.get(k) == Some(false)).collect();
-    if !off.is_empty() {
-        crate::info!("Mécaniques du jeu coupées (vanilla.properties) : {}", off.join(", "));
-    }
-    (v, moved)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_vanilla_file_turns_things_off_one_by_one() {
-        // Tout est activé par défaut, et le fichier créé se relit tel quel
-        let fresh = template(&|key| key != "keep-inventory");
-        let (v, moved, unknown) = parse(&fresh);
-        assert_eq!(v, Vanilla::default());
-        assert!(unknown.is_empty() && moved.len() == MOVED.len());
-        assert!(moved.contains(&("keep-inventory".to_string(), false)) && moved.contains(&("weather-cycle".to_string(), true)));
-        // Chaque réglage a sa ligne et son explication
-        assert!(Vanilla::KEYS.iter().all(|(key, doc)| fresh.contains(&format!("{}=true", key)) && fresh.contains(doc)));
-        // Une ligne à false coupe une mécanique, et rien d'autre
-        let (v, moved, unknown) = parse("hunger=false\n# pvp=false\nfall-damage = false\ninconnu=true\nspawn-monsters=false\n");
-        assert!(!v.hunger && !v.fall_damage && v.pvp && v.fishing);
-        assert_eq!((moved, unknown), (vec![("spawn-monsters".to_string(), false)], vec!["inconnu".to_string()]));
+    fn mechanics_are_on_by_default_and_turn_off_one_by_one() {
+        let mut v = Vanilla::default();
+        assert!(Vanilla::KEYS.iter().all(|(k, _)| v.get(k) == Some(true)));
+        assert!(v.set("hunger", false) && !v.set("rien", false));
         assert_eq!((v.get("hunger"), v.get("pvp"), v.get("rien")), (Some(false), Some(true), None));
     }
 }

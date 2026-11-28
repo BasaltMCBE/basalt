@@ -35,7 +35,8 @@ l'extension où se trouve la description de l'API (`docs/vscode/basalt-api.lua`)
 
 ## 4. Vérifier que ça marche
 
-Créez un fichier `plugins/essai.lua` et tapez :
+Créez un plugin `plugins/Essai/` (sa fiche `plugin.yml` et `src/main.lua`, voir
+[PLUGINS.md](PLUGINS.md#premier-plugin)), puis tapez dans `src/main.lua` :
 
 ```lua
 server.

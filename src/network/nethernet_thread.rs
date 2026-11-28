@@ -9,7 +9,7 @@
 //! l'ordre des événements : une session apparaît avant son premier paquet et disparaît après
 //! sa déconnexion.
 //!
-//! **Plusieurs fils** (`nethernet-threads`) : chaque fil a sa propre instance et ses propres
+//! **Plusieurs fils** (`network.threads`) : chaque fil a sa propre instance et ses propres
 //! sessions, toutes sur le même port UDP. Un fil de lecture relève les datagrammes et les
 //! remet au fil qui tient la session de leur expéditeur ; ceux d'une origine encore inconnue
 //! (le tout début d'une liaison) sont montrés à tous, et celui qui la reconnaît la garde.

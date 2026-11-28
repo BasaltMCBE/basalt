@@ -1,0 +1,6 @@
+name: Regles
+version: 1.0.0
+main: main.lua
+api: 1
+description: Règles maison : objets et blocs modifiés
+author: Basalt

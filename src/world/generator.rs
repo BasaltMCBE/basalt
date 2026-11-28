@@ -447,7 +447,7 @@ impl Kind {
             _ => Kind::Vanilla,
         }
     }
-    /// Réglage `level-type` de `server.properties`, pour un nouveau monde.
+    /// Réglage `world.type` de `server.properties`, pour un nouveau monde.
     pub fn from_config(text: &str) -> Kind {
         Kind::parse(text)
     }

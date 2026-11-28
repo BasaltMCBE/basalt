@@ -1,0 +1,6 @@
+name: Bienvenue
+version: 1.0.0
+main: main.lua
+api: 1
+description: Message de bienvenue et kit pour les nouveaux
+author: Basalt

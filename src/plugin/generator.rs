@@ -1,6 +1,6 @@
 //! Générateurs de terrain écrits en Lua par les plugins.
 //!
-//! Un plugin fournit un générateur en déposant un fichier `generators/<nom>.lua` dans son
+//! Un plugin fournit un générateur en déposant un fichier `src/generators/<nom>.lua` dans son
 //! dossier ; un monde l'emploie avec `level-type=plugin:<nom>`. Le fichier renvoie une table :
 //!
 //! - `terrain(chunk)` (obligatoire) : remplit le chunk ;
@@ -119,7 +119,7 @@ thread_local! {
 }
 
 impl LuaGenerator {
-    /// Cherche `generators/<nom>.lua` dans les dossiers des plugins et le charge (un essai
+    /// Cherche `src/generators/<nom>.lua` dans les dossiers des plugins et le charge (un essai
     /// sur ce fil, pour signaler tout de suite une erreur).
     pub fn load(plugins_dir: &Path, name: &str, seed: u64, data: Arc<GameData>, memory_mb: usize) -> Result<Arc<LuaGenerator>, String> {
         if Api::shared().is_none() {
@@ -128,7 +128,7 @@ impl LuaGenerator {
         if !super::manifest::valid_name(name) {
             return Err(format!("nom de générateur invalide : {}", name));
         }
-        let (plugin, path) = find(plugins_dir, name).ok_or_else(|| format!("aucun plugin ne fournit generators/{}.lua", name))?;
+        let (plugin, path) = find(plugins_dir, name).ok_or_else(|| format!("aucun plugin ne fournit src/generators/{}.lua", name))?;
         let source = std::fs::read_to_string(&path).map_err(|e| format!("{} : {}", path.display(), e))?;
         let g = Arc::new(LuaGenerator {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -450,7 +450,7 @@ impl LuaGenerator {
     }
 }
 
-/// Fichier `generators/<nom>.lua` d'un plugin (dossiers parcourus dans l'ordre
+/// Fichier `src/generators/<nom>.lua` d'un plugin (dossiers parcourus dans l'ordre
 /// alphabétique). Seul un vrai plugin compte : un dossier avec un `plugin.yml` valide et
 /// son fichier principal, comme pour le chargement des plugins.
 fn find(plugins_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
@@ -458,14 +458,14 @@ fn find(plugins_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(plugins_dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort();
     for d in dirs {
-        let candidate = d.join("generators").join(&file);
+        let candidate = d.join("src").join("generators").join(&file);
         if !candidate.is_file() {
             continue;
         }
         let manifest = std::fs::read_to_string(d.join("plugin.yml")).ok().and_then(|s| crate::plugin::manifest::Manifest::parse(&s).ok());
         match manifest {
-            Some(m) if d.join(&m.main).is_file() => return Some((m.name, candidate)),
-            _ => warn!("Générateur {} ignoré : {} n'est pas un plugin complet (plugin.yml et fichier principal)", name, d.display()),
+            Some(m) if d.join("src").join(&m.main).is_file() => return Some((m.name, candidate)),
+            _ => warn!("Générateur {} ignoré : {} n'est pas un plugin complet (plugin.yml et src/<fichier principal>)", name, d.display()),
         }
     }
     None
@@ -729,6 +729,7 @@ unsafe extern "C" fn c_biome(l: L) -> c_int {
     };
     let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
     let Some(b) = B::ALL.iter().find(|b| b.name() == short) else { return fail(c, &format!("biome inconnu : {}", name)) };
+    let id = b.id();
     if let Some(buf) = c.buf.as_mut() {
         if !buf.biome_set {
             // Premier changement : on part des biomes du terrain vanilla, s'il a été posé
@@ -743,8 +744,8 @@ unsafe extern "C" fn c_biome(l: L) -> c_int {
         }
         buf.biome_set = true;
         match cols {
-            Some((x, z)) => buf.biomes[x * 16 + z] = b.id(),
-            None => buf.biomes = [b.id(); 256],
+            Some((x, z)) => buf.biomes[x * 16 + z] = id,
+            None => buf.biomes = [id; 256],
         }
     }
     0
@@ -940,10 +941,10 @@ mod tests {
     }
 
     fn write_gen(dir: &Path, name: &str, code: &str) {
-        let d = dir.join("Test").join("generators");
+        let d = dir.join("Test").join("src").join("generators");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(dir.join("Test").join("plugin.yml"), "name: Test\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
-        std::fs::write(dir.join("Test").join("main.lua"), "").unwrap();
+        std::fs::write(dir.join("Test").join("src").join("main.lua"), "").unwrap();
         std::fs::write(d.join(format!("{}.lua", name)), code).unwrap();
     }
 

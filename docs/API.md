@@ -68,15 +68,16 @@ ignoré par git : ne le publiez pas avec votre serveur.
 
 ## L'allumer
 
-Dans `server.properties` :
+Dans `basalt.yml` :
 
-```
-api-port=8765
-api-bind=127.0.0.1
+```yaml
+api:
+  port: 8765
+  bind: "127.0.0.1"
 ```
 
 Au démarrage suivant, la console affiche l'adresse écoutée, et un jeton d'accès est créé
-dans `api-token.txt`, à côté de `server.properties`. `api-port=0` (la valeur par défaut)
+dans `api-token.txt`, à côté de `server.properties`. `port: 0` (la valeur par défaut)
 laisse l'API éteinte.
 
 ## Les jetons
@@ -105,7 +106,7 @@ Authorization: Bearer <contenu du fichier>
 
 Basalt parle en HTTP simple : **il ne chiffre pas lui-même**. Par défaut l'API n'écoute
 donc que sur la machine du serveur (`127.0.0.1`), et c'est un outil fait pour ça qui
-chiffre le trajet jusqu'à vous. Laissez `api-bind=127.0.0.1` dans tous les cas ci-dessous :
+chiffre le trajet jusqu'à vous. Laissez `bind: "127.0.0.1"` dans tous les cas ci-dessous :
 rien n'est à ouvrir dans le pare-feu ni dans la box, et le profil réseau de Windows ne
 change pas, car ces outils se connectent vers l'extérieur.
 
@@ -166,7 +167,7 @@ quoi Basalt ne sait pas distinguer les visiteurs.
 
 ### À éviter
 
-`api-bind=0.0.0.0` ouvre l'API à tout le réseau sans chiffrement : le jeton circulerait en
+`bind: "0.0.0.0"` ouvre l'API à tout le réseau sans chiffrement : le jeton circulerait en
 clair. Basalt l'accepte mais l'écrit en avertissement au démarrage ; ne le faites que sur
 un réseau privé.
 

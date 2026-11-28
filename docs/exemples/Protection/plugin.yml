@@ -1,0 +1,6 @@
+name: Protection
+version: 1.0.0
+main: main.lua
+api: 1
+description: Zone protégée autour du centre du monde
+author: Basalt

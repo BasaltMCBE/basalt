@@ -1,0 +1,6 @@
+# Réglages du plugin Annonces. Modifiez cette copie, puis tapez « reload » dans la console.
+
+# Minutes entre deux annonces
+minutes: 10
+# Les annonces, dans l'ordre
+annonces: ["Pensez à lire les règles !", "Rejoignez-nous sur Discord !"]

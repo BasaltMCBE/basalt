@@ -1,7 +1,7 @@
 # Installer Basalt
 
-Ce guide explique, pas à pas, comment installer un serveur Basalt sur **Windows** ou sur
-**Linux**, le démarrer, s'y connecter depuis Minecraft et le mettre à jour.
+Ce guide explique, pas à pas, comment installer un serveur Basalt sur **Windows**, sur
+**Linux** ou sur **macOS**, le démarrer, s'y connecter depuis Minecraft et le mettre à jour.
 
 Il faut le jeu **Minecraft Bedrock** (Windows, mobile, console) en version **1.26.60 ou
 plus**. Le serveur, lui, fonctionne sur n'importe quel PC ou serveur récent : 1 Go de
@@ -9,6 +9,7 @@ mémoire libre et une connexion Internet suffisent pour commencer.
 
 - [Windows](#windows)
 - [Linux](#linux)
+- [macOS](#macos)
 - [Se connecter au serveur](#se-connecter-au-serveur)
 - [Ouvrir le serveur aux joueurs d'Internet](#ouvrir-le-serveur-aux-joueurs-dinternet)
 - [Régler le serveur](#régler-le-serveur)
@@ -59,7 +60,7 @@ Double-cliquez sur le raccourci **Basalt**. Une fenêtre s'ouvre : c'est la cons
 serveur. Le serveur est prêt quand elle affiche qu'il écoute sur le port 19132. Pour
 l'arrêter proprement, tapez `stop` dans cette fenêtre (le monde est alors enregistré).
 
-Les réglages (`server.properties`), le monde et les plugins sont dans
+Les réglages (`server.properties`, `basalt.yml`), le monde, les plugins et leurs données (`plugin_data`) sont dans
 `%LOCALAPPDATA%\Basalt`.
 
 ### 4. Mettre à jour
@@ -106,7 +107,7 @@ ces plans.
 ```
 
 La console du serveur s'affiche. Tapez `stop` pour l'arrêter proprement (le monde est
-alors enregistré). Les réglages (`server.properties`), le monde et les plugins sont dans
+alors enregistré). Les réglages (`server.properties`, `basalt.yml`), le monde, les plugins et leurs données (`plugin_data`) sont dans
 le dossier `basalt`.
 
 Pour qu'il continue de tourner une fois votre session fermée, utilisez `screen` ou `tmux`,
@@ -158,6 +159,96 @@ code (installe Rust et les outils nécessaires avec apt, puis compile dans `./di
 
 ---
 
+## macOS
+
+macOS 11 (Big Sur) ou plus récent, Mac à processeur Apple (M1, M2…) ou Intel : la même
+version sert aux deux. Minecraft Bedrock n'existe pas sur Mac ; le Mac sert de serveur, et
+les joueurs se connectent depuis leur PC, leur téléphone ou leur console.
+
+> La version macOS est compilée et testée automatiquement par GitHub, mais n'a pas encore
+> été essayée sur un vrai Mac avec des joueurs. Signalez ce qui ne marche pas.
+
+### 1. Installer en une commande
+
+Ouvrez le **Terminal** (Applications > Utilitaires), puis :
+
+```sh
+mkdir ~/Basalt && cd ~/Basalt
+curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
+```
+
+Comme sous Linux : l'archive est vérifiée, Basalt et Lua (pour les plugins) sont installés,
+puis les plans des structures sont pris une fois dans le serveur officiel de Mojang.
+`curl`, `tar` et `unzip` sont fournis avec macOS : rien d'autre à installer.
+
+### 2. Démarrer
+
+Double-cliquez sur **`Basalt.command`** dans le dossier `Basalt` (Finder > Aller >
+Départ) : le Terminal s'ouvre sur la console du serveur. Ou, dans le Terminal :
+
+```sh
+cd ~/Basalt && ./start.sh
+```
+
+Tapez `stop` pour l'arrêter proprement.
+
+- **« Voulez-vous que l'application basalt accepte les connexions entrantes ? »** :
+  répondez **Autoriser**, sinon les joueurs des autres appareils ne peuvent pas entrer. La
+  question peut revenir après une mise à jour.
+- **« basalt ne peut pas être ouvert car le développeur ne peut pas être vérifié »** : cela
+  n'arrive que si l'archive a été téléchargée par un navigateur au lieu de la commande
+  ci-dessus. Dans le Terminal : `xattr -dr com.apple.quarantine ~/Basalt`, puis relancez.
+- Un Mac qui se met en veille coupe le serveur : Réglages Système > Écran (ou Batterie) >
+  « Empêcher la suspension automatique », ou lancez `caffeinate -i ./start.sh`.
+
+### 3. Démarrage automatique (facultatif)
+
+Pour que le serveur démarre avec votre session, créez le fichier
+`~/Library/LaunchAgents/fr.basalt.serveur.plist` (remplacez `VOUS` par votre nom
+d'utilisateur, voir `whoami`) :
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>fr.basalt.serveur</string>
+  <key>WorkingDirectory</key><string>/Users/VOUS/Basalt</string>
+  <key>ProgramArguments</key><array><string>/Users/VOUS/Basalt/basalt</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardOutPath</key><string>/Users/VOUS/Basalt/logs/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/VOUS/Basalt/logs/launchd.log</string>
+</dict>
+</plist>
+```
+
+Puis :
+
+```sh
+launchctl load ~/Library/LaunchAgents/fr.basalt.serveur.plist     # démarre
+launchctl unload ~/Library/LaunchAgents/fr.basalt.serveur.plist   # arrête (monde enregistré)
+```
+
+Sans console dans ce mode : les commandes passent par le jeu (en opérateur) ou par l'API.
+
+### 4. Mettre à jour
+
+```sh
+cd ~/Basalt && ./update.sh
+```
+
+Puis redémarrez le serveur. Vos réglages, votre monde, vos listes et vos plugins ne sont
+jamais touchés.
+
+### Compiler soi-même (facultatif)
+
+Installez les outils d'Apple (`xcode-select --install`), Rust (<https://rustup.rs>) et, pour
+les plugins, Lua avec [Homebrew](https://brew.sh) (`brew install lua`), puis `./install.sh`
+depuis le dossier du code : il compile dans `./dist`.
+
+---
+
 ## Se connecter au serveur
 
 Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
@@ -170,7 +261,7 @@ Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
 
 Il faut être connecté à un compte Microsoft (Xbox) dans le jeu : Basalt vérifie l'identité
 des joueurs. Pour trouver l'adresse locale d'un PC : `ipconfig` sous Windows,
-`ip addr` sous Linux.
+`ip addr` sous Linux, `ipconfig getifaddr en0` sous macOS (Wi-Fi ; `en1` selon le Mac).
 
 ## Ouvrir le serveur aux joueurs d'Internet
 
@@ -182,49 +273,99 @@ Le serveur doit être joignable sur ces ports :
 | 19140 | UDP | liaison des jeux |
 
 - **À la maison, derrière une box** : dans l'interface de votre box, redirigez ces deux
-  ports vers le PC du serveur, puis indiquez votre adresse publique dans
-  `server.properties` : `public-ip=…` (elle est affichée par des sites comme
+  ports vers le PC du serveur, puis indiquez votre adresse publique dans `basalt.yml`,
+  section `network` : `public-ip: "…"` (elle est affichée par des sites comme
   « quel est mon IP »).
 - **Sur un serveur loué (VPS)** : ouvrez ces ports dans son pare-feu, par exemple
   `sudo ufw allow 19132/tcp` et `sudo ufw allow 19140/udp`.
 - **Sous Windows**, l'installateur a déjà ouvert le pare-feu de Windows pour Basalt.
+- **Sous macOS**, acceptez la question du pare-feu au premier démarrage (voir [macOS](#macos)).
 
 ## Régler le serveur
 
-Les réglages sont dans `server.properties`, à côté du programme (créé au premier
-démarrage). Arrêtez le serveur avant de le modifier. Les plus utiles :
+Deux fichiers, à côté du programme, créés au premier démarrage avec les valeurs par défaut.
+Arrêtez le serveur avant de les modifier, puis redémarrez-le.
 
-| Réglage | Rôle |
+| Fichier | Contenu |
 |---|---|
-| `server-name` | nom affiché dans la liste des serveurs |
-| `max-players` | nombre de joueurs en même temps |
-| `gamemode` | mode des nouveaux joueurs : `Survival`, `Creative`, `Adventure`, `Spectator` |
-| `level-name` | nom du monde principal : son dossier est `worlds/<level-name>`, avec les autres mondes (voir [MONDE.md](MONDE.md#où-et-comment-le-monde-est-enregistré)) |
-| `level-type`, `level-seed` | terrain et graine d'un **nouveau** monde : `vanilla`, `flat`, `void` (vide, avec une plateforme au point d'apparition) ou `plugin:<nom>` |
-| `view-distance` | distance de vue, en chunks (plus grand = plus de calcul) |
-| `white-list` | `true` : seuls les joueurs de `white-list.txt` peuvent entrer |
+| `server.properties` | les réglages principaux, sous les mêmes noms que PocketMine-MP |
+| `basalt.yml` | tout le reste, rangé par section : réseau, versions, joueurs, plugins, API, mécaniques du jeu |
+
+Chaque réglage est expliqué dans le fichier lui-même. Les fichiers des versions précédentes
+de Basalt (tous les réglages dans `server.properties`, puis `vanilla.properties`) sont
+convertis tout seuls au démarrage : les valeurs sont gardées, et les anciens fichiers copiés
+à côté en `.old`.
+
+### `server.properties`
+
+| Réglage | Rôle | Par défaut |
+|---|---|---|
+| `motd` | nom affiché dans la liste des serveurs | `Serveur Basalt` |
+| `server-ip` | adresse d'écoute (`0.0.0.0` : toutes) | `0.0.0.0` |
+| `server-port` | port de connexion (TCP) | `19132` |
+| `max-players` | nombre de joueurs en même temps | `20` |
+| `gamemode` | mode des nouveaux joueurs : `survival`, `creative`, `adventure`, `spectator` | `survival` |
+| `white-list` | `on` : seuls les joueurs de `white-list.txt` (et les opérateurs) entrent ; console : `whitelist on` | `off` |
+| `xbox-auth` | `on` : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié | `on` |
+| `pvp` | `off` : les joueurs ne peuvent pas se blesser entre eux | `on` |
+| `level-name` | monde principal : son dossier est `worlds/<level-name>`, avec les autres mondes (voir [MONDE.md](MONDE.md#où-et-comment-le-monde-est-enregistré)) | `world` |
+| `level-type` | terrain d'un **nouveau** monde : `vanilla`, `flat`, `void` (vide, avec une plateforme au point d'apparition) ou `plugin:<nom>` | `vanilla` |
+| `level-seed` | graine d'un **nouveau** monde : un nombre ou un texte (vide : au hasard) | vide |
+| `view-distance` | distance de vue, en chunks, de 2 à 16 (plus grand = plus de calcul) | `6` |
+
+Les valeurs `on`/`off` peuvent aussi s'écrire `true`/`false`.
+
+### `basalt.yml`
+
+Un fichier YAML : chaque section est un nom suivi de `:`, et ses réglages sont en dessous,
+décalés de deux espaces. Les plus utiles :
+
+| Section | Réglage | Rôle | Par défaut |
+|---|---|---|---|
+| `server` | `sub-motd` | seconde ligne dans la liste des serveurs | `Basalt` |
+| `network` | `udp-port` | port UDP de la liaison des jeux | `19140` |
+| | `public-ip` | adresse publique, derrière une box | vide |
+| | `threads` | fils pour les liaisons des joueurs (`auto`, ou de 1 à 16) | `auto` |
+| | `compression` | `false` : moins de calcul, plus de bande passante | `true` |
+| | `max-connections-per-ip` | connexions simultanées depuis une même adresse | `5` |
+| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `2259` |
+| `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
+| | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
+| `players` | `movement-check` | refuse les déplacements impossibles | `true` |
+| | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
+| | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
+| `plugins` | `dir`, `data-dir` | dossier des plugins et de leurs données | `plugins`, `plugin_data` |
+| | `sandbox`, `trusted`, `memory-mb` | protection des plugins (voir [PLUGINS.md](PLUGINS.md#sécurité--un-plugin-na-que-ce-que-le-serveur-lui-donne)) | `true`, `[]`, `64` |
+| `api` | `port`, `bind` | API de gestion à distance ; port `0` : éteinte (voir [API.md](API.md)) | `0`, `127.0.0.1` |
+| `debug` | `packets` | journalise chaque paquet (diagnostic) | `false` |
+| `gameplay` | voir ci-dessous | les mécaniques du jeu | tout activé |
+
+Par exemple :
+
+```yaml
+network:
+  public-ip: "203.0.113.7"
+api:
+  port: 8765
+gameplay:
+  hunger: false
+```
+
+### Couper des mécaniques du jeu (section `gameplay`)
+
+La section `gameplay` de `basalt.yml` liste les mécaniques du jeu une par une. Tout y vaut
+`true` (sauf `keep-inventory`) ; passez une ligne à `false` pour la couper sur tout le
+serveur. Un serveur de mini-jeux coupera par exemple la faim, la météo et la pousse des
+cultures.
+
+| Clé | Ce qu'elle change |
+|---|---|
+| `spawn-animals`, `spawn-monsters` | `false` : pas d'animaux ; pas de monstres (monde paisible) |
+| `mob-griefing` | `false` : les explosions blessent sans casser de blocs |
+| `fire-spreads`, `weather-cycle` | `false` : le feu ne gagne plus de terrain ; la pluie et l'orage ne viennent plus d'eux-mêmes (`/weather` les commande toujours) |
 | `keep-inventory` | `true` : on garde son inventaire à la mort |
-| `spawn-animals` | `false` : pas d'animaux |
-| `spawn-monsters` | `false` : pas de monstres qui apparaissent la nuit (monde paisible) |
-| `api-port` | port de l'API de gestion à distance ; `0` : éteinte (voir [API.md](API.md)) |
-| `api-bind` | adresse écoutée par l'API ; `127.0.0.1` : cette machine seulement |
-| `mob-griefing` | `false` : les explosions (creeper…) blessent sans casser de blocs |
-| `fire-spreads` | `false` : le feu ne brûle plus les blocs et ne gagne plus de terrain (il blesse toujours) |
-| `weather-cycle` | `false` : la pluie et l'orage ne viennent plus d'eux-mêmes (`/weather` les commande toujours) |
-| `tick-distance` | Distance de simulation en chunks (4 à 12) : au-delà, les animaux restent figés |
-| `public-ip` | adresse publique, derrière une box |
-
-### `vanilla.properties` : couper des mécaniques du jeu
-
-Un second fichier, créé à côté de `server.properties` au premier démarrage, liste les
-mécaniques du jeu une par une. Tout y vaut `true` ; passez une ligne à `false` pour la couper
-sur tout le serveur, puis redémarrez. Un serveur de mini-jeux coupera par exemple la faim,
-la météo et la pousse des cultures.
-
-| Clé | Ce qu'elle coupe à `false` |
-|---|---|
 | `hunger`, `natural-regeneration` | la faim ; la vie qui remonte seule |
-| `fall-damage`, `fire-damage`, `drowning`, `pvp` | les dégâts de chute, du feu et de la lave, la noyade, les coups entre joueurs |
+| `fall-damage`, `fire-damage`, `drowning` | les dégâts de chute, du feu et de la lave, la noyade |
 | `daylight-burn`, `lightning`, `snow-and-ice` | les morts-vivants qui brûlent au soleil, la foudre, la neige et la glace sous la pluie |
 | `crop-growth`, `tree-growth`, `grass-spread`, `leaf-decay`, `bone-meal` | la pousse des cultures et des arbres, l'herbe qui s'étend, les feuilles qui tombent, la poudre d'os |
 | `liquid-flow`, `tnt` | l'eau et la lave qui coulent, la TNT |
@@ -233,14 +374,9 @@ la météo et la pousse des cultures.
 | `enchant-rules` | les refus de `/enchant` (objet inadapté, enchantements qui s'excluent) |
 | `village-animals` | les animaux dans les enclos des villages |
 
-Les réglages `spawn-animals`, `spawn-monsters`, `mob-griefing`, `fire-spreads`, `weather-cycle`
-et `keep-inventory` y figurent aussi. Ils sont toujours lus dans `server.properties` ; s'ils
-sont dans les deux fichiers, `vanilla.properties` l'emporte.
-
-Pour une règle au cas par cas (pas de chute dans une zone, un message de mort maison), un
-plugin fait mieux : voir « Dégâts et messages de mort » dans docs/PLUGINS.md.
-
-Chaque réglage est expliqué dans le fichier lui-même.
+Les coups entre joueurs se règlent avec `pvp` dans `server.properties`. Pour une règle au cas
+par cas (pas de chute dans une zone, un message de mort maison), un plugin fait mieux : voir
+[Dégâts et messages de mort](PLUGINS.md#dégâts-et-messages-de-mort).
 
 ## Devenir opérateur
 
@@ -260,7 +396,8 @@ op VotrePseudo
   Mojang n'ont pas pu être téléchargés (pas d'Internet, `unzip` absent sous Linux).
   Relancez la mise à jour ; en attendant, Basalt utilise ses structures faites à la main.
 - **Les plugins ne se chargent pas** : Lua 5.4 est absent. Sous Linux :
-  `sudo apt install liblua5.4-0` ; sous Windows, relancez l'installateur.
+  `sudo apt install liblua5.4-0` ; sous macOS : relancez `./update.sh` (Lua est livré avec
+  Basalt) ou `brew install lua` ; sous Windows, relancez l'installateur.
 - **Le serveur saccade** : en jeu, `/timings on`, jouez quelques minutes, puis
   `/timings report` ; le rapport (dossier `timings`) montre ce qui prend du temps.
 

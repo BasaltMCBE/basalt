@@ -4,7 +4,7 @@
 //! première visite d'un chunk, un petit troupeau s'y installe parfois, selon le biome. Ils
 //! sont enregistrés avec leur région (`entities/`, voir `mob_store`) : seuls ceux qui sont
 //! près d'un joueur sont en mémoire, et ils ne bougent qu'à la distance de simulation
-//! (`tick-distance`). Ils se promènent, sautent les marches, évitent les chutes, nagent, suivent le
+//! (`world.tick-distance`). Ils se promènent, sautent les marches, évitent les chutes, nagent, suivent le
 //! joueur qui tient leur nourriture, fuient quand on les frappe, meurent et laissent leur
 //! butin (le jeu joue lui-même leurs cris et leurs bruits). Nourris, deux adultes font un petit, qui grandit en vingt minutes. Les moutons se
 //! tondent et refont leur laine en broutant, les vaches se traient, les poules pondent.
@@ -197,7 +197,6 @@ const WOLF_WILD_HEALTH: f32 = 8.0;
 const WOLF_TAMED_HEALTH: f32 = 40.0;
 
 impl Species {
-    const FARM: [Species; 4] = [Species::Cow, Species::Pig, Species::Sheep, Species::Chicken];
     const ALL: [Species; 73] = [
         Species::Cow,
         Species::Pig,
@@ -1961,10 +1960,10 @@ impl Server {
         }
     }
 
-    /// Une fois par seconde : la vie de l'eau et des grottes autour de chaque joueur, comme les
-    /// règles d'apparition du jeu (de mémoire : les fichiers « spawn_rules » ne sont pas dans
-    /// les échantillons Mojang). Dix au plus par joueur, de 16 à 40 blocs ; ils disparaissent
-    /// au loin comme les monstres.
+    /// Une fois par seconde : la vie de l'eau et des grottes autour de chaque joueur, d'après
+    /// les règles d'apparition du jeu (fichiers « spawn_rules » du pack de comportement du jeu,
+    /// 1.26.6x : poids, tailles de groupe, densités, distances). Vingt au plus par joueur, de
+    /// 12 à 32 blocs ; ils disparaissent au loin comme les monstres.
     ///
     /// - océans : morues et calamars, dauphins (rares) ; chauds : poissons tropicaux et
     ///   poissons-globes ; froids et rivières : saumons ;
@@ -1979,11 +1978,12 @@ impl Server {
                 continue;
             }
             let around = self.mobs.values().filter(|m| m.natural && m.species.ambient() && m.dead.is_none() && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0).count();
-            if around >= 10 {
+            if around >= 20 {
                 continue;
             }
             let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
-            let far = 16.0 + self.mob_rng.unit() as f32 * 24.0;
+            // (« distance_filter » des poissons : de 12 à 32 blocs du joueur)
+            let far = 12.0 + self.mob_rng.unit() as f32 * 20.0;
             let (x, z) = ((px + angle.cos() * far).floor() as i32, (pz + angle.sin() * far).floor() as i32);
             if !self.world.is_ready(x >> 4, z >> 4) {
                 continue;
@@ -2020,22 +2020,60 @@ impl Server {
                         continue;
                     }
                 } else {
+                    // Règles d'apparition du jeu (spawn_rules, 1.26.6x), poids et groupes :
+                    // océan non chaud : morue 75 (4-7), saumon 26 (3-5) ; océan chaud ou tiède :
+                    // poisson tropical 100 (3-5), poisson-globe 25 (3-5) ; rivière : saumon 16
+                    // (3-5) ; océan et rivière : calamar 10 (2-4) ; océan non gelé : dauphin 7
+                    // (3-5). (Les côtes classées plage, avec du fond, comptent comme l'océan.)
+                    let _ = roll;
                     let biome = self.world.generator().vanilla().map(|v| v.surface_biome_at(x, z));
-                    match (biome, roll) {
-                        (Some(B::WarmOcean), 0..=69) | (Some(B::LukewarmOcean | B::DeepLukewarmOcean), 0..=34) | (Some(B::MangroveSwamp), 0..=29) => (Species::TropicalFish, 3 + self.mob_rng.below(6)),
-                        (Some(B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean), 70..=84) => (Species::Pufferfish, 1 + self.mob_rng.below(3)),
-                        (Some(B::Ocean | B::DeepOcean | B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean), 85..=89) => (Species::Dolphin, 1 + self.mob_rng.below(2)),
-                        (Some(B::ColdOcean | B::DeepColdOcean | B::FrozenOcean | B::DeepFrozenOcean | B::River | B::FrozenRiver), 0..=59) => (Species::Salmon, 1 + self.mob_rng.below(4)),
-                        (Some(B::Ocean | B::DeepOcean | B::LukewarmOcean | B::DeepLukewarmOcean | B::ColdOcean | B::DeepColdOcean), 35..=79) => (Species::Cod, 3 + self.mob_rng.below(4)),
-                        (Some(B::Ocean | B::DeepOcean | B::ColdOcean | B::DeepColdOcean | B::River), _) => (Species::Squid, 1 + self.mob_rng.below(3)),
-                        // (côtes classées plage, eaux sans règle : comme l'océan s'il y a du fond)
-                        (_, 0..=49) if self.mob_get(x, y - 2, z) == water => (Species::Cod, 3 + self.mob_rng.below(4)),
-                        (_, _) if self.mob_get(x, y - 2, z) == water && !matches!(biome, Some(B::Swamp | B::MangroveSwamp)) => (Species::Squid, 1 + self.mob_rng.below(3)),
-                        _ => continue,
+                    let deep = self.mob_get(x, y - 2, z) == water;
+                    let warm = matches!(biome, Some(B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean));
+                    let river = matches!(biome, Some(B::River | B::FrozenRiver));
+                    let ocean = matches!(biome, Some(B::Ocean | B::DeepOcean | B::ColdOcean | B::DeepColdOcean | B::FrozenOcean | B::DeepFrozenOcean)) || warm || (deep && matches!(biome, None | Some(B::Beach | B::SnowyBeach | B::StonyShore)));
+                    let frozen = matches!(biome, Some(B::FrozenOcean | B::DeepFrozenOcean | B::FrozenRiver));
+                    use Species as S;
+                    let mut table: Vec<(Species, u32)> = Vec::new();
+                    if ocean && !warm {
+                        table.extend_from_slice(&[(S::Cod, 75), (S::Salmon, 26)]);
                     }
+                    if warm {
+                        table.extend_from_slice(&[(S::TropicalFish, 100), (S::Pufferfish, 25)]);
+                    }
+                    if river {
+                        table.push((S::Salmon, 16));
+                    }
+                    if ocean || river {
+                        table.push((S::Squid, 10));
+                    }
+                    if ocean && !frozen {
+                        table.push((S::Dolphin, 7));
+                    }
+                    let Some(species) = pick_weighted(&mut self.mob_rng, &table) else { continue };
+                    // Densité (« density_limit ») : au plus tant de cette espèce autour du joueur
+                    let limit = match species {
+                        S::Cod | S::TropicalFish => 20,
+                        S::Salmon if river => 4,
+                        S::Salmon => 10,
+                        S::Pufferfish => 3,
+                        S::Squid => 4,
+                        S::Dolphin => 5,
+                        _ => 10,
+                    };
+                    let same = self.mobs.values().filter(|m| m.natural && m.species == species && m.dead.is_none() && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0).count();
+                    if same >= limit {
+                        continue;
+                    }
+                    let (lo, hi) = match species {
+                        S::Cod => (4, 7),
+                        S::Squid => (2, 4),
+                        _ => (3, 5),
+                    };
+                    (species, lo + self.mob_rng.below(hi - lo + 1))
                 }
             } else if self.mob_free(x, y, z) && here != water && self.mob_free(x, y + 1, z) && y < 63 && self.mob_rng.below(3) == 0 && self.dark_for_monsters(x, y, z, false) && self.light_at(x, y, z).sky == 0 {
-                (Species::Bat, 1 + self.mob_rng.below(2))
+                // (chauve-souris : par deux, « minecraft:herd » 2-2)
+                (Species::Bat, 2)
             } else {
                 continue;
             };
@@ -2253,98 +2291,105 @@ impl Server {
     fn spawn_herd(&mut self, cx: i32, cz: i32, near_y: i32) {
         let (x, z) = (cx * 16 + self.mob_rng.below(16) as i32, cz * 16 + self.mob_rng.below(16) as i32);
         let biome = self.world.generator().vanilla().map(|v| v.surface_biome_at(x, z));
-        let roll = self.mob_rng.below(10);
-        let farm = Species::FARM[self.mob_rng.below(4) as usize];
-        let species = match biome {
-            None => farm,
-            Some(b) => match b {
-                B::MushroomFields => Species::Mooshroom,
-                B::JaggedPeaks | B::FrozenPeaks => Species::Goat,
-                B::SnowySlopes => {
-                    if roll < 5 {
-                        Species::Goat
-                    } else {
-                        Species::Rabbit
-                    }
+        // Poids des règles d'apparition du jeu (spawn_rules du pack de comportement, 1.26.6x) :
+        // les animaux de ferme partout où le biome porte l'étiquette « animal » (mouton 12,
+        // cochon 10, poule 10, vache 8), puis ceux de chaque biome. Les espèces sans fichier de
+        // règles (chèvre, grenouille, tatou, abeille) gardent des poids choisis à la main.
+        use Species as S;
+        let farm: &[(Species, u32)] = &[(S::Sheep, 12), (S::Pig, 10), (S::Chicken, 10), (S::Cow, 8)];
+        let mut table: Vec<(Species, u32)> = Vec::new();
+        let animal = |b: B| !matches!(b, B::MushroomFields | B::JaggedPeaks | B::FrozenPeaks | B::StonyPeaks | B::SnowySlopes | B::Desert | B::Badlands | B::WoodedBadlands | B::ErodedBadlands | B::Beach | B::SnowyBeach | B::StonyShore | B::Swamp | B::MangroveSwamp | B::DeepDark | B::Ocean | B::DeepOcean | B::ColdOcean | B::DeepColdOcean | B::LukewarmOcean | B::DeepLukewarmOcean | B::WarmOcean | B::FrozenOcean | B::DeepFrozenOcean | B::River | B::FrozenRiver);
+        match biome {
+            None => table.extend_from_slice(farm),
+            Some(b) => {
+                if animal(b) {
+                    table.extend_from_slice(farm);
                 }
-                B::Grove => match roll {
-                    0..=2 => Species::Wolf,
-                    3..=5 => Species::Fox,
-                    _ => Species::Rabbit,
-                },
-                // Ours polaires sur la neige et la glace
-                B::SnowyPlains | B::IceSpikes if roll == 0 => Species::PolarBear,
-                B::Desert | B::SnowyPlains | B::IceSpikes => Species::Rabbit,
-                // Tortues sur les plages, grenouilles dans les marais
-                B::Beach if roll < 4 => Species::Turtle,
-                B::Swamp | B::MangroveSwamp if roll < 5 => Species::Frog,
-                // Jungle : ocelots, perroquets ; pandas dans la jungle de bambous
-                B::BambooJungle if roll < 4 => Species::Panda,
-                B::Jungle | B::SparseJungle | B::BambooJungle if roll < 2 => Species::Ocelot,
-                B::Jungle | B::SparseJungle | B::BambooJungle if roll < 5 => Species::Parrot,
-                // Tatous dans la savane et les badlands
-                B::Savanna | B::SavannaPlateau | B::Badlands | B::WoodedBadlands | B::ErodedBadlands if roll >= 8 => Species::Armadillo,
-                B::Badlands | B::WoodedBadlands | B::ErodedBadlands => return,
-                // Abeilles là où il y a des fleurs (dans le jeu elles sortent des ruches, que la
-                // génération ne pose pas encore)
-                B::FlowerForest | B::Meadow | B::CherryGrove | B::SunflowerPlains if roll >= 7 => Species::Bee,
-                B::Plains if roll == 9 => Species::Bee,
-                // Renards dans les taïgas
-                B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga if roll < 5 && roll >= 2 => Species::Fox,
-                B::Plains | B::SunflowerPlains => match roll {
-                    0 | 1 => Species::Horse,
-                    2 => Species::Donkey,
-                    _ => farm,
-                },
-                B::Savanna => match roll {
-                    0 | 1 => Species::Horse,
-                    2 => Species::Donkey,
-                    _ => farm,
-                },
-                B::SavannaPlateau | B::WindsweptHills | B::WindsweptGravellyHills | B::WindsweptForest => {
-                    if roll < 3 {
-                        Species::Llama
-                    } else {
-                        farm
-                    }
+                let taiga = matches!(b, B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga);
+                let mega = matches!(b, B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga);
+                let snowy = matches!(b, B::SnowyPlains | B::IceSpikes | B::SnowyTaiga | B::SnowySlopes | B::Grove | B::FrozenPeaks | B::SnowyBeach);
+                let jungle = matches!(b, B::Jungle | B::SparseJungle | B::BambooJungle);
+                // (plaines : cheval 4, âne 1 ; savane : cheval 1, lama 8 ; collines venteuses : lama 5)
+                if matches!(b, B::Plains | B::SunflowerPlains) {
+                    table.extend_from_slice(&[(S::Horse, 4), (S::Donkey, 1)]);
                 }
-                B::Meadow => {
-                    if roll < 2 {
-                        Species::Donkey
-                    } else {
-                        farm
-                    }
+                if matches!(b, B::Savanna | B::SavannaPlateau | B::WindsweptSavanna) {
+                    table.extend_from_slice(&[(S::Horse, 1), (S::Llama, 8)]);
                 }
-                // Meutes de loups : forêts (rares), taïgas
-                B::Forest if roll == 0 => Species::Wolf,
-                B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga if roll < 2 => Species::Wolf,
-                B::Forest | B::BirchForest | B::OldGrowthBirchForest | B::DarkForest | B::WindsweptSavanna | B::Jungle | B::SparseJungle | B::BambooJungle | B::CherryGrove => farm,
-                B::FlowerForest | B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga => {
-                    if self.mob_rng.below(4) == 0 {
-                        Species::Rabbit
-                    } else {
-                        farm
-                    }
+                if matches!(b, B::WindsweptHills | B::WindsweptGravellyHills | B::WindsweptForest) {
+                    table.push((S::Llama, 5));
                 }
-                _ => return,
-            },
-        };
+                // (taïgas : loup 8 et lapin 4 hors des vieilles taïgas, renard 8 dans toutes)
+                if taiga && !mega {
+                    table.extend_from_slice(&[(S::Wolf, 8), (S::Rabbit, 4)]);
+                }
+                if taiga || b == B::Grove {
+                    table.push((S::Fox, 8));
+                }
+                // (lapin dans la neige, et 20 dans la forêt de fleurs ; ours polaire 1 sur la neige)
+                if snowy && !taiga {
+                    table.push((S::Rabbit, 4));
+                }
+                if b == B::FlowerForest {
+                    table.push((S::Rabbit, 20));
+                }
+                if snowy {
+                    table.push((S::PolarBear, 1));
+                }
+                // (jungle : ocelot 30, perroquet 40, panda 10 ; 40 dans la jungle de bambous)
+                if jungle {
+                    table.extend_from_slice(&[(S::Ocelot, 30), (S::Parrot, 40), (S::Panda, if b == B::BambooJungle { 40 } else { 10 })]);
+                }
+                if b == B::MushroomFields {
+                    table.push((S::Mooshroom, 8));
+                }
+                if b == B::Beach {
+                    table.push((S::Turtle, 8));
+                }
+                // Sans fichier de règles dans le jeu : poids choisis à la main
+                if matches!(b, B::JaggedPeaks | B::FrozenPeaks | B::SnowySlopes) {
+                    table.push((S::Goat, 10));
+                }
+                if matches!(b, B::Swamp | B::MangroveSwamp) {
+                    table.push((S::Frog, 10));
+                }
+                if matches!(b, B::Savanna | B::SavannaPlateau | B::Badlands | B::WoodedBadlands | B::ErodedBadlands) {
+                    table.push((S::Armadillo, 10));
+                }
+                if matches!(b, B::FlowerForest | B::Meadow | B::CherryGrove | B::SunflowerPlains) {
+                    table.push((S::Bee, 6));
+                }
+                if b == B::Meadow {
+                    table.push((S::Donkey, 3));
+                }
+                if b == B::Desert {
+                    table.push((S::Rabbit, 4));
+                }
+            }
+        }
+        let Some(species) = pick_weighted(&mut self.mob_rng, &table) else { return };
         // Taille du troupeau, part de petits et pelage commun (règles du jeu)
+        // (tailles de groupe : « minecraft:herd » des règles d'apparition du jeu ; chèvre,
+        // grenouille, tatou et abeille n'en ont pas)
         let (lo, hi, babies) = match species {
+            Species::Rabbit if biome == Some(B::FlowerForest) => (2, 4, 0),
             Species::Rabbit => (2, 3, 0),
+            Species::Sheep | Species::Cow => (2, 3, 0),
+            Species::Pig => (1, 3, 0),
+            Species::Chicken => (2, 4, 0),
             Species::Mooshroom => (4, 8, 5),
             Species::Goat => (1, 3, 5),
+            Species::Llama if matches!(biome, Some(B::Savanna | B::SavannaPlateau | B::WindsweptSavanna)) => (4, 4, 10),
             Species::Llama => (4, 6, 10),
             Species::Horse => (2, 6, 20),
-            Species::Donkey => (1, 3, 20),
+            Species::Donkey => (2, 6, 20),
             Species::Wolf => (4, 4, 10),
-            // (tailles de groupe des règles d'apparition du jeu, de mémoire)
             Species::Fox => (2, 4, 10),
             Species::PolarBear => (1, 2, 30),
-            Species::Turtle => (2, 5, 10),
+            Species::Turtle => (2, 6, 10),
             Species::Frog => (2, 5, 0),
             Species::Panda => (1, 2, 20),
-            Species::Ocelot => (1, 3, 0),
+            Species::Ocelot => (1, 2, 0),
             Species::Parrot => (1, 2, 0),
             Species::Armadillo => (1, 2, 10),
             Species::Bee => (2, 3, 0),
@@ -4224,58 +4269,80 @@ impl Server {
                 break;
             }
             let Some((x, y, z)) = spot else { continue };
-            // Comme dans le jeu : surtout des zombies, puis squelettes, creepers et araignées
+            // Poids des règles d'apparition du jeu (spawn_rules, 1.26.6x) : zombie 100 (dont 5 %
+            // de zombies villageois), squelette 80, creeper 100, araignée 100, enderman 10,
+            // sorcière 5 ; au désert, zombie momifié 240 en plus ; dans le froid, le vagabond
+            // (120) remplace le squelette. Squelette des marais et slime des marécages : sans
+            // fichier de règles, gardés à la main.
             let species = if elsewhere {
                 match self.other_species(x, y, z) {
                     Some(s) => s,
                     None => continue,
                 }
             } else {
-                let picked = match self.mob_rng.below(100) {
-                    0..=34 => Species::Zombie,
-                    35..=37 => Species::ZombieVillager,
-                    38..=62 => Species::Skeleton,
-                    63..=80 => Species::Creeper,
-                    81..=96 => Species::Spider,
-                    97..=98 => Species::Enderman,
-                    _ => Species::Witch,
-                };
-                // Selon le biome, comme dans le jeu : zombies momifiés au désert, vagabonds dans
-                // le froid, squelettes des marais et slimes dans les marécages (à la surface)
+                use Species as S;
                 let open_sky = self.light_at(x, y, z).sky > 0;
                 let biome = if open_sky { self.world.generator().vanilla().map(|v| v.surface_biome_at(x, z)) } else { None };
-                let swap = self.mob_rng.below(5) != 0;
+                let frozen = matches!(biome, Some(b) if b.snowy());
+                let mut table: Vec<(Species, u32)> = vec![(S::Zombie, 95), (S::ZombieVillager, 5), (S::Creeper, 100), (S::Spider, 100), (S::Enderman, 10), (S::Witch, 5)];
+                table.push(if frozen { (S::Stray, 120) } else { (S::Skeleton, 80) });
+                if biome == Some(B::Desert) {
+                    table.push((S::Husk, 240));
+                }
+                let Some(picked) = pick_weighted(&mut self.mob_rng, &table) else { continue };
                 match (picked, biome) {
-                    (Species::Zombie, Some(B::Desert)) if swap => Species::Husk,
-                    (Species::Skeleton, Some(B::SnowyPlains | B::IceSpikes | B::FrozenRiver | B::FrozenOcean | B::DeepFrozenOcean)) if swap => Species::Stray,
-                    (Species::Skeleton, Some(B::Swamp | B::MangroveSwamp)) if swap => Species::Bogged,
-                    (Species::Creeper, Some(B::Swamp)) if self.mob_rng.below(2) == 0 => Species::Slime,
+                    (S::Skeleton, Some(B::Swamp | B::MangroveSwamp)) if self.mob_rng.below(5) != 0 => S::Bogged,
+                    (S::Creeper, Some(B::Swamp)) if self.mob_rng.below(2) == 0 => S::Slime,
                     (s, _) => s,
                 }
             };
-            let id = self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
-            // Slime et cube de magma : petit, moyen ou gros
-            if species.cube() {
-                let size = [1, 2, 4][self.mob_rng.below(3) as usize];
+            // Groupe (« minecraft:herd ») : zombies et zombies momifiés de 2 à 4, squelettes,
+            // vagabonds et endermen de 1 à 2, les autres seuls ; chacun sur un sol libre et
+            // sombre autour du premier, sans dépasser la limite de monstres par joueur
+            let (lo, hi) = match species {
+                Species::Zombie | Species::Husk => (2, 4),
+                Species::Skeleton | Species::Stray | Species::Enderman => (1, 2),
+                _ => (1, 1),
+            };
+            let group = ((lo + self.mob_rng.below(hi - lo + 1)) as usize).min(MONSTERS_PER_PLAYER - around);
+            let mut spots = vec![(x, y, z)];
+            for _ in 0..group.saturating_sub(1) * 4 {
+                if spots.len() >= group || light_left == 0 {
+                    break;
+                }
+                let (nx, nz) = (x + self.mob_rng.below(7) as i32 - 3, z + self.mob_rng.below(7) as i32 - 3);
+                let Some(ny) = self.floor_below(nx, y + 2, nz) else { continue };
+                light_left = light_left.saturating_sub(1);
+                if spots.contains(&(nx, ny, nz)) || (!elsewhere && !self.dark_for_monsters(nx, ny, nz, night)) {
+                    continue;
+                }
+                spots.push((nx, ny, nz));
+            }
+            for (x, y, z) in spots {
+                let id = self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                // Slime et cube de magma : petit, moyen ou gros
+                if species.cube() {
+                    let size = [1, 2, 4][self.mob_rng.below(3) as usize];
+                    if let Some(m) = self.mobs.get_mut(&id) {
+                        m.variant = size;
+                        m.max_health = (size * size) as f32;
+                        m.health = m.max_health;
+                    }
+                }
+                // (un zombie sur vingt est un bébé, et le reste : il ne grandit pas)
+                let baby = matches!(species, Species::Zombie | Species::ZombieVillager) && self.mob_rng.below(20) == 0;
                 if let Some(m) = self.mobs.get_mut(&id) {
-                    m.variant = size;
-                    m.max_health = (size * size) as f32;
-                    m.health = m.max_health;
+                    m.natural = true;
+                    if baby {
+                        m.age = -(1i64 << 40);
+                        m.refresh = true;
+                    }
                 }
-            }
-            // (un zombie sur vingt est un bébé, et le reste : il ne grandit pas)
-            let baby = matches!(species, Species::Zombie | Species::ZombieVillager) && self.mob_rng.below(20) == 0;
-            if let Some(m) = self.mobs.get_mut(&id) {
-                m.natural = true;
-                if baby {
-                    m.age = -(1i64 << 40);
-                    m.refresh = true;
-                }
-            }
-            if self.plugins.listens("CreatureSpawnEvent") {
-                let out = self.fire("CreatureSpawnEvent", vec![("entity", self.mob_json(id))]);
-                if super::cancelled(&out) {
-                    self.remove_mob(id);
+                if self.plugins.listens("CreatureSpawnEvent") {
+                    let out = self.fire("CreatureSpawnEvent", vec![("entity", self.mob_json(id))]);
+                    if super::cancelled(&out) {
+                        self.remove_mob(id);
+                    }
                 }
             }
         }
@@ -8367,6 +8434,22 @@ fn axolotl_color(rng: &mut Rng) -> i32 {
     }
 }
 
+/// Tirage pondéré : une espèce selon les poids (« minecraft:weight » des règles d'apparition).
+fn pick_weighted(rng: &mut Rng, table: &[(Species, u32)]) -> Option<Species> {
+    let total: u32 = table.iter().map(|e| e.1).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = rng.below(total);
+    for (species, weight) in table {
+        if roll < *weight {
+            return Some(*species);
+        }
+        roll -= weight;
+    }
+    None
+}
+
 /// Générateur de hasard des créatures, d'après l'heure de démarrage.
 pub(super) fn mob_rng() -> Rng {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
@@ -8382,6 +8465,30 @@ pub(crate) fn mount_fall_damage(distance: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weighted_picks_follow_the_game_weights() {
+        // Monstres de la surface : zombie 95 + 5, squelette 80, creeper 100, araignée 100,
+        // enderman 10, sorcière 5 (règles d'apparition du jeu)
+        let table = [(Species::Zombie, 95), (Species::ZombieVillager, 5), (Species::Skeleton, 80), (Species::Creeper, 100), (Species::Spider, 100), (Species::Enderman, 10), (Species::Witch, 5)];
+        let mut rng = Rng::new(7);
+        let mut count: HashMap<&'static str, u32> = HashMap::new();
+        for _ in 0..39_500 {
+            *count.entry(pick_weighted(&mut rng, &table).unwrap().id()).or_default() += 1;
+        }
+        let near = |id: &str, expected: u32| {
+            let got = count.get(id).copied().unwrap_or(0);
+            assert!(got.abs_diff(expected) < expected / 10 + 40, "{} : {} au lieu d'environ {}", id, got, expected);
+        };
+        near("minecraft:zombie", 9500);
+        near("minecraft:skeleton", 8000);
+        near("minecraft:creeper", 10000);
+        near("minecraft:enderman", 1000);
+        near("minecraft:witch", 500);
+        assert_eq!(pick_weighted(&mut rng, &[]), None);
+        assert_eq!(pick_weighted(&mut rng, &[(Species::Cow, 0)]), None);
+        assert_eq!(pick_weighted(&mut rng, &[(Species::Cow, 0), (Species::Pig, 3)]), Some(Species::Pig));
+    }
 
     #[test]
     fn smite_and_bane_know_their_prey() {

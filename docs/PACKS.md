@@ -161,9 +161,9 @@ dit au jeu de le télécharger de nouveau.
 `docs/exemples/pack-exemple.mcpack` contient deux images d'objets (`exemple_rubis`,
 `exemple_lame`), celles des blocs (minerai, bloc de rubis, tronc, fourneau, trois stades d'une culture),
 et une créature complète (modèle, image et définition du « Gardien de rubis »)
-et `docs/exemples/rubis_pack.lua` les objets qui s'en servent. Pour essayer : copiez le
-premier dans `resource_packs/`, ajoutez `- pack-exemple.mcpack` à `resource_stack`, copiez
-le second dans `plugins/`, et redémarrez.
+et le plugin `docs/exemples/RubisPack` les objets qui s'en servent. Pour essayer : copiez le
+pack dans `resource_packs/`, ajoutez `- pack-exemple.mcpack` à `resource_stack`, copiez le
+dossier `RubisPack` dans `plugins/`, et redémarrez.
 
 ## Limites
 

@@ -2,8 +2,8 @@
 # GitHub avec des archives pretes a l'emploi : c'est ce que telechargent get.sh et update.sh.
 # Une etiquette avec un tiret (v0.3.0-dev.1) donne une preversion.
 #
-# Les tests, la compilation Linux et la compilation Windows tournent en meme temps ; la
-# publication attend les trois. La duree totale est celle du plus long des trois, et non
+# Les tests, la compilation Linux, la compilation Windows et la compilation macOS tournent
+# en meme temps ; la publication les attend. La duree totale est celle du plus long, et non
 # plus leur somme.
 name: build
 on:
@@ -132,11 +132,87 @@ jobs:
           path: |
             basalt-windows-x64.zip
             basalt-windows-x64.zip.sha256
+            basalt-macos.tar.gz
+            basalt-macos.tar.gz.sha256
 
-  # Publication : seulement si les tests passent et que les deux versions sont pretes, pour
+  # macOS : un seul executable pour les Mac a processeur Apple (arm64) et les Mac Intel
+  # (x86_64), et Lua 5.4 compile de meme a cote de lui
+  macos:
+    runs-on: macos-14
+    env:
+      # macOS 11 (Big Sur) ou plus recent
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Lua 5.4 (liblua.5.4.dylib)
+        run: |
+          curl -L -o lua.tar.gz https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          tar xzf lua.tar.gz
+          cd lua-5.4.7/src
+          rm lua.c luac.c
+          cc -O2 -arch arm64 -arch x86_64 -DLUA_USE_MACOSX -dynamiclib \
+            -install_name @rpath/liblua.5.4.dylib -o ../../liblua.5.4.dylib *.c
+          cd ../..
+          # Licence de Lua (MIT), telle qu'elle figure a la fin de lua.h
+          sed -n '/Copyright (C) 1994/,/^\*\*\*\*\*/p' lua-5.4.7/src/lua.h > LICENCE-Lua.txt
+          lipo -info liblua.5.4.dylib
+      - name: Compilation
+        run: |
+          export BASALT_BUILD="${GITHUB_REF_NAME} ${GITHUB_SHA::7} $(date -u +%Y-%m-%dT%H:%MZ)"
+          # Numero de version : comme pour Linux (etiquette, sinon Cargo.toml + -dev.<commit>)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            export BASALT_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            export BASALT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)-dev.${GITHUB_SHA::7}"
+          fi
+          echo "Version : $BASALT_VERSION"
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output basalt-bin \
+            target/aarch64-apple-darwin/release/basalt target/x86_64-apple-darwin/release/basalt
+          # Signature « ad hoc » : sans elle, un Mac a processeur Apple refuse de lancer le programme
+          codesign --force --sign - basalt-bin
+          codesign --force --sign - liblua.5.4.dylib
+          lipo -info basalt-bin
+          ./basalt-bin --version | tee version.txt
+          grep -qF "basalt $BASALT_VERSION " version.txt
+      - name: Archive
+        run: |
+          mkdir basalt
+          cp basalt-bin basalt/basalt
+          cp -r liblua.5.4.dylib LICENCE-Lua.txt plugins data docs README.md CHANGELOG.md LICENSE start.sh update.sh macos/Basalt.command basalt/
+          sed -i '' "s|@REPO@|${GITHUB_REPOSITORY}|g" basalt/update.sh
+          chmod 755 basalt/basalt basalt/start.sh basalt/update.sh basalt/Basalt.command
+          tar czf basalt-macos.tar.gz basalt
+          shasum -a 256 basalt-macos.tar.gz > basalt-macos.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: basalt-macos
+          path: |
+            basalt-macos.tar.gz
+            basalt-macos.tar.gz.sha256
+
+  # Tests sous macOS (processeur Apple) : signalent ce qui ne marche que sous Linux. Ils ne
+  # bloquent pas la publication des autres versions.
+  tests-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-macos
+      - run: brew install lua
+      - name: Tests
+        run: cargo test --release --locked --lib --bins --test auth --test crypto --test placement --test sandbox
+
+  # Publication : seulement si les tests passent et que les versions sont pretes, pour
   # que les archives publiees soient toujours testees et toujours les memes
   publish:
-    needs: [tests, linux, windows]
+    needs: [tests, linux, windows, macos]
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-22.04
     steps:
@@ -165,6 +241,8 @@ jobs:
             basalt-linux-x64.tar.gz.sha256
             basalt-windows-x64.zip
             basalt-windows-x64.zip.sha256
+            basalt-macos.tar.gz
+            basalt-macos.tar.gz.sha256
       # Branche « dev » : chaque envoi remplace la preversion « dev-latest », sans etiquette
       # a poser. Installation : ./update.sh -v dev
       # (l'etiquette dev-latest suit le dernier commit : sans cela, la page gardait le code
@@ -187,3 +265,5 @@ jobs:
             basalt-linux-x64.tar.gz.sha256
             basalt-windows-x64.zip
             basalt-windows-x64.zip.sha256
+            basalt-macos.tar.gz
+            basalt-macos.tar.gz.sha256

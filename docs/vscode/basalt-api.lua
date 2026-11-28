@@ -207,8 +207,69 @@ function Event:getNewGamemode() end
 function Event:getAmount() end
 ---@param n number
 function Event:setAmount(n) end
+--- PluginEnableEvent, PluginDisableEvent : la fiche du plugin (name, version, authors…).
+---@return table
+function Event:getPlugin() end
+--- PlayerPreLoginEvent, PlayerDisconnectEvent : adresse du client.
+---@return string
+function Event:getAddress() end
+---@return string
+function Event:getIp() end
+--- PlayerDisconnectEvent : pseudo, ou nil si le client n'avait pas atteint le login.
+---@return string?
+function Event:getPlayerName() end
+--- PlayerDataLoadEvent : vrai à la toute première visite du joueur.
+---@return boolean
+function Event:isNewPlayer() end
+
+
+---@class Form
+local Form = {}
+--- Bouton (formulaire server.form) ; image : chemin du jeu ou d'un pack, ou https://… Renvoie son numéro.
+---@param texte string
+---@param image? string
+---@return integer
+function Form:button(texte, image) end
+---@param texte string
+function Form:label(texte) end
+---@param texte string
+---@param exemple? string
+---@param defaut? string
+---@param nom? string
+function Form:input(texte, exemple, defaut, nom) end
+---@param texte string
+---@param defaut? boolean
+---@param nom? string
+function Form:toggle(texte, defaut, nom) end
+---@param texte string
+---@param min number
+---@param max number
+---@param pas? number
+---@param defaut? number
+---@param nom? string
+function Form:slider(texte, min, max, pas, defaut, nom) end
+---@param texte string
+---@param choix string[]
+---@param defaut? integer
+---@param nom? string
+function Form:dropdown(texte, choix, defaut, nom) end
+--- Réponse : numéro du bouton (server.form), vrai/faux (server.modal), table des champs (server.customForm).
+---@param fonction fun(joueur: Player, reponse: any)
+---@return Form
+function Form:onSubmit(fonction) end
+---@param fonction fun(joueur: Player)
+---@return Form
+function Form:onClose(fonction) end
+---@param texte string
+function Form:setTitle(texte) end
+---@param texte string
+function Form:setContent(texte) end
+---@param joueur Player|string
+function Form:send(joueur) end
 
 ---@alias EventName
+---| "PluginEnableEvent" | "PluginDisableEvent" | "PlayerPreLoginEvent" | "PlayerDataLoadEvent"
+---| "PlayerDataSaveEvent" | "PlayerDisconnectEvent"
 ---| "PlayerLoginEvent" | "PlayerJoinEvent" | "PlayerQuitEvent" | "PlayerChatEvent"
 ---| "PlayerCommandPreprocessEvent" | "ServerCommandEvent" | "BlockBreakEvent" | "BlockPlaceEvent"
 ---| "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
@@ -216,10 +277,6 @@ function Event:setAmount(n) end
 ---| "ProjectileHitEvent" | "ExplosionEvent"
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
-
----@alias SimpleEvent
----| "enable" | "disable" | "connect" | "login" | "load" | "join" | "chat" | "save"
----| "block_break" | "block_click" | "death" | "respawn" | "quit" | "disconnect"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -400,19 +457,32 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field max_players integer
 server = {}
 
---- S'abonner à un événement simple.
----@param evenement SimpleEvent
----@param fonction function
-function server.on(evenement, fonction) end
 --- Enregistrer un écouteur à la manière de PocketMine : une table de méthodes
---- `onBlockBreak(event)`, `onPlayerJoin(event)`… avec, au besoin, `priorities` et `handleCancelled`.
+--- `onBlockBreak(event)`, `onPlayerJoin(event)`, `onEnable(event)`… avec, au besoin,
+--- `priorities` et `handleCancelled`. C'est la seule façon de réagir aux événements.
 ---@param ecouteur table
 function server.registerEvents(ecouteur) end
+--- Une seule fonction pour un événement.
 ---@param evenement EventName
 ---@param fonction fun(event: Event)
 ---@param priorite? string EventPriority.LOWEST … MONITOR
 ---@param handleCancelled? boolean
 function server.registerEvent(evenement, fonction, priorite, handleCancelled) end
+--- Formulaire à boutons (voir docs/FORMULAIRES.md).
+---@param titre string
+---@param texte? string
+---@return Form
+function server.form(titre, texte) end
+--- Formulaire oui/non : la réponse est vraie pour le premier bouton.
+---@return Form
+function server.modal(titre, texte, oui, non) end
+--- Formulaire à champs.
+---@param titre string
+---@return Form
+function server.customForm(titre) end
+--- Horloge murale en millisecondes (seul l'écart entre deux valeurs compte).
+---@return number
+function server.millis() end
 --- Déclarer une commande (console et jeu). La fonction reçoit les arguments puis le joueur
 --- (nil depuis la console).
 ---@param nom string
@@ -446,6 +516,22 @@ function server.afterSeconds(secondes, fonction) end
 ---@param fonction fun(minuterie: Timer)
 ---@return Timer
 function server.everySeconds(secondes, fonction) end
+--- Dossier des données du plugin : `plugin_data/<nom>/` (le seul où il écrit).
+---@return string
+function server.getDataFolder() end
+--- Contenu de `resources/<nom>`, fourni avec le plugin, ou nil.
+---@param nom string
+---@return string?
+function server.getResource(nom) end
+--- Copie `resources/<nom>` dans le dossier des données (un fichier déjà là est gardé, sauf si `remplacer`).
+---@param nom string
+---@param remplacer? boolean
+---@return boolean
+function server.saveResource(nom, remplacer) end
+--- Copie `resources/config.yml` dans le dossier des données s'il n'y est pas encore.
+---@return boolean
+function server.saveDefaultConfig() end
+--- Garde une valeur dans `plugin_data/<plugin>/<nom>.data`.
 ---@param nom string
 ---@param valeur any
 function server.saveData(nom, valeur) end
@@ -453,9 +539,11 @@ function server.saveData(nom, valeur) end
 ---@param defaut any
 ---@return any
 function server.loadData(nom, defaut) end
+--- Réglages de `plugin_data/<nom>/config.yml` (copié de `resources/config.yml` au premier lancement).
 ---@param defauts table
 ---@return table
 function server.getConfig(defauts) end
+--- Lit un fichier du dossier des données.
 ---@param nom string
 ---@return string?
 function server.read(nom) end

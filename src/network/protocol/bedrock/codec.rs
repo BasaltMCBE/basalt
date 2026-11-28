@@ -78,10 +78,10 @@ pub fn decode_batch(d: &[u8], compression: bool, max: usize) -> Result<Vec<(u32,
 /// qu'elle ne rapporte ; le jeu accepte les deux, lot par lot).
 pub const COMPRESS_FROM: usize = 512;
 
-/// Compression de ce qui part (réglage `network-compression`, actif par défaut).
+/// Compression de ce qui part (réglage `network.compression`, actif par défaut).
 pub static COMPRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Compression autorisée par la configuration (network-compression) ?
+/// Compression autorisée par la configuration (network.compression) ?
 fn compressing() -> bool {
     COMPRESS.load(std::sync::atomic::Ordering::Relaxed)
 }

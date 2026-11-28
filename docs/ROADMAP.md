@@ -22,7 +22,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Console, journaux, `status`, `timings`
 - [x] Opérateurs, liste blanche, `kick`
 - [x] Permissions
-- [x] Installation et mise à jour par script (Linux, Windows)
+- [x] Installation et mise à jour par script (Linux, Windows, macOS)
 - [x] API de gestion à distance : lecture (état, joueurs, objets, blocs) et actions (désactiver un objet ou un bloc, recharger les plugins, commande de console), deux jetons
 - [x] Chiffrement des packs de ressources (commande, console, API)
 - [x] Tableau de bord web : navigation, thèmes sombre et clair, gestion des joueurs, images des objets et blocs
@@ -99,7 +99,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Arc
 - [ ] Arbalète, trident, bouclier
 - [x] Arbalète (charge rapide, tir multiple)
-- [x] `vanilla.properties` : chaque mécanique du jeu se coupe d'une ligne
+- [x] Section `gameplay` de `basalt.yml` : chaque mécanique du jeu se coupe d'une ligne
+- [x] `server.properties` aux réglages de PocketMine-MP, `basalt.yml` structuré pour le reste
+- [x] Plugins à la PocketMine : `plugin.yml`, `src/`, `resources/`, `plugin_data/`, événements seulement
 - [x] Animaux dans les enclos des villages
 - [ ] Créatures manquantes : abeille, allay, renard, ocelot, perroquet, panda, ours polaire, tortue, grenouille, chameau, tatou, renifleur, chauve-souris, calmar, poissons, dauphin, axolotl, golem de neige, marchand ambulant, évocateur, ravageur, gardien…
 - [x] Trident et ses enchantements, noyés armés
@@ -139,6 +141,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Bateaux à deux places
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
 - [x] Inventaires créés par les plugins (`server.inventory`)
+- [x] Formulaires (`server.form`, `server.modal`, `server.customForm`) et menus redessinés en JSON UI
 - [ ] Bateaux à coffre, créatures en bateau, wagonnets
 
 ## 8. Combat

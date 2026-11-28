@@ -11,7 +11,7 @@
 #   - le code source de ce dossier (par defaut) : il est compile sur place ;
 #   - un depot GitHub qui publie des versions : -Repo proprietaire/depot
 #
-# Vos fichiers (server.properties, plugins) ne sont jamais ecrases.
+# Vos fichiers (server.properties, basalt.yml, plugins et leurs donnees) ne sont jamais ecrases.
 # (Messages sans accents : Windows PowerShell 5 lit mal l'UTF-8 sans BOM.)
 
 param(
@@ -258,7 +258,6 @@ function Build-FromSource {
     $stage = Join-Path $env:TEMP ('basalt-stage-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'plugins') | Out-Null
     Copy-Item (Join-Path $env:CARGO_TARGET_DIR 'release\basalt.exe') $stage
-    Copy-Item (Join-Path $SourceDir 'plugins\*.lua') (Join-Path $stage 'plugins') -ErrorAction SilentlyContinue
     # Plugins fournis sous forme de dossier (EasyEdit...)
     Get-ChildItem -Path (Join-Path $SourceDir 'plugins') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'plugin.yml') } | ForEach-Object {
         Copy-Item $_.FullName (Join-Path $stage 'plugins') -Recurse -Force
@@ -311,14 +310,15 @@ function Install-Files($package) {
     # Plugins fournis : ajoutes seulement s'ils n'existent pas deja
     $plugins = Join-Path $package.Folder 'plugins'
     if (Test-Path $plugins) {
-        Get-ChildItem -Path $plugins -Filter '*.lua' | ForEach-Object {
-            $target = Join-Path $InstallDir ("plugins\" + $_.Name)
-            if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
-        }
-        # Plugins fournis sous forme de dossier (EasyEdit...) : leur code suit la version du
-        # serveur ; les autres fichiers de leur dossier (donnees) ne sont pas touches
+        # Plugins fournis (EasyEdit...) : leur code suit la version du serveur ; leurs donnees
+        # sont dans plugin_data\, jamais touche
         Get-ChildItem -Path $plugins -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'plugin.yml') } | ForEach-Object {
             $target = Join-Path $InstallDir ("plugins\" + $_.Name)
+            # Code de la version precedente (main.lua et generators\ a la racine, ou src\)
+            foreach ($old in 'src', 'resources', 'main.lua', 'generators') {
+                $p = Join-Path $target $old
+                if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+            }
             New-Item -ItemType Directory -Force -Path $target | Out-Null
             Copy-Item (Join-Path $_.FullName '*') $target -Recurse -Force
         }
@@ -518,7 +518,7 @@ function Do-Update {
     Install-Structures
     Add-Firewall
     Say "Basalt est à jour ($($package.Version)). La version précédente est gardée dans basalt.exe.bak."
-    Say 'server.properties et vos plugins n''ont pas été modifiés.'
+    Say 'server.properties, basalt.yml et vos plugins n''ont pas été modifiés.'
 }
 
 function Do-Uninstall {
@@ -527,7 +527,7 @@ function Do-Uninstall {
     Remove-Shortcuts
     Remove-Firewall
     if ($Purge) {
-        if (-not (Confirm-Step "Supprimer aussi server.properties et les plugins de $InstallDir ?")) { return }
+        if (-not (Confirm-Step "Supprimer aussi les réglages, le monde et les plugins de $InstallDir ?")) { return }
         Remove-Item $InstallDir -Recurse -Force
         Say 'Basalt et ses données ont été supprimés.'
     } else {

@@ -334,8 +334,8 @@ mod platform {
     use super::Terminal;
     use std::sync::Mutex;
 
-    /// Réglages du terminal (disposition de Linux ; seule cible Unix prise en charge pour la
-    /// saisie touche par touche).
+    /// Réglages du terminal, disposition de Linux.
+    #[cfg(not(target_os = "macos"))]
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Termios {
@@ -348,6 +348,45 @@ mod platform {
         ispeed: u32,
         ospeed: u32,
     }
+    #[cfg(not(target_os = "macos"))]
+    const BLANK: Termios = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, line: 0, cc: [0; 32], ispeed: 0, ospeed: 0 };
+    #[cfg(not(target_os = "macos"))]
+    type Flag = u32;
+    #[cfg(not(target_os = "macos"))]
+    const ICANON: Flag = 0o2;
+    #[cfg(not(target_os = "macos"))]
+    const ECHO: Flag = 0o10;
+    #[cfg(not(target_os = "macos"))]
+    const VTIME: usize = 5;
+    #[cfg(not(target_os = "macos"))]
+    const VMIN: usize = 6;
+
+    /// Réglages du terminal, disposition de macOS (<sys/termios.h> : `tcflag_t` et `speed_t`
+    /// sont des `unsigned long`, 20 caractères de contrôle).
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Termios {
+        iflag: u64,
+        oflag: u64,
+        cflag: u64,
+        lflag: u64,
+        cc: [u8; 20],
+        ispeed: u64,
+        ospeed: u64,
+    }
+    #[cfg(target_os = "macos")]
+    const BLANK: Termios = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, cc: [0; 20], ispeed: 0, ospeed: 0 };
+    #[cfg(target_os = "macos")]
+    type Flag = u64;
+    #[cfg(target_os = "macos")]
+    const ICANON: Flag = 0x100;
+    #[cfg(target_os = "macos")]
+    const ECHO: Flag = 0x8;
+    #[cfg(target_os = "macos")]
+    const VMIN: usize = 16;
+    #[cfg(target_os = "macos")]
+    const VTIME: usize = 17;
 
     extern "C" {
         /// Fonctions du terminal (termios).
@@ -355,11 +394,6 @@ mod platform {
         fn tcgetattr(fd: i32, termios: *mut Termios) -> i32;
         fn tcsetattr(fd: i32, actions: i32, termios: *const Termios) -> i32;
     }
-
-    const ICANON: u32 = 0o2;
-    const ECHO: u32 = 0o10;
-    const VTIME: usize = 5;
-    const VMIN: usize = 6;
 
     static SAVED: Mutex<Option<Termios>> = Mutex::new(None);
 
@@ -369,8 +403,8 @@ mod platform {
         let in_tty = unsafe { isatty(0) } == 1;
         let dumb = std::env::var("TERM").map(|t| t == "dumb").unwrap_or(false);
         let mut raw_input = false;
-        if cfg!(target_os = "linux") && in_tty && out_tty && !dumb {
-            let mut t = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, line: 0, cc: [0; 32], ispeed: 0, ospeed: 0 };
+        if cfg!(any(target_os = "linux", target_os = "macos")) && in_tty && out_tty && !dumb {
+            let mut t = BLANK;
             if unsafe { tcgetattr(0, &mut t) } == 0 {
                 if let Ok(mut saved) = SAVED.lock() {
                     *saved = Some(t);

@@ -16,6 +16,7 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 - [L'objet joueur](#lobjet-joueur), puis [le monde : lire et poser des blocs](#le-monde--lire-et-poser-des-blocs)
 - [Commandes](#commandes)
 - [Minuteries](#minuteries)
+- [Formulaires](#formulaires)
 - [Personnages non joueurs (PNJ)](#personnages-non-joueurs-pnj)
 - [Référence de l'API](#référence-de-lapi)
 - [Sécurité : un plugin n'a que ce que le serveur lui donne](#sécurité--un-plugin-na-que-ce-que-le-serveur-lui-donne)
@@ -27,42 +28,92 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 
 ## Premier plugin
 
-Créez le fichier `plugins/bonjour.lua` dans le dossier du serveur :
+Un plugin est un dossier dans `plugins/`, avec au moins deux fichiers :
+
+```
+plugins/
+  Bonjour/
+    plugin.yml
+    src/
+      main.lua
+```
+
+`plugins/Bonjour/plugin.yml` :
+
+```yaml
+name: Bonjour
+version: 1.0.0
+main: main.lua
+api: 1
+```
+
+`plugins/Bonjour/src/main.lua` :
 
 ```lua
-server.on("join", function(nom)
-  server.log("Bienvenue à " .. nom .. " !")
-end)
+local Bonjour = {}
+
+function Bonjour:onPlayerJoin(event)
+  server.log("Bienvenue à " .. event:getPlayer():getName() .. " !")
+end
+
+server.registerEvents(Bonjour)
 ```
 
 Démarrez le serveur, ou tapez `reload` dans la console s'il tourne déjà.
-La console affiche `Plugin chargé : bonjour`.
+La console affiche `Plugin chargé : Bonjour v1.0.0 (protégé)`.
 
 ## Où placer un plugin
 
-| Forme | Emplacement | Nom du plugin |
-|---|---|---|
-| Un seul fichier | `plugins/bonjour.lua` | `bonjour` |
-| Un dossier | `plugins/gardien/main.lua` | `gardien` |
-| Un dossier avec `plugin.yml` | `plugins/gardien/plugin.yml` (voir plus bas) | celui de la fiche |
-| Un générateur de terrain | `plugins/<dossier>/generators/<nom>.lua`, dans un plugin avec `plugin.yml` | voir [Générateurs de terrain](#générateurs-de-terrain) |
+Comme sur PocketMine, un plugin a toujours la même forme :
 
-- Le dossier des plugins se règle avec `plugins-dir` dans `server.properties`.
-- Les plugins sont chargés par ordre alphabétique.
+```
+plugins/
+  Gardien/
+    plugin.yml            obligatoire : la fiche du plugin
+    src/                  le code
+      main.lua            fichier principal (nommé par « main » dans plugin.yml)
+      outils.lua          modules, chargés avec require("outils")
+      generators/         générateurs de terrain (facultatif)
+        iles.lua
+    resources/            fichiers fournis avec le plugin (facultatif)
+      config.yml          réglages par défaut
+plugin_data/
+  Gardien/                données du plugin : sa config.yml, ses sauvegardes
+```
+
+- `plugin.yml` est **obligatoire**, et le code est **toujours dans `src/`**.
+- `resources/` contient ce que le plugin livre : réglages par défaut, textes, modèles. Le
+  serveur ne le modifie jamais.
+- `plugin_data/<nom>/`, à la racine du serveur (à côté de `server.properties`), contient
+  ce que le plugin enregistre : sa `config.yml` (copiée de `resources/` au premier
+  lancement, et que l'administrateur modifie), ses données. C'est le seul dossier où un
+  plugin écrit. Mettre à jour un plugin (remplacer son dossier) ne touche donc jamais à ses
+  réglages ni à ses données. Voir [Fichiers et configuration](#fichiers-et-configuration).
+- Les formes des versions précédentes (un simple `plugins/bonjour.lua`, un dossier sans
+  `plugin.yml`, un `main.lua` à côté de `plugin.yml` au lieu de `src/`) ne sont plus
+  chargées : la console dit pourquoi et quoi déplacer. Les données qu'un ancien plugin
+  gardait dans son dossier (`config.yml`, `*.data`) sont déplacées d'elles-mêmes dans
+  `plugin_data/<nom>/` au premier lancement.
+- Les dossiers se règlent dans `basalt.yml`, section `plugins` : `dir` (plugins) et
+  `data-dir` (données).
+- Les plugins sont chargés par ordre alphabétique (après leurs dépendances).
 - Chaque plugin tourne dans **son propre interpréteur Lua** : deux plugins ne
   partagent ni variables ni fonctions.
 - Sous Windows, les plugins demandent `lua54.dll` à côté de `basalt.exe` ;
-  sous Linux, le paquet `liblua5.4-0`. Sans Lua, le serveur démarre et indique
+  sous Linux, le paquet `liblua5.4-0` ; sous macOS, `liblua.5.4.dylib` (livré avec
+  Basalt) ou `brew install lua`. Sans Lua, le serveur démarre et indique
   « Plugins désactivés ».
 
 ## Cycle de vie
 
-1. **Chargement.** Le fichier est exécuté de haut en bas. C'est là que le plugin
-   s'abonne aux événements et déclare ses commandes.
-2. **`enable`.** Émis une fois que tous les plugins sont chargés.
-3. **Fonctionnement.** Le serveur appelle vos fonctions quand un événement
-   survient, qu'une commande est tapée ou qu'une minuterie arrive à échéance.
-4. **`disable`.** Émis à l'arrêt du serveur et avant un `reload`.
+1. **Chargement.** `src/main.lua` est exécuté de haut en bas. C'est là que le plugin
+   enregistre ses écouteurs d'événements, ses commandes et ses minuteries.
+2. **`PluginEnableEvent`** (méthode `onEnable` d'un écouteur). Émis une fois que tous les
+   plugins sont chargés.
+3. **Fonctionnement.** Le serveur appelle vos écouteurs quand un événement survient, vos
+   commandes quand elles sont tapées, vos minuteries quand elles arrivent à échéance.
+4. **`PluginDisableEvent`** (méthode `onDisable`). Émis à l'arrêt du serveur et avant un
+   `reload` : le moment d'enregistrer ce qui doit l'être.
 
 La commande `reload` décharge puis recharge **tous** les plugins : les variables
 en mémoire sont perdues. Enregistrez dans un fichier ce qui doit survivre.
@@ -73,21 +124,13 @@ fil : une fonction qui dure longtemps ne bloque pas le serveur, mais retarde le 
 
 ## La fiche du plugin : `plugin.yml`
 
-Comme sur PocketMine et Altay, un plugin est un dossier contenant un fichier `plugin.yml`
-qui le décrit. Le serveur lit cette fiche avant d'exécuter la moindre ligne du plugin.
-
-```
-plugins/
-  Gardien/
-    plugin.yml
-    main.lua
-    config.lua
-```
+Comme sur PocketMine et Altay, chaque plugin a un fichier `plugin.yml` qui le décrit, à la
+racine de son dossier. Le serveur lit cette fiche avant d'exécuter la moindre ligne du plugin.
 
 ```yaml
 name: Gardien                 # obligatoire : lettres, chiffres, _ et -
 version: 1.2.0                # obligatoire
-main: main.lua                # fichier principal (main.lua par défaut)
+main: main.lua                # fichier principal, dans src/ (main.lua par défaut)
 api: 1                        # version de l'interface Basalt visée
 description: Liste noire et expulsions
 author: Enzo                  # ou  authors: [Enzo, Lea]
@@ -132,7 +175,7 @@ Le plugin reçoit toujours ses arguments sous forme de mots, comme avant.
 | Clé | Rôle |
 |---|---|
 | `name`, `version` | identité du plugin, affichée au chargement et par la commande `plugins` |
-| `main` | fichier exécuté au chargement ; il doit rester dans le dossier du plugin |
+| `main` | fichier exécuté au chargement, dans `src/` (`main: main.lua` désigne `src/main.lua`) |
 | `api` | si elle ne correspond pas à celle du serveur, le plugin n'est pas chargé |
 | `depend` | si un de ces plugins manque ou échoue, celui-ci n'est pas chargé non plus |
 | `softdepend` | ne change que l'ordre de chargement |
@@ -144,8 +187,7 @@ Dans le plugin, la fiche est lisible : `server.plugin.name`, `server.plugin.vers
 
 Un plugin refusé (fiche incomplète, `api` inconnue, dépendance absente, dépendances en
 boucle, deux plugins du même nom) est signalé dans la console avec la raison, et les autres
-continuent de se charger. Les simples scripts sans fiche (`plugins/bonjour.lua`, ou un
-dossier avec seulement `main.lua`) restent acceptés, sans version ni permissions.
+continuent de se charger.
 
 ### Permissions
 
@@ -163,35 +205,10 @@ Une permission que personne n'a déclarée est réservée aux opérateurs.
 
 ## Événements
 
-On s'abonne avec `server.on(nom, fonction)`. Plusieurs fonctions peuvent écouter
-le même événement.
-
-| Événement | Arguments | Quand |
-|---|---|---|
-| `enable` | — | tous les plugins sont chargés |
-| `disable` | — | arrêt du serveur ou `reload` |
-| `connect` | `adresse` | un client ouvre une connexion réseau |
-| `login` | `joueur` | le client a envoyé son pseudo ; il n'est pas encore en jeu |
-| `load` | `joueur`, `nouveau` | les données du joueur viennent d'être chargées (`nouveau` vaut `true` à sa première visite, après son initialisation) |
-| `join` | `joueur` | le joueur est apparu dans le monde |
-| `chat` | `joueur`, `message` | un joueur a écrit dans le chat (message déjà nettoyé et limité à 256 caractères) |
-| `save` | `joueur` | les données du joueur vont être enregistrées (toutes les minutes et à l'arrêt) |
-| `block_break` | `joueur`, `x`, `y`, `z`, `bloc` | un joueur casse un bloc ; répondre `false` l'en empêche |
-| `block_click` | `joueur`, `x`, `y`, `z`, `bloc` | un joueur clique sur un bloc (pour poser, ouvrir…) ; répondre `false` annule le geste |
-| `damage` | `joueur`, `dégâts`, `cause`, `auteur` | le joueur va être blessé. Renvoyer `false` annule le coup, renvoyer un nombre le remplace. `cause` : `fall`, `entity_attack`, `fire_tick`, `drowning`, `starvation`, `magic`, `void`, `suicide`, `custom`. `auteur` : le joueur qui frappe, le nom de la créature, ou `nil` |
-| `death` | `joueur`, `message` | le joueur vient de mourir (chute, coup, `/kill`, vie mise à 0 par un plugin). Renvoyer un texte remplace le message de mort annoncé à tous, renvoyer `false` le supprime |
-| `respawn` | `joueur` | le joueur a cliqué sur « Réapparaître » ; il est de retour au point de réapparition, en pleine santé |
-| `quit` | `joueur` | le joueur est parti (comme `disconnect`, avec l'objet joueur) |
-| `disconnect` | `adresse`, `nom` | la connexion est fermée ; `nom` vaut `nil` si le client n'avait pas atteint le login |
-
-Un nom d'événement inconnu est signalé dans la console, avec le nom le plus proche
-(`événement inconnu « joinn » (vouliez-vous dire « join » ?)`).
-
-## Écouteurs d'événements (comme PocketMine)
-
-En plus de `server.on`, Basalt reprend le système d'écouteurs de PocketMine : un
-**écouteur** est une table de méthodes, chaque méthode reçoit un **objet événement** qu'elle
-peut lire, modifier ou annuler. Le serveur applique le résultat final.
+Un plugin réagit à ce qui se passe sur le serveur **uniquement par des événements**, comme
+sur PocketMine. Un **écouteur** est une table de méthodes ; chaque méthode reçoit un
+**objet événement** qu'elle peut lire, modifier ou annuler, et le serveur applique le
+résultat final.
 
 ```lua
 local Protection = {}
@@ -209,7 +226,12 @@ function Protection:onPlayerJoin(event)
   event:setJoinMessage("§a+ " .. event:getPlayer():getName())
 end
 
--- Équivalents des annotations @priority et @handleCancelled
+-- onEnable et onDisable reçoivent PluginEnableEvent et PluginDisableEvent
+function Protection:onEnable(event)
+  server.log(event:getPlugin().name .. " est prêt")
+end
+
+-- Équivalents des annotations @priority et @handleCancelled de PocketMine
 Protection.priorities = { onBlockBreak = EventPriority.HIGH }
 Protection.handleCancelled = { onBlockBreak = false }
 
@@ -218,6 +240,11 @@ server.registerEvents(Protection)
 
 Une méthode peut aussi porter le nom exact de l'événement (`function Protection:BlockBreakEvent(event)`).
 Pour une seule fonction : `server.registerEvent("PlayerChatEvent", fonction, EventPriority.LOW, false)`.
+Un nom d'événement inconnu est une erreur, avec le nom le plus proche
+(`événement inconnu : PlayerJionEvent (vouliez-vous dire « PlayerJoinEvent » ?)`).
+
+`server.on`, l'ancienne façon de s'abonner, n'existe plus : un plugin qui l'appelle reçoit
+une erreur qui renvoie ici.
 
 **Ordre d'appel.** Les écouteurs sont appelés par priorité, `LOWEST`, `LOW`, `NORMAL` (par
 défaut), `HIGH`, `HIGHEST`, puis `MONITOR`, tous plugins confondus : un écouteur `HIGH` d'un
@@ -228,36 +255,44 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 **Méthodes communes.** `event:getEventName()`, `event:isCancelled()`, `event:cancel()`,
 `event:uncancel()`, `event:setCancelled(vrai ou faux)`, `event:isCancellable()`.
 
+### Liste des événements
+
 | Événement | Annulable | Lecture | Modification |
 |---|---|---|---|
-| `PlayerLoginEvent` | oui (le joueur est refusé) | `getPlayer()` | `setKickMessage(texte)` |
+| `PluginEnableEvent` | non | `getPlugin()` (la fiche : `name`, `version`…) — tous les plugins sont chargés | — |
+| `PluginDisableEvent` | non | `getPlugin()` — arrêt du serveur ou `reload` | — |
+| `PlayerPreLoginEvent` | non | `getAddress()` (ou `getIp()`) — une connexion réseau s'ouvre | — |
+| `PlayerLoginEvent` | oui (le joueur est refusé) | `getPlayer()` — le pseudo est connu, le joueur n'est pas encore en jeu | `setKickMessage(texte)` |
+| `PlayerDataLoadEvent` | non | `getPlayer()`, `isNewPlayer()` (vrai à la toute première visite) — ses données viennent d'être chargées | — |
 | `PlayerJoinEvent` | non | `getPlayer()`, `getJoinMessage()` | `setJoinMessage(texte)` (`""` : aucun message) |
+| `PlayerDataSaveEvent` | non | `getPlayer()` — ses données vont être enregistrées (toutes les minutes et à l'arrêt) | — |
 | `PlayerQuitEvent` | non | `getPlayer()`, `getQuitMessage()`, `getQuitReason()` | `setQuitMessage(texte)` |
+| `PlayerDisconnectEvent` | non | `getAddress()`, `getPlayerName()` (`nil` si le client n'avait pas atteint le login) — la connexion est fermée | — |
 | `PlayerChatEvent` | oui | `getPlayer()`, `getMessage()` | `setMessage(texte)` |
 | `PlayerCommandPreprocessEvent` | oui | `getPlayer()`, `getMessage()` (`"/commande arguments"`) | `setMessage(texte)` |
 | `ServerCommandEvent` | oui | `getCommand()` (commande tapée dans la console) | `setCommand(texte)` |
 | `BlockBreakEvent` | oui | `getPlayer()`, `getBlock()`, `getDrops()` | `setDrops({ { name = "minecraft:dirt", count = 2 } })` |
 | `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé) | — |
-| `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` | — |
+| `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
 | `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs | `setBaseDamage(n)` |
-| `PlayerDeathEvent` | non | `getPlayer()`, `getDeathMessage()`, `getKeepInventory()` | `setDeathMessage(texte)`, `setKeepInventory(vrai)` |
+| `PlayerDeathEvent` | non | `getPlayer()`, `getDeathMessage()`, `getKeepInventory()` | `setDeathMessage(texte)` (`""` : aucun message), `setKeepInventory(vrai)` |
 | `PlayerRespawnEvent` | non | `getPlayer()`, `getRespawnPosition()` (x, y, z aux pieds) | `setRespawnPosition(x, y, z)` |
 | `PlayerDropItemEvent` | oui (l'objet revient dans l'inventaire) | `getPlayer()`, `getItem()` | — |
 | `EntityItemPickupEvent` | oui (l'objet reste au sol) | `getEntity()` (ou `getPlayer()`), `getItem()` | — |
 | `PlayerGameModeChangeEvent` | oui | `getPlayer()`, `getNewGamemode()` (`GameMode.SURVIVAL` 0, `CREATIVE` 1, `ADVENTURE` 2, `SPECTATOR` 3) | — |
-| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent` | voir « Créer des créatures » | `getEntity()` rend une créature | — |
-| `ProjectileHitEvent`, `ExplosionEvent` | voir « Tirer un projectile depuis un plugin » | | `setPower(n)` |
 | `PlayerItemUseEvent` | oui (l'objet ne fait rien) | `getPlayer()`, `getItem()` | — |
 | `PlayerItemConsumeEvent` | oui (l'aliment n'est pas mangé) | `getPlayer()`, `getItem()` | — |
 | `PlayerExhaustEvent` | oui (le point de faim n'est pas perdu) | `getPlayer()`, `getAmount()` (fatigue qui va coûter un point) | — |
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |
 | `PlayerBedEnterEvent` | oui (le joueur ne se couche pas) | `getPlayer()`, `getBed()` | — |
-| `PlayerPortalEvent` | non | `getPlayer()`, `getPortal()` (`"nether"` ou `"end"`), `getWorld()` (nom du monde), `getBlock()` — le serveur ne téléporte pas : à vous d'appeler `joueur:setWorld(...)` | — |
 | `PlayerBedLeaveEvent` | non | `getPlayer()`, `getBed()` | — |
+| `PlayerPortalEvent` | non | `getPlayer()`, `getPortal()` (`"nether"` ou `"end"`), `getWorld()` (nom du monde), `getBlock()` — le serveur ne téléporte pas : à vous d'appeler `joueur:setWorld(...)` | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
+| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent` | voir [Créer des créatures](#réagir-à-ce-qui-arrive-aux-créatures) | `getEntity()` rend une créature | — |
+| `ProjectileHitEvent`, `ExplosionEvent` | voir [Tirer un projectile](#tirer-un-projectile-depuis-un-plugin) | | `setPower(n)` |
 
 `getBlock()` renvoie un bloc : `bloc:getName()` (`"minecraft:stone"`), `bloc:getX()`,
 `getY()`, `getZ()`, `getPosition()`. `getItem()` et `getDrops()` renvoient des tables
@@ -267,33 +302,38 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
-continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement (`PlayerMoveEvent`) n'existe pas encore, il serait trop fréquent
-pour ce mécanisme.
+continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement
+(`PlayerMoveEvent`) n'existe pas encore, il serait trop fréquent pour ce mécanisme.
 
 ### Dégâts et messages de mort
 
 ```lua
--- Pas de dégâts de chute dans le hall, et les coups entre joueurs divisés par deux
-server.on("damage", function(joueur, degats, cause, auteur)
-  if cause == "fall" then return false end                 -- annule le coup
-  if type(auteur) == "table" then return degats / 2 end    -- un joueur frappe : moitié moins
-end)
+local Regles = {}
+
+-- Pas de dégâts de chute, et les coups entre joueurs divisés par deux
+function Regles:onEntityDamage(event)
+  if event:getCause() == EntityDamageEvent.CAUSE_FALL then
+    event:cancel()
+  elseif event:getDamager() then
+    event:setBaseDamage(event:getBaseDamage() / 2)
+  end
+end
 
 -- Un message de mort maison
-server.on("death", function(joueur, message)
-  return "§c☠ " .. joueur.name .. " §7n'a pas survécu."     -- false : aucun message
-end)
+function Regles:onPlayerDeath(event)
+  event:setDeathMessage("§c☠ " .. event:getPlayer():getName() .. " §7n'a pas survécu.")
+end
+
+server.registerEvents(Regles)
 ```
 
-`auteur` est un objet joueur quand un joueur frappe, le nom de la créature (un texte) quand
-c'en est une, `nil` sinon. Pour couper une mécanique sur tout le serveur (toute la chute,
-tout le combat entre joueurs), le fichier `vanilla.properties` suffit : voir docs/INSTALLER.md.
-Les écouteurs `EntityDamageEvent` et `PlayerDeathEvent` font la même chose à la manière de
-PocketMine.
+Pour couper une mécanique sur tout le serveur (toute la chute, tout le combat entre
+joueurs), un réglage suffit : `pvp=off` dans `server.properties`, `fall-damage: false` dans
+la section `gameplay` de `basalt.yml` (voir [INSTALLER.md](INSTALLER.md#régler-le-serveur)).
 
 ## L'objet joueur
 
-Les événements `load`, `join`, `quit`, `chat`, `save`, `death` et `respawn` reçoivent un objet `joueur`. On peut aussi
+Les événements qui concernent un joueur le donnent avec `event:getPlayer()`, un objet `joueur`. On peut aussi
 l'obtenir avec `server.getPlayer(pseudo)` (ou `nil` s'il n'est pas en jeu ; les majuscules
 ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en jeu).
 
@@ -391,9 +431,15 @@ l'identique. Un nom désigne le bloc dans son état par défaut.
 
 La lecture voit le monde tel qu'il était au début de l'appel. Les blocs posés sont appliqués
 par le serveur à la fin de l'appel (envoyés aux joueurs bloc par bloc s'ils sont peu nombreux,
-sinon par chunks entiers) et visibles dès l'appel suivant. Pour un très grand nombre de blocs,
-posez-les par tranches avec `server.everySeconds(0.05, …)` (à chaque tick) : c'est ce que fait le plugin EasyEdit fourni
-(`plugins/EasyEdit`), écrit entièrement avec ces fonctions, à lire comme exemple.
+sinon par chunks entiers) et visibles dès l'appel suivant.
+
+Un appel qui dure plus d'un quart de seconde est interrompu (voir
+[Un plugin ne peut pas bloquer le serveur](#un-plugin-ne-peut-pas-bloquer-le-serveur)). Pour
+un très grand nombre de blocs, travaillez par tranches : une minuterie à chaque tick
+(`server.everySeconds(0.05, …)`) qui traite des blocs tant que `server.millis()` n'a pas
+avancé de quelques millièmes de seconde, puis reprend au tick suivant. C'est ce que fait le
+plugin EasyEdit fourni (`plugins/EasyEdit`, fichier `src/editor.lua`) : un `/set` de
+plusieurs millions de blocs avance sans jamais bloquer le serveur ni être interrompu.
 
 Comme WorldEdit dans le jeu, les blocs posés par un plugin ne déclenchent pas l'écoulement
 de l'eau et de la lave : une source posée par un plugin reste immobile jusqu'à ce qu'un
@@ -463,7 +509,10 @@ la base d'un menu (boutique, sélecteur de serveur, kits) ou d'un coffre partag�
 
 ```lua
 local menu = server.inventory("Boutique", 27)        -- 27 cases, ou 54 pour un grand coffre
-menu:setItem(14, "minecraft:diamond", 1)             -- case, objet, quantité
+menu:setItem(14, "minecraft:diamond", 1, {           -- case, objet, quantité, options
+  name = "§bDiamant",                                  -- nom affiché
+  lore = { "§7Prix : 10 pièces", "§8Clic pour acheter" }, -- lignes de description
+})
 menu:setItem(27, "minecraft:barrier", 1)
 
 menu:onClick(function(joueur, case, objet, quantite)
@@ -485,7 +534,7 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | Fonction | Effet |
 |---|---|
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
-| `inv:setItem(case, objet, quantité)` | met un objet dans une case (quantité 1 par défaut) |
+| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
 | `inv:open(joueur)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |
@@ -510,6 +559,22 @@ voulez le retrouver après un redémarrage (voir « Fichiers et configuration »
 - L'écran s'ouvre un quart de seconde après `open` : le jeu doit d'abord recevoir le coffre.
 - Ouvrir un autre inventaire depuis `onClick` fonctionne : c'est ainsi qu'on fait des pages.
 - 512 inventaires au plus par serveur : appelez `destroy()` sur ceux que vous créez à la volée.
+
+## Formulaires
+
+Les fenêtres du jeu : des boutons (`server.form`), une question oui/non (`server.modal`) ou
+des champs à remplir (`server.customForm`).
+
+```lua
+local menu = server.form("Jeux", "Où veux-tu aller ?")
+menu:button("BEDWARS", "textures/items/bed_red")
+menu:button("SKYWARS")
+menu:onSubmit(function(joueur, bouton) joueur:sendMessage("bouton " .. bouton) end)
+menu:send(joueur)
+```
+
+Tout le détail, et comment leur donner l'apparence d'un menu de jeux en grille ou d'un market
+en liste avec un pack de ressources : [FORMULAIRES.md](FORMULAIRES.md).
 
 ## Mondes
 
@@ -1105,7 +1170,7 @@ server.entities.create("monserveur:vache_piegee", { looks = "minecraft:cow", exp
 - `projectile` attend une entité que le jeu sait afficher (`arrow`, `snowball`, `egg`,
   `small_fireball`, `fireball`, `thrown_trident`, `llama_spit`…). Un nom inconnu du jeu
   ne s'affiche pas, mais blesse quand même.
-- `mob-griefing=false` dans `server.properties` : les explosions blessent sans rien casser.
+- `mob-griefing: false` (section `gameplay` de `basalt.yml`) : les explosions blessent sans rien casser.
 
 ### Tirer un projectile depuis un plugin
 
@@ -1198,7 +1263,7 @@ l'exporte Blockbench en « Bedrock Entity » ;
 - Un joueur qui a refusé le pack voit la créature invisible : rendez le pack obligatoire
   (`force_resources`, voir [PACKS.md](PACKS.md)) si elle compte pour le jeu.
 - `docs/exemples/pack-exemple.mcpack` contient un exemple complet (le « Gardien de rubis »
-  de `docs/exemples/rubis_pack.lua`).
+  du plugin `docs/exemples/RubisPack`).
 
 ### La faire apparaître
 
@@ -1321,16 +1386,20 @@ Tout passe par la table globale `server`.
 
 | Fonction | Rôle |
 |---|---|
-| `server.on(événement, fonction)` | s'abonner à un événement |
+| `server.registerEvents(écouteur)` | enregistrer un écouteur d'événements (voir [Événements](#événements)) |
+| `server.registerEvent(nom, fonction, priorité, annulés)` | une seule fonction pour un événement |
+| `server.millis()` | horloge en millisecondes, pour mesurer une durée ou découper un long travail |
 | `server.command(nom, description, fonction)` | déclarer une commande console |
 | `server.log(texte)` | écrire une ligne d'information, préfixée du nom du plugin |
 | `server.broadcast(texte)` | envoyer un message à tous les joueurs en jeu |
 | `server.inventory(titre, taille, options)` | créer un écran de coffre de 27 ou 54 cases (voir « Inventaires ») |
+| `server.form(titre, texte)`, `server.modal(…)`, `server.customForm(titre)` | formulaires du jeu (voir [FORMULAIRES.md](FORMULAIRES.md)) |
 | `server.getPlayer(pseudo)` | le joueur en jeu (majuscules indifférentes), ou `nil` |
 | `server.getOnlinePlayers()` | la liste des joueurs en jeu (objets joueur) |
 | `server.afterSeconds(s, f)`, `server.everySeconds(s, f)` | minuteries en secondes (voir [Minuteries](#minuteries)) |
 | `server.saveData(nom, valeur)`, `server.loadData(nom, défaut)` | données enregistrées (voir [Fichiers et configuration](#fichiers-et-configuration)) |
-| `server.getConfig(défauts)` | réglages du `config.yml` du plugin |
+| `server.getConfig(défauts)` | réglages de `plugin_data/<nom>/config.yml` |
+| `server.getDataFolder()`, `server.getResource(nom)`, `server.saveResource(nom)`, `server.saveDefaultConfig()` | dossiers et fichiers fournis (voir [Fichiers et configuration](#fichiers-et-configuration)) |
 | `server.warn(texte)` | écrire un avertissement |
 | `server.getMotd()` | nom du serveur affiché dans la liste des serveurs |
 | `server.setMotd(texte)` | changer ce nom (64 caractères au plus) |
@@ -1347,7 +1416,7 @@ Précisions :
 - `joueur:kick`, `server.setMotd` et `server.stop` prennent effet **quand votre
   fonction se termine**, pas au milieu de son exécution.
 - `joueur:getPosition()` renvoie la dernière position acceptée par le serveur, mise à
-  jour à chaque tick. Avec `movement-check=true` (par défaut), les déplacements
+  jour à chaque tick. Avec `movement-check: true` (par défaut, section `players` de `basalt.yml`), les déplacements
   impossibles sont refusés et n'apparaissent donc pas ici.
 
 ### Constantes
@@ -1363,13 +1432,14 @@ Précisions :
 
 ## Sécurité : un plugin n'a que ce que le serveur lui donne
 
-Par défaut (`plugin-sandbox=true` dans `server.properties`), un plugin ne voit que :
+Par défaut (`sandbox: true`, section `plugins` de `basalt.yml`), un plugin ne voit que :
 
-- l'objet `server` : événements, commandes, minuteries, joueurs, fichiers du plugin, heure ;
+- l'objet `server` : événements, commandes, minuteries, joueurs, fichiers du plugin (ses
+  données dans `plugin_data/<nom>/`, ses `resources/` en lecture), heure ;
 - le langage Lua de base : `string`, `table`, `math`, `utf8`, `coroutine`, et les fonctions
   `pairs`, `ipairs`, `next`, `select`, `type`, `tostring`, `tonumber`, `error`, `assert`,
   `pcall`, `xpcall`, `setmetatable`, `getmetatable`, `rawget`, `rawset`, `rawequal`, `rawlen` ;
-- `print` (écrit dans la console du serveur) et `require` pour ses propres fichiers.
+- `print` (écrit dans la console du serveur) et `require` pour ses propres fichiers (`src/`).
 
 Tout le reste n'existe pas pour lui : `io`, `os`, `debug`, `package`, `load`, `loadfile`,
 `dofile`, `collectgarbage`. Il ne peut donc ni toucher aux fichiers de la machine, ni lancer
@@ -1379,7 +1449,7 @@ un programme, ni charger du code natif ou compilé.
 
 Les plugins tournent sur leur propre fil d'exécution, séparé de la boucle du serveur. Le
 serveur leur transmet les événements et n'attend leur réponse qu'un instant (25 millièmes de
-seconde, 150 pour `login` dont il lit la réponse). Un plugin en règle répond bien avant, et
+seconde, 150 pour les événements dont il lit le résultat, comme `PlayerLoginEvent`). Un plugin en règle répond bien avant, et
 tout se passe comme s'il était appelé directement. Si un plugin traîne :
 
 - le serveur continue sans lui : réseau, joueurs et monde ne ralentissent pas ;
@@ -1387,13 +1457,13 @@ tout se passe comme s'il était appelé directement. Si un plugin traîne :
 - au troisième dépassement, le plugin est désactivé jusqu'au prochain `reload` ;
 - les événements arrivés entre-temps attendent dans une file de 1024 places ; au-delà, ils
   sont abandonnés, et la console nomme le plugin responsable ;
-- la mémoire d'un plugin est plafonnée (`plugin-memory-mb`, 64 Mo par défaut).
+- la mémoire d'un plugin est plafonnée (`memory-mb`, section `plugins` de `basalt.yml`, 64 Mo par défaut).
 
 Conséquence à connaître : si un plugin met plus de 150 millièmes de seconde à répondre à
-`login`, le joueur est accepté sans son avis ; et ce qu'un plugin en retard demande
+`PlayerLoginEvent`, le joueur est accepté sans son avis ; et ce qu'un plugin en retard demande
 (`setHealth`, `kick`…) est appliqué quand il a fini, pas avant.
 
-Pour un plugin de confiance qui a besoin de plus, nommez-le dans `plugin-trusted=nom1,nom2` :
+Pour un plugin de confiance qui a besoin de plus, nommez-le dans `basalt.yml` (`trusted: [Nom1, Nom2]`, section `plugins`) :
 il retrouve toute la bibliothèque standard de Lua, et la console le signale à chaque chargement.
 
 Une seule opération très longue de la bibliothèque standard (une recherche de motif
@@ -1402,36 +1472,54 @@ le fil des plugins jusqu'à son retour, mais pas le serveur.
 
 ## Fichiers et configuration
 
-Chaque plugin a son dossier, `plugins/<nom>/`, créé automatiquement (même pour un plugin en
-un seul fichier). Il y lit et écrit avec l'objet `server` ; les noms sont relatifs à ce
-dossier, et tout nom qui en sort (`..`, chemin absolu) est refusé.
+Un plugin a trois dossiers (voir [Où placer un plugin](#où-placer-un-plugin)) :
+
+| Dossier | Contenu | Le plugin y… |
+|---|---|---|
+| `plugins/<nom>/src/` | son code | charge ses modules avec `require` |
+| `plugins/<nom>/resources/` | ce qu'il livre : réglages par défaut, textes, modèles | lit (`server.getResource`) et copie (`server.saveResource`) |
+| `plugin_data/<nom>/` | ce qu'il enregistre : `config.yml`, données, journaux | lit et écrit |
+
+Le dossier des données est créé au chargement. Les noms de fichiers sont relatifs à chaque
+dossier ; tout nom qui en sort (`..`, chemin absolu, lecteur `C:`) est refusé.
 
 | Fonction | Rôle |
 |---|---|
-| `server.read(nom)` | contenu du fichier, ou `nil` s'il n'existe pas |
-| `server.write(nom, texte)` | remplace le fichier ; renvoie `true` si c'est fait |
+| `server.getDataFolder()` | chemin du dossier des données, `plugin_data/<nom>/` (comme sur PocketMine) |
+| `server.read(nom)` | contenu d'un fichier des données, ou `nil` s'il n'existe pas |
+| `server.write(nom, texte)` | remplace ce fichier ; renvoie `true` si c'est fait |
 | `server.append(nom, texte)` | ajoute à la fin du fichier |
+| `server.getResource(nom)` | contenu de `resources/<nom>`, ou `nil` |
+| `server.saveResource(nom, remplacer)` | copie `resources/<nom>` dans les données ; un fichier déjà là est gardé, sauf si `remplacer` vaut `true` |
+| `server.saveDefaultConfig()` | copie `resources/config.yml` dans les données s'il n'y est pas encore |
+| `server.getConfig(défauts)` | réglages de `plugin_data/<nom>/config.yml` (voir plus bas) |
 | `server.time()` | heure en secondes (comme `os.time()`) |
 | `server.date(format)` | date en texte, par défaut `2026-11-18 23:30:00` |
 | `server.clock()` | temps processeur écoulé, pour mesurer une durée |
+
+Les noms restent dans le dossier des données : pas de `..`, de `:`, de chemin absolu, ni de
+nom réservé de Windows (`con`, `nul`, `aux`, `prn`, `com1`…, `lpt1`…, même avec une
+extension). Place disque : 64 Mo au plus dans les fichiers qu'un plugin écrit, et 2 000
+fichiers différents par lancement ; au-delà, `write` et `append` renvoient `false`.
 
 ```lua
 local vus = {}
 for ligne in (server.read("vus.txt") or ""):gmatch("[^\n]+") do vus[ligne] = true end
 
-server.on("join", function(joueur)
-  local nom = joueur:getName()
+server.registerEvent("PlayerJoinEvent", function(event)
+  local nom = event:getPlayer():getName()
   if not vus[nom] then
     vus[nom] = true
-    server.append("vus.txt", nom .. "\n")
+    server.append("vus.txt", nom .. "\n")   -- plugin_data/<nom>/vus.txt
   end
 end)
 ```
 
 **Données enregistrées.** Plus simple que `read` et `write` : `server.saveData(nom, valeur)`
-garde une valeur (nombre, texte, booléen ou table, même imbriquée) dans `<nom>.data`, et
-`server.loadData(nom, défaut)` la relit (ou renvoie `défaut` si rien n'a encore été
-enregistré). Le nom ne contient que des lettres, des chiffres, `_` et `-`.
+garde une valeur (nombre, texte, booléen ou table, même imbriquée) dans
+`plugin_data/<plugin>/<nom>.data`, et `server.loadData(nom, défaut)` la relit (ou renvoie
+`défaut` si rien n'a encore été enregistré). Le nom ne contient que des lettres, des
+chiffres, `_` et `-`.
 
 ```lua
 local scores = server.loadData("scores", {})
@@ -1439,9 +1527,22 @@ scores.Steve = (scores.Steve or 0) + 1
 server.saveData("scores", scores)
 ```
 
-**Réglages (`config.yml`).** `server.getConfig(défauts)` renvoie les réglages du fichier
-`config.yml` du plugin, en le créant avec les valeurs par défaut s'il n'existe pas ; un
-réglage ajouté plus tard dans le code est ajouté au fichier sans toucher aux autres. Forme
+**Réglages (`config.yml`).** Livrez les réglages par défaut, commentés, dans
+`resources/config.yml` :
+
+```yaml
+# Message envoyé à l'arrivée
+message: "Bienvenue !"
+# Rayon protégé autour du point d'apparition
+rayon: 30
+```
+
+`server.getConfig(défauts)` renvoie les réglages de `plugin_data/<nom>/config.yml`. Au
+premier lancement, ce fichier est une copie de `resources/config.yml`, commentaires compris ;
+c'est cette copie que l'administrateur modifie (puis `reload`). Les valeurs données à
+`getConfig` servent de filet : un réglage absent du fichier (ajouté dans une nouvelle
+version du plugin, par exemple) y est ajouté avec cette valeur, sans toucher aux autres.
+Sans `resources/config.yml`, le fichier est créé à partir de ces seules valeurs. Forme
 reconnue : `clé: valeur` par ligne (texte, nombre, `true`/`false`, liste `[a, b]`),
 commentaires après `#`.
 
@@ -1449,68 +1550,73 @@ commentaires après `#`.
 local config = server.getConfig({ message = "Bienvenue !", rayon = 30 })
 ```
 
-Découper un plugin en plusieurs fichiers avec `require` (nom relatif au dossier du plugin) :
+**Plusieurs fichiers de code.** `require` charge un module de `src/` :
 
 ```lua
--- plugins/gardien/config.lua
-return { bannis = { "Griefer123" }, protocole_minimum = 2193 }
+-- plugins/Gardien/src/outils.lua
+return { majuscule = function(t) return t:sub(1, 1):upper() .. t:sub(2) end }
 ```
 
 ```lua
--- plugins/gardien/main.lua
-local config = require("config")
+-- plugins/Gardien/src/main.lua
+local outils = require("outils")
 ```
 
-Un point dans le nom désigne un sous-dossier : `require("src.commands.util")` charge
+Un point dans le nom désigne un sous-dossier : `require("commands.util")` charge
 `src/commands/util.lua`. Chaque fichier n'est exécuté qu'une fois ; les suivants reçoivent la
 même valeur, ce qui permet de partager un état entre fichiers. Le plugin EasyEdit fourni est
-rangé ainsi (`main.lua` puis `src/`), comme les plugins PocketMine.
+rangé ainsi.
 
 ## Erreurs et diagnostic
 
 - Une erreur dans un plugin n'arrête pas le serveur. Elle est affichée avec le
-  fichier et la ligne : `[ERREUR] [gardien] plugins/gardien/main.lua:28: boum`
+  fichier et la ligne : `[ERREUR] [Gardien] plugins/Gardien/src/main.lua:28: boum`
 - Une erreur pendant le chargement empêche ce plugin d'être chargé ; les autres
   continuent.
 - Un appel mal formé de l'API est signalé sans interrompre le plugin :
-  `[ATTENTION] [gardien] appel invalide : server.on(événement, fonction)`
+  `[ATTENTION] [Gardien] appel invalide : server.command(nom, fonction)`
 - La commande `plugins` liste les plugins chargés ; `reload` les recharge après
   une modification.
 
 ## Exemple complet
 
-`plugins/gardien/main.lua` : liste noire, version minimale, journal des
-nouveaux joueurs et commande d'expulsion.
+`plugins/Gardien/src/main.lua` : liste noire, journal des nouveaux joueurs et commande
+d'expulsion (avec la fiche `plugins/Gardien/plugin.yml` habituelle).
 
 ```lua
-local config = require("config")
+local config = server.getConfig({ bannis = {} })
 
 local vus = {}
 for ligne in (server.read("vus.txt") or ""):gmatch("[^\n]+") do vus[ligne] = true end
 
-server.on("enable", function()
-  server.log("liste noire : " .. #config.bannis .. " pseudo(s)")
-end)
+local Gardien = {}
 
-server.on("login", function(joueur)
-  for _, nom in ipairs(config.bannis) do
-    if joueur.name:lower() == nom:lower() then
-      return "Vous êtes banni de ce serveur."
+function Gardien:onEnable()
+  server.log("liste noire : " .. #config.bannis .. " pseudo(s)")
+end
+
+-- Annuler PlayerLoginEvent refuse l'entrée, avec le message choisi
+function Gardien:onPlayerLogin(event)
+  local nom = event:getPlayer():getName():lower()
+  for _, banni in ipairs(config.bannis) do
+    if nom == banni:lower() then
+      event:setKickMessage("Vous êtes banni de ce serveur.")
+      event:cancel()
+      return
     end
   end
-  if joueur.protocol < config.protocole_minimum then
-    return "Mettez Minecraft à jour pour rejoindre ce serveur."
-  end
-end)
+end
 
-server.on("join", function(joueur)
-  local nom = joueur:getName()
+function Gardien:onPlayerJoin(event)
+  local nom = event:getPlayer():getName()
   if not vus[nom] then
     vus[nom] = true
     server.log("Premier passage de " .. nom)
     server.append("vus.txt", nom .. "\n")
   end
-end)
+end
+
+server.registerEvents(Gardien)
 
 server.command("expulser", "expulse un joueur : expulser <pseudo> [raison]", function(args)
   if not args[1] then
@@ -1528,13 +1634,12 @@ server.command("expulser", "expulse un joueur : expulser <pseudo> [raison]", fun
 end)
 ```
 
-`plugins/gardien/config.lua` :
+`plugins/Gardien/resources/config.yml`, copié dans `plugin_data/Gardien/config.yml` au
+premier lancement :
 
-```lua
-return {
-  bannis = { "Griefer123" },
-  protocole_minimum = 2193,
-}
+```yaml
+# Pseudos refusés à l'entrée
+bannis: ["Griefer123"]
 ```
 
 ## Générateurs de terrain
@@ -1544,16 +1649,17 @@ Un plugin peut fournir ses propres générateurs de monde : relief, biomes, déc
 
 ### Mettre en place
 
-Un générateur est un fichier `generators/<nom>.lua` dans le dossier d'un plugin complet,
-c'est-à-dire avec sa fiche `plugin.yml` et son fichier principal, comme tout plugin :
+Un générateur est un fichier `src/generators/<nom>.lua` dans le dossier d'un plugin
+complet, c'est-à-dire avec sa fiche `plugin.yml` et son fichier principal, comme tout plugin :
 
 ```
 plugins/
   MonPlugin/
     plugin.yml          (obligatoire)
-    main.lua            (obligatoire, même presque vide)
-    generators/
-      iles.lua
+    src/
+      main.lua          (obligatoire, même presque vide)
+      generators/
+        iles.lua
 ```
 
 Un dossier sans `plugin.yml` ni fichier principal n'est pas un plugin : son générateur est
@@ -1572,7 +1678,7 @@ le terrain est recalculé à partir de la graine. Corriger le générateur chang
 terrain des zones que personne n'a touchées. Si le fichier manque ou ne se charge pas, le
 serveur le signale et le terrain reste vide en attendant (rien n'est perdu).
 
-Le plugin `Archipel`, livré avec Basalt (`plugins/Archipel/generators/archipel.lua`), est
+Le plugin `Archipel`, livré avec Basalt (`plugins/Archipel/src/generators/archipel.lua`), est
 un exemple complet et commenté : des îles, des palmiers et des phares.
 
 ### Le fichier
@@ -1700,7 +1806,7 @@ variables d'un autre plugin ; seulement à son chunk et aux outils ci-dessus (`i
 partagées entre les fils : ne vous en servez pas pour compter ou mémoriser.
 
 Chaque chunk dispose de 2 secondes au plus, et chaque copie de la mémoire réglée par
-`plugin-memory-mb`. Une erreur est écrite une fois dans le journal ; le chunk concerné
+`memory-mb` (section `plugins` de `basalt.yml`). Une erreur est écrite une fois dans le journal ; le chunk concerné
 reste vide. Côté vitesse, l'exemple `Archipel` (terrain, herbes, palmiers et phares)
 prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : préférez
 `fill` à de longues suites de `set`.

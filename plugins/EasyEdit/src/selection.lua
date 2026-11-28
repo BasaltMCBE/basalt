@@ -1,6 +1,6 @@
 -- Sélection de chaque joueur : { p1 = {x, y, z}, p2 = {x, y, z} }
-local config = require("src.config")
-local positions = require("src.positions")
+local config = require("config")
+local positions = require("positions")
 
 local selection = {}
 local selections = {}
@@ -49,8 +49,21 @@ function selection.region(player)
     x2 = math.max(sel.p1[1], sel.p2[1]), y2 = math.max(sel.p1[2], sel.p2[2]), z2 = math.max(sel.p1[3], sel.p2[3]),
   }
   r.volume = (r.x2 - r.x1 + 1) * (r.y2 - r.y1 + 1) * (r.z2 - r.z1 + 1)
-  if r.volume > config.MAX_BLOCKS then
-    player:sendMessage("§cSélection trop grande : " .. r.volume .. " blocs (maximum " .. config.MAX_BLOCKS .. ").")
+  if config.MAX_BLOCKS > 0 and r.volume > config.MAX_BLOCKS then
+    player:sendMessage("§cSélection trop grande : " .. r.volume .. " blocs (max-blocks : " .. config.MAX_BLOCKS .. ").")
+    return nil
+  end
+  return r
+end
+
+-- Même chose pour une opération qui garde tout le volume en mémoire (copier, répéter,
+-- déplacer) : plafonnée par max-clipboard
+function selection.region_in_memory(player, factor)
+  local r = selection.region(player)
+  if not r then return nil end
+  local n = r.volume * (factor or 1)
+  if config.MAX_CLIPBOARD > 0 and n > config.MAX_CLIPBOARD then
+    player:sendMessage("§cTrop de blocs à garder en mémoire : " .. n .. " (max-clipboard : " .. config.MAX_CLIPBOARD .. "). /set, /replace, /walls et les formes n'ont pas cette limite.")
     return nil
   end
   return r

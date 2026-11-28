@@ -1,8 +1,9 @@
 #!/bin/sh
-# Installation de Basalt sous Debian / Ubuntu (et autres Linux avec cargo déjà installé).
+# Installation de Basalt depuis les sources : Debian / Ubuntu (et autres Linux avec cargo
+# déjà installé), ou macOS.
 #
 #   ./install.sh              compile et installe dans ./dist
-#   sudo ./install.sh --service   installe dans /opt/basalt et crée un service systemd
+#   sudo ./install.sh --service   installe dans /opt/basalt et crée un service systemd (Linux)
 set -eu
 
 # Affichage en couleur quand la sortie est un terminal.
@@ -20,13 +21,44 @@ cd "$(dirname "$0")"
 SERVICE=0
 [ "${1:-}" = "--service" ] && SERVICE=1
 
+OS=$(uname -s)
+if [ "$SERVICE" = 1 ] && [ "$OS" = Darwin ]; then
+    fail "L'option --service est prévue pour Linux (systemd). Sous macOS, lancez ./install.sh puis dist/Basalt.command."
+    exit 1
+fi
 if [ "$SERVICE" = 1 ] && [ "$(id -u)" != 0 ]; then
     fail "L'option --service doit être lancée avec sudo."
     exit 1
 fi
 
 # Dépendances : compilateur Rust + bibliothèque Lua 5.4 (pour les plugins)
-if command -v apt-get >/dev/null 2>&1; then
+if [ "$OS" = Darwin ]; then
+    # Compilateur C et éditeur de liens d'Apple (outils en ligne de commande de Xcode)
+    if ! xcode-select -p >/dev/null 2>&1; then
+        fail "Les outils de développement d'Apple manquent. Installez-les, puis relancez :"
+        warn "    xcode-select --install"
+        exit 1
+    fi
+    if [ ! -x "$HOME/.cargo/bin/cargo" ] && ! command -v cargo >/dev/null 2>&1; then
+        fail "cargo est introuvable. Installez Rust, puis relancez ce script :"
+        warn "    curl https://sh.rustup.rs -sSf | sh -s -- -y"
+        warn "    . \"\$HOME/.cargo/env\""
+        exit 1
+    fi
+    HAS_LUA=0
+    for lib in /opt/homebrew/lib/liblua*5.4* /usr/local/lib/liblua*5.4* /opt/local/lib/liblua*5.4*; do
+        [ -e "$lib" ] && HAS_LUA=1
+    done
+    if [ "$HAS_LUA" = 0 ]; then
+        if command -v brew >/dev/null 2>&1; then
+            say "Installation de Lua 5.4 (plugins) : brew install lua"
+            brew install lua || warn "Lua n'a pas pu être installé : les plugins seront désactivés."
+        else
+            warn "Lua 5.4 est absent : les plugins seront désactivés. Avec Homebrew (https://brew.sh) :"
+            warn "    brew install lua"
+        fi
+    fi
+elif command -v apt-get >/dev/null 2>&1; then
     PKGS=""
     command -v cargo >/dev/null 2>&1 || PKGS="$PKGS cargo"
     command -v cc >/dev/null 2>&1 || PKGS="$PKGS gcc libc6-dev"
@@ -79,21 +111,24 @@ fi
 
 mkdir -p "$DEST/plugins"
 cp target/release/basalt "$DEST/basalt"
+cp start.sh "$DEST/start.sh"
+if [ "$OS" = Darwin ]; then
+    cp macos/Basalt.command "$DEST/Basalt.command"
+    chmod 755 "$DEST/Basalt.command"
+fi
 # Données du jeu (objets, blocs) : toujours remplacées, elles suivent la version du serveur
 if [ -d data ]; then
     mkdir -p "$DEST/data"
     cp -r data/. "$DEST/data/"
 fi
-# Ne pas écraser les plugins déjà présents
-for f in plugins/*.lua; do
-    [ -e "$f" ] || continue
-    [ -e "$DEST/plugins/$(basename "$f")" ] || cp "$f" "$DEST/plugins/"
-done
-# Plugins fournis sous forme de dossier (EasyEdit…) : leur code suit la version du serveur
+# Plugins fournis (EasyEdit…) : leur code suit la version du serveur ; leurs données sont
+# dans plugin_data/, jamais touché
 for d in plugins/*/; do
     [ -f "$d/plugin.yml" ] || continue
-    mkdir -p "$DEST/plugins/$(basename "$d")"
-    cp -r "$d". "$DEST/plugins/$(basename "$d")/"
+    t="$DEST/plugins/$(basename "$d")"
+    rm -rf "$t/src" "$t/resources" "$t/main.lua" "$t/generators"
+    mkdir -p "$t"
+    cp -r "$d". "$t/"
 done
 
 if [ "$SERVICE" = 1 ]; then
@@ -105,4 +140,5 @@ if [ "$SERVICE" = 1 ]; then
     warn "Pensez à ouvrir les ports 19132/tcp et 19140/udp dans votre pare-feu."
 else
     ok "Terminé. Lancez le serveur avec : cd dist && ./basalt"
+    if [ "$OS" = Darwin ]; then say "(ou double-cliquez sur dist/Basalt.command dans le Finder)"; fi
 fi

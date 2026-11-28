@@ -25,8 +25,8 @@ pub(super) struct Menu {
     /// Les joueurs peuvent y prendre et y poser des objets
     free: bool,
     /// Cases demandées avant que le serveur ne connaisse les objets du jeu (un plugin remplit
-    /// souvent son inventaire dès son chargement) : (case, objet, quantité)
-    waiting: Vec<(usize, String, u8)>,
+    /// souvent son inventaire dès son chargement)
+    waiting: Vec<SlotSheet>,
 }
 
 /// La fiche d'un inventaire : « taille<TAB>libre ou verrouillé<TAB>titre ».
@@ -42,13 +42,23 @@ pub(super) fn parse_sheet(sheet: &str) -> Option<(usize, bool, String)> {
     Some((size, free, title))
 }
 
-/// Une case à remplir : « case<TAB>objet<TAB>quantité » (cases à partir de 1).
-pub(super) fn parse_slot(sheet: &str) -> Option<(usize, String, u8)> {
-    let mut parts = sheet.splitn(3, '\t');
+/// Une case à remplir : (case, objet, quantité, nom, lignes de description).
+pub(super) type SlotSheet = (usize, String, u8, String, Vec<String>);
+
+const MAX_NAME: usize = 128;
+const MAX_LORE: usize = 16;
+
+/// « case<TAB>objet<TAB>quantité[<TAB>nom<TAB>description] » (cases à partir de 1 ; les
+/// lignes de description séparées par le caractère 0x1F).
+pub(super) fn parse_slot(sheet: &str) -> Option<SlotSheet> {
+    let mut parts = sheet.splitn(5, '\t');
     let slot = parts.next()?.parse::<f64>().ok().filter(|v| *v >= 1.0 && *v <= 54.0)? as usize - 1;
     let item = parts.next()?.to_string();
     let count = parts.next().and_then(|c| c.parse::<f64>().ok()).unwrap_or(1.0).clamp(0.0, 64.0) as u8;
-    Some((slot, item, count))
+    let clean = |t: &str| -> String { t.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect() };
+    let name = parts.next().map(clean).unwrap_or_default();
+    let lore = parts.next().map(|l| l.split('\u{1f}').take(MAX_LORE).map(clean).collect()).unwrap_or_default();
+    Some((slot, item, count, name, lore))
 }
 
 impl Server {
@@ -64,23 +74,26 @@ impl Server {
                 None => warn!("[{}] server.inventory(titre, taille) : la taille est 27 ou 54", plugin),
             },
             "set" => {
-                let Some((slot, item, count)) = parse_slot(sheet) else { return warn!("[{}] inventaire:setItem(case, objet, quantité) : la case va de 1 à la taille de l'inventaire", plugin) };
+                let Some((slot, item, count, name, lore)) = parse_slot(sheet) else { return warn!("[{}] inventaire:setItem(case, objet, quantité) : la case va de 1 à la taille de l'inventaire", plugin) };
                 // (les objets du jeu ne sont pas encore connus au chargement des plugins : la
                 // case attend alors la première ouverture)
                 if self.data.is_none() {
                     if let Some(m) = self.menus.get_mut(&key).filter(|m| slot < m.slots.len() && m.waiting.len() < 4096) {
-                        m.waiting.push((slot, item, count));
+                        m.waiting.push((slot, item, count, name, lore));
                     }
                     return;
                 }
-                if !self.menu_fill(&key, slot, &item, count) {
+                if !self.menu_fill(&key, slot, &item, count, &name, &lore) {
                     return warn!("[{}] inventaire:setItem : objet inconnu « {} »", plugin, crate::log::clean(&item, 64));
                 }
                 self.menu_changed(&key);
             }
             "clear" => {
                 if let Some(m) = self.menus.get_mut(&key) {
-                    m.slots.iter_mut().for_each(|s| *s = inventory::ItemStack::EMPTY);
+                    m.slots.iter_mut().for_each(|s| {
+                        bedrock::clear_item_label(s.net_id);
+                        *s = inventory::ItemStack::EMPTY
+                    });
                     m.waiting.clear();
                 }
                 self.menu_changed(&key);
@@ -97,7 +110,7 @@ impl Server {
     }
 
     /// Met un objet dans une case (quantité 0 ou nom vide : la vide). Faux si l'objet est inconnu.
-    fn menu_fill(&mut self, key: &str, slot: usize, item: &str, count: u8) -> bool {
+    fn menu_fill(&mut self, key: &str, slot: usize, item: &str, count: u8, name: &str, lore: &[String]) -> bool {
         let stack = if count == 0 || item.is_empty() {
             inventory::ItemStack::EMPTY
         } else {
@@ -106,7 +119,11 @@ impl Server {
             inventory::ItemStack::new(item_id, count, self.tile_net_id)
         };
         if let Some(cell) = self.menus.get_mut(key).and_then(|m| m.slots.get_mut(slot)) {
+            bedrock::clear_item_label(cell.net_id);
             *cell = stack;
+            if !stack.is_empty() && (!name.is_empty() || !lore.is_empty()) {
+                bedrock::set_item_label(stack.net_id, name, lore);
+            }
         }
         true
     }
@@ -114,8 +131,8 @@ impl Server {
     /// Remplit les cases qui attendaient que les objets du jeu soient connus.
     fn menu_settle(&mut self, key: &str) {
         let waiting = self.menus.get_mut(key).map(|m| std::mem::take(&mut m.waiting)).unwrap_or_default();
-        for (slot, item, count) in waiting {
-            if !self.menu_fill(key, slot, &item, count) {
+        for (slot, item, count, name, lore) in waiting {
+            if !self.menu_fill(key, slot, &item, count, &name, &lore) {
                 warn!("[{}] inventaire:setItem : objet inconnu « {} »", key.split('\t').next().unwrap_or(""), crate::log::clean(&item, 64));
             }
         }
@@ -304,9 +321,13 @@ mod tests {
         assert_eq!((parse_sheet("9\tlocked\tx"), parse_sheet("27"), parse_sheet("abc\tfree\tx")), (None, None, None));
         assert_eq!(parse_sheet(&format!("27\tlocked\t{}", "a".repeat(500))).unwrap().2.len(), MAX_TITLE);
         // Les cases se comptent à partir de 1
-        assert_eq!(parse_slot("1\tminecraft:diamond\t3"), Some((0, "minecraft:diamond".to_string(), 3)));
-        assert_eq!(parse_slot("54\tstone\t999"), Some((53, "stone".to_string(), 64)));
-        assert_eq!(parse_slot("5\tapple"), Some((4, "apple".to_string(), 1)));
+        let none = || (String::new(), Vec::<String>::new());
+        let with = |slot, item: &str, count, (name, lore): (String, Vec<String>)| Some((slot, item.to_string(), count, name, lore));
+        assert_eq!(parse_slot("1\tminecraft:diamond\t3"), with(0, "minecraft:diamond", 3, none()));
+        assert_eq!(parse_slot("54\tstone\t999"), with(53, "stone", 64, none()));
+        assert_eq!(parse_slot("5\tapple"), with(4, "apple", 1, none()));
+        // Nom et description (lignes séparées par 0x1F)
+        assert_eq!(parse_slot("2\tapple\t1\t§aPomme\tLigne 1\u{1f}Ligne 2"), with(1, "apple", 1, ("§aPomme".to_string(), vec!["Ligne 1".to_string(), "Ligne 2".to_string()])));
         assert_eq!((parse_slot("0\tstone\t1"), parse_slot("55\tstone\t1"), parse_slot("x\tstone\t1")), (None, None, None));
     }
 }

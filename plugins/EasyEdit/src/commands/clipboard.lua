@@ -1,8 +1,8 @@
 -- /copy, /cut, /paste : presse-papiers de chaque joueur, gardé par rapport à sa position
-local positions = require("src.positions")
-local selection = require("src.selection")
-local editor = require("src.editor")
-local command = require("src.commands.util").command
+local positions = require("positions")
+local selection = require("selection")
+local editor = require("editor")
+local command = require("commands.util").command
 
 local world = server.getWorld()
 local AIR = server.blockState("minecraft:air")
@@ -26,17 +26,16 @@ local function copy(player, r)
 end
 
 command("copy", "/copy", function(player)
-  local r = selection.region(player)
+  local r = selection.region_in_memory(player)
   if not r then return end
   player:sendMessage("§a" .. copy(player, r) .. " blocs copiés.")
 end)
 
 command("cut", "/cut", function(player)
-  local r = selection.region(player)
+  local r = selection.region_in_memory(player)
   if not r then return end
   copy(player, r)
-  local keys, news = editor.fill(r, nil, function() return AIR end)
-  editor.enqueue(player, "Couper", keys, news)
+  editor.region(player, "Couper", r, nil, function() return AIR end)
 end)
 
 command("paste", "/paste [a]   (a : sans les vides)", function(player, args)

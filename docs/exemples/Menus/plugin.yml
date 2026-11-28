@@ -1,0 +1,26 @@
+name: Menus
+version: 1.0.0
+main: main.lua
+api: 1
+description: Menu de jeux en grille et market en liste, dessinés par le pack menus-basalt.zip
+author: Basalt
+
+commands:
+  jeux:
+    description: Ouvre le menu des jeux
+    usage: "/jeux [normal]"
+  market:
+    description: Ouvre le market (exemple de liste)
+    usage: "/market"
+  reglages:
+    description: Fenêtre à champs avec le style du pack (exemple)
+    usage: "/reglages"
+  quitter:
+    description: Fenêtre oui/non avec le marqueur du pack (essai)
+    usage: "/quitter"
+  coffre:
+    description: Inventaire de boutique avec le style du pack (exemple)
+    usage: "/coffre"
+  grandcoffre:
+    description: Grand inventaire (54 cases) avec le style du pack (exemple)
+    usage: "/grandcoffre"

@@ -14,10 +14,16 @@ use basalt::transport::LocalClient;
 use basalt::server::Server;
 
 const PLUGIN: &str = r#"
-server.on("login", function(p)
-  if p.name == "Banni" then return "Tu es banni, " .. p.name end
-end)
-server.on("join", function(name) server.setMotd("Bienvenue " .. name) end)
+local Test = {}
+function Test:onPlayerLogin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Banni" then
+    event:setKickMessage("Tu es banni, " .. p:getName())
+    event:cancel()
+  end
+end
+function Test:onPlayerJoin(event) server.setMotd("Bienvenue " .. event:getPlayer()) end
+server.registerEvents(Test)
 server.afterSeconds(0.05, function() server.setMotd("Motd Lua") end)
 "#;
 
@@ -273,6 +279,15 @@ impl Client {
     }
 }
 
+/// Dépose un plugin dans le dossier des plugins de test : `<nom>/plugin.yml` et
+/// `<nom>/src/main.lua`.
+fn write_plugin(dir: &std::path::Path, name: &str, code: &str) -> std::io::Result<()> {
+    let root = dir.join(name);
+    std::fs::create_dir_all(root.join("src"))?;
+    std::fs::write(root.join("plugin.yml"), format!("name: {}\nversion: 1.0.0\nmain: main.lua\napi: 1\n", name))?;
+    std::fs::write(root.join("src").join("main.lua"), code)
+}
+
 fn start(dir: &PathBuf) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     start_with(dir, 50)
 }
@@ -291,6 +306,7 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
         cfg.ip = "127.0.0.1".into();
         cfg.port = 0;
         cfg.plugins_dir = dir.to_string_lossy().into_owned();
+        cfg.plugin_data_dir = dir.join("plugin_data").to_string_lossy().into_owned();
         cfg.world_dir = dir.join("world").to_string_lossy().into_owned();
         cfg.root = dir.to_path_buf();
         // Les tests activent la liste blanche en déposant ce fichier témoin
@@ -331,7 +347,7 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
 fn full_connection_flow() {
     let dir = std::env::temp_dir().join(format!("basalt-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("test.lua"), PLUGIN).unwrap();
+    write_plugin(&dir, "test", PLUGIN).unwrap();
     let lua = PluginManager::new(&dir).available();
     let (addr, stop, handle) = start(&dir);
     // Le serveur charge ses données (objets, recettes) avant son premier tick
@@ -986,15 +1002,18 @@ fn a_plugin_rewrites_death_messages_and_cancels_damage() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-degats-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("regles.lua"),
+    write_plugin(
+        &dir,
+        "regles",
         r#"
-server.on("damage", function(joueur, degats, cause, auteur)
-  if cause == "custom" then return false end      -- les coups des plugins ne passent pas
-end)
-server.on("death", function(joueur, message)
-  return "FIN DE " .. joueur.name
-end)
+local Regles = {}
+function Regles:onEntityDamage(event)
+  if event:getCause() == EntityDamageEvent.CAUSE_CUSTOM then event:cancel() end   -- les coups des plugins ne passent pas
+end
+function Regles:onPlayerDeath(event)
+  event:setDeathMessage("FIN DE " .. event:getPlayer():getName())
+end
+server.registerEvents(Regles)
 server.command("fin", "tue le joueur", function(args, joueur)
   if joueur then joueur:setHealth(0) end
 end)
@@ -1041,8 +1060,9 @@ fn a_plugin_inventory_opens_reports_clicks_and_gives_nothing() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-menu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("boutique.lua"),
+    write_plugin(
+        &dir,
+        "boutique",
         r#"
 local menu = server.inventory("Boutique", 27)
 menu:setItem(14, "minecraft:diamond", 2)
@@ -1363,8 +1383,9 @@ fn plugin_listeners_change_and_cancel_what_happens() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-listeners-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("ecouteur.lua"),
+    write_plugin(
+        &dir,
+        "ecouteur",
         r#"
 local Ecouteur = {}
 function Ecouteur:onPlayerJoin(event)
@@ -1657,8 +1678,9 @@ fn players_live_in_several_worlds_at_once() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-mondes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("mondes.lua"),
+    write_plugin(
+        &dir,
+        "mondes",
         r#"
 server.command("creer", "crée le lobby", function(args, joueur)
   server.worlds.load("lobby", "flat", "7")
@@ -1864,8 +1886,9 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
         raw.extend_from_slice(&body);
         std::fs::write(game_dir.join("level.dat"), raw).unwrap();
     }
-    std::fs::write(
-        dir.join("blocs.lua"),
+    write_plugin(
+        &dir,
+        "blocs",
         r#"
 local function nom(monde, x, y, z) return server.getWorld(monde):getBlock(x, y, z):getName() end
 server.command("lire", "lit les blocs", function(args, joueur)
@@ -2015,7 +2038,7 @@ fn locate_answers_in_the_chat() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Un monde créé avec le générateur d'un plugin (`level-type=plugin:archipel`) : le joueur
+/// Un monde créé avec le générateur d'un plugin (`world.type=plugin:archipel`) : le joueur
 /// apparaît sur une île, et le type de terrain est enregistré.
 #[test]
 fn a_plugin_generator_shapes_the_world() {
@@ -2024,10 +2047,8 @@ fn a_plugin_generator_shapes_the_world() {
     }
     let dir = std::env::temp_dir().join(format!("basalt-e2e-plugingen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let gens = dir.join("Archipel").join("generators");
-    std::fs::create_dir_all(&gens).unwrap();
-    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/plugins/Archipel/generators/archipel.lua"), gens.join("archipel.lua")).unwrap();
-    for f in ["plugin.yml", "main.lua"] {
+    std::fs::create_dir_all(dir.join("Archipel").join("src").join("generators")).unwrap();
+    for f in ["plugin.yml", "src/main.lua", "src/generators/archipel.lua"] {
         std::fs::copy(format!("{}/plugins/Archipel/{}", env!("CARGO_MANIFEST_DIR"), f), dir.join("Archipel").join(f)).unwrap();
     }
     std::fs::write(dir.join("terrain-type"), "plugin:archipel").unwrap();
@@ -2071,10 +2092,10 @@ fn plugin_npcs_appear_walk_and_disappear() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-npc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugin = dir.join("Pnj");
-    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::create_dir_all(plugin.join("src")).unwrap();
     std::fs::write(plugin.join("plugin.yml"), "name: Pnj\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
     std::fs::write(
-        plugin.join("main.lua"),
+        plugin.join("src").join("main.lua"),
         r#"
 server.command("pnj", "test", function(args, joueur)
   if args[1] == "stop" then server.removeNpcs() return end
@@ -2147,8 +2168,8 @@ fn bots_plugin() {
     }
     let dir = std::env::temp_dir().join(format!("basalt-e2e-bots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("Bots")).unwrap();
-    for f in ["plugin.yml", "main.lua"] {
+    std::fs::create_dir_all(dir.join("Bots").join("src")).unwrap();
+    for f in ["plugin.yml", "src/main.lua"] {
         std::fs::copy(source.join(f), dir.join("Bots").join(f)).unwrap();
     }
     std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
@@ -2190,8 +2211,8 @@ fn bots_cost() {
     }
     let dir = std::env::temp_dir().join(format!("basalt-e2e-botscost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("Bots")).unwrap();
-    for f in ["plugin.yml", "main.lua"] {
+    std::fs::create_dir_all(dir.join("Bots").join("src")).unwrap();
+    for f in ["plugin.yml", "src/main.lua"] {
         std::fs::copy(source.join(f), dir.join("Bots").join(f)).unwrap();
     }
     std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
@@ -2927,8 +2948,9 @@ fn plugin_items_are_declared_to_the_game() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-custom-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("rubis.lua"),
+    write_plugin(
+        &dir,
+        "rubis",
         r#"
 server.items.create("e2e:rubis", { name = "Rubis du test", icon = "emerald", maxStack = 16, category = "nature", group = "Gemmes du test" })
 server.items.create("e2e:secret", { name = "Secret", creative = false })
@@ -2992,8 +3014,9 @@ fn plugin_creatures_appear_with_their_own_values() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-creature-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("vache.lua"),
+    write_plugin(
+        &dir,
+        "vache",
         r#"
 server.entities.create("e2e:vache_doree", {
   looks = "minecraft:cow", name = "Vache du test", health = 40, scale = 2,
@@ -3085,8 +3108,9 @@ fn hostile_creatures_attack_players_in_survival() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-hostile-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("ogre.lua"),
+    write_plugin(
+        &dir,
+        "ogre",
         r#"
 server.entities.create("e2e:ogre", { looks = "minecraft:cow", name = "Ogre du test", hostile = true, attackDamage = 4, sight = 12 })
 local Arrivee = {}
@@ -3139,7 +3163,7 @@ local Arrivee = {}
 function Arrivee:onPlayerJoin(event) event:getPlayer():setGamemode(0) end
 server.registerEvents(Arrivee)
 "#;
-    std::fs::write(dir.join("survie.lua"), survival).unwrap();
+    write_plugin(&dir, "survie", survival).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3148,7 +3172,8 @@ server.registerEvents(Arrivee)
     while std::time::Instant::now() < until && !monster {
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
-        monster = id == 13 && (has(b"minecraft:zombie") || has(b"minecraft:spider"));
+        // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
+        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
     }
     assert!(monster, "aucun monstre n'est apparu de la nuit");
     stop.store(true, Ordering::Relaxed);
@@ -3176,7 +3201,7 @@ function Arrivee:onPlayerJoin(event)
 end
 server.registerEvents(Arrivee)
 "#;
-    std::fs::write(dir.join("lampes.lua"), lit).unwrap();
+    write_plugin(&dir, "lampes", lit).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3185,7 +3210,8 @@ server.registerEvents(Arrivee)
     while std::time::Instant::now() < until && !monster {
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
-        monster = id == 13 && (has(b"minecraft:zombie") || has(b"minecraft:spider"));
+        // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
+        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
     }
     assert!(!monster, "un monstre est apparu sur un sol éclairé");
     stop.store(true, Ordering::Relaxed);
@@ -3218,7 +3244,7 @@ function Arrivee:onPlayerJoin(event)
 end
 server.registerEvents(Arrivee)
 "#;
-    std::fs::write(dir.join("toit.lua"), roof).unwrap();
+    write_plugin(&dir, "toit", roof).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3227,7 +3253,8 @@ server.registerEvents(Arrivee)
     while std::time::Instant::now() < until && !monster {
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
-        monster = id == 13 && (has(b"minecraft:zombie") || has(b"minecraft:spider"));
+        // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
+        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
     }
     assert!(monster, "aucun monstre n'est apparu à l'ombre en plein jour");
     stop.store(true, Ordering::Relaxed);
@@ -3249,7 +3276,7 @@ function Arrivee:onPlayerJoin(event)
 end
 server.registerEvents(Arrivee)
 "#;
-    std::fs::write(dir.join("zombie.lua"), summon).unwrap();
+    write_plugin(&dir, "zombie", summon).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3292,7 +3319,7 @@ function Feu:onPlayerJoin(event)
 end
 server.registerEvents(Feu)
 "#;
-    std::fs::write(dir.join("feu.lua"), plugin).unwrap();
+    write_plugin(&dir, "feu", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3335,7 +3362,7 @@ function Tirs:onProjectileHit(event)
 end
 server.registerEvents(Tirs)
 "#;
-    std::fs::write(dir.join("tirs.lua"), plugin).unwrap();
+    write_plugin(&dir, "tirs", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3371,7 +3398,7 @@ end
 function Boum:onExplosion(event) server.broadcast("boum " .. math.floor(event:getPower())) end
 server.registerEvents(Boum)
 "#;
-    std::fs::write(dir.join("boum.lua"), plugin).unwrap();
+    write_plugin(&dir, "boum", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3417,7 +3444,7 @@ function Mur:onPlayerJoin(event)
 end
 server.registerEvents(Mur)
 "#;
-    std::fs::write(dir.join("mur.lua"), plugin).unwrap();
+    write_plugin(&dir, "mur", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3457,7 +3484,7 @@ local Arc = {}
 function Arc:onPlayerJoin(event) event:getPlayer():give("minecraft:bow", 1) end
 server.registerEvents(Arc)
 "#;
-    std::fs::write(dir.join("arc.lua"), plugin).unwrap();
+    write_plugin(&dir, "arc", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3501,7 +3528,7 @@ function Effets:onPlayerJoin(event)
 end
 server.registerEvents(Effets)
 "#;
-    std::fs::write(dir.join("effets.lua"), plugin).unwrap();
+    write_plugin(&dir, "effets", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3550,7 +3577,7 @@ function Vol:onPlayerJoin(event)
 end
 server.registerEvents(Vol)
 "#;
-    std::fs::write(dir.join("vol.lua"), plugin).unwrap();
+    write_plugin(&dir, "vol", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3605,7 +3632,7 @@ function Feu:onPlayerJoin(event)
 end
 server.registerEvents(Feu)
 "#;
-    std::fs::write(dir.join("feu.lua"), plugin).unwrap();
+    write_plugin(&dir, "feu", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3644,7 +3671,7 @@ function Fiole:onPlayerJoin(event)
 end
 server.registerEvents(Fiole)
 "#;
-    std::fs::write(dir.join("fiole.lua"), plugin).unwrap();
+    write_plugin(&dir, "fiole", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -3903,8 +3930,9 @@ fn a_portal_tells_plugins_and_a_nether_world_is_another_dimension() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-portail-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("portail.lua"),
+    write_plugin(
+        &dir,
+        "portail",
         r#"
 server.command("enfer", "crée le nether", function() server.worlds.load("enfer", "nether", "7") end)
 local Portails = {}
@@ -4271,10 +4299,10 @@ fn a_warden_hunts_what_it_hears() {
 fn a_plugin_puts_an_item_in_hand() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-main-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("Main")).unwrap();
+    std::fs::create_dir_all(dir.join("Main").join("src")).unwrap();
     std::fs::write(dir.join("Main").join("plugin.yml"), "name: Main\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
     std::fs::write(
-        dir.join("Main").join("main.lua"),
+        dir.join("Main").join("src").join("main.lua"),
         r#"
 local T = {}
 function T:onPlayerJoin(e)
@@ -4313,5 +4341,204 @@ server.registerEvents(T)
     assert!(empty, "la main est vidée");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Formulaires : le plugin ouvre un formulaire à boutons chez le joueur (ModalFormRequest),
+/// le joueur clique (ModalFormResponse), et le plugin reçoit le bouton choisi.
+#[test]
+fn a_plugin_opens_a_form_and_gets_the_answer() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-forms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_plugin(
+        &dir,
+        "Menus",
+        r#"
+local jeux = server.form("§g§rJEUX", "Où aller ?")
+jeux:button("BEDWARS", "textures/ui/jeux/bedwars")
+jeux:button("SKYWARS")
+jeux:onSubmit(function(joueur, bouton) joueur:sendMessage("choix " .. bouton) end)
+server.registerEvent("PlayerJoinEvent", function(event)
+  local nom = event:getPlayer():getName()
+  server.afterSeconds(0.3, function() jeux:send(nom) end)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let started = std::time::Instant::now();
+    let mut form = None;
+    while form.is_none() && started.elapsed() < Duration::from_secs(8) {
+        if let Some((100, body)) = steve.poll_game(Duration::from_millis(200)) {
+            form = Some(body);
+        }
+    }
+    let body = form.expect("formulaire reçu");
+    let mut pos = 0;
+    let id = read_varu32(&body, &mut pos).unwrap();
+    let len = read_varu32(&body, &mut pos).unwrap() as usize;
+    let json = String::from_utf8(body[pos..pos + len].to_vec()).unwrap();
+    assert!(json.contains(r#""type":"form""#) && json.contains("BEDWARS") && json.contains("textures/ui/jeux/bedwars"), "{}", json);
+    // Clic sur le second bouton (numéroté 1 par le jeu), puis la réponse vide que le jeu
+    // envoie parfois en fermant : elle doit être ignorée
+    let mut answer = Vec::new();
+    write_varu32(&mut answer, id);
+    answer.extend_from_slice(&[1, 1, b'1', 0]);
+    steve.game(101, &answer, Some(0xff));
+    let mut closing = Vec::new();
+    write_varu32(&mut closing, id);
+    closing.extend_from_slice(&[0, 1, 0]);
+    steve.game(101, &closing, Some(0xff));
+    let started = std::time::Instant::now();
+    let mut chosen = false;
+    while !chosen && started.elapsed() < Duration::from_secs(5) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
+            chosen |= body.windows(7).any(|w| w == b"choix 2");
+        }
+    }
+    assert!(chosen, "le plugin reçoit le bouton choisi");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sécurité : un joueur connecté envoie, pour chaque numéro de paquet du jeu, des contenus
+/// absurdes (au hasard, tronqués, remplis de 0xff, longueurs énormes). Le serveur ne doit
+/// ni s'arrêter ni cesser de servir les autres joueurs. (Un paquet par lot, au rythme permis :
+/// un joueur exclu pour un paquet illisible revient, pour que tous les paquets soient lus.)
+#[test]
+fn garbage_game_packets_from_a_player_do_not_crash() {
+    let dir = std::env::temp_dir().join(format!("basalt-fuzz-jeu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let mut x = 0x9e37_79b9u32;
+    let mut rnd = move || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x
+    };
+    let mut attacker = Client::join(addr, "Fuzz0");
+    let (mut sent, mut rejoins) = (0, 0);
+    for round in 0..6 {
+        for id in 1..=330u32 {
+            // (jamais la déconnexion volontaire, ni la demande de distance : elle sert de sonde)
+            if id == 5 || id == 69 {
+                continue;
+            }
+            let len = (rnd() % 160) as usize;
+            let body: Vec<u8> = match round {
+                0 => (0..len).map(|_| rnd() as u8).collect(),
+                1 => vec![0xff; len],
+                2 => vec![0; len],
+                // entiers variables interminables et longueurs énormes
+                3 => [0xff, 0xff, 0xff, 0xff, 0x0f].iter().cycle().take(len.max(5)).copied().collect(),
+                4 => {
+                    let mut b: Vec<u8> = (0..len).map(|_| rnd() as u8).collect();
+                    if b.len() > 2 {
+                        b[0] = 0xfe;
+                        b[1] = 0xff;
+                    }
+                    b
+                }
+                _ => (0..3 + len % 9).map(|_| rnd() as u8).collect(),
+            };
+            attacker.game(id, &body, Some(0xff));
+            sent += 1;
+            std::thread::sleep(Duration::from_millis(4));
+            // Toutes les 20 : la session vit-elle encore ? Sinon (exclu), on revient
+            if sent % 20 == 0 {
+                attacker.drain_games(Duration::from_millis(5));
+                attacker.game(69, &[8, 16], Some(0xff));
+                let alive = (0..40).any(|_| matches!(attacker.poll_game(Duration::from_millis(25)), Some((70, _))));
+                if !alive {
+                    rejoins += 1;
+                    attacker = Client::join(addr, &format!("Fuzz{}", rejoins));
+                }
+            }
+        }
+    }
+    eprintln!("{} paquets absurdes envoyés, {} retours après exclusion", sent, rejoins);
+    std::thread::sleep(Duration::from_millis(300));
+    // Le serveur répond toujours, et un autre joueur entre et joue normalement
+    let mut fresh = Client::new(addr);
+    assert!(fresh.ping().starts_with("MCPE;"), "le serveur ne répond plus après {} paquets absurdes", sent);
+    let _other = Client::join(addr, "Sain");
+    assert!(!handle.is_finished(), "le serveur s'est arrêté");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().expect("le serveur a paniqué");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un inventaire verrouillé (menu de plugin) : un joueur qui forge une demande pour en sortir
+/// l'objet d'une case, ou y déposer le sien, est refusé ; le plugin reçoit seulement le clic.
+#[test]
+fn a_locked_menu_gives_nothing_to_a_forged_request() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-menu-verrou-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "menu",
+        r#"
+local menu = server.inventory("Boutique", 27)
+menu:setItem(1, "minecraft:diamond", 64)
+menu:onClick(function(joueur, case, objet, quantite)
+  joueur:sendMessage("clic " .. case .. " " .. tostring(objet) .. " " .. quantite)
+end)
+server.command("menu", "ouvre", function(args, joueur) menu:open(joueur) end)
+server.command("compte", "compte", function(args, joueur)
+  joueur:sendMessage("en main [" .. joueur:getItemInHand() .. "]")
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| -> String {
+        for _ in 0..40 {
+            let t = String::from_utf8_lossy(&c.wait_for(9)).into_owned();
+            if t.contains(needle) {
+                return t;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    command(&mut steve, "/menu");
+    steve.wait_for(46); // l'écran s'ouvre
+    // Demande forgée : prendre les 64 diamants de la case 1 (conteneur 7) vers l'inventaire
+    // (conteneur 12, case 0), puis une seconde qui échange les deux cases
+    let slot = |container: u8, slot: u8, net: i32| {
+        let mut v = vec![container, 0, slot];
+        v.extend_from_slice(&net.to_le_bytes());
+        v
+    };
+    for kind in [0u8, 2] {
+        let mut body = vec![1u8, 0x03 /* id -2 en zigzag */, 1, 0, kind];
+        if kind == 0 {
+            body.push(64);
+        }
+        body.extend(slot(7, 0, 0));
+        body.extend(slot(12, 0, 0));
+        body.extend_from_slice(&[0, 0, 0, 0, 0]);
+        steve.game(147, &body, Some(0xff));
+        let answer = steve.wait_for(148);
+        assert_eq!(answer.get(1), Some(&1), "demande refusée (réponse {:?})", answer);
+        expect_text(&mut steve, "clic 1 minecraft:diamond 64");
+    }
+    command(&mut steve, "/compte");
+    expect_text(&mut steve, "en main []");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

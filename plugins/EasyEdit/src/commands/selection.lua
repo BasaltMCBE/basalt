@@ -1,8 +1,8 @@
 -- /wand, /pos1, /pos2, /size
-local config = require("src.config")
-local positions = require("src.positions")
-local selection = require("src.selection")
-local command = require("src.commands.util").command
+local config = require("config")
+local positions = require("positions")
+local selection = require("selection")
+local command = require("commands.util").command
 
 command("wand", "/wand", function(player)
   player:give(config.WAND, 1)

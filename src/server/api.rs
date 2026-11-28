@@ -1,12 +1,12 @@
 //! Accès à distance : une petite API HTTP pour une application de gestion.
 //!
-//! Éteinte par défaut (`api-port=0`). Allumée, elle répond en JSON à qui présente un jeton
+//! Éteinte par défaut (`port: 0`, section api de basalt.yml). Allumée, elle répond en JSON à qui présente un jeton
 //! (`Authorization: Bearer <jeton>`). Il y en a deux, pour séparer les droits :
 //! - `api-token.txt` : **lecture** (`GET` : état, joueurs, objets, blocs) ;
 //! - `api-admin-token.txt` : lecture et **actions** (`POST` : désactiver un objet ou un
 //!   bloc, recharger les plugins, lancer une commande de console).
 //!
-//! Elle n'écoute que sur la machine elle-même (`api-bind=127.0.0.1`) tant qu'on ne lui dit
+//! Elle n'écoute que sur la machine elle-même (`bind: "127.0.0.1"`) tant qu'on ne lui dit
 //! pas autre chose : les échanges ne sont **pas chiffrés**. Pour y accéder d'ailleurs, il
 //! faut la placer derrière un tunnel SSH ou un serveur HTTPS (nginx, Caddy).
 //!
@@ -226,11 +226,17 @@ fn serve(mut stream: TcpStream, tokens: &Tokens, questions: &Sender<ApiRequest>,
     let peer = stream.peer_addr().map(|a| a.ip()).unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    // Délai total pour recevoir la requête : un client qui envoie un octet toutes les quatre
+    // secondes ne garde pas une des 16 places pendant des minutes (« slowloris »)
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut data = Vec::new();
     let mut buf = [0u8; 1024];
     let end = loop {
         if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
             break i + 4;
+        }
+        if std::time::Instant::now() > deadline {
+            return;
         }
         match stream.read(&mut buf) {
             Ok(n) if n > 0 && data.len() + n <= MAX_REQUEST => data.extend_from_slice(&buf[..n]),
@@ -296,6 +302,9 @@ fn serve(mut stream: TcpStream, tokens: &Tokens, questions: &Sender<ApiRequest>,
     }
     let mut body = data[end..].to_vec();
     while body.len() < length {
+        if std::time::Instant::now() > deadline {
+            return;
+        }
         match stream.read(&mut buf) {
             Ok(n) if n > 0 => body.extend_from_slice(&buf[..n]),
             _ => return,

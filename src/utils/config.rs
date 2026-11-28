@@ -1,4 +1,6 @@
-//! Lecture de `server.properties` (créé avec les valeurs par défaut s'il est absent).
+//! Configuration : `server.properties` (les réglages de PocketMine-MP, sous le même nom) et
+//! `basalt.yml` (tout le reste, par section, mécaniques du jeu comprises). Les deux sont créés
+//! avec les valeurs par défaut s'ils manquent.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -65,7 +67,7 @@ pub struct Config {
     pub mob_griefing: bool,
     /// Le feu brûle les blocs et gagne du terrain (`fire-spreads`)
     pub fire_spreads: bool,
-    /// Les mécaniques du jeu, coupées une à une dans `vanilla.properties`
+    /// Les mécaniques du jeu, coupées une à une dans basalt.yml (section gameplay)
     pub vanilla: crate::utils::vanilla::Vanilla,
     /// La pluie et l'orage viennent et repartent d'eux-mêmes (`weather-cycle`)
     pub weather_cycle: bool,
@@ -73,6 +75,8 @@ pub struct Config {
     pub max_visible: usize,
     pub auth_keys_file: String,
     pub plugins_dir: String,
+    /// Dossier des données des plugins : `plugin_data/<plugin>/`
+    pub plugin_data_dir: String,
     /// Dossier où le monde est enregistré
     pub world_dir: String,
     /// Nom du monde principal : son dossier est `worlds/<level-name>` (comme le serveur du jeu)
@@ -104,7 +108,7 @@ impl Default for Config {
             protocol: 2225,
             min_protocol: crate::versions::MIN_PROTOCOL,
             max_protocol: crate::versions::MAX_PROTOCOL,
-            gamemode: "Survival".into(),
+            gamemode: "survival".into(),
             world_name: "Monde".into(),
             view_distance: 6,
             tick_distance: 4,
@@ -141,6 +145,7 @@ impl Default for Config {
             max_visible: usize::MAX,
             auth_keys_file: String::new(),
             plugins_dir: "plugins".into(),
+            plugin_data_dir: "plugin_data".into(),
             world_dir: "worlds/world".into(),
             level_name: "world".into(),
             plugin_sandbox: true,
@@ -153,174 +158,470 @@ impl Default for Config {
     }
 }
 
-const TEMPLATE: &str = "\
-# Configuration de Basalt
-# Nom affiché dans la liste des serveurs
-server-name=Serveur Basalt
-sub-motd=Basalt
-# Adresse et port d'écoute. Le jeu trouve le serveur en HTTP sur ce port, en TCP
-# (signalisation du transport NetherNet). À ouvrir dans le pare-feu.
-server-ip=0.0.0.0
-server-port=19132
-# false : ferme la signalisation (plus aucun joueur ne peut entrer)
-nethernet-signaling=true
-# Port UDP de la liaison WebRTC (transport NetherNet). À ouvrir dans le pare-feu.
-nethernet-udp-port=19140
-# Fils entre lesquels les liaisons des joueurs sont réparties (chiffrement, lecture,
-# envoi), de 1 à 16, ou auto : un fil pour 150 places (max-players), sans dépasser la
-# moitié des cœurs. Mesuré : un fil sature vers 250 joueurs actifs. Le port reste le même.
-nethernet-threads=auto
-# Adresse IP publique du serveur, à renseigner s'il est derrière une box ou un NAT
-# (laisser vide sinon : l'adresse sur laquelle le joueur s'est connecté est utilisée)
-public-ip=
-max-players=20
-# Version annoncée dans la liste des serveurs (la plus courante chez vos joueurs)
-game-version=1.26.65
-protocol=2225
-# Versions acceptées à la connexion, par numéro de protocole :
-#   2225 = 1.26.60 à 1.26.66    2259 = préversion 1.26.70
-# (les versions d'avant la 1.26.60 ne sont pas prises en charge)
-min-protocol=2225
-max-protocol=2259
-# Mode de jeu des nouveaux joueurs : Survival, Creative, Adventure ou Spectator
-gamemode=Survival
-# true : un joueur qui meurt garde son inventaire. false (comme dans le jeu) : son
-# inventaire et son armure tombent au sol là où il est mort.
-keep-inventory=false
-# Compression de ce que le serveur envoie (chunks environ 8 fois plus petits, connexion
-# 7 fois plus légère). false : moins de calcul, beaucoup plus de bande passante (réseau local).
-network-compression=true
-# Terrain d'un nouveau monde : vanilla (comme le jeu : biomes, montagnes, grottes), flat (plat),
-# ou plugin:<nom> pour le générateur d'un plugin (plugins/<plugin>/generators/<nom>.lua).
-# Un monde déjà créé garde son terrain : pour en changer, utilisez un autre level-name.
-level-type=vanilla
-# Graine d'un nouveau monde : un nombre ou un texte. Vide : au hasard.
-level-seed=
-# Nom du monde principal : son dossier est worlds/<level-name>, à côté des autres mondes.
-# Pour ouvrir un monde du jeu, déposez son dossier (ou son .mcworld) dans worlds/.
-level-name=world
-world-name=Monde
-# Rayon (en chunks) du terrain envoyé autour du point d'apparition
-view-distance=6
-# true : seuls les joueurs connectés à leur compte Xbox sont acceptés, et leur
-# pseudo est vérifié. false : le pseudo annoncé est accepté sans contrôle.
-xbox-auth=true
-# true : des joueurs simulés (outil basalt-bots) peuvent entrer sans compte Xbox, mais
-# seulement depuis cette machine (127.0.0.1) et avec un pseudo qui commence par « Bot ».
-local-bots=false
-# true : seuls les joueurs inscrits dans white-list.txt (et les opérateurs) peuvent entrer.
-# Pratique pendant la mise au point d'un serveur. Console : whitelist on|off|add|remove|list
-white-list=false
-# Laisser vide : les clés de vérification sont téléchargées automatiquement (curl).
-# Sinon, chemin d'un fichier de clés fourni à la main.
-auth-keys-file=
-# true : le serveur refuse les déplacements impossibles (vitesse, téléportation)
-# et replace le joueur à sa dernière position valide
-movement-check=true
-# true : les joueurs se voient entre eux
-show-players=true
-# Animaux (vaches, cochons, moutons, poules, lapins) autour des joueurs
-spawn-animals=true
-# Monstres la nuit autour des joueurs en survie (false : monde paisible)
-spawn-monsters=true
-# API de gestion à distance (voir docs/API.md). 0 : éteinte.
-# Les jetons d'accès sont créés au premier démarrage : api-token.txt (lecture)
-# et api-admin-token.txt (actions).
-api-port=0
-# 127.0.0.1 : accessible depuis cette machine seulement. Les échanges ne sont pas
-# chiffrés : pour un accès distant, passez par un tunnel SSH ou un serveur HTTPS.
-api-bind=127.0.0.1
-# Les explosions (creeper…) cassent les blocs (false : elles blessent sans rien détruire)
-mob-griefing=true
-# Distance de simulation (en chunks, de 4 à 12, comme le serveur officiel) : au-delà,
-# les animaux restent figés jusqu'au retour d'un joueur
-tick-distance=4
-# Distance (en chunks) jusqu'à laquelle un joueur voit les autres
-player-view-distance=4
-# Nombre maximal d'autres joueurs affichés à chaque joueur.
-# 0 : pas de plafond, chacun voit tous les joueurs à portée (player-view-distance).
-# Dans une très grosse foule, le trafic croît avec le carré du nombre de joueurs réunis :
-# un plafond (48 par exemple, 500 au plus) le réduit
-max-visible-players=0
-# Connexions simultanées autorisées depuis une même adresse IP
-max-connections-per-ip=5
-# true : journalise chaque paquet reçu et envoyé (pour le diagnostic)
-debug-packets=false
-plugins-dir=plugins
-# true : chaque plugin est enfermé dans son dossier (plugins/<nom>/), sans accès au
-# système, avec un temps d'exécution et une mémoire plafonnés
-plugin-sandbox=true
-# Annonce les commandes des plugins au jeu (/commande avec autocomplétion).
-# Si le jeu se déconnecte à l'entrée, mettez false le temps du diagnostic.
-commands-in-game=true
-# Plugins de confiance, dispensés de cette protection (noms séparés par des virgules)
-plugin-trusted=
-# Mémoire maximale d'un plugin protégé, en Mo
-plugin-memory-mb=64
-# Secondes sans nouvelles avant de considérer un client comme déconnecté
-timeout=10
+/// `server.properties` : les réglages de PocketMine-MP que Basalt reprend, sous le même nom.
+/// (clé du fichier, nom interne : la section et la clé de basalt.yml pour tout le reste).
+const PROPERTIES: &[(&str, &str, &str)] = &[
+    ("motd", "server.name", "Nom du serveur, affiché dans la liste des serveurs du jeu"),
+    ("server-ip", "network.ip", "Adresse d'écoute (0.0.0.0 : toutes les adresses de la machine)"),
+    ("server-port", "network.port", "Port de connexion (TCP, signalisation NetherNet) : à ouvrir dans le pare-feu"),
+    ("max-players", "server.max-players", "Places"),
+    ("gamemode", "server.gamemode", "Mode de jeu des nouveaux joueurs : survival, creative, adventure ou spectator"),
+    ("white-list", "players.white-list", "on : seuls les joueurs de white-list.txt (et les opérateurs) entrent"),
+    ("xbox-auth", "players.xbox-auth", "on : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié"),
+    ("pvp", "gameplay.pvp", "on : les joueurs peuvent se blesser entre eux"),
+    ("level-name", "world.name", "Monde principal : son dossier est worlds/<level-name>"),
+    ("level-type", "world.type", "Terrain d'un nouveau monde : vanilla, flat, void, ou plugin:<nom>"),
+    ("level-seed", "world.seed", "Graine d'un nouveau monde : un nombre ou un texte ; vide : au hasard"),
+    ("view-distance", "world.view-distance", "Distance de vue, en chunks (2 à 16)"),
+];
+
+/// Noms des versions précédentes de Basalt (fichier sans sections, puis réglages « à
+/// points ») -> nom interne. Un ancien fichier est converti au démarrage.
+const LEGACY: &[(&str, &str)] = &[
+    ("server-name", "server.name"),
+    ("sub-motd", "server.sub-motd"),
+    ("server.motd", "server.sub-motd"),
+    ("world-name", "world.display-name"),
+    ("public-ip", "network.public-ip"),
+    ("nethernet-signaling", "network.signaling"),
+    ("nethernet-udp-port", "network.udp-port"),
+    ("nethernet-threads", "network.threads"),
+    ("network-compression", "network.compression"),
+    ("max-connections-per-ip", "network.max-connections-per-ip"),
+    ("timeout", "network.timeout"),
+    ("identity-domain", "network.identity-domain"),
+    ("identity-cpk-format", "network.identity-cpk-format"),
+    ("game-version", "versions.game-version"),
+    ("protocol", "versions.protocol"),
+    ("min-protocol", "versions.min-protocol"),
+    ("max-protocol", "versions.max-protocol"),
+    ("world-dir", "world.dir"),
+    ("tick-distance", "world.tick-distance"),
+    ("auth-keys-file", "players.auth-keys-file"),
+    ("local-bots", "players.local-bots"),
+    ("movement-check", "players.movement-check"),
+    ("show-players", "players.show-players"),
+    ("player-view-distance", "players.view-distance"),
+    ("max-visible-players", "players.max-visible"),
+    ("plugins-dir", "plugins.dir"),
+    ("plugin-data-dir", "plugins.data-dir"),
+    ("plugin-sandbox", "plugins.sandbox"),
+    ("plugin-trusted", "plugins.trusted"),
+    ("plugin-memory-mb", "plugins.memory-mb"),
+    ("commands-in-game", "plugins.commands-in-game"),
+    ("api-port", "api.port"),
+    ("api-bind", "api.bind"),
+    ("debug-packets", "debug.packets"),
+    ("debug-probes", "debug.probes"),
+    ("keep-inventory", "gameplay.keep-inventory"),
+    ("spawn-animals", "gameplay.spawn-animals"),
+    ("spawn-monsters", "gameplay.spawn-monsters"),
+    ("mob-griefing", "gameplay.mob-griefing"),
+    ("fire-spreads", "gameplay.fire-spreads"),
+    ("weather-cycle", "gameplay.weather-cycle"),
+];
+
+/// Réglages de basalt.yml que le modèle ne montre pas (rares, de diagnostic).
+const HIDDEN: &[&str] = &["world.dir", "debug.probes", "network.identity-domain", "network.identity-cpk-format"];
+
+/// Nom interne d'une clé lue dans un fichier (PocketMine, ancien Basalt ou déjà interne).
+fn internal(key: &str) -> String {
+    if let Some(p) = PROPERTIES.iter().find(|p| p.0 == key) {
+        return p.1.to_string();
+    }
+    if let Some(l) = LEGACY.iter().find(|l| l.0 == key) {
+        return l.1.to_string();
+    }
+    key.to_string()
+}
+
+/// basalt.yml : tout ce qui n'est pas dans server.properties, rangé par section. La section
+/// `gameplay` (les mécaniques du jeu) est ajoutée à la fin par `yml_template`.
+const YML: &str = "\
+# Réglages de Basalt. Les réglages principaux (nom, port, places, monde…) sont dans
+# server.properties, avec les mêmes noms que PocketMine-MP ; tout le reste est ici.
+# Après une modification, redémarrez le serveur.
+
+server:
+  # Seconde ligne affichée dans la liste des serveurs
+  sub-motd: \"Basalt\"
+
+network:
+  # Port UDP de la liaison WebRTC (transport NetherNet) : à ouvrir aussi dans le pare-feu
+  udp-port: 19140
+  # Adresse IP publique, si le serveur est derrière une box ou un NAT
+  # (vide : l'adresse sur laquelle le joueur s'est connecté)
+  public-ip: \"\"
+  # false : ferme la signalisation (plus aucun joueur ne peut entrer)
+  signaling: true
+  # Fils qui se partagent les liaisons des joueurs (chiffrement, lecture, envoi), de 1 à 16,
+  # ou auto : un fil pour 150 places, sans dépasser la moitié des cœurs
+  threads: auto
+  # Compression de ce que le serveur envoie (les chunks sont environ 8 fois plus petits).
+  # false : moins de calcul, beaucoup plus de bande passante (réseau local)
+  compression: true
+  # Connexions simultanées autorisées depuis une même adresse IP
+  max-connections-per-ip: 5
+  # Secondes sans nouvelles avant de considérer un joueur comme parti
+  timeout: 10
+
+versions:
+  # Version annoncée dans la liste des serveurs (la plus courante chez vos joueurs)
+  game-version: \"1.26.65\"
+  protocol: 2225
+  # Versions acceptées, par numéro de protocole :
+  #   2225 = 1.26.60 à 1.26.66    2259 = préversion 1.26.70
+  min-protocol: 2225
+  max-protocol: 2259
+
+world:
+  # Nom du monde affiché en jeu
+  display-name: \"Monde\"
+  # Distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées
+  tick-distance: 4
+
+players:
+  # Vide : les clés de vérification Xbox sont téléchargées automatiquement ; sinon, chemin
+  # d'un fichier de clés fourni à la main
+  auth-keys-file: \"\"
+  # true : des joueurs simulés (outil basalt-bots) entrent sans compte Xbox, depuis cette
+  # machine seulement (127.0.0.1) et avec un pseudo qui commence par « Bot »
+  local-bots: false
+  # true : les déplacements impossibles (vitesse, téléportation) sont refusés
+  movement-check: true
+  # true : les joueurs se voient entre eux
+  show-players: true
+  # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
+  view-distance: 4
+  # Autres joueurs affichés à chacun, au plus (0 : pas de plafond). Dans une très grosse
+  # foule, un plafond (48 par exemple, 500 au plus) réduit fortement le trafic
+  max-visible: 0
+
+plugins:
+  # Dossier des plugins : un dossier par plugin (plugin.yml, src/, resources/)
+  dir: \"plugins\"
+  # Dossier des données des plugins : plugin_data/<plugin>/ (config.yml, sauvegardes)
+  data-dir: \"plugin_data\"
+  # true : chaque plugin est protégé (pas d'accès au système, temps et mémoire plafonnés)
+  sandbox: true
+  # Plugins de confiance, dispensés de cette protection : [NomA, NomB]
+  trusted: []
+  # Mémoire maximale d'un plugin protégé, en Mo
+  memory-mb: 64
+  # Annonce les commandes des plugins au jeu (autocomplétion de /commande). Si le jeu se
+  # déconnecte à l'entrée, mettez false le temps du diagnostic
+  commands-in-game: true
+
+api:
+  # Port de l'API de gestion à distance (0 : éteinte, voir docs/API.md). Les jetons sont
+  # créés au premier démarrage : api-token.txt (lecture) et api-admin-token.txt (actions)
+  port: 0
+  # 127.0.0.1 : accessible depuis cette machine seulement. Les échanges ne sont pas
+  # chiffrés : pour un accès distant, passez par un tunnel SSH ou un serveur HTTPS
+  bind: \"127.0.0.1\"
+
+debug:
+  # true : journalise chaque paquet reçu et envoyé
+  packets: false
 ";
 
-impl Config {
-    /// Lit server.properties ; s'il n'existe pas, le crée avec les valeurs par défaut.
-    pub fn load(path: &Path) -> Config {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(_) => {
-                if let Err(e) = std::fs::write(path, TEMPLATE) {
-                    warn!("Impossible de créer {} : {}", path.display(), e);
-                } else {
-                    info!("{} créé avec les valeurs par défaut", path.display());
+/// Le modèle complet de basalt.yml, section des mécaniques du jeu comprise.
+fn yml_template() -> String {
+    let mut t = YML.to_string();
+    t.push_str("\n# Mécaniques du jeu : true (activée) ou false (coupée), pour tout le serveur. Un plugin\n# peut aller plus loin au cas par cas (annuler un dégât, changer un message de mort).\n# (Les coups entre joueurs se règlent avec pvp, dans server.properties.)\ngameplay:\n");
+    for (key, doc) in crate::utils::vanilla::MOVED {
+        let default = if key == "keep-inventory" { "false" } else { "true" };
+        t.push_str(&format!("  # {}\n  {}: {}\n", doc, key, default));
+    }
+    for (key, doc) in crate::utils::vanilla::Vanilla::KEYS {
+        if *key == "pvp" {
+            continue;
+        }
+        t.push_str(&format!("  # {}\n  {}: true\n", doc, key));
+    }
+    t
+}
+
+/// Le modèle de server.properties.
+fn properties_template() -> String {
+    let mut t = String::from(
+        "# Réglages principaux du serveur, avec les mêmes noms que PocketMine-MP.\n# Tous les autres (réseau, versions, plugins, API, mécaniques du jeu…) sont dans basalt.yml.\n# Après une modification, redémarrez le serveur.\n",
+    );
+    for (key, name, doc) in PROPERTIES {
+        t.push_str(&format!("# {}\n{}={}\n", doc, key, default_of(name)));
+    }
+    t
+}
+
+/// Valeur par défaut d'un réglage de server.properties.
+fn default_of(name: &str) -> &'static str {
+    match name {
+        "server.name" => "Serveur Basalt",
+        "network.ip" => "0.0.0.0",
+        "network.port" => "19132",
+        "server.max-players" => "20",
+        "server.gamemode" => "survival",
+        "players.white-list" => "off",
+        "players.xbox-auth" => "on",
+        "gameplay.pvp" => "on",
+        "world.name" => "world",
+        "world.type" => "vanilla",
+        "world.seed" => "",
+        "world.view-distance" => "6",
+        _ => "",
+    }
+}
+
+/// Toutes les clés que basalt.yml peut contenir (nom interne).
+fn yml_keys() -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut section = String::new();
+    for line in yml_template().lines() {
+        if line.trim_start().starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            section = line.trim_end_matches(':').trim().to_string();
+        } else if let Some((k, _)) = line.trim().split_once(':') {
+            keys.push(format!("{}.{}", section, k.trim()));
+        }
+    }
+    keys.extend(HIDDEN.iter().map(|k| k.to_string()));
+    keys
+}
+
+/// « clé=valeur » par ligne (commentaires et lignes vides ignorés).
+fn pairs(text: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+            continue;
+        }
+        if let Some(i) = line.find('=') {
+            map.insert(line[..i].trim().to_string(), line[i + 1..].trim().to_string());
+        }
+    }
+    map
+}
+
+/// Les valeurs de basalt.yml, à plat : `network.udp-port` -> "19140". Une liste devient
+/// « a,b ».
+fn flatten(v: &crate::json::Value, prefix: &str, out: &mut HashMap<String, String>) {
+    use crate::json::Value;
+    match v {
+        Value::Obj(fields) => {
+            for (k, x) in fields {
+                let key = if prefix.is_empty() { k.clone() } else { format!("{}.{}", prefix, k) };
+                flatten(x, &key, out);
+            }
+        }
+        Value::Arr(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .map(|x| match x {
+                    Value::Str(s) => s.clone(),
+                    Value::Num(n) => crate::utils::yaml::format_number(*n),
+                    Value::Bool(b) => b.to_string(),
+                    _ => String::new(),
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            out.insert(prefix.to_string(), parts.join(","));
+        }
+        Value::Str(s) => {
+            out.insert(prefix.to_string(), s.clone());
+        }
+        Value::Num(n) => {
+            out.insert(prefix.to_string(), crate::utils::yaml::format_number(*n));
+        }
+        Value::Bool(b) => {
+            out.insert(prefix.to_string(), b.to_string());
+        }
+        Value::Null => {
+            out.insert(prefix.to_string(), String::new());
+        }
+    }
+}
+
+/// Vrai ou faux, sous toutes les formes admises (true/on/yes, false/off/no).
+fn truth(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "true" | "on" | "yes" | "1" => Some(true),
+        "false" | "off" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Valeur écrite dans basalt.yml : nombres, booléens et `auto` tels quels, le reste entre
+/// guillemets ; une liste (`plugins.trusted`) entre crochets.
+fn yml_value(key: &str, v: &str) -> String {
+    if key == "plugins.trusted" {
+        let parts: Vec<String> = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+        return format!("[{}]", parts.join(", "));
+    }
+    if truth(v).is_some() && !v.trim().chars().all(|c| c.is_ascii_digit()) {
+        return truth(v).unwrap().to_string();
+    }
+    if v == "auto" || (!v.is_empty() && v.parse::<f64>().is_ok() && !v.contains('.')) {
+        return v.to_string();
+    }
+    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Écrit `values` dans un modèle de basalt.yml (les valeurs absentes gardent celle du modèle).
+/// Les réglages rares présents sont ajoutés à la fin de leur section.
+fn render_yml(values: &HashMap<String, String>) -> String {
+    let hidden_in = |section: &str| -> String {
+        HIDDEN
+            .iter()
+            .filter(|k| k.split('.').next() == Some(section))
+            .filter_map(|k| values.get(*k).filter(|v| !v.is_empty()).map(|v| format!("  {}: {}\n", &k[section.len() + 1..], yml_value(k, v))))
+            .collect()
+    };
+    let mut out = String::new();
+    let mut section = String::new();
+    let template = yml_template();
+    for line in template.lines() {
+        let trimmed = line.trim();
+        if !line.starts_with(' ') && trimmed.ends_with(':') && !trimmed.starts_with('#') {
+            section = trimmed.trim_end_matches(':').to_string();
+        } else if line.starts_with("  ") && !trimmed.starts_with('#') {
+            if let Some((k, _)) = trimmed.split_once(':') {
+                let key = format!("{}.{}", section, k.trim());
+                if let Some(v) = values.get(&key) {
+                    out.push_str(&format!("  {}: {}\n", k.trim(), yml_value(&key, v)));
+                    continue;
                 }
-                TEMPLATE.to_string()
             }
-        };
-        let mut c = Config::parse(&text);
-        // Les mécaniques du jeu ont leur propre fichier, à côté ; les réglages qui vivaient ici
-        // y figurent aussi, et c'est lui qui l'emporte
-        let beside = path.parent().map(|d| d.join("vanilla.properties")).unwrap_or_else(|| std::path::PathBuf::from("vanilla.properties"));
-        let now = c.clone();
-        let (vanilla, moved) = crate::utils::vanilla::load(&beside, &|key| match key {
-            "spawn-animals" => now.spawn_animals,
-            "spawn-monsters" => now.spawn_monsters,
-            "mob-griefing" => now.mob_griefing,
-            "fire-spreads" => now.fire_spreads,
-            "weather-cycle" => now.weather_cycle,
-            _ => now.keep_inventory,
-        });
-        c.vanilla = vanilla;
-        for (key, on) in moved {
-            match key.as_str() {
-                "spawn-animals" => c.spawn_animals = on,
-                "spawn-monsters" => c.spawn_monsters = on,
-                "mob-griefing" => c.mob_griefing = on,
-                "fire-spreads" => c.fire_spreads = on,
-                "weather-cycle" => c.weather_cycle = on,
-                _ => c.keep_inventory = on,
+        } else if trimmed.is_empty() && !section.is_empty() {
+            out.push_str(&hidden_in(&section));
+            section.clear();
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(&hidden_in(&section));
+    out
+}
+
+/// Écrit `values` dans le modèle de server.properties.
+fn render_properties(values: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    for line in properties_template().lines() {
+        if let Some((key, _)) = line.split_once('=').filter(|_| !line.starts_with('#')) {
+            let name = internal(key);
+            if let Some(v) = values.get(&name) {
+                let v = match truth(v) {
+                    Some(b) if default_of(&name) == "on" || default_of(&name) == "off" => if b { "on" } else { "off" }.to_string(),
+                    _ => v.clone(),
+                };
+                out.push_str(&format!("{}={}\n", key, v));
+                continue;
             }
         }
-        // Fichier d'une version précédente : la nouvelle option y est ajoutée, avec son explication
-        if !text.is_empty() && !text.lines().any(|l| l.trim_start().starts_with("level-type")) {
-            let mut more = text.clone();
-            if !more.ends_with('\n') {
-                more.push('\n');
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Écrit un fichier, en gardant une copie de l'ancien en `<nom>.old` (`<nom>.old2`… si une
+/// copie plus ancienne est déjà là).
+fn replace_file(path: &Path, old: Option<&str>, text: &str) {
+    if let Some(old) = old {
+        for n in 1..100 {
+            let mut backup = path.as_os_str().to_owned();
+            backup.push(if n == 1 { ".old".to_string() } else { format!(".old{}", n) });
+            let backup = std::path::PathBuf::from(backup);
+            if !backup.exists() {
+                let _ = std::fs::write(&backup, old);
+                break;
             }
-            more.push_str("# Terrain d'un nouveau monde : vanilla (comme le jeu : biomes, montagnes, grottes), flat (plat),\n# ou plugin:<nom> pour le générateur d'un plugin (plugins/<plugin>/generators/<nom>.lua).\n# Un monde déjà créé garde son terrain : pour en changer, utilisez un autre world-dir.\nlevel-type=vanilla\n# Graine d'un nouveau monde : un nombre ou un texte. Vide : au hasard.\nlevel-seed=\n");
-            let _ = std::fs::write(path, &more);
         }
-        let text = std::fs::read_to_string(path).unwrap_or(text);
-        if !text.is_empty() && !text.lines().any(|l| l.trim_start().starts_with("keep-inventory")) {
-            let mut more = text.clone();
-            if !more.ends_with('\n') {
-                more.push('\n');
+    }
+    if let Err(e) = std::fs::write(path, text) {
+        warn!("Impossible d'écrire {} : {}", path.display(), e);
+    }
+}
+
+impl Config {
+    /// Lit server.properties et basalt.yml (à côté), et les crée s'ils manquent. Les fichiers
+    /// des versions précédentes (server.properties avec tous les réglages, vanilla.properties)
+    /// sont convertis : leurs valeurs passent dans la nouvelle forme, les originaux sont
+    /// gardés en `.old`.
+    pub fn load(path: &Path) -> Config {
+        let root = path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+        let yml_path = root.join("basalt.yml");
+        let vanilla_path = root.join("vanilla.properties");
+        let props_text = std::fs::read_to_string(path).ok();
+        let yml_text = std::fs::read_to_string(&yml_path).ok();
+        let vanilla_text = std::fs::read_to_string(&vanilla_path).ok();
+
+        let mut values: HashMap<String, String> = HashMap::new();
+        if let Some(t) = &yml_text {
+            match crate::utils::yaml::parse(t) {
+                Ok(v) => flatten(&v, "", &mut values),
+                Err(e) => warn!("basalt.yml illisible ({}) : valeurs par défaut utilisées pour ses réglages", e),
             }
-            more.push_str("# true : un joueur qui meurt garde son inventaire. false (comme dans le jeu) : son\n# inventaire et son armure tombent au sol là où il est mort.\nkeep-inventory=false\n");
-            let _ = std::fs::write(path, more);
+            let known = yml_keys();
+            let mut unknown: Vec<&String> = values.keys().filter(|k| !known.contains(k)).collect();
+            unknown.sort();
+            for k in unknown {
+                warn!("basalt.yml : réglage inconnu « {} », ignoré", crate::log::clean(k, 64));
+            }
         }
-        c.root = path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+        // server.properties : ses réglages, et ceux qu'un ancien fichier y gardait
+        let mut legacy = false;
+        if let Some(t) = &props_text {
+            for (k, v) in pairs(t) {
+                if PROPERTIES.iter().any(|p| p.0 == k) {
+                    values.insert(internal(&k), v);
+                } else if LEGACY.iter().any(|l| l.0 == k) || yml_keys().contains(&k) || PROPERTIES.iter().any(|p| p.1 == k) {
+                    legacy = true;
+                    values.entry(internal(&k)).or_insert(v);
+                } else {
+                    warn!("server.properties : réglage inconnu « {} », ignoré", crate::log::clean(&k, 64));
+                }
+            }
+        }
+        // vanilla.properties (versions précédentes) : ses mécaniques passent dans basalt.yml
+        if let Some(t) = &vanilla_text {
+            for (k, v) in pairs(t) {
+                let name = if k == "pvp" { "gameplay.pvp".to_string() } else { format!("gameplay.{}", k) };
+                values.entry(name).or_insert(v);
+            }
+        }
+
+        if props_text.is_none() || legacy {
+            replace_file(path, props_text.as_deref(), &render_properties(&values));
+            match &props_text {
+                None => info!("{} créé avec les valeurs par défaut", path.display()),
+                Some(_) => info!("{} converti : il garde les réglages de PocketMine-MP, les autres sont passés dans basalt.yml (l'ancien est copié à côté, en .old)", path.display()),
+            }
+        }
+        if yml_text.is_none() || legacy || vanilla_text.is_some() {
+            replace_file(&yml_path, yml_text.as_deref(), &render_yml(&values));
+            if yml_text.is_none() {
+                info!("{} créé : réseau, versions, plugins, API et mécaniques du jeu s'y règlent", yml_path.display());
+            }
+        }
+        if vanilla_text.is_some() {
+            let mut old = vanilla_path.as_os_str().to_owned();
+            old.push(".old");
+            if std::fs::rename(&vanilla_path, std::path::PathBuf::from(old)).is_ok() {
+                info!("vanilla.properties est remplacé par la section gameplay de basalt.yml (ancien fichier : vanilla.properties.old)");
+            }
+        }
+
+        let mut c = Config::from_values(&values);
+        let off: Vec<&str> = crate::utils::vanilla::Vanilla::KEYS.iter().map(|k| k.0).filter(|k| c.vanilla.get(k) == Some(false)).collect();
+        if !off.is_empty() {
+            info!("Mécaniques du jeu coupées (basalt.yml, pvp) : {}", off.join(", "));
+        }
+        c.root = root;
         c.file = Some(path.to_path_buf());
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let explicit = text.lines().any(|l| l.trim_start().starts_with("world-dir") && l.split_once('=').map(|(_, v)| !v.trim().is_empty()).unwrap_or(false));
+        let explicit = values.get("world.dir").map(|v| !v.trim().is_empty()).unwrap_or(false);
         if !explicit {
             // Tous les mondes sont rangés au même endroit : worlds/<nom>. Le dossier `world`
             // des versions précédentes y est déplacé, une fois.
@@ -334,128 +635,156 @@ impl Config {
                 }
             }
             c.world_dir = target.to_string_lossy().into_owned();
-            if !text.is_empty() && !text.lines().any(|l| l.trim_start().starts_with("level-name")) {
-                let mut more = text.clone();
-                if !more.ends_with('\n') {
-                    more.push('\n');
-                }
-                more.push_str("# Nom du monde principal : son dossier est worlds/<level-name>, à côté des autres mondes.\n# Pour ouvrir un monde du jeu, déposez son dossier (ou son .mcworld) dans worlds/.\nlevel-name=world\n");
-                let _ = std::fs::write(path, more);
-            }
+        }
+        // Données des plugins : à côté de server.properties, sauf chemin absolu
+        let data = std::path::Path::new(&c.plugin_data_dir);
+        if data.is_relative() && c.root != std::path::Path::new(".") {
+            c.plugin_data_dir = c.root.join(data).to_string_lossy().into_owned();
         }
         c
     }
 
-    /// Enregistre un réglage dans le fichier de configuration : la ligne `clé=` est
-    /// remplacée, ou ajoutée si elle n'existe pas. Le reste du fichier est conservé.
+    /// Enregistre un réglage (nom interne, par exemple `players.white-list`) dans son fichier :
+    /// server.properties s'il en fait partie, sinon basalt.yml. Le reste est conservé.
     pub fn store(&self, key: &str, value: &str) -> std::io::Result<()> {
         let path = match &self.file {
             Some(p) => p,
             None => return Ok(()), // configuration construite en mémoire (tests)
         };
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let mut found = false;
-        let mut lines: Vec<String> = text
-            .lines()
-            .map(|line| {
-                let is_key = line.split_once('=').map(|(k, _)| k.trim() == key).unwrap_or(false);
-                if is_key && !line.trim_start().starts_with('#') {
-                    found = true;
-                    format!("{}={}", key, value)
-                } else {
-                    line.to_string()
-                }
-            })
-            .collect();
-        if !found {
-            lines.push(format!("{}={}", key, value));
+        if let Some((prop, name, _)) = PROPERTIES.iter().find(|p| p.1 == key) {
+            let value = match truth(value) {
+                Some(b) if matches!(default_of(name), "on" | "off") => if b { "on" } else { "off" }.to_string(),
+                _ => value.to_string(),
+            };
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let mut found = false;
+            let mut lines: Vec<String> = text
+                .lines()
+                .map(|line| {
+                    if !line.trim_start().starts_with('#') && line.split_once('=').map(|(k, _)| k.trim() == *prop).unwrap_or(false) {
+                        found = true;
+                        format!("{}={}", prop, value)
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect();
+            if !found {
+                lines.push(format!("{}={}", prop, value));
+            }
+            return std::fs::write(path, lines.join("\n") + "\n");
         }
-        std::fs::write(path, lines.join("\n") + "\n")
-    }
-
-    /// Lit le texte de server.properties (« clé=valeur » par ligne).
-    pub fn parse(text: &str) -> Config {
-        let mut map = HashMap::new();
+        // basalt.yml : la ligne « clé: valeur » de la bonne section
+        let yml = self.root.join("basalt.yml");
+        let (section, name) = key.split_once('.').unwrap_or(("", key));
+        let text = std::fs::read_to_string(&yml).unwrap_or_default();
+        let mut current = String::new();
+        let mut found = false;
+        let mut lines: Vec<String> = Vec::new();
         for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+            let trimmed = line.trim();
+            if !line.starts_with(' ') && trimmed.ends_with(':') && !trimmed.starts_with('#') {
+                current = trimmed.trim_end_matches(':').to_string();
+            } else if current == section && line.starts_with("  ") && trimmed.split_once(':').map(|(k, _)| k.trim() == name).unwrap_or(false) && !trimmed.starts_with('#') {
+                found = true;
+                lines.push(format!("  {}: {}", name, yml_value(key, value)));
                 continue;
             }
-            if let Some(i) = line.find('=') {
-                map.insert(line[..i].trim().to_string(), line[i + 1..].trim().to_string());
-            }
+            lines.push(line.to_string());
         }
+        if !found {
+            lines.push(format!("{}:\n  {}: {}", section, name, yml_value(key, value)));
+        }
+        std::fs::write(&yml, lines.join("\n") + "\n")
+    }
+
+    /// Lit un texte de réglages « clé=valeur » (noms de PocketMine, des versions précédentes
+    /// ou noms internes), pour les tests et les outils.
+    pub fn parse(text: &str) -> Config {
+        let values: HashMap<String, String> = pairs(text).into_iter().map(|(k, v)| (internal(&k), v)).collect();
+        Config::from_values(&values)
+    }
+
+    /// Construit la configuration à partir des réglages, sous leur nom interne.
+    fn from_values(map: &HashMap<String, String>) -> Config {
         let mut c = Config::default();
         let text_of = |k: &str, d: &str| map.get(k).cloned().unwrap_or_else(|| d.to_string());
-        c.server_name = text_of("server-name", &c.server_name);
-        c.sub_motd = text_of("sub-motd", &c.sub_motd);
-        c.ip = text_of("server-ip", &c.ip);
-        c.game_version = text_of("game-version", &c.game_version);
-        c.gamemode = text_of("gamemode", &c.gamemode);
-        c.world_name = text_of("world-name", &c.world_name);
-        c.movement_check = map.get("movement-check").map(|v| v != "false").unwrap_or(true);
-        c.show_players = map.get("show-players").map(|v| v != "false").unwrap_or(true);
-        c.spawn_animals = map.get("spawn-animals").map(|v| v != "false").unwrap_or(true);
-        c.api_port = map.get("api-port").and_then(|v| v.parse().ok()).unwrap_or(0);
-        if let Some(v) = map.get("api-bind").filter(|v| !v.is_empty()) {
+        let on = |k: &str, d: bool| map.get(k).and_then(|v| truth(v)).unwrap_or(d);
+        c.server_name = text_of("server.name", &c.server_name);
+        c.sub_motd = text_of("server.sub-motd", &c.sub_motd);
+        c.ip = text_of("network.ip", &c.ip);
+        c.game_version = text_of("versions.game-version", &c.game_version);
+        c.gamemode = text_of("server.gamemode", &c.gamemode);
+        c.world_name = text_of("world.display-name", &c.world_name);
+        c.movement_check = on("players.movement-check", true);
+        c.show_players = on("players.show-players", true);
+        c.spawn_animals = on("gameplay.spawn-animals", true);
+        c.api_port = map.get("api.port").and_then(|v| v.parse().ok()).unwrap_or(0);
+        if let Some(v) = map.get("api.bind").filter(|v| !v.is_empty()) {
             c.api_bind = v.clone();
         }
-        c.spawn_monsters = map.get("spawn-monsters").map(|v| v != "false").unwrap_or(true);
-        c.mob_griefing = map.get("mob-griefing").map(|v| v != "false").unwrap_or(true);
-        c.fire_spreads = map.get("fire-spreads").map(|v| v != "false").unwrap_or(true);
-        c.weather_cycle = map.get("weather-cycle").map(|v| v != "false").unwrap_or(true);
-        c.http_signaling = map.get("nethernet-signaling").map(|v| v != "false").unwrap_or(true);
-        c.xbox_auth = map.get("xbox-auth").map(|v| v != "false").unwrap_or(true);
-        c.local_bots = map.get("local-bots").map(|v| v == "true" || v == "on").unwrap_or(false);
-        c.white_list = map.get("white-list").map(|v| v == "true" || v == "on").unwrap_or(false);
-        c.keep_inventory = map.get("keep-inventory").map(|v| v == "true" || v == "on").unwrap_or(false);
-        c.network_compression = map.get("network-compression").map(|v| v != "false" && v != "off").unwrap_or(true);
-        c.level_type = text_of("level-type", "vanilla");
-        c.level_seed = map.get("level-seed").cloned().unwrap_or_default();
-        c.auth_keys_file = text_of("auth-keys-file", "");
-        c.debug = map.get("debug-packets").map(|v| v == "true").unwrap_or(false);
-        c.probes = map.get("debug-probes").map(|v| v == "true").unwrap_or(false);
-        c.plugins_dir = text_of("plugins-dir", &c.plugins_dir);
-        // Le monde principal est rangé avec les autres, dans worlds/<level-name>. (Un ancien
-        // réglage `world-dir` reste respecté tel quel.)
-        let name: String = text_of("level-name", "world").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-').take(32).collect();
+        c.spawn_monsters = on("gameplay.spawn-monsters", true);
+        c.mob_griefing = on("gameplay.mob-griefing", true);
+        c.fire_spreads = on("gameplay.fire-spreads", true);
+        c.weather_cycle = on("gameplay.weather-cycle", true);
+        c.keep_inventory = on("gameplay.keep-inventory", false);
+        for (key, _) in crate::utils::vanilla::Vanilla::KEYS {
+            if let Some(b) = map.get(&format!("gameplay.{}", key)).and_then(|v| truth(v)) {
+                c.vanilla.set(key, b);
+            }
+        }
+        c.http_signaling = on("network.signaling", true);
+        c.xbox_auth = on("players.xbox-auth", true);
+        c.local_bots = on("players.local-bots", false);
+        c.white_list = on("players.white-list", false);
+        c.network_compression = on("network.compression", true);
+        c.level_type = text_of("world.type", "vanilla");
+        c.level_seed = map.get("world.seed").cloned().unwrap_or_default();
+        c.auth_keys_file = text_of("players.auth-keys-file", "");
+        c.debug = on("debug.packets", false);
+        c.probes = on("debug.probes", false);
+        c.plugins_dir = text_of("plugins.dir", &c.plugins_dir);
+        c.plugin_data_dir = text_of("plugins.data-dir", &c.plugin_data_dir);
+        // Le monde principal est rangé avec les autres, dans worlds/<level-name>. (Un réglage
+        // `world.dir` reste respecté tel quel.)
+        let name: String = text_of("world.name", "world").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-').take(32).collect();
         c.level_name = if name.is_empty() { "world".to_string() } else { name };
-        c.world_dir = match map.get("world-dir") {
+        c.world_dir = match map.get("world.dir") {
             Some(dir) if !dir.trim().is_empty() => dir.trim().to_string(),
             _ => format!("worlds/{}", c.level_name),
         };
-        c.commands_in_game = map.get("commands-in-game").map(|v| v != "false").unwrap_or(true);
-        c.plugin_sandbox = map.get("plugin-sandbox").map(|v| v != "false").unwrap_or(true);
-        c.plugin_trusted = text_of("plugin-trusted", "");
-        c.plugin_memory_mb = map.get("plugin-memory-mb").and_then(|v| v.parse().ok()).unwrap_or(64);
+        c.commands_in_game = on("plugins.commands-in-game", true);
+        c.plugin_sandbox = on("plugins.sandbox", true);
+        c.plugin_trusted = text_of("plugins.trusted", "");
+        c.plugin_memory_mb = map.get("plugins.memory-mb").and_then(|v| v.parse().ok()).unwrap_or(64);
         macro_rules! num {
             ($key:literal, $field:ident) => {
-                if let Some(v) = map.get($key) {
-                    match v.parse() {
+                if let Some(v) = map.get($key).filter(|v| !v.trim().is_empty()) {
+                    match v.trim().parse() {
                         Ok(n) => c.$field = n,
-                        Err(_) => warn!("server.properties : valeur invalide pour {}", $key),
+                        Err(_) => warn!("Configuration : valeur invalide pour {} : {}", $key, crate::log::clean(v, 32)),
                     }
                 }
             };
         }
-        num!("server-port", port);
-        num!("nethernet-udp-port", nethernet_udp_port);
-        if map.get("nethernet-threads").map(|v| v.trim().eq_ignore_ascii_case("auto")).unwrap_or(false) {
+        num!("network.port", port);
+        num!("network.udp-port", nethernet_udp_port);
+        if map.get("network.threads").map(|v| v.trim().eq_ignore_ascii_case("auto")).unwrap_or(false) {
             c.nethernet_threads = 0;
         } else {
-            num!("nethernet-threads", nethernet_threads);
+            num!("network.threads", nethernet_threads);
             c.nethernet_threads = c.nethernet_threads.min(16);
         }
-        c.public_ip = text_of("public-ip", "");
-        c.identity_domain = text_of("identity-domain", &c.identity_domain);
-        c.identity_cpk_jwk = map.get("identity-cpk-format").map(|v| v != "spki").unwrap_or(true);
-        num!("max-players", max_players);
-        num!("protocol", protocol);
-        num!("min-protocol", min_protocol);
-        num!("max-protocol", max_protocol);
+        c.public_ip = text_of("network.public-ip", "");
+        c.identity_domain = text_of("network.identity-domain", &c.identity_domain);
+        c.identity_cpk_jwk = map.get("network.identity-cpk-format").map(|v| v != "spki").unwrap_or(true);
+        num!("server.max-players", max_players);
+        num!("versions.protocol", protocol);
+        num!("versions.min-protocol", min_protocol);
+        num!("versions.max-protocol", max_protocol);
         if c.min_protocol < crate::versions::MIN_PROTOCOL {
             warn!(
-                "server.properties : min-protocol={} n'est plus pris en charge, {} ({}) est utilisé",
+                "basalt.yml : versions.min-protocol={} n'est plus pris en charge, {} ({}) est utilisé",
                 c.min_protocol,
                 crate::versions::MIN_PROTOCOL,
                 crate::versions::name(crate::versions::MIN_PROTOCOL)
@@ -463,15 +792,15 @@ impl Config {
             c.min_protocol = crate::versions::MIN_PROTOCOL;
         }
         if c.min_protocol > c.max_protocol {
-            warn!("server.properties : min-protocol est supérieur à max-protocol");
+            warn!("basalt.yml : versions.min-protocol est supérieur à versions.max-protocol");
             c.max_protocol = c.min_protocol;
         }
-        num!("timeout", timeout_secs);
-        num!("view-distance", view_distance);
-        num!("tick-distance", tick_distance);
-        num!("max-connections-per-ip", max_per_ip);
-        num!("player-view-distance", player_view);
-        num!("max-visible-players", max_visible);
+        num!("network.timeout", timeout_secs);
+        num!("world.view-distance", view_distance);
+        num!("world.tick-distance", tick_distance);
+        num!("network.max-connections-per-ip", max_per_ip);
+        num!("players.view-distance", player_view);
+        num!("players.max-visible", max_visible);
         c.player_view = c.player_view.clamp(1, 16);
         // 0 : pas de plafond, chacun voit tous les joueurs à portée de vue
         c.max_visible = if c.max_visible == 0 { usize::MAX } else { c.max_visible.min(500) };
@@ -492,9 +821,55 @@ mod tests {
     #[test]
     fn keep_inventory_is_off_unless_asked() {
         assert!(!Config::parse("").keep_inventory);
-        assert!(!Config::parse("keep-inventory=false").keep_inventory);
         assert!(Config::parse("keep-inventory=true").keep_inventory);
-        assert!(TEMPLATE.contains("keep-inventory=false"));
+        assert!(Config::parse("gameplay.keep-inventory=true").keep_inventory);
+    }
+
+    /// Les deux modèles se relisent avec les valeurs par défaut ; server.properties ne garde
+    /// que des noms de PocketMine-MP.
+    #[test]
+    fn the_templates_read_back_as_the_defaults() {
+        let mut values = HashMap::new();
+        flatten(&crate::utils::yaml::parse(&yml_template()).unwrap(), "", &mut values);
+        for (k, v) in pairs(&properties_template()) {
+            assert!(PROPERTIES.iter().any(|p| p.0 == k), "{}", k);
+            values.insert(internal(&k), v);
+        }
+        let c = Config::from_values(&values);
+        let d = Config::default();
+        assert_eq!((c.port, c.max_players, c.level_type.as_str(), c.plugins_dir.as_str(), c.nethernet_udp_port, c.sub_motd.as_str()), (d.port, d.max_players, "vanilla", "plugins", d.nethernet_udp_port, "Basalt"));
+        assert!(!c.keep_inventory && c.vanilla == crate::utils::vanilla::Vanilla::default() && c.nethernet_threads == 0);
+        let known = yml_keys();
+        assert!(known.contains(&"gameplay.hunger".to_string()) && known.contains(&"network.udp-port".to_string()) && !known.contains(&"gameplay.pvp".to_string()));
+    }
+
+    /// Les anciens fichiers (tout dans server.properties, puis vanilla.properties) sont
+    /// convertis sans rien perdre, et `store` écrit dans le bon fichier.
+    #[test]
+    fn old_files_are_converted() {
+        let dir = std::env::temp_dir().join(format!("basalt-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let props = dir.join("server.properties");
+        std::fs::write(&props, "server-name=Chez moi\nnetwork.port=19200\nlevel-type=flat\nwhite-list=true\nnethernet-udp-port=19300\nplugin-trusted=A,B\nsub-motd=Salut\nweather-cycle=false\n").unwrap();
+        std::fs::write(dir.join("vanilla.properties"), "hunger=false\npvp=false\n").unwrap();
+        let c = Config::load(&props);
+        assert_eq!((c.server_name.as_str(), c.port, c.level_type.as_str(), c.white_list, c.nethernet_udp_port), ("Chez moi", 19200, "flat", true, 19300));
+        assert_eq!((c.plugin_trusted.as_str(), c.sub_motd.as_str(), c.weather_cycle, c.vanilla.hunger, c.vanilla.pvp), ("A,B", "Salut", false, false, false));
+        let text = std::fs::read_to_string(&props).unwrap();
+        assert!(text.contains("motd=Chez moi") && text.contains("white-list=on") && text.contains("pvp=off") && !text.contains("nethernet"), "{}", text);
+        let yml = std::fs::read_to_string(dir.join("basalt.yml")).unwrap();
+        assert!(yml.contains("udp-port: 19300") && yml.contains("trusted: [A, B]") && yml.contains("hunger: false") && yml.contains("weather-cycle: false"), "{}", yml);
+        assert!(dir.join("server.properties.old").is_file() && dir.join("vanilla.properties.old").is_file() && !dir.join("vanilla.properties").exists());
+        // Relu tel quel, sans nouvelle conversion
+        let again = Config::load(&props);
+        assert_eq!((again.port, again.nethernet_udp_port, again.vanilla.hunger, again.white_list), (19200, 19300, false, true));
+        again.store("players.white-list", "false").unwrap();
+        again.store("api.port", "8765").unwrap();
+        let after = Config::load(&props);
+        assert_eq!((after.white_list, after.api_port), (false, 8765));
+        assert!(std::fs::read_to_string(&props).unwrap().contains("white-list=off"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

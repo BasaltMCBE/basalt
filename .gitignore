@@ -1,6 +1,11 @@
 target/
 dist/
 server.properties
+server.properties.old*
+basalt.yml
+basalt.yml.old*
+vanilla.properties.old*
+/plugin_data/
 auth-keys.json
 /logs/
 server-identity.key
@@ -53,3 +58,6 @@ worlds/
 
 # Rapports de plantage
 /crashdumps/
+
+# Éditeur de menus : privé, jamais publié
+/tools/

@@ -96,8 +96,9 @@ fn catalog_of(m: &PluginManager) -> Catalog {
 }
 
 /// Fil des plugins : il charge les plugins puis traite les demandes du serveur une par une.
-fn worker(dir: PathBuf, sandbox: bool, trusted: String, memory_mb: usize, jobs: Receiver<(u64, Job)>, done: mpsc::Sender<Done>) {
+fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb: usize, jobs: Receiver<(u64, Job)>, done: mpsc::Sender<Done>) {
     let mut manager = PluginManager::new(&dir);
+    manager.set_data_dir(&data);
     manager.set_sandbox(sandbox, &trusted, memory_mb);
     let _ = done.send(Done { id: 0, results: Vec::new(), actions: Vec::new(), catalog: Some(catalog_of(&manager)), listening: Vec::new() });
     while let Ok((id, job)) = jobs.recv() {
@@ -145,11 +146,12 @@ fn worker(dir: PathBuf, sandbox: bool, trusted: String, memory_mb: usize, jobs: 
 
 impl PluginHost {
     /// Lance le fil des plugins. Le serveur ne fait que poster des demandes et lire les réponses.
-    pub fn new(dir: &Path, sandbox: bool, trusted: &str, memory_mb: usize) -> PluginHost {
+    /// `dir` : dossier des plugins ; `data` : dossier de leurs données (`plugin_data/`).
+    pub fn new(dir: &Path, data: &Path, sandbox: bool, trusted: &str, memory_mb: usize) -> PluginHost {
         let (tx, jobs) = mpsc::sync_channel(QUEUE);
         let (done_tx, rx) = mpsc::channel();
-        let (dir, trusted) = (dir.to_path_buf(), trusted.to_string());
-        let spawned = std::thread::Builder::new().name("plugins".into()).spawn(move || worker(dir, sandbox, trusted, memory_mb, jobs, done_tx));
+        let (dir, data, trusted) = (dir.to_path_buf(), data.to_path_buf(), trusted.to_string());
+        let spawned = std::thread::Builder::new().name("plugins".into()).spawn(move || worker(dir, data, sandbox, trusted, memory_mb, jobs, done_tx));
         if let Err(e) = spawned {
             warn!("Plugins désactivés : fil d'exécution impossible à créer ({})", e);
         }
@@ -368,7 +370,7 @@ impl PluginHost {
         self.call(Job::Event(event.to_string(), args.to_vec(), info, self.tick), wait).unwrap_or_default()
     }
 
-    /// Un plugin a-t-il une fonction `server.on` pour cet événement ? (Vrai tant que la
+    /// Un plugin écoute-t-il cet événement (forme courte, émise par le serveur) ? (Vrai tant que la
     /// liste des écouteurs n'est pas encore connue.)
     pub fn hears(&self, event: &str) -> bool {
         !self.listening_known || self.listening.iter().any(|k| k == event)

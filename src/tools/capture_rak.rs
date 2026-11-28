@@ -459,7 +459,7 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         .ok_or("adresse introuvable")?;
     let client_payload = std::fs::read_to_string(payload).map_err(|_| {
         format!(
-            "modèle introuvable ({}). Connectez-vous une fois à Basalt avec le jeu, debug-packets=true, puis relancez la capture.",
+            "modèle introuvable ({}). Connectez-vous une fois à Basalt avec le jeu, packets: true dans la section debug de basalt.yml, puis relancez la capture.",
             payload.display()
         )
     })?;

@@ -1,0 +1,6 @@
+# Réglages du plugin Protection. Modifiez cette copie, puis tapez « reload » dans la console.
+
+# Demi-côté de la zone protégée, en blocs, autour de x = 0, z = 0
+rayon: 30
+# Message montré à qui essaie de casser un bloc
+message: "Cette zone est protégée."

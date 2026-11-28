@@ -1,0 +1,19 @@
+# Réglages d'EasyEdit. Ce fichier est copié dans plugin_data/EasyEdit/config.yml au premier
+# lancement : modifiez cette copie, puis tapez « reload » dans la console.
+
+# Objet qui sert de baguette (clic gauche : premier coin, clic droit : second coin)
+wand: "minecraft:wooden_axe"
+# Permission nécessaire pour utiliser les commandes
+permission: "easyedit.use"
+# Taille maximale d'une sélection, en blocs (0 : pas de limite). /set, /replace, /walls et
+# les formes travaillent par tranches : même très grandes, elles ne bloquent pas le serveur
+max-blocks: 0
+# Blocs gardés en mémoire au plus par /copy, /cut, /stack et /move (0 : pas de limite ;
+# attention à la mémoire du plugin, plugins.memory-mb dans basalt.yml)
+max-clipboard: 2000000
+# Blocs posés au plus par tick (20 ticks par seconde)
+per-tick: 20000
+# Opérations que l'on peut annuler, par joueur
+history: 20
+# Blocs gardés au total dans l'historique ; une opération plus grande ne s'annule pas
+history-blocks: 400000

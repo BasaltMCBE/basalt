@@ -1,0 +1,6 @@
+# Réglages du plugin Bienvenue. Modifiez cette copie, puis tapez « reload » dans la console.
+
+# Message envoyé au joueur qui arrive
+message: "Bienvenue sur le serveur !"
+# true : un petit kit (pain, épée en pierre) à la première visite
+kit: true

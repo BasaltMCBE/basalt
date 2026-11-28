@@ -1,7 +1,7 @@
 -- La baguette : casser un bloc choisit le premier coin, cliquer dessus le second.
 -- Annuler l'événement empêche le bloc d'être cassé, ou un autre d'être posé.
-local config = require("src.config")
-local selection = require("src.selection")
+local config = require("config")
+local selection = require("selection")
 
 local Wand = {}
 

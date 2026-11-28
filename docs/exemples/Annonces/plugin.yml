@@ -1,0 +1,6 @@
+name: Annonces
+version: 1.0.0
+main: main.lua
+api: 1
+description: Annonces automatiques
+author: Basalt

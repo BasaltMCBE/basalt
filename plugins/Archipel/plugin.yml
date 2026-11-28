@@ -1,8 +1,8 @@
 # Archipel : générateur de terrain fourni en exemple avec Basalt.
 # Des îles dans un océan, avec des palmiers et des phares.
 #
-# Pour l'employer, dans server.properties (pour un nouveau monde, donc un autre world-dir) :
-#   level-type=plugin:archipel
+# Pour l'employer, dans server.properties (pour un nouveau monde, donc un autre world.name) :
+#   world.type=plugin:archipel
 name: Archipel
 version: 1.0.0
 main: main.lua

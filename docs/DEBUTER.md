@@ -26,29 +26,56 @@ Pour tout le détail ensuite : [la référence complète des plugins](PLUGINS.md
   aident à repérer les fautes.
 - Le dossier `plugins` du serveur, à côté de `basalt` (ou `basalt.exe`).
 
-Un plugin est un simple fichier texte qui se termine par `.lua`.
+Un plugin est un dossier qui contient une petite fiche (`plugin.yml`) et son code, des
+fichiers texte qui se terminent par `.lua`, rangés dans un sous-dossier `src`.
 
 ## 2. Votre premier plugin
 
-1. Dans le dossier `plugins`, créez un fichier `bonjour.lua`.
-2. Écrivez dedans :
+1. Dans le dossier `plugins`, créez un dossier `Bonjour`, et dedans un dossier `src` :
 
-   ```lua
-   server.on("join", function(joueur)
-     joueur:sendMessage("Bonjour " .. joueur:getName() .. " !")
-   end)
+   ```
+   plugins/
+     Bonjour/
+       plugin.yml
+       src/
+         main.lua
    ```
 
-3. Enregistrez, puis tapez `reload` dans la console du serveur (ou redémarrez-le).
-   La console affiche `Plugin chargé : bonjour`.
-4. Connectez-vous : le serveur vous dit bonjour.
+2. Dans `plugins/Bonjour/plugin.yml`, écrivez la fiche du plugin :
+
+   ```yaml
+   name: Bonjour
+   version: 1.0.0
+   main: main.lua
+   api: 1
+   ```
+
+3. Dans `plugins/Bonjour/src/main.lua`, écrivez le code :
+
+   ```lua
+   local Bonjour = {}
+
+   function Bonjour:onPlayerJoin(event)
+     local joueur = event:getPlayer()
+     joueur:sendMessage("Bonjour " .. joueur:getName() .. " !")
+   end
+
+   server.registerEvents(Bonjour)
+   ```
+
+4. Enregistrez, puis tapez `reload` dans la console du serveur (ou redémarrez-le).
+   La console affiche `Plugin chargé : Bonjour v1.0.0 (protégé)`.
+5. Connectez-vous : le serveur vous dit bonjour.
 
 Ce que ce plugin dit, ligne par ligne :
 
-- `server.on("join", …)` : « quand un joueur arrive dans le monde, fais ceci » ;
-- `function(joueur) … end` : ce qu'il faut faire, avec le joueur concerné ;
+- `local Bonjour = {}` : une table vide, l'**écouteur** du plugin ;
+- `function Bonjour:onPlayerJoin(event) … end` : « quand un joueur arrive dans le monde
+  (l'événement `PlayerJoinEvent`), fais ceci » ;
+- `event:getPlayer()` : le joueur concerné ;
 - `joueur:sendMessage(…)` : envoyer un message à ce joueur ;
-- `"Bonjour " .. joueur:getName() .. " !"` : un texte fait de trois morceaux collés par `..`.
+- `"Bonjour " .. joueur:getName() .. " !"` : un texte fait de trois morceaux collés par `..` ;
+- `server.registerEvents(Bonjour)` : « voici mon écouteur », sans quoi rien n'est appelé.
 
 ## 3. Lire et écrire du Lua : l'essentiel
 
@@ -101,34 +128,48 @@ end
 
 ## 4. Réagir à ce qui se passe
 
-`server.on(événement, fonction)` appelle votre fonction quand l'événement arrive :
+Un plugin réagit aux **événements**, comme sur PocketMine. On écrit un écouteur : une table
+dont chaque fonction s'appelle `on` suivi du nom de l'événement (sans `Event` à la fin), puis
+on le donne au serveur avec `server.registerEvents`. Chaque fonction reçoit `event`, qui dit
+ce qui se passe.
 
-| Événement | Votre fonction reçoit | Quand |
+| Fonction de l'écouteur | Quand | Pour lire |
 |---|---|---|
-| `join` | `joueur` | un joueur arrive dans le monde |
-| `quit` | `joueur` | un joueur part |
-| `load` | `joueur`, `nouveau` | ses données sont chargées ; `nouveau` vaut `true` à sa toute première visite |
-| `chat` | `joueur`, `message` | il écrit dans le chat |
-| `block_break` | `joueur`, `x`, `y`, `z`, `bloc` | il casse un bloc |
-| `block_click` | `joueur`, `x`, `y`, `z`, `bloc` | il clique sur un bloc (pour poser, ouvrir…) |
-| `death` | `joueur` | il meurt |
-| `respawn` | `joueur` | il réapparaît |
-| `enable` | — | le serveur a fini de charger les plugins |
-| `disable` | — | le serveur s'arrête (ou `reload`) |
+| `onPlayerJoin(event)` | un joueur arrive dans le monde | `event:getPlayer()` |
+| `onPlayerQuit(event)` | un joueur part | `event:getPlayer()` |
+| `onPlayerDataLoad(event)` | ses données sont chargées | `event:getPlayer()`, `event:isNewPlayer()` (vrai à sa toute première visite) |
+| `onPlayerChat(event)` | il écrit dans le chat | `event:getPlayer()`, `event:getMessage()` |
+| `onBlockBreak(event)` | il casse un bloc | `event:getPlayer()`, `event:getBlock()` |
+| `onBlockPlace(event)` | il pose un bloc | `event:getPlayer()`, `event:getBlock()` |
+| `onPlayerInteract(event)` | il clique sur un bloc (pour ouvrir, allumer…) | `event:getPlayer()`, `event:getBlock()` |
+| `onPlayerDeath(event)` | il meurt | `event:getPlayer()`, `event:getDeathMessage()` |
+| `onPlayerRespawn(event)` | il réapparaît | `event:getPlayer()` |
+| `onEnable(event)` | le serveur a fini de charger les plugins | — |
+| `onDisable(event)` | le serveur s'arrête (ou `reload`) | — |
 
-**Empêcher une action :** pour `block_break` et `block_click`, répondez `false` :
+Un même écouteur peut avoir autant de fonctions qu'on veut. La liste complète des
+événements est dans [la référence](PLUGINS.md#liste-des-événements).
+
+**Changer ce qui se passe.** Beaucoup d'événements se modifient : `event:setJoinMessage(…)`
+change le message d'arrivée, `event:setDeathMessage(…)` celui de la mort. D'autres
+s'**annulent** avec `event:cancel()` : le bloc n'est pas cassé, le message n'est pas envoyé…
 
 ```lua
-server.on("block_break", function(joueur, x, y, z, bloc)
-  if bloc == "minecraft:diamond_ore" and not joueur:isOp() then
+local Diamants = {}
+
+function Diamants:onBlockBreak(event)
+  local joueur = event:getPlayer()
+  if event:getBlock():getName() == "minecraft:diamond_ore" and not joueur:isOp() then
     joueur:sendMessage("Pas touche aux diamants !")
-    return false
+    event:cancel()
   end
-end)
+end
+
+server.registerEvents(Diamants)
 ```
 
-Un nom d'événement mal écrit (`"joint"` au lieu de `"join"`) est signalé dans la console,
-avec le bon nom proposé.
+Un nom d'événement mal écrit (`onPlayerJion`) est signalé dans la console, avec le bon nom
+proposé.
 
 ## 5. Parler aux joueurs, en couleurs
 
@@ -258,18 +299,27 @@ Les variables sont oubliées quand le serveur redémarre. Pour garder quelque ch
 -- Au démarrage : les scores enregistrés, ou une table vide la première fois
 local scores = server.loadData("scores", {})
 
-server.on("block_break", function(joueur)
-  local nom = joueur:getName()
-  scores[nom] = (scores[nom] or 0) + 1      -- « or 0 » : 0 si le joueur n'a pas encore de score
-end)
+local Compteur = {}
 
--- Enregistrer de temps en temps, et à l'arrêt
+function Compteur:onBlockBreak(event)
+  local nom = event:getPlayer():getName()
+  scores[nom] = (scores[nom] or 0) + 1      -- « or 0 » : 0 si le joueur n'a pas encore de score
+end
+
+-- À l'arrêt du serveur : enregistrer
+function Compteur:onDisable()
+  server.saveData("scores", scores)
+end
+
+server.registerEvents(Compteur)
+
+-- Et de temps en temps, au cas où
 server.everySeconds(60, function() server.saveData("scores", scores) end)
-server.on("disable", function() server.saveData("scores", scores) end)
 ```
 
 On peut enregistrer des nombres, des textes, `true`/`false` et des tables (même des tables
-dans des tables). Les fichiers sont rangés dans `plugins/<votre plugin>/`.
+dans des tables). Les fichiers sont rangés dans `plugin_data/<votre plugin>/`, à la racine
+du serveur (à côté de `server.properties`).
 
 ## 9. Des réglages pour l'administrateur
 
@@ -283,12 +333,12 @@ local config = server.getConfig({
   kit = true,
 })
 
-server.on("join", function(joueur)
-  joueur:sendMessage(config.message)
+server.registerEvent("PlayerJoinEvent", function(event)
+  event:getPlayer():sendMessage(config.message)
 end)
 ```
 
-Au premier démarrage, le plugin crée `plugins/<votre plugin>/config.yml` :
+Au premier démarrage, le plugin crée `plugin_data/<votre plugin>/config.yml` :
 
 ```yaml
 # Réglages du plugin : modifiez les valeurs, puis tapez « reload » dans la console.
@@ -297,9 +347,15 @@ message: "Bienvenue !"
 rayon: 30
 ```
 
+(`server.registerEvent` : une seule fonction pour un événement, sans écrire d'écouteur.)
+
 L'administrateur modifie ce fichier et tape `reload`. Un réglage ajouté plus tard dans le code
 est ajouté au fichier, sans effacer les autres. Une liste s'écrit entre crochets :
 `annonces: ["Bonjour", "Bonne partie"]`.
+
+Pour livrer des réglages déjà commentés, écrivez-les dans `plugins/<votre plugin>/resources/config.yml` :
+au premier démarrage, ce fichier est copié dans `plugin_data/<votre plugin>/config.yml`, et
+c'est la copie que l'administrateur modifie.
 
 ## 10. Ce qu'on peut faire d'un joueur
 
@@ -344,23 +400,29 @@ Les noms des blocs et des objets sont ceux du jeu (`minecraft:stone`, `minecraft
 
 ## 12. Des plugins prêts à l'emploi
 
-Le dossier [`docs/exemples`](exemples) contient des plugins complets et commentés. Copiez-en un
-dans `plugins`, tapez `reload`, puis lisez-le et modifiez-le :
+Le dossier [`docs/exemples`](exemples) contient des plugins complets et commentés. Copiez un
+dossier dans `plugins`, tapez `reload`, puis lisez-le et modifiez-le. Leurs réglages
+apparaissent dans `plugin_data/<plugin>/config.yml` au premier lancement.
 
-| Fichier | Ce qu'il fait |
+| Plugin | Ce qu'il fait |
 |---|---|
-| [`bienvenue.lua`](exemples/bienvenue.lua) | message de bienvenue, annonce des arrivées et départs, kit pour les nouveaux |
-| [`spawn.lua`](exemples/spawn.lua) | `/setspawn` (opérateurs) et `/spawn` |
-| [`annonces.lua`](exemples/annonces.lua) | annonces automatiques, réglables dans `config.yml` |
-| [`protection.lua`](exemples/protection.lua) | personne ne construit près du centre, sauf les opérateurs |
-| [`points.lua`](exemples/points.lua) | un point par bloc cassé, `/points` et le meilleur joueur |
+| [`Bienvenue`](exemples/Bienvenue) | message de bienvenue, annonce des arrivées et départs, kit pour les nouveaux |
+| [`Spawn`](exemples/Spawn) | `/setspawn` (opérateurs) et `/spawn` |
+| [`Annonces`](exemples/Annonces) | annonces automatiques, réglables dans `config.yml` |
+| [`Protection`](exemples/Protection) | personne ne construit près du centre, sauf les opérateurs |
+| [`Points`](exemples/Points) | un point par bloc cassé, `/points` et le meilleur joueur |
+| [`Regles`](exemples/Regles) | objets et blocs du jeu modifiés (pain, gravier, obsidienne…) |
+| [`Rubis`](exemples/Rubis) | des objets nouveaux : rubis, ragoût, lame |
+| [`Creatures`](exemples/Creatures) | des créatures nouvelles, dont un ogre hostile |
+| [`Menus`](exemples/Menus) | `/jeux` ouvre un menu de jeux en grille (avec le pack `menus-basalt.zip`, voir [FORMULAIRES.md](FORMULAIRES.md)) |
+| [`RubisPack`](exemples/RubisPack) | objets, blocs et créature avec leurs propres images (pack de ressources) |
 
 ## 13. Quand ça ne marche pas
 
 Regardez la console : une erreur dit **quel fichier** et **quelle ligne**.
 
 ```
-[ERREUR] [bonjour] plugins/bonjour.lua:3: ')' expected near 'joueur'
+[ERREUR] [Bonjour] plugins/Bonjour/src/main.lua:3: ')' expected near 'joueur'
 ```
 
 Les fautes les plus courantes :
@@ -373,10 +435,11 @@ Les fautes les plus courantes :
 | `attempt to concatenate a nil value` | un `..` colle une valeur vide : variable mal écrite ou joueur introuvable |
 | `attempt to index a nil value` | on utilise `:` sur quelque chose de vide, souvent un joueur introuvable (`server.getPlayer` a renvoyé `nil`) |
 | `attempt to perform arithmetic on a string value` | un calcul sur du texte : utilisez `tonumber(…)` |
-| `événement inconnu « … »` | le nom de l'événement est mal écrit (le bon nom est proposé) |
+| `événement inconnu : …` | le nom de l'événement est mal écrit (le bon nom est proposé) |
+| `server.on n'existe plus` | un plugin d'une ancienne version de Basalt : réécrivez-le avec un écouteur (chapitre 4) |
 
 Après chaque modification, enregistrez le fichier et tapez `reload`. Une erreur dans un
 plugin n'arrête jamais le serveur ni les autres plugins.
 
-Vous voulez aller plus loin (écouteurs à la PocketMine, permissions, PNJ, générateurs de
-terrain) ? Tout est dans [la référence complète](PLUGINS.md).
+Vous voulez aller plus loin (priorités des écouteurs, permissions, inventaires, objets et
+créatures nouveaux, PNJ, générateurs de terrain) ? Tout est dans [la référence complète](PLUGINS.md).

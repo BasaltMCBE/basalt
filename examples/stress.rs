@@ -6,7 +6,7 @@
 //!   cargo run --release --example stress -- 1000 [secondes] [arrivées_par_seconde]
 //!
 //! Le serveur testé est le binaire target/release/basalt, lancé dans un dossier temporaire,
-//! sans authentification, avec `local-bots=true` (joueurs simulés admis depuis cette machine).
+//! sans authentification, avec `players.local-bots=true` (joueurs simulés admis depuis cette machine).
 //! Sa consommation est lue dans /proc : hors de Linux, ces deux lignes restent à zéro.
 //!
 //! Ce que la mesure couvre : la liaison chiffrée (WebRTC), les sessions et la séquence
@@ -185,11 +185,14 @@ pub fn run() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("server.properties"),
+        format!("server-ip=127.0.0.1\nserver-port={}\nmax-players={}\nxbox-auth=off\nview-distance=4\n", port, count + 10),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("basalt.yml"),
         format!(
-            "server-ip=127.0.0.1\nserver-port={}\nnethernet-udp-port={}\nmax-players={}\nxbox-auth=false\nlocal-bots=true\nview-distance=4\nplugins-dir=plugins\nnetwork-compression={}\n",
-            port,
+            "network:\n  udp-port: {}\n  compression: {}\nplayers:\n  local-bots: true\nplugins:\n  dir: \"plugins\"\n",
             port + 10000,
-            count + 10,
             std::env::var("COMPRESSION").unwrap_or_else(|_| "true".into())
         ),
     )

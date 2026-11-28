@@ -1,0 +1,6 @@
+name: RubisPack
+version: 1.0.0
+main: main.lua
+api: 1
+description: Objets, blocs et créature avec leurs images (pack de ressources)
+author: Basalt

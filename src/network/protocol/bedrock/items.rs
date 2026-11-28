@@ -1031,8 +1031,51 @@ pub fn item_stack(w: &mut W, id: i16, count: u8, net_id: i32, block: u32) {
 /// Case d'un conteneur : (objet, quantité, numéro de pile, bloc posé, variante, usure).
 pub type Slot = (i16, u8, i32, u32, u16, u16, u64);
 
+// Noms et descriptions donnés par les plugins aux objets de leurs inventaires
+// (`inventaire:setItem(case, objet, quantité, { name, lore })`), par numéro de pile : le
+// serveur numérote chaque pile, et ces objets ne quittent jamais leur inventaire.
+thread_local! {
+    static LABELS: std::cell::RefCell<std::collections::HashMap<i32, (String, Vec<String>)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+/// Au plus autant d'objets nommés à la fois (les plus anciens sont oubliés au-delà)
+const MAX_LABELS: usize = 16384;
+
+/// Donne un nom (et des lignes de description) à la pile `net_id`.
+pub fn set_item_label(net_id: i32, name: &str, lore: &[String]) {
+    if net_id == 0 {
+        return;
+    }
+    LABELS.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.len() >= MAX_LABELS && !l.contains_key(&net_id) {
+            l.clear();
+        }
+        l.insert(net_id, (name.to_string(), lore.to_vec()));
+    });
+}
+
+/// Oublie le nom de la pile `net_id`.
+pub fn clear_item_label(net_id: i32) {
+    LABELS.with(|l| {
+        l.borrow_mut().remove(&net_id);
+    });
+}
+
+fn item_label(net_id: i32) -> Option<(String, Vec<String>)> {
+    if net_id == 0 {
+        return None;
+    }
+    LABELS.with(|l| l.borrow().get(&net_id).cloned())
+}
+
 /// Idem avec la variante de l'objet (la couleur d'un lit) et son usure (un outil entamé).
 pub fn item_stack_full(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, meta: u16, damage: u16, ench: u64) {
+    item_stack_labeled(w, id, count, net_id, block, meta, damage, ench, None)
+}
+
+/// Idem, avec le nom et la description donnés par un plugin.
+#[allow(clippy::too_many_arguments)]
+pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, meta: u16, damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) {
     if count == 0 {
         w.0.extend_from_slice(&[0u8; 8]);
         return;
@@ -1047,7 +1090,7 @@ pub fn item_stack_full(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, m
         w.bool(false);
     }
     w.varu32(block);
-    let extra = item_extra(damage, ench);
+    let extra = item_extra_labeled(damage, ench, label);
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
 }
@@ -1060,13 +1103,43 @@ pub fn item_stack_full(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, m
 /// Les enchantements (`ench` : voir `item::Ench`) y sont la liste « ench » : pour chacun, son
 /// identifiant et son niveau. C'est elle qui fait briller l'objet et remplit son infobulle.
 pub fn item_extra(damage: u16, ench: u64) -> Vec<u8> {
+    item_extra_labeled(damage, ench, None)
+}
+
+/// Idem, avec un nom et des lignes de description : le document « display » du jeu, avec
+/// « Name » (texte) et « Lore » (liste de textes). Le jeu les montre dans l'infobulle.
+pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
-    if damage == 0 && enchants.is_empty() && !charged {
+    if damage == 0 && enchants.is_empty() && !charged && label.is_none() {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
     out.extend_from_slice(&[0x0a, 0x00, 0x00]); // document sans nom
+    if let Some((name, lore)) = label {
+        let text = |out: &mut Vec<u8>, s: &str| {
+            let b = &s.as_bytes()[..s.len().min(32767)];
+            out.extend_from_slice(&(b.len() as u16).to_le_bytes());
+            out.extend_from_slice(b);
+        };
+        out.push(0x0a); // document « display »
+        text(&mut out, "display");
+        if !name.is_empty() {
+            out.push(0x08);
+            text(&mut out, "Name");
+            text(&mut out, name);
+        }
+        if !lore.is_empty() {
+            out.push(0x09);
+            text(&mut out, "Lore");
+            out.push(0x08); // de textes
+            out.extend_from_slice(&(lore.len() as i32).to_le_bytes());
+            for line in lore {
+                text(&mut out, line);
+            }
+        }
+        out.push(0x00);
+    }
     if charged {
         // L'arbalète chargée porte sa flèche : le jeu la dessine tendue
         let named = |out: &mut Vec<u8>, kind: u8, name: &[u8]| {
@@ -1130,7 +1203,8 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
     w.varu32(window);
     w.varu32(slots.len() as u32);
     for (id, count, net_id, block, meta, damage, ench) in slots {
-        item_stack_full(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench);
+        let label = item_label(*net_id);
+        item_stack_labeled(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench, label.as_ref());
     }
     w.u8(name);
     if f.editor_migration_version {
@@ -1144,6 +1218,28 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
 
 #[cfg(test)]
 mod data_item_tests {
+    #[test]
+    fn item_labels_are_written_as_the_game_reads_them() {
+        let label = ("§bÉpée".to_string(), vec!["§7Prix : 10".to_string(), "Clic : acheter".to_string()]);
+        let extra = super::item_extra_labeled(0, 0, Some(&label));
+        assert_eq!(&extra[..3], &[0xff, 0xff, 0x01]);
+        let mut pos = 3;
+        let doc = crate::nbt::read_le(&extra, &mut pos).expect("document lisible");
+        let display = doc.get("display").expect("display");
+        assert_eq!(display.get("Name").and_then(|t| t.as_str()), Some("§bÉpée"));
+        let lore: Vec<&str> = display.get("Lore").and_then(|t| t.as_list()).unwrap().iter().filter_map(|t| t.as_str()).collect();
+        assert_eq!(lore, vec!["§7Prix : 10", "Clic : acheter"]);
+        assert_eq!(&extra[pos..], &[0u8; 8]);
+        // la pile numérotée garde son nom dans le contenu d'un conteneur
+        super::set_item_label(77, "Nom", &[]);
+        let f = crate::versions::features(2225);
+        let with = super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f);
+        let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0)], false, f);
+        assert!(with.len() > without.len());
+        super::clear_item_label(77);
+        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f), without);
+    }
+
     use super::*;
 
     #[test]

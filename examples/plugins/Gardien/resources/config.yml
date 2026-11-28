@@ -1,0 +1,7 @@
+# Réglages de Gardien, copiés dans plugin_data/Gardien/config.yml au premier lancement.
+# Modifiez cette copie, puis tapez « reload » dans la console.
+
+# Mot d'accueil, suivi du pseudo du joueur
+accueil: "Bienvenue"
+# Pseudos refusés à l'entrée
+bannis: ["Griefer123"]

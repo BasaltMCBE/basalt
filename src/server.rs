@@ -7,6 +7,7 @@ mod effects;
 mod boats;
 mod chests;
 mod menus;
+mod forms;
 mod fire;
 mod fishing;
 mod weather;
@@ -79,12 +80,39 @@ fn packet_label(id: u32) -> &'static str {
     }
 }
 
-/// Mémoire occupée par le serveur, en Mo (Linux uniquement : lue dans /proc).
+/// Mémoire occupée par le serveur, en Mo (Linux : lue dans /proc ; macOS : demandée au noyau).
+#[cfg(not(target_os = "macos"))]
 fn memory_mb() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024)
+}
+
+/// Mémoire occupée par le serveur, en Mo : `task_info(MACH_TASK_BASIC_INFO)` de macOS.
+#[cfg(target_os = "macos")]
+fn memory_mb() -> Option<u64> {
+    /// `mach_task_basic_info` (<mach/task_info.h>), 12 entiers de 4 octets
+    #[repr(C)]
+    struct Info {
+        virtual_size: u64,
+        resident_size: u64,
+        resident_size_max: u64,
+        user_time: [i32; 2],
+        system_time: [i32; 2],
+        policy: i32,
+        suspend_count: i32,
+    }
+    extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+    const MACH_TASK_BASIC_INFO: i32 = 20;
+    let mut info = Info { virtual_size: 0, resident_size: 0, resident_size_max: 0, user_time: [0; 2], system_time: [0; 2], policy: 0, suspend_count: 0 };
+    let mut count = (std::mem::size_of::<Info>() / 4) as u32;
+    // SAFETY : le noyau écrit au plus `count` entiers dans `info`, qui a cette taille
+    let done = unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info as *mut Info as *mut i32, &mut count) };
+    (done == 0 && info.resident_size > 0).then(|| info.resident_size / (1024 * 1024))
 }
 
 /// Le paquet de déplacement (MovePlayer) en mode normal (déplacement d'un autre joueur) n'est
@@ -179,7 +207,7 @@ struct LoginJob {
     body: Vec<u8>,
     keys: Option<Arc<KeySet>>,
     xbox_auth: bool,
-    /// Joueur simulé admis sans compte Xbox (local-bots=true, depuis cette machine)
+    /// Joueur simulé admis sans compte Xbox (local-bots dans basalt.yml, depuis cette machine)
     local_bot: bool,
     now: u64,
     /// Clé prouvée par le joueur à l'ouverture de sa liaison NetherNet
@@ -479,7 +507,7 @@ pub struct Server {
     clients: HashMap<SocketAddr, Client>,
     /// Le monde où le serveur se trouve en ce moment (voir `realms.rs`)
     realm: String,
-    /// Le monde principal, celui de `world-dir`
+    /// Le monde principal, celui de `world.dir`
     main_realm: String,
     /// Les autres mondes ouverts, rangés
     realms: HashMap<String, realms::Realm>,
@@ -603,6 +631,10 @@ pub struct Server {
     pairs: HashMap<(i32, i32, i32), (i32, i32)>,
     /// Inventaires créés par les plugins
     menus: HashMap<String, menus::Menu>,
+    /// Formulaires des plugins en attente de réponse, par joueur
+    forms: HashMap<SocketAddr, Vec<forms::Pending>>,
+    /// Dernier numéro de formulaire donné
+    form_seq: u32,
     /// Eau gelée par les semelles givrantes : (bloc) → tick où elle fond
     frost: HashMap<(i32, i32, i32), u64>,
     /// Ce qui porte le coup en cours : 1 un projectile, 2 une explosion (0 : autre chose)
@@ -899,7 +931,7 @@ impl Server {
         // Les joueurs entrent par NetherNet. Le transport de test (TCP, cette machine
         // seulement) ne s'ouvre que par programme, pour les tests de bout en bout.
         let rak = if cfg.test_transport { LocalServer::bind_local(cfg.max_players as usize + 32)? } else { LocalServer::off() };
-        let plugins = PluginHost::new(Path::new(&cfg.plugins_dir), cfg.plugin_sandbox, &cfg.plugin_trusted, cfg.plugin_memory_mb);
+        let plugins = PluginHost::new(Path::new(&cfg.plugins_dir), Path::new(&cfg.plugin_data_dir), cfg.plugin_sandbox, &cfg.plugin_trusted, cfg.plugin_memory_mb);
         let (locate_tx, locate_rx) = std::sync::mpsc::channel();
         bedrock::COMPRESS.store(cfg.network_compression, std::sync::atomic::Ordering::Relaxed);
         let main_realm = Path::new(&cfg.world_dir).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "world".to_string());
@@ -961,6 +993,8 @@ impl Server {
             hooks: HashMap::new(),
             pairs: HashMap::new(),
             menus: HashMap::new(),
+            forms: HashMap::new(),
+            form_seq: 0,
             frost: HashMap::new(),
             hurt_by: 0,
             decaying: HashMap::new(),
@@ -1032,7 +1066,7 @@ impl Server {
     /// Charge les clés de vérification Xbox et lance leur mise à jour en tâche de fond.
     fn start_auth(&mut self) {
         if !self.cfg.xbox_auth {
-            warn!("Authentification Xbox désactivée (xbox-auth=false) : les pseudos ne sont pas vérifiés");
+            warn!("Authentification Xbox désactivée (xbox-auth=off) : les pseudos ne sont pas vérifiés");
             return;
         }
         if !self.cfg.auth_keys_file.is_empty() {
@@ -1153,7 +1187,7 @@ impl Server {
         if self.cfg.white_list {
             info!("Liste blanche active : {} joueur(s) inscrit(s), plus {} opérateur(s)", self.whitelist.len(), self.ops.len());
             if !self.cfg.xbox_auth {
-                warn!("Liste blanche sans authentification Xbox (xbox-auth=false) : les pseudos ne sont pas vérifiés, n'importe qui peut prendre celui d'un joueur inscrit");
+                warn!("Liste blanche sans authentification Xbox (xbox-auth=off) : les pseudos ne sont pas vérifiés, n'importe qui peut prendre celui d'un joueur inscrit");
             }
         }
     }
@@ -1169,13 +1203,13 @@ impl Server {
         match (args.first().copied().unwrap_or(""), args.get(1)) {
             (state @ ("on" | "off"), _) => {
                 self.cfg.white_list = state == "on";
-                if let Err(e) = self.cfg.store("white-list", if self.cfg.white_list { "true" } else { "false" }) {
+                if let Err(e) = self.cfg.store("players.white-list", if self.cfg.white_list { "true" } else { "false" }) {
                     warn!("Réglage non enregistré dans server.properties : {}", e);
                 }
                 info!("Liste blanche {}", if self.cfg.white_list { "activée : seuls les joueurs inscrits et les opérateurs peuvent entrer" } else { "désactivée : tout le monde peut entrer" });
                 if self.cfg.white_list {
                     if !self.cfg.xbox_auth {
-                        warn!("xbox-auth=false : les pseudos ne sont pas vérifiés, la liste blanche peut être contournée");
+                        warn!("xbox-auth=off : les pseudos ne sont pas vérifiés, la liste blanche peut être contournée");
                     }
                     // Les joueurs déjà en jeu qui n'y figurent pas sont expulsés
                     let out: Vec<String> = self.players().into_iter().filter(|n| !self.is_whitelisted(n)).collect();
@@ -2305,6 +2339,7 @@ impl Server {
                     }
                 }
                 Action::Modify(plugin, kind, name, key, sheet) if kind == "menu" => self.menu_action(&plugin, &name, &key, &sheet),
+                Action::Modify(plugin, kind, name, key, sheet) if kind == "form" => self.form_action(&plugin, &name, &key, &sheet),
                 Action::Modify(plugin, kind, name, _, sheet) if kind == "new-entity" => {
                     let made = crate::entity::custom::CustomEntity::parse(&name, &sheet).and_then(|def| {
                         if mobs::species_known(&def.looks) {
@@ -3092,7 +3127,7 @@ impl Server {
                     "dodaylightcycle" => self.time_frozen.is_none(),
                     "doweathercycle" => self.do_weather,
                     "" => return self.reply(sender, &format!("dodaylightcycle = {}, doweathercycle = {}", self.time_frozen.is_none(), self.do_weather)),
-                    _ => return self.reply(sender, "§cRègles de ce monde : dodaylightcycle, doweathercycle (les autres mécaniques se règlent dans vanilla.properties)"),
+                    _ => return self.reply(sender, "§cRègles de ce monde : dodaylightcycle, doweathercycle (les autres mécaniques se règlent dans basalt.yml, section gameplay)"),
                 };
                 let value = match args.get(1).map(|w| w.to_ascii_lowercase()) {
                     None => return self.reply(sender, &format!("{} = {}", rule, current)),
@@ -3975,7 +4010,7 @@ impl Server {
     }
 
     fn hurt(&mut self, addr: &SocketAddr, amount: f32, cause: Cause) {
-        // Mécaniques coupées dans vanilla.properties
+        // Mécaniques coupées dans basalt.yml (section gameplay) ou par pvp=off
         let rules = &self.cfg.vanilla;
         let off = match &cause {
             Cause::Fall => !rules.fall_damage,
@@ -4228,7 +4263,7 @@ impl Server {
         let (kind, seed, created) = match crate::world::World::stored_generator(&dir) {
             Ok(Some((kind, seed))) => {
                 if crate::world::World::stored_was_legacy(&dir) {
-                    warn!("Ce monde a été créé avec l'ancien terrain de Basalt, qui n'existe plus : il continue avec le terrain du jeu (vanilla). Vos constructions sont gardées, mais le relief autour d'elles a changé ; pour repartir d'un monde neuf, changez world-dir.");
+                    warn!("Ce monde a été créé avec l'ancien terrain de Basalt, qui n'existe plus : il continue avec le terrain du jeu (vanilla). Vos constructions sont gardées, mais le relief autour d'elles a changé ; pour repartir d'un monde neuf, changez level-name.");
                 }
                 (kind, seed, false)
             }
@@ -7726,6 +7761,7 @@ impl Server {
                 }
                 (Stage::InGame, bedrock::ID_MOVE_ACTOR_ABSOLUTE) => self.on_rider_move(&addr, &body),
                 (Stage::InGame, bedrock::ID_CONTAINER_CLOSE) => self.on_close_container(&addr, &body),
+                (Stage::InGame, forms::ID_FORM_RESPONSE) => self.on_form_response(&addr, &body),
                 (Stage::InGame, bedrock::ID_ITEM_STACK_REQUEST) => self.on_stack_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) if bedrock::read_attack(&body).is_some() => {
                     // Coup porté à un autre joueur
@@ -8041,6 +8077,7 @@ impl Server {
             NetEvent::Disconnected(addr, fault) => {
                 let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
                 self.homes.remove(&addr);
+                self.forget_forms(&addr);
                 if let Some(c) = self.clients.remove(&addr) {
                     if c.joined {
                         *self.leaves.entry(fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)")).or_insert(0) += 1;
@@ -8222,7 +8259,7 @@ impl Server {
                         (Err(e), _) | (_, Err(e)) => warn!("Jetons de l'API : {}", e),
                     }
                 } else {
-                    info!("L'API de gestion est éteinte (api-port=0) : rien à renouveler");
+                    info!("L'API de gestion est éteinte (port de l'API à 0 dans basalt.yml) : rien à renouveler");
                 }
             }
             "encryptpack" => match args.first() {
@@ -8470,7 +8507,7 @@ impl Server {
             info!("{} : demande de connexion NetherNet refusée (transport indisponible)", req.addr);
             return req.respond(503, "text/plain", b"NetherNet transport not available");
         }
-        // Joueurs simulés (local-bots=true) : ils arrivent tous de cette machine, sans compte
+        // Joueurs simulés (local-bots dans basalt.yml) : ils arrivent tous de cette machine, sans compte
         let local_bots = self.cfg.local_bots && req.addr.ip().is_loopback();
         // Limite de connexions par adresse
         let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip()).count();
@@ -8929,7 +8966,7 @@ impl Server {
         let _ = std::fs::write(&mark, "Le Nether et l'End du monde d'origine ont été repris une fois.\n");
     }
 
-    /// Ouvre le monde du dossier `world-dir` : terrain, coffres, objets au sol, heure, créatures…
+    /// Ouvre le monde du dossier `world.dir` : terrain, coffres, objets au sol, heure, créatures…
     fn load_world_files(&mut self) {
         self.open_world();
         if let Some(d) = &self.data {
@@ -9203,7 +9240,7 @@ impl Server {
         true
     }
 
-    /// Ouvre l'API de gestion si `api-port` le demande.
+    /// Ouvre l'API de gestion si `api.port` le demande.
     fn open_api(&mut self) {
         if self.cfg.api_port == 0 && !self.cfg.api_test {
             return;
@@ -9419,6 +9456,14 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La mémoire du serveur se mesure sous Linux et macOS (« status », API, rapports).
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn the_server_memory_is_measured() {
+        let mb = memory_mb().expect("mémoire mesurée");
+        assert!(mb < 1 << 20, "{} Mo", mb);
+    }
 
     /// Échange avec un villageois : le prix quitte la case du villageois, le produit arrive ;
     /// payer moins que le prix, ou une autre monnaie, est refusé.

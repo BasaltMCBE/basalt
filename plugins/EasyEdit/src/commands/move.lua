@@ -1,9 +1,8 @@
 -- /stack [fois] [direction] et /move [blocs] [direction] : les deux arguments sont libres
-local config = require("src.config")
-local positions = require("src.positions")
-local selection = require("src.selection")
-local editor = require("src.editor")
-local util = require("src.commands.util")
+local positions = require("positions")
+local selection = require("selection")
+local editor = require("editor")
+local util = require("commands.util")
 
 local world = server.getWorld()
 local AIR = server.blockState("minecraft:air")
@@ -11,10 +10,6 @@ local pack = positions.pack
 
 -- Copies successives de la sélection, collées les unes aux autres
 local function stack(player, r, states, amount, dx, dy, dz)
-  if r.volume * amount > config.MAX_BLOCKS then
-    player:sendMessage("§cTrop de blocs : " .. r.volume * amount .. " (maximum " .. config.MAX_BLOCKS .. ").")
-    return
-  end
   local sx, sy, sz = (r.x2 - r.x1 + 1) * dx, (r.y2 - r.y1 + 1) * dy, (r.z2 - r.z1 + 1) * dz
   local keys, news, n = {}, {}, 0
   for t = 1, amount do
@@ -79,7 +74,7 @@ local function along(operation)
       player:sendMessage("§cNombre de 1 à 64.")
       return
     end
-    local r = selection.region(player)
+    local r = selection.region_in_memory(player, operation == stack and amount + 1 or 2)
     if not r then return end
     local dx, dy, dz = util.direction(player, word)
     if not dx then return end

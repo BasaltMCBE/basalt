@@ -13,7 +13,8 @@
 # Basalt
 
 Un serveur **Minecraft Bedrock** écrit en Rust, dans l'esprit de PocketMine-MP : un seul
-exécutable, un fichier `server.properties`, une console, et des plugins en Lua.
+exécutable, une console, un `server.properties` aux mêmes réglages que PocketMine, et des
+plugins en Lua qui réagissent aux événements du jeu.
 
 Basalt est un projet jeune (version 0.0.x), déjà jouable avec le vrai jeu : il est essayé
 avec Bedrock 1.26.60 et plus sous Windows, avec des comptes Xbox vérifiés.
@@ -28,7 +29,7 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
 
 **Une question, une idée, un bug ? Rejoignez le [Discord](https://discord.gg/dc7evQZ77u).**
 
-## Pourquoi choisir Basalt
+## Pourquoi Basalt
 
 - **Rien à installer autour.** Un exécutable et c'est tout : ni Java, ni PHP, ni base de
   données. L'installation tient en une commande, la mise à jour aussi.
@@ -39,11 +40,16 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
 - **À jour avec le jeu.** Basalt parle NetherNet, le transport que Bedrock exige depuis la
   1.26.60, et rien d'autre : pas de vieux transport à maintenir.
 - **Un monde qui ressemble au jeu.** Une cinquantaine de biomes, des grottes, des villages
-  habités, des temples, des épaves, des manoirs, avec le butin de leurs coffres.
-- **Des plugins simples à écrire.** En Lua, avec des événements à la PocketMine, un guide
-  pour ceux qui n'ont jamais programmé et des exemples prêts à copier.
+  habités, des temples, des épaves, des manoirs, avec le butin de leurs coffres ; le Nether
+  et l'End en mondes à part.
+- **Familier pour qui vient de PocketMine.** Mêmes réglages dans `server.properties`, même
+  forme de plugin (`plugin.yml`, `src/`, `resources/`, dossier de données), mêmes événements
+  et priorités.
+- **Des plugins simples à écrire.** En Lua, avec un guide pour ceux qui n'ont jamais
+  programmé, l'aide de VS Code et des plugins d'exemple prêts à copier.
 - **Sûr par défaut.** Comptes Xbox vérifiés, liaison chiffrée, déplacements, fabrication et
-  échanges contrôlés par le serveur, limites contre les paquets malveillants.
+  échanges contrôlés par le serveur, limites contre les paquets malveillants, plugins
+  enfermés dans un bac à sable.
 - **Des sauvegardes minuscules.** Le terrain se régénère à partir de la graine : seuls les
   blocs modifiés par les joueurs sont enregistrés.
 - **Libre.** Licence MIT, code et documentation en français.
@@ -53,18 +59,15 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
 | | |
 |---|---|
 | **Connexion** | NetherNet, comptes Xbox vérifiés, liste des serveurs, plusieurs versions du jeu en même temps |
-| **Monde** | terrain à la manière du jeu (relief, biomes, grottes, arbres, fonds marins), cycle jour et nuit, eau et lave qui coulent, sauvegarde |
-| **Structures** | villages, pyramides, temples de la jungle, mines abandonnées, avant-postes, cités antiques, ruines de piste, chambres des épreuves, épaves, igloos, portails en ruine, manoirs |
-| **Blocs** | casser et poser (escaliers, orientations, dalles), portes, trappes, portillons, leviers, coffres, fours, établi, cloches |
-| **Joueurs** | visibles entre eux avec leur skin et leur armure, survie, créatif, aventure et spectateur, combat avec recul, arc, armure qui protège, effets, dégâts de chute, mort et réapparition |
-| **Inventaire** | sac, armure, seconde main, menu créatif, fabrication et cuisson, objets au sol |
-| **Animaux** | vaches, cochons, moutons, poules, lapins, chèvres, champimeuhs : élevage, croissance, tonte, traite |
-| **Montures et compagnons** | chevaux, ânes, mules et lamas à apprivoiser, seller et charger ; loups et chats ; laisses |
-| **Monstres** | quinze monstres (zombie, squelette, creeper, araignée, enderman, slime…) qui apparaissent dans le noir, flèches, explosions, torches qui protègent |
-| **Villageois** | métiers et postes de travail, emploi du temps, lits, naissances, échanges avec niveaux et réassort, golems de fer |
-| **Commandes** | `/tp`, `/gamemode`, `/give`, `/summon`, `/setblock`, `/fill`, `/locate`, `/time`, `/effect`, modération, chat en couleur |
-| **Plugins Lua** | événements, commandes, accès au monde, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; EasyEdit et Archipel fournis |
-| **Administration** | console, opérateurs, liste blanche, permissions, `status` et `timings`, API de gestion à distance |
+| **Monde** | terrain à la manière du jeu (relief, biomes, grottes, arbres, fonds marins), Nether et End, plusieurs mondes, cycle jour et nuit, météo, eau et lave qui coulent, sauvegarde |
+| **Structures** | villages, pyramides, temples de la jungle, mines abandonnées, avant-postes, cités antiques, ruines de piste, chambres des épreuves, épaves, igloos, portails en ruine, manoirs, forteresses du Nether |
+| **Blocs** | casser et poser (escaliers, orientations, dalles), portes, trappes, portillons, leviers, coffres, fours, établi, cloches, lits, TNT, feu |
+| **Joueurs** | visibles entre eux avec leur skin et leur armure, survie, créatif, aventure et spectateur, combat avec recul, arc, armure qui protège, effets, faim, dégâts de chute, mort et réapparition |
+| **Inventaire** | sac, armure, seconde main, menu créatif, fabrication et cuisson, enchantements, objets au sol |
+| **Créatures** | une soixantaine : animaux à élever, montures et compagnons, monstres qui apparaissent dans le noir, villageois avec métiers et échanges, créatures du Nether et de l'End |
+| **Commandes** | `/tp`, `/gamemode`, `/give`, `/summon`, `/setblock`, `/fill`, `/locate`, `/time`, `/weather`, `/effect`, modération, chat en couleur |
+| **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; EasyEdit et Archipel fournis |
+| **Administration** | console, opérateurs, liste blanche, `status` et `timings`, API de gestion à distance |
 
 Ce qui reste à faire est suivi dans la [feuille de route](docs/ROADMAP.md).
 
@@ -81,48 +84,113 @@ curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh |
 ./start.sh
 ```
 
-Pour mettre à jour : `./update.sh`, puis redémarrez. La configuration, le monde et vos
-plugins ne sont jamais touchés.
+Pour mettre à jour : `./update.sh`, puis redémarrez. Les réglages, les mondes, vos plugins
+et leurs données ne sont jamais touchés.
 
 **Windows** : dans le dossier `windows`, double-cliquez sur `Installer.cmd`.
+
+**macOS** (processeur Apple ou Intel) : la même commande que sous Linux, dans le Terminal ;
+on démarre ensuite par un double-clic sur `Basalt.command`. Voir
+[Installer Basalt](docs/INSTALLER.md#macos).
 
 **Depuis les sources** : `cargo build --release`, avec Lua 5.4 installé pour les plugins.
 
 Pour se connecter depuis le même ordinateur : dans Minecraft, *Jouer > Serveurs > Ajouter
 un serveur*, adresse `127.0.0.1`, port `19132`.
 
+## Régler le serveur
+
+Deux fichiers, créés au premier démarrage à côté du programme :
+
+- **`server.properties`** : les réglages principaux, sous les mêmes noms que PocketMine-MP.
+
+  ```properties
+  motd=Serveur Basalt
+  server-port=19132
+  max-players=20
+  gamemode=survival
+  white-list=off
+  pvp=on
+  level-name=world
+  level-type=vanilla
+  ```
+
+- **`basalt.yml`** : tout le reste, rangé par section et commenté — réseau, versions
+  acceptées, joueurs, plugins, API, et les mécaniques du jeu une par une (faim, météo,
+  pousse des cultures…).
+
+  ```yaml
+  network:
+    udp-port: 19140
+    threads: auto
+  plugins:
+    sandbox: true
+    memory-mb: 64
+  gameplay:
+    keep-inventory: false
+    hunger: true
+  ```
+
+Les fichiers des versions précédentes de Basalt sont convertis tout seuls au démarrage.
+Le détail de chaque réglage : [docs/INSTALLER.md](docs/INSTALLER.md#régler-le-serveur).
+
 ## Écrire un plugin
 
-Un plugin est un fichier `plugins/nom.lua`, ou un dossier `plugins/nom/main.lua`.
+Comme sur PocketMine, un plugin est un dossier :
+
+```
+plugins/
+  Bonjour/
+    plugin.yml          la fiche : nom, version, commandes, permissions
+    src/
+      main.lua          le code
+    resources/
+      config.yml        les réglages par défaut (facultatif)
+plugin_data/
+  Bonjour/              ce que le plugin enregistre : sa config.yml, ses données
+```
+
+Il réagit au jeu par des **événements** :
 
 ```lua
-server.on("login", function(joueur)
-  if joueur.name == "Griefer123" then
-    return "Vous êtes banni."      -- un texte (ou false) refuse la connexion
-  end
-end)
+local Bonjour = {}
 
-server.command("bonjour", "dit bonjour", function(args)
-  server.log("Bonjour " .. (args[1] or "tout le monde"))
+function Bonjour:onPlayerJoin(event)
+  event:getPlayer():sendMessage("Bienvenue sur le serveur !")
+end
+
+function Bonjour:onBlockBreak(event)
+  if event:getBlock():getName() == "minecraft:diamond_ore" and not event:getPlayer():isOp() then
+    event:cancel()      -- le bloc n'est pas cassé
+  end
+end
+
+server.registerEvents(Bonjour)
+
+server.command("bonjour", "dit bonjour", function(args, joueur)
+  server.broadcast("Bonjour " .. (args[1] or "tout le monde") .. " !")
 end)
 ```
 
 - **Jamais programmé ?** [Créer un plugin sans savoir programmer](docs/DEBUTER.md) part de
-  zéro, avec cinq plugins prêts à copier dans [`docs/exemples`](docs/exemples).
+  zéro, avec des plugins prêts à copier dans [`docs/exemples`](docs/exemples).
 - **Référence complète** : [docs/PLUGINS.md](docs/PLUGINS.md).
+- **Dans VS Code** : propositions et aide pendant la frappe, voir [docs/VSCODE.md](docs/VSCODE.md).
+- **Des menus comme les grands serveurs** : formulaires redessinés en grille ou en liste par un pack de ressources, voir [docs/FORMULAIRES.md](docs/FORMULAIRES.md).
 
 ## Documentation
 
 | Page | Contenu |
 |---|---|
-| [Installer Basalt](docs/INSTALLER.md) | Windows, Linux, connexion, ouverture à Internet, réglages |
+| [Installer Basalt](docs/INSTALLER.md) | Windows, Linux, macOS, connexion, ouverture à Internet, `server.properties` et `basalt.yml` |
 | [Console, commandes et couleurs](docs/CONSOLE.md) | toutes les commandes, codes de couleur du chat |
 | [API de gestion à distance](docs/API.md) | tableau de bord web ; état du serveur, joueurs, objets et blocs en JSON, actions d'administration |
-| [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, graine et type de monde |
+| [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, graine et type de monde, plusieurs mondes |
 | [Réseau et sécurité](docs/RESEAU.md) | versions acceptées, ports, protections, authentification Xbox, dépannage |
 | [Performances](docs/PERFORMANCES.md) | mesures de charge, réglages pour un grand serveur |
-| [Créer un plugin sans savoir programmer](docs/DEBUTER.md) | les bases du Lua et des exemples |
-| [Plugins : la référence](docs/PLUGINS.md) | événements, commandes, minuteries, générateurs de terrain |
+| [Créer un plugin sans savoir programmer](docs/DEBUTER.md) | les bases du Lua, les événements, des exemples |
+| [Plugins : la référence](docs/PLUGINS.md) | forme d'un plugin, événements, commandes, minuteries, fichiers, objets et créatures, générateurs de terrain |
+| [Formulaires et menus](docs/FORMULAIRES.md) | fenêtres à boutons et à champs, pack pour leur donner l'apparence d'un menu de jeux ou d'un market |
 | [Plugins dans VS Code](docs/VSCODE.md) | tutoriel : propositions, aide et fautes soulignées pendant qu'on écrit un plugin |
 | [Packs de ressources](docs/PACKS.md) | envoyer images et sons aux joueurs, packs chiffrés, image d'un objet créé |
 | [Architecture](docs/ARCHITECTURE.md) | les gabarits (`Item`, `Durable`, `Food`, `Block`…) : où se trouve chaque règle, comment en ajouter une |

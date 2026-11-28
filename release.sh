@@ -9,7 +9,7 @@
 #   3. inscrit le numéro dans Cargo.toml et Cargo.lock ;
 #   4. après votre accord, crée le commit « Version 0.0.7 », l'étiquette v0.0.7, et envoie
 #      les deux sur GitHub.
-# GitHub compile alors Basalt pour Linux et Windows et publie la version avec ses notes.
+# GitHub compile alors Basalt pour Linux, Windows et macOS et publie la version avec ses notes.
 #
 # Le numéro inscrit dans le programme publié est toujours celui de l'étiquette : il ne
 # peut plus différer de la page de version, même si Cargo.toml a été oublié.

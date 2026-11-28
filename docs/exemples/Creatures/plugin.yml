@@ -1,0 +1,6 @@
+name: Creatures
+version: 1.0.0
+main: main.lua
+api: 1
+description: Créatures nouvelles
+author: Basalt

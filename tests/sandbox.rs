@@ -9,14 +9,28 @@ use basalt::lua::{Action, Info, LVal, PluginManager};
 fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("basalt-sandbox-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(data_of(&d));
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+/// Dossier des données des plugins de test (à côté du dossier des plugins, `<dossier>-data`).
+fn data_of(d: &std::path::Path) -> PathBuf {
+    d.with_file_name(format!("{}-data", d.file_name().unwrap().to_string_lossy()))
+}
+
+/// Dépose un plugin : `<nom>/plugin.yml` et `<nom>/src/main.lua`.
+fn write_plugin(d: &std::path::Path, name: &str, code: &str) {
+    let root = d.join(name);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("plugin.yml"), format!("name: {}\nversion: 1.0.0\nmain: main.lua\napi: 1\n", name)).unwrap();
+    std::fs::write(root.join("src").join("main.lua"), code).unwrap();
 }
 
 /// Charge un plugin et renvoie les textes qu'il a publiés avec `server.set_motd`.
 fn run(tag: &str, code: &str, sandbox: bool) -> Option<(Vec<String>, PluginManager, PathBuf)> {
     let d = dir(tag);
-    std::fs::write(d.join("essai.lua"), code).unwrap();
+    write_plugin(&d, "essai", code);
     let mut m = PluginManager::new(&d);
     if !m.available() {
         return None; // pas de bibliothèque Lua sur cette machine
@@ -41,10 +55,11 @@ end
 say("dump", string.dump)
 say("time", type(server.time()))
 say("anciennes", select(2, pcall(function() return server.every end)))
+say("on", select(2, pcall(function() return server.on end)))
 say("outside", server.read([[{secret}]]))
-say("parent", server.read("../essai.lua"))
+say("parent", server.read("../../essai/src/main.lua"))
 say("drive", server.write("C:/x.txt", "x"))
-say("require", (pcall(require, "plugins.autre.config")))
+say("require", (pcall(require, "../autre")))
 say("written", server.write("note.txt", "bon"))
 say("appended", server.append("note.txt", "jour"))
 say("inside", server.read("note.txt"))
@@ -58,9 +73,8 @@ server.setMotd(table.concat(out, ";"))
         secret = secret.display()
     );
     let d = dir("sys");
-    std::fs::create_dir_all(d.join("essai")).unwrap();
-    std::fs::write(d.join("essai").join("extra.lua"), "return { valeur = 42 }").unwrap();
-    std::fs::write(d.join("essai.lua"), &code).unwrap();
+    write_plugin(&d, "essai", &code);
+    std::fs::write(d.join("essai").join("src").join("extra.lua"), "return { valeur = 42 }").unwrap();
     let mut m = PluginManager::new(&d);
     if !m.available() {
         return;
@@ -70,26 +84,26 @@ server.setMotd(table.concat(out, ";"))
     let text: String = m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).collect();
     for expected in [
         "io=nil", "os=nil", "debug=nil", "package=nil", "load=nil", "loadfile=nil", "dofile=nil", "collectgarbage=nil",
-        "dump=nil", "time=number", "server.every n'existe plus : utilisez server.everySeconds(secondes, fonction)", "outside=nil", "parent=nil", "drive=false", "require=false",
+        "dump=nil", "time=number", "server.every n'existe plus : utilisez server.everySeconds(secondes, fonction)", "server.on n'existe plus : utilisez les événements", "outside=nil", "parent=nil", "drive=false", "require=false",
         "written=true", "appended=true", "inside=bonjour", "module=42",
         "globals=EntityDamageEvent,EventPriority,GameMode,PlayerInteractEvent,TextFormat,_G,_VERSION,assert,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
     ] {
         assert!(text.contains(expected), "attendu « {} » dans : {}", expected, text);
     }
-    assert_eq!(std::fs::read_to_string(d.join("essai").join("note.txt")).unwrap(), "bonjour");
+    assert_eq!(std::fs::read_to_string(data_of(&d).join("essai").join("note.txt")).unwrap(), "bonjour");
 }
 
 #[test]
 fn endless_loops_are_interrupted_even_when_caught() {
     let code = r#"
-server.on("boucle", function() while true do end end)
-server.on("ruse", function()
+server.command("boucle", function() while true do end end)
+server.command("ruse", function()
   while true do pcall(function() while true do end end) end
 end)
-server.on("coroutine", function()
+server.command("coroutine", function()
   while true do coroutine.resume(coroutine.create(function() while true do end end)) end
 end)
-server.on("sain", function() server.setMotd("vivant") end)
+server.command("sain", function() server.setMotd("vivant") end)
 "#;
     let (_, mut m, _d) = match run("loop", code, true) {
         Some(r) => r,
@@ -97,40 +111,40 @@ server.on("sain", function() server.setMotd("vivant") end)
     };
     let interrupted = |m: &mut PluginManager, event: &str| {
         let start = Instant::now();
-        m.dispatch(event, &[]);
+        m.run_command(event, &[]);
         let took = start.elapsed().as_millis();
         assert!(took >= 150 && took < 3000, "{} : interrompu après {} ms", event, took);
     };
     interrupted(&mut m, "boucle");
     interrupted(&mut m, "ruse");
     // Le plugin reste utilisable après deux dépassements
-    m.dispatch("sain", &[LVal::Nil]);
+    m.run_command("sain", &[]);
     assert_eq!(m.take_actions(), vec![Action::SetMotd("vivant".into())]);
     // Au troisième, il est désactivé : plus aucun de ses gestionnaires n'est appelé
     interrupted(&mut m, "coroutine");
-    m.dispatch("sain", &[LVal::Nil]);
+    m.run_command("sain", &[]);
     assert_eq!(m.take_actions(), vec![]);
 }
 
 #[test]
 fn memory_is_capped() {
     let code = r#"
-server.on("gros", function() local s = string.rep("x", 200 * 1024 * 1024) end)
-server.on("petits", function()
+server.command("gros", function() local s = string.rep("x", 200 * 1024 * 1024) end)
+server.command("petits", function()
   local t = {}
   for i = 1, 100000000 do t[i] = "morceau numero " .. i end
 end)
-server.on("sain", function() server.setMotd("vivant") end)
+server.command("sain", function() server.setMotd("vivant") end)
 "#;
     let (_, mut m, _d) = match run("mem", code, true) {
         Some(r) => r,
         None => return,
     };
     let start = Instant::now();
-    m.dispatch("gros", &[]);
-    m.dispatch("petits", &[]);
+    m.run_command("gros", &[]);
+    m.run_command("petits", &[]);
     assert!(start.elapsed().as_millis() < 3000);
-    m.dispatch("sain", &[]);
+    m.run_command("sain", &[]);
     assert_eq!(m.take_actions(), vec![Action::SetMotd("vivant".into())]);
 }
 
@@ -148,7 +162,9 @@ fn trusted_plugins_keep_full_access() {
 fn player_objects_reach_plugins_and_change_the_player() {
     use basalt::lua::PlayerSnap;
     let code = r#"
-server.on("join", function(player)
+local Accueil = {}
+function Accueil:onPlayerJoin(event)
+  local player = event:getPlayer()
   local x, y, z = player:getPosition()
   server.setMotd(table.concat({
     "Bienvenue " .. player, player.name, player:getName(), player:getDisplayName(),
@@ -166,7 +182,8 @@ server.on("join", function(player)
   player:save()
   player:kick("au revoir")
   server.log("vie lue après modification : " .. player:getHealth())
-end)
+end
+server.registerEvents(Accueil)
 "#;
     let (_, mut m, _d) = match run("player", code, true) {
         Some(r) => r,
@@ -188,7 +205,7 @@ end)
         ..Default::default()
     });
     m.set_info(&info, 1);
-    m.dispatch("join", &[LVal::Player("Enzo".into())]);
+    m.fire("PlayerJoinEvent", r#"{"player":"Enzo","joinMessage":""}"#);
     let actions = m.take_actions();
     assert_eq!(
         actions,
@@ -220,28 +237,32 @@ fn plugins_with_a_manifest_load_in_dependency_order() {
     write(
         "a-gardien",
         "plugin.yml",
-        "name: Gardien\nversion: 1.2.0\nmain: src/demarrage.lua\napi: 1\ndescription: Liste noire\nauthor: Enzo\ndepend: [Economie]\ncommands:\n  expulser:\n    description: Expulse un joueur\n    permission: gardien.expulser\n  oubliee:\n    description: Jamais traitée\npermissions:\n  gardien.voir:\n    default: true\n",
+        "name: Gardien\nversion: 1.2.0\nmain: demarrage.lua\napi: 1\ndescription: Liste noire\nauthor: Enzo\ndepend: [Economie]\ncommands:\n  expulser:\n    description: Expulse un joueur\n    permission: gardien.expulser\n  oubliee:\n    description: Jamais traitée\npermissions:\n  gardien.voir:\n    default: true\n",
     );
     write("a-gardien/src", "demarrage.lua", r#"
-local outil = require("src.outil")
+local outil = require("outil")
 server.command("expulser", function(args) server.setMotd("expulsion de " .. args[1]) end)
-server.on("enable", function()
-  server.setMotd(server.plugin.name .. " " .. server.plugin.version .. " par " .. server.plugin.authors[1] .. " : " .. outil.message)
-end)
-server.on("join", function(joueur)
+local Gardien = {}
+function Gardien:onEnable(event)
+  local p = event:getPlugin()
+  server.setMotd(p.name .. " " .. p.version .. " par " .. p.authors[1] .. " : " .. outil.message)
+end
+function Gardien:onPlayerJoin(event)
+  local joueur = event:getPlayer()
   server.setMotd(tostring(joueur:hasPermission("gardien.voir")) .. "," .. tostring(joueur:hasPermission("gardien.expulser")) .. "," .. tostring(joueur:isOp()))
   joueur:setPermission("gardien.expulser", true)
   server.log("après réglage : " .. tostring(joueur:hasPermission("gardien.expulser")))
-end)
+end
+server.registerEvents(Gardien)
 "#);
     write("a-gardien/src", "outil.lua", r#"return { message = "prêt" }"#);
     write("z-economie", "plugin.yml", "name: Economie\nversion: 0.3\n");
-    write("z-economie", "main.lua", r#"server.setMotd("economie chargée")"#);
+    write("z-economie/src", "main.lua", r#"server.setMotd("economie chargée")"#);
     // Fiches refusées : dépendance absente, interface inconnue, fichier principal hors du dossier
     write("orphelin", "plugin.yml", "name: Orphelin\nversion: 1\ndepend: [Absent]\n");
-    write("orphelin", "main.lua", r#"server.setMotd("ne doit pas tourner")"#);
+    write("orphelin/src", "main.lua", r#"server.setMotd("ne doit pas tourner")"#);
     write("futur", "plugin.yml", "name: Futur\nversion: 1\napi: 99\n");
-    write("futur", "main.lua", r#"server.setMotd("ne doit pas tourner")"#);
+    write("futur/src", "main.lua", r#"server.setMotd("ne doit pas tourner")"#);
     write("evade", "plugin.yml", "name: Evade\nversion: 1\nmain: ../z-economie/main.lua\n");
 
     let mut m = PluginManager::new(&d);
@@ -275,7 +296,7 @@ end)
     std::sync::Arc::make_mut(&mut info.pdata).push(player);
     info.perms = std::sync::Arc::new(declared);
     m.set_info(&info, 1);
-    m.dispatch("join", &[LVal::Player("Enzo".into())]);
+    m.fire("PlayerJoinEvent", r#"{"player":"Enzo","joinMessage":""}"#);
     assert_eq!(
         m.take_actions(),
         vec![Action::SetMotd("true,false,false".into()), Action::PlayerSet("Enzo".into(), "perm:gardien.expulser".into(), LVal::Bool(true))]
@@ -289,17 +310,17 @@ fn a_stuck_plugin_never_holds_the_server() {
     let d = dir("host");
     // « lent » reste coincé plusieurs secondes dans une seule opération de la bibliothèque
     // standard, que rien ne peut interrompre ; « boucle » tourne sans fin en Lua.
-    std::fs::write(
-        d.join("essai.lua"),
+    write_plugin(
+        &d,
+        "essai",
         r#"
-server.on("lent", function() string.find(string.rep("a", 300), ".-.-.-b") server.setMotd("lent fini") end)
-server.on("boucle", function() while true do end end)
-server.on("sain", function(n) server.setMotd("sain " .. n) end)
-server.on("login", function() return "refusé par le plugin" end)
+server.command("lent", function() string.find(string.rep("a", 300), ".-.-.-b") server.setMotd("lent fini") end)
+server.command("boucle", function() while true do end end)
+server.command("sain", function(args) server.setMotd("sain " .. args[1]) end)
+server.registerEvent("PlayerChatEvent", function(event) event:setMessage("relu : " .. event:getMessage()) end)
 "#,
-    )
-    .unwrap();
-    let mut host = PluginHost::new(&d, true, "", 16);
+    );
+    let mut host = PluginHost::new(&d, &data_of(&d), true, "", 16);
     if !host.available() {
         return;
     }
@@ -307,19 +328,21 @@ server.on("login", function() return "refusé par le plugin" end)
     assert_eq!(host.catalog().plugins.len(), 1);
 
     // Plugin en règle : tout se passe comme un appel direct, réponse comprise
-    assert_eq!(host.dispatch("login", &[]), vec![LVal::Str("refusé par le plugin".into())]);
-    host.dispatch("sain", &[LVal::Int(1)]);
+    let state = basalt::json::parse(r#"{"player":"Enzo","message":"bonjour"}"#).unwrap();
+    let out = host.fire("PlayerChatEvent", &state).expect("réponse");
+    assert_eq!(out.get("message").and_then(|m| m.as_str()), Some("relu : bonjour"));
+    host.run_command("sain", &["1"]);
     assert_eq!(host.take_actions(), vec![Action::SetMotd("sain 1".into())]);
 
     // Plugin coincé : le serveur reprend la main en quelques dizaines de millisecondes,
     // et les appels suivants ne l'attendent plus du tout
     let start = Instant::now();
-    host.dispatch("lent", &[]);
+    host.run_command("lent", &[]);
     let first = start.elapsed();
     assert!(first < Duration::from_millis(200), "premier appel : {:?}", first);
     let start = Instant::now();
     for i in 0..200 {
-        host.dispatch("sain", &[LVal::Int(100 + i)]);
+        host.run_command("sain", &[&(100 + i).to_string()]);
         host.run_timers(i as u64);
     }
     let burst = start.elapsed();
@@ -339,11 +362,11 @@ server.on("login", function() return "refusé par le plugin" end)
     // Boucle sans fin : le serveur n'attend pas, le plugin est interrompu, puis désactivé à la troisième
     for _ in 0..3 {
         let start = Instant::now();
-        host.dispatch("boucle", &[]);
+        host.run_command("boucle", &[]);
         assert!(start.elapsed() < Duration::from_millis(200));
         std::thread::sleep(Duration::from_millis(400));
     }
-    host.dispatch("sain", &[LVal::Int(2)]);
+    host.run_command("sain", &["2"]);
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(host.take_actions(), vec![], "un plugin désactivé ne doit plus être appelé");
 }
@@ -459,7 +482,7 @@ fn easyedit_edits_the_world_by_itself() {
     assert_eq!(world.get(4, -58, 4), stone);
     assert_eq!(world.get(5, -58, 4), air);
     // /count stone
-    let said = run(&mut m, &mut world, &mut info, Some(("count", &["stone"])), 0);
+    let said = run(&mut m, &mut world, &mut info, Some(("count", &["stone"])), 2);
     assert_eq!(said, vec!["§a100 blocs.".to_string()]);
     // /undo : le terrain d'origine revient ; /redo le refait
     run(&mut m, &mut world, &mut info, Some(("undo", &[])), 3);
@@ -480,10 +503,23 @@ fn easyedit_edits_the_world_by_itself() {
     std::sync::Arc::make_mut(&mut info.pdata)[0].pos = (100.5, -38.38, 100.5);
     let said = run(&mut m, &mut world, &mut info, Some(("sphere", &["glass", "20"])), 1);
     assert!(said.iter().any(|s| s.contains("en cours")), "{:?}", said);
-    let said = run(&mut m, &mut world, &mut info, None, 4);
+    let said = run(&mut m, &mut world, &mut info, None, 200);
     assert!(said.iter().any(|s| s.contains("Sphère") && s.contains("blocs modifiés")), "{:?}", said);
     let glass = data.default_state("minecraft:glass").unwrap();
     assert_eq!(world.get(100, -40, 100), glass, "centre de la sphère");
+
+    // Un très grand /set (300 000 blocs, plus que l'ancienne limite) : pas de plafond, et le
+    // travail est découpé, sans jamais dépasser le temps d'un appel
+    std::sync::Arc::make_mut(&mut info.pdata)[0].pos = (300.5, -58.38, 300.5);
+    run(&mut m, &mut world, &mut info, Some(("pos1", &[])), 0);
+    std::sync::Arc::make_mut(&mut info.pdata)[0].pos = (399.5, -29.38, 399.5);
+    run(&mut m, &mut world, &mut info, Some(("pos2", &[])), 0);
+    let start = Instant::now();
+    let said = run(&mut m, &mut world, &mut info, Some(("set", &["stone"])), 600);
+    assert!(said.iter().any(|s| s.contains("Remplissage : 300000 blocs modifiés")), "{:?}", said);
+    assert!(!said.iter().any(|s| s.contains("ne s'annule pas")), "{:?}", said);
+    assert_eq!((world.get(300, -60, 300), world.get(399, -31, 399)), (stone, stone));
+    eprintln!("/set de 300 000 blocs : {:?}", start.elapsed());
 
     // La baguette donne une hache en bois ; depuis la console, rien ne se passe
     m.run_command_as("wand", &[], Some("Enzo"));
@@ -507,20 +543,20 @@ local compte = 0
 local boucle = server.everySeconds(0.1, function(t) compte = compte + 1 if compte == 3 then t:stop() end end)
 local plus_tard = server.afterSeconds(1, function() server.log("jamais") end)
 plus_tard:stop()
-server.on("joinn", function() end)
-server.on("quit", function(joueur) server.setMotd("parti:" .. joueur:getName()) end)
+local faute = select(2, pcall(server.registerEvent, "PlayerJionEvent", function() end))
+server.registerEvent("PlayerDisconnectEvent", function(event) server.setMotd("parti:" .. event:getPlayerName() .. ":" .. event:getAddress()) end)
 server.command("etat", function()
   server.broadcast(TextFormat.GREEN .. config.message)
   server.setMotd(table.concat({ config.message, tostring(config.kit), config.diamants, #config.mondes,
     relu.Steve, compte, tostring(boucle:isRunning()), tostring(plus_tard:isRunning()),
-    tostring(server.getPlayer("enzo")) }, "|"))
+    tostring(server.getPlayer("enzo")), tostring(faute:find("PlayerJoinEvent", 1, true) ~= nil) }, "|"))
 end)
 "#;
     let (_, mut m, d) = match run("simple", code, true) {
         Some(r) => r,
         None => return,
     };
-    let yml = std::fs::read_to_string(d.join("essai").join("config.yml")).unwrap();
+    let yml = std::fs::read_to_string(data_of(&d).join("essai").join("config.yml")).unwrap();
     assert!(yml.contains("message: \"Bienvenue !\"") && yml.contains("kit: true") && yml.contains("diamants: 3") && yml.contains("mondes: [\"a\", \"b\"]"), "{}", yml);
     let mut info = Info::default();
     std::sync::Arc::make_mut(&mut info.players).push("Enzo".into());
@@ -533,11 +569,11 @@ end)
     m.run_command("etat", &[]);
     let actions = m.take_actions();
     assert!(actions.contains(&Action::PlayerMessage("Enzo".into(), "§aBienvenue !".into())), "{:?}", actions);
-    assert!(actions.contains(&Action::SetMotd("Bienvenue !|true|3|2|1|3|false|false|Enzo".into())), "{:?}", actions);
+    assert!(actions.contains(&Action::SetMotd("Bienvenue !|true|3|2|1|3|false|false|Enzo|true".into())), "{:?}", actions);
     m.dispatch("disconnect", &[LVal::Str("1.2.3.4:5".into()), LVal::Str("Enzo".into())]);
-    assert!(m.take_actions().contains(&Action::SetMotd("parti:Enzo".into())));
+    assert!(m.take_actions().contains(&Action::SetMotd("parti:Enzo:1.2.3.4:5".into())));
     // L'administrateur change un réglage : il est relu, et les autres restent
-    std::fs::write(d.join("essai").join("config.yml"), "message: Salut\ndiamants: 5 # commentaire\n").unwrap();
+    std::fs::write(data_of(&d).join("essai").join("config.yml"), "message: Salut\ndiamants: 5 # commentaire\n").unwrap();
     let mut m2 = PluginManager::new(&d);
     m2.set_sandbox(true, "", 16);
     m2.load_all(&Info::default(), &[]);
@@ -546,7 +582,7 @@ end)
     m2.run_command("etat", &[]);
     let actions = m2.take_actions();
     assert!(actions.iter().any(|a| matches!(a, Action::SetMotd(s) if s.starts_with("Salut|true|5|2|2|"))), "{:?}", actions);
-    let yml = std::fs::read_to_string(d.join("essai").join("config.yml")).unwrap();
+    let yml = std::fs::read_to_string(data_of(&d).join("essai").join("config.yml")).unwrap();
     assert!(yml.contains("kit: true"), "réglage manquant ajouté : {}", yml);
 }
 
@@ -555,8 +591,8 @@ end)
 fn beginner_examples_work() {
     use basalt::lua::PlayerSnap;
     let d = dir("exemples");
-    for f in ["bienvenue", "spawn", "annonces", "protection", "points"] {
-        std::fs::copy(format!("{}/docs/exemples/{}.lua", env!("CARGO_MANIFEST_DIR"), f), d.join(format!("{}.lua", f))).unwrap();
+    for f in ["Bienvenue", "Spawn", "Annonces", "Protection", "Points", "Regles", "Rubis", "Creatures", "Menus"] {
+        copy_tree(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("exemples").join(f), &d.join(f));
     }
     let mut m = PluginManager::new(&d);
     if !m.available() {
@@ -564,6 +600,7 @@ fn beginner_examples_work() {
     }
     m.set_sandbox(true, "", 16);
     m.load_all(&Info::default(), &[]);
+    assert_eq!(m.plugins.len(), 9, "tous les exemples se chargent");
     let mut info = Info::default();
     for (name, op) in [("Admin", true), ("Lea", false)] {
         std::sync::Arc::make_mut(&mut info.players).push(name.into());
@@ -572,12 +609,13 @@ fn beginner_examples_work() {
     m.set_info(&info, 1);
     m.take_actions();
     // Bienvenue : message, annonce, kit pour un nouveau
-    m.dispatch("join", &[LVal::Player("Lea".into())]);
+    let joined = m.fire("PlayerJoinEvent", r#"{"player":"Lea","joinMessage":"Lea a rejoint la partie"}"#).unwrap();
+    assert!(joined.contains("§eLea vient d'arriver"), "{}", joined);
     m.dispatch("load", &[LVal::Player("Lea".into()), LVal::Bool(true)]);
     let a = m.take_actions();
     assert!(a.contains(&Action::PlayerMessage("Lea".into(), "§aBienvenue sur le serveur !".into())), "{:?}", a);
-    assert!(a.contains(&Action::PlayerMessage("Admin".into(), "§eLea vient d'arriver".into())), "{:?}", a);
     assert!(a.iter().any(|x| matches!(x, Action::PlayerGive(n, i, 8) if n == "Lea" && i == "minecraft:bread")), "{:?}", a);
+    assert!(std::fs::read_to_string(data_of(&d).join("Bienvenue").join("config.yml")).unwrap().starts_with("# Réglages du plugin Bienvenue"));
     // Spawn : refusé à un non-opérateur, enregistré puis utilisé
     m.run_command_as("setspawn", &[], Some("Lea"));
     m.run_command_as("setspawn", &[], Some("Admin"));
@@ -585,18 +623,24 @@ fn beginner_examples_work() {
     let a = m.take_actions();
     assert!(a.contains(&Action::PlayerMessage("Lea".into(), "§cRéservé aux opérateurs.".into())), "{:?}", a);
     assert!(a.contains(&Action::PlayerTeleport("Lea".into(), 100.5, 65.62, 200.5)), "{:?}", a);
-    assert!(std::fs::read_to_string(d.join("spawn").join("spawn.data")).unwrap().contains("y = 64"));
+    assert!(std::fs::read_to_string(data_of(&d).join("Spawn").join("spawn.data")).unwrap().contains("y = 64"));
     // Protection : près du centre, Léa ne casse pas, l'administrateur si
-    let r = m.dispatch("block_break", &[LVal::Player("Lea".into()), LVal::Num(3.0), LVal::Num(64.0), LVal::Num(-5.0), LVal::Str("minecraft:stone".into())]);
-    assert!(r.contains(&LVal::Bool(false)), "{:?}", r);
-    let r = m.dispatch("block_break", &[LVal::Player("Admin".into()), LVal::Num(3.0), LVal::Num(64.0), LVal::Num(-5.0), LVal::Str("minecraft:stone".into())]);
-    assert!(!r.contains(&LVal::Bool(false)), "{:?}", r);
-    // Points : un bloc cassé par Léa dans la zone protégée (compté avant le refus), un autre plus loin
-    m.dispatch("block_break", &[LVal::Player("Lea".into()), LVal::Num(300.0), LVal::Num(64.0), LVal::Num(300.0), LVal::Str("minecraft:dirt".into())]);
+    let near = |who: &str| format!(r#"{{"player":"{}","block":{{"name":"minecraft:stone","x":3,"y":64,"z":-5}},"drops":[]}}"#, who);
+    let r = m.fire("BlockBreakEvent", &near("Lea")).unwrap();
+    assert!(r.contains("\"cancelled\":true"), "{}", r);
+    let r = m.fire("BlockBreakEvent", &near("Admin")).unwrap();
+    assert!(!r.contains("\"cancelled\":true"), "{}", r);
+    // Points (MONITOR) : le bloc refusé à Léa ne compte pas, celui cassé plus loin si
+    m.fire("BlockBreakEvent", r#"{"player":"Lea","block":{"name":"minecraft:dirt","x":300,"y":64,"z":300},"drops":[]}"#);
     m.take_actions();
     m.run_command_as("points", &[], Some("Lea"));
     let a = m.take_actions();
-    assert!(a.iter().any(|x| matches!(x, Action::PlayerMessage(n, t) if n == "Lea" && t.contains("Vous avez 2 points"))), "{:?}", a);
+    assert!(a.iter().any(|x| matches!(x, Action::PlayerMessage(n, t) if n == "Lea" && t.contains("Vous avez 1 points"))), "{:?}", a);
+    // Menus : /jeux ouvre le menu au style du pack (marqueur à la fin du titre)
+    m.run_command_as("jeux", &[], Some("Lea"));
+    let sent = m.take_actions().into_iter().find_map(|a| if let Action::Modify(_, kind, _, _, sheet) = a { (kind == "form").then_some(sheet) } else { None });
+    let sent = sent.expect("menu envoyé");
+    assert!(sent.starts_with("Lea\t") && sent.contains("JEUX§u§0§0§r") && sent.contains("textures/items/bed_red") && sent.contains("0 joueur"), "{}", sent);
     // Annonces : toutes les 10 minutes
     for tick in 1..=12_000 {
         m.run_timers(tick);
@@ -617,7 +661,7 @@ local ok2, why2 = pcall(server.blocks.modify, "minecraft:gravel", { falls = "oui
 server.setMotd(tostring(ok1) .. tostring(ok2) .. (why1:find("valeurs possibles") and "A" or "?") .. (why2:find("attend boolean") and "B" or "?"))
 "#;
     let d = dir("modify");
-    std::fs::write(d.join("essai.lua"), code).unwrap();
+    write_plugin(&d, "essai", code);
     let mut m = PluginManager::new(&d);
     if !m.available() {
         return;
@@ -646,4 +690,239 @@ server.setMotd(tostring(ok1) .. tostring(ok2) .. (why1:find("valeurs possibles")
         ]
     );
     assert_eq!(said, "falsefalseAB");
+}
+
+/// La forme d'un plugin : plugin.yml, code dans src/, fichiers fournis dans resources/,
+/// données dans plugin_data/<nom>/. Les formes d'avant sont refusées, et les données qu'un
+/// ancien plugin gardait dans son dossier sont reprises.
+#[test]
+fn plugins_have_src_resources_and_a_data_folder() {
+    let d = dir("forme");
+    write_plugin(
+        &d,
+        "Boutique",
+        r#"
+local outils = require("outils.texte")
+local copie = server.saveDefaultConfig()
+local config = server.getConfig({ prix = 10, devise = "or" })
+local vieux = server.loadData("ventes", { total = 0 })
+server.setMotd(table.concat({
+  outils.nom, tostring(copie), config.prix, config.devise, tostring(config.nouveau),
+  server.getDataFolder():sub(-15), tostring(server.getResource("aide.txt")),
+  tostring(server.saveResource("aide.txt")), tostring(server.getResource("../plugin.yml")),
+  vieux.total,
+}, "|"))
+"#,
+    );
+    let root = d.join("Boutique");
+    std::fs::create_dir_all(root.join("src").join("outils")).unwrap();
+    std::fs::write(root.join("src").join("outils").join("texte.lua"), r#"return { nom = "outils" }"#).unwrap();
+    std::fs::create_dir_all(root.join("resources")).unwrap();
+    std::fs::write(root.join("resources").join("config.yml"), "# Prix de base\nprix: 25\nnouveau: true\n").unwrap();
+    std::fs::write(root.join("resources").join("aide.txt"), "Tapez /acheter").unwrap();
+    // Données d'une version précédente, rangées dans le dossier du plugin
+    std::fs::write(root.join("ventes.data"), "return { total = 7 }\n").unwrap();
+    // Formes refusées : simple fichier, dossier sans plugin.yml, code hors de src/
+    std::fs::write(d.join("ancien.lua"), r#"server.setMotd("ne doit pas tourner")"#).unwrap();
+    std::fs::create_dir_all(d.join("SansFiche")).unwrap();
+    std::fs::write(d.join("SansFiche").join("main.lua"), r#"server.setMotd("ne doit pas tourner")"#).unwrap();
+    std::fs::create_dir_all(d.join("Racine")).unwrap();
+    std::fs::write(d.join("Racine").join("plugin.yml"), "name: Racine\nversion: 1\nmain: main.lua\n").unwrap();
+    std::fs::write(d.join("Racine").join("main.lua"), r#"server.setMotd("ne doit pas tourner")"#).unwrap();
+
+    let mut m = PluginManager::new(&d);
+    if !m.available() {
+        return;
+    }
+    m.set_sandbox(true, "", 16);
+    m.load_all(&Info::default(), &[]);
+    let names: Vec<&str> = m.plugins.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["Boutique"]);
+    assert_eq!(
+        m.take_actions(),
+        vec![Action::SetMotd("outils|true|25|or|true|-data/Boutique/|Tapez /acheter|true|nil|7".into())]
+    );
+    let data = data_of(&d).join("Boutique");
+    let yml = std::fs::read_to_string(data.join("config.yml")).unwrap();
+    assert!(yml.starts_with("# Prix de base\nprix: 25") && yml.contains("devise: \"or\""), "{}", yml);
+    assert_eq!(std::fs::read_to_string(data.join("aide.txt")).unwrap(), "Tapez /acheter");
+    assert!(data.join("ventes.data").is_file() && !root.join("ventes.data").exists(), "anciennes données reprises");
+    // Le resources/config.yml n'est jamais modifié
+    assert_eq!(std::fs::read_to_string(root.join("resources").join("config.yml")).unwrap(), "# Prix de base\nprix: 25\nnouveau: true\n");
+}
+
+/// Formulaires : la description envoyée au jeu, puis la réponse rendue au plugin (bouton
+/// compté à partir de 1, choix oui/non, valeurs des champs par ordre et par nom, fermeture).
+#[test]
+fn forms_are_described_and_answered() {
+    let code = r#"
+local jeux = server.form("§g§rJEUX", "Où aller ?")
+jeux:button("BEDWARS\n12 joueurs", "textures/ui/jeux/bedwars")
+jeux:button("SKYWARS", "https://exemple.fr/sky.png")
+local prix = server.form("Market")
+prix:button("Potion", nil, "§a10K")
+prix:button("Épée", nil, "un prix beaucoup trop long, coupé")
+jeux:onSubmit(function(joueur, bouton) server.setMotd("bouton " .. bouton .. " par " .. joueur:getName()) end)
+jeux:onClose(function(joueur) server.setMotd("fermé par " .. joueur:getName()) end)
+local sur = server.modal("Sûr ?", "Vraiment ?", "Oui", "Non")
+sur:onSubmit(function(joueur, oui) server.setMotd("modal " .. tostring(oui)) end)
+local fiche = server.customForm("Fiche")
+fiche:label("Bonjour")
+fiche:input("Pseudo", "ton nom", "", "pseudo")
+fiche:toggle("PvP", true)
+fiche:dropdown("Équipe", { "Rouge", "Bleu" }, 2, "equipe")
+fiche:slider("Volume", 0, 10, 1, 5)
+fiche:onSubmit(function(joueur, v) server.setMotd(table.concat({ v.pseudo, tostring(v[3]), v.equipe, v[5], tostring(v[1]) }, "|")) end)
+server.command("menus", function(args, joueur)
+  jeux:send(joueur) sur:send(joueur) fiche:send(joueur)
+end)
+server.command("prix", function(args, joueur) prix:send(joueur) end)
+"#;
+    let (_, mut m, _d) = match run("forms", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    m.run_command_as("menus", &[], Some("Enzo"));
+    let sent: Vec<(String, String)> = m
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| if let Action::Modify(_, kind, id, _, sheet) = a { (kind == "form").then_some((id, sheet)) } else { None })
+        .collect();
+    assert_eq!(sent.len(), 3, "{:?}", sent);
+    let (id1, s1) = &sent[0];
+    assert_eq!(id1, "essai#1");
+    assert_eq!(
+        s1,
+        r#"Enzo	{"type":"form","title":"§g§rJEUX","content":"Où aller ?","buttons":[{"image":{"data":"textures/ui/jeux/bedwars","type":"path"},"text":"BEDWARS\n12 joueurs"},{"image":{"data":"https://exemple.fr/sky.png","type":"url"},"text":"SKYWARS"}]}"#
+    );
+    assert!(sent[1].1.contains(r#""type":"modal""#) && sent[1].1.contains(r#""button1":"Oui""#));
+    let custom = basalt::json::parse(sent[2].1.split_once('\t').unwrap().1).unwrap();
+    assert_eq!(custom.get("content").and_then(|c| c.as_arr()).map(|a| a.len()), Some(5));
+    // Partie droite d'une ligne : en tête, sur 16 octets exactement (§ compte pour 2)
+    m.run_command_as("prix", &[], Some("Enzo"));
+    let sheet = m.take_actions().into_iter().find_map(|a| if let Action::Modify(_, k, _, _, s) = a { (k == "form").then_some(s) } else { None }).unwrap();
+    let v = basalt::json::parse(sheet.split_once('\t').unwrap().1).unwrap();
+    let texts: Vec<String> = v.get("buttons").and_then(|b| b.as_arr()).unwrap().iter().map(|b| b.get("text").and_then(|t| t.as_str()).unwrap().to_string()).collect();
+    assert_eq!(texts[0], "§a10K§r§r§r Potion");
+    assert_eq!(texts[0].len() - "Potion".len(), 16);
+    assert_eq!(&texts[1][..16], "un prix beaucoup");
+    assert_eq!(&texts[1][16..], "Épée");
+    let p = || LVal::Player("Enzo".into());
+    m.dispatch("form_response", &[p(), LVal::Str("essai#1".into()), LVal::Num(1.0)]);
+    m.dispatch("form_response", &[p(), LVal::Str("essai#3".into()), LVal::Bool(false)]);
+    m.dispatch(
+        "form_response",
+        &[p(), LVal::Str("essai#4".into()), LVal::List(vec![LVal::Nil, LVal::Str("Lea".into()), LVal::Bool(true), LVal::Num(0.0), LVal::Num(7.0)])],
+    );
+    let motd = |actions: Vec<Action>| -> Vec<String> { actions.into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).collect() };
+    let mut said = motd(m.take_actions());
+    // Le même formulaire, rouvert puis fermé sans réponse
+    m.run_command_as("menus", &[], Some("Enzo"));
+    m.take_actions();
+    m.dispatch("form_response", &[p(), LVal::Str("essai#1".into()), LVal::Nil]);
+    said.extend(motd(m.take_actions()));
+    assert_eq!(said, vec!["bouton 2 par Enzo", "modal false", "Lea|true|1|7|nil", "fermé par Enzo"]);
+}
+
+#[test]
+fn inventory_items_carry_a_name_and_a_description() {
+    let code = r#"
+local menu = server.inventory("Boutique", 27)
+server.command("remplir", function()
+menu:setItem(1, "minecraft:diamond", 3, { name = "§bDiamant", lore = { "§7Prix : 10", "Clic : acheter" } })
+menu:setItem(2, "minecraft:apple", 1, { name = "Pomme" })
+menu:setItem(3, "minecraft:stone")
+end)
+"#;
+    let (_, mut m, _d) = match run("inventaires", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    m.run_command_as("remplir", &[], Some("Enzo"));
+    let sets: Vec<String> = m.take_actions().into_iter().filter_map(|a| if let Action::Modify(_, k, _, op, s) = a { (k == "menu" && op == "set").then_some(s) } else { None }).collect();
+    assert_eq!(sets, vec!["1\tminecraft:diamond\t3\t§bDiamant\t§7Prix : 10\u{1f}Clic : acheter", "2\tminecraft:apple\t1\tPomme\t", "3\tminecraft:stone\t1"]);
+}
+
+#[test]
+fn data_files_cannot_fill_the_disk_nor_reach_devices() {
+    let code = r#"
+server.command("remplir", function()
+  local bloc = string.rep("x", 1024 * 1024)
+  server.append("gros.txt", bloc)
+  local petits = 0
+  for i = 1, 2500 do if server.write("f" .. i .. ".txt", "a") then petits = petits + 1 end end
+  local ok = 0
+  for i = 1, 100 do if server.append("gros.txt", bloc) then ok = ok + 1 end end
+  local remplace = server.write("gros.txt", "petit")
+  local apres = server.append("f1.txt", bloc)
+  server.setMotd(ok .. "|" .. petits .. "|" .. tostring(remplace) .. "|" .. tostring(apres))
+end)
+server.command("peripheriques", function()
+  local r = {}
+  for _, nom in ipairs({ "con", "NUL.txt", "dossier/aux.json", "com1", "LPT9.log", "console.txt", "nulle.txt" }) do
+    r[#r + 1] = nom .. "=" .. tostring(server.write(nom, "x") == true)
+  end
+  server.setMotd(table.concat(r, ","))
+end)
+"#;
+    let (_, mut m, d) = match run("quota", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    m.run_command("peripheriques", &[]);
+    assert_eq!(
+        m.take_actions(),
+        vec![Action::SetMotd("con=false,NUL.txt=false,dossier/aux.json=false,com1=false,LPT9.log=false,console.txt=true,nulle.txt=true".into())]
+    );
+    m.run_command("remplir", &[]);
+    // 2000 fichiers par lancement (gros.txt et les deux du test précédent compris) ; 64 Mo au plus : après 1 Mo et les
+    // petits fichiers, 62 ajouts d'un Mo passent, pas le suivant ; réécrire un fichier
+    // en plus petit libère la place
+    assert_eq!(m.take_actions(), vec![Action::SetMotd("62|1997|true|true".into())]);
+    let size = std::fs::metadata(data_of(&d).join("essai").join("gros.txt")).map(|m| m.len()).unwrap_or(0);
+    assert_eq!(size, 5);
+}
+
+#[test]
+fn tricks_to_escape_or_choke_the_sandbox_fail() {
+    let code = r#"
+local r = {}
+local function try(name, f)
+  local ok, err = pcall(f)
+  r[#r + 1] = name .. "=" .. (ok and tostring(err) or "erreur")
+end
+-- la table des chaînes : le plugin ne doit pas y trouver de quoi sortir
+try("mt", function() local m = getmetatable("") return type(m) == "table" and (m.__index == string) and rawget(m, "__index") ~= nil and "partagee" or tostring(m) end)
+-- la mémoire : une chaîne géante est refusée sans tuer le serveur
+try("rep", function() return #string.rep("x", 1024 * 1024 * 1024, ",") end)
+try("format", function() return #string.format("%99999999d", 1) end)
+-- les fonctions retirées restent introuvables même par des chemins détournés
+try("debug", function() return tostring(rawget(_G, "debug")) .. tostring(rawget(_G, "package")) .. tostring(rawget(_G, "require")) end)
+try("io", function() return tostring(rawget(_G, "io")) .. tostring(os and os.execute) .. tostring(os and os.remove) end)
+try("loadbin", function() return tostring((load(string.dump(function() end)))) end)
+try("collect", function() return tostring(collectgarbage) end)
+-- remplacer les fonctions de chaînes ne trompe pas les contrôles de chemins du serveur
+try("detour", function()
+  local find, match, gsub, gmatch, sub, lower = string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower
+  string.find = function() return nil end
+  string.match = function(s) return s end
+  string.gsub = function(s) return s, 0 end
+  string.sub = function() return "" end
+  local ok = server.write("../evasion.txt", "x")
+  local ok2 = server.write("a/../../evasion2.txt", "x")
+  string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower = find, match, gsub, gmatch, sub, lower
+  return tostring(ok) .. tostring(ok2)
+end)
+server.setMotd(table.concat(r, ";"))
+"#;
+    let Some((said, _m, _d)) = run("evasion", code, true) else { return };
+    let text = said.join("|");
+    eprintln!("{}", text);
+    assert!(text.contains("rep=erreur"), "{}", text);
+    assert!(text.contains("format=erreur"), "{}", text);
+    assert!(text.contains("debug=nilnil"), "{}", text);
+    assert!(text.contains("detour=falsefalse"), "{}", text);
+    assert!(!data_of(&_d).join("evasion.txt").exists() && !_d.join("evasion2.txt").exists());
+    assert!(text.contains("io=nilnilnil"), "{}", text);
+    assert!(text.contains("loadbin=nil") || text.contains("loadbin=erreur"), "{}", text);
 }

@@ -1,0 +1,6 @@
+name: Rubis
+version: 1.0.0
+main: main.lua
+api: 1
+description: Objets nouveaux : rubis, ragoût, lame
+author: Basalt

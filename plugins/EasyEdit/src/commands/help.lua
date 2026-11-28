@@ -1,5 +1,5 @@
 -- /easyedit : liste des commandes
-local command = require("src.commands.util").command
+local command = require("commands.util").command
 
 command("easyedit", "/easyedit", function(player)
   player:sendMessage("§d— EasyEdit " .. server.plugin.version .. " —")

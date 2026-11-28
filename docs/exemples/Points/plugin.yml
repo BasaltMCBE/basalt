@@ -1,0 +1,11 @@
+name: Points
+version: 1.0.0
+main: main.lua
+api: 1
+description: Un point par bloc cassé, /points
+author: Basalt
+
+commands:
+  points:
+    description: Votre score et le meilleur joueur
+    usage: "/points"

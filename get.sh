@@ -6,7 +6,7 @@
 #   curl -sSfL https://raw.githubusercontent.com/ZoumiSurGithub/basalt/main/get.sh | sh
 #
 # Relancer la même commande (ou ./update.sh) met le serveur à jour. Ne sont jamais touchés :
-# server.properties, le monde, les listes (ops, liste blanche), les clés et vos plugins.
+# server.properties, basalt.yml, le monde, les listes (ops, liste blanche), les clés et vos plugins.
 #
 # Options (après « sh -s -- ») :  -f  réinstalle même si la version est déjà la bonne
 #                                 -v v0.2.0  installe cette version précise
@@ -43,10 +43,17 @@ case "$REPO" in
 esac
 command -v curl >/dev/null 2>&1 || die "curl est introuvable (sudo apt install curl)."
 command -v tar >/dev/null 2>&1 || die "tar est introuvable (sudo apt install tar)."
-[ "$(uname -s)" = "Linux" ] || die "Ce script est prévu pour Linux. Sous Windows, utilisez windows\\Installer.cmd."
-case "$(uname -m)" in
-    x86_64 | amd64) ASSET="basalt-linux-x64.tar.gz" ;;
-    *) die "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" ;;
+OS=$(uname -s)
+case "$OS" in
+    Linux)
+        case "$(uname -m)" in
+            x86_64 | amd64) ASSET="basalt-linux-x64.tar.gz" ;;
+            *) die "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" ;;
+        esac
+        ;;
+    # macOS : une seule archive pour les Mac à processeur Apple (M1…) et les Mac Intel
+    Darwin) ASSET="basalt-macos.tar.gz" ;;
+    *) die "Ce script est prévu pour Linux et macOS. Sous Windows, utilisez windows\\Installer.cmd." ;;
 esac
 [ -w . ] || die "Le dossier courant n'est pas accessible en écriture."
 
@@ -128,35 +135,48 @@ if [ -d "$SRC/data" ]; then
     rm -rf ./data
     mv ./data.new ./data
 fi
-# Plugins : ceux fournis en dossier (EasyEdit…) suivent la version ; vos fichiers ne sont pas écrasés
+# Plugins fournis (EasyEdit…) : leur code suit la version ; leurs données sont dans
+# plugin_data/, jamais touché. Vos propres plugins ne sont pas modifiés.
 mkdir -p plugins
 if [ -d "$SRC/plugins" ]; then
-    for f in "$SRC"/plugins/*.lua; do
-        [ -e "$f" ] || continue
-        [ -e "plugins/$(basename "$f")" ] || cp "$f" plugins/
-    done
     for d in "$SRC"/plugins/*/; do
         [ -f "$d/plugin.yml" ] || continue
-        mkdir -p "plugins/$(basename "$d")"
-        cp -r "$d". "plugins/$(basename "$d")/"
+        t="plugins/$(basename "$d")"
+        # Code de la version précédente (main.lua et generators/ à la racine, ou src/)
+        rm -rf "$t/src" "$t/resources" "$t/main.lua" "$t/generators"
+        mkdir -p "$t"
+        cp -r "$d". "$t/"
     done
 fi
-for f in start.sh update.sh README.md CHANGELOG.md LICENSE LICENCE-Lua.txt liblua5.4.so.0 basalt.service; do
+for f in start.sh update.sh Basalt.command README.md CHANGELOG.md LICENSE LICENCE-Lua.txt liblua5.4.so.0 liblua.5.4.dylib basalt.service; do
     [ -f "$SRC/$f" ] && cp "$SRC/$f" "./$f"
 done
 [ -f start.sh ] && chmod 755 start.sh
 [ -f update.sh ] && chmod 755 update.sh
+[ -f Basalt.command ] && chmod 755 Basalt.command
+# macOS : un fichier téléchargé par un navigateur porte la marque « venu d'Internet », qui
+# fait refuser un programme non signé par Apple ; curl ne la pose pas, mais on l'enlève au cas
+# où l'archive serait passée par un navigateur
+if [ "$OS" = Darwin ] && command -v xattr >/dev/null 2>&1; then
+    for f in basalt liblua.5.4.dylib Basalt.command start.sh update.sh; do
+        [ -e "$f" ] && xattr -d com.apple.quarantine "$f" 2>/dev/null || true
+    done
+fi
 [ -d "$SRC/docs" ] && { rm -rf ./docs; cp -r "$SRC/docs" ./docs; }
 printf '%s\n' "$VERSION" > .version
 
 # Lua 5.4 (pour les plugins) est livré avec le serveur ; à défaut, celui du système sert
 HAS_LUA=0
-for lib in ./liblua5.4.so.0 /usr/lib/*/liblua5.4.so* /usr/lib/liblua5.4.so* /usr/lib64/liblua*5.4* /usr/local/lib/liblua*5.4*; do
+for lib in ./liblua5.4.so.0 ./liblua.5.4.dylib /usr/lib/*/liblua5.4.so* /usr/lib/liblua5.4.so* /usr/lib64/liblua*5.4* /usr/local/lib/liblua*5.4* /opt/homebrew/lib/liblua*5.4* /opt/local/lib/liblua*5.4*; do
     [ -e "$lib" ] && HAS_LUA=1
 done
 if [ "$HAS_LUA" = 0 ]; then
     warn "Lua 5.4 est absent : les plugins ne se chargeront pas. Installez-le avec :"
-    warn "    sudo apt install liblua5.4-0"
+    if [ "$OS" = Darwin ]; then
+        warn "    brew install lua"
+    else
+        warn "    sudo apt install liblua5.4-0"
+    fi
 fi
 
 # Plans officiels des structures (villages, avant-postes, cités antiques, ruines de piste) :
@@ -218,5 +238,6 @@ fi
 
 ok "Basalt $VERSION est prêt."
 say "Démarrer le serveur :   ./start.sh"
+if [ "$OS" = Darwin ]; then say "(ou double-cliquez sur Basalt.command dans le Finder)"; fi
 say "Mettre à jour plus tard : ./update.sh"
 say "Ports à ouvrir : 19132/tcp et 19140/udp"

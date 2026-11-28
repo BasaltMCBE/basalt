@@ -133,6 +133,24 @@ mod dl {
         "liblua.5.4.dylib\0",
         "liblua.so\0",
         "liblua.dylib\0",
+        // macOS : Homebrew (processeurs Apple, puis Intel) et MacPorts installent hors des
+        // dossiers où le système cherche de lui-même
+        #[cfg(target_os = "macos")]
+        "/opt/homebrew/opt/lua/lib/liblua.5.4.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/opt/homebrew/lib/liblua.5.4.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/opt/homebrew/lib/liblua.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/usr/local/opt/lua/lib/liblua.5.4.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/usr/local/lib/liblua.5.4.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/usr/local/lib/liblua.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/opt/local/lib/liblua.5.4.dylib\0",
+        #[cfg(target_os = "macos")]
+        "/opt/local/lib/liblua.dylib\0",
     ];
     /// Ouvre une bibliothèque (nom terminé par \0) ; nul si elle est absente.
     pub unsafe fn open(name: &str) -> *mut c_void {
@@ -252,7 +270,15 @@ impl Api {
                 h = dl::open(name);
             }
             if h.is_null() {
-                return Err("bibliothèque Lua 5.4 introuvable".into());
+                // (la marche à suivre dépend du système)
+                let hint = if cfg!(target_os = "macos") {
+                    "installez-la avec « brew install lua » (https://brew.sh), ou placez liblua.5.4.dylib à côté de basalt"
+                } else if cfg!(windows) {
+                    "lua54.dll doit se trouver à côté de basalt.exe"
+                } else {
+                    "installez-la avec « sudo apt install liblua5.4-0 », ou placez liblua5.4.so.0 à côté de basalt"
+                };
+                return Err(format!("bibliothèque Lua 5.4 introuvable : {}", hint));
             }
             let api = Api {
                 newstate: sym!(h, "luaL_newstate"),
@@ -912,6 +938,15 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
     }
 }
 
+/// `server.millis()` : une horloge murale en millisecondes (seul l'écart entre deux valeurs
+/// compte), pour mesurer une durée ou découper un long travail en tranches.
+unsafe extern "C" fn l_millis(l: L) -> c_int {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0;
+    (ctx(l).api.pushnumber)(l, ms);
+    1
+}
+
 /// `server.blockName(état)` : nom du bloc d'un état (« minecraft:stone »).
 unsafe extern "C" fn l_block_name(l: L) -> c_int {
     let c = ctx(l);
@@ -1198,20 +1233,58 @@ impl Drop for Plugin {
 /// Plugin repéré sur le disque, avant chargement.
 struct Found {
     manifest: Manifest,
-    /// Dossier du plugin : son code et ses données
+    /// Dossier du plugin : plugin.yml, src/ et resources/
     dir: PathBuf,
-    /// Fichier principal
+    /// Fichier principal (dans src/)
     script: PathBuf,
+    /// Dossier de ses données : plugin_data/<nom>/
+    data: PathBuf,
 }
 
 pub struct PluginManager {
     api: Option<&'static Api>,
     dir: PathBuf,
+    /// Dossier des données des plugins (`plugin_data/`)
+    data_dir: PathBuf,
     pub plugins: Vec<Plugin>,
     /// Bac à sable actif pour tous les plugins sauf ceux de `trusted`
     sandbox: bool,
     trusted: Vec<String>,
     memory_limit: usize,
+}
+
+/// Dossier des données quand le serveur n'en donne pas (tests) : à côté du dossier des
+/// plugins, `<dossier>-data`.
+fn default_data_dir(plugins: &Path) -> PathBuf {
+    let name = plugins.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "plugins".into());
+    plugins.with_file_name(format!("{}-data", name))
+}
+
+/// Les fichiers qu'un plugin des versions précédentes gardait dans son propre dossier
+/// (config.yml, *.data) passent dans plugin_data/<nom>/, une fois.
+fn adopt_old_data(root: &Path, data: &Path) {
+    if data.exists() {
+        return;
+    }
+    let old: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<PathBuf>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            name == "config.yml" || name.ends_with(".data")
+        })
+        .collect();
+    if old.is_empty() || std::fs::create_dir_all(data).is_err() {
+        return;
+    }
+    for f in old {
+        let target = data.join(f.file_name().unwrap());
+        if std::fs::rename(&f, &target).or_else(|_| std::fs::copy(&f, &target).map(|_| ())).is_ok() {
+            info!("Données de plugin déplacées : {} -> {}", f.display(), target.display());
+        }
+    }
 }
 
 impl PluginManager {
@@ -1224,7 +1297,12 @@ impl PluginManager {
                 None
             }
         };
-        PluginManager { api, dir: dir.to_path_buf(), plugins: Vec::new(), sandbox: true, trusted: Vec::new(), memory_limit: 64 * 1024 * 1024 }
+        PluginManager { api, dir: dir.to_path_buf(), data_dir: default_data_dir(dir), plugins: Vec::new(), sandbox: true, trusted: Vec::new(), memory_limit: 64 * 1024 * 1024 }
+    }
+
+    /// Dossier des données des plugins (`plugin_data/` à côté de server.properties).
+    pub fn set_data_dir(&mut self, dir: &Path) {
+        self.data_dir = dir.to_path_buf();
     }
 
     /// Règle la protection : `sandbox` l'active, `trusted` nomme les plugins qui en sont
@@ -1240,47 +1318,63 @@ impl PluginManager {
         self.api.is_some()
     }
 
-    /// Charge `plugins/*.lua` et `plugins/<nom>/main.lua`.
+    /// Charge les plugins : `plugins/<nom>/plugin.yml` et `plugins/<nom>/src/<main>`.
     pub fn load_all(&mut self, info: &Info, constants: &[(&'static str, LVal)]) {
         let api = match self.api {
             Some(a) => a,
             None => return,
         };
         let _ = std::fs::create_dir_all(&self.dir);
-        // 1. Inventaire : dossiers avec plugin.yml, dossiers avec main.lua, simples fichiers .lua
+        // 1. Inventaire : un plugin est un dossier avec plugin.yml, son code dans src/ et ses
+        // fichiers par défaut dans resources/. Les formes d'avant sont refusées, avec la marche
+        // à suivre.
         let mut found: Vec<Found> = Vec::new();
         let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         entries.sort();
+        const LAYOUT: &str = "attendu : plugins/<Nom>/plugin.yml, plugins/<Nom>/src/main.lua et, au besoin, plugins/<Nom>/resources/ (voir docs/PLUGINS.md)";
         for p in entries {
             let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let candidate = if p.is_dir() && p.join("plugin.yml").is_file() {
-                let source = match std::fs::read_to_string(p.join("plugin.yml")) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        error!("Plugin {} : plugin.yml illisible ({})", stem, e);
-                        continue;
-                    }
-                };
-                match Manifest::parse(&source) {
-                    Ok(m) => {
-                        let script = p.join(&m.main);
-                        if !script.is_file() {
-                            error!("Plugin {} : fichier principal « {} » introuvable", m.name, m.main);
-                            continue;
-                        }
-                        Found { manifest: m, dir: p.clone(), script }
-                    }
-                    Err(e) => {
-                        error!("Plugin {} : plugin.yml refusé — {}", stem, e);
-                        continue;
-                    }
+            if p.is_file() {
+                if p.extension().map(|x| x == "lua").unwrap_or(false) {
+                    error!("Plugin {} non chargé : un plugin n'est plus un simple fichier .lua — {}", stem, LAYOUT);
                 }
-            } else if p.is_dir() && p.join("main.lua").is_file() {
-                Found { manifest: Manifest::implicit(&stem, "main.lua"), dir: p.clone(), script: p.join("main.lua") }
-            } else if p.is_file() && p.extension().map(|x| x == "lua").unwrap_or(false) {
-                Found { manifest: Manifest::implicit(&stem, "main.lua"), dir: self.dir.join(&stem), script: p.clone() }
-            } else {
                 continue;
+            }
+            if !p.is_dir() || stem.starts_with('.') {
+                continue;
+            }
+            if !p.join("plugin.yml").is_file() {
+                let has_code = p.join("main.lua").is_file() || p.join("src").is_dir();
+                if has_code {
+                    error!("Plugin {} non chargé : plugin.yml manquant — {}", stem, LAYOUT);
+                }
+                continue;
+            }
+            let source = match std::fs::read_to_string(p.join("plugin.yml")) {
+                Ok(s) => s,
+                Err(e) => {
+                    error!("Plugin {} : plugin.yml illisible ({})", stem, e);
+                    continue;
+                }
+            };
+            let candidate = match Manifest::parse(&source) {
+                Ok(m) => {
+                    let script = p.join("src").join(&m.main);
+                    if !script.is_file() {
+                        if p.join(&m.main).is_file() {
+                            error!("Plugin {} non chargé : le code doit être dans src/ (déplacez {} dans src/{}, et les modules avec lui) — {}", m.name, m.main, m.main, LAYOUT);
+                        } else {
+                            error!("Plugin {} : fichier principal « src/{} » introuvable", m.name, m.main);
+                        }
+                        continue;
+                    }
+                    let data = self.data_dir.join(&m.name);
+                    Found { manifest: m, dir: p.clone(), script, data }
+                }
+                Err(e) => {
+                    error!("Plugin {} : plugin.yml refusé — {}", stem, e);
+                    continue;
+                }
             };
             if !manifest::valid_name(&candidate.manifest.name) {
                 error!("Plugin {} : nom invalide (lettres, chiffres, _ et - seulement)", candidate.manifest.name);
@@ -1369,7 +1463,8 @@ impl PluginManager {
             let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 28] = [
+            let funcs: [(&str, CFn); 29] = [
+                ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
                 ("teleportNpc\0", l_npc_teleport),
@@ -1423,15 +1518,22 @@ impl PluginManager {
             (api.setglobal)(state, "server\0".as_ptr() as *const c_char);
 
             {
-                // Dossier réservé au plugin : le seul où il peut lire et écrire
-                let own = found.dir.clone();
-                let _ = std::fs::create_dir_all(&own);
-                let mut prefix = own.to_string_lossy().replace('\\', "/");
-                if !prefix.ends_with('/') {
-                    prefix.push('/');
+                // Dossiers du plugin : son code (src/), ses fichiers par défaut (resources/) et
+                // ses données (plugin_data/<nom>/, le seul où il peut écrire)
+                adopt_old_data(&found.dir, &found.data);
+                let _ = std::fs::create_dir_all(&found.data);
+                let slash = |p: &Path| {
+                    let mut t = p.to_string_lossy().replace('\\', "/");
+                    if !t.ends_with('/') {
+                        t.push('/');
+                    }
+                    t
+                };
+                for (path, global) in [(found.dir.join("src"), "__basalt_src\0"), (found.dir.join("resources"), "__basalt_res\0"), (found.data.clone(), "__basalt_data\0")] {
+                    let text = slash(&path);
+                    (api.pushlstring)(state, text.as_ptr() as *const c_char, text.len());
+                    (api.setglobal)(state, global.as_ptr() as *const c_char);
                 }
-                (api.pushlstring)(state, prefix.as_ptr() as *const c_char, prefix.len());
-                (api.setglobal)(state, "__basalt_dir\0".as_ptr() as *const c_char);
                 (api.pushboolean)(state, protected as c_int);
                 (api.setglobal)(state, "__basalt_protected\0".as_ptr() as *const c_char);
                 plugin.arm(LOAD_BUDGET_MS);

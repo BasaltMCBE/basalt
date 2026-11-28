@@ -18,7 +18,7 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `src/item/` | `Item` (base de tous les objets), `Tool`, `Armor`, `Food` (`consumable.rs`), usure (`durable.rs`), `VanillaItems` ; `ItemStack` (une pile) |
 | `src/world/` | `World` : le monde, ses blocs modifiés et leur sauvegarde ; `vanilla.rs` : terrain à la manière du jeu ; `structures.rs` : villages, temples, mines, avant-postes, cités antiques, ruines de piste, chambres des épreuves, butin, `/locate` ; `liquid.rs` : écoulement de l'eau et de la lave ; `generator.rs` : terrain plat, premier terrain, choix du générateur |
 | `src/permission/` | `Permission`, règles par défaut, liste des opérateurs |
-| `src/utils/` | journal (`log.rs`), `server.properties` (`config.rs`), JSON et base64 (`json.rs`), YAML (`yaml.rs`), compression et décompression (`deflate.rs`, `inflate.rs`) |
+| `src/utils/` | journal (`log.rs`), `server.properties` et `basalt.yml` (`config.rs`), JSON et base64 (`json.rs`), YAML (`yaml.rs`), compression et décompression (`deflate.rs`, `inflate.rs`) |
 | `src/security/` | authentification Xbox (`auth.rs`), SHA-2 et signatures (`crypto.rs`), clé du serveur (`identity.rs`) |
 | `src/network/` | NetherNet : signalisation HTTP (`signaling.rs`), liaison WebRTC (`nethernet.rs`, sur son propre fil : `nethernet_thread.rs`), côté joueur pour les outils (`nethernet_client.rs`) ; transport de test (`transport.rs`) ; fragments (`framing.rs`) |
 | `src/network/protocol/versions.rs` | versions acceptées et différences entre protocoles |
@@ -63,10 +63,12 @@ Si la compilation d'une version échoue : corrigez, enregistrez, et publiez le n
 
 Tests sur GitHub : à chaque envoi sur une branche, les tests rapides (sans connexion) ;
 pour une étiquette `v…`, tous les tests, y compris ceux de bout en bout avec de vrais
-joueurs simulés. Les tests et les deux compilations (Linux, Windows) tournent en même
-temps ; rien n'est publié, ni pour Linux ni pour Windows, si un test échoue.
+joueurs simulés. Les tests et les trois compilations (Linux, Windows, macOS) tournent en
+même temps ; rien n'est publié si un test Linux échoue. Les tests rapides tournent aussi sous
+macOS, à part : ils signalent ce qui ne marcherait que sous Linux, sans bloquer la publication.
 
-GitHub compile Basalt pour Linux et Windows et publie les archives ; `get.sh` et
+GitHub compile Basalt pour Linux, Windows et macOS (un seul exécutable pour les Mac à
+processeur Apple et Intel, avec Lua) et publie les archives ; `get.sh` et
 `update.sh` installent toujours la dernière. Chaque envoi sur la branche `dev` publie la
 préversion `dev-latest` (`./update.sh -v dev`).
 

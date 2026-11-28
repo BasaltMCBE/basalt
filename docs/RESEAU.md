@@ -14,7 +14,7 @@ peuvent être connectés en même temps.
 | 2259 | préversion 1.26.70 | octet ajouté à la fin de `NetworkSettings` |
 
 Les préversions intermédiaires (protocoles entre ces numéros) sont aussi acceptées.
-Dans `server.properties` :
+Dans `basalt.yml`, section `versions` :
 
 - `min-protocol` et `max-protocol` bornent les versions acceptées ;
 - `game-version` et `protocol` indiquent la version annoncée dans la liste des serveurs.
@@ -22,7 +22,7 @@ Dans `server.properties` :
 Les versions antérieures à 1.26.60 sont refusées : le jeu affiche qu'il doit être mis à
 jour. La 1.26.60 a changé l'écriture des objets, des données d'entité et de plusieurs
 paquets, et seuls les formats 1.26.60 et plus ont été relevés. Un `min-protocol` plus
-bas dans `server.properties` est relevé à 2225 au démarrage. Pour en ajouter
+bas est relevé à 2225 au démarrage. Pour en ajouter
 une, il faut décrire ses différences dans `src/network/protocol/versions.rs` et les appliquer dans
 `src/network/protocol/bedrock/`. À chaque nouvelle version du jeu, la même opération est nécessaire.
 
@@ -44,15 +44,15 @@ la seule partie du serveur qui a des dépendances.
 
 | Port | Rôle |
 |---|---|
-| `server-port` (19132) en TCP | signalisation NetherNet (HTTP) |
-| `nethernet-udp-port` (19140) en UDP | liaison WebRTC de NetherNet |
+| `server-port` (19132, `server.properties`) en TCP | signalisation NetherNet (HTTP) |
+| `udp-port` (19140, `basalt.yml`) en UDP | liaison WebRTC de NetherNet |
 
 Les deux doivent être ouverts (et redirigés sur la box pour un serveur public, avec
-`public-ip` renseigné dans `server.properties`). Le port 19132 en UDP ne sert plus.
+`public-ip` renseigné dans `basalt.yml`, section `network`). Le port 19132 en UDP ne sert plus.
 
 **Transport de test.** Les tests de bout en bout et quelques outils locaux utilisent une
 liaison TCP toute simple (`src/network/transport.rs`), limitée à la machine du serveur. Elle
-ne s'ouvre que par programme : aucun réglage de `server.properties` ne l'active, et un
+ne s'ouvre que par programme : aucun réglage ne l'active, et un
 serveur lancé normalement ne l'écoute pas. `cargo build --release --no-default-features`
 compile Basalt sans NetherNet : il ne reste alors que ce transport, pour les tests.
 
@@ -60,7 +60,7 @@ compile Basalt sans NetherNet : il ne reste alors que ce transport, pour les tes
 premier démarrage dans `server-identity.key` : gardez ce fichier secret et conservez-le,
 sinon les joueurs reverront la demande de confiance. Son empreinte est affichée au démarrage.
 
-**Sécurité.** Avec `xbox-auth=true`, l'offre de connexion est vérifiée avant toute
+**Sécurité.** Avec `xbox-auth=on`, l'offre de connexion est vérifiée avant toute
 négociation (jeton Xbox et signature qui le lie à la liaison chiffrée), et le login doit
 ensuite porter la même clé : le login d'un autre joueur ne peut pas être rejoué. Avec
 NetherNet, le chiffrement propre à Minecraft n'est pas utilisé : DTLS chiffre la liaison.
@@ -77,7 +77,7 @@ limite est déconnecté sur-le-champ ; la raison est écrite dans la console
 | Paquet énorme envoyé par fragments | 3 Mo au plus pendant le login, 512 Ko ensuite |
 | « Bombe » de décompression | la décompression s'arrête à la même limite |
 | Rafale de paquets | 300 lots par seconde et par joueur, 6 Mo/s de données |
-| Connexions en masse depuis une adresse | `max-connections-per-ip` (5 par défaut) |
+| Connexions en masse depuis une adresse | `max-connections-per-ip` (section `network` de `basalt.yml`, 5 par défaut) |
 | Connexion ouverte qui ne fait rien | 10 s pour s'identifier, 90 s pour entrer en jeu |
 | Bug du serveur déclenché par un paquet | l'erreur est interceptée : seul ce joueur est déconnecté |
 
@@ -86,7 +86,7 @@ bombe de décompression, inondation, limite par adresse.
 
 Autres protections :
 
-- **Échanges chiffrés.** La liaison NetherNet est chiffrée par DTLS. Avec `xbox-auth=true`,
+- **Échanges chiffrés.** La liaison NetherNet est chiffrée par DTLS. Avec `xbox-auth=on`,
   l'offre de connexion porte le jeton Xbox du joueur et une signature qui le lie à cette
   liaison : un login intercepté puis rejoué ne mène à rien.
 - **Fabrication vérifiée.** Le résultat annoncé par le jeu doit venir d'une vraie recette
@@ -103,12 +103,12 @@ Ce qu'elles ne couvrent pas :
 
 ## Authentification Xbox
 
-Avec `xbox-auth=true` (valeur par défaut), seuls les joueurs connectés à leur compte
+Avec `xbox-auth=on` (valeur par défaut), seuls les joueurs connectés à leur compte
 Microsoft entrent, et leur pseudo est celui que Mojang certifie.
 
-Exception pour les tests : avec `local-bots=true`, des joueurs simulés peuvent entrer sans
+Exception pour les tests : avec `local-bots: true` (section `players` de `basalt.yml`), des joueurs simulés peuvent entrer sans
 compte, mais seulement depuis la machine du serveur (adresse 127.x.x.x) et avec un pseudo
-qui commence par « Bot ». Laissez `local-bots=false` en temps normal.
+qui commence par « Bot ». Laissez `local-bots: false` en temps normal.
 
 Ce que le serveur vérifie à chaque login :
 
@@ -126,7 +126,7 @@ Les clés de Mojang sont téléchargées en HTTPS au démarrage, avec la command
 rafraîchies toutes les 30 minutes et gardées dans `auth-keys.json` pour les
 redémarrages hors ligne. Seules des adresses `https://…minecraft-services.net`
 sont acceptées. Tant qu'aucune clé n'est disponible, les joueurs sont refusés avec
-un message explicite. `auth-keys-file` permet de fournir un fichier de clés à la main.
+un message explicite. `auth-keys-file` (section `players` de `basalt.yml`) permet de fournir un fichier de clés à la main.
 
 La vérification des signatures est écrite dans `src/security/crypto.rs` (SHA-256, SHA-384,
 RSA, ECDSA P-384) et comparée à OpenSSL sur plusieurs centaines de signatures
@@ -136,12 +136,12 @@ publiques ; il ne manipule aucun secret.
 Vérifié avec de vrais comptes Xbox (jeu 1.26.63 à 1.26.66). Seul le jeton introduit en
 2025 est accepté, pas l'ancienne chaîne de certificats.
 
-Si l'authentification bloque vos essais, mettez `xbox-auth=false` : le serveur
+Si l'authentification bloque vos essais, mettez `xbox-auth=off` dans `server.properties` : le serveur
 l'indique alors clairement au démarrage, et les pseudos ne sont plus vérifiés.
 
 ## Dépannage
 
-Mettez `debug-packets=true` dans `server.properties`, relancez le serveur et
+Mettez `packets: true` dans la section `debug` de `basalt.yml`, relancez le serveur et
 reconnectez-vous. Tout ce que la console affiche est aussi enregistré dans
 `logs/latest.log` (l'exécution précédente dans `logs/previous.log`) : c'est ce
 fichier qu'il faut transmettre. Il indique chaque étape : ping reçu, ouverture de
@@ -149,17 +149,17 @@ la connexion, version annoncée par le jeu, paquets échangés, et à quelle ét
 connexion s'est terminée.
 
 **Réglages de secours.** Si un joueur est replacé à tort, ou se déconnecte quand un autre
-joueur apparaît, `movement-check=false` et `show-players=false` désactivent ces fonctions
+joueur apparaît, `movement-check: false` et `show-players: false` (section `players` de `basalt.yml`) désactivent ces fonctions
 le temps de corriger.
 
-## Beaucoup de joueurs : `nethernet-threads`
+## Beaucoup de joueurs : `threads`
 
 Un fil lit, déchiffre et envoie le trafic NetherNet de ses joueurs. Mesuré sur un Ryzen 9
 9900X avec des joueurs simulés qui courent, cassent et se battent : un fil sature vers
 250 joueurs (envoi, chiffrement et lecture l'occupent à plein, et les paquets prennent du
 retard alors que la boucle du jeu reste à 20 ticks par seconde).
 
-Par défaut (`nethernet-threads=auto`), Basalt prend un fil pour 150 places de `max-players`,
+Par défaut (`threads: auto`, section `network` de `basalt.yml`), Basalt prend un fil pour 150 places de `max-players`,
 sans dépasser la moitié des cœurs de la machine : 1 fil pour 20 places, 4 pour 520. Un
 nombre (de 1 à 16) impose le nombre de fils.
 

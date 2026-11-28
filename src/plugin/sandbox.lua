@@ -1,31 +1,42 @@
 -- Préambule des plugins Basalt, exécuté dans chaque plugin avant son propre code.
 --
--- 1. Il complète l'objet `server` : fichiers du plugin, heure, alias.
+-- 1. Il complète l'objet `server` : fichiers du plugin (données dans plugin_data/<nom>/,
+--    fichiers fournis dans resources/), heure, alias.
 -- 2. Pour un plugin protégé, il ne laisse ensuite que ce que le serveur donne : `server`,
 --    le langage Lua de base (string, table, math, utf8, coroutine) et `require` pour les
 --    propres fichiers du plugin. Tout le reste disparaît (io, os, debug, package, load…).
-local dir = __basalt_dir
+local src = __basalt_src
+local res = __basalt_res
+local data = __basalt_data
 local protected = __basalt_protected
-__basalt_dir = nil
-__basalt_protected = nil
+__basalt_src, __basalt_res, __basalt_data, __basalt_protected = nil, nil, nil, nil
 
 local io_open = io.open
 local os_time, os_date, os_clock = os.time, os.date, os.clock
 local real_loadfile = loadfile
 local real_load = load
 
--- Nom de fichier donné par le plugin -> chemin dans son dossier, ou nil s'il en sort
-local function inside(name)
+-- Les fonctions de chaînes, prises avant que le plugin ne puisse les remplacer : la table
+-- `string` est la sienne (c'est aussi celle des méthodes `nom:find(...)`), et un plugin qui
+-- y mettrait un faux `find` ne doit pas tromper les contrôles ci-dessous.
+local s_find, s_match, s_gsub, s_gmatch, s_sub, s_lower = string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower
+
+-- Nom de fichier donné par le plugin -> chemin sous `base`, ou nil s'il en sort
+local function inside(base, name)
   if type(name) ~= "string" or name == "" or #name > 200 then return nil end
-  name = name:gsub("\\", "/")
-  if name:sub(1, 1) == "/" or name:find("..", 1, true) or name:find(":", 1, true) then return nil end
-  if not name:match("^[%w%._%-/ ]+$") then return nil end
-  return dir .. name
+  name = s_gsub(name, "\\", "/")
+  if s_sub(name, 1, 1) == "/" or s_find(name, "..", 1, true) or s_find(name, ":", 1, true) then return nil end
+  if not s_match(name, "^[%w%._%-/ ]+$") then return nil end
+  -- (noms réservés de Windows : « con », « nul », « com1 »… désignent des périphériques,
+  -- avec ou sans extension, dans n'importe quel dossier)
+  for part in s_gmatch(name, "[^/]+") do
+    local stem = s_gsub(s_match(s_lower(part), "^([^%.]*)"), "%s+$", "")
+    if stem == "con" or stem == "prn" or stem == "aux" or stem == "nul" or s_match(stem, "^com%d$") or s_match(stem, "^lpt%d$") then return nil end
+  end
+  return base .. name
 end
 
--- Fichiers du plugin (dans plugins/<nom>/ uniquement)
-function server.read(name)
-  local path = inside(name)
+local function read_file(path)
   if not path then return nil end
   local f = io_open(path, "rb")
   if not f then return nil end
@@ -34,20 +45,58 @@ function server.read(name)
   return text
 end
 
--- Écrit ou complète un fichier du plugin ; faux si le nom sort de son dossier.
-local function put(name, text, mode)
-  local path = inside(name)
+-- Place disque : au plus QUOTA octets dans les fichiers que le plugin écrit (taille de
+-- chacun relevée à la première écriture), et au plus MAX_FILES fichiers différents par
+-- lancement. Un plugin qui écrit en boucle ne remplit pas le disque du serveur.
+local QUOTA, MAX_FILES = 64 * 1024 * 1024, 2000
+local sizes, used, files = {}, 0, 0
+local function write_file(path, text, mode)
   if not path then return false end
+  text = tostring(text)
+  local before = sizes[path]
+  if before == nil then
+    if files >= MAX_FILES then return false end
+    local f = io_open(path, "rb")
+    before = f and f:seek("end") or 0
+    if f then f:close() end
+  end
+  local after = mode == "ab" and before + #text or #text
+  if used - (sizes[path] or 0) + after > QUOTA then return false end
   local f = io_open(path, mode)
   if not f then return false end
-  f:write(tostring(text))
+  f:write(text)
   f:close()
+  if sizes[path] == nil then files = files + 1 end
+  used = used - (sizes[path] or 0) + after
+  sizes[path] = after
   return true
 end
 
--- Fichiers du plugin : `write` remplace le contenu, `append` ajoute à la fin.
-function server.write(name, text) return put(name, text, "wb") end
-function server.append(name, text) return put(name, text, "ab") end
+-- Dossier des données du plugin (plugin_data/<nom>/) : le seul où il écrit.
+function server.getDataFolder() return data end
+
+-- Fichiers de données (dans plugin_data/<nom>/ uniquement) : `read` lit, `write` remplace
+-- le contenu, `append` ajoute à la fin. Faux (ou nil) si le nom sort du dossier.
+function server.read(name) return read_file(inside(data, name)) end
+function server.write(name, text) return write_file(inside(data, name), text, "wb") end
+function server.append(name, text) return write_file(inside(data, name), text, "ab") end
+
+-- Fichiers fournis avec le plugin, dans son dossier resources/ (lecture seule).
+function server.getResource(name) return read_file(inside(res, name)) end
+
+-- Copie resources/<nom> dans le dossier des données ; un fichier déjà là est gardé, sauf si
+-- `replace` est vrai. Vrai si le fichier est (désormais) dans le dossier des données.
+function server.saveResource(name, replace)
+  local target = inside(data, name)
+  if not target then return false end
+  if not replace and read_file(target) then return true end
+  local text = server.getResource(name)
+  if not text then return false end
+  return write_file(target, text, "wb")
+end
+
+-- Copie resources/config.yml dans le dossier des données s'il n'y est pas encore.
+function server.saveDefaultConfig() return server.saveResource("config.yml", false) end
 
 -- Heure
 function server.time() return os_time() end
@@ -74,7 +123,8 @@ local REMOVED = {
   position = "server.getPlayer(pseudo):getPosition()",
   motd = "server.getMotd()",
   set_motd = "server.setMotd(texte)",
-  connect = "server.on(événement, fonction)",
+  connect = "un écouteur de PlayerPreLoginEvent (server.registerEvents)",
+  on = "les événements : server.registerEvents(écouteur), avec des méthodes comme onPlayerJoin(event) (voir docs/PLUGINS.md, « Événements »)",
   getPluginManager = "server.registerEvents(écouteur)",
 }
 setmetatable(server, { __index = function(_, key)
@@ -582,8 +632,9 @@ end
 
 -- config.yml du plugin : réglages que l'administrateur modifie sans toucher au code.
 --   local config = server.getConfig({ message = "Bienvenue !", kit = true, diamants = 3 })
--- Le fichier est créé avec ces valeurs s'il n'existe pas ; les réglages ajoutés plus tard
--- y sont complétés. Forme reconnue : « clé: valeur » (texte, nombre, true/false, [liste]).
+-- Il vit dans plugin_data/<nom>/config.yml. Au premier lancement, le resources/config.yml
+-- du plugin y est copié (avec ses commentaires) ; les valeurs par défaut données ici
+-- complètent ce qui manque. Forme reconnue : « clé: valeur » (texte, nombre, true/false, [liste]).
 local function yaml_value(raw)
   raw = raw:gsub("%s+#.*$", ""):match("^%s*(.-)%s*$")
   if raw == "true" or raw == "yes" or raw == "on" then return true end
@@ -619,6 +670,7 @@ function server.getConfig(defaults)
   defaults = defaults or {}
   if type(defaults) ~= "table" then error("server.getConfig(valeurs par défaut) : une table est attendue", 2) end
   local values, order = {}, {}
+  server.saveDefaultConfig()
   local text = server.read("config.yml")
   if text then
     for line in text:gmatch("[^\r\n]+") do
@@ -649,12 +701,6 @@ function server.getConfig(defaults)
   return values
 end
 
--- Événements de server.on : un nom inconnu est signalé (avec le nom le plus proche), au lieu
--- de ne jamais rien recevoir sans savoir pourquoi.
-local KNOWN = {
-  "enable", "disable", "connect", "login", "load", "join", "quit", "chat", "save", "block_break",
-  "block_click", "death", "damage", "respawn", "disconnect",
-}
 -- Distance de Levenshtein, pour proposer l'événement au nom le plus proche.
 local function distance(a, b)
   local d = {}
@@ -668,34 +714,10 @@ local function distance(a, b)
   end
   return d[#a][#b]
 end
+-- server.on est réservé au serveur : les plugins passent par les événements
+-- (server.registerEvents, server.registerEvent), plus bas.
 local raw_on = server.on
--- server.on avec deux aides : un nom inconnu est signalé, et « quit » donne l'objet joueur
--- au lieu de l'adresse.
-function server.on(name, fn)
-  if type(name) == "string" and not name:find("#", 1, true) then
-    local known = false
-    for _, k in ipairs(KNOWN) do
-      if k == name then known = true end
-    end
-    if not known then
-      local best, score = nil, 99
-      for _, k in ipairs(KNOWN) do
-        local s = distance(name:lower(), k)
-        if s < score then best, score = k, s end
-      end
-      local hint = (best and score <= 3) and (" (vouliez-vous dire « " .. best .. " » ?)") or ""
-      server.warn("événement inconnu « " .. name .. " »" .. hint .. " : le serveur ne l'émet pas, cette fonction ne sera pas appelée")
-    end
-    -- « quit » : le joueur est parti ; la fonction reçoit l'objet joueur
-    if name == "quit" then
-      if type(fn) ~= "function" then return raw_on(name, fn) end
-      return raw_on("disconnect", function(_, who)
-        if who then return fn(wrap(who)) end
-      end)
-    end
-  end
-  return raw_on(name, fn)
-end
+server.on = nil
 
 -- ---------------------------------------------------------------------------------------
 -- Inventaires : un écran de coffre que le plugin remplit et ouvre chez un joueur.
@@ -756,12 +778,27 @@ local function slot_of(self, slot, usage)
   return slot
 end
 
-function Inventory:setItem(slot, item, count)
+-- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" } },
+-- montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
+-- l'éditeur de menus (voir docs/FORMULAIRES.md, inventaires).
+function Inventory:setItem(slot, item, count, options)
   slot_of(self, slot, "inventaire:setItem(case, objet, quantité)")
   if item ~= nil and type(item) ~= "string" then
     error("inventaire:setItem(case, objet, quantité) : l'objet est un nom, par exemple \"minecraft:diamond\"", 2)
   end
-  modify("menu", self.id, "set", slot .. "\t" .. (item or "") .. "\t" .. tostring(item and (count or 1) or 0))
+  if options ~= nil and type(options) ~= "table" then
+    error("inventaire:setItem(case, objet, quantité, options) : les options sont une table, par exemple { name = \"Épée\", lore = { \"Prix : 10\" } }", 2)
+  end
+  local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
+  local sheet = slot .. "\t" .. (item or "") .. "\t" .. tostring(item and (count or 1) or 0)
+  if options and (options.name ~= nil or options.lore ~= nil) then
+    local lore = {}
+    for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
+      lore[#lore + 1] = clean(line)
+    end
+    sheet = sheet .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+  end
+  modify("menu", self.id, "set", sheet)
   return self
 end
 function Inventory:removeItem(slot) return self:setItem(slot, nil) end
@@ -800,6 +837,7 @@ function Player:closeInventory() pset(self.name, "menu", "") end
 
 GameMode = { SURVIVAL = 0, CREATIVE = 1, ADVENTURE = 2, SPECTATOR = 3 }
 EventPriority = { LOWEST = "LOWEST", LOW = "LOW", NORMAL = "NORMAL", HIGH = "HIGH", HIGHEST = "HIGHEST", MONITOR = "MONITOR" }
+local PRIORITY_ORDER = { "LOWEST", "LOW", "NORMAL", "HIGH", "HIGHEST", "MONITOR" }
 
 -- Champs de chaque événement : nom, type ("player", "block", "position", "drops", "item",
 -- "string", "number", "boolean"), modifiable ou non. `cancellable` : peut être annulé.
@@ -834,6 +872,13 @@ local EVENTS = {
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
   ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true } } },
+  -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
+  PluginEnableEvent = { fields = {} },
+  PluginDisableEvent = { fields = {} },
+  PlayerPreLoginEvent = { fields = { { "address", "string" } } },
+  PlayerDataLoadEvent = { fields = { { "player", "player" }, { "newPlayer", "boolean" } } },
+  PlayerDataSaveEvent = { fields = { { "player", "player" } } },
+  PlayerDisconnectEvent = { fields = { { "address", "string" }, { "playerName", "string" } } },
 }
 -- Événements « enfants » : un écouteur de EntityDamageByEntityEvent ne reçoit que les dégâts
 -- causés par un autre joueur (et un écouteur de EntityDamageEvent reçoit tout).
@@ -1066,13 +1111,59 @@ for name, spec in pairs(EVENTS) do
     end
   end
   -- Noms à la PocketMine pour les plus courants
-  if spec.fields[1][1] == "entity" and spec.fields[1][2] == "player" then class.getPlayer = class.getEntity end
+  if spec.fields[1] and spec.fields[1][1] == "entity" and spec.fields[1][2] == "player" then class.getPlayer = class.getEntity end
   if name == "EntityDamageEvent" then
     class.getDamage = class.getBaseDamage
     class.setDamage = class.setBaseDamage
     class.getFinalDamage = class.getBaseDamage
   end
   CLASSES[name] = class
+end
+CLASSES.PluginEnableEvent.getPlugin = function() return server.plugin end
+CLASSES.PluginDisableEvent.getPlugin = function() return server.plugin end
+CLASSES.PlayerPreLoginEvent.getIp = CLASSES.PlayerPreLoginEvent.getAddress
+CLASSES.PlayerDisconnectEvent.getIp = CLASSES.PlayerDisconnectEvent.getAddress
+CLASSES.PlayerDataLoadEvent.isNewPlayer = CLASSES.PlayerDataLoadEvent.getNewPlayer
+
+-- Événements que le serveur émet sous leur forme simple (nom court et arguments) : chacun est
+-- mis en forme ici, et ses écouteurs appelés dans l'ordre des priorités.
+local BRIDGED = {
+  PluginEnableEvent = { "enable", function() return {} end },
+  PluginDisableEvent = { "disable", function() return {} end },
+  PlayerPreLoginEvent = { "connect", function(ip) return { address = ip } end },
+  PlayerDataLoadEvent = { "load", function(player, fresh) return { player = tostring(player), newPlayer = fresh == true } end },
+  PlayerDataSaveEvent = { "save", function(player) return { player = tostring(player) } end },
+  PlayerDisconnectEvent = { "disconnect", function(ip, name) return { address = ip, playerName = name and tostring(name) or nil } end },
+}
+local bridged = {}
+local function listen_bridged(name, fn, priority)
+  local b = BRIDGED[name]
+  if not bridged[name] then
+    local lists = {}
+    bridged[name] = lists
+    raw_on(b[1], function(...)
+      local data = b[2](...)
+      for _, prio in ipairs(PRIORITY_ORDER) do
+        for _, f in ipairs(lists[prio] or {}) do
+          f(setmetatable({ _name = name, _spec = EVENTS[name], _data = data, _priority = prio }, CLASSES[name]))
+        end
+      end
+    end)
+  end
+  local lists = bridged[name]
+  lists[priority] = lists[priority] or {}
+  table.insert(lists[priority], fn)
+end
+
+-- Nom d'événement le plus proche d'un nom mal écrit, pour le message d'erreur.
+local function closest_event(name)
+  local best, score = nil, 99
+  for k in pairs(EVENTS) do
+    local d = distance(name:lower(), k:lower())
+    if d < score then best, score = k, d end
+  end
+  if best and score <= 4 then return " (vouliez-vous dire « " .. best .. " » ?)" end
+  return ""
 end
 
 -- Enregistre une fonction pour un événement. `priority` : EventPriority (NORMAL par défaut) ;
@@ -1082,11 +1173,12 @@ function server.registerEvent(name, fn, priority, handleCancelled)
   local target, when = name, nil
   if CHILDREN[name] then target, when = CHILDREN[name].parent, CHILDREN[name].when end
   local spec = EVENTS[target]
-  if not spec then error("événement inconnu : " .. name, 2) end
+  if not spec then error("événement inconnu : " .. name .. closest_event(name), 2) end
   if type(fn) ~= "function" then error("fonction attendue pour " .. name, 2) end
   priority = priority or "NORMAL"
   if not EventPriority[priority] then error("priorité inconnue : " .. tostring(priority), 2) end
-  server.on(target .. "#" .. priority, function(data)
+  if BRIDGED[name] then return listen_bridged(name, fn, priority) end
+  raw_on(target .. "#" .. priority, function(data)
     if type(data) ~= "table" then return nil end
     if data.cancelled and not handleCancelled then return nil end
     if when and not when(data) then return nil end
@@ -1106,25 +1198,231 @@ function server.registerEvents(listener)
   for key, fn in pairs(listener) do
     if type(key) == "string" and type(fn) == "function" then
       local name = key
-      if key:match("^on%u") then name = key:sub(3) .. "Event" end
+      if key == "onEnable" then name = "PluginEnableEvent"
+      elseif key == "onDisable" then name = "PluginDisableEvent"
+      elseif key:match("^on%u") then name = key:sub(3) .. "Event" end
       if EVENTS[name] or CHILDREN[name] then
         local prio = listener.priorities and listener.priorities[key]
         local cancelled = listener.handleCancelled and listener.handleCancelled[key]
         server.registerEvent(name, function(event) return fn(listener, event) end, prio, cancelled)
         count = count + 1
+      elseif key:match("^on%u") then
+        server.warn("écouteur : « " .. key .. " » ne correspond à aucun événement (" .. name .. " inconnu)" .. closest_event(name) .. " : cette méthode ne sera jamais appelée")
       end
     end
   end
   return count
 end
 
+-- ---------------------------------------------------------------------------------------
+-- Formulaires : les fenêtres du jeu.
+--
+--   local menu = server.form("Jeux", "Où veux-tu aller ?")    -- boutons
+--   menu:button("BEDWARS\n12 joueurs", "textures/ui/jeux/bedwars")
+--   menu:onSubmit(function(joueur, bouton) ... end)           -- bouton : 1, 2, 3…
+--   menu:send(joueur)
+--
+--   server.modal(titre, texte, "Oui", "Non")                  -- deux choix : réponse vraie ou fausse
+--   server.customForm(titre)                                  -- champs : :input, :toggle, :slider,
+--                                                             -- :dropdown, :label ; réponse = table
+-- Un pack de ressources peut changer leur apparence (voir docs/FORMULAIRES.md).
+-- ---------------------------------------------------------------------------------------
+local Form = {}
+Form.__index = Form
+Form.__name = "Form"
+local forms, forms_listening, forms_count = {}, false, 0
 
-if not protected then return end
+-- Texte JSON d'une valeur Lua simple (texte, nombre, booléen, liste ou table)
+local function json(v)
+  local t = type(v)
+  if t == "string" then
+    return '"' .. v:gsub('[%c"\\]', function(c)
+      if c == '"' then return '\\"' elseif c == "\\" then return "\\\\" elseif c == "\n" then return "\\n" end
+      return string.format("\\u%04x", c:byte())
+    end) .. '"'
+  elseif t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then return "0" end
+    if math.type(v) == "integer" then return tostring(v) end
+    return string.format("%.14g", v)
+  elseif t == "boolean" then
+    return tostring(v)
+  elseif t == "table" then
+    if #v > 0 or next(v) == nil and getmetatable(v) == "array" then
+      local parts = {}
+      for i, x in ipairs(v) do parts[i] = json(x) end
+      return "[" .. table.concat(parts, ",") .. "]"
+    end
+    local parts = {}
+    for k, x in pairs(v) do
+      if type(k) == "string" and not k:match("^_") then parts[#parts + 1] = json(k) .. ":" .. json(x) end
+    end
+    table.sort(parts)
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  return "null"
+end
+
+local function new_form(kind, title)
+  forms_count = forms_count + 1
+  local self = setmetatable({ _kind = kind, _title = tostring(title or ""), _content = "", _buttons = {}, _elements = {}, _waiting = 0 }, Form)
+  self._id = server.plugin.name .. "#" .. forms_count
+  if not forms_listening then
+    forms_listening = true
+    raw_on("form_response", function(player, id, value)
+      local form = forms[id]
+      if not form then return end
+      form._waiting = form._waiting - 1
+      if form._waiting <= 0 then forms[id] = nil end
+      local joueur = wrap(tostring(player))
+      if value == nil then
+        if form._close then form._close(joueur) end
+        return
+      end
+      if not form._submit then return end
+      if form._kind == "form" then
+        if type(value) == "number" then form._submit(joueur, math.floor(value) + 1) end
+      elseif form._kind == "modal" then
+        form._submit(joueur, value == true)
+      else
+        -- Une valeur par champ, dans l'ordre (nil pour un texte) ; aussi par nom de champ
+        local out = {}
+        if type(value) == "table" then
+          for i, e in ipairs(form._elements) do
+            local v = value[i]
+            if e.type == "dropdown" and type(v) == "number" then v = math.floor(v) + 1 end
+            if e.type == "label" then v = nil end
+            if type(v) == "number" and v == math.floor(v) then v = math.tointeger(v) or v end
+            out[i] = v
+            if e._name then out[e._name] = v end
+          end
+        end
+        form._submit(joueur, out)
+      end
+    end)
+  end
+  return self
+end
+
+-- Formulaire à boutons.
+function server.form(title, content)
+  local f = new_form("form", title)
+  f._content = tostring(content or "")
+  return f
+end
+
+-- Formulaire à deux choix : la réponse est vraie pour le premier, fausse pour le second.
+function server.modal(title, content, yes, no)
+  local f = new_form("modal", title)
+  f._content = tostring(content or "")
+  f._yes, f._no = tostring(yes or "Oui"), tostring(no or "Non")
+  return f
+end
+
+-- Formulaire à champs.
+function server.customForm(title)
+  return new_form("custom_form", title)
+end
+
+local function need(self, kind, what)
+  if self._kind ~= kind then error(what .. " : réservé à " .. (kind == "form" and "server.form" or "server.customForm"), 3) end
+end
+
+function Form:setTitle(text) self._title = tostring(text) return self end
+function Form:setContent(text) self._content = tostring(text) return self end
+-- Largeur (en octets) de la partie droite d'une ligne, convenue avec les packs de l'éditeur de
+-- menus : elle est mise en tête du texte, complétée jusqu'à 16 octets, et le pack l'affiche à part.
+local RIGHT = 16
+local function right_part(text)
+  text = tostring(text)
+  if #text > RIGHT then
+    local cut = RIGHT
+    -- ne pas couper un caractère accentué (octets de suite : 0x80 à 0xBF)
+    while cut > 0 and text:byte(cut + 1) and text:byte(cut + 1) >= 0x80 and text:byte(cut + 1) < 0xC0 do cut = cut - 1 end
+    text = text:sub(1, cut)
+  end
+  -- pas de « § » orphelin en fin (son code de couleur aurait été coupé)
+  if text:sub(-2) == "\194\167" then text = text:sub(1, -3) end
+  -- Complément invisible : des « §r » (3 octets, sans largeur), puis 0 à 2 espaces. Avec des
+  -- espaces seuls, le texte était décalé dans son cadre (vu en jeu : prix collés à droite).
+  local n = RIGHT - #text
+  return text .. string.rep("\194\167r", n // 3) .. string.rep(" ", n % 3)
+end
+
+-- Un bouton, avec une image facultative : chemin du jeu ou d'un pack (« textures/ui/… »)
+-- ou adresse web (« https://… »). `droite` : texte du cadre de droite d'une ligne, pour un
+-- style « liste » de l'éditeur de menus (16 octets au plus). Renvoie son numéro.
+function Form:button(text, image, right)
+  need(self, "form", "formulaire:button")
+  local b = { text = (right ~= nil and right_part(right) or "") .. tostring(text) }
+  if image then
+    image = tostring(image)
+    b.image = { type = image:match("^https?://") and "url" or "path", data = image }
+  end
+  table.insert(self._buttons, b)
+  return #self._buttons
+end
+local function element(self, e, name)
+  need(self, "custom_form", "formulaire:" .. e.type)
+  e._name = name
+  table.insert(self._elements, e)
+  return #self._elements
+end
+function Form:label(text) return element(self, { type = "label", text = tostring(text) }) end
+function Form:input(text, placeholder, default, name)
+  return element(self, { type = "input", text = tostring(text), placeholder = tostring(placeholder or ""), default = tostring(default or "") }, name)
+end
+function Form:toggle(text, default, name)
+  return element(self, { type = "toggle", text = tostring(text), default = default == true }, name)
+end
+function Form:slider(text, min, max, step, default, name)
+  min, max = tonumber(min) or 0, tonumber(max) or 100
+  return element(self, { type = "slider", text = tostring(text), min = min, max = max, step = tonumber(step) or 1, default = tonumber(default) or min }, name)
+end
+function Form:dropdown(text, options, default, name)
+  local list = {}
+  for i, o in ipairs(options or {}) do list[i] = tostring(o) end
+  return element(self, { type = "dropdown", text = tostring(text), options = list, default = math.max(0, (tonumber(default) or 1) - 1) }, name)
+end
+function Form:onSubmit(fn) self._submit = fn return self end
+function Form:onClose(fn) self._close = fn return self end
+
+-- Description du formulaire dans le format du jeu.
+function Form:toJson()
+  if self._kind == "form" then
+    local buttons = self._buttons
+    if #buttons == 0 then return '{"type":"form","title":' .. json(self._title) .. ',"content":' .. json(self._content) .. ',"buttons":[]}' end
+    return '{"type":"form","title":' .. json(self._title) .. ',"content":' .. json(self._content) .. ',"buttons":' .. json(buttons) .. '}'
+  elseif self._kind == "modal" then
+    return '{"type":"modal","title":' .. json(self._title) .. ',"content":' .. json(self._content) .. ',"button1":' .. json(self._yes) .. ',"button2":' .. json(self._no) .. '}'
+  end
+  local parts = {}
+  for i, e in ipairs(self._elements) do
+    local copy = {}
+    for k, v in pairs(e) do if k ~= "_name" then copy[k] = v end end
+    parts[i] = json(copy)
+  end
+  return '{"type":"custom_form","title":' .. json(self._title) .. ',"content":[' .. table.concat(parts, ",") .. ']}'
+end
+
+-- Ouvre le formulaire chez un joueur (objet joueur ou pseudo).
+function Form:send(player)
+  local name = type(player) == "table" and player.name or tostring(player)
+  forms[self._id] = self
+  self._waiting = self._waiting + 1
+  modify("form", self._id, "send", name .. "\t" .. self:toJson())
+end
+
+
+if not protected then
+  -- Plugin de confiance : le require normal de Lua, qui cherche d'abord dans src/
+  package.path = src .. "?.lua;" .. src .. "?/init.lua;" .. package.path
+  return
+end
 
 -- À partir d'ici : plugin protégé.
 
--- Chargement des propres fichiers du plugin : require("config") ou
--- require("plugins.<nom>.config"), texte Lua uniquement.
+-- Chargement des propres fichiers du plugin, dans src/ : require("config") lit
+-- src/config.lua, require("outils.texte") lit src/outils/texte.lua. Texte Lua uniquement.
 local loaded = {}
 local standard = { string = string, table = table, math = math, utf8 = utf8, coroutine = coroutine }
 -- require limité aux fichiers du plugin (et aux bibliothèques standard autorisées).
@@ -1132,13 +1430,12 @@ local function own_require(name)
   name = tostring(name)
   if standard[name] then return standard[name] end
   if loaded[name] ~= nil then return loaded[name] end
-  if not name:match("^[%w_%-%.]+$") or name:find("..", 1, true) then
+  if not s_match(name, "^[%w_%-%.]+$") or s_find(name, "..", 1, true) then
     error("basalt: require refusé : " .. name, 2)
   end
-  local path = name:gsub("%.", "/") .. ".lua"
-  if path:sub(1, #dir) ~= dir then path = dir .. path end
+  local path = src .. s_gsub(name, "%.", "/") .. ".lua"
   local f, err = real_loadfile(path, "t", _G)
-  if not f then error("basalt: require impossible hors du dossier du plugin (" .. tostring(err) .. ")", 2) end
+  if not f then error("basalt: require : « " .. name .. " » introuvable dans src/ (" .. tostring(err) .. ")", 2) end
   local result = f(name)
   if result == nil then result = true end
   loaded[name] = result
