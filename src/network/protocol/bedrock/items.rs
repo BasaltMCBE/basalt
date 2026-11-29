@@ -387,6 +387,8 @@ pub const GRINDSTONE_RECIPE: u32 = u32::MAX;
 /// … au travail de l'enclume, et à celui d'une enclume où un nom a été tapé.
 pub const ANVIL_RECIPE: u32 = u32::MAX - 1;
 pub const ANVIL_RENAME: u32 = u32::MAX - 2;
+/// … au métier à tisser : ce numéro moins celui du dessin choisi (voir `item::banner`).
+pub const LOOM_RECIPE: u32 = u32::MAX - 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackRequest {
@@ -492,6 +494,17 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     read_varu32(body, &mut pos)?;
                     pos = pos.checked_add(4)?;
                     StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }
+                }
+                17 => {
+                    // Métier à tisser. Relevé du jeu 1.26.65 : le code du dessin (« flw »),
+                    // puis le nombre de fabrications.
+                    let len = read_varu32(body, &mut pos)? as usize;
+                    let code = std::str::from_utf8(body.get(pos..pos.checked_add(len)?)?).ok()?;
+                    pos += len;
+                    let times = *body.get(pos)?;
+                    pos += 1;
+                    // (dessin inconnu : numéro 0, que le métier refusera)
+                    StackAction::CraftRecipe { recipe: LOOM_RECIPE - crate::item::banner::index_of(code).unwrap_or(0) as u32, times }
                 }
                 16 => {
                     // Meule. Relevé du jeu 1.26.65 : un entier de quatre octets (le numéro de
@@ -733,9 +746,15 @@ mod inventory_tests {
         );
         assert!(matches!(reqs[0].actions[1], StackAction::Drop { count: 1, .. }));
         // action inconnue : signalée, sans lire plus loin
-        let unknown = [1u8, 2, 1, 8, 17, 9, 9, 9];
+        let unknown = [1u8, 2, 1, 8, 19, 9, 9, 9];
         let reqs = read_stack_requests(&unknown).unwrap();
-        assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(17)]);
+        assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(19)]);
+        // Le métier à tisser (début d'une demande relevée) : le dessin « flw », une fois
+        let hex = "01910d010f1103666c7701";
+        let loom: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).chain([0, 0xff, 0xff, 0xff, 0xff]).collect();
+        let reqs = read_stack_requests(&loom).unwrap();
+        let flow = crate::item::banner::index_of("flw").unwrap() as u32;
+        assert_eq!(reqs[0].actions, vec![StackAction::CraftRecipe { recipe: LOOM_RECIPE - flow, times: 1 }]);
         // La meule, telle que le jeu 1.26.65 la demande (relevé ; les douze derniers octets,
         // coupés dans le journal, suivent la forme des autres prises)
         let hex = "019105040e10b9feffff01001214010101176d696e6563726166743a6469616d6f6e645f73776f7264000100002dffff010a000003060044616d61676500000000030a00526570616972436f73740000000000000000000000000001050501320010030000000000013c0032b7feffff3b0000000000000000ffffffff";
@@ -1224,7 +1243,8 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
         w.bool(false);
     }
     w.varu32(block);
-    let extra = item_extra_full(damage, ench, label, meta);
+    // (bannière : son nombre porte ses motifs, pas des enchantements — voir `item::banner`)
+    let extra = if crate::item::banner::is_banner(id) { item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench)) } else { item_extra_full(damage, ench, label, meta) };
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
 }
@@ -1250,10 +1270,17 @@ pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<St
 /// document « Trim » du jeu, avec « Material » et « Pattern » (relevé dans une demande du jeu
 /// 1.26.65 à la table de forgeron).
 pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16) -> Vec<u8> {
+    item_extra_with(damage, ench, label, meta, &[])
+}
+
+/// Idem, avec les motifs d'une bannière : (dessin, couleur), écrits dans la liste « Patterns »
+/// du jeu (« Color », « Pattern ») — telle que le jeu 1.26.65 l'écrit dans sa demande au
+/// métier à tisser (relevé).
+pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16, patterns: &[(u8, u8)]) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
     let trim = crate::item::trim::decode(meta);
-    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() {
+    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() && patterns.is_empty() {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
@@ -1316,6 +1343,25 @@ pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
         out.push(0);
         out.push(0x00);
     }
+    if !patterns.is_empty() {
+        let named = |out: &mut Vec<u8>, kind: u8, name: &[u8]| {
+            out.push(kind);
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(name);
+        };
+        named(&mut out, 0x09, b"Patterns");
+        out.push(0x0a);
+        out.extend_from_slice(&(patterns.len() as i32).to_le_bytes());
+        for (pattern, color) in patterns {
+            let code = crate::item::banner::PATTERNS.get((*pattern as usize).wrapping_sub(1)).copied().unwrap_or("bo");
+            named(&mut out, 0x03, b"Color");
+            out.extend_from_slice(&(*color as i32).to_le_bytes());
+            named(&mut out, 0x08, b"Pattern");
+            out.extend_from_slice(&(code.len() as u16).to_le_bytes());
+            out.extend_from_slice(code.as_bytes());
+            out.push(0x00);
+        }
+    }
     if damage != 0 {
         out.push(0x03); // entier
         out.extend_from_slice(&6u16.to_le_bytes());
@@ -1376,6 +1422,15 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
 
 #[cfg(test)]
 mod data_item_tests {
+    /// Les données d'une bannière à un motif : octet pour octet celles que le jeu 1.26.65
+    /// annonce au métier à tisser (relevé : « flw » en blanc).
+    #[test]
+    fn banner_patterns_are_written_as_the_game_writes_them() {
+        let flow = crate::item::banner::index_of("flw").unwrap();
+        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)]).iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(hex, "ffff010a00000908005061747465726e730a01000000030500436f6c6f720f0000000807005061747465726e0300666c7700000000000000000000");
+    }
+
     #[test]
     fn item_labels_are_written_as_the_game_reads_them() {
         let label = ("§bÉpée".to_string(), vec!["§7Prix : 10".to_string(), "Clic : acheter".to_string()]);

@@ -107,6 +107,29 @@ impl Server {
                 let consumed = vec![(14, 1, 1), (15, if creative { 0 } else { tier }, tier)];
                 Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true, xp: 0 })
             }
+            ContainerType::Loom => {
+                // Métier à tisser : une bannière, une teinture, et pour certains dessins
+                // l'objet « motif de bannière » (qui n'est pas consommé). Six motifs au plus.
+                let index = bedrock::LOOM_RECIPE.checked_sub(recipe).filter(|i| (1..=crate::item::banner::PATTERNS.len() as u32).contains(i))? as u8;
+                let code = crate::item::banner::PATTERNS[index as usize - 1];
+                let (banner, dye, pattern) = (slot(9), slot(10), slot(11));
+                let short = |s: &inventory::ItemStack| name(s).map(|n| n.trim_start_matches("minecraft:").to_string());
+                if banner.is_empty() || dye.is_empty() || !crate::item::banner::is_banner(banner.id) {
+                    return None;
+                }
+                let color = crate::item::banner::dye_color(&short(&dye)?)?;
+                match crate::item::banner::needs_item(code) {
+                    Some(wanted) if pattern.is_empty() || short(&pattern).as_deref() != Some(wanted) => return None,
+                    _ => {}
+                }
+                let mut layers = crate::item::banner::unpack(banner.ench.0);
+                if layers.len() >= crate::item::banner::MAX_LAYERS {
+                    return None;
+                }
+                layers.push((index, color));
+                let result = inventory::ItemStack { count: 1, net_id: 0, ench: crate::item::Ench(crate::item::banner::pack(&layers)), ..banner };
+                Some(StationCraft { result, consumed: vec![(9, 1, 1), (10, 1, 1)], levels: 0, enchanted: false, xp: 0 })
+            }
             ContainerType::Anvil => {
                 // Enclume : renommer, réparer avec la matière de l'objet, unir deux objets
                 // pareils, ou poser les enchantements d'un livre.
@@ -116,6 +139,10 @@ impl Server {
                 }
                 let (input, material) = (slot(1), slot(2));
                 if input.is_empty() || (material.is_empty() && !rename) || (!material.is_empty() && input.count != 1) {
+                    return None;
+                }
+                // (une bannière ne s'unit à rien : son nombre porte ses motifs)
+                if !material.is_empty() && (crate::item::banner::is_banner(input.id) || crate::item::banner::is_banner(material.id)) {
                     return None;
                 }
                 let short = |s: &inventory::ItemStack| name(s).map(|n| n.trim_start_matches("minecraft:").to_string());
@@ -201,7 +228,7 @@ impl Server {
                 }
                 let (a, b) = (slot(16), slot(17));
                 let (first, second) = if a.is_empty() { (b, a) } else { (a, b) };
-                if first.is_empty() || first.count != 1 {
+                if first.is_empty() || first.count != 1 || crate::item::banner::is_banner(first.id) || crate::item::banner::is_banner(second.id) {
                     return None;
                 }
                 const CURSES: [u8; 2] = [27, 28];
@@ -269,6 +296,7 @@ impl Server {
             let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
             let sound = match kind {
                 ContainerType::Grindstone => Some("block.grindstone.use"),
+                ContainerType::Loom => Some("block.loom.use"),
                 ContainerType::Stonecutter => Some("block.stonecutter.use"),
                 ContainerType::SmithingTable => Some("smithing_table.use"),
                 ContainerType::EnchantingTable => Some("block.enchanting_table.use"),

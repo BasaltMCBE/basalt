@@ -5745,7 +5745,8 @@ impl Server {
             }
         }
         self.unpair_chest((x, y, z));
-        // Bannière : l'objet rendu garde sa couleur
+        // Bannière : l'objet rendu garde sa couleur et ses motifs
+        let mut banner_patterns = 0u64;
         let mut banner_base: Option<u16> = None;
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
             if let Some(inv) = tile.inventory() {
@@ -5753,6 +5754,7 @@ impl Server {
             }
             if tile.tile_type() == crate::block::TileType::Banner {
                 banner_base = tile.save_extra().into_iter().find(|(k, _)| *k == "Base").and_then(|(_, v)| v.as_i64()).map(|b| b.clamp(0, 15) as u16);
+                banner_patterns = tile.save_extra().into_iter().find(|(k, _)| *k == "Patterns").map(|(_, v)| crate::item::banner::from_tag(&v)).unwrap_or(0);
             }
         }
         let banner_item = banner_base.and_then(|_| self.item_id("banner"));
@@ -5770,7 +5772,8 @@ impl Server {
             } else {
                 0
             };
-            let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench: Default::default(), label: 0 };
+            let ench = if Some(id) == banner_item { crate::item::Ench(banner_patterns) } else { Default::default() };
+            let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench, label: 0 };
             if !self.drop_stack((x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5), vel, stack, 10) {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.inv.add_kind(stack, count as u32);
@@ -7019,6 +7022,10 @@ impl Server {
                         }
                     } else {
                         t.load_extra("Base", &crate::nbt::Tag::Int(item.meta.min(15) as i32));
+                        // (… et ses motifs, tissés au métier)
+                        if let Some(patterns) = crate::item::banner::to_tag(item.ench.0) {
+                            t.load_extra("Patterns", &patterns);
+                        }
                     }
                 }
                 for c in self.clients.values_mut() {
@@ -9989,6 +9996,9 @@ impl Server {
                 self.blocks = Some(d.block_registry());
                 self.plugin_blocks = Some(Arc::new(d.block_names_for_plugins()));
                 crate::item::set_limits(d.items.iter().map(|i| (i.id, i.name.as_str())));
+                if let Some(banner) = d.item("banner") {
+                    crate::item::banner::set_banner_id(banner.id);
+                }
                 self.data = Some(Arc::new(d));
                 self.items_level = 2;
                 // Objets créés par les plugins, chargés juste avant
