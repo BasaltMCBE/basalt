@@ -25,7 +25,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 32] = [
+        static ALL: [CommandDef; 33] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -43,9 +43,9 @@ impl VanillaCommands {
             def("world", "Mondes ouverts : liste, ouverture, fermeture, téléportation", "/world <action:list> | /world <action:load|unload> <name:text> | /world <action:tp> <name:text> [player:player]", true),
             def("gamerule", "commands.gamerule.description", "/gamerule | /gamerule <rule:dodaylightcycle|doweathercycle> [value:true|false]", true),
             def("weather", "commands.weather.description", "/weather <type:clear|rain|thunder> [duration:int] | /weather <type:query>", true),
-            def("time", "commands.time.description", "/time <mode:set> <time:day|night|noon|midnight|sunrise|sunset> | /time <mode:set|add> <amount:int> | /time <mode:query>", true),
-            def("tp", "commands.tp.description", "/tp <destination:pos> | /tp <destination:player> | /tp <victim:player> <destination:pos>", true),
-            def("teleport", "commands.tp.description", "/teleport <destination:pos> | /teleport <destination:player> | /teleport <victim:player> <destination:pos>", true),
+            def("time", "commands.time.description", "/time <mode:set> <time:day|night|noon|midnight|sunrise|sunset> | /time <mode:set> <amount:int> | /time <mode:add> <amount:int> | /time <mode:query>", true),
+            def("tp", "commands.tp.description", "/tp <destination:pos> | /tp <destination:player> | /tp <victim:player> <destination:pos> | /tp <victim:player> <destination:player>", true),
+            def("teleport", "commands.tp.description", "/teleport <destination:pos> | /teleport <destination:player> | /teleport <victim:player> <destination:pos> | /teleport <victim:player> <destination:player>", true),
             def("kill", "commands.kill.description", "/kill [target:player]", true),
             def(
                 "locate",
@@ -60,6 +60,7 @@ impl VanillaCommands {
                 true,
             ),
             def("kick", "commands.kick.description", "/kick <name:player> [reason:text]", true),
+            def("xp", "commands.xp.description", "/xp <amount:text> [player:player]", true),
             def("op", "commands.op.description", "/op <player:player>", true),
             def("deop", "commands.deop.description", "/deop <player:player>", true),
             def("allowlist", "commands.allowlist.description", "/allowlist <action:on|off|list|reload> | /allowlist <change:add|remove> <name>", true),
@@ -174,7 +175,7 @@ mod tests {
         // Chaque usage se lit sans perte : au moins une forme, jamais plus de 8
         for c in VanillaCommands::all() {
             let forms = crate::bedrock::command_overloads(c.usage);
-            assert!(!forms.is_empty() && forms.len() <= 3, "{}", c.name);
+            assert!(!forms.is_empty() && forms.len() <= 8, "{}", c.name);
         }
     }
 }

@@ -183,7 +183,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] `/setblock` `/fill` `/locate` `/list` `/say`
 - [x] `/effect`
 - [x] `/enchant` `/weather` `/gamerule` (cycle du jour et de la météo) `/clear` `/kick` `/op`
-- [ ] `/xp`
+- [x] `/xp`
 - [ ] `/scoreboard` `/title` `/bossbar`
 - [x] Sélecteurs simples : `@s`, `@p`, `@a`
 - [ ] Sélecteurs complets (`@e`, `@r`, arguments `[type=…, r=…]`)

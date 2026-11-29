@@ -3287,7 +3287,7 @@ impl Server {
                 }
             }
             "tp" | "teleport" => {
-                // Formes : <position> | <joueur> | <victime> <position>
+                // Formes : <position> | <joueur> | <victime> <position> | <victime> <joueur>
                 let (victims, destination) = if let Some(p) = crate::command::position(args, 0, here) {
                     (sender.into_iter().collect::<Vec<_>>(), Some(p))
                 } else if args.len() == 1 {
@@ -3295,6 +3295,10 @@ impl Server {
                     (sender.into_iter().collect(), to)
                 } else if args.len() >= 4 {
                     (self.targets(sender, arg(0)), crate::command::position(args, 1, here))
+                } else if args.len() == 2 {
+                    // Un joueur (ou plusieurs : @a) auprès d'un autre
+                    let to = self.targets(sender, arg(1)).first().and_then(|a| self.clients.get(a)).map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
+                    (self.targets(sender, arg(0)), to)
                 } else {
                     return usage(self);
                 };
@@ -3404,6 +3408,28 @@ impl Server {
                     self.hurt(&t, 0.0, Cause::Command);
                     if Some(t) != sender {
                         self.reply(sender, &format!("{} a été tué", name));
+                    }
+                }
+            }
+            "xp" => {
+                // « /xp 30 » : des points ; « /xp 5L » : des niveaux (« -3L » en retire)
+                let word = arg(0).to_ascii_lowercase();
+                let levels = word.ends_with('l');
+                let amount: Option<i32> = word.trim_end_matches('l').parse().ok().filter(|n: &i32| n.abs() <= 1_000_000);
+                let Some(amount) = amount.filter(|n| levels || *n >= 0) else {
+                    return self.reply(sender, "§cUsage : /xp <points> [joueur] ou /xp <niveaux>L [joueur] (-3L retire trois niveaux)");
+                };
+                let targets = if args.len() < 2 { sender.into_iter().collect() } else { self.targets(sender, arg(1)) };
+                if targets.is_empty() {
+                    return self.reply(sender, NO_TARGET);
+                }
+                for t in targets {
+                    let name = self.name_at(&t);
+                    self.command_xp(&t, amount, levels);
+                    if levels {
+                        self.reply(sender, &format!("{} niveau(x) d'expérience donné(s) à {}", amount, name));
+                    } else {
+                        self.reply(sender, &format!("{} point(s) d'expérience donné(s) à {}", amount, name));
                     }
                 }
             }
@@ -8204,8 +8230,8 @@ impl Server {
                                 // (l'armure tenue en main est enfilée)
                             } else if self.use_rod(&addr) {
                                 // (la canne lance son bouchon, ou le relève)
-                            } else if self.throw_potion(&addr) {
-                                // (la potion est partie)
+                            } else if self.throw_potion(&addr) || self.throw_item(&addr) {
+                                // (la potion, la fiole d'expérience ou la charge de vent est partie)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
                             } else if self.draw_bow(&addr) {
@@ -9871,9 +9897,16 @@ impl Server {
                 }
             });
         }
-        let addrs: Vec<SocketAddr> = self.everyone().into_iter().map(|(_, a, _)| *a).collect();
-        for a in addrs {
-            self.send(&a, bedrock::ID_DISCONNECT, &bedrock::disconnect("Serveur arrêté."));
+        // Les joueurs encore là (ceux qu'aucun plugin n'a renvoyés ailleurs) sont déconnectés,
+        // chacun dans sa langue ; le message part tout de suite, avant l'enregistrement
+        let addrs: Vec<(SocketAddr, String)> = self.everyone().into_iter().filter(|(_, _, c)| c.stage != Stage::Done).map(|(_, a, c)| (*a, c.lang.clone())).collect();
+        let leaving = addrs.len();
+        for (a, lang) in &addrs {
+            self.send(a, bedrock::ID_DISCONNECT, &bedrock::disconnect(&crate::lang::phrase(lang, "Serveur arrêté.")));
+        }
+        self.flush_outboxes();
+        if leaving > 0 {
+            info!("{} joueur(s) déconnecté(s)", leaving);
         }
         info!("Enregistrement du monde…");
         // (la glace des semelles givrantes ne doit pas rester dans le monde enregistré)
@@ -9885,6 +9918,10 @@ impl Server {
         // de temps : rien ne doit rester à moitié enregistré
         crate::background::DISK.flush_all(|secs| info!("Écriture sur le disque en cours ({} s)…", secs));
         info!("Tout est enregistré");
+        // (le temps que le message de déconnexion parte, si l'enregistrement a été immédiat)
+        if leaving > 0 {
+            std::thread::sleep(Duration::from_millis(400));
+        }
         self.local.shutdown();
         if let Some(n) = self.nether.as_mut() {
             n.shutdown();

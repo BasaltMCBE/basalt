@@ -140,6 +140,21 @@ impl Server {
         }
     }
 
+    /// Commande /xp : des points (jamais négatifs) ou des niveaux (négatifs : retirés), quel que
+    /// soit le mode de jeu du joueur.
+    pub(super) fn command_xp(&mut self, addr: &SocketAddr, amount: i32, levels: bool) {
+        if let Some(d) = self.clients.get_mut(addr).and_then(|c| c.data.as_mut()) {
+            if levels {
+                d.xp_level = (d.xp_level + amount).clamp(0, crate::entity::MAX_XP_LEVEL);
+            } else {
+                let (level, progress) = survival::add_xp(d.xp_level, d.xp_progress, amount);
+                d.xp_level = level;
+                d.xp_progress = progress;
+            }
+        }
+        self.sync_attributes(addr);
+    }
+
     /// Limite de mémoire (`max-memory` dans basalt.yml) : toutes les cinq secondes, si le
     /// serveur la dépasse, il garde moins de terrain en mémoire ; revenu nettement dessous, il
     /// en reprend peu à peu. Ce qui sort du cache est régénéré ou relu au besoin.

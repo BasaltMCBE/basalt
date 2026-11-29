@@ -821,7 +821,9 @@ impl Vanilla {
         // Entrées : de grandes ouvertures qui percent la surface et descendent rejoindre les
         // grottes (le bruit « cave_entrance » du jeu : plus larges en profondeur, où s'ajoute
         // jusqu'à 0,3 entre y = 30 et y = -10). Sans elles, aucune grotte ne se voyait d'en haut.
-        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3;
+        // (un grain plus fin par-dessus : sans lui, les parois sont des pentes trop régulières)
+        let rough = self.noodle_a.sample(fx * 7.0, fy * 5.0, fz * 7.0) * 0.07;
+        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3 + rough;
         open = open.min(entrance);
         // Grandes cavités (« fromage »), seulement en profondeur
         if depth > 10.0 {
@@ -1035,6 +1037,8 @@ impl Vanilla {
 
         // 3. Roche, eau et lave ; sommet du relief de chaque colonne
         let mut tops = [[MIN_Y; 16]; 16];
+        // Colonnes percées par une entrée de grotte : de combien leur sol est descendu
+        let mut drops = [[0i32; 16]; 16];
         let mut climates = vec![
             Climate { temperature: 0.0, humidity: 0.0, continentalness: 0.0, erosion: 0.0, weirdness: 0.0 };
             256
@@ -1089,6 +1093,7 @@ impl Vanilla {
                 // l'ouverture (herbe, neige et arbres s'y posent), s'il n'est pas trop bas
                 if may_breach && blocks[at(x, z, top)] == p.air {
                     if let Some(floor) = ((top - 24).max(SEA_LEVEL + 1)..top).rev().find(|y| blocks[at(x, z, *y)] != p.air) {
+                        drops[x][z] = top - floor;
                         top = floor;
                     }
                 }
@@ -1116,9 +1121,13 @@ impl Vanilla {
                 let steep = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().map(|(dx, dz)| (neighbour(*dx * 2, *dz * 2) - top).abs()).max().unwrap_or(0) >= 4;
                 let underwater = top < SEA_LEVEL;
                 let (top_block, filler, under) = self.surface_blocks(p, biome, underwater, steep, top, noise, wx, wz);
+                // Dans une entrée de grotte, la terre ne descend pas le long des parois : une
+                // mince couche près de la surface, puis la roche nue, comme dans le jeu
+                let drop = drops[x][z];
+                let depth = if drop > 0 { 1 } else { depth };
                 let mut d = 0;
                 let mut y = top;
-                while y > MIN_Y + 1 && d < depth + 4 {
+                while drop <= 5 && y > MIN_Y + 1 && d < depth + if drop > 0 { 0 } else { 4 } {
                     let i = at(x, z, y);
                     let current = blocks[i];
                     if current != p.stone && current != p.deepslate {
@@ -1154,7 +1163,7 @@ impl Vanilla {
                 if biome.snowy() && top + 1 <= MAX_Y {
                     if top < SEA_LEVEL {
                         blocks[at(x, z, SEA_LEVEL)] = p.ice;
-                    } else if blocks[at(x, z, top)] != p.snow && blocks[at(x, z, top)] != named("packed_ice") && blocks[at(x, z, top)] != named("powder_snow") {
+                    } else if drop <= 5 && blocks[at(x, z, top)] != p.snow && blocks[at(x, z, top)] != named("packed_ice") && blocks[at(x, z, top)] != named("powder_snow") {
                         blocks[at(x, z, top + 1)] = p.snow_layer;
                     }
                 }
@@ -2436,6 +2445,32 @@ mod tests {
         println!("colonnes ouvertes : {} sur {} ({:.2} %), chunks avec une ouverture : {} sur 432", open, land, share * 100.0, chunks_with);
         assert!(share > 0.004 && share < 0.06, "{:.2} % de la surface ouverte", share * 100.0);
         assert!(chunks_with >= 20, "{} chunks avec une ouverture", chunks_with);
+    }
+
+    /// Pour regarder une entrée de grotte : coupes verticales du premier chunk percé trouvé
+    /// (`cargo test coupe_d_une_entree -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn coupe_d_une_entree() {
+        let p = palette();
+        let v = Vanilla::new(42);
+        for cx in -40..40 {
+            for cz in -40..40 {
+                let column = v.generate(&p, cx, cz);
+                let top = v.column_top(cx * 16 + 8, cz * 16 + 8);
+                if top < SEA_LEVEL + 6 || column.get(8, top - 4, 8) != p.air {
+                    continue;
+                }
+                for lz in [4usize, 8, 12] {
+                    println!("chunk {} {}, z = {}, sol prévu {}", cx, cz, lz, top);
+                    for y in (top - 26..=top + 6).rev() {
+                        let row: String = (0..16).map(|lx| match column.get(lx, y, lz) { b if b == p.air => ' ', b if b == p.stone => '#', b if b == p.dirt => 'd', b if b == p.deepslate => 'D', b if b == p.water => '~', _ => 'g' }).collect();
+                        println!("{:4} |{}|", y, row);
+                    }
+                }
+                return;
+            }
+        }
     }
 
     /// `hollow` devine les grottes sans générer le chunk : il doit en trouver l'essentiel,

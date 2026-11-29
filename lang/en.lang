@@ -145,3 +145,6 @@ say.Connexion impossible pour le moment.=Unable to connect for now.
 say.Le serveur est très sollicité. Réessayez dans un instant.=The server is very busy. Try again in a moment.
 say.Le serveur a rencontré une erreur interne et redémarre.=The server hit an internal error and is restarting.
 say.Ce serveur demande d'accepter ses packs de ressources.=This server requires you to accept its resource packs.
+say.§cUsage : /xp <points> [joueur] ou /xp <niveaux>L [joueur] (-3L retire trois niveaux)=§cUsage: /xp <points> [player] or /xp <levels>L [player] (-3L removes three levels)
+say.{} niveau(x) d'expérience donné(s) à {}=Gave {0} experience level(s) to {1}
+say.{} point(s) d'expérience donné(s) à {}=Gave {0} experience point(s) to {1}
