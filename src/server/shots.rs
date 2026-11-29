@@ -429,7 +429,8 @@ impl Server {
         let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
         // (entité du jeu, vitesse en blocs par tick, chute par tick, dégâts au contact, ticks entre deux lancers)
         let (kind, speed, gravity, damage, wait) = match self.held_name(c).as_str() {
-            "experience_bottle" => ("minecraft:xp_bottle", 0.7, 0.07, 0.0, 5),
+            // (pas d'attente pour la fiole : elle s'enchaîne au rythme des clics, comme dans le jeu)
+            "experience_bottle" => ("minecraft:xp_bottle", 0.7, 0.07, 0.0, 1),
             "wind_charge" => ("minecraft:wind_charge_projectile", 1.5, 0.0, 1.0, 10),
             _ => return false,
         };

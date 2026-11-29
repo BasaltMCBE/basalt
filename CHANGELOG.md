@@ -22,7 +22,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **`/time set` : complétion.** Les formes de la commande sont annoncées au jeu une par une, comme le fait le jeu (`set` suivi d'un moment, `set` suivi d'un nombre, `add`, `query`), pour que `day`, `night`, `noon`… soient proposés après `/time set`.
 
 - **Arrêt du serveur.** Les joueurs encore connectés sont déconnectés pour de bon (« Serveur arrêté », dans leur langue) : le message partait trop tard, après la fermeture de la liaison, et le jeu restait figé jusqu'à son propre délai. Basalt le fait après la désactivation des plugins, qui peuvent donc renvoyer les joueurs ailleurs avant.
-- **Fiole d'expérience.** Elle se lance, se brise et lâche de 3 à 11 points d'expérience.
+- **Fiole d'expérience.** Elle se lance, se brise et lâche de 3 à 11 points d'expérience. Elles s'enchaînent au rythme des clics, sans attente.
 - **Charge de vent.** Elle se lance droit devant et éclate en rafale : les joueurs à moins de 2,5 blocs sont repoussés (lancée à ses pieds, elle fait sauter), sans rien casser ; un demi-cœur à ce qu'elle touche de plein fouet. Les créatures ne sont pas encore repoussées par la rafale.
 - **Commande `/xp`.** `/xp 30` donne des points d'expérience, `/xp 5L` des niveaux (`/xp -3L` en retire), à soi ou à un joueur (`/xp 5L Alex`). Réservée aux opérateurs.
 
