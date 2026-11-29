@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.0.9] — 2026-11-29
+
 - **Nouvelle version de Basalt.** Au démarrage, le serveur demande à GitHub la dernière version publiée ; si elle est plus récente, la console l'annonce avec le lien vers ses nouveautés, la commande de mise à jour (`./update.sh` ou `Mettre-a-jour.cmd`) et le guide. Les compilations de la branche dev ne sont pas comparées. `server.check-updates: false` dans `basalt.yml` l'arrête.
 - **Mises à jour des plugins.** Le serveur demande au catalogue du site de Basalt (au démarrage et après `reload`, sur un fil à part) si une version plus récente d'un plugin installé est publiée, et le signale dans la console et dans l'onglet État du tableau de bord, avec le lien vers le plugin. Rien n'est installé automatiquement. `plugins.check-updates: false` dans `basalt.yml` l'arrête ; l'API renvoie la liste dans `/v1/status` (`plugin_updates`).
 - **Plugins livrés.** Un nouveau serveur ne reçoit plus EasyEdit : il rejoint MultiWorld et Gardien parmi les plugins d'exemple (`examples/plugins/`), à copier dans `plugins/` pour s'en servir. Seul Archipel est encore fourni. Sur un serveur existant, EasyEdit reste en place (il n'est simplement plus mis à jour).
