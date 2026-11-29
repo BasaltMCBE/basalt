@@ -6212,6 +6212,25 @@ impl Server {
                 *cell = Some((data.item_by_id(stack.id)?.name.clone(), stack.count));
             }
         }
+        // Bouclier + bannière : le bouclier prend la couleur et les motifs de la bannière. Ce
+        // n'est pas une recette de la liste : le serveur compose lui-même le résultat.
+        if output == "minecraft:shield" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            if let [a, b] = filled.as_slice() {
+                let (shield, banner) = if crate::item::banner::is_shield(a.1.id) { (a, b) } else { (b, a) };
+                if crate::item::banner::is_shield(shield.1.id) && crate::item::banner::is_banner(banner.1.id) && request.created_count == 1 && Self::craft_times(request) == 1 {
+                    let patterns = crate::item::banner::unpack(banner.1.ench.0);
+                    // (déjà décoré, ou enchanté alors que la bannière a des motifs : refusé —
+                    // le bouclier ne peut pas garder les deux)
+                    if crate::item::banner::shield_base(shield.1.meta).is_some() || (!patterns.is_empty() && !shield.1.ench.is_empty()) {
+                        return None;
+                    }
+                    let ench = if patterns.is_empty() { shield.1.ench } else { banner.1.ench };
+                    let result = inventory::ItemStack { count: 1, net_id: 0, meta: crate::item::banner::SHIELD_MARK | (banner.1.meta & 15), ench, ..shield.1 };
+                    return Some(crate::data::Craft { times: 1, consumed: vec![(shield.0, 1), (banner.0, 1)], result: Some(result) });
+                }
+            }
+        }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
         data.recipes.check(&grid, output, request.created_count.saturating_mul(Self::craft_times(request)))
     }
@@ -6292,7 +6311,11 @@ impl Server {
                 }
                 bedrock::StackAction::CraftRecipe { .. } => {
                     // Vérifiée avant (`check_craft`) : sans recette correspondante, refus
-                    craft?;
+                    // (un bouclier décoré : l'objet que le serveur a composé)
+                    if let Some(stack) = craft?.result {
+                        work.create_stack(stack);
+                        continue;
+                    }
                     let total = (request.created_count as u32 * Self::craft_times(request) as u32).clamp(1, 255) as u8;
                     work.create(created?, total);
                     continue;
@@ -10001,6 +10024,9 @@ impl Server {
                 crate::item::set_limits(d.items.iter().map(|i| (i.id, i.name.as_str())));
                 if let Some(banner) = d.item("banner") {
                     crate::item::banner::set_banner_id(banner.id);
+                }
+                if let Some(shield) = d.item("shield") {
+                    crate::item::banner::set_shield_id(shield.id);
                 }
                 self.data = Some(Arc::new(d));
                 self.items_level = 2;

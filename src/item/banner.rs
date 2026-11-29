@@ -92,6 +92,28 @@ pub fn from_tag(tag: &Tag) -> u64 {
     pack(&layers)
 }
 
+/// Marque, dans la variante d'un bouclier, qu'il porte une bannière ; les quatre bits bas
+/// donnent sa couleur de fond (« Base »). Ses motifs sont dans son nombre, comme ceux d'une
+/// bannière : un bouclier décoré de motifs ne porte donc pas d'enchantements.
+pub const SHIELD_MARK: u16 = 0x2000;
+
+/// La couleur de fond de la bannière que porte ce bouclier, d'après sa variante.
+pub fn shield_base(meta: u16) -> Option<u8> {
+    (meta & SHIELD_MARK != 0 && meta & 0xc000 == 0).then_some((meta & 15) as u8)
+}
+
+static SHIELD_ID: AtomicI32 = AtomicI32::new(0);
+
+pub fn set_shield_id(id: i16) {
+    SHIELD_ID.store(id as i32, Ordering::Relaxed);
+}
+
+/// Cet objet est-il un bouclier ?
+pub fn is_shield(id: i16) -> bool {
+    let shield = SHIELD_ID.load(Ordering::Relaxed);
+    shield != 0 && shield == id as i32
+}
+
 /// Identifiant de l'objet « bannière » dans les données du jeu chargées (0 : inconnu).
 static BANNER_ID: AtomicI32 = AtomicI32::new(0);
 

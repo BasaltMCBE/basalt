@@ -37,7 +37,8 @@ pub fn add_item_actor_kind(entity_id: i64, item: i16, count: u8, block: u32, met
     // octets à zéro (pas de NBT, aucun bloc « peut être posé sur » ni « peut casser »)
     w.0.extend_from_slice(&item.to_le_bytes());
     w.0.extend_from_slice(&(count as u16).to_le_bytes());
-    w.varu32(meta as u32); // variante
+    // (ornement d'armure ou bannière de bouclier rangés dans la variante : sans objet ici)
+    w.varu32(if meta & 0x6000 != 0 { 0 } else { meta as u32 }); // variante
     w.bool(false); // pas de numéro de pile
     w.varu32(block);
     let extra = super::item_extra(damage, ench);

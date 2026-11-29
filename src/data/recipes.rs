@@ -82,6 +82,9 @@ pub struct Craft {
     pub times: u16,
     /// Pour chaque case utilisée (numéro de la grille du jeu, 28 à 40), objets à retirer
     pub consumed: Vec<(usize, u8)>,
+    /// L'objet créé, quand le serveur le compose lui-même (un bouclier qui reçoit une
+    /// bannière) ; None : l'objet ordinaire de la recette
+    pub result: Option<crate::item::ItemStack>,
 }
 
 /// Recette du tailleur de pierre : un bloc en donne d'autres.
@@ -357,7 +360,7 @@ impl Recipes {
             if times > 64 || used.iter().any(|slot| cells.iter().find(|(s, _)| s == slot).and_then(|(_, c)| *c).map(|(_, n)| (*n as u16) < times).unwrap_or(true)) {
                 continue;
             }
-            return Some(Craft { times, consumed: used.into_iter().map(|s| (s, times as u8)).collect() });
+            return Some(Craft { times, consumed: used.into_iter().map(|s| (s, times as u8)).collect(), result: None });
         }
         None
     }
@@ -485,7 +488,7 @@ mod tests {
         let r = recipes();
         // Bâtons dans la grille 2×2, à droite : 2 planches donnent 4 bâtons
         let g = grid(&[(29, "spruce_planks", 3), (31, "oak_planks", 5)]);
-        assert_eq!(r.check(&g, "minecraft:stick", 4), Some(Craft { times: 1, consumed: vec![(29, 1), (31, 1)] }));
+        assert_eq!(r.check(&g, "minecraft:stick", 4), Some(Craft { times: 1, consumed: vec![(29, 1), (31, 1)], result: None }));
         // En série : 3 fois (12 bâtons), limité par la plus petite pile
         assert_eq!(r.check(&g, "minecraft:stick", 12).unwrap().times, 3);
         assert!(r.check(&g, "minecraft:stick", 16).is_none(), "4 fois : il manque une planche");

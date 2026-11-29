@@ -1234,7 +1234,7 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     w.0.extend_from_slice(&(count as u16).to_le_bytes());
     // (armure ornée : l'ornement est rangé dans la variante côté serveur, voir `item::trim` ;
     // pour le jeu, la variante vaut 0 et l'ornement est dans les données de l'objet)
-    let trimmed = crate::item::trim::decode(meta).is_some();
+    let trimmed = crate::item::trim::decode(meta).is_some() || (crate::item::banner::is_shield(id) && crate::item::banner::shield_base(meta).is_some());
     w.varu32(if trimmed { 0 } else { meta as u32 }); // variante de l'objet
     if net_id != 0 {
         w.bool(true);
@@ -1244,7 +1244,15 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     }
     w.varu32(block);
     // (bannière : son nombre porte ses motifs, pas des enchantements — voir `item::banner`)
-    let extra = if crate::item::banner::is_banner(id) { item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench)) } else { item_extra_full(damage, ench, label, meta) };
+    // (bouclier décoré : sa couleur de fond est dans sa variante, ses motifs dans son nombre)
+    let shield = if crate::item::banner::is_shield(id) { crate::item::banner::shield_base(meta) } else { None };
+    let extra = if crate::item::banner::is_banner(id) {
+        item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench), None)
+    } else if shield.is_some() {
+        item_extra_with(damage, ench, label, 0, &crate::item::banner::unpack(ench), shield)
+    } else {
+        item_extra_full(damage, ench, label, meta)
+    };
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
 }
@@ -1270,17 +1278,20 @@ pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<St
 /// document « Trim » du jeu, avec « Material » et « Pattern » (relevé dans une demande du jeu
 /// 1.26.65 à la table de forgeron).
 pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16) -> Vec<u8> {
-    item_extra_with(damage, ench, label, meta, &[])
+    item_extra_with(damage, ench, label, meta, &[], None)
 }
 
 /// Idem, avec les motifs d'une bannière : (dessin, couleur), écrits dans la liste « Patterns »
 /// du jeu (« Color », « Pattern ») — telle que le jeu 1.26.65 l'écrit dans sa demande au
 /// métier à tisser (relevé).
-pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16, patterns: &[(u8, u8)]) -> Vec<u8> {
+///
+/// `base` : la couleur de fond de la bannière posée sur un bouclier (« Base », relevé dans
+/// une demande du jeu 1.26.65 à l'établi : « Base », « Damage », « Patterns »).
+pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16, patterns: &[(u8, u8)], base: Option<u8>) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
     let trim = crate::item::trim::decode(meta);
-    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() && patterns.is_empty() {
+    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() && patterns.is_empty() && base.is_none() {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
@@ -1342,6 +1353,12 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
         named(&mut out, 0x01, b"WasPickedUp");
         out.push(0);
         out.push(0x00);
+    }
+    if let Some(base) = base {
+        out.push(0x03);
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(b"Base");
+        out.extend_from_slice(&(base as i32).to_le_bytes());
     }
     if !patterns.is_empty() {
         let named = |out: &mut Vec<u8>, kind: u8, name: &[u8]| {
@@ -1427,8 +1444,11 @@ mod data_item_tests {
     #[test]
     fn banner_patterns_are_written_as_the_game_writes_them() {
         let flow = crate::item::banner::index_of("flw").unwrap();
-        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)]).iter().map(|b| format!("{:02x}", b)).collect();
+        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], None).iter().map(|b| format!("{:02x}", b)).collect();
         assert_eq!(hex, "ffff010a00000908005061747465726e730a01000000030500436f6c6f720f0000000807005061747465726e0300666c7700000000000000000000");
+        // Un bouclier décoré porte en plus la couleur de fond, « Base » (relevé à l'établi)
+        let shield: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], Some(4)).iter().map(|b| format!("{:02x}", b)).collect();
+        assert!(shield.starts_with("ffff010a00000304004261736504000000090800506174746572"), "{}", shield);
     }
 
     #[test]
