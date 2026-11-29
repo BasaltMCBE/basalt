@@ -3739,6 +3739,27 @@ impl Server {
             m.vel.2 *= 0.7;
             return;
         }
+        // Araignée : elle fuit un tatou déroulé à six blocs, un peu plus vite qu'elle ne marche
+        // (« avoid_mob_type » de sa fiche), et en oublie sa proie
+        if matches!(m.species, Species::Spider | Species::CaveSpider) {
+            let near = self
+                .mobs
+                .values()
+                .filter(|o| o.species == Species::Armadillo && o.roll == 0 && o.dead.is_none())
+                .map(|o| (o.pos.0 - m.pos.0, o.pos.2 - m.pos.2, (o.pos.1 - m.pos.1).abs()))
+                .filter(|(dx, dz, dy)| dx * dx + dz * dz <= 36.0 && *dy <= 4.0)
+                .min_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
+            if let Some((dx, dz, _)) = near {
+                let d = (dx * dx + dz * dz).sqrt().max(0.01);
+                let speed = ground_speed(m.movement() * 1.2);
+                m.vel.0 = -dx / d * speed;
+                m.vel.2 = -dz / d * speed;
+                m.yaw = (dx).atan2(-dz).to_degrees().rem_euclid(360.0);
+                m.target = None;
+                m.attack = None;
+                return;
+            }
+        }
         // Tatou enroulé : il ne bouge pas
         if m.roll != 0 {
             m.vel.0 = 0.0;

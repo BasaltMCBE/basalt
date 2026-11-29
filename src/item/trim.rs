@@ -35,7 +35,8 @@ pub fn decode(meta: u16) -> Option<(&'static str, &'static str)> {
     if meta & MARK == 0 || meta & 0x8000 != 0 {
         return None;
     }
-    let pattern = (((meta >> 5) & 0x1ff) as usize).checked_sub(1)?;
+    // (cinq bits : les suivants comptent les passages à l'enclume, voir `item::work`)
+    let pattern = (((meta >> 5) & 0x1f) as usize).checked_sub(1)?;
     let material = ((meta & 31) as usize).checked_sub(1)?;
     Some((PATTERNS.get(pattern)?, MATERIALS.get(material)?.0))
 }

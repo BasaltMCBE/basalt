@@ -207,6 +207,14 @@ impl Server {
                         return None;
                     }
                 }
+                // Chaque passage alourdit le suivant : 2^n - 1 niveaux de plus pour un objet déjà
+                // passé n fois (les deux objets comptent). Renommer seul ne compte pas un passage.
+                let worked = !material.is_empty();
+                cost += crate::item::work::penalty(crate::item::work::uses(&input)) + crate::item::work::penalty(crate::item::work::uses(&material));
+                if worked {
+                    let uses = crate::item::work::uses(&input).max(crate::item::work::uses(&material)) + 1;
+                    result = crate::item::work::with_uses(result, uses);
+                }
                 if rename {
                     // Le nom tapé (sans code de couleur) ; la description de l'objet reste.
                     // Un nom vide rend à l'objet son nom d'origine.
@@ -220,7 +228,8 @@ impl Server {
                 }
                 let creative = c.mode == GameMode::Creative;
                 let level = c.data.as_ref().map(|d| d.xp_level).unwrap_or(0);
-                let cost = cost.max(1) as i32;
+                // (renommer seul ne devient jamais « trop cher » : plafonné à 39 niveaux)
+                let cost = if worked { cost.max(1) as i32 } else { cost.clamp(1, 39) as i32 };
                 if !creative && (cost >= 40 || level < cost) {
                     return None;
                 }
@@ -253,7 +262,8 @@ impl Server {
                         }
                     }
                 }
-                let mut result = crate::item::banner::with_enchants(inventory::ItemStack { net_id: 0, ..first }, ench);
+                // (la meule efface aussi le compte des passages à l'enclume)
+                let mut result = crate::item::work::with_uses(crate::item::banner::with_enchants(inventory::ItemStack { net_id: 0, ..first }, ench), 0);
                 let mut consumed = vec![(if a.is_empty() { 17 } else { 16 }, 1, 1)];
                 if !second.is_empty() {
                     let max = crate::item::max_durability_of(first.id) as u32;
@@ -319,9 +329,49 @@ impl Server {
                 self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ANVIL_USED, at, 0));
             }
         }
+        // L'enclume s'abîme : une fois sur huit environ (12 %), elle passe à l'état suivant —
+        // ébréchée, puis très abîmée, puis elle casse. Pas en créatif.
+        if let Some((ContainerType::Anvil, pos)) = self.clients.get(addr).and_then(|c| c.station) {
+            let survival = self.clients.get(addr).map(|c| c.mode != GameMode::Creative).unwrap_or(false);
+            if survival && self.mob_rng.below(100) < 12 {
+                self.wear_anvil(pos);
+            }
+        }
         if craft.xp > 0 {
             if let Some((_, pos)) = self.clients.get(addr).and_then(|c| c.station) {
                 self.drop_xp((pos.0 as f32 + 0.5, pos.1 as f32 + 1.0, pos.2 as f32 + 0.5), craft.xp);
+            }
+        }
+    }
+
+    /// L'enclume en `pos` s'abîme d'un cran, en gardant son sens ; au dernier cran elle casse,
+    /// et l'écran de ceux qui s'en servaient se ferme.
+    fn wear_anvil(&mut self, pos: (i32, i32, i32)) {
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let Some(d) = self.data.clone() else { return };
+        let next = match d.block_name(state) {
+            Some("minecraft:anvil") => Some("minecraft:chipped_anvil"),
+            Some("minecraft:chipped_anvil") => Some("minecraft:damaged_anvil"),
+            Some("minecraft:damaged_anvil") => None,
+            _ => return,
+        };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        match next {
+            Some(name) => {
+                let Some(fresh) = d.default_state(name) else { return };
+                let turned = match d.prop(state, "minecraft:cardinal_direction") {
+                    Some(dir) => d.with_props(fresh, &[("minecraft:cardinal_direction", dir)]).unwrap_or(fresh),
+                    None => fresh,
+                };
+                self.change_block(pos, turned);
+            }
+            None => {
+                self.change_block(pos, self.world.air);
+                self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ANVIL_BROKEN, centre, 0));
+                let users: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.station.map(|s| s.1) == Some(pos)).map(|(a, _)| *a).collect();
+                for user in users {
+                    self.force_close(&user);
+                }
             }
         }
     }

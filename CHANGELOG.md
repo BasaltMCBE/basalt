@@ -28,9 +28,12 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **Sécurité : un panneau ne se réécrit que si le serveur en a ouvert l'éditeur** chez ce joueur ; son texte est nettoyé (quatre lignes, 256 caractères, pas de code de couleur hors opérateurs).
 - Les noms d'objets sont retrouvés par table : renommer sans fin ne ralentit plus le serveur.
 - Le nom d'un joueur est affiché en permanence au-dessus de sa tête, pas seulement quand on le vise.
+- Installateur Windows traduit : anglais par défaut, français au choix (`-Lang fr`, la variable `BASALT_LANG`, ou la question posée une fois ; le choix est gardé).
 - **Coffres partagés.** Plusieurs joueurs peuvent ouvrir le même coffre, tonneau, four, entonnoir… en même temps : chacun voit aussitôt ce que l'autre y change (avant, le second joueur était refusé). De même pour le coffre d'une monture et les inventaires libres des plugins.
 - **Corrigé : les livres enchantés du menu créatif étaient vides.** Le serveur créait le livre sans ses enchantements ; l'enclume n'avait alors rien à poser.
 - **Enclume.** Renommer un objet, le réparer avec sa matière (un quart de solidité par unité), unir deux objets pareils, poser les enchantements d'un livre, contre des niveaux.
+- Enclume, comme dans le jeu : chaque passage alourdit le suivant (1, 3, 7, 15… niveaux de plus, jusqu'à « trop cher »), et l'enclume s'abîme à l'usage — ébréchée, très abîmée, puis elle casse.
+- Les araignées fuient un tatou déroulé à six blocs.
 - **Nom et description propres à un objet.** Un objet garde le nom donné à l'enclume, et une description (« lore »), partout : inventaire, coffres, objets au sol, sauvegardes (les anciennes restent lisibles). Commandes d'opérateur sur l'objet tenu : `/itemname <nom>` et `/lore <ligne 1|ligne 2>` (codes de couleur permis ; sans texte, le nom ou la description est retiré).
 - Plugins : `joueur:give` et `joueur:setItemInHand` acceptent des options `{ name = …, lore = { … } }` pour donner un objet nommé, avec sa description.
 - Plugins : le nom et la description d'un objet se lisent — `joueur:getItemInHandName()`, `joueur:getItemInHandLore()`, et dans les événements `event:getItem().customName` et `.lore`. Un plugin peut ainsi reconnaître un objet nommé.

@@ -23,6 +23,7 @@ pub mod enchant;
 pub mod trim;
 pub mod label;
 pub mod banner;
+pub mod work;
 mod tool;
 
 pub use self::armor::Armor;

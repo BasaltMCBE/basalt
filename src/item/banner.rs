@@ -133,7 +133,8 @@ pub fn enchants_of(stack: &crate::item::ItemStack) -> crate::item::Ench {
 /// Le même objet avec ces enchantements, rangés là où il les garde.
 pub fn with_enchants(stack: crate::item::ItemStack, ench: crate::item::Ench) -> crate::item::ItemStack {
     match shield_base(stack.meta).filter(|_| is_shield(stack.id)) {
-        Some(base) => crate::item::ItemStack { meta: shield_meta(base, ench), ..stack },
+        // (le compte des passages à l'enclume, dans d'autres bits de la variante, est gardé)
+        Some(base) => crate::item::ItemStack { meta: shield_meta(base, ench) | (stack.meta & crate::item::work::MASK), ..stack },
         None => crate::item::ItemStack { ench, ..stack },
     }
 }

@@ -520,6 +520,8 @@ pub const LEVEL_EVENT_SOUND_GHAST_FIREBALL: i32 = 1008;
 pub const LEVEL_EVENT_SOUND_ORB: i32 = 1051;
 /// Le bruit d'une enclume qui vient de servir.
 pub const LEVEL_EVENT_SOUND_ANVIL_USED: i32 = 1021;
+/// Le bruit d'une enclume qui casse.
+pub const LEVEL_EVENT_SOUND_ANVIL_BROKEN: i32 = 1020;
 /// Valeur d'une orbe d'expérience (donnée d'entité, entier)
 pub const META_EXPERIENCE: u32 = 15;
 

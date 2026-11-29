@@ -1232,6 +1232,8 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     }
     w.i16(id);
     w.0.extend_from_slice(&(count as u16).to_le_bytes());
+    // (passages à l'enclume : comptés dans la variante côté serveur, « RepairCost » pour le jeu)
+    let (meta, repair_cost) = crate::item::work::wire(id, meta);
     // (armure ornée : l'ornement est rangé dans la variante côté serveur, voir `item::trim` ;
     // pour le jeu, la variante vaut 0 et l'ornement est dans les données de l'objet)
     let trimmed = crate::item::trim::decode(meta).is_some() || (crate::item::banner::is_shield(id) && crate::item::banner::shield_base(meta).is_some());
@@ -1246,15 +1248,35 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     // (bannière : son nombre porte ses motifs, pas des enchantements — voir `item::banner`)
     // (bouclier décoré : sa couleur de fond est dans sa variante, ses motifs dans son nombre)
     let shield = if crate::item::banner::is_shield(id) { crate::item::banner::shield_base(meta) } else { None };
-    let extra = if crate::item::banner::is_banner(id) {
+    let mut extra = if crate::item::banner::is_banner(id) {
         item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench), None)
     } else if shield.is_some() {
         item_extra_with(damage, crate::item::banner::shield_enchants(meta).0, label, 0, &crate::item::banner::unpack(ench), shield)
     } else {
         item_extra_full(damage, ench, label, meta)
     };
+    if repair_cost > 0 {
+        add_repair_cost(&mut extra, repair_cost);
+    }
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
+}
+
+/// Ajoute « RepairCost » (entier) aux données d'un objet : ce que ses passages à l'enclume
+/// coûtent en plus. Le jeu s'en sert pour afficher le bon prix. (Champ relevé dans une demande
+/// du jeu 1.26.65 à la meule.)
+fn add_repair_cost(extra: &mut Vec<u8>, cost: u32) {
+    if extra.is_empty() {
+        // (aucune donnée jusque-là : marqueur, version, document vide, puis les deux listes)
+        *extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+    }
+    // Le document finit par son octet de fin, suivi des huit octets des deux listes
+    let end = extra.len() - 9;
+    let mut field = vec![0x03];
+    field.extend_from_slice(&10u16.to_le_bytes());
+    field.extend_from_slice(b"RepairCost");
+    field.extend_from_slice(&(cost as i32).to_le_bytes());
+    extra.splice(end..end, field);
 }
 
 /// Données annexes d'un objet. Disposition du jeu : un marqueur (0 : rien ; -1 : des données
@@ -1449,6 +1471,19 @@ mod data_item_tests {
         // Un bouclier décoré porte en plus la couleur de fond, « Base » (relevé à l'établi)
         let shield: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], Some(4)).iter().map(|b| format!("{:02x}", b)).collect();
         assert!(shield.starts_with("ffff010a00000304004261736504000000090800506174746572"), "{}", shield);
+    }
+
+    /// « RepairCost » s'ajoute à la fin du document, avant les deux listes : seul (objet sans
+    /// autre donnée) ou après « Damage », comme dans la demande relevée du jeu à la meule.
+    #[test]
+    fn the_repair_cost_joins_the_item_data() {
+        let hex = |v: &[u8]| v.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        let mut alone = Vec::new();
+        super::add_repair_cost(&mut alone, 3);
+        assert_eq!(hex(&alone), "ffff010a0000030a00526570616972436f737403000000000000000000000000");
+        let mut worn = super::item_extra(7, 0);
+        super::add_repair_cost(&mut worn, 1);
+        assert_eq!(hex(&worn), "ffff010a000003060044616d61676507000000030a00526570616972436f737401000000000000000000000000");
     }
 
     #[test]
