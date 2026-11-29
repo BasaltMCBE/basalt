@@ -535,7 +535,12 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     let q = body.get(pos..pos.checked_add(2)?)?;
                     created_count = u16::from_le_bytes([q[0], q[1]]);
                     pos += 2;
-                    read_varu32(body, &mut pos)?;
+                    // Un bloc (coffre, escalier…) : le jeu annonce ici l'état du bloc, pas une
+                    // variante de l'objet. Gardé, il empêchait ces blocs de s'empiler avec les
+                    // mêmes venus d'ailleurs (un coffre « 2 » contre un coffre « 0 »).
+                    if read_varu32(body, &mut pos)? != 0 {
+                        created_meta = 0;
+                    }
                     let extra = read_varu32(body, &mut pos)? as usize;
                     // Données de l'objet : marqueur -1, version, puis un document NBT où la
                     // liste « ench » porte les enchantements (identifiant, niveau)
@@ -741,6 +746,11 @@ mod inventory_tests {
         assert_eq!(reqs[0].created.as_deref(), Some("minecraft:diamond_sword"));
         assert_eq!(reqs[0].actions[2], StackAction::Destroy { count: 1, from: SlotRef { container: 50, slot: 16, net_id: 3 } });
         assert!(matches!(reqs[0].actions[3], StackAction::Take { count: 1, from: SlotRef { container: 60, slot: 50, .. }, .. }));
+        // Un coffre pris au menu créatif (relevé entier) : l'état du bloc n'est pas une variante
+        let hex = "01ed0b030c0ec40b0112140101010f6d696e6563726166743a63686573740401008e8695e40b0a00000000000000000000010000403c003209fdffff3b00000000000000ffffffff";
+        let chest: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&chest).unwrap();
+        assert_eq!((reqs[0].created.as_deref(), reqs[0].created_meta, reqs[0].created_count), (Some("minecraft:chest"), 0, 1));
         // Un livre enchanté pris au menu créatif (relevé entier) : tranchant II
         let hex = "01cd07030c0e9c0d011214010101186d696e6563726166743a656e6368616e7465645f626f6f6b000100002bffff010a0000090400656e63680a01000000020200696409000203006c766c020000000000000000000000010000013c003219feffff3b00000000000000ffffffff";
         let book: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();

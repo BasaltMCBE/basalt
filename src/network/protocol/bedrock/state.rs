@@ -13,6 +13,13 @@ pub const ID_UPDATE_ATTRIBUTES: u32 = 29;
 pub const ID_SET_ACTOR_DATA: u32 = 39;
 pub const ID_PLAYER_HOTBAR: u32 = 48;
 pub const ID_INVENTORY_CONTENT: u32 = 49;
+pub const ID_INVENTORY_SLOT: u32 = 50;
+
+/// InventorySlot : la souris du joueur ne tient plus rien. Tel que le serveur officiel
+/// 1.26.65 l'envoie (relevé) : fenêtre 124 (l'écran), case 0, conteneur, puis un objet vide.
+pub fn cursor_cleared() -> Vec<u8> {
+    vec![0x7c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
 pub const ID_CREATIVE_CONTENT: u32 = 145;
 pub const ID_UPDATE_ABILITIES: u32 = 187;
 
@@ -213,7 +220,8 @@ pub const ID_AVAILABLE_ACTOR_IDENTIFIERS: u32 = 119;
 pub const ID_UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 
 /// Paquets d'état du joueur dont le format reste à confirmer avec le vrai jeu.
-pub const EXTRA_IDS: [u32; 20] = [
+pub const EXTRA_IDS: [u32; 21] = [
+    ID_INVENTORY_SLOT, // souris vidée
     165, // SyncActorProperty (état du tatou)
     80, // UpdateTrade (écran d'échange)
     56, // BlockActorData (cloche qui sonne)

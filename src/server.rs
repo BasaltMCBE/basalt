@@ -5931,6 +5931,7 @@ impl Server {
         }
         self.menu_closed(addr);
         let mut resend = false;
+        let mut cursor = false;
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.open_window = 0;
             c.inv.block_pos = None;
@@ -5949,6 +5950,7 @@ impl Server {
                 c.inv.cursor.slots[0] = inventory::ItemStack::EMPTY;
                 c.inv.add_kind(held, held.count as u32);
                 resend = true;
+                cursor = true;
             }
             // Ce qui reste dans la grille de fabrication ou dans un atelier retourne dans le sac
             for i in 0..c.inv.craft.slots.len() {
@@ -5963,6 +5965,11 @@ impl Server {
         self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
         if resend {
             self.send_inventory(addr);
+        }
+        // Ce que tenait la souris est retourné dans le sac : le jeu doit le savoir, sinon il
+        // garde l'objet « collé » à la souris et toutes ses demandes suivantes sont refusées
+        if cursor && !self.refused_extras.contains(&bedrock::ID_INVENTORY_SLOT) {
+            self.send(addr, bedrock::ID_INVENTORY_SLOT, &bedrock::cursor_cleared());
         }
     }
 
@@ -6091,6 +6098,20 @@ impl Server {
             };
             self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &response);
             if outcome.is_none() {
+                // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
+                // sac). Sans cela le jeu pouvait garder à la souris un objet que le serveur
+                // n'y voyait plus, et rester bloqué : chaque demande suivante était refusée.
+                if let Some(c) = self.clients.get_mut(addr) {
+                    let held = c.inv.cursor.slots[0];
+                    if !held.is_empty() {
+                        c.inv.cursor.slots[0] = inventory::ItemStack::EMPTY;
+                        c.inv.add_kind(held, held.count as u32);
+                        c.inv_touched = true;
+                    }
+                }
+                if !self.refused_extras.contains(&bedrock::ID_INVENTORY_SLOT) {
+                    self.send(addr, bedrock::ID_INVENTORY_SLOT, &bedrock::cursor_cleared());
+                }
                 // Refus : on renvoie l'état exact pour que le jeu et le serveur restent d'accord
                 // (armure et seconde main comprises, même vides : sinon un objet que le jeu
                 // croyait y avoir mis y reste affiché)
