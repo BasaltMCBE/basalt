@@ -83,6 +83,40 @@ pub fn fits(id: u8, short: &str) -> bool {
     }
 }
 
+/// Niveaux que coûte, à l'enclume, chaque niveau de cet enchantement venu d'un objet (venu
+/// d'un livre : la moitié, un au moins).
+pub fn anvil_weight(id: u8) -> u32 {
+    match id {
+        0 | 9 | 15 | 19 | 31 | 34 => 1,
+        1 | 2 | 4 | 10 | 11 | 12 | 17 | 35 => 2,
+        5 | 16 | 22 | 27 | 28 | 32 | 36 | 37 => 8,
+        _ => 4,
+    }
+}
+
+/// Ce qui répare cet objet à l'enclume (nom sans `minecraft:`) : la matière dont il est fait.
+pub fn repairs(tool: &str, material: &str) -> bool {
+    let planks = material.ends_with("_planks");
+    match tool {
+        "elytra" => material == "phantom_membrane",
+        "shield" => planks,
+        "turtle_helmet" => material == "turtle_scute",
+        "mace" => material == "breeze_rod",
+        "wolf_armor" => material == "armadillo_scute",
+        _ => match tool.split('_').next().unwrap_or("") {
+            "wooden" => planks,
+            "stone" => matches!(material, "cobblestone" | "cobbled_deepslate" | "blackstone"),
+            "leather" => material == "leather",
+            "iron" | "chainmail" => material == "iron_ingot",
+            "golden" => material == "gold_ingot",
+            "copper" => material == "copper_ingot",
+            "diamond" => material == "diamond",
+            "netherite" => material == "netherite_ingot",
+            _ => false,
+        },
+    }
+}
+
 /// Deux enchantements que le jeu refuse sur un même objet.
 pub fn conflict(a: u8, b: u8) -> bool {
     const GROUPS: [&[u8]; 3] = [&[0, 1, 3, 4], &[9, 10, 11], &[16, 18]];

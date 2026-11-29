@@ -9,6 +9,16 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Meule.** Un objet enchanté y perd ses enchantements (pas ses malédictions) et rend de l'expérience ; deux objets pareils s'y réparent l'un l'autre ; un livre enchanté redevient un livre.
+- Sons des ateliers : enclume, meule, tailleur de pierre, table de forgeron, table d'enchantement.
+- **Corrigé : un outil usé paraissait neuf après avoir été déplacé** dans un atelier (enclume, meule…). La réponse du serveur annonçait une usure nulle ; le jeu ne proposait alors plus de le réparer.
+- **Corrigé : les livres enchantés du menu créatif étaient vides.** Le serveur créait le livre sans ses enchantements ; l'enclume n'avait alors rien à poser.
+- **Enclume.** Renommer un objet, le réparer avec sa matière (un quart de solidité par unité), unir deux objets pareils, poser les enchantements d'un livre, contre des niveaux.
+- **Nom et description propres à un objet.** Un objet garde le nom donné à l'enclume, et une description (« lore »), partout : inventaire, coffres, objets au sol, sauvegardes (les anciennes restent lisibles). Commandes d'opérateur sur l'objet tenu : `/itemname <nom>` et `/lore <ligne 1|ligne 2>` (codes de couleur permis ; sans texte, le nom ou la description est retiré).
+- Plugins : `joueur:give` et `joueur:setItemInHand` acceptent des options `{ name = …, lore = { … } }` pour donner un objet nommé, avec sa description.
+- Métier à tisser : son écran s'ouvre et ses cases reçoivent les objets (le tissage n'est pas encore fait).
+- **Tatou complet.** Il n'est plus dessiné enroulé en permanence (Basalt annonce son état au jeu, comme le serveur officiel), et il s'enroule devant une menace : un mort-vivant, ou un joueur qui court, chevauche ou l'a frappé, à sept blocs. Enroulé, il ne bouge plus, ne se nourrit plus, encaisse moitié moins, jette un œil de temps en temps, puis se déroule quatre secondes après le départ de la menace. L'eau, le feu et la laisse le déroulent.
+- Outil de capture (version 17) : le joueur de capture souffle dans une corne de chèvre, et ce que le serveur officiel renvoie (voile d'attente, son, données du tatou) est écrit dans `logs/capture-corne-tatou.txt`.
 - **Ornements d'armure.** À la table de forgeron, un modèle d'ornement, une pièce d'armure et une matière (quartz, fer, netherite, redstone, cuivre, or, émeraude, diamant, lapis, améthyste, résine) donnent la pièce ornée : les 18 motifs du jeu. L'ornement se voit sur le joueur, chez lui et chez les autres, reste sur la pièce dans les coffres, au sol et après un redémarrage, et survit au passage en netherite. Le même ornement deux fois est refusé.
 
 - **Corrigé : tailleur de pierre.** Le résultat ne se prenait pas : le jeu ne désigne la recette que par le numéro que lui donne le serveur officiel, et Basalt ne le connaissait pas. Ces numéros sont maintenant lus dans le paquet de recettes relevé auprès du serveur officiel (celui que Basalt renvoie aux joueurs), pour chaque protocole.

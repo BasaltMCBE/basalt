@@ -44,8 +44,6 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.horn_at = tick;
                 }
-                // (essai : voile d'attente dans la barre, disposition non vérifiée)
-                self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::player_start_item_cooldown("goat_horn", HORN_COOLDOWN as i32));
             }
             _ => return false,
         }

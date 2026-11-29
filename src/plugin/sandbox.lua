@@ -427,10 +427,25 @@ function Player:getFirstPlayed() return pget(self.name, "first_played") end
 function Player:sendMessage(text) pdo(self.name, "message", tostring(text)) end
 function Player:kick(reason) kick(self.name, reason) end
 function Player:save() pdo(self.name, "save") end
--- Donne des objets : joueur:give("minecraft:diamond", 3)
-function Player:give(item, count) pdo(self.name, "give", tostring(item), count or 1) end
--- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide
-function Player:setItemInHand(item, count) pdo(self.name, "hand", item and tostring(item) or "", count or 1) end
+-- Nom et description d'un objet donné : « objet<TAB>nom<TAB>lignes » (lignes séparées par 0x1F)
+local function labelled(item, options, usage)
+  if options == nil then return item end
+  if type(options) ~= "table" then
+    error(usage .. " : les options sont une table, par exemple { name = \"Épée\", lore = { \"Ligne 1\" } }", 3)
+  end
+  local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
+  local lore = {}
+  for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
+    lore[#lore + 1] = clean(line)
+  end
+  return item .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+end
+-- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
+-- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
+function Player:give(item, count, options) pdo(self.name, "give", labelled(tostring(item), options, "joueur:give(objet, quantité, options)"), count or 1) end
+-- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
+-- mêmes options que give
+function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
 -- Angle vertical du regard : négatif vers le haut, positif vers le bas.

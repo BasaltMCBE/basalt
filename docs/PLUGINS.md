@@ -366,7 +366,17 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 
 Actions : `joueur:sendMessage(texte)`, `joueur:kick(raison)`, `joueur:save()`,
 `joueur:give(objet, quantité)`, `joueur:setItemInHand(objet, quantité)` (remplace l'objet tenu
-en main ; sans objet, la main se vide).
+en main ; sans objet, la main se vide). Les deux acceptent des options pour donner à l'objet un
+nom et une description, qu'il garde ensuite partout (coffres, sol, sauvegardes) :
+
+```lua
+joueur:give("minecraft:diamond_sword", 1, {
+  name = "§bLame du nord",
+  lore = { "§7Forgée à l'enclume", "§7Ligne 2" },
+})
+```
+
+Un nom fait 50 caractères au plus, une description 16 lignes au plus.
 
 Effets : `joueur:addEffect(effet, secondes, niveau)`, `joueur:removeEffect(effet)` et
 `joueur:clearEffects()`. Le niveau commence à 1 ; sans durée, l'effet dure 30 secondes.

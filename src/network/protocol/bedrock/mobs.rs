@@ -384,6 +384,21 @@ pub fn set_actor_data(id: i64, entries: &[(u32, Meta)]) -> Vec<u8> {
     w.0
 }
 
+/// SetActorData réduit à une propriété entière (l'état du tatou qui s'enroule). Même liste
+/// de propriétés que dans AddActor ; la valeur est un entier variable signé, d'après la
+/// documentation du protocole (non relevé auprès du serveur officiel pour une valeur non nulle).
+pub fn set_actor_property(id: i64, index: u32, value: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu64(id as u64);
+    write_metadata(&mut w, &[]);
+    w.varu32(1);
+    w.varu32(index);
+    w.vari32(value);
+    w.varu32(0); // propriétés décimales
+    w.varu64(0); // tick
+    w.0
+}
+
 /// MobEffect : un effet (poison, lenteur…) commence, change ou cesse chez une entité. Le jeu
 /// affiche alors l'icône, les cœurs colorés et le décompte. Disposition (acceptée par le
 /// jeu 1.26.65) : entité, opération, effet, niveau, particules, durée en ticks, tick, ambiant.
@@ -503,6 +518,8 @@ pub const LEVEL_EVENT_PARTICLE_BONE_MEAL: i32 = 2005;
 pub const LEVEL_EVENT_SOUND_GHAST_FIREBALL: i32 = 1008;
 /// Tintement d'une orbe d'expérience ramassée
 pub const LEVEL_EVENT_SOUND_ORB: i32 = 1051;
+/// Le bruit d'une enclume qui vient de servir.
+pub const LEVEL_EVENT_SOUND_ANVIL_USED: i32 = 1021;
 /// Valeur d'une orbe d'expérience (donnée d'entité, entier)
 pub const META_EXPERIENCE: u32 = 15;
 
@@ -537,9 +554,65 @@ pub fn spawn_particle_effect(dimension: u8, pos: (f32, f32, f32), name: &str) ->
     w.0
 }
 
+pub const ID_SYNC_ACTOR_PROPERTY: u32 = 165;
+
+/// SyncActorProperty : annonce au jeu, à l'entrée, la propriété « état » du tatou (déroulé,
+/// enroulé…). Disposition relevée auprès du serveur officiel 1.26.65 (étiquettes NBT du réseau).
+pub fn actor_property_armadillo() -> Vec<u8> {
+    let mut w = W::default();
+    let named = |w: &mut W, tag: u8, name: &str| {
+        w.u8(tag);
+        w.string(name);
+    };
+    named(&mut w, 10, "");
+    named(&mut w, 9, "properties");
+    w.u8(10);
+    w.vari32(1);
+    named(&mut w, 9, "enum");
+    w.u8(8);
+    let states = ["unrolled", "rolled_up", "rolled_up_peeking", "rolled_up_relaxing", "rolled_up_unrolling"];
+    w.vari32(states.len() as i32);
+    for state in states {
+        w.string(state);
+    }
+    named(&mut w, 8, "name");
+    w.string("minecraft:armadillo_state");
+    named(&mut w, 3, "type");
+    w.vari32(3); // une énumération
+    w.u8(0);
+    named(&mut w, 8, "type");
+    w.string("minecraft:armadillo");
+    w.u8(0);
+    w.0
+}
+
+#[cfg(test)]
+mod property_tests {
+    #[test]
+    fn the_armadillo_state_travels_as_an_integer_property() {
+        // entité 5, aucune donnée, une propriété (n° 0, valeur 1 en zigzag), aucune décimale, tick
+        assert_eq!(super::set_actor_property(5, 0, 1), vec![5, 0, 1, 0, 2, 0, 0]);
+        let spawn = super::add_actor_with(5, "minecraft:armadillo", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, (12.0, 12.0), None, None, &[], &[(0, 0)]);
+        assert!(spawn.ends_with(&[0, 1, 0, 0, 0, 0, 0]), "{:?}", &spawn[spawn.len() - 8..]);
+    }
+
+    #[test]
+    fn the_armadillo_property_matches_the_official_server() {
+        let hex: String = super::actor_property_armadillo().iter().map(|b| format!("{:02x}", b)).collect();
+        // (le paquet entier, tel que relevé)
+        assert_eq!(hex, "0a00090a70726f706572746965730a020904656e756d080a08756e726f6c6c656409726f6c6c65645f757011726f6c6c65645f75705f7065656b696e6712726f6c6c65645f75705f72656c6178696e6713726f6c6c65645f75705f756e726f6c6c696e6708046e616d65196d696e6563726166743a61726d6164696c6c6f5f73746174650304747970650600080474797065136d696e6563726166743a61726d6164696c6c6f00");
+    }
+}
+
 /// AddActor : une créature apparaît chez le joueur.
 #[allow(clippy::too_many_arguments)]
 pub fn add_actor(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f32, f32), yaw: f32, health: (f32, f32), mount: Option<(f32, f32)>, rider: Option<i64>, metadata: &[(u32, Meta)]) -> Vec<u8> {
+    add_actor_with(id, kind, pos, motion, yaw, health, mount, rider, metadata, &[])
+}
+
+/// AddActor, avec des propriétés entières (numéro, valeur) : l'état du tatou.
+#[allow(clippy::too_many_arguments)]
+pub fn add_actor_with(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f32, f32), yaw: f32, health: (f32, f32), mount: Option<(f32, f32)>, rider: Option<i64>, metadata: &[(u32, Meta)], properties: &[(u32, i32)]) -> Vec<u8> {
     let mut w = W::default();
     w.vari64(id); // identifiant unique
     w.varu64(id as u64); // identifiant d'exécution
@@ -565,7 +638,13 @@ pub fn add_actor(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f32, f
         w.f32(max);
     }
     write_metadata(&mut w, metadata);
-    w.varu32(0); // propriétés entières
+    // Propriétés entières : (numéro, valeur). Le serveur officiel joint au tatou son état
+    // (0 : déroulé) ; sans lui le jeu le dessine enroulé. Voir `actor_property_armadillo`.
+    w.varu32(properties.len() as u32);
+    for (index, value) in properties {
+        w.varu32(*index);
+        w.vari32(*value);
+    }
     w.varu32(0); // propriétés décimales
     // Liens : le cavalier déjà en selle
     match rider {

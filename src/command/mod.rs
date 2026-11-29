@@ -25,7 +25,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 33] = [
+        static ALL: [CommandDef; 35] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -69,6 +69,8 @@ impl VanillaCommands {
             // Commandes propres au serveur, comme sur PocketMine
             def("status", "Affiche la charge et l'état du serveur", "/status", true),
             def("version", "Affiche la version du serveur", "/version", true),
+            def("itemname", "Renomme l'objet tenu en main", "/itemname [name:text]", true),
+            def("lore", "Écrit la description de l'objet tenu en main", "/lore [lines:text]", true),
             def("timings", "Mesure où passe le temps du serveur", "/timings <option:on|off|reset|report>", true),
         ];
         &ALL

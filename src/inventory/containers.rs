@@ -68,7 +68,7 @@ impl Inventory for CraftingGrid {
     /// Seules les cases de la grille (28 à 40) reçoivent des objets, les deux cases de
     /// l'écran d'échange (4 et 5 : ce que le villageois demande) et celles des ateliers.
     fn accepts(&self, slot: usize, _item: &ItemStack) -> bool {
-        (28..=40).contains(&slot) || matches!(slot, 3 | 4 | 5 | 14 | 15 | 51 | 52 | 53)
+        (28..=40).contains(&slot) || matches!(slot, 1 | 2 | 3 | 4 | 5 | 9 | 10 | 11 | 14 | 15 | 16 | 17 | 51 | 52 | 53)
     }
 }
 

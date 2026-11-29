@@ -895,6 +895,8 @@ struct GroundItem {
     meta: u16,
     damage: u16,
     ench: crate::item::Ench,
+    /// Nom et description propres à l'objet (voir `item::label`)
+    label: u32,
     /// Bloc correspondant à l'objet (pour son affichage)
     block: u32,
     count: u8,
@@ -1514,7 +1516,9 @@ impl Server {
                 let id = self.item_id(item)?;
                 // Variante et usure enregistrées avec l'objet
                 let (meta, damage, ench) = data.kinds.iter().find(|k| k.0 == *container && k.1 == *slot).map(|k| (k.2, k.3, k.4)).unwrap_or((0, 0, 0));
-                Some((container.clone(), *slot as usize, inventory::ItemStack { id, count: *count, net_id: 0, meta, damage, ench: crate::item::Ench(ench) }))
+                // … et son nom, s'il en porte un
+                let label = data.labels.iter().find(|l| l.0 == *container && l.1 == *slot).map(|l| crate::item::label::intern(&l.2, &l.3)).unwrap_or(0);
+                Some((container.clone(), *slot as usize, inventory::ItemStack { id, count: *count, net_id: 0, meta, damage, ench: crate::item::Ench(ench), label }))
             })
             .collect();
         if let Some(c) = self.clients.get_mut(addr) {
@@ -1576,6 +1580,7 @@ impl Server {
         d.world = std::path::Path::new(&self.cfg.world_dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         d.items.clear();
         d.kinds.clear();
+        d.labels.clear();
         let name_of = |id: i16| self.data.as_ref().and_then(|g| g.item_by_id(id)).map(|i| i.name.clone());
         let groups: [(&str, &[inventory::ItemStack]); 4] =
             [("main", &c.inv.main.slots), ("armor", &c.inv.armor.slots), ("offhand", &c.inv.offhand.slots), ("ender", &c.inv.ender)];
@@ -1586,6 +1591,9 @@ impl Server {
                         d.items.push((container.to_string(), i as u8, item, s.count));
                         if s.meta != 0 || s.damage != 0 || !s.ench.is_empty() {
                             d.kinds.push((container.to_string(), i as u8, s.meta, s.damage, s.ench.0));
+                        }
+                        if let Some((name, lore)) = crate::item::label::get(s.label) {
+                            d.labels.push((container.to_string(), i as u8, name, lore));
                         }
                     }
                 }
@@ -2719,16 +2727,30 @@ impl Server {
                 Action::In(_, _) => {}
                 Action::Npc(owner, order) => self.npc_order(owner, order),
                 Action::PlayerGive(name, item, count) => {
-                    if let (Some(addr), Some(id)) = (self.addr_of(&name), self.item_id(&item)) {
-                        self.add_item(&addr, id, count);
+                    let (item, label) = Self::plugin_item(&item);
+                    if let (Some(addr), Some(id)) = (self.addr_of(&name), self.item_id(item)) {
+                        if label == 0 {
+                            self.add_item(&addr, id, count);
+                        } else {
+                            if let Some(c) = self.clients.get_mut(&addr) {
+                                c.inv_touched = true;
+                                c.inv.add_kind(inventory::ItemStack { label, ..inventory::ItemStack::new(id, 0, 0) }, count as u32);
+                            }
+                            self.send_inventory(&addr);
+                        }
                     }
                 }
                 Action::PlayerHand(name, item, count) => {
                     if let Some(addr) = self.addr_of(&name) {
                         // (un objet inconnu laisse la main telle quelle ; vide : la main se vide)
-                        let id = if item.is_empty() { Some(0) } else { self.item_id(&item) };
+                        let (item, label) = Self::plugin_item(&item);
+                        let id = if item.is_empty() { Some(0) } else { self.item_id(item) };
                         if let (Some(id), Some(c)) = (id, self.clients.get_mut(&addr)) {
                             c.inv.set_held(id, count);
+                            if label != 0 && id != 0 && count > 0 {
+                                let slot = (c.inv.selected as usize).min(8);
+                                c.inv.main.slots[slot].label = label;
+                            }
                             c.inv_touched = true;
                             self.send_inventory(&addr);
                             self.show_held(&addr);
@@ -3143,7 +3165,7 @@ impl Server {
                 for t in targets {
                     if let Some(c) = self.clients.get_mut(&t) {
                         c.inv_touched = true;
-                        c.inv.add_kind(inventory::ItemStack { id, count: 0, net_id: 0, meta, damage: 0, ench: Default::default() }, count as u32);
+                        c.inv.add_kind(inventory::ItemStack { id, count: 0, net_id: 0, meta, damage: 0, ench: Default::default(), label: 0 }, count as u32);
                     }
                     self.send_inventory(&t);
                     let name = self.name_at(&t);
@@ -3510,6 +3532,36 @@ impl Server {
                         self.reply(sender, &format!("{} a été tué", name));
                     }
                 }
+            }
+            "itemname" | "lore" => {
+                // Nom ou description de l'objet tenu : « /itemname §bLame » ; « /lore ligne 1|ligne 2 »
+                // (codes de couleur permis ; sans texte, le nom ou la description est retiré)
+                let Some(addr) = sender else {
+                    return self.reply(sender, "§cCette commande se tape en jeu, l'objet en main.");
+                };
+                let text = args.join(" ");
+                let done = match self.clients.get_mut(&addr) {
+                    Some(c) if !c.inv.held().is_empty() => {
+                        let held = c.inv.held();
+                        let (old_name, old_lore) = crate::item::label::get(held.label).unwrap_or_default();
+                        let label = if command == "itemname" {
+                            crate::item::label::intern(&text, &old_lore)
+                        } else {
+                            let lines: Vec<String> = text.split('|').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+                            crate::item::label::intern(&old_name, &lines)
+                        };
+                        let slot = (c.inv.selected as usize).min(8);
+                        c.inv.main.slots[slot] = inventory::ItemStack { label, ..held };
+                        c.inv_touched = true;
+                        true
+                    }
+                    _ => false,
+                };
+                if !done {
+                    return self.reply(sender, "§cPrenez d'abord un objet en main.");
+                }
+                self.send_inventory(&addr);
+                self.reply(sender, if command == "itemname" { "Nom de l'objet changé." } else { "Description de l'objet changée." });
             }
             "xp" => {
                 // « /xp 30 » : des points ; « /xp 5L » : des niveaux (« -3L » en retire)
@@ -5022,7 +5074,7 @@ impl Server {
             info!("[objets] objet {} lâché : objet n°{} ×{} en {:.1} {:.1} {:.1}", id, item, count, at.0, at.1, at.2);
         }
         let body = item_physics::Body { pos: at, vel, on_ground: false };
-        self.ground.insert(id, GroundItem { item, meta: stack.meta, damage: stack.damage, ench: stack.ench, block, count, body, resting: false, sent: at, born: self.tick, age: 0, pickup_at: self.tick + delay });
+        self.ground.insert(id, GroundItem { item, meta: stack.meta, damage: stack.damage, ench: stack.ench, label: stack.label, block, count, body, resting: false, sent: at, born: self.tick, age: 0, pickup_at: self.tick + delay });
         // (seul ce nouvel objet est montré : refaire le tour de tous les objets au sol pour
         // chaque joueur coûtait plus de 10 ms par bloc cassé à 500 joueurs)
         self.show_ground_item(id);
@@ -5240,7 +5292,7 @@ impl Server {
         }
         for (addr, id, by) in taken {
             let (item, count, kind) = match self.ground.get(&id) {
-                Some(g) => (g.item, g.count, inventory::ItemStack { id: g.item, count: 0, net_id: 0, meta: g.meta, damage: g.damage, ench: g.ench }),
+                Some(g) => (g.item, g.count, inventory::ItemStack { id: g.item, count: 0, net_id: 0, meta: g.meta, damage: g.damage, ench: g.ench, label: g.label }),
                 None => continue,
             };
             if self.plugins.listens("EntityItemPickupEvent") {
@@ -5352,8 +5404,11 @@ impl Server {
             .filter_map(|g| {
                 let name = d.item_by_id(g.item)?.name.clone();
                 let n = |v: f32| Json::Num((v as f64 * 1000.0).round() / 1000.0);
+                let (label, lore) = crate::item::label::get(g.label).unwrap_or_default();
                 Some(Json::Obj(vec![
                     ("item".into(), Json::Str(name)),
+                    ("name".into(), Json::Str(label)),
+                    ("lore".into(), Json::Arr(lore.into_iter().map(Json::Str).collect())),
                     ("count".into(), Json::Num(g.count as f64)),
                     ("meta".into(), Json::Num(g.meta as f64)),
                     ("damage".into(), Json::Num(g.damage as f64)),
@@ -5428,7 +5483,10 @@ impl Server {
             let damage = num("damage").unwrap_or(0.0).clamp(0.0, 65535.0) as u16;
             // (en deux moitiés : un nombre JSON ne garde pas 60 bits)
             let ench = crate::item::Ench(num("ench_lo").unwrap_or(0.0).max(0.0) as u64 | ((num("ench_hi").unwrap_or(0.0).max(0.0) as u64) << 30));
-            self.ground.insert(id, GroundItem { item, meta, damage, ench, block, count, body, resting: false, sent: (x, y, z), born: self.tick, age, pickup_at: 0 });
+            // (nom et description, pour un objet renommé)
+            let lore: Vec<String> = v.get("lore").and_then(|l| l.as_arr()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+            let label = crate::item::label::intern(v.get("name").and_then(|n| n.as_str()).unwrap_or(""), &lore);
+            self.ground.insert(id, GroundItem { item, meta, damage, ench, label, block, count, body, resting: false, sent: (x, y, z), born: self.tick, age, pickup_at: 0 });
             loaded += 1;
         }
         if loaded > 0 {
@@ -5712,7 +5770,7 @@ impl Server {
             } else {
                 0
             };
-            let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench: Default::default() };
+            let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench: Default::default(), label: 0 };
             if !self.drop_stack((x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5), vel, stack, 10) {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.inv.add_kind(stack, count as u32);
@@ -5751,6 +5809,16 @@ impl Server {
 
     /// Ajoute des objets à l'inventaire d'un joueur et lui renvoie son inventaire.
     /// Faux si tout n'a pas pu être rangé.
+    /// L'objet qu'un plugin donne : « objet » ou « objet<TAB>nom<TAB>lignes » (voir
+    /// `Player:give` dans sandbox.lua). Renvoie le nom de l'objet et son étiquette.
+    fn plugin_item(sheet: &str) -> (&str, u32) {
+        let mut parts = sheet.splitn(3, '\t');
+        let item = parts.next().unwrap_or("");
+        let name = parts.next().unwrap_or("");
+        let lore: Vec<String> = parts.next().unwrap_or("").split('\u{1f}').filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+        (item, crate::item::label::intern(name, &lore))
+    }
+
     fn add_item(&mut self, addr: &SocketAddr, id: i16, count: u16) -> bool {
         let left = match self.clients.get_mut(addr) {
             Some(c) => {
@@ -5789,7 +5857,7 @@ impl Server {
             _ => return,
         };
         for (window, slots) in windows {
-            let slots: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0)).collect();
+            let slots: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0, s.label)).collect();
             let pk = bedrock::container_items(window, &slots, self.item_net_ids, crate::versions::features(protocol));
             self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
         }
@@ -6142,7 +6210,7 @@ impl Server {
         trade: Option<&mobs::TradeDeal>,
         station: Option<&stations::StationCraft>,
         dropped: &mut Vec<inventory::ItemStack>,
-    ) -> Option<Vec<(u8, u8, u8, i32)>> {
+    ) -> Option<Vec<(u8, u8, u8, i32, u16, u32)>> {
         let mut work = inv.clone();
         let mut thrown: Vec<inventory::ItemStack> = Vec::new();
         let mut touched: Vec<(Target, usize)> = Vec::new();
@@ -6178,6 +6246,10 @@ impl Server {
                 bedrock::StackAction::CraftCreative { .. } => {
                     // (avec sa variante : la couleur d'un lit pris au menu créatif)
                     work.create_kind(created?, request.created_meta, inventory::MAX_STACK);
+                    // (… et ses enchantements : un livre enchanté du menu créatif)
+                    if request.created_ench != 0 {
+                        work.enchant_created(crate::item::Ench(request.created_ench));
+                    }
                     continue;
                 }
                 bedrock::StackAction::CraftRecipe { .. } if trade.is_some() => {
@@ -6262,7 +6334,7 @@ impl Server {
                     (Target::Block, false) if work.block_mob.is_some() => (7, *slot - 1),
                     _ => (inventory::protocol_name(*target, *slot), *slot),
                 };
-                (name, shown as u8, stack.count, stack.net_id)
+                (name, shown as u8, stack.count, stack.net_id, stack.damage, stack.label)
             })
             .collect();
         *inv = work;
@@ -6399,10 +6471,13 @@ impl Server {
             C::BrewingStand => (Some(4), false),
             C::Stonecutter => (Some(29), false),
             C::SmithingTable => (Some(33), false),
+            C::Anvil => (Some(5), false),
+            C::Grindstone => (Some(26), false),
+            C::Loom => (Some(24), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable);
+        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom);
         let screen = match screen {
             Some(s) => s,
             None => {
@@ -6488,7 +6563,7 @@ impl Server {
             Some(c) => (c.protocol, c.inv.open_window),
             None => return,
         };
-        let list: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0)).collect();
+        let list: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0, s.label)).collect();
         let features = crate::versions::features(protocol);
         let species = self.clients.get(addr).and_then(|c| c.inv.block_mob).and_then(|id| self.mobs.get(&id)).map(|m| m.species);
         // Monture, comme le jeu officiel : chaque partie de l'écran a son conteneur nommé.
@@ -9030,6 +9105,8 @@ impl Server {
         } else if let (Some(ids), 2) = (self.data.as_ref().and_then(|d| d.entity_identifiers.clone()), self.items_level) {
             list.push((bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS, Some(ids)));
         }
+        // Propriété « état » du tatou : sans elle, le jeu le dessine toujours enroulé
+        list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(bedrock::actor_property_armadillo())));
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
@@ -10085,6 +10162,8 @@ mod tests {
             created: None,
             created_count: 0,
             created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
         };
         let mut inv = PlayerWindows::new();
         inv.add(500, 5);
@@ -10106,18 +10185,30 @@ mod tests {
 
     /// Ateliers : le résultat calculé par le serveur n'est donné que si les cases de l'atelier
     /// perdent ce qu'il consomme.
+    /// L'objet qu'un plugin donne, avec ou sans nom et description.
+    #[test]
+    fn a_plugin_item_carries_its_name_and_lore() {
+        assert_eq!(Server::plugin_item("minecraft:diamond"), ("minecraft:diamond", 0));
+        let (item, label) = Server::plugin_item("minecraft:diamond_sword\t§bLame de plugin\tligne 1\u{1f}ligne 2");
+        assert_eq!(item, "minecraft:diamond_sword");
+        assert_eq!(crate::item::label::get(label), Some(("§bLame de plugin".to_string(), vec!["ligne 1".to_string(), "ligne 2".to_string()])));
+        // (une description seule, sans nom)
+        let (_, only_lore) = Server::plugin_item("minecraft:stick\t\tune ligne");
+        assert_eq!(crate::item::label::get(only_lore).map(|l| l.1.len()), Some(1));
+    }
+
     #[test]
     fn stations_consume_what_they_use() {
         use bedrock::{SlotRef, StackAction, StackRequest};
         use inventory::ItemStack;
         let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
-        let request = |actions: Vec<StackAction>| StackRequest { id: -1, actions, created: None, created_count: 0, created_meta: 0 };
+        let request = |actions: Vec<StackAction>| StackRequest { id: -1, actions, created: None, created_count: 0, created_meta: 0, texts: Vec::new(), created_ench: 0 };
         let mut dropped = Vec::new();
         // Tailleur de pierre : un bloc (700) donne deux dalles (701)
         let mut inv = PlayerWindows::new();
         inv.add(700, 4);
         assert!(inv.apply(inventory::Action::Move { count: 4, from: (Target::Player, 0), to: inventory::resolve(53, 3).unwrap() }).is_some());
-        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false };
+        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0 };
         let take = StackAction::Take { count: 2, from: at(60, 50), to: at(59, 0) };
         let free = request(vec![StackAction::CraftRecipe { recipe: 5, times: 1 }, StackAction::Results, take]);
         assert!(Server::run_stack_request(&mut inv, &free, None, None, None, Some(&cut), &mut dropped).is_none(), "résultat pris sans rien consommer");
@@ -10132,7 +10223,7 @@ mod tests {
         assert!(inv.apply(inventory::Action::Move { count: 1, from: (Target::Player, 0), to: inventory::resolve(22, 14).unwrap() }).is_some());
         assert!(inv.apply(inventory::Action::Move { count: 3, from: (Target::Player, 1), to: inventory::resolve(23, 15).unwrap() }).is_some());
         let result = ItemStack { ench: crate::item::Ench::default().with(9, 3), ..inv.craft.slots[14] };
-        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true };
+        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0 };
         let enchant = |lapis: u8| {
             request(vec![
                 StackAction::CraftRecipe { recipe: 100_001, times: 1 },

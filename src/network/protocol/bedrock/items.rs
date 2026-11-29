@@ -168,18 +168,11 @@ pub fn player_enchant_options(options: &[(u32, Vec<(u8, u8)>, u32)]) -> Vec<u8> 
     w.0
 }
 
-pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 142;
-
-/// Voile d'attente d'un objet dans la barre. ESSAI NON VÉRIFIÉ : la disposition des bibliothèques
-/// du protocole (durée en entier variable) fait quitter la partie au jeu 1.26.65 — « paquet 142
-/// incomplet » ; la durée est donc écrite ici sur quatre octets. Envoyé pour la corne seulement.
-pub fn player_start_item_cooldown(category: &str, ticks: i32) -> Vec<u8> {
-    let mut w = W::default();
-    w.string(category);
-    w.i32(ticks);
-    w.0
-}
-
+// (PlayerStartItemCooldown, paquet 142, le voile d'attente d'un objet dans la barre, n'est pas
+// envoyé. Deux dispositions essayées font quitter la partie au jeu 1.26.65, « paquet 142
+// incomplet » : nom + durée en entier variable (celle des bibliothèques du protocole), puis
+// nom + durée sur quatre octets. Il manque donc des champs : attendre un relevé du serveur
+// officiel, ne plus deviner.)
 pub const ID_ITEM_STACK_REQUEST: u32 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u32 = 148;
 
@@ -389,6 +382,12 @@ pub enum StackAction {
     Unsupported(u8),
 }
 
+/// Numéro de recette donné au travail de la meule (qui n'en a pas : tout dépend des cases).
+pub const GRINDSTONE_RECIPE: u32 = u32::MAX;
+/// … au travail de l'enclume, et à celui d'une enclume où un nom a été tapé.
+pub const ANVIL_RECIPE: u32 = u32::MAX - 1;
+pub const ANVIL_RENAME: u32 = u32::MAX - 2;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackRequest {
     pub id: i32,
@@ -399,6 +398,11 @@ pub struct StackRequest {
     pub created_count: u16,
     /// Variante de l'objet créé (la couleur d'un lit)
     pub created_meta: u16,
+    /// Textes tapés par le joueur (le nom donné à l'enclume)
+    pub texts: Vec<String>,
+    /// Enchantements de l'objet créé, d'après ses données (un livre enchanté du menu
+    /// créatif) ; voir `item::Ench`
+    pub created_ench: u64,
 }
 
 fn read_slot_ref(d: &[u8], pos: &mut usize) -> Option<SlotRef> {
@@ -440,6 +444,7 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
         let mut created = None;
         let mut created_count = 0u16;
         let mut created_meta = 0u16;
+        let mut created_ench = 0u64;
         for _ in 0..n {
             // Chaque action commence par son rang dans la liste des variantes, puis son type
             read_varu32(body, &mut pos)?;
@@ -481,6 +486,22 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     pos += 1;
                     StackAction::CraftRecipe { recipe, times }
                 }
+                15 => {
+                    // Enclume. Relevé du jeu 1.26.65 : numéro de recette (nul), puis le rang,
+                    // sur quatre octets, du nom tapé parmi les textes de la demande.
+                    read_varu32(body, &mut pos)?;
+                    pos = pos.checked_add(4)?;
+                    StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }
+                }
+                16 => {
+                    // Meule. Relevé du jeu 1.26.65 : un entier de quatre octets (le numéro de
+                    // la pile posée), le nombre de fabrications, puis le coût (entier variable).
+                    pos = pos.checked_add(4)?;
+                    let times = *body.get(pos)?;
+                    pos += 1;
+                    read_vari32(body, &mut pos)?;
+                    StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times }
+                }
                 14 => {
                     let creative_id = read_varu32(body, &mut pos)?;
                     pos += 1; // nombre de créations
@@ -516,6 +537,24 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     pos += 2;
                     read_varu32(body, &mut pos)?;
                     let extra = read_varu32(body, &mut pos)? as usize;
+                    // Données de l'objet : marqueur -1, version, puis un document NBT où la
+                    // liste « ench » porte les enchantements (identifiant, niveau)
+                    if let Some(data) = body.get(pos..pos.checked_add(extra)?).filter(|d| d.len() > 3 && d[0] == 0xff && d[1] == 0xff) {
+                        let mut at = 0;
+                        if let Some(doc) = crate::nbt::read_le(&data[3..], &mut at) {
+                            let mut ench = crate::item::Ench(0);
+                            for e in doc.get("ench").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(crate::item::Ench::MAX) {
+                                if let (Some(id @ 0..=125), Some(level @ 1..=31)) = (e.get("id").and_then(|t| t.as_i64()), e.get("lvl").and_then(|t| t.as_i64())) {
+                                    // (jamais au-dessus du niveau que le jeu permet)
+                                    let top = crate::item::enchant::ENCHANTS.iter().find(|k| k.0 == id as u8).map(|k| k.2);
+                                    if let Some(top) = top {
+                                        ench = ench.with(id as u8, (level as u8).min(top));
+                                    }
+                                }
+                            }
+                            created_ench = ench.0;
+                        }
+                    }
                     pos = pos.checked_add(extra)?.checked_add(1)?;
                     if pos > body.len() {
                         return None;
@@ -532,7 +571,7 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                 break;
             }
         }
-        out.push(StackRequest { id, actions, created, created_count, created_meta });
+        out.push(StackRequest { id, actions, created, created_count, created_meta, texts: Vec::new(), created_ench });
         if !complete {
             return Some(out); // la suite du paquet n'est plus lisible
         }
@@ -541,9 +580,23 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
         if strings > 16 {
             return None;
         }
+        // (un texte dans une demande d'enclume : l'objet y est renommé)
+        if strings > 0 {
+            if let Some(last) = out.last_mut() {
+                for a in last.actions.iter_mut() {
+                    if *a == (StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }) {
+                        *a = StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 };
+                    }
+                }
+            }
+        }
         for _ in 0..strings {
             let len = read_varu32(body, &mut pos)? as usize;
-            pos = pos.checked_add(len)?;
+            let text = body.get(pos..pos.checked_add(len)?)?;
+            if let Some(last) = out.last_mut() {
+                last.texts.push(String::from_utf8_lossy(&text[..text.len().min(256)]).to_string());
+            }
+            pos += len;
         }
         pos = pos.checked_add(4)?;
         if pos > body.len() {
@@ -554,8 +607,8 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
 }
 
 /// Réponse à une demande : `changed` liste les emplacements modifiés sous la forme
-/// (nom de conteneur, numéro, quantité, numéro de pile). None : demande refusée.
-pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) -> Vec<u8> {
+/// (nom de conteneur, numéro, quantité, numéro de pile, usure, nom propre). None : demande refusée.
+pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32, u16, u32)]>) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(1); // une réponse
     let slots = match changed {
@@ -578,9 +631,9 @@ pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) 
     for name in names {
         w.u8(name);
         w.bool(false); // identifiant dynamique : absent
-        let group: Vec<&(u8, u8, u8, i32)> = slots.iter().filter(|s| s.0 == name).collect();
+        let group: Vec<&(u8, u8, u8, i32, u16, u32)> = slots.iter().filter(|s| s.0 == name).collect();
         w.varu32(group.len() as u32);
-        for (_, slot, count, net_id) in group {
+        for (_, slot, count, net_id, damage, label) in group {
             w.u8(*slot); // emplacement demandé
             w.u8(*slot);
             w.u8(*count);
@@ -590,9 +643,14 @@ pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) 
             } else {
                 w.bool(false);
             }
-            w.string(""); // nom personnalisé
+            // Nom propre à l'objet (renommé à l'enclume) : comme l'usure, le jeu affiche ce
+            // que dit la réponse
+            let custom = if *count > 0 { crate::item::label::get(*label).map(|l| l.0).unwrap_or_default() } else { String::new() };
+            w.string(&custom);
             w.bool(false); // version filtrée : absente
-            w.vari32(0); // correction de durabilité
+            // Usure de l'objet : le jeu l'affiche telle quelle après la réponse (zéro lui
+            // ferait croire l'objet neuf, et l'enclume ne proposerait plus de le réparer)
+            w.vari32(if *count > 0 { *damage as i32 } else { 0 });
         }
     }
     w.0
@@ -673,6 +731,30 @@ mod inventory_tests {
         let unknown = [1u8, 2, 1, 8, 17, 9, 9, 9];
         let reqs = read_stack_requests(&unknown).unwrap();
         assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(17)]);
+        // La meule, telle que le jeu 1.26.65 la demande (relevé ; les douze derniers octets,
+        // coupés dans le journal, suivent la forme des autres prises)
+        let hex = "019105040e10b9feffff01001214010101176d696e6563726166743a6469616d6f6e645f73776f7264000100002dffff010a000003060044616d61676500000000030a00526570616972436f73740000000000000000000000000001050501320010030000000000013c0032b7feffff3b0000000000000000ffffffff";
+        let grind: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&grind).unwrap();
+        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times: 1 });
+        assert_eq!(reqs[0].actions[1], StackAction::Results);
+        assert_eq!(reqs[0].created.as_deref(), Some("minecraft:diamond_sword"));
+        assert_eq!(reqs[0].actions[2], StackAction::Destroy { count: 1, from: SlotRef { container: 50, slot: 16, net_id: 3 } });
+        assert!(matches!(reqs[0].actions[3], StackAction::Take { count: 1, from: SlotRef { container: 60, slot: 50, .. }, .. }));
+        // Un livre enchanté pris au menu créatif (relevé entier) : tranchant II
+        let hex = "01cd07030c0e9c0d011214010101186d696e6563726166743a656e6368616e7465645f626f6f6b000100002bffff010a0000090400656e63680a01000000020200696409000203006c766c020000000000000000000000010000013c003219feffff3b00000000000000ffffffff";
+        let book: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&book).unwrap();
+        assert_eq!(reqs[0].created.as_deref(), Some("minecraft:enchanted_book"));
+        assert_eq!(crate::item::Ench(reqs[0].created_ench).list(), vec![(9, 2)]);
+        // L'enclume où l'on tape « Salut » (relevé entier du jeu 1.26.65)
+        let hex = "01b105030d0f0000000000050501000001030000000101013c0032a7feffff0c000200000000010553616c757403000000";
+        let anvil: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&anvil).unwrap();
+        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 });
+        assert_eq!(reqs[0].texts, vec!["Salut".to_string()]);
+        assert_eq!(reqs[0].actions[1], StackAction::Destroy { count: 1, from: SlotRef { container: 0, slot: 1, net_id: 3 } });
+        assert!(matches!(reqs[0].actions[2], StackAction::Place { count: 1, to: SlotRef { container: 12, slot: 2, .. }, .. }));
         // trop de demandes, paquet tronqué
         assert_eq!(read_stack_requests(&[200, 1]), None);
         assert_eq!(read_stack_requests(&[1, 2, 1, 0, 0, 5]), None);
@@ -681,7 +763,7 @@ mod inventory_tests {
 
     #[test]
     fn responses_group_slots_by_container() {
-        let ok = item_stack_response(3, Some(&[(28, 0, 32, 9), (59, 0, 32, 10), (28, 4, 0, 0)]));
+        let ok = item_stack_response(3, Some(&[(28, 0, 32, 9, 0, 0), (59, 0, 32, 10, 0, 0), (28, 4, 0, 0, 0, 0)]));
         // 1 réponse, succès, demande 3 (zigzag 6), conteneurs présents, 2 groupes
         assert_eq!(&ok[..5], &[1, 0, 6, 1, 2]);
         let refused = item_stack_response(3, None);
@@ -1066,8 +1148,9 @@ pub fn item_stack(w: &mut W, id: i16, count: u8, net_id: i32, block: u32) {
     item_stack_full(w, id, count, net_id, block, 0, 0, 0);
 }
 
-/// Case d'un conteneur : (objet, quantité, numéro de pile, bloc posé, variante, usure).
-pub type Slot = (i16, u8, i32, u32, u16, u16, u64);
+/// Case d'un conteneur : (objet, quantité, numéro de pile, bloc posé, variante, usure,
+/// enchantements, nom et description propres à l'objet — voir `item::label`).
+pub type Slot = (i16, u8, i32, u32, u16, u16, u64, u32);
 
 // Noms et descriptions donnés par les plugins aux objets de leurs inventaires
 // (`inventaire:setItem(case, objet, quantité, { name, lore })`), par numéro de pile : le
@@ -1266,8 +1349,9 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
     let mut w = W::default();
     w.varu32(window);
     w.varu32(slots.len() as u32);
-    for (id, count, net_id, block, meta, damage, ench) in slots {
-        let label = item_label(*net_id);
+    for (id, count, net_id, block, meta, damage, ench, own) in slots {
+        // (le nom donné par un plugin à cette case d'un menu, sinon celui de l'objet lui-même)
+        let label = item_label(*net_id).or_else(|| crate::item::label::get(*own));
         item_stack_labeled(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench, label.as_ref());
     }
     w.u8(name);
@@ -1297,11 +1381,14 @@ mod data_item_tests {
         // la pile numérotée garde son nom dans le contenu d'un conteneur
         super::set_item_label(77, "Nom", &[]);
         let f = crate::versions::features(2225);
-        let with = super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f);
-        let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0)], false, f);
+        let with = super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f);
+        let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, 0)], false, f);
+        // … et un objet renommé porte son propre nom, sans rien devoir à sa case
+        let own = crate::item::label::intern("Nom", &[]);
+        assert_eq!(super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, own)], false, f).len(), with.len());
         assert!(with.len() > without.len());
         super::clear_item_label(77);
-        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f), without);
+        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f), without);
     }
 
     use super::*;

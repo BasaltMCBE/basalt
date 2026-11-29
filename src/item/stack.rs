@@ -63,19 +63,21 @@ pub struct ItemStack {
     pub damage: u16,
     /// Enchantements
     pub ench: Ench,
+    /// Nom et description propres à cet objet (voir `item::label` ; 0 : aucun)
+    pub label: u32,
 }
 
 impl ItemStack {
-    pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, net_id: 0, meta: 0, damage: 0, ench: Ench(0) };
+    pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, net_id: 0, meta: 0, damage: 0, ench: Ench(0), label: 0 };
 
     /// Pile d'objets ; `net_id` l'identifie auprès du client.
     pub fn new(id: i16, count: u8, net_id: i32) -> ItemStack {
-        ItemStack { id, count, net_id, meta: 0, damage: 0, ench: Ench(0) }
+        ItemStack { id, count, net_id, meta: 0, damage: 0, ench: Ench(0), label: 0 }
     }
 
     /// Même objet (type, variante, usure) : deux piles qui peuvent se réunir.
     pub fn same_kind(&self, other: &ItemStack) -> bool {
-        self.id == other.id && self.meta == other.meta && self.damage == other.damage && self.ench == other.ench
+        self.id == other.id && self.meta == other.meta && self.damage == other.damage && self.ench == other.ench && self.label == other.label
     }
 
     /// Case vide ?

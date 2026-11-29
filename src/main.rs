@@ -290,7 +290,7 @@ fn capture(args: &[String]) {
         }
         None => Path::new("logs/client-data.b64"),
     };
-    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 16, RakNet, avec témoin, objet au sol, téléportation, terrain et dimensions)", host, port);
+    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 18, RakNet, avec témoin, corne, tatou, objet au sol, téléportation, terrain et dimensions)", host, port);
     // Le témoin repart avant le joueur de la capture (20 s contre 35 s en jeu) : celui-ci reçoit
     // alors aussi le paquet qui retire un joueur de la liste.
     // Un second faux joueur, le « témoin », entre d'abord et reste en jeu : le serveur officiel
@@ -303,23 +303,20 @@ fn capture(args: &[String]) {
     std::thread::sleep(std::time::Duration::from_secs(8));
     info!("==================================================================================");
     info!("PENDANT LA CAPTURE (dans la minute qui suit), tapez dans la console du serveur officiel :");
-    info!("    setblock 0 -60 0 dirt");
-    info!("    setblock 0 -60 0 air destroy");
-    info!("    tp @a 5 -59 5");
-    info!("    summon cow 3 -59 3");
-    info!("    tp @a 400 -59 400");
-    info!("    execute as @a in nether run tp @s 0 80 0");
-    info!("    execute as @a in the_end run tp @s 0 80 0");
-    info!("    summon boat 6 -59 6");
-    info!("    ride @a start_riding @e[type=boat,c=1]");
-    info!("La deuxième fait tomber un objet au sol, la troisième téléporte le joueur de capture,");
-    info!("la quatrième fait apparaître une vache (restez près d'elle jusqu'à ce qu'elle meugle),");
-    info!("les deux dernières un bateau, puis y font monter le joueur de capture : leurs formats");
-    info!("seront relevés. Tout ce qui est reçu en jeu est aussi écrit dans logs/capture-sequence.txt,");
-    info!("et le terrain (chunks, zone servie, avec l'instant de chacun) dans logs/capture-chunks.txt :");
-    info!("le second tp, au loin, montre comment le serveur officiel change de zone ; les deux");
-    info!("« execute », comment il fait passer un joueur dans le Nether puis dans l'End (attendez");
-    info!("une dizaine de secondes entre les deux).");
+    info!("    give @a goat_horn");
+    info!("    execute at BasaltCapture run summon armadillo ~2 ~ ~");
+    info!("Le joueur de capture souffle alors dans la corne toutes les neuf secondes : le voile");
+    info!("d'attente que le serveur officiel lui renvoie est relevé. Le tatou sert à relever ses");
+    info!("données (déroulé, puis enroulé s'il prend peur). Attendez la fin de la capture, puis");
+    info!("envoyez le fichier logs/capture-corne-tatou.txt (quelques lignes, rien de personnel).");
+    info!("Les autres commandes restent utiles pour une capture complète, sans obligation :");
+    info!("    setblock 0 -60 0 dirt / setblock 0 -60 0 air destroy   (objet au sol)");
+    info!("    summon cow 3 -59 3                                     (créature et son cri)");
+    info!("    tp @a 400 -59 400                                      (changement de zone)");
+    info!("    execute as @a in nether run tp @s 0 80 0               (dimensions)");
+    info!("    summon boat 6 -59 6 / ride @a start_riding @e[type=boat,c=1]");
+    info!("Tout ce qui est reçu en jeu est aussi écrit dans logs/capture-sequence.txt, et le");
+    info!("terrain dans logs/capture-chunks.txt.");
     info!("==================================================================================");
     // Le serveur officiel refuse un second joueur qu'il prend pour le même que le premier
     // (« raison 44 »). Cause la plus probable : l'identifiant d'installation, vide dans le

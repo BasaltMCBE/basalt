@@ -20,10 +20,12 @@ pub(super) struct StationCraft {
     pub levels: i32,
     /// Enchantement fait : les propositions de la table sont à refaire
     pub enchanted: bool,
+    /// Expérience rendue (la meule, pour les enchantements retirés)
+    pub xp: i32,
 }
 
 /// Les cases des ateliers dans la grille du joueur (numéros de l'écran du jeu)
-pub(super) const STATION_SLOTS: [usize; 6] = [3, 14, 15, 51, 52, 53];
+pub(super) const STATION_SLOTS: [usize; 13] = [1, 2, 3, 9, 10, 11, 14, 15, 16, 17, 51, 52, 53];
 
 impl Server {
     /// La demande de fabrication d'un joueur devant un atelier : ce qu'elle crée, ou None si
@@ -52,7 +54,7 @@ impl Server {
                 if total > crate::item::max_stack_of(id) as u32 {
                     return None;
                 }
-                Some(StationCraft { result: inventory::ItemStack::new(id, total as u8, 0), consumed: vec![(3, times, times)], levels: 0, enchanted: false })
+                Some(StationCraft { result: inventory::ItemStack::new(id, total as u8, 0), consumed: vec![(3, times, times)], levels: 0, enchanted: false, xp: 0 })
             }
             ContainerType::SmithingTable => {
                 let (base, addition, template) = (slot(51), slot(52), slot(53));
@@ -69,15 +71,15 @@ impl Server {
                         return None;
                     }
                     let result = inventory::ItemStack { meta, net_id: 0, ..base };
-                    return Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false });
+                    return Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0 });
                 }
                 let out = data.recipes.smith(&name(&template)?, &name(&base)?, &name(&addition)?)?;
                 let id = data.item(&out)?.id;
                 // L'objet amélioré garde son usure et ses enchantements
                 // (… et son ornement, rangé dans la variante d'une pièce d'armure)
                 let meta = if crate::item::trim::decode(base.meta).is_some() { base.meta } else { 0 };
-                let result = inventory::ItemStack { id, count: 1, net_id: 0, meta, damage: base.damage, ench: base.ench };
-                Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false })
+                let result = inventory::ItemStack { id, count: 1, net_id: 0, meta, damage: base.damage, ench: base.ench, label: base.label };
+                Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0 })
             }
             ContainerType::EnchantingTable => {
                 let input = slot(14);
@@ -103,7 +105,137 @@ impl Server {
                 let id = if name(&input).as_deref() == Some("minecraft:book") { data.item("enchanted_book")?.id } else { input.id };
                 let result = inventory::ItemStack { id, ench, net_id: 0, ..input };
                 let consumed = vec![(14, 1, 1), (15, if creative { 0 } else { tier }, tier)];
-                Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true })
+                Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true, xp: 0 })
+            }
+            ContainerType::Anvil => {
+                // Enclume : renommer, réparer avec la matière de l'objet, unir deux objets
+                // pareils, ou poser les enchantements d'un livre.
+                let rename = recipe == bedrock::ANVIL_RENAME;
+                if recipe != bedrock::ANVIL_RECIPE && !rename {
+                    return None;
+                }
+                let (input, material) = (slot(1), slot(2));
+                if input.is_empty() || (material.is_empty() && !rename) || (!material.is_empty() && input.count != 1) {
+                    return None;
+                }
+                let short = |s: &inventory::ItemStack| name(s).map(|n| n.trim_start_matches("minecraft:").to_string());
+                let tool = short(&input)?;
+                let max = crate::item::max_durability_of(input.id) as u32;
+                let mut result = inventory::ItemStack { net_id: 0, ..input };
+                let mut cost = 0u32;
+                let mut used = 0u8;
+                if !material.is_empty() {
+                    let with = short(&material)?;
+                    used = 1;
+                    if max > 0 && enchant::repairs(&tool, &with) {
+                        // Chaque unité rend un quart de la solidité
+                        if input.damage == 0 {
+                            return None;
+                        }
+                        let per = (max / 4).max(1);
+                        let units = (input.damage as u32).div_ceil(per).min(material.count as u32).max(1);
+                        result.damage = (input.damage as u32).saturating_sub(units * per) as u16;
+                        cost += units;
+                        used = units as u8;
+                    } else {
+                        let book = with == "enchanted_book";
+                        if (!book && material.id != input.id) || material.count != 1 || (book && material.ench.is_empty()) {
+                            return None;
+                        }
+                        if !book && max > 0 && input.damage > 0 {
+                            // Deux objets pareils : les solidités s'additionnent, avec 12 % en prime
+                            let left = (max - (input.damage as u32).min(max)) + (max - (material.damage as u32).min(max)) + max * 12 / 100;
+                            result.damage = max.saturating_sub(left) as u16;
+                            cost += 2;
+                        }
+                        let mut changed = false;
+                        for (id, level) in material.ench.list() {
+                            let has = result.ench.level(id);
+                            if !enchant::fits(id, &tool) || result.ench.list().iter().any(|(other, _)| enchant::conflict(id, *other)) {
+                                cost += 1;
+                                continue;
+                            }
+                            let top = enchant::ENCHANTS.iter().find(|e| e.0 == id).map(|e| e.2).unwrap_or(1);
+                            let next = if has == level { (level + 1).min(top) } else { has.max(level) };
+                            if has == 0 && result.ench.list().len() >= crate::item::Ench::MAX {
+                                continue;
+                            }
+                            changed |= next != has;
+                            result.ench = result.ench.with(id, next);
+                            let weight = enchant::anvil_weight(id);
+                            cost += next as u32 * if book { (weight / 2).max(1) } else { weight };
+                        }
+                        if !changed && result.damage == input.damage {
+                            return None;
+                        }
+                    }
+                }
+                if rename {
+                    // Le nom tapé (sans code de couleur) ; la description de l'objet reste.
+                    // Un nom vide rend à l'objet son nom d'origine.
+                    let typed: String = request.texts.first().map(|t| t.replace('§', "")).unwrap_or_default();
+                    let lore = crate::item::label::get(input.label).map(|l| l.1).unwrap_or_default();
+                    result.label = crate::item::label::intern(&typed, &lore);
+                    if result.label == input.label && material.is_empty() {
+                        return None;
+                    }
+                    cost += 1;
+                }
+                let creative = c.mode == GameMode::Creative;
+                let level = c.data.as_ref().map(|d| d.xp_level).unwrap_or(0);
+                let cost = cost.max(1) as i32;
+                if !creative && (cost >= 40 || level < cost) {
+                    return None;
+                }
+                let mut consumed = vec![(1, input.count, input.count)];
+                if used > 0 {
+                    consumed.push((2, used, used));
+                }
+                Some(StationCraft { result, consumed, levels: if creative { 0 } else { cost }, enchanted: false, xp: 0 })
+            }
+            ContainerType::Grindstone => {
+                // Un objet enchanté : il perd ses enchantements (pas ses malédictions). Deux
+                // objets pareils : leurs usures s'additionnent, avec 5 % en prime.
+                if recipe != bedrock::GRINDSTONE_RECIPE {
+                    return None;
+                }
+                let (a, b) = (slot(16), slot(17));
+                let (first, second) = if a.is_empty() { (b, a) } else { (a, b) };
+                if first.is_empty() || first.count != 1 {
+                    return None;
+                }
+                const CURSES: [u8; 2] = [27, 28];
+                let mut ench = crate::item::Ench(0);
+                let mut worth = 0u32;
+                for item in [&first, &second] {
+                    for (id, level) in item.ench.list() {
+                        if CURSES.contains(&id) {
+                            ench = ench.with(id, level);
+                        } else {
+                            worth += enchant::table_power(id, level).0;
+                        }
+                    }
+                }
+                let mut result = inventory::ItemStack { ench, net_id: 0, ..first };
+                let mut consumed = vec![(if a.is_empty() { 17 } else { 16 }, 1, 1)];
+                if !second.is_empty() {
+                    let max = crate::item::max_durability_of(first.id) as u32;
+                    if second.id != first.id || second.count != 1 || max == 0 {
+                        return None;
+                    }
+                    let left = (max - (first.damage as u32).min(max)) + (max - (second.damage as u32).min(max)) + max * 5 / 100;
+                    result.damage = max.saturating_sub(left) as u16;
+                    consumed.push((17, 1, 1));
+                } else if worth == 0 {
+                    return None; // rien à retirer
+                }
+                // Un livre enchanté vidé redevient un livre
+                if ench.is_empty() && name(&first).as_deref() == Some("minecraft:enchanted_book") {
+                    result.id = data.item("book")?.id;
+                }
+                // (comme le jeu : entre la moitié et la totalité de ce que valaient les enchantements)
+                let half = worth.div_ceil(2) as i32;
+                Some(StationCraft { result, consumed, levels: 0, enchanted: false, xp: half + (c.id as i32 ^ c.enchant_seed as i32).rem_euclid(half.max(1)) })
             }
             _ => None,
         }
@@ -130,6 +262,29 @@ impl Server {
         }
         if levels {
             self.sync_attributes(addr);
+        }
+        // Le bruit de l'atelier, pour tous ceux qui sont près (noms des sons du jeu ; l'enclume
+        // est un événement du monde, « anvil used »)
+        if let Some((kind, pos)) = self.clients.get(addr).and_then(|c| c.station) {
+            let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            let sound = match kind {
+                ContainerType::Grindstone => Some("block.grindstone.use"),
+                ContainerType::Stonecutter => Some("block.stonecutter.use"),
+                ContainerType::SmithingTable => Some("smithing_table.use"),
+                ContainerType::EnchantingTable => Some("block.enchanting_table.use"),
+                _ => None,
+            };
+            if let Some(sound) = sound {
+                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, at, "", false, -1));
+            }
+            if kind == ContainerType::Anvil {
+                self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ANVIL_USED, at, 0));
+            }
+        }
+        if craft.xp > 0 {
+            if let Some((_, pos)) = self.clients.get(addr).and_then(|c| c.station) {
+                self.drop_xp((pos.0 as f32 + 0.5, pos.1 as f32 + 1.0, pos.2 as f32 + 0.5), craft.xp);
+            }
         }
     }
 

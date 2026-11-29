@@ -48,6 +48,14 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         3 if slot == 51 => Some((Target::Craft, 51)),
         4 if slot == 52 => Some((Target::Craft, 52)),
         61 if slot == 53 => Some((Target::Craft, 53)),
+        // Enclume (objet, matière), meule (deux objets), métier à tisser (bannière, teinture, motif)
+        0 if slot == 1 => Some((Target::Craft, 1)),
+        1 if slot == 2 => Some((Target::Craft, 2)),
+        50 if slot == 16 => Some((Target::Craft, 16)),
+        51 if slot == 17 => Some((Target::Craft, 17)),
+        41 if slot == 9 => Some((Target::Craft, 9)),
+        42 if slot == 10 => Some((Target::Craft, 10)),
+        43 if slot == 11 => Some((Target::Craft, 11)),
         // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
         9 if slot == 0 => Some((Target::Block, 0)),
         10 if (1..=3).contains(&slot) => Some((Target::Block, slot)),
@@ -74,6 +82,13 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Craft if slot == 51 => 3,
         Target::Craft if slot == 52 => 4,
         Target::Craft if slot == 53 => 61,
+        Target::Craft if slot == 1 => 0,
+        Target::Craft if slot == 2 => 1,
+        Target::Craft if slot == 16 => 50,
+        Target::Craft if slot == 17 => 51,
+        Target::Craft if slot == 9 => 41,
+        Target::Craft if slot == 10 => 42,
+        Target::Craft if slot == 11 => 43,
         Target::Craft => 13,
     }
 }

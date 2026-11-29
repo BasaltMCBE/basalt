@@ -144,14 +144,14 @@ mod tests {
 
         // Un inventaire peut avoir ses règles : la grille n'accepte que ses propres cases
         let mut grid = CraftingGrid::new();
-        assert!(!grid.set_item(2, ItemStack::new(1, 1, 1)));
+        assert!(!grid.set_item(20, ItemStack::new(1, 1, 1)));
         assert!(grid.set_item(29, ItemStack::new(1, 1, 1)));
         assert_eq!(grid.add_item(1, 1, &mut id), 0);
         assert_eq!(grid.slots[29].count, 2);
         // … et ces règles valent aussi pour les demandes du jeu
         let mut w = PlayerWindows::new();
         w.add(1, 4);
-        assert!(w.apply(Action::Move { count: 1, from: (Target::Player, 0), to: (Target::Craft, 2) }).is_none());
+        assert!(w.apply(Action::Move { count: 1, from: (Target::Player, 0), to: (Target::Craft, 20) }).is_none());
         assert!(w.apply(Action::Move { count: 1, from: (Target::Player, 0), to: (Target::Craft, 30) }).is_some());
         assert_eq!((w.main.slots[0].count, w.craft.slots[30].count), (3, 1));
     }

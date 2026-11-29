@@ -21,6 +21,7 @@ mod item;
 mod stack;
 pub mod enchant;
 pub mod trim;
+pub mod label;
 mod tool;
 
 pub use self::armor::Armor;

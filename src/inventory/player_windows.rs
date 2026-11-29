@@ -235,7 +235,15 @@ impl PlayerWindows {
     /// Idem avec la variante de l'objet (la couleur d'un lit pris au menu créatif).
     pub fn create_kind(&mut self, id: i16, meta: u16, count: u8) {
         let net_id = self.fresh_net_id();
-        self.created.set_item(0, ItemStack { id, count: count.min(MAX_STACK).min(crate::item::max_stack_of(id)), net_id, meta, damage: 0, ench: Default::default() });
+        self.created.set_item(0, ItemStack { id, count: count.min(MAX_STACK).min(crate::item::max_stack_of(id)), net_id, meta, damage: 0, ench: Default::default(), label: 0 });
+    }
+
+    /// Donne ses enchantements à l'objet qui vient d'être créé.
+    pub fn enchant_created(&mut self, ench: crate::item::Ench) {
+        let stack = self.created.slots()[0];
+        if !stack.is_empty() {
+            self.created.set_item(0, ItemStack { ench, ..stack });
+        }
     }
 
     /// Place dans l'emplacement de création un objet complet (variante, usure, enchantements) :
@@ -340,7 +348,7 @@ mod tests {
     #[test]
     fn variants_and_worn_tools_keep_to_themselves() {
         let mut inv = PlayerWindows::new();
-        let red = ItemStack { id: 700, count: 0, net_id: 0, meta: 14, damage: 0, ench: Default::default() };
+        let red = ItemStack { id: 700, count: 0, net_id: 0, meta: 14, damage: 0, ench: Default::default(), label: 0 };
         let blue = ItemStack { meta: 11, ..red };
         assert_eq!(inv.add_kind(red, 1), 0);
         assert_eq!(inv.add_kind(blue, 1), 0);

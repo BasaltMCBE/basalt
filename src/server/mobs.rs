@@ -1448,6 +1448,14 @@ pub(super) struct Mob {
     ram_cooldown: u32,
     ram: Option<(f32, f32, u32)>,
     leap: u32,
+    /// Tatou : son état (0 déroulé, 1 enroulé, 2 enroulé et jetant un œil, 3 enroulé et
+    /// rassuré, 4 en train de se dérouler), ticks restants dans cet état, et le joueur qui l'a
+    /// frappé en dernier (il le craint, même immobile)
+    pub roll: u8,
+    roll_ticks: u32,
+    roll_foe: Option<SocketAddr>,
+    /// (dernier état annoncé aux joueurs)
+    roll_sent: u8,
     /// Lapin : plant de carottes visé
     garden: Option<(i32, i32, i32)>,
     /// Lama : celui qu'il suit en caravane ; joueur qui l'a frappé (il lui crache dessus)
@@ -2927,6 +2935,10 @@ impl Server {
             ram_cooldown: 600 + self.mob_rng.below(5400),
             ram: None,
             leap: 0,
+            roll: 0,
+            roll_ticks: 0,
+            roll_foe: None,
+            roll_sent: 0,
             garden: None,
             caravan: None,
             angry: None,
@@ -3037,7 +3049,67 @@ impl Server {
 
     /// Paquet d'apparition d'une créature.
     fn mob_packet(m: &Mob, rider: Option<i64>, holder: i64) -> Vec<u8> {
-        bedrock::add_actor(m.id, m.ident.as_deref().unwrap_or(m.species.id()), m.pos, m.vel, m.yaw, (m.health.max(0.5), m.max_health), m.species.mount().then_some((m.move_speed, m.jump)), rider, &Self::mob_meta(m, holder))
+        let state: &[(u32, i32)] = &[(0, m.roll as i32)];
+        let properties = if m.species == Species::Armadillo && m.ident.is_none() { state } else { &[] };
+        bedrock::add_actor_with(m.id, m.ident.as_deref().unwrap_or(m.species.id()), m.pos, m.vel, m.yaw, (m.health.max(0.5), m.max_health), m.species.mount().then_some((m.move_speed, m.jump)), rider, &Self::mob_meta(m, holder), properties)
+    }
+
+    /// Tatou : il s'enroule devant une menace, jette un œil de temps en temps, puis se déroule
+    /// une fois rassuré (« entity_sensor », « timer » et événements de la fiche du jeu). Menace :
+    /// un mort-vivant, ou un joueur qui court, chevauche ou l'a frappé, à sept blocs (deux en
+    /// hauteur). Dans l'eau, en feu ou en laisse, il se déroule.
+    fn armadillo_tick(&mut self, m: &mut Mob, leashed: bool) {
+        let tick = self.tick;
+        let unsafe_spot = leashed || m.fire_until > tick || self.mob_water(m.pos.0, m.pos.1 + 0.2, m.pos.2);
+        let before = m.roll;
+        if m.roll != 0 && unsafe_spot {
+            m.roll = 0;
+        } else if (tick + m.id as u64) % 4 == 0 {
+            let near = |p: (f32, f32, f32)| (p.0 - m.pos.0).abs() <= 7.0 && (p.2 - m.pos.2).abs() <= 7.0 && (p.1 - m.pos.1).abs() <= 2.0;
+            if m.roll_foe.map(|a| !self.clients.contains_key(&a)).unwrap_or(false) {
+                m.roll_foe = None;
+            }
+            let foe = m.roll_foe;
+            let threat = self.mobs.values().any(|o| o.dead.is_none() && o.species.undead() && near(o.pos))
+                || self.clients.iter().any(|(a, c)| c.joined && c.dead.is_none() && near((c.pos.0, c.pos.1 - EYE, c.pos.2)) && (c.sprinting || c.riding.is_some() || foe == Some(*a)));
+            match (m.roll, threat) {
+                (0, true) if m.on_ground && !unsafe_spot && m.panic == 0 => {
+                    m.roll = 1;
+                    m.roll_ticks = 100 + self.mob_rng.below(300);
+                }
+                (1 | 2, false) => {
+                    m.roll = 3;
+                    m.roll_ticks = 50;
+                }
+                (3 | 4, true) => {
+                    m.roll = 1;
+                    m.roll_ticks = 100 + self.mob_rng.below(300);
+                }
+                _ => {}
+            }
+        }
+        if m.roll != 0 && m.roll == before {
+            m.roll_ticks = m.roll_ticks.saturating_sub(1);
+            if m.roll_ticks == 0 {
+                // enroulé 5 à 20 s, un coup d'œil de 2,5 s ; rassuré 2,5 s, déroulé en 1,5 s
+                (m.roll, m.roll_ticks) = match m.roll {
+                    1 => (2, 50),
+                    2 => (1, 100 + self.mob_rng.below(300)),
+                    3 => (4, 30),
+                    _ => (0, 0),
+                };
+            }
+        }
+        if m.roll != m.roll_sent {
+            m.roll_sent = m.roll;
+            if m.roll == 0 {
+                m.roll_foe = None;
+            } else {
+                m.love = 0;
+                m.target = None;
+            }
+            self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_property(m.id, 0, m.roll as i32));
+        }
     }
 
     /// Identifiant de celui qui tient la laisse (-1 : personne).
@@ -3337,6 +3409,9 @@ impl Server {
                 self.fly_physics(&mut m);
             } else {
                 let hunting = m.attack.is_some();
+                if m.species == Species::Armadillo && m.ident.is_none() {
+                    self.armadillo_tick(&mut m, leash_to.is_some());
+                }
                 self.mob_think(&mut m, &players, leash_to);
                 if m.species == Species::Vindicator && hunting != m.attack.is_some() {
                     m.refresh = true;
@@ -3600,6 +3675,13 @@ impl Server {
             m.knock -= 1;
             m.vel.0 *= 0.7;
             m.vel.2 *= 0.7;
+            return;
+        }
+        // Tatou enroulé : il ne bouge pas
+        if m.roll != 0 {
+            m.vel.0 = 0.0;
+            m.vel.2 = 0.0;
+            m.target = None;
             return;
         }
         // Chèvre en plein bond : elle garde son élan
@@ -6024,6 +6106,8 @@ impl Server {
             m.looting = 0;
         }
         // (son armure naturelle absorbe une part du coup, comme celle d'un joueur)
+        // Tatou enroulé : sa carapace divise le coup par deux et en retire encore un point
+        let damage = if m.roll != 0 { (damage * 0.5 - 1.0).max(0.0) } else { damage };
         m.health -= damage * crate::item::armor::armor_factor(m.species.armor());
         // Le recul, moins la résistance de l'espèce (« knockback_resistance » des fiches du
         // jeu : le golem de fer et le warden ne bougent pas)
@@ -6044,6 +6128,21 @@ impl Server {
         // (un monstre ne fuit pas : il se retourne contre le joueur qui l'a frappé)
         let monster = m.hostile().is_some();
         m.panic = if monster || matches!(m.species, Species::Wolf | Species::IronGolem) { 0 } else { 100 };
+        if m.species == Species::Armadillo && m.ident.is_none() {
+            // (frappé par un joueur ou une créature, il ne fuit pas : il s'enroule — et se
+            // méfie désormais de ce joueur)
+            m.panic = 0;
+            if let Attacker::Player(a) = by {
+                m.roll_foe = Some(a);
+            }
+            let rolled = m.roll;
+            if m.health > 0.0 && (rolled == 0 || rolled >= 3) {
+                m.roll = 1;
+                m.roll_ticks = 200;
+                m.love = 0;
+                // (annoncé au jeu par `armadillo_tick`, au tick suivant)
+            }
+        }
         if m.species == Species::Warden {
             // (frappé, le warden se fâche aussitôt contre qui l'a frappé)
             let who = match by {
@@ -6516,7 +6615,7 @@ impl Server {
         }
         let grow = m.species.grow_items().iter().find(|(name, _)| *name == held).map(|(_, g)| *g);
         let heal = m.species.heal_items().iter().find(|(name, _)| *name == held).map(|(_, h)| *h);
-        let breeds = m.species.breed_items().contains(&held.as_str()) && (!m.species.tameable() || m.tamed) && (m.species != Species::Wolf || m.health >= m.max_health);
+        let breeds = m.roll == 0 && m.species.breed_items().contains(&held.as_str()) && (!m.species.tameable() || m.tamed) && (m.species != Species::Wolf || m.health >= m.max_health);
         if m.species.pet() {
             let name = self.clients.get(addr).and_then(|c| c.name.clone());
             let mine = m.tamed && name.is_some() && m.owner == name;
