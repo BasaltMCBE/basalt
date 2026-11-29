@@ -98,12 +98,15 @@ pub fn update_movement(runtime_id: u64, value: f32) -> Vec<u8> {
 }
 
 /// Capacités selon le mode de jeu (voler, construire, attaquer…).
-pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode) -> Vec<u8> {
+///
+/// `op` : un opérateur reçoit les permissions d'opérateur et le niveau de commandes
+/// correspondant ; le jeu affiche alors le « / » et propose les commandes (issue #4).
+pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool) -> Vec<u8> {
     use crate::player::GameMode;
     let mut w = W::default();
     w.0.extend_from_slice(&unique_id.to_le_bytes());
-    w.u8(1); // permissions : membre
-    w.u8(0); // commandes : niveau normal
+    w.u8(if op { 2 } else { 1 }); // permissions : opérateur (2) ou membre (1)
+    w.u8(if op { 1 } else { 0 }); // commandes : niveau opérateur (1) ou normal (0)
     w.varu32(1); // une couche
     w.0.extend_from_slice(&1u16.to_le_bytes()); // couche de base
     w.u32((1 << 20) - 1); // toutes les capacités sont définies
@@ -272,5 +275,22 @@ mod attribute_tests {
         assert_eq!(p[1], 4);
         let full = super::update_attributes_with(1, 15.0, 20.0, 18.0, 0, 0.0);
         assert!(String::from_utf8_lossy(&full).contains("minecraft:movement"));
+    }
+}
+
+#[cfg(test)]
+mod ability_tests {
+    use crate::player::GameMode;
+
+    /// Un opérateur reçoit les permissions d'opérateur et le niveau de commandes qui fait
+    /// apparaître le « / » du chat ; un membre, ni l'un ni l'autre (issue #4).
+    #[test]
+    fn operators_get_operator_permissions() {
+        let op = super::update_abilities(7, GameMode::Survival, true);
+        let member = super::update_abilities(7, GameMode::Survival, false);
+        // (après l'identifiant sur 8 octets : permissions, puis niveau de commandes)
+        assert_eq!((op[8], op[9]), (2, 1));
+        assert_eq!((member[8], member[9]), (1, 0));
+        assert_eq!(op[10..], member[10..]);
     }
 }

@@ -164,6 +164,13 @@ impl GameData {
         let palette = read_json(dir, "item_palette.json")?;
         let list = palette.get("items").and_then(|v| v.as_arr()).ok_or("item_palette.json : liste « items » absente")?;
         let components = read_nbt(dir, "item_components.nbt").ok();
+        // Les tailles de pile que le jeu donne (les règles du serveur servent pour le reste)
+        if let Some(Tag::Compound(all)) = components.as_ref() {
+            crate::item::set_game_stack_sizes(all.iter().filter_map(|(name, c)| {
+                let size = c.get("components")?.get("item_properties")?.get("max_stack_size")?.as_int()?;
+                (1..=64).contains(&size).then(|| (name.clone(), size as u8))
+            }));
+        }
         let mut items = Vec::with_capacity(list.len());
         for entry in list {
             let name = entry.get("name").and_then(|v| v.as_str()).ok_or("item_palette.json : objet sans nom")?;
@@ -516,6 +523,31 @@ mod tests {
         assert_eq!(d.block_name(crate::bedrock::block_hash("minecraft:air")), Some("minecraft:air"));
         assert!(d.entity_identifiers.as_ref().map(|e| e.len() > 1000).unwrap_or(false));
         assert!(d.items.iter().filter(|i| i.components.is_some()).count() > 50);
+    }
+
+    /// Les tailles de pile du jeu (item_components.nbt) priment, et les règles du serveur, qui
+    /// servent quand ce fichier manque, donnent les mêmes : un objet ajouté par une version du
+    /// jeu avec une autre taille fait échouer ce test (voir l'issue #5, la charge de vent).
+    #[test]
+    fn stack_sizes_follow_the_game() {
+        use crate::item::Item;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let components = read_nbt(&dir, "item_components.nbt").expect("item_components.nbt");
+        let Tag::Compound(all) = &components else { panic!("item_components.nbt : racine inattendue") };
+        let _ = data();
+        let mut faux = Vec::new();
+        for (name, c) in all {
+            let Some(size) = c.get("components").and_then(|c| c.get("item_properties")).and_then(|p| p.get("max_stack_size")).and_then(|s| s.as_int()) else { continue };
+            let short = name.strip_prefix("minecraft:").unwrap_or(name);
+            assert_eq!(crate::item::VanillaItems::get(name).max_stack_size() as i32, size, "{} : taille de pile du jeu non suivie", name);
+            if crate::item::stack_rule(short) as i32 != size {
+                faux.push(format!("{} ({} dans le jeu, {} par les règles)", short, size, crate::item::stack_rule(short)));
+            }
+        }
+        assert!(faux.is_empty(), "règles de taille de pile à corriger : {}", faux.join(", "));
+        assert_eq!(crate::item::VanillaItems::get("wind_charge").max_stack_size(), 64);
+        assert_eq!(crate::item::VanillaItems::get("bundle").max_stack_size(), 1);
+        assert_eq!(crate::item::VanillaItems::get("iron_spear").max_stack_size(), 1);
     }
 
     #[test]

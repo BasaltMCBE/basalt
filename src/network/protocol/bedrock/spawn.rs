@@ -160,6 +160,8 @@ pub struct StartGame<'a> {
     pub features: crate::versions::Features,
     /// Blocs créés par les plugins : (nom, déclaration en NBT réseau)
     pub custom_blocks: &'a [(String, Vec<u8>)],
+    /// Le joueur est opérateur (permissions annoncées dès l'entrée)
+    pub op: bool,
 }
 
 /// Paquet StartGame, d'après la documentation officielle du protocole
@@ -213,7 +215,7 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.bool(false);
     w.bool(false); // coffre bonus
     w.bool(false); // carte de départ
-    w.u8(1); // permissions : membre
+    w.u8(if s.op { 2 } else { 1 }); // permissions : opérateur (2) ou membre (1)
     w.i32(4); // rayon de mise à jour des chunks
     for _ in 0..10 {
         // packs verrouillés, modèle verrouillé, gamertags MSA, modèle de monde,

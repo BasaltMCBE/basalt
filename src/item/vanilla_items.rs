@@ -11,9 +11,36 @@ use super::consumable::Food;
 use super::item::{BaseItem, BlockItem, GenericItem, Item};
 use super::tool::{Tool, ToolTier, ToolType};
 
-/// Taille de pile des objets qui ne s'empilent pas par 64.
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+/// Tailles de pile données par le jeu lui-même (`max_stack_size` dans item_components.nbt),
+/// par nom court. Elles priment sur les règles ci-dessous, qui servent aux objets que ce fichier
+/// ne décrit pas (il ne couvre que les objets récents, décrits par composants).
+static GAME_STACKS: RwLock<Option<HashMap<String, u8>>> = RwLock::new(None);
+
+/// Retient les tailles de pile des données du jeu (appelé au chargement de ces données).
+pub fn set_game_stack_sizes(sizes: impl IntoIterator<Item = (String, u8)>) {
+    if let Ok(mut table) = GAME_STACKS.write() {
+        let table = table.get_or_insert_with(HashMap::new);
+        for (name, size) in sizes {
+            let short = name.strip_prefix("minecraft:").unwrap_or(&name).to_string();
+            table.insert(short, size.clamp(1, 64));
+        }
+    }
+}
+
+/// Taille de pile d'un objet : celle des données du jeu si elles la donnent, sinon les règles.
 fn stack_size(short: &str) -> u8 {
-    const SIXTEEN: [&str; 8] = ["ender_pearl", "snowball", "egg", "bucket", "honey_bottle", "armor_stand", "written_book", "wind_charge"];
+    if let Some(size) = GAME_STACKS.read().ok().and_then(|t| t.as_ref().and_then(|t| t.get(short).copied())) {
+        return size;
+    }
+    stack_rule(short)
+}
+
+/// Taille de pile d'après le nom, pour les objets qui ne s'empilent pas par 64.
+pub(crate) fn stack_rule(short: &str) -> u8 {
+    const SIXTEEN: [&str; 7] = ["ender_pearl", "snowball", "egg", "bucket", "honey_bottle", "armor_stand", "written_book"];
     const SINGLE: [&str; 22] = [
         "bow", "crossbow", "trident", "shield", "fishing_rod", "flint_and_steel", "elytra", "saddle", "totem_of_undying", "mace", "brush",
         "spyglass", "enchanted_book", "writable_book", "potion", "splash_potion", "lingering_potion", "cake", "minecart", "carrot_on_a_stick",
@@ -31,6 +58,9 @@ fn stack_size(short: &str) -> u8 {
         || short.starts_with("music_disc")
         || short.ends_with("_stew")
         || short.ends_with("_soup")
+        || short.ends_with("_spear")
+        || short == "bundle"
+        || short.ends_with("_bundle")
     {
         1
     } else {

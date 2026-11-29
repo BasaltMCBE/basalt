@@ -829,6 +829,18 @@ enum Cause {
     Block(contact::Hazard),
 }
 
+/// Données d'un lit pour le jeu : sa couleur (sans elle, il est dessiné rouge).
+fn bed_tag(pos: (i32, i32, i32), colour: u8) -> crate::nbt::Tag {
+    crate::nbt::Tag::compound(vec![
+        ("id", crate::nbt::Tag::string("Bed")),
+        ("x", crate::nbt::Tag::Int(pos.0)),
+        ("y", crate::nbt::Tag::Int(pos.1)),
+        ("z", crate::nbt::Tag::Int(pos.2)),
+        ("color", crate::nbt::Tag::Byte(colour as i8)),
+        ("isMovable", crate::nbt::Tag::Byte(1)),
+    ])
+}
+
 /// Sens d'un lit, du pied vers l'oreiller, d'après sa propriété `direction` (numérotation du
 /// jeu : 0 sud, 1 ouest, 2 nord, 3 est).
 fn bed_step(direction: Option<Prop>) -> (i32, i32) {
@@ -1271,8 +1283,12 @@ impl Server {
         match self.ops.set(name, op) {
             Ok(true) => {
                 info!("{} {} opérateur", name, if op { "est maintenant" } else { "n'est plus" });
-                // Ses commandes changent : le jeu reçoit la nouvelle liste
+                // Ses droits et ses commandes changent tout de suite : le jeu reçoit ses
+                // nouvelles capacités (le « / » du chat) et la nouvelle liste de commandes
                 if let Some(addr) = self.addr_of(name) {
+                    if let Some((id, mode)) = self.clients.get(&addr).map(|c| (c.id, c.mode)) {
+                        self.send(&addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode, op));
+                    }
                     self.send_commands(&addr);
                 }
             }
@@ -1289,7 +1305,8 @@ impl Server {
 
     /// Adresse réseau du joueur qui porte ce pseudo.
     fn addr_of(&self, name: &str) -> Option<SocketAddr> {
-        self.clients.iter().find(|(_, c)| c.name.as_deref() == Some(name)).map(|(a, _)| *a)
+        // (sans tenir compte des majuscules : « op zoumi » vise aussi Zoumi)
+        self.clients.iter().find(|(_, c)| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name))).map(|(a, _)| *a)
     }
 
     /// Chargement d'un joueur à son entrée (ou initialisation à sa première visite).
@@ -2850,7 +2867,8 @@ impl Server {
             None => return false,
         };
         self.send(addr, bedrock::ID_SET_PLAYER_GAME_TYPE, &bedrock::set_time(mode.bedrock_id()));
-        self.send(addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode));
+        let op = self.ops.is_op(&self.name_at(addr));
+        self.send(addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode, op));
         true
     }
 
@@ -3722,9 +3740,27 @@ impl Server {
         }
         self.world.tiles.dirty = true;
         self.bed_colors.insert(pos, colour);
-        // (les joueurs le reçoivent au prochain passage de `sync_beds`, après le bloc lui-même)
+        // (ceux qui ne l'ont pas encore reçue l'auront au prochain passage de `sync_beds`)
         for c in self.clients.values_mut() {
             c.beds_seen.remove(&pos);
+        }
+    }
+
+    /// Envoie tout de suite la couleur d'un lit aux joueurs qui ont son chunk, juste après le
+    /// bloc lui-même : le jeu dessine un lit rouge tant qu'il ne la connaît pas, et attendre le
+    /// prochain passage de `sync_beds` le montrait rouge pendant un tick (issue #3).
+    fn send_bed_color(&mut self, pos: (i32, i32, i32)) {
+        let Some(&colour) = self.bed_colors.get(&pos) else { return };
+        let packet = bedrock::block_actor_data(pos, &bed_tag(pos, colour));
+        let mut to = Vec::new();
+        for (addr, c) in self.clients.iter_mut() {
+            if c.joined && c.stage == Stage::InGame && c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) {
+                c.beds_seen.insert(pos);
+                to.push(*addr);
+            }
+        }
+        for addr in to {
+            self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
         }
     }
 
@@ -3771,15 +3807,7 @@ impl Server {
             c.beds_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
             for (pos, colour) in &self.bed_colors {
                 if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && c.beds_seen.insert(*pos) {
-                    let tag = crate::nbt::Tag::compound(vec![
-                        ("id", crate::nbt::Tag::string("Bed")),
-                        ("x", crate::nbt::Tag::Int(pos.0)),
-                        ("y", crate::nbt::Tag::Int(pos.1)),
-                        ("z", crate::nbt::Tag::Int(pos.2)),
-                        ("color", crate::nbt::Tag::Byte(*colour as i8)),
-                        ("isMovable", crate::nbt::Tag::Byte(1)),
-                    ]);
-                    out.push((*addr, bedrock::block_actor_data(*pos, &tag)));
+                    out.push((*addr, bedrock::block_actor_data(*pos, &bed_tag(*pos, *colour))));
                 }
             }
         }
@@ -6544,6 +6572,15 @@ impl Server {
             return;
         }
         let room_above = upper.is_none() || (y < 319 && self.replaceable(self.world.get(x, y + 1, z)));
+        // Lit : la case de la tête (dans le sens du lit) doit être libre aussi, comme dans le jeu
+        // (une fleur, un bloc ou un autre lit empêchent de le poser, au lieu d'un demi-lit)
+        let bed_head = self.data.as_ref().and_then(|d| {
+            (d.block_name(block) == Some("minecraft:bed")).then(|| {
+                let (dx, dz) = bed_step(d.prop(block, "direction"));
+                (x + dx, y, z + dz)
+            })
+        });
+        let room_above = room_above && bed_head.map_or(true, |h| self.replaceable(self.world.get(h.0, h.1, h.2)));
         let refused = near && room_above && self.plugins.listens("BlockPlaceEvent") && {
             let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(block, (x, y, z)))];
             let out = self.fire("BlockPlaceEvent", fields);
@@ -6565,6 +6602,11 @@ impl Server {
             self.send_inventory(addr);
             let current = self.world.get(x, y, z);
             self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+            // (le jeu a pu dessiner la tête du lit de son côté : elle reprend son vrai bloc)
+            if let Some(h) = bed_head {
+                let there = self.world.get(h.0, h.1, h.2);
+                self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(h.0, h.1, h.2, there));
+            }
             return;
         }
         // En créatif, poser un bloc ne le retire pas de la main (comme dans le jeu : le jeu ne
@@ -6619,6 +6661,8 @@ impl Server {
         }
         // Le poseur reçoit aussi l'état retenu : son jeu a pu prévoir une autre orientation
         self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, block), None);
+        // Lit : sa couleur suit le bloc dans le même tick (sinon il paraît rouge un instant)
+        self.send_bed_color((x, y, z));
         self.world.set_wet(x, y, z, soak);
         self.liquid_neighbours((x, y, z));
         if soak {
@@ -6651,6 +6695,7 @@ impl Server {
                     self.world.tiles.insert(at, new);
                 }
                 self.set_bed_color(at, item.meta.min(15) as u8);
+                self.send_bed_color(at);
             }
         }
         // Citrouille posée sur un T de blocs de fer : un golem
@@ -7700,6 +7745,7 @@ impl Server {
                         spawn: self.spawn,
                         features,
                         custom_blocks: &self.custom_blocks.clone(),
+                        op: self.ops.is_op(&self.name_at(&addr)),
                     });
                     if features.jigsaw_before_start {
                         self.send(&addr, bedrock::ID_JIGSAW_STRUCTURE_DATA, &bedrock::jigsaw_structure_data());
@@ -8680,10 +8726,11 @@ impl Server {
             None => return,
         };
         let mode = self.clients.get(addr).map(|c| c.mode).unwrap_or(GameMode::Survival);
+        let op = self.ops.is_op(&self.name_at(addr));
         // `None` : paquet relevé auprès du serveur officiel, envoyé déjà compressé
         let list: Vec<(u32, Option<Vec<u8>>)> = vec![
             (bedrock::ID_UPDATE_ATTRIBUTES, Some(bedrock::update_attributes(id as u64))),
-            (bedrock::ID_UPDATE_ABILITIES, Some(bedrock::update_abilities(id, mode))),
+            (bedrock::ID_UPDATE_ABILITIES, Some(bedrock::update_abilities(id, mode, op))),
             (bedrock::ID_SET_ACTOR_DATA, Some(bedrock::set_actor_data_player(id as u64))),
             (bedrock::ID_SET_TIME, Some(bedrock::set_time(self.world_time() as i32))),
             (bedrock::ID_CREATIVE_CONTENT, match self.creative_with_plugin_items(addr) {
