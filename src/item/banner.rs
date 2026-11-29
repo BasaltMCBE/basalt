@@ -94,12 +94,48 @@ pub fn from_tag(tag: &Tag) -> u64 {
 
 /// Marque, dans la variante d'un bouclier, qu'il porte une bannière ; les quatre bits bas
 /// donnent sa couleur de fond (« Base »). Ses motifs sont dans son nombre, comme ceux d'une
-/// bannière : un bouclier décoré de motifs ne porte donc pas d'enchantements.
+/// bannière ; ses enchantements, eux, sont dans la variante (voir `shield_enchants`).
 pub const SHIELD_MARK: u16 = 0x2000;
 
 /// La couleur de fond de la bannière que porte ce bouclier, d'après sa variante.
 pub fn shield_base(meta: u16) -> Option<u8> {
     (meta & SHIELD_MARK != 0 && meta & 0xc000 == 0).then_some((meta & 15) as u8)
+}
+
+/// Les enchantements d'un bouclier décoré. Son nombre étant pris par les motifs, ils sont
+/// rangés dans sa variante : solidité (bits 4 et 5), raccommodage (bit 6), disparition (bit 7)
+/// — les seuls qu'un bouclier puisse porter.
+pub fn shield_enchants(meta: u16) -> crate::item::Ench {
+    let mut ench = crate::item::Ench(0);
+    if shield_base(meta).is_some() {
+        ench = ench.with(17, ((meta >> 4) & 3) as u8);
+        ench = ench.with(26, ((meta >> 6) & 1) as u8);
+        ench = ench.with(28, ((meta >> 7) & 1) as u8);
+    }
+    ench
+}
+
+/// La variante d'un bouclier décoré : couleur de fond et enchantements.
+pub fn shield_meta(base: u8, ench: crate::item::Ench) -> u16 {
+    SHIELD_MARK | (base as u16 & 15) | ((ench.level(17).min(3) as u16) << 4) | ((ench.level(26).min(1) as u16) << 6) | ((ench.level(28).min(1) as u16) << 7)
+}
+
+/// Les enchantements réels d'un objet : ceux de son nombre, sauf pour un bouclier décoré
+/// (dans sa variante) et une bannière (aucun).
+pub fn enchants_of(stack: &crate::item::ItemStack) -> crate::item::Ench {
+    if is_shield(stack.id) && shield_base(stack.meta).is_some() {
+        shield_enchants(stack.meta)
+    } else {
+        crate::item::Ench(if stack.ench.0 & crate::item::Ench::PATTERNS != 0 { 0 } else { stack.ench.0 })
+    }
+}
+
+/// Le même objet avec ces enchantements, rangés là où il les garde.
+pub fn with_enchants(stack: crate::item::ItemStack, ench: crate::item::Ench) -> crate::item::ItemStack {
+    match shield_base(stack.meta).filter(|_| is_shield(stack.id)) {
+        Some(base) => crate::item::ItemStack { meta: shield_meta(base, ench), ..stack },
+        None => crate::item::ItemStack { ench, ..stack },
+    }
 }
 
 static SHIELD_ID: AtomicI32 = AtomicI32::new(0);
@@ -151,5 +187,10 @@ mod tests {
         assert_eq!(from_tag(&odd), 0);
         assert_eq!((dye_color("white_dye"), dye_color("black_dye"), dye_color("stick")), (Some(15), Some(0), None));
         assert_eq!((needs_item("flw"), needs_item("bo")), (Some("flow_banner_pattern"), None));
+        // Bouclier décoré : couleur de fond et enchantements tiennent dans sa variante
+        let ench = crate::item::Ench(0).with(17, 3).with(26, 1);
+        let meta = shield_meta(4, ench);
+        assert_eq!((shield_base(meta), shield_enchants(meta).level(17), shield_enchants(meta).level(26), shield_enchants(meta).level(28)), (Some(4), 3, 1, 0));
+        assert_eq!((shield_base(0), shield_base(SHIELD_MARK | 0x4000)), (None, None));
     }
 }

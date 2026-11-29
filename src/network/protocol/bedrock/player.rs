@@ -98,7 +98,7 @@ pub fn add_player(uuid: &[u8; 16], name: &str, id: i64, pos: (f32, f32, f32), pi
     // Chaque donnée s'écrit : numéro, variante, type (un octet), valeur — comme dans le
     // paquet de données d'entité que le jeu 1.26.65 accepte déjà à l'entrée. Sans l'octet
     // de type, le jeu répondait « invalid enum value ».
-    w.varu32(2);
+    w.varu32(3);
     w.varu32(0); // n° 0 : indicateurs
     w.varu32(7);
     w.u8(7); // entier 64 bits
@@ -107,6 +107,12 @@ pub fn add_player(uuid: &[u8; 16], name: &str, id: i64, pos: (f32, f32, f32), pi
     w.varu32(4);
     w.u8(4); // texte
     w.string(name);
+    // n° 81 : nom toujours affiché au-dessus de la tête (pas seulement quand on le vise),
+    // comme pour une créature nommée
+    w.varu32(81);
+    w.varu32(0);
+    w.u8(0); // octet
+    w.u8(1);
     w.varu32(0); // propriétés entières
     w.varu32(0); // propriétés flottantes
     w.0.extend_from_slice(&id.to_le_bytes()); // capacités : joueur concerné
@@ -210,6 +216,22 @@ fn bytes(w: &mut W, data: &[u8]) {
     w.0.extend_from_slice(data);
 }
 
+/// Fenêtre « seconde main » de MobEquipment.
+pub const WINDOW_OFFHAND: u8 = 119;
+
+/// Idem, avec tout ce que l'objet a en propre (usure, enchantements qui le font briller,
+/// bannière d'un bouclier), et la fenêtre : 0 la main, `WINDOW_OFFHAND` la seconde main.
+pub fn mob_equipment_full(id: i64, held: super::Slot, slot: u8, window: u8) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu64(id as u64);
+    let label = crate::item::label::get(held.7);
+    super::item_stack_labeled(&mut w, held.0, held.1, 0, held.3, held.4, held.5, held.6, label.as_ref());
+    w.u8(slot); // case de l'inventaire
+    w.u8(slot); // case de la barre
+    w.u8(window);
+    w.0
+}
+
 /// Objet qu'un autre joueur tient en main, montré à un client.
 pub fn mob_equipment(id: i64, held: (i16, u8, u32), slot: u8) -> Vec<u8> {
     let mut w = W::default();
@@ -231,11 +253,36 @@ pub fn relay_arm_swing(body: &[u8], id: i64) -> Option<Vec<u8>> {
     }
     let mut pos = 1;
     read_varu64(body, &mut pos)?;
+    if !swing_tail_ok(&body[pos..]) {
+        return None;
+    }
     let mut w = W::default();
     w.u8(1);
     w.varu64(id as u64);
     w.0.extend_from_slice(&body[pos..]);
     Some(w.0)
+}
+
+/// La fin d'un paquet d'animation a-t-elle la forme que le jeu lui donne ? Elle est renvoyée
+/// telle quelle aux autres joueurs : une suite fabriquée par un jeu modifié ferait quitter la
+/// partie à tous ceux qui la reçoivent. Forme relevée du jeu 1.26.65 : un nombre de quatre
+/// octets, un indicateur, puis si l'indicateur vaut 1 un mot en minuscules (« interact »,
+/// « build »), et un dernier octet nul.
+pub fn swing_tail_ok(tail: &[u8]) -> bool {
+    let Some(value) = tail.get(..4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { return false };
+    if !value.is_finite() {
+        return false;
+    }
+    match tail.get(4) {
+        Some(0) => tail[5..].iter().all(|b| *b == 0) && tail.len() <= 6,
+        Some(1) => {
+            let Some(len) = tail.get(5).map(|l| *l as usize) else { return false };
+            let Some(word) = tail.get(6..6 + len) else { return false };
+            let rest = &tail[6 + len..];
+            (1..=24).contains(&len) && word.iter().all(|b| b.is_ascii_lowercase() || *b == b'_') && rest.len() <= 1 && rest.iter().all(|b| *b == 0)
+        }
+        _ => false,
+    }
 }
 
 /// Ce qui suit l'identifiant dans un paquet d'animation reçu du jeu (None si anormal).
@@ -245,7 +292,24 @@ pub fn animate_tail(body: &[u8]) -> Option<Vec<u8>> {
     }
     let mut pos = 1;
     read_varu64(body, &mut pos)?;
-    Some(body[pos..].to_vec())
+    swing_tail_ok(&body[pos..]).then(|| body[pos..].to_vec())
+}
+
+#[cfg(test)]
+mod swing_tests {
+    #[test]
+    fn only_the_shape_of_the_game_is_relayed() {
+        let hex = |h: &str| -> Vec<u8> { (0..h.len() / 2).map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap()).collect() };
+        // Relevés du jeu 1.26.65 : « interact » et « build »
+        assert!(super::relay_arm_swing(&hex("0105000000000108696e74657261637400"), 9).is_some());
+        assert!(super::relay_arm_swing(&hex("01030000000001056275696c6400"), 9).is_some());
+        // Suite fabriquée : mot trop long, octets en trop, indicateur inconnu, nombre non fini
+        assert!(super::relay_arm_swing(&hex("01050000000001ff6275696c6400"), 9).is_none());
+        assert!(super::relay_arm_swing(&hex("01050000000001056275696c6400ffffffff"), 9).is_none());
+        assert!(super::relay_arm_swing(&hex("0105000000000705"), 9).is_none());
+        assert!(super::relay_arm_swing(&hex("01050000c07f01056275696c6400"), 9).is_none());
+        assert!(super::animate_tail(&hex("01050000000001ff6275696c6400")).is_none());
+    }
 }
 
 /// Animation « se lève du lit » pour ce joueur. `tail` : la fin d'un paquet d'animation
@@ -387,9 +451,9 @@ mod add_player_tests {
         uuid.copy_from_slice(&OFFICIAL_HEAD[..16]);
         let ours = add_player(&uuid, "TemoinTest1", 1, (0.5, 71.0, 0.5), 0.0, 0.0, 0.0, 5, super::super::REMOTE_PLAYER_FLAGS, (0, 0, 0));
         // Tout le début est identique, à l'octet près ; seul le nombre de données diffère
-        // (le serveur officiel en envoie 80, deux suffisent)
+        // (le serveur officiel en envoie 80, trois suffisent)
         assert_eq!(&ours[..75], &OFFICIAL_HEAD[..75]);
-        assert_eq!((ours[75], OFFICIAL_HEAD[75]), (2, 80));
+        assert_eq!((ours[75], OFFICIAL_HEAD[75]), (3, 80));
         // Première donnée : numéro 0, variante 7, type 7 — comme dans le paquet officiel
         assert_eq!(&ours[76..79], &[0, 7, 7]);
 

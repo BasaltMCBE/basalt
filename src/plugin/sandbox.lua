@@ -452,6 +452,15 @@ function Player:getYaw() return pget(self.name, "yaw") or 0 end
 function Player:getPitch() return pget(self.name, "pitch") or 0 end
 -- Nom de l'objet tenu en main (texte vide si la main est vide).
 function Player:getItemInHand() return pget(self.name, "held") or "" end
+-- Nom propre à l'objet tenu (renommé à l'enclume, ou donné par un plugin) ; texte vide s'il
+-- n'en a pas. Sert à reconnaître un objet spécial : joueur:getItemInHandName() == "§bBaguette"
+function Player:getItemInHandName() return pget(self.name, "held_name") or "" end
+-- Lignes de description de l'objet tenu (table, vide s'il n'en a pas).
+function Player:getItemInHandLore()
+  local lines = {}
+  for line in (pget(self.name, "held_lore") or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  return lines
+end
 -- Mode de jeu : 0 survie, 1 créatif, 2 aventure, 3 spectateur (numéros de PocketMine)
 function Player:getGamemode() return pget(self.name, "gamemode") or 0 end
 -- Le changement passe par PlayerGameModeChangeEvent, qu'un plugin peut annuler.

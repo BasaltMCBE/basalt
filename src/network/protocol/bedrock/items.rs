@@ -1249,7 +1249,7 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     let extra = if crate::item::banner::is_banner(id) {
         item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench), None)
     } else if shield.is_some() {
-        item_extra_with(damage, ench, label, 0, &crate::item::banner::unpack(ench), shield)
+        item_extra_with(damage, crate::item::banner::shield_enchants(meta).0, label, 0, &crate::item::banner::unpack(ench), shield)
     } else {
         item_extra_full(damage, ench, label, meta)
     };

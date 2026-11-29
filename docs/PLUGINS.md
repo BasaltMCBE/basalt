@@ -404,6 +404,8 @@ conduit_power, slow_falling, bad_omen, village_hero, darkness`.
 - La mort efface tous les effets ; ils ne survivent pas à une déconnexion.
 
 Regard et main : `joueur:getItemInHand()` (nom de l'objet tenu, vide si la main est vide),
+`joueur:getItemInHandName()` (le nom propre à cet objet, donné à l'enclume ou par un plugin ;
+vide s'il n'en a pas), `joueur:getItemInHandLore()` (ses lignes de description, dans une table),
 `joueur:getYaw()`, `joueur:getPitch()`, et `joueur:getDirection()` qui renvoie le décalage
 `dx, dy, dz` de la direction regardée parmi les six.
 
@@ -830,6 +832,31 @@ joueur:give("monserveur:rubis", 3)
 ```
 
 ou, dans la console et en jeu : `give Steve monserveur:rubis 3`.
+
+### Reconnaître un objet nommé
+
+Dans les événements qui portent un objet (`PlayerItemUseEvent`, `PlayerItemConsumeEvent`,
+`PlayerDropItemEvent`, `EntityItemPickupEvent`), `event:getItem()` donne aussi ce que l'objet
+a en propre : `customName` (texte vide s'il n'a pas de nom) et `lore` (table de lignes). On
+peut ainsi donner un rôle à un objet ordinaire sans en créer un nouveau :
+
+```lua
+local Baguettes = {}
+
+function Baguettes:onPlayerItemUse(event)
+  local objet = event:getItem()
+  if objet.name == "minecraft:stick" and objet.customName == "§dBaguette" then
+    event:getPlayer():sendMessage("§dZou !")
+  end
+end
+
+server.registerEvents(Baguettes)
+
+-- Ailleurs : joueur:give("minecraft:stick", 1, { name = "§dBaguette", lore = { "§7Clic droit" } })
+```
+
+Un joueur peut donner le même nom à un bâton sur une enclume, mais sans code de couleur :
+ils y sont retirés. Mettre une couleur dans le nom suffit donc à distinguer l'objet du plugin.
 
 ### Réagir quand l'objet est utilisé
 

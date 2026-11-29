@@ -4,10 +4,15 @@
 //! désigne ici son nom et ses lignes de description. Le numéro ne vaut que pour la durée du
 //! serveur : les sauvegardes écrivent le texte lui-même, jamais le numéro.
 
+use std::collections::HashMap;
 use std::sync::RwLock;
 
-/// (nom, lignes de description) ; le numéro d'une étiquette est son rang plus un.
-static TABLE: RwLock<Vec<(String, Vec<String>)>> = RwLock::new(Vec::new());
+type Label = (String, Vec<String>);
+
+/// (nom, lignes de description) ; le numéro d'une étiquette est son rang plus un. À côté, le
+/// numéro de chaque étiquette déjà connue : sans lui, chaque nouveau nom obligeait à relire
+/// toute la table, et un joueur renommant sans fin aurait ralenti le serveur.
+static TABLE: RwLock<(Vec<Label>, Option<HashMap<Label, u32>>)> = RwLock::new((Vec::new(), None));
 
 /// Étiquettes différentes gardées au plus (au-delà, l'objet reste sans nom).
 const LIMIT: usize = 1_000_000;
@@ -23,15 +28,20 @@ pub fn intern(name: &str, lore: &[String]) -> u32 {
     if name.is_empty() && lore.is_empty() {
         return 0;
     }
-    let Ok(mut table) = TABLE.write() else { return 0 };
-    if let Some(i) = table.iter().position(|e| e.0 == name && e.1 == lore) {
-        return i as u32 + 1;
+    let Ok(mut guard) = TABLE.write() else { return 0 };
+    let (table, index) = &mut *guard;
+    let index = index.get_or_insert_with(HashMap::new);
+    let key = (name, lore);
+    if let Some(id) = index.get(&key) {
+        return *id;
     }
     if table.len() >= LIMIT {
         return 0;
     }
-    table.push((name, lore));
-    table.len() as u32
+    table.push(key.clone());
+    let id = table.len() as u32;
+    index.insert(key, id);
+    id
 }
 
 /// Le nom et la description que désigne ce numéro.
@@ -39,7 +49,7 @@ pub fn get(id: u32) -> Option<(String, Vec<String>)> {
     if id == 0 {
         return None;
     }
-    TABLE.read().ok()?.get(id as usize - 1).cloned()
+    TABLE.read().ok()?.0.get(id as usize - 1).cloned()
 }
 
 #[cfg(test)]

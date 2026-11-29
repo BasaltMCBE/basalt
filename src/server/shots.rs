@@ -339,7 +339,7 @@ impl Server {
         // créatif il reste en main et rien ne sera à ramasser
         let mut thrown = held;
         thrown.count = 1;
-        let spared = self.mob_rng.below(1 + held.ench.level(UNBREAKING) as u32) != 0;
+        let spared = self.mob_rng.below(1 + crate::item::banner::enchants_of(&held).level(UNBREAKING) as u32) != 0;
         if !spared {
             thrown.damage = thrown.damage.saturating_add(1);
         }

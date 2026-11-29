@@ -4378,10 +4378,11 @@ function T:onPlayerJoin(e)
   server.afterSeconds(0.5, function()
     local j = server.getPlayer(nom)
     j:give("minecraft:stone", 3)
-    j:setItemInHand("minecraft:tnt", 8)
+    j:setItemInHand("minecraft:tnt", 8, { name = "Bombe", lore = { "ligne 1", "ligne 2" } })
     server.afterSeconds(0.5, function()
       local j2 = server.getPlayer(nom)
       j2:sendMessage("main " .. j2:getItemInHand())
+      j2:sendMessage("nom [" .. j2:getItemInHandName() .. "] lignes " .. #j2:getItemInHandLore() .. " [" .. j2:getItemInHandLore()[2] .. "]")
       j2:setItemInHand()
       server.afterSeconds(0.5, function()
         local j3 = server.getPlayer(nom)
@@ -4398,14 +4399,18 @@ server.registerEvents(T)
     std::thread::sleep(Duration::from_millis(500));
     let mut steve = Client::join(addr, "Steve");
     let started = std::time::Instant::now();
-    let (mut tnt, mut empty) = (false, false);
-    while !(tnt && empty) && started.elapsed() < Duration::from_secs(8) {
+    let (mut tnt, mut empty, mut named) = (false, false, false);
+    while !(tnt && empty && named) && started.elapsed() < Duration::from_secs(8) {
         if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
             tnt |= body.windows(18).any(|w| w == b"main minecraft:tnt");
+            // (le nom et la description donnés par le plugin se relisent sur l'objet tenu)
+            let wanted = b"nom [Bombe] lignes 2 [ligne 2]";
+            named |= body.windows(wanted.len()).any(|w| w == wanted);
             empty |= body.windows(7).any(|w| w == b"vide []");
         }
     }
     assert!(tnt, "la TNT est en main");
+    assert!(named, "le nom et la description de l'objet tenu sont lus par le plugin");
     assert!(empty, "la main est vidée");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();

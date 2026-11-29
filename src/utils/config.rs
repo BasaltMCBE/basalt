@@ -61,6 +61,8 @@ pub struct Config {
     pub identity_domain: String,
     pub identity_cpk_jwk: bool,
     pub movement_check: bool,
+    /// Refuser un bloc dur cassé sans avoir été miné le temps qu'il faut (`players.break-check`)
+    pub break_check: bool,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
@@ -150,6 +152,7 @@ impl Default for Config {
             identity_domain: "basalt.local".into(),
             identity_cpk_jwk: true,
             movement_check: true,
+            break_check: true,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
@@ -757,6 +760,7 @@ impl Config {
         c.gamemode = text_of("server.gamemode", &c.gamemode);
         c.world_name = text_of("world.display-name", &c.world_name);
         c.movement_check = on("players.movement-check", true);
+        c.break_check = on("players.break-check", true);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map.get("api.port").and_then(|v| v.parse().ok()).unwrap_or(0);

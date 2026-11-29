@@ -149,6 +149,9 @@ impl Server {
                 let tool = short(&input)?;
                 let max = crate::item::max_durability_of(input.id) as u32;
                 let mut result = inventory::ItemStack { net_id: 0, ..input };
+                // (enchantements réels : ceux d'un bouclier décoré sont dans sa variante)
+                let (before, added) = (crate::item::banner::enchants_of(&input), crate::item::banner::enchants_of(&material));
+                let mut ench = before;
                 let mut cost = 0u32;
                 let mut used = 0u8;
                 if !material.is_empty() {
@@ -166,7 +169,7 @@ impl Server {
                         used = units as u8;
                     } else {
                         let book = with == "enchanted_book";
-                        if (!book && material.id != input.id) || material.count != 1 || (book && material.ench.is_empty()) {
+                        if (!book && material.id != input.id) || material.count != 1 || (book && added.is_empty()) {
                             return None;
                         }
                         if !book && max > 0 && input.damage > 0 {
@@ -176,25 +179,32 @@ impl Server {
                             cost += 2;
                         }
                         let mut changed = false;
-                        for (id, level) in material.ench.list() {
-                            let has = result.ench.level(id);
-                            if !enchant::fits(id, &tool) || result.ench.list().iter().any(|(other, _)| enchant::conflict(id, *other)) {
+                        for (id, level) in added.list() {
+                            let has = ench.level(id);
+                            if !enchant::fits(id, &tool) || ench.list().iter().any(|(other, _)| enchant::conflict(id, *other)) {
                                 cost += 1;
                                 continue;
                             }
                             let top = enchant::ENCHANTS.iter().find(|e| e.0 == id).map(|e| e.2).unwrap_or(1);
                             let next = if has == level { (level + 1).min(top) } else { has.max(level) };
-                            if has == 0 && result.ench.list().len() >= crate::item::Ench::MAX {
+                            if has == 0 && ench.list().len() >= crate::item::Ench::MAX {
                                 continue;
                             }
                             changed |= next != has;
-                            result.ench = result.ench.with(id, next);
+                            ench = ench.with(id, next);
                             let weight = enchant::anvil_weight(id);
                             cost += next as u32 * if book { (weight / 2).max(1) } else { weight };
                         }
                         if !changed && result.damage == input.damage {
                             return None;
                         }
+                    }
+                }
+                if ench != before {
+                    result = crate::item::banner::with_enchants(result, ench);
+                    // (un bouclier décoré n'a pas pu tout garder : refusé plutôt que perdu)
+                    if crate::item::banner::enchants_of(&result) != ench {
+                        return None;
                     }
                 }
                 if rename {
@@ -235,7 +245,7 @@ impl Server {
                 let mut ench = crate::item::Ench(0);
                 let mut worth = 0u32;
                 for item in [&first, &second] {
-                    for (id, level) in item.ench.list() {
+                    for (id, level) in crate::item::banner::enchants_of(item).list() {
                         if CURSES.contains(&id) {
                             ench = ench.with(id, level);
                         } else {
@@ -243,7 +253,7 @@ impl Server {
                         }
                     }
                 }
-                let mut result = inventory::ItemStack { ench, net_id: 0, ..first };
+                let mut result = crate::item::banner::with_enchants(inventory::ItemStack { net_id: 0, ..first }, ench);
                 let mut consumed = vec![(if a.is_empty() { 17 } else { 16 }, 1, 1)];
                 if !second.is_empty() {
                     let max = crate::item::max_durability_of(first.id) as u32;

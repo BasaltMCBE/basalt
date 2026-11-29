@@ -511,7 +511,9 @@ struct Client {
     /// Tick du dernier geste du bras relayé aux autres joueurs
     last_swing: u64,
     /// Objet en main tel que les autres joueurs le voient (identifiant, présent ou non)
-    shown_held: Option<(i16, u8)>,
+    shown_held: Option<(i16, u8, u16, u64)>,
+    /// … et dans sa seconde main
+    shown_off: Option<(i16, u8, u16, u64)>,
     /// Armure montrée aux autres joueurs au dernier envoi
     shown_armor: [(i16, u8, u16); 4],
     /// Arc : tick où il a commencé à le bander
@@ -605,6 +607,10 @@ struct Client {
     /// Bloc en cours de minage, et tick des derniers éclats montrés
     mining: Option<(i32, i32, i32)>,
     punched_at: u64,
+    /// Dernier bruit de frappe relayé, début du minage en cours, panneau dont l'éditeur est ouvert
+    hit_sound_at: u64,
+    mining_since: Option<((i32, i32, i32), Instant)>,
+    sign_edit: Option<(i32, i32, i32)>,
     /// Fin du dernier paquet d'animation reçu de ce joueur (voir `wake`)
     animate_tail: Vec<u8>,
     /// Distance horizontale encore autorisée (se recharge avec le temps)
@@ -1316,6 +1322,7 @@ impl Server {
                     yaw: c.yaw,
                     pitch: c.pitch,
                     held: Some(c.inv.held()).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default(),
+                    held_label: crate::item::label::get(c.inv.held().label).unwrap_or_default(),
                     op: self.ops.is_op(&d.name),
                     gamemode: c.mode.save_id(),
                     perms: d.permissions.clone(),
@@ -1966,6 +1973,9 @@ impl Server {
             sneaking: bool,
             sprinting: bool,
             held: (i16, u8, u32),
+            /// (avec ce qu'ils ont en propre : main, seconde main)
+            held_full: bedrock::Slot,
+            offhand: bedrock::Slot,
             /// Armure portée : casque, plastron, jambières, bottes
             armor: [(i16, u8, u16); 4],
             skin: Option<Arc<crate::player::Skin>>,
@@ -2004,6 +2014,14 @@ impl Server {
                         let h = c.inv.held();
                         (h.id, h.count.min(1), if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) })
                     },
+                    held_full: {
+                        let h = c.inv.held();
+                        (h.id, h.count.min(1), 0, if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) }, h.meta, h.damage, h.ench.0, h.label)
+                    },
+                    offhand: {
+                        let h = c.inv.offhand.slots.first().copied().unwrap_or(inventory::ItemStack::EMPTY);
+                        (h.id, h.count.min(1), 0, if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) }, h.meta, h.damage, h.ench.0, h.label)
+                    },
                 });
             }
         }
@@ -2030,6 +2048,8 @@ impl Server {
                 mode: 0,
                 npc: true,
                 held: (0, 0, 0),
+                held_full: (0, 0, 0, 0, 0, 0, 0, 0),
+                offhand: (0, 0, 0, 0, 0, 0, 0, 0),
             });
         }
         if players.is_empty() {
@@ -2136,7 +2156,11 @@ impl Server {
                                     // L'objet qu'il tient suit dans un paquet à part : s'il était
                                     // refusé par le jeu, l'apparition du joueur ne le serait pas
                                     if o.held.1 > 0 && !no_equipment {
-                                        packets.push((bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment(o.id, o.held, 0)));
+                                        packets.push((bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment_full(o.id, o.held_full, 0, 0)));
+                                    }
+                                    // … et ce qu'il tient dans sa seconde main (un bouclier)
+                                    if o.offhand.1 > 0 && !no_equipment {
+                                        packets.push((bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment_full(o.id, o.offhand, 0, bedrock::WINDOW_OFFHAND)));
                                     }
                                     // Son armure, de la même façon
                                     if o.armor.iter().any(|p| p.1 > 0) && !no_equipment {
@@ -3195,7 +3219,9 @@ impl Server {
                         Some(c) => {
                             let slot = (c.inv.selected as usize).min(8);
                             let stack = &mut c.inv.main.slots[slot];
-                            let before = stack.ench;
+                            // (enchantements réels : ceux d'un bouclier décoré sont dans sa variante)
+                            let whole = *stack;
+                            let before = crate::item::banner::enchants_of(stack);
                             // Les règles du jeu : l'enchantement doit aller sur cet objet, et ne pas
                             // en exclure un qu'il porte déjà (les objets de plugins acceptent tout)
                             let full = items.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|def| def.name.clone()).unwrap_or_default();
@@ -3204,6 +3230,8 @@ impl Server {
                             let clash = before.list().into_iter().map(|(other, _)| other).find(|&other| crate::item::enchant::conflict(id, other));
                             if stack.is_empty() {
                                 refused = Some("§cIl ne tient rien en main".into());
+                            } else if crate::item::banner::is_banner(stack.id) {
+                                refused = Some("§cUne bannière ne s'enchante pas".into());
                             } else if level > 0 && vanilla && !crate::item::enchant::fits(id, short) {
                                 refused = Some(format!("§c{} ne va pas sur {}", crate::item::enchant::enchant_name(id), short));
                             } else if let Some(other) = clash.filter(|_| level > 0) {
@@ -3211,10 +3239,14 @@ impl Server {
                             } else if level > 0 && before.level(id) == 0 && before.list().len() >= 5 {
                                 refused = Some("§cCet objet porte déjà cinq enchantements".into());
                             } else {
-                                stack.ench = stack.ench.with(id, level);
+                                *stack = crate::item::banner::with_enchants(*stack, before.with(id, level));
+                                // (un bouclier décoré ne garde que solidité, raccommodage et disparition)
+                                if crate::item::banner::enchants_of(stack).level(id) != level {
+                                    refused = Some(format!("§c{} ne va pas sur {}", crate::item::enchant::enchant_name(id), short));
+                                }
                             }
-                            c.inv_touched |= stack.ench != before;
-                            stack.ench != before
+                            c.inv_touched |= *stack != whole;
+                            *stack != whole
                         }
                         None => false,
                     };
@@ -3904,6 +3936,20 @@ impl Server {
         Json::Obj(vec![("name".into(), Json::Str(name)), ("count".into(), Json::Num(count as f64))])
     }
 
+    /// Une pile d'objets telle que les écouteurs la voient : { name, count, customName, lore }.
+    /// `customName` est le nom propre à l'objet (renommé à l'enclume, nommé par un plugin),
+    /// vide s'il n'en a pas ; `lore`, ses lignes de description.
+    fn stack_json(&self, stack: &inventory::ItemStack, count: u8) -> Json {
+        let name = self.data.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|i| i.name.clone()).unwrap_or_default();
+        let (custom, lore) = crate::item::label::get(stack.label).unwrap_or_default();
+        Json::Obj(vec![
+            ("name".into(), Json::Str(name)),
+            ("count".into(), Json::Num(count as f64)),
+            ("customName".into(), Json::Str(custom)),
+            ("lore".into(), Json::Arr(lore.into_iter().map(Json::Str).collect())),
+        ])
+    }
+
     /// Bloc tel que les écouteurs le voient : { name, x, y, z }.
     fn block_json(&self, state: u32, pos: (i32, i32, i32)) -> Json {
         let name = self.data.as_ref().and_then(|d| d.block_name(state)).unwrap_or("").to_string();
@@ -3944,7 +3990,7 @@ impl Server {
             Some(h) if !h.is_empty() => h,
             _ => return false,
         };
-        let item = self.item_json(held.id, held.count);
+        let item = self.stack_json(&held, held.count);
         let out = self.fire("PlayerItemUseEvent", vec![("player", self.name_json(addr)), ("item", item)]);
         cancelled(&out)
     }
@@ -4324,7 +4370,7 @@ impl Server {
                     points += item.armor_points() as u32;
                     let max = item.max_durability().min(u16::MAX as u32) as u16;
                     // (solidité : une usure sur (niveau + 1) seulement)
-                    let spared = self.mob_rng.below(stack.ench.level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0;
+                    let spared = self.mob_rng.below(crate::item::banner::enchants_of(stack).level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0;
                     if max > 0 && !spared {
                         worn = true;
                         stack.damage = stack.damage.saturating_add(wear);
@@ -5291,12 +5337,12 @@ impl Server {
             }
         }
         for (addr, id, by) in taken {
-            let (item, count, kind) = match self.ground.get(&id) {
-                Some(g) => (g.item, g.count, inventory::ItemStack { id: g.item, count: 0, net_id: 0, meta: g.meta, damage: g.damage, ench: g.ench, label: g.label }),
+            let (count, kind) = match self.ground.get(&id) {
+                Some(g) => (g.count, inventory::ItemStack { id: g.item, count: 0, net_id: 0, meta: g.meta, damage: g.damage, ench: g.ench, label: g.label }),
                 None => continue,
             };
             if self.plugins.listens("EntityItemPickupEvent") {
-                let out = self.fire("EntityItemPickupEvent", vec![("entity", self.name_json(&addr)), ("item", self.item_json(item, count))]);
+                let out = self.fire("EntityItemPickupEvent", vec![("entity", self.name_json(&addr)), ("item", self.stack_json(&kind, count))]);
                 if cancelled(&out) {
                     continue;
                 }
@@ -5498,6 +5544,34 @@ impl Server {
     }
 
     /// Un joueur casse (ou tente de poser) un bloc.
+    /// Ce joueur a-t-il miné ce bloc assez longtemps pour le casser ? Seuls les blocs du jeu
+    /// qui demandent nettement plus d'un instant sont vérifiés ; la durée exigée est la moitié
+    /// de celle que donne l'outil tenu, encore réduite par l'efficacité et la célérité.
+    fn mined_long_enough(&self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32) -> bool {
+        let Some(c) = self.clients.get(addr) else { return false };
+        if !self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| n.starts_with("minecraft:")).unwrap_or(false) {
+            return true; // bloc d'un plugin : le jeu en calcule la durée avec ses propres fiches
+        }
+        let held = Some(c.inv.held()).filter(|h| !h.is_empty());
+        let tool = match held.and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id))) {
+            Some(def) => VanillaItems::get(&def.name),
+            None => VanillaItems::hand(),
+        };
+        let seconds = self.block_at_state(state).map(|b| b.break_time(tool.as_ref())).unwrap_or(0.0);
+        if !seconds.is_finite() {
+            return true; // incassable : refusé plus bas, avec son propre message
+        }
+        let efficiency = held.map(|h| crate::item::banner::enchants_of(&h).level(15) as f32).unwrap_or(0.0);
+        let haste = self.effect_level(addr, 3).max(0) as f32;
+        let needed = seconds / (1.0 + (efficiency * efficiency + 1.0) / 2.0 * (efficiency > 0.0) as i32 as f32) / (1.0 + 0.2 * haste) * 0.5 - 0.15;
+        if needed <= 0.3 {
+            return true;
+        }
+        // (le bloc dont le minage a commencé, même si le jeu a déjà annoncé qu'il s'arrêtait :
+        // l'arrêt peut arriver juste avant la casse)
+        c.mining_since.map(|(at, t)| at == pos && t.elapsed().as_secs_f32() >= needed).unwrap_or(false)
+    }
+
     fn on_block_use(&mut self, addr: &SocketAddr, block_use: bedrock::BlockUse) {
         let (x, y, z) = block_use.pos;
         let near = match self.clients.get(addr) {
@@ -5530,6 +5604,16 @@ impl Server {
         }
         // La bedrock, les barrières et leurs pareils : seul un joueur en créatif les casse
         let creative = self.clients.get(addr).map(|c| c.mode == GameMode::Creative).unwrap_or(false);
+        // Hors créatif, un bloc dur ne se casse pas d'un coup : le joueur doit l'avoir miné le
+        // temps qu'il faut (large marge : outil enchanté, célérité, décalage du réseau). Un jeu
+        // modifié qui « casse tout autour de lui » est ainsi refusé, et retrouve le bloc.
+        if !creative && self.cfg.break_check && !self.mined_long_enough(addr, (x, y, z), old) {
+            if self.cfg.debug {
+                info!("{} : bloc cassé trop vite en {} {} {} — refusé", addr, x, y, z);
+            }
+            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+            return;
+        }
         if !creative && self.data.as_ref().and_then(|d| d.block_name(old)).map(shots::indestructible).unwrap_or(false) {
             self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
             return;
@@ -5691,6 +5775,7 @@ impl Server {
         self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, old as i32));
         if let Some(c) = self.clients.get_mut(addr) {
             c.mining = None;
+            c.mining_since = None;
         }
         let corner = (x as f32, y as f32, z as f32);
         self.send_near(corner, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_STOP_BREAK, corner, 0));
@@ -6066,9 +6151,9 @@ impl Server {
                 let at = self.throw_from(addr);
                 if let Some((at, vel)) = at {
                     for stack in dropped {
-                        let (id, count) = (stack.id, stack.count);
+                        let count = stack.count;
                         // Écouteurs : un objet dont le lâcher est annulé revient dans l'inventaire
-                        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.item_json(id, count))]);
+                        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.stack_json(&stack, count))]);
                         if cancelled(&out) {
                             if let Some(c) = self.clients.get_mut(addr) {
                                 c.inv.add_kind(stack, count as u32);
@@ -6185,7 +6270,7 @@ impl Server {
         // contenu, identifiants de piles à jour)
         self.send_inventory(addr);
         self.show_held(addr);
-        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.item_json(d.id, d.count as u8))]);
+        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.stack_json(&thrown, d.count as u8))]);
         if cancelled(&out) {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.inv.add_kind(thrown, thrown.count as u32);
@@ -6219,15 +6304,29 @@ impl Server {
             if let [a, b] = filled.as_slice() {
                 let (shield, banner) = if crate::item::banner::is_shield(a.1.id) { (a, b) } else { (b, a) };
                 if crate::item::banner::is_shield(shield.1.id) && crate::item::banner::is_banner(banner.1.id) && request.created_count == 1 && Self::craft_times(request) == 1 {
-                    let patterns = crate::item::banner::unpack(banner.1.ench.0);
-                    // (déjà décoré, ou enchanté alors que la bannière a des motifs : refusé —
-                    // le bouclier ne peut pas garder les deux)
-                    if crate::item::banner::shield_base(shield.1.meta).is_some() || (!patterns.is_empty() && !shield.1.ench.is_empty()) {
+                    // (déjà décoré : refusé, comme dans le jeu)
+                    if crate::item::banner::shield_base(shield.1.meta).is_some() {
                         return None;
                     }
-                    let ench = if patterns.is_empty() { shield.1.ench } else { banner.1.ench };
-                    let result = inventory::ItemStack { count: 1, net_id: 0, meta: crate::item::banner::SHIELD_MARK | (banner.1.meta & 15), ench, ..shield.1 };
+                    // Ses enchantements passent dans sa variante, ses motifs prennent son nombre
+                    let meta = crate::item::banner::shield_meta((banner.1.meta & 15) as u8, shield.1.ench);
+                    let patterns = crate::item::Ench(crate::item::banner::pack(&crate::item::banner::unpack(banner.1.ench.0)));
+                    let result = inventory::ItemStack { count: 1, net_id: 0, meta, ench: patterns, ..shield.1 };
                     return Some(crate::data::Craft { times: 1, consumed: vec![(shield.0, 1), (banner.0, 1)], result: Some(result) });
+                }
+            }
+        }
+        // Copie d'une bannière : une bannière à motifs et une vierge de la même couleur donnent
+        // deux bannières à motifs. Les deux sont consommées (relevé du jeu 1.26.65 : il annonce
+        // deux bannières créées et retire un objet de chacune des deux cases).
+        if output == "minecraft:banner" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            if let [a, b] = filled.as_slice() {
+                let banners = crate::item::banner::is_banner(a.1.id) && crate::item::banner::is_banner(b.1.id) && a.1.meta == b.1.meta;
+                let (model, blank) = if a.1.ench.is_empty() { (b, a) } else { (a, b) };
+                if banners && !model.1.ench.is_empty() && blank.1.ench.is_empty() && request.created_count == 2 && Self::craft_times(request) == 1 {
+                    let result = inventory::ItemStack { count: 2, net_id: 0, ..model.1 };
+                    return Some(crate::data::Craft { times: 1, consumed: vec![(model.0, 1), (blank.0, 1)], result: Some(result) });
                 }
             }
         }
@@ -6383,6 +6482,9 @@ impl Server {
                     (Target::Block, false) if work.block_mob.is_some() && work.block_mob_carpet && *slot < 2 => (27, 0),
                     (Target::Block, false) if work.block_mob.is_some() && *slot < 2 => (27, *slot),
                     (Target::Block, false) if work.block_mob.is_some() => (7, *slot - 1),
+                    // Seconde main : le jeu la désigne par la case 1 de son conteneur (relevé
+                    // du jeu 1.26.65). Répondre « case 0 » lui faisait annuler le dépôt.
+                    (Target::Offhand, _) => (inventory::protocol_name(*target, *slot), 1),
                     _ => (inventory::protocol_name(*target, *slot), *slot),
                 };
                 (name, shown as u8, stack.count, stack.net_id, stack.damage, stack.label)
@@ -7068,6 +7170,9 @@ impl Server {
         self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, block), None);
         // Lit : sa couleur suit le bloc dans le même tick (sinon il paraît rouge un instant)
         self.send_bed_color((x, y, z));
+        // Tête, bannière : leurs données suivent le bloc dans le même tick, et APRÈS lui —
+        // envoyées avant, le jeu les oubliait en recevant le bloc et la tête restait de face.
+        self.sync_decor();
         self.world.set_wet(x, y, z, soak);
         self.liquid_neighbours((x, y, z));
         if soak {
@@ -7169,24 +7274,33 @@ impl Server {
         if self.equip_refused {
             return;
         }
-        let (id, held, slot) = match self.clients.get(addr) {
-            Some(c) if c.stage == Stage::InGame => {
-                let h = c.inv.held();
-                let block = if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) };
-                (c.id, (h.id, h.count.min(1), block), c.inv.selected)
+        // La main, puis la seconde main : chacune n'est renvoyée que si elle a changé. L'objet
+        // part avec ce qu'il a en propre (il brille s'il est enchanté, un bouclier montre sa
+        // bannière).
+        for off in [false, true] {
+            let (id, stack, slot) = match self.clients.get(addr) {
+                Some(c) if c.stage == Stage::InGame => {
+                    let h = if off { c.inv.offhand.slots.first().copied().unwrap_or(inventory::ItemStack::EMPTY) } else { c.inv.held() };
+                    (c.id, h, if off { 0 } else { c.inv.selected })
+                }
+                _ => return,
+            };
+            let key = (stack.id, stack.count.min(1), stack.meta, stack.ench.0);
+            match self.clients.get_mut(addr) {
+                Some(c) if off && (c.shown_off == Some(key) || (c.shown_off.is_none() && stack.is_empty())) => continue,
+                Some(c) if off => c.shown_off = Some(key),
+                // Même objet qu'au dernier envoi : rien à redire
+                Some(c) if c.shown_held == Some(key) => continue,
+                Some(c) => c.shown_held = Some(key),
+                None => return,
             }
-            _ => return,
-        };
-        match self.clients.get_mut(addr) {
-            // Même objet qu'au dernier envoi : rien à redire
-            Some(c) if c.shown_held == Some((held.0, held.1)) => return,
-            Some(c) => c.shown_held = Some((held.0, held.1)),
-            None => return,
-        }
-        let packet = bedrock::mob_equipment(id, held, slot);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
-        for viewer in viewers {
-            self.send(&viewer, bedrock::ID_MOB_EQUIPMENT, &packet);
+            let block = if stack.is_empty() { 0 } else { self.block_for(stack.id).unwrap_or(0) };
+            let shown: bedrock::Slot = (stack.id, stack.count.min(1), 0, block, stack.meta, stack.damage, stack.ench.0, stack.label);
+            let packet = bedrock::mob_equipment_full(id, shown, slot, if off { bedrock::WINDOW_OFFHAND } else { 0 });
+            let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+            for viewer in viewers {
+                self.send(&viewer, bedrock::ID_MOB_EQUIPMENT, &packet);
+            }
         }
     }
 
@@ -8723,6 +8837,7 @@ impl Server {
                         skin: None,
                         last_swing: 0,
                         shown_held: None,
+                        shown_off: None,
                         shown_armor: [(0, 0, 0); 4],
                         drawing: None,
                         effects: Vec::new(),
@@ -8772,6 +8887,9 @@ impl Server {
                         slept_at: 0,
                         mining: None,
                         punched_at: 0,
+                        hit_sound_at: 0,
+                        mining_since: None,
+                        sign_edit: None,
                         animate_tail: Vec::new(),
                         trace_left: 400,
                         trace_flags: Vec::new(),
