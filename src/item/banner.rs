@@ -53,12 +53,19 @@ pub fn needs_item(code: &str) -> Option<&'static str> {
 
 /// Les motifs rangés dans le nombre de l'objet : (dessin, couleur), du premier posé au dernier.
 pub fn unpack(packed: u64) -> Vec<(u8, u8)> {
+    if packed & crate::item::Ench::PATTERNS == 0 {
+        return Vec::new();
+    }
     (0..MAX_LAYERS).map(|i| ((packed >> (i * 10)) & 0x3ff) as u16).take_while(|l| *l != 0).map(|l| ((l >> 4) as u8, (l & 15) as u8)).filter(|(p, _)| (*p as usize) <= PATTERNS.len()).collect()
 }
 
 /// Range ces motifs (six au plus) dans le nombre de l'objet.
 pub fn pack(layers: &[(u8, u8)]) -> u64 {
-    layers.iter().take(MAX_LAYERS).enumerate().fold(0, |all, (i, (pattern, color))| all | (((((*pattern as u64) & 63) << 4) | (*color as u64 & 15)) << (i * 10)))
+    if layers.is_empty() {
+        return 0;
+    }
+    // (marqué : ce nombre porte des motifs, aucun code ne doit y lire des enchantements)
+    crate::item::Ench::PATTERNS | layers.iter().take(MAX_LAYERS).enumerate().fold(0, |all, (i, (pattern, color))| all | (((((*pattern as u64) & 63) << 4) | (*color as u64 & 15)) << (i * 10)))
 }
 
 /// La liste « Patterns » du jeu pour ces motifs (None : aucun motif).
@@ -109,7 +116,10 @@ mod tests {
         let packed = pack(&layers);
         assert_eq!(unpack(packed), layers);
         // (le bit « arbalète chargée » reste libre)
-        assert_eq!(pack(&[(63, 15); 6]) >> 60, 0);
+        assert_eq!(pack(&[(63, 15); 6]) >> 60, 4);
+        // Personne n'y lit d'enchantements, et on ne peut pas en ajouter
+        assert!(crate::item::Ench(packed).list().is_empty() && !crate::item::Ench(packed).charged());
+        assert_eq!(crate::item::Ench(packed).with(9, 5).0, packed);
         let tag = to_tag(packed).unwrap();
         assert_eq!(tag.as_list().unwrap()[0].str_of("Pattern"), Some("flw"));
         assert_eq!(from_tag(&tag), packed);

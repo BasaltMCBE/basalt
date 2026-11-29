@@ -13,6 +13,9 @@ impl Ench {
     pub const MAX: usize = 5;
     /// Bit libre au-dessus des cinq enchantements : l'arbalète est chargée d'une flèche.
     pub const CHARGED: u64 = 1 << 63;
+    /// Autre bit libre : le nombre ne porte pas des enchantements mais les motifs d'une
+    /// bannière (voir `item::banner`). Il n'est alors lu comme enchantements par personne.
+    pub const PATTERNS: u64 = 1 << 62;
 
     /// L'arbalète est-elle chargée ?
     pub fn charged(self) -> bool {
@@ -26,6 +29,9 @@ impl Ench {
 
     /// Les enchantements présents : (identifiant du jeu, niveau).
     pub fn list(self) -> Vec<(u8, u8)> {
+        if self.0 & Self::PATTERNS != 0 {
+            return Vec::new();
+        }
         (0..Self::MAX).map(|i| (self.0 >> (i * 12)) & 0xfff).filter(|e| *e != 0).map(|e| ((e >> 5) as u8 - 1, (e & 31) as u8)).collect()
     }
 
@@ -37,6 +43,10 @@ impl Ench {
     /// Le même objet avec cet enchantement à ce niveau (0 le retire). Inchangé si l'objet en
     /// porte déjà cinq autres.
     pub fn with(self, id: u8, level: u8) -> Ench {
+        // (des motifs de bannière : on n'y ajoute pas d'enchantement)
+        if self.0 & Self::PATTERNS != 0 {
+            return self;
+        }
         let mut list: Vec<(u8, u8)> = self.list().into_iter().filter(|e| e.0 != id).collect();
         if level > 0 && list.len() < Self::MAX && id < 126 {
             list.push((id, level.min(31)));

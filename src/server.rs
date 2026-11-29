@@ -5482,7 +5482,10 @@ impl Server {
             let meta = num("meta").unwrap_or(0.0).clamp(0.0, 32767.0) as u16;
             let damage = num("damage").unwrap_or(0.0).clamp(0.0, 65535.0) as u16;
             // (en deux moitiés : un nombre JSON ne garde pas 60 bits)
-            let ench = crate::item::Ench(num("ench_lo").unwrap_or(0.0).max(0.0) as u64 | ((num("ench_hi").unwrap_or(0.0).max(0.0) as u64) << 30));
+            // (lues sans la borne des positions : la moitié haute dépasse trente millions dès
+            // le cinquième enchantement, ou pour les motifs d'une bannière)
+            let half = |k: &str| v.get(k).and_then(|n| n.as_f64()).filter(|n| (0.0..1.8e10).contains(n)).unwrap_or(0.0) as u64;
+            let ench = crate::item::Ench(half("ench_lo") | (half("ench_hi") << 30));
             // (nom et description, pour un objet renommé)
             let lore: Vec<String> = v.get("lore").and_then(|l| l.as_arr()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
             let label = crate::item::label::intern(v.get("name").and_then(|n| n.as_str()).unwrap_or(""), &lore);

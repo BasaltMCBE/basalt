@@ -15,6 +15,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **Corrigé : le coffre d'une monture rendait les objets neufs.** Un outil usé, enchanté ou renommé rangé sur un âne, une mule ou un lama en ressort tel qu'il y est entré, et tombe tel quel si la monture meurt (les anciennes sauvegardes restent lisibles).
 - **Corrigé : objets « collés » à la souris.** Après une demande refusée ou la fermeture d'un écran, le jeu pouvait garder à la souris un objet que le serveur avait déjà rangé : plus rien ne se déplaçait. La souris est maintenant vidée des deux côtés.
 - **Corrigé : les blocs pris au menu créatif ne s'empilaient pas** avec les mêmes blocs venus d'ailleurs (un coffre du menu contre un coffre de `/give`).
+- **Corrigé : un objet au sol portant cinq enchantements en perdait au redémarrage** du serveur (la moitié haute du nombre était écartée à la relecture).
 - **Coffres partagés.** Plusieurs joueurs peuvent ouvrir le même coffre, tonneau, four, entonnoir… en même temps : chacun voit aussitôt ce que l'autre y change (avant, le second joueur était refusé). De même pour le coffre d'une monture et les inventaires libres des plugins.
 - **Corrigé : les livres enchantés du menu créatif étaient vides.** Le serveur créait le livre sans ses enchantements ; l'enclume n'avait alors rien à poser.
 - **Enclume.** Renommer un objet, le réparer avec sa matière (un quart de solidité par unité), unir deux objets pareils, poser les enchantements d'un livre, contre des niveaux.
