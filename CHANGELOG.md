@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.1.0] — 2026-11-29
+
 - **Corrigé : lit posé à moitié.** Un lit ne se pose plus quand la case de sa tête est occupée (fleur, bloc, autre lit…) : seul le pied apparaissait. Comme dans le jeu, la pose est refusée et le joueur garde son lit.
 - **Corrigé : lit rouge un instant** ([#3](https://github.com/BasaltMCBE/basalt/issues/3)). La couleur d'un lit posé part dans le même tick que le bloc, juste après lui (pied et tête) : un lit bleu ou blanc ne paraît plus rouge le temps d'un tick.
 - **Corrigé : devenir opérateur en jeu** ([#4](https://github.com/BasaltMCBE/basalt/issues/4)). Un joueur connecté que l'on passe opérateur (`op`, console ou jeu) reçoit tout de suite ses nouvelles permissions : le « / » du chat et les commandes apparaissent sans se reconnecter, et `deop` les retire de même. Les opérateurs ont désormais les permissions et le niveau de commandes d'opérateur dès leur entrée (ils étaient toujours annoncés comme membres). `op zoumi` vise aussi le joueur « Zoumi » connecté (majuscules ignorées).
