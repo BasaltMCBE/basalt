@@ -16,6 +16,8 @@ pub struct Config {
     pub timezone: String,
     /// Prévenir dans la console quand une version plus récente de Basalt est publiée
     pub update_check: bool,
+    /// Mémoire à ne pas dépasser, en Mo (0 : pas de limite)
+    pub max_memory_mb: u64,
     pub ip: String,
     pub port: u16,
     pub max_players: u32,
@@ -59,6 +61,8 @@ pub struct Config {
     pub identity_domain: String,
     pub identity_cpk_jwk: bool,
     pub movement_check: bool,
+    /// Refuser un bloc dur cassé sans avoir été miné le temps qu'il faut (`players.break-check`)
+    pub break_check: bool,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
@@ -117,6 +121,7 @@ impl Default for Config {
             language: "en".into(),
             timezone: "auto".into(),
             update_check: true,
+            max_memory_mb: 1024,
             ip: "0.0.0.0".into(),
             port: 19132,
             max_players: 20,
@@ -147,6 +152,7 @@ impl Default for Config {
             identity_domain: "basalt.local".into(),
             identity_cpk_jwk: true,
             movement_check: true,
+            break_check: true,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
@@ -271,6 +277,9 @@ server:
   timezone: auto
   # Prévient dans la console quand une version plus récente de Basalt est publiée
   check-updates: true
+  # Mémoire que le serveur s'efforce de ne pas dépasser, en Mo (0 : pas de limite). Au-delà,
+  # il garde moins de terrain en mémoire (régénéré ou relu au besoin) et le dit dans la console
+  max-memory: 1024
 
 network:
   # Port UDP de la liaison WebRTC (transport NetherNet) : à ouvrir aussi dans le pare-feu
@@ -745,11 +754,13 @@ impl Config {
         c.language = text_of("server.language", &c.language);
         c.timezone = text_of("server.timezone", &c.timezone);
         c.update_check = on("server.check-updates", true);
+        c.max_memory_mb = map.get("server.max-memory").and_then(|v| v.trim().parse().ok()).unwrap_or(c.max_memory_mb);
         c.ip = text_of("network.ip", &c.ip);
         c.game_version = text_of("versions.game-version", &c.game_version);
         c.gamemode = text_of("server.gamemode", &c.gamemode);
         c.world_name = text_of("world.display-name", &c.world_name);
         c.movement_check = on("players.movement-check", true);
+        c.break_check = on("players.break-check", true);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map.get("api.port").and_then(|v| v.parse().ok()).unwrap_or(0);

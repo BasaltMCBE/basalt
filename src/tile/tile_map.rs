@@ -20,6 +20,9 @@ pub struct TileMap {
     decor: std::collections::HashSet<Pos>,
     /// Modifié depuis le dernier enregistrement
     pub dirty: bool,
+    /// Alambics dont l'apparence a changé pendant le dernier tick : (position, flacons posés,
+    /// préparation finie). Le serveur les montre aux joueurs, puis vide la liste.
+    pub looks: Vec<(Pos, u8, bool)>,
 }
 
 impl TileMap {
@@ -95,6 +98,9 @@ impl TileMap {
         for (pos, tile) in self.tiles.iter_mut() {
             let before = tile.lit();
             changed |= tile.tick(ctx);
+            if let Some((bottles, brewed)) = tile.look_change() {
+                self.looks.push((*pos, bottles, brewed));
+            }
             if let Some(now) = tile.lit().filter(|now| Some(*now) != before) {
                 flips.push((*pos, now));
             }
@@ -136,6 +142,12 @@ impl TileMap {
                         if !item.ench.is_empty() {
                             entry.push(("BasaltEnch", Tag::Long(item.ench.0 as i64)));
                         }
+                        if let Some((custom, lore)) = crate::item::label::get(item.label) {
+                            entry.push(("BasaltName", Tag::string(&custom)));
+                            if !lore.is_empty() {
+                                entry.push(("BasaltLore", Tag::list_of(lore.iter().map(|l| Tag::string(l)).collect())));
+                            }
+                        }
                         Some(Tag::compound(entry))
                     })
                     .collect();
@@ -174,6 +186,17 @@ impl TileMap {
                         if !item.ench.is_empty() {
                             let list = item.ench.list().into_iter().map(|(id, level)| Tag::compound(vec![("id", Tag::Short(id as i16)), ("lvl", Tag::Short(level as i16))])).collect();
                             extra.push(("ench", Tag::List(10, list)));
+                        }
+                        // Nom et description : le document « display » du jeu (« Name », « Lore »)
+                        if let Some((custom, lore)) = crate::item::label::get(item.label) {
+                            let mut display = Vec::new();
+                            if !custom.is_empty() {
+                                display.push(("Name", Tag::string(&custom)));
+                            }
+                            if !lore.is_empty() {
+                                display.push(("Lore", Tag::list_of(lore.iter().map(|l| Tag::string(l)).collect())));
+                            }
+                            extra.push(("display", Tag::compound(display)));
                         }
                         if !extra.is_empty() {
                             entry.push(("tag", Tag::compound(extra)));
@@ -235,7 +258,13 @@ impl TileMap {
                             ench = ench.with(id as u8, level as u8);
                         }
                     }
-                    let stack = ItemStack { meta: extra("Damage").clamp(0, 32767) as u16, damage: wear.clamp(0, 65535) as u16, ench, ..ItemStack::new(id, (count as u8).min(max), ctx.next_net_id()) };
+                    // Nom et description : dans `tag.display` (format du jeu), ou à plat (tiles.nbt)
+                    let display = tag.and_then(|t| t.get("display"));
+                    let lines = display.and_then(|d| d.get("Lore")).or_else(|| item.get("BasaltLore"));
+                    let lore: Vec<String> = lines.and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+                    let custom = display.and_then(|d| d.str_of("Name")).or_else(|| item.str_of("BasaltName")).unwrap_or("");
+                    let label = crate::item::label::intern(custom, &lore);
+                    let stack = ItemStack { meta: extra("Damage").clamp(0, 32767) as u16, damage: wear.clamp(0, 65535) as u16, ench, label, ..ItemStack::new(id, (count as u8).min(max), ctx.next_net_id()) };
                     inv.set_item(slot as usize, stack);
                 }
             }
@@ -295,7 +324,8 @@ mod tests {
     fn block_entities_round_trip_through_the_format_of_the_game() {
         let mut map = TileMap::new();
         let mut chest = create(TileType::Chest).unwrap();
-        let sword = ItemStack { meta: 2, damage: 31, ench: crate::item::Ench(0).with(9, 5).with(17, 3), ..ItemStack::new(7, 1, 1) };
+        let named = crate::item::label::intern("§bLame du coffre", &["ligne 1".to_string()]);
+        let sword = ItemStack { meta: 2, damage: 31, ench: crate::item::Ench(0).with(9, 5).with(17, 3), label: named, ..ItemStack::new(7, 1, 1) };
         chest.inventory_mut().unwrap().set_item(4, sword);
         chest.inventory_mut().unwrap().set_item(26, ItemStack::new(12, 64, 1));
         chest.set_pair(Some((-17, 40)));
@@ -332,6 +362,7 @@ mod tests {
         let items = chest.inventory().unwrap().contents();
         let found = items.iter().find(|(slot, _)| *slot == 4).unwrap().1;
         assert_eq!((found.id, found.meta, found.damage, found.ench.level(9), found.ench.level(17)), (7, 2, 31, 5, 3));
+        assert_eq!(crate::item::label::get(found.label), Some(("§bLame du coffre".to_string(), vec!["ligne 1".to_string()])));
         assert_eq!((items.len(), chest.pair()), (2, Some((-17, 40))));
         let extras = |pos: Pos| back.get(pos).unwrap().save_extra();
         assert_eq!(extras((3, -10, 200)), vec![("BurnTime", Tag::Int(900)), ("CookTime", Tag::Int(120))]);

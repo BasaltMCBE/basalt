@@ -303,6 +303,8 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
     let dir = dir.clone();
     let handle = std::thread::spawn(move || {
         let mut cfg = Config::default();
+        // (tous les serveurs des tests partagent un même programme : sa mémoire ne dit rien d'un seul)
+        cfg.max_memory_mb = 0;
         cfg.ip = "127.0.0.1".into();
         cfg.port = 0;
         cfg.plugins_dir = dir.to_string_lossy().into_owned();
@@ -881,6 +883,66 @@ fn player_data_belongs_to_the_server_not_to_a_world() {
     assert_eq!(kept.display_name, "Ancien", "les données sont conservées");
     // Un nouveau joueur est enregistré directement au bon endroit
     assert!(basalt::player::PlayerData::path(&dir, "Alex").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Deux joueurs ouvrent le même coffre : ce que l'un y pose, l'autre le voit aussitôt.
+#[test]
+fn two_players_share_an_open_chest() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-shared-chest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let chest_content = |c: &mut Client| loop {
+        let content = c.wait_for(49);
+        if content[0] == 2 {
+            break content;
+        }
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/give @s diamond 3");
+    steve.wait_for(9);
+    steve.wait_for(9);
+
+    // Les deux l'ouvrent : aucun n'est refusé
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(steve.wait_for(46), vec![2, 0, 0x02, 0x75, 0x02, 0x01]);
+    chest_content(&mut steve);
+    alex.game(30, &click, Some(0xff));
+    assert_eq!(alex.wait_for(46), vec![2, 0, 0x02, 0x75, 0x02, 0x01]);
+    let empty = chest_content(&mut alex);
+    assert_eq!(empty[1], 27);
+
+    // Steve y pose ses diamants : Alex reçoit le nouveau contenu sans rien demander
+    let mut request = vec![1, 0x05, 1, 1, 1, 3];
+    request.extend_from_slice(&[28, 0, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&[7, 0, 5, 0, 0, 0, 0]);
+    request.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &request, Some(0xff));
+    let answer = steve.wait_for(148);
+    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    let seen = chest_content(&mut alex);
+    assert!(seen.len() > empty.len(), "Alex doit voir les diamants de Steve");
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -4316,10 +4378,11 @@ function T:onPlayerJoin(e)
   server.afterSeconds(0.5, function()
     local j = server.getPlayer(nom)
     j:give("minecraft:stone", 3)
-    j:setItemInHand("minecraft:tnt", 8)
+    j:setItemInHand("minecraft:tnt", 8, { name = "Bombe", lore = { "ligne 1", "ligne 2" } })
     server.afterSeconds(0.5, function()
       local j2 = server.getPlayer(nom)
       j2:sendMessage("main " .. j2:getItemInHand())
+      j2:sendMessage("nom [" .. j2:getItemInHandName() .. "] lignes " .. #j2:getItemInHandLore() .. " [" .. j2:getItemInHandLore()[2] .. "]")
       j2:setItemInHand()
       server.afterSeconds(0.5, function()
         local j3 = server.getPlayer(nom)
@@ -4336,14 +4399,18 @@ server.registerEvents(T)
     std::thread::sleep(Duration::from_millis(500));
     let mut steve = Client::join(addr, "Steve");
     let started = std::time::Instant::now();
-    let (mut tnt, mut empty) = (false, false);
-    while !(tnt && empty) && started.elapsed() < Duration::from_secs(8) {
+    let (mut tnt, mut empty, mut named) = (false, false, false);
+    while !(tnt && empty && named) && started.elapsed() < Duration::from_secs(8) {
         if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
             tnt |= body.windows(18).any(|w| w == b"main minecraft:tnt");
+            // (le nom et la description donnés par le plugin se relisent sur l'objet tenu)
+            let wanted = b"nom [Bombe] lignes 2 [ligne 2]";
+            named |= body.windows(wanted.len()).any(|w| w == wanted);
             empty |= body.windows(7).any(|w| w == b"vide []");
         }
     }
     assert!(tnt, "la TNT est en main");
+    assert!(named, "le nom et la description de l'objet tenu sont lus par le plugin");
     assert!(empty, "la main est vidée");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();

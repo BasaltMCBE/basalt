@@ -35,6 +35,8 @@ pub struct Player {
     pub items: Vec<SavedItem>,
     /// Variante et usure des objets qui en ont : (conteneur, case, variante, usure)
     pub kinds: Vec<(String, u8, u16, u16, u64)>,
+    /// Nom et description des objets qui en portent : (conteneur, case, nom, lignes)
+    pub labels: Vec<(String, u8, String, Vec<String>)>,
     /// Permissions fixées pour ce joueur : (nom, accordée)
     pub permissions: Vec<(String, bool)>,
     /// Mode de jeu (0 survie, 1 créatif) ; None : celui du serveur
@@ -88,6 +90,7 @@ impl Player {
             spawn: None,
             spawn_world: String::new(),
             kinds: Vec::new(),
+            labels: Vec::new(),
             effects: Vec::new(),
             selected: 0,
         }
@@ -187,6 +190,12 @@ impl Player {
                 _ => None,
             }
         };
+        // Nom et description d'un objet renommé
+        let label_of = |item: &Tag| -> Option<(String, Vec<String>)> {
+            let lore: Vec<String> = item.get("BasaltLore").and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+            let name = item.str_of("BasaltName").unwrap_or("").to_string();
+            (!name.is_empty() || !lore.is_empty()).then_some((name, lore))
+        };
         for item in doc.get("Inventory").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(64) {
             let slot = item.get("Slot").and_then(|t| t.as_i64()).unwrap_or(-1);
             let (name, count) = match item_of(item) {
@@ -210,6 +219,9 @@ impl Player {
                 if meta != 0 || wear != 0 || ench != 0 {
                     p.kinds.push((container.clone(), at, meta, wear, ench));
                 }
+                if let Some(label) = label_of(item) {
+                    p.labels.push((container.clone(), at, label.0, label.1));
+                }
                 p.items.push((container, at, name, count));
             }
         }
@@ -225,6 +237,9 @@ impl Player {
             let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
             if meta != 0 || wear != 0 || ench != 0 {
                 p.kinds.push(("ender".to_string(), slot as u8, meta, wear, ench));
+            }
+            if let Some(label) = label_of(item) {
+                p.labels.push(("ender".to_string(), slot as u8, label.0, label.1));
             }
             p.items.push(("ender".to_string(), slot as u8, name, count));
         }
@@ -297,8 +312,15 @@ impl Player {
     /// section « Basalt », qu'il ignore.
     fn to_nbt(&self) -> Tag {
         let doubles = |v: [f64; 3]| Tag::List(6, v.iter().map(|x| Tag::Double(*x)).collect());
-        let item_kind = |slot: Option<i8>, name: &str, count: u8, kind: (u16, u16, u64)| {
+        let item_kind = |slot: Option<i8>, name: &str, count: u8, kind: (u16, u16, u64), label: Option<&(String, u8, String, Vec<String>)>| {
             let mut e = vec![("Count", Tag::Byte(count as i8)), ("Damage", Tag::Short(kind.0 as i16)), ("Name", Tag::string(name))];
+            // Nom et description d'un objet renommé (« BasaltName », « BasaltLore »)
+            if let Some((_, _, custom, lore)) = label {
+                e.push(("BasaltName", Tag::string(custom)));
+                if !lore.is_empty() {
+                    e.push(("BasaltLore", Tag::list_of(lore.iter().map(|l| Tag::string(l)).collect())));
+                }
+            }
             if kind.1 != 0 {
                 e.push(("Wear", Tag::Int(kind.1 as i32)));
             }
@@ -353,7 +375,8 @@ impl Player {
         for (container, slot, name, count) in &self.items {
             // Variante et usure, pour les objets qui en ont
             let kind = self.kinds.iter().find(|k| k.0 == *container && k.1 == *slot).map(|k| (k.2, k.3, k.4)).unwrap_or((0, 0, 0));
-            let item = |at: Option<i8>, name: &str, count: u8| item_kind(at, name, count, kind);
+            let label = self.labels.iter().find(|l| l.0 == *container && l.1 == *slot);
+            let item = |at: Option<i8>, name: &str, count: u8| item_kind(at, name, count, kind, label);
             match container.as_str() {
                 "main" if *slot < 36 => inventory.push(item(Some(*slot as i8 + 9), name, *count)),
                 "armor" if *slot < 4 => inventory.push(item(Some(100 + *slot as i8), name, *count)),
@@ -417,6 +440,9 @@ mod tests {
         // Coffre de l'Ender, avec une épée usée
         p.items.push(("ender".into(), 5, "minecraft:diamond_sword".into(), 1));
         p.kinds.push(("ender".into(), 5, 0, 120, 0));
+        // … renommée, avec une description ; et des planches qui n'ont qu'un nom
+        p.labels.push(("main".into(), 3, "Bois du nord".into(), vec![]));
+        p.labels.push(("ender".into(), 5, "§bLame".into(), vec!["Forgée à l'enclume".into(), "ligne 2".into()]));
         p.save(&dir).unwrap();
         assert_eq!(PlayerData::load(&dir, "Enzo").unwrap(), Some(p.clone()));
         // Le pseudo ne permet pas de sortir du dossier

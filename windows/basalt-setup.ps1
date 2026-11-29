@@ -7,6 +7,8 @@
 #   powershell -ExecutionPolicy Bypass -File basalt-setup.ps1 -Action Update
 #   powershell -ExecutionPolicy Bypass -File basalt-setup.ps1 -Action Uninstall [-Purge]
 #
+# Langue des messages : -Lang fr ou -Lang en (sinon demandee une fois ; anglais par defaut).
+#
 # Deux sources possibles pour le serveur :
 #   - le code source de ce dossier (par defaut) : il est compile sur place ;
 #   - un depot GitHub qui publie des versions : -Repo proprietaire/depot
@@ -22,7 +24,9 @@ param(
     [switch]$Purge,
     [switch]$NoFirewall,
     [switch]$NoShortcut,
-    [switch]$Yes
+    [switch]$Yes,
+    # Langue des messages : fr ou en (par defaut : demandee, anglais sinon)
+    [string]$Lang = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,28 +52,142 @@ $RustupUrl   = 'https://win.rustup.rs/x86_64'
 
 # Affichage en couleur : l'étiquette en cyan, les réussites en vert, les avertissements en
 # jaune, les erreurs en rouge.
+# Langue des messages : -Lang fr ou -Lang en ; sinon la variable BASALT_LANG, sinon le choix
+# garde d'une fois sur l'autre, sinon une question. Par defaut : l'anglais.
+$LangFile = Join-Path $InstallDir '.basalt-lang'
+function Resolve-Lang {
+    $choice = $Lang
+    if (-not $choice) { $choice = $env:BASALT_LANG }
+    if (-not $choice -and (Test-Path $LangFile)) {
+        try { $choice = ("" + (Get-Content $LangFile -TotalCount 1)).Trim() } catch { $choice = '' }
+    }
+    if (-not $choice -and -not $Yes) {
+        Write-Host "[Basalt] " -ForegroundColor Cyan -NoNewline
+        Write-Host "Language / Langue : [1] English  [2] Francais  (1) " -ForegroundColor Magenta -NoNewline
+        $answer = Read-Host
+        if ($answer -match '^\s*(2|f)') { $choice = 'fr' } else { $choice = 'en' }
+    }
+    if ($choice -match '^fr') { return 'fr' }
+    return 'en'
+}
+function Save-Lang {
+    try { if (Test-Path $InstallDir) { Set-Content -Path $LangFile -Value $script:UiLang -Encoding ASCII } } catch { }
+}
+
+# Les messages sont ecrits en francais dans ce script ; en anglais, chacun est retrouve dans
+# cette table (les parties variables notees {0}, {1}...) et remplace. Un message absent de
+# la table, ou une erreur ici, laisse simplement le texte francais.
+$Translations = @(
+    @('Le serveur est en cours d''exécution.', 'The server is running.'),
+    @('L''arrêter maintenant ?', 'Stop it now?'),
+    @('Arrêtez le serveur (commande stop) puis relancez.', 'Stop the server (stop command), then run this again.'),
+    @('Rust (le compilateur) n''est pas installé.', 'Rust (the compiler) is not installed.'),
+    @('Le telecharger et l''installer depuis rustup.rs (environ 300 Mo) ?', 'Download and install it from rustup.rs (about 300 MB)?'),
+    @('Rust est nécessaire pour compiler le serveur.', 'Rust is required to build the server.'),
+    @('Téléchargement de rustup...', 'Downloading rustup...'),
+    @('L''installation de Rust a échoué.', 'Rust installation failed.'),
+    @('Installation des outils MinGW (environ 250 Mo, une seule fois)...', 'Installing the MinGW tools (about 250 MB, once only)...'),
+    @('dlltool.exe est introuvable : NetherNet ne pourra pas être compilé.', 'dlltool.exe was not found: NetherNet cannot be built.'),
+    @('Installez-le avec : winget install BrechtSanders.WinLibs.POSIX.UCRT', 'Install it with: winget install BrechtSanders.WinLibs.POSIX.UCRT'),
+    @('Code source introuvable dans {0}. Utilisez -Repo propriétaire/dépôt.', 'Source code not found in {0}. Use -Repo owner/repository.'),
+    @('cargo reste introuvable après l''installation de Rust. Rouvrez une fenêtre et relancez.', 'cargo is still not found after installing Rust. Open a new window and run this again.'),
+    @('Compilation du serveur (quelques minutes la première fois, bien plus rapide ensuite)...', 'Building the server (a few minutes the first time, much faster afterwards)...'),
+    @('La compilation avec NetherNet (liaison WebRTC) a échoué.', 'Building with NetherNet (WebRTC link) failed.'),
+    @('Les erreurs sont enregistrées dans : {0}', 'The errors are saved in: {0}'),
+    @('Nouvel essai sans NetherNet pour garder un serveur utilisable...', 'Trying again without NetherNet to keep a usable server...'),
+    @('Serveur compilé SANS NetherNet : les jeux 1.26.60 et plus ne pourront pas entrer.', 'Server built WITHOUT NetherNet: games 1.26.60 and later will not be able to join.'),
+    @('Envoyez le fichier {0} pour faire corriger le problème.', 'Send the file {0} to get the problem fixed.'),
+    @('Si l''erreur mentionne "link.exe", installez la variante gnu de Rust :', 'If the error mentions "link.exe", install the gnu flavour of Rust:'),
+    @('La compilation a échoué.', 'The build failed.'),
+    @('Impossible de lire les versions de {0} : {1}', 'Cannot read the releases of {0}: {1}'),
+    @('La version {0} ne contient pas d''archive Windows (*windows*.zip).', 'Release {0} has no Windows archive (*windows*.zip).'),
+    @('basalt.exe est absent de l''archive téléchargée.', 'basalt.exe is missing from the downloaded archive.'),
+    @('Téléchargement de Lua 5.4 (nécessaire aux plugins)...', 'Downloading Lua 5.4 (required for plugins)...'),
+    @('Téléchargement de {0}...', 'Downloading {0}...'),
+    @('Lua installé : les plugins sont actifs.', 'Lua installed: plugins are enabled.'),
+    @('Lua n''a pas pu être téléchargé ({0}).', 'Lua could not be downloaded ({0}).'),
+    @('Le serveur fonctionne, mais sans plugins. Pour les activer, placez lua54.dll (64 bits) dans :', 'The server works, but without plugins. To enable them, put lua54.dll (64-bit) in:'),
+    @('Plans des structures et règles d''apparition officiels : téléchargement du serveur de Mojang (une seule fois).', 'Official structure plans and spawn rules: downloading Mojang''s server (once only).'),
+    @('En le téléchargeant, vous acceptez le CLUF de Minecraft : https://www.minecraft.net/eula', 'By downloading it, you accept the Minecraft EULA: https://www.minecraft.net/eula'),
+    @('Plans des structures installés ({0} fichiers).', 'Structure plans installed ({0} files).'),
+    @('Règles d''apparition installées ({0} fichier(s)).', 'Spawn rules installed ({0} file(s)).'),
+    @('Règles d''apparition introuvables dans le serveur officiel : valeurs de Basalt.', 'Spawn rules not found in the official server: using Basalt''s values.'),
+    @('Fichiers officiels non installés ({0}) : structures et règles d''apparition de Basalt.', 'Official files not installed ({0}): using Basalt''s structures and spawn rules.'),
+    @('Ouverture du pare-feu pour le serveur (Windows va demander votre accord)...', 'Opening the firewall for the server (Windows will ask for your approval)...'),
+    @('Pare-feu non modifié. Au premier lancement, autorisez basalt.exe quand Windows le demande.', 'Firewall unchanged. On first start, allow basalt.exe when Windows asks.'),
+    @('La règle de pare-feu ''{0}'' n''a pas été supprimée.', 'The firewall rule ''{0}'' was not removed.'),
+    @('Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées.', 'Up-to-date game data not found (bedrock-data): keeping the data shipped with Basalt.'),
+    @('Données du jeu : dernière version sur bedrock-data, Minecraft {0}.', 'Game data: latest version on bedrock-data, Minecraft {0}.'),
+    @('Données du protocole {0} déjà à jour (Minecraft {1}).', 'Data for protocol {0} already up to date (Minecraft {1}).'),
+    @('Données du jeu pour le protocole {0} (Minecraft {1}) : {2} fichiers.', 'Game data for protocol {0} (Minecraft {1}): {2} files.'),
+    @('Données du protocole {0} incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées.', 'Data for protocol {0} is incomplete on bedrock-data: keeping the data shipped with Basalt.'),
+    @('Installation dans {0}', 'Installing into {0}'),
+    @('Basalt {0} est installé.', 'Basalt {0} is installed.'),
+    @('Démarrage : raccourci "Basalt" sur le Bureau.', 'To start: the "Basalt" shortcut on the Desktop.'),
+    @('Dans Minecraft : Jouer > Serveurs > Ajouter un serveur, adresse 127.0.0.1, port 19132.', 'In Minecraft: Play > Servers > Add Server, address 127.0.0.1, port 19132.'),
+    @('Basalt n''est pas encore installé : installation.', 'Basalt is not installed yet: installing.'),
+    @('Déjà à jour ({0}).', 'Already up to date ({0}).'),
+    @('Mise à jour : {0} -> {1}', 'Updating: {0} -> {1}'),
+    @('Mise à jour depuis le code source de {0}', 'Updating from the source code in {0}'),
+    @('Basalt est à jour ({0}). La version précédente est gardée dans basalt.exe.bak.', 'Basalt is up to date ({0}). The previous version is kept as basalt.exe.bak.'),
+    @('server.properties, basalt.yml et vos plugins n''ont pas été modifiés.', 'server.properties, basalt.yml and your plugins were not changed.'),
+    @('Basalt n''est pas installé.', 'Basalt is not installed.'),
+    @('Supprimer aussi les réglages, le monde et les plugins de {0} ?', 'Also delete the settings, the world and the plugins in {0}?'),
+    @('Basalt et ses données ont été supprimés.', 'Basalt and its data have been deleted.'),
+    @('Basalt est désinstallé. Vos réglages et plugins restent dans {0}', 'Basalt is uninstalled. Your settings and plugins remain in {0}'),
+    @('(ajoutez -Purge pour tout supprimer).', '(add -Purge to delete everything).')
+)
+function Tr($text) {
+    if ($script:UiLang -ne 'en') { return $text }
+    try {
+        foreach ($pair in $Translations) {
+            $pattern = '^' + ([regex]::Escape($pair[0]) -replace '\\\{(\d)\}', '(?<g$1>.*?)') + '$'
+            $found = [regex]::Match([string]$text, $pattern)
+            if ($found.Success) {
+                $out = $pair[1]
+                for ($i = 0; $i -lt 6; $i++) {
+                    $group = $found.Groups["g$i"]
+                    if ($group.Success) { $out = $out.Replace("{$i}", $group.Value) }
+                }
+                return $out
+            }
+        }
+    } catch { }
+    return $text
+}
+
 function Tag { Write-Host "[Basalt] " -ForegroundColor Cyan -NoNewline }
 function Say($text) {
     Tag
+    # (la couleur se decide sur le texte francais, puis le message est traduit)
     $good = $text -match 'terminée?|installée?s?\b|à jour|réussie?|prêt|créée?s?\b|ajoutée?s?\b|supprimée?s?\b|désinstallée?'
     $bad = $text -match "pas |n'|impossible|échou|introuvable|absent|manqu"
+    $shown = Tr $text
     if ($good -and -not $bad) {
-        Write-Host $text -ForegroundColor Green
+        Write-Host $shown -ForegroundColor Green
     } else {
-        Write-Host $text
+        Write-Host $shown
     }
 }
-function Step($text) { Write-Host ""; Tag; Write-Host $text -ForegroundColor White }
-function Warn($text) { Tag; Write-Host $text -ForegroundColor Yellow }
-function Fail($text) { Tag; Write-Host "ERREUR : $text" -ForegroundColor Red; exit 1 }
+function Step($text) { Write-Host ""; Tag; Write-Host (Tr $text) -ForegroundColor White }
+function Warn($text) { Tag; Write-Host (Tr $text) -ForegroundColor Yellow }
+function Fail($text) {
+    Tag
+    $label = if ($script:UiLang -eq 'en') { 'ERROR: ' } else { 'ERREUR : ' }
+    Write-Host ($label + (Tr $text)) -ForegroundColor Red
+    exit 1
+}
 
 function Confirm-Step($question) {
     if ($Yes) { return $true }
     Tag
-    Write-Host "$question (o/n) " -ForegroundColor Magenta -NoNewline
+    $keys = if ($script:UiLang -eq 'en') { '(y/n)' } else { '(o/n)' }
+    Write-Host ((Tr $question) + " $keys ") -ForegroundColor Magenta -NoNewline
     $answer = Read-Host
     return ($answer -match '^[oOyY]')
 }
+
+$script:UiLang = Resolve-Lang
 
 function Get-State {
     if (Test-Path $StateFile) {
@@ -542,6 +660,7 @@ function Do-Install {
     Install-Data
     Add-Firewall
     Add-Shortcuts
+    Save-Lang
     Say "Basalt $($package.Version) est installé."
     Say 'Démarrage : raccourci "Basalt" sur le Bureau.'
     Say 'Dans Minecraft : Jouer > Serveurs > Ajouter un serveur, adresse 127.0.0.1, port 19132.'
@@ -575,6 +694,7 @@ function Do-Update {
     Install-Structures
     Install-Data
     Add-Firewall
+    Save-Lang
     Say "Basalt est à jour ($($package.Version)). La version précédente est gardée dans basalt.exe.bak."
     Say 'server.properties, basalt.yml et vos plugins n''ont pas été modifiés.'
 }

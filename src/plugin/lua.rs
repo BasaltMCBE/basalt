@@ -414,6 +414,8 @@ pub struct PlayerSnap {
     pub pitch: f32,
     /// Nom de l'objet tenu en main (vide : main vide)
     pub held: String,
+    /// Nom propre et description de cet objet (renommé à l'enclume, nommé par un plugin)
+    pub held_label: (String, Vec<String>),
     /// Opérateur du serveur
     pub op: bool,
     /// Mode de jeu : 0 survie, 1 créatif, 2 aventure, 3 spectateur
@@ -743,6 +745,9 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "yaw" => num(p.yaw as f64),
         "pitch" => num(p.pitch as f64),
         "held" => text(&p.held),
+        "held_name" => text(&p.held_label.0),
+        // (les lignes, séparées par un retour à la ligne : découpées côté Lua)
+        "held_lore" => text(&p.held_label.1.join("\n")),
         "gamemode" => {
             (c.api.pushinteger)(l, p.gamemode as i64);
             1

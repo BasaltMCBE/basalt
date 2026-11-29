@@ -21,6 +21,8 @@ death.magma={0} a découvert que le sol était de la lave
 death.berries={0} s'est fait piquer à mort par un buisson de baies sucrées
 death.wall={0} a suffoqué dans un mur
 
+op.granted=§aVous êtes maintenant opérateur.
+op.revoked=§7Vous n'êtes plus opérateur.
 command.no_permission=§cVous n'avez pas la permission d'utiliser cette commande.
 command.unknown=§cCommande inconnue : /{0}
 

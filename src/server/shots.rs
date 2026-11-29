@@ -339,7 +339,7 @@ impl Server {
         // créatif il reste en main et rien ne sera à ramasser
         let mut thrown = held;
         thrown.count = 1;
-        let spared = self.mob_rng.below(1 + held.ench.level(UNBREAKING) as u32) != 0;
+        let spared = self.mob_rng.below(1 + crate::item::banner::enchants_of(&held).level(UNBREAKING) as u32) != 0;
         if !spared {
             thrown.damage = thrown.damage.saturating_add(1);
         }
@@ -420,6 +420,85 @@ impl Server {
             self.show_held(addr);
         }
         true
+    }
+
+    /// Clic avec une fiole d'expérience ou une charge de vent en main : elle part. Vrai si
+    /// l'objet tenu en est une.
+    pub(super) fn throw_item(&mut self, addr: &SocketAddr) -> bool {
+        let tick = self.tick;
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        // (entité du jeu, vitesse en blocs par tick, chute par tick, dégâts au contact, ticks entre deux lancers)
+        let (kind, speed, gravity, damage, wait) = match self.held_name(c).as_str() {
+            // (pas d'attente pour la fiole : elle s'enchaîne au rythme des clics, comme dans le jeu)
+            "experience_bottle" => ("minecraft:xp_bottle", 0.7, 0.07, 0.0, 1),
+            "wind_charge" => ("minecraft:wind_charge_projectile", 1.5, 0.0, 1.0, 10),
+            _ => return false,
+        };
+        // (le jeu répète le clic tant que le bouton est tenu)
+        if tick.saturating_sub(c.threw_at) < wait {
+            return true;
+        }
+        let (eye, yaw, pitch, survival) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage());
+        // La fiole part un peu au-dessus du regard, la charge de vent droit devant
+        let lift = if gravity > 0.0 { 0.35 } else { 0.0 };
+        let dir = (-yaw.sin() * pitch.cos(), -(pitch - lift).sin(), yaw.cos() * pitch.cos());
+        let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2).sqrt().max(0.01);
+        let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
+        let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
+        let Some(id) = self.shoot(kind, from, (dir.0 * speed, dir.1 * speed, dir.2 * speed), damage, gravity, 0.0, None, "une charge de vent") else { return true };
+        if let Some(s) = self.shots.get_mut(&id) {
+            s.archer = Some(*addr);
+        }
+        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "", false, -1));
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.threw_at = tick;
+            if survival {
+                c.inv.consume_held();
+                c.inv_touched = true;
+            }
+        }
+        if survival {
+            self.send_inventory(addr);
+            self.show_held(addr);
+        }
+        true
+    }
+
+    /// La rafale d'une charge de vent : les joueurs à moins de 2,5 blocs sont repoussés (vers
+    /// le haut surtout pour qui la lance à ses pieds : le saut à la charge de vent).
+    fn wind_burst(&mut self, at: (f32, f32, f32), archer: Option<SocketAddr>) {
+        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("wind_charge.burst", at, "", false, -1));
+        // (le souffle : la particule du jeu)
+        if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
+            let dim = self.world.generator().kind.dimension() as u8;
+            self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:wind_explosion_emitter"));
+        }
+        self.vibrations.push((at, archer.map(mobs::Prey::Player), 30));
+        if self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+            return;
+        }
+        let pushed: Vec<(SocketAddr, i64, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+            .filter_map(|(a, c)| {
+                // (du centre du corps du joueur ; `pos` est à la hauteur de ses yeux)
+                let (dx, dy, dz) = (c.pos.0 - at.0, c.pos.1 - 0.8 - at.1, c.pos.2 - at.2);
+                let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                (d < 2.5).then(|| {
+                    let d = d.max(0.2);
+                    let force = 1.2 * (1.0 - d / 2.5).max(0.35);
+                    (*a, c.id, (dx / d * force, (dy / d * force).max(0.0) + 0.55 * force, dz / d * force))
+                })
+            })
+            .collect();
+        for (addr, id, motion) in pushed {
+            self.send(&addr, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(id, motion));
+            // (la chute qui suit un saut à la charge de vent ne compte que depuis son sommet)
+            if let Some(c) = self.clients.get_mut(&addr) {
+                c.fall_peak = None;
+            }
+        }
     }
 
     /// Une potion lancée se brise : ses effets touchent les joueurs à moins de quatre blocs,
@@ -608,6 +687,18 @@ impl Server {
         if power > 0.0 {
             self.explode(at, power, owner, cause);
             return;
+        }
+        // Fiole d'expérience : elle se brise et lâche de 3 à 11 points
+        if kind.contains("xp_bottle") {
+            self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, 0x38_5d_c6));
+            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("glass", at, "", false, -1));
+            let points = self.xp_between(3, 11);
+            self.drop_xp((at.0, at.1 + 0.2, at.2), points);
+            return;
+        }
+        // Charge de vent : une rafale qui repousse ce qui est autour, sans rien casser
+        if kind.contains("wind_charge") {
+            self.wind_burst(at, archer);
         }
         if kind.contains("thrown_trident") {
             self.trident_lands(at, trident, archer, !matches!(target, Touched::Block));

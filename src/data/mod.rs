@@ -530,7 +530,6 @@ mod tests {
     /// jeu avec une autre taille fait échouer ce test (voir l'issue #5, la charge de vent).
     #[test]
     fn stack_sizes_follow_the_game() {
-        use crate::item::Item;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let components = read_nbt(&dir, "item_components.nbt").expect("item_components.nbt");
         let Tag::Compound(all) = &components else { panic!("item_components.nbt : racine inattendue") };

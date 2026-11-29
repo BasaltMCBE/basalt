@@ -485,6 +485,66 @@ impl Capture {
         bedrock::encode_packet(id, body, self.compression)[1..].to_vec()
     }
 
+    /// « J'utilise l'objet tenu » : la demande d'un vrai jeu 1.26.65 soufflant dans une corne de
+    /// chèvre tenue dans la première case, relevée telle quelle dans le journal de Basalt (seule
+    /// la position du joueur est remplacée par celle où le serveur officiel l'a fait apparaître).
+    /// Le serveur officiel y répond par le son de la corne et, s'il en envoie un, par le voile
+    /// d'attente (paquet 142) dont on cherche la disposition.
+    pub fn use_held_item(&self) -> Vec<u8> {
+        let mut body = vec![0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00];
+        // la corne : objet 258, un exemplaire, sans donnée
+        body.extend_from_slice(&[0x82, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let at = self.spawn_position().unwrap_or((0.0, 0.0, 0.0));
+        for v in [at.0, at.1, at.2] {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+        body.extend_from_slice(&[0u8; 15]); // point cliqué, bloc visé, prédiction
+        self.pack(30, &body)
+    }
+
+    /// Position d'apparition lue dans le paquet de début de partie.
+    fn spawn_position(&self) -> Option<(f32, f32, f32)> {
+        let start = self.records.iter().find(|(i, _)| *i == 11).map(|(_, b)| b)?;
+        let mut pos = 0;
+        bedrock::read_varu64(start, &mut pos)?;
+        bedrock::read_varu64(start, &mut pos)?;
+        bedrock::read_vari32(start, &mut pos)?; // mode de jeu
+        let f = |p: usize| start.get(p..p + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        Some((f(pos)?, f(pos + 4)?, f(pos + 8)?))
+    }
+
+    /// Ce qu'on cherche dans cette capture, en clair et en peu de lignes : le voile d'attente
+    /// (142), le son de la corne, et tout ce qui suit l'apparition d'un tatou (ses données
+    /// d'entité, ses propriétés).
+    pub fn focus_report(&self) -> String {
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
+        let has = |b: &[u8], word: &[u8]| b.windows(word.len()).any(|w| w == word);
+        let mut text = String::from("# Voile d'attente (142), son de la corne (123), tatou (13 puis 39, 165 et autres)\n");
+        let mut armadillo = false;
+        let mut lines = 0;
+        for (n, (id, body)) in self.sequence.iter().enumerate() {
+            let born = *id == 13 && has(body, b"armadillo");
+            armadillo |= born;
+            let keep = *id == 142 || (*id == 123 && has(body, b"horn")) || born || (armadillo && !matches!(*id, 13 | 18 | 40 | 111 | 123));
+            if keep && lines < 400 {
+                lines += 1;
+                text.push_str(&format!("{} id={} len={} {}\n", n, id, body.len(), hex(body)));
+            }
+        }
+        // Propriétés d'entité annoncées à l'entrée en jeu (165) : sans elles, le jeu ne sait pas
+        // lire l'état « déroulé » du tatou
+        for (id, body) in self.records.iter().filter(|(id, _)| *id == 165) {
+            text.push_str(&format!("entree id={} len={} {}\n", id, body.len(), hex(body)));
+        }
+        if !self.sequence.iter().any(|(id, _)| *id == 142) {
+            text.push_str("# aucun paquet 142 reçu\n");
+        }
+        if !armadillo {
+            text.push_str("# aucun tatou reçu\n");
+        }
+        text
+    }
+
     /// Réponse à envoyer (chiffrée) une fois le chiffrement en place.
     pub fn handshake_reply(&self) -> Vec<u8> {
         self.pack(4, &[])
@@ -602,7 +662,7 @@ impl Capture {
                         self.sequence.push((id, body.clone()));
                     }
                     // Les paquets recherchés sont toujours gardés ; les autres jusqu'à une limite
-                    if self.records.len() < 4096 || WANTED.iter().any(|(w, _)| *w == id) {
+                    if self.records.len() < 4096 || id == 165 || WANTED.iter().any(|(w, _)| *w == id) {
                         self.records.push((id, body));
                     }
                 }
@@ -696,6 +756,7 @@ impl Capture {
         let _ = std::fs::create_dir_all("logs");
         std::fs::write("logs/capture-sequence.txt", text)?;
         std::fs::write("logs/capture-chunks.txt", self.chunk_report())?;
+        std::fs::write("logs/capture-corne-tatou.txt", self.focus_report())?;
         Ok(dir)
     }
 }
@@ -787,6 +848,37 @@ mod tests {
         let saved = c.save(&dir).unwrap();
         assert_eq!(std::fs::read(saved.join("item_registry.bin")).unwrap(), vec![9, 9]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_focus_report_keeps_the_cooldown_and_the_armadillo() {
+        let mut c = Capture::new(2225, Vec::new());
+        let mut start = vec![2, 2, 0];
+        for v in [5.0f32, 70.0, -3.0] {
+            start.extend_from_slice(&v.to_le_bytes());
+        }
+        c.records.push((11, start));
+        c.sequence.push((142, vec![1, 2, 3]));
+        c.records.push((165, vec![0xaa, 0xbb]));
+        c.sequence.push((39, vec![9]));
+        c.sequence.push((13, b"..minecraft:armadillo..".to_vec()));
+        c.sequence.push((39, vec![7, 7]));
+        c.sequence.push((18, vec![1]));
+        let text = c.focus_report();
+        assert!(text.contains("id=142 len=3 010203"), "{}", text);
+        assert!(text.contains("entree id=165 len=2 aabb"), "{}", text);
+        assert!(text.contains("id=39 len=2 0707") && !text.contains("id=39 len=1"), "{}", text);
+        assert!(!text.contains("id=18") && !text.contains("aucun"), "{}", text);
+        // La demande d'utilisation porte la position d'apparition, puis quinze octets nuls
+        let sent = c.use_held_item();
+        let packets = decode_all(&sent, false, 1 << 20).unwrap();
+        assert_eq!(packets[0].0, 30);
+        let body = &packets[0].1;
+        assert_eq!(body.len(), 57);
+        // (identique, hors position, à la demande relevée d'un vrai jeu)
+        let real = "000002000200000000ff0000820201000000000a00000000000000000000";
+        assert_eq!(body[..30].iter().map(|b| format!("{:02x}", b)).collect::<String>(), real);
+        assert_eq!(&body[30..34], &5.0f32.to_le_bytes());
     }
 
     #[test]

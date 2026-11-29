@@ -163,7 +163,9 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
             // Porte : le jeu note sa direction avec un quart de tour d'écart (héritage de
             // l'ancien format) — regard vers le sud, direction « ouest ».
             "minecraft:cardinal_direction" => {
-                let dir = if short.ends_with("door") && !short.ends_with("trapdoor") {
+                // Enclume : posée en travers du regard, sa longueur de gauche à droite (un quart
+                // de tour, comme dans le jeu ; face au joueur, elle pointait vers lui)
+                let dir = if (short.ends_with("door") && !short.ends_with("trapdoor")) || short.ends_with("anvil") {
                     right_of(looks)
                 } else if short.ends_with("fence_gate") {
                     looks

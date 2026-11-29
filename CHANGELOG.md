@@ -9,6 +9,72 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Meule.** Un objet enchanté y perd ses enchantements (pas ses malédictions) et rend de l'expérience ; deux objets pareils s'y réparent l'un l'autre ; un livre enchanté redevient un livre.
+- Sons des ateliers : enclume, meule, tailleur de pierre, table de forgeron, table d'enchantement.
+- **Corrigé : un outil usé paraissait neuf après avoir été déplacé** dans un atelier (enclume, meule…). La réponse du serveur annonçait une usure nulle ; le jeu ne proposait alors plus de le réparer.
+- **Corrigé : le coffre d'une monture rendait les objets neufs.** Un outil usé, enchanté ou renommé rangé sur un âne, une mule ou un lama en ressort tel qu'il y est entré, et tombe tel quel si la monture meurt (les anciennes sauvegardes restent lisibles).
+- **Corrigé : objets « collés » à la souris.** Après une demande refusée ou la fermeture d'un écran, le jeu pouvait garder à la souris un objet que le serveur avait déjà rangé : plus rien ne se déplaçait. La souris est maintenant vidée des deux côtés.
+- **Corrigé : les blocs pris au menu créatif ne s'empilaient pas** avec les mêmes blocs venus d'ailleurs (un coffre du menu contre un coffre de `/give`).
+- **Corrigé : impossible de poser un objet dans la seconde main depuis l'inventaire.** Le serveur acceptait le dépôt mais répondait avec un mauvais numéro de case, et le jeu l'annulait.
+- **Bouclier à bannière.** À l'établi, un bouclier et une bannière donnent un bouclier qui porte la couleur et les motifs de la bannière, et les garde partout. Un bouclier enchanté garde ses enchantements, et un bouclier décoré peut encore être enchanté ou réparé à l'enclume.
+- `/enchant` sait enchanter un bouclier décoré (solidité, raccommodage, disparition) et refuse une bannière.
+- **Copie de bannière.** À l'établi, une bannière à motifs et une bannière vierge de la même couleur donnent deux bannières à motifs.
+- **Corrigé : une tête ou une bannière posée apparaissait d'abord mal tournée** (de face, ou sans couleur), puis se corrigeait une demi-seconde après. Ses données partent maintenant dans le même tick, juste après le bloc.
+- **Corrigé : l'enclume se posait dans le mauvais sens** (pointée vers le joueur au lieu d'être en travers de son regard).
+- **Ce que tient un joueur, vu par les autres.** L'objet en main brille s'il est enchanté, et la seconde main est maintenant montrée : un bouclier y apparaît, avec sa bannière.
+- **Corrigé : un objet au sol portant cinq enchantements en perdait au redémarrage** du serveur (la moitié haute du nombre était écartée à la relecture).
+- **Sécurité : un bloc dur ne se casse plus d'un coup hors créatif.** Le serveur vérifie que le joueur l'a miné le temps qu'il faut (large marge) ; un jeu modifié qui casse tout autour de lui est refusé. Réglage `players.break-check` (activé par défaut).
+- **Sécurité : les paquets relayés aux autres joueurs sont vérifiés.** Le geste du bras n'est renvoyé que s'il a la forme que le jeu lui donne, et le bruit de frappe est refait par le serveur : un paquet fabriqué ne peut plus faire quitter la partie aux joueurs voisins.
+- **Sécurité : un panneau ne se réécrit que si le serveur en a ouvert l'éditeur** chez ce joueur ; son texte est nettoyé (quatre lignes, 256 caractères, pas de code de couleur hors opérateurs).
+- Les noms d'objets sont retrouvés par table : renommer sans fin ne ralentit plus le serveur.
+- Le nom d'un joueur est affiché en permanence au-dessus de sa tête, pas seulement quand on le vise.
+- Installateur Windows traduit : anglais par défaut, français au choix (`-Lang fr`, la variable `BASALT_LANG`, ou la question posée une fois ; le choix est gardé).
+- **Coffres partagés.** Plusieurs joueurs peuvent ouvrir le même coffre, tonneau, four, entonnoir… en même temps : chacun voit aussitôt ce que l'autre y change (avant, le second joueur était refusé). De même pour le coffre d'une monture et les inventaires libres des plugins.
+- **Corrigé : les livres enchantés du menu créatif étaient vides.** Le serveur créait le livre sans ses enchantements ; l'enclume n'avait alors rien à poser.
+- **Enclume.** Renommer un objet, le réparer avec sa matière (un quart de solidité par unité), unir deux objets pareils, poser les enchantements d'un livre, contre des niveaux.
+- Enclume, comme dans le jeu : chaque passage alourdit le suivant (1, 3, 7, 15… niveaux de plus, jusqu'à « trop cher »), et l'enclume s'abîme à l'usage — ébréchée, très abîmée, puis elle casse.
+- Les araignées fuient un tatou déroulé à six blocs.
+- **Nom et description propres à un objet.** Un objet garde le nom donné à l'enclume, et une description (« lore »), partout : inventaire, coffres, objets au sol, sauvegardes (les anciennes restent lisibles). Commandes d'opérateur sur l'objet tenu : `/itemname <nom>` et `/lore <ligne 1|ligne 2>` (codes de couleur permis ; sans texte, le nom ou la description est retiré).
+- Plugins : `joueur:give` et `joueur:setItemInHand` acceptent des options `{ name = …, lore = { … } }` pour donner un objet nommé, avec sa description.
+- Plugins : le nom et la description d'un objet se lisent — `joueur:getItemInHandName()`, `joueur:getItemInHandLore()`, et dans les événements `event:getItem().customName` et `.lore`. Un plugin peut ainsi reconnaître un objet nommé.
+- **Métier à tisser.** Une bannière, une teinture, un dessin : la bannière reçoit le motif (six au plus), le garde dans les inventaires et les sauvegardes, le montre une fois posée et le rend quand on la casse. Les dessins spéciaux demandent leur objet « motif de bannière », qui n'est pas consommé.
+- **Tatou complet.** Il n'est plus dessiné enroulé en permanence (Basalt annonce son état au jeu, comme le serveur officiel), et il s'enroule devant une menace : un mort-vivant, ou un joueur qui court, chevauche ou l'a frappé, à sept blocs. Enroulé, il ne bouge plus, ne se nourrit plus, encaisse moitié moins, jette un œil de temps en temps, puis se déroule quatre secondes après le départ de la menace. L'eau, le feu et la laisse le déroulent.
+- Outil de capture (version 17) : le joueur de capture souffle dans une corne de chèvre, et ce que le serveur officiel renvoie (voile d'attente, son, données du tatou) est écrit dans `logs/capture-corne-tatou.txt`.
+- **Ornements d'armure.** À la table de forgeron, un modèle d'ornement, une pièce d'armure et une matière (quartz, fer, netherite, redstone, cuivre, or, émeraude, diamant, lapis, améthyste, résine) donnent la pièce ornée : les 18 motifs du jeu. L'ornement se voit sur le joueur, chez lui et chez les autres, reste sur la pièce dans les coffres, au sol et après un redémarrage, et survit au passage en netherite. Le même ornement deux fois est refusé.
+
+- **Corrigé : tailleur de pierre.** Le résultat ne se prenait pas : le jeu ne désigne la recette que par le numéro que lui donne le serveur officiel, et Basalt ne le connaissait pas. Ces numéros sont maintenant lus dans le paquet de recettes relevé auprès du serveur officiel (celui que Basalt renvoie aux joueurs), pour chaque protocole.
+
+- **`status` : fils d'exécution et limite de mémoire.** La commande affiche le nombre de fils d'exécution du serveur (et les cœurs de la machine), et la mémoire à côté de sa limite (`max-memory`), en rouge quand elle la dépasse. Sous Windows, la mémoire est maintenant mesurée : `status` l'affiche et la limite de mémoire s'y applique aussi.
+
+- **Alambic, suite.** La poudre de blaze remplit la jauge dès qu'elle est posée (comme dans le jeu), les flacons posés se voient sur le bloc, et la préparation finie s'entend.
+- **Charge de vent et `/xp`.** La charge de vent a son souffle (particule) à l'impact ; `/xp` fait tinter l'expérience reçue. Le voile d'attente dans la barre d'objets (corne de chèvre, charge de vent) n'est pas envoyé : son paquet n'a pas été relevé auprès du serveur officiel.
+
+- **`/tp <joueur> <joueur>`.** Téléporter un joueur (ou `@a`) auprès d'un autre ; seules la position et « moi vers un joueur » étaient acceptées.
+- **`/time set` : complétion.** Les formes de la commande sont annoncées au jeu une par une, comme le fait le jeu (`set` suivi d'un moment, `set` suivi d'un nombre, `add`, `query`), pour que `day`, `night`, `noon`… soient proposés après `/time set`.
+
+- **Arrêt du serveur.** Les joueurs encore connectés sont déconnectés pour de bon (« Serveur arrêté », dans leur langue) : le message partait trop tard, après la fermeture de la liaison, et le jeu restait figé jusqu'à son propre délai. Basalt le fait après la désactivation des plugins, qui peuvent donc renvoyer les joueurs ailleurs avant.
+- **Fiole d'expérience.** Elle se lance, se brise et lâche de 3 à 11 points d'expérience. Elles s'enchaînent au rythme des clics, sans attente.
+- **Charge de vent.** Elle se lance droit devant et éclate en rafale : les joueurs à moins de 2,5 blocs sont repoussés (lancée à ses pieds, elle fait sauter), sans rien casser ; un demi-cœur à ce qu'elle touche de plein fouet. Les créatures ne sont pas encore repoussées par la rafale.
+- **Commande `/xp`.** `/xp 30` donne des points d'expérience, `/xp 5L` des niveaux (`/xp -3L` en retire), à soi ou à un joueur (`/xp 5L Alex`). Réservée aux opérateurs.
+
+- **Entrées de grottes.** Le terrain du jeu n'avait aucune ouverture : il fallait creuser pour trouver une grotte. Des entrées percent maintenant la surface (le bruit « cave_entrance » du jeu) et descendent rejoindre les cavités, et des galeries débouchent à l'air libre ; environ 1 % de la surface, avec une bouche plus étroite que la grotte. Aucun arbre ne pousse au-dessus d'une entrée. Sur la terre ferme seulement, au-dessus du niveau de la mer et jamais sous une structure ; l'herbe se pose au fond d'une ouverture peu profonde (une mince couche), et plus bas les parois restent en roche nue, sans terre qui les tapisse ; un grain plus fin rend leurs pentes moins régulières. Ne change que les chunks pas encore générés.
+- **Limite de mémoire.** Nouveau réglage `max-memory` (section `server` de basalt.yml), en Mo : 1024 par défaut, 0 pour ne rien limiter. Au-delà, le serveur garde moins de terrain en mémoire (relu ou régénéré au besoin) et le dit dans la console ; revenu nettement dessous, il en reprend. C'est un objectif, pas un mur : avec beaucoup de joueurs, il faut relever la limite ou baisser `view-distance`.
+- **Réponses des commandes traduites.** Les réponses des commandes, les refus et les messages d'expulsion sont rendus dans la langue de chaque joueur (anglais et français intégrés ; la console suit la langue du serveur). Les fichiers de langue les décrivent par des lignes `say.<phrase française>=<traduction>`, où chaque `{}` tient lieu d'une valeur.
+- **Installation traduite.** `get.sh`, `update.sh` et `install.sh` parlent anglais par défaut et demandent la langue à la première installation (`-l fr`, `--lang=fr` ou `BASALT_LANG=fr` pour ne pas être interrogé) ; le choix est gardé dans `.basalt-lang`. L'installation Windows n'est pas encore traduite.
+- **Opérateur.** Le joueur que l'on passe opérateur (ou à qui on retire ce rang) en est prévenu dans le jeu.
+- **Longue-vue, corne de chèvre, pinceau.** Le geste se voit, chez le joueur et chez les autres (indicateur « se sert d'un objet ») ; la corne sonne (huit airs selon la corne, sept secondes entre deux appels) et la longue-vue fait son bruit.
+- **Corrigé : second bloc fantôme.** Poser un bloc en cliquant sur de l'herbe le mettait devant l'herbe, alors que le jeu le dessine à sa place : le joueur voyait deux blocs, dont un que personne d'autre ne voyait et qui ne réagissait pas. Comme dans le jeu, le bloc remplace l'herbe (herbe, fougère, buisson mort, herbes marines, racines du Nether), et un lit se pose sur de l'herbe.
+- **Départ d'un joueur.** Quand le jeu annonce qu'il s'en va, la liaison est fermée tout de suite au lieu d'attendre qu'elle s'éteigne.
+
+- **Ateliers.** Quatre écrans de plus s'ouvrent et travaillent :
+  - **Table d'enchantement** : trois propositions selon l'objet, sa matière et les bibliothèques autour (15 au plus, à deux blocs, rien entre elles et la table) ; chacune coûte 1, 2 ou 3 niveaux et autant de lapis-lazuli. Les enchantements viennent des règles du jeu (puissance, chances de chacun, exclusions, pas de trésor comme raccommodage) ; un livre devient un livre enchanté. Les propositions ne changent qu'après un enchantement, comme dans le jeu.
+  - **Alambic** : poudre de blaze (une pour vingt préparations), ingrédient, jusqu'à trois flacons ; vingt secondes par préparation, d'après les recettes du jeu (potions, potions jetables et persistantes). Un flacon vide se remplit sur de l'eau.
+  - **Tailleur de pierre** : les 354 recettes du jeu.
+  - **Table de forgeron** : passage du diamant à la netherite (l'objet garde son usure et ses enchantements).
+
+  Le serveur recalcule chaque résultat lui-même et vérifie que les cases ont perdu ce qu'il faut. Restent à faire : enclume, meule, métier à tisser.
+- **Corrigé : objets rendus à la fermeture d'un écran.** Un outil laissé dans la grille de fabrication ou au bout du curseur revenait neuf et sans enchantements dans le sac ; il revient tel quel.
+
 ## [0.1.0] — 2026-11-29
 
 - **Corrigé : lit posé à moitié.** Un lit ne se pose plus quand la case de sa tête est occupée (fleur, bloc, autre lit…) : seul le pied apparaissait. Comme dans le jeu, la pose est refusée et le joueur garde son lit.

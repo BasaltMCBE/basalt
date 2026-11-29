@@ -143,6 +143,36 @@ mod item_tests {
 pub const ID_INTERACT: u32 = 33;
 pub const ID_CONTAINER_OPEN: u32 = 46;
 pub const ID_CONTAINER_CLOSE: u32 = 47;
+/// PlayerEnchantOptions : les trois propositions de la table d'enchantement. Pour chacune :
+/// (niveaux demandés, enchantements (identifiant, niveau), numéro que le jeu renvoie dans sa
+/// demande de fabrication). Disposition des bibliothèques du protocole (BedrockProtocol,
+/// gophertunnel), inchangée depuis la 1.16 : coût, cases visées, trois listes d'enchantements
+/// (portés, tenus, propres à l'objet), nom affiché en runes, numéro.
+pub const ID_PLAYER_ENCHANT_OPTIONS: u32 = 146;
+pub fn player_enchant_options(options: &[(u32, Vec<(u8, u8)>, u32)]) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu32(options.len() as u32);
+    for (i, (cost, enchants, net_id)) in options.iter().enumerate() {
+        w.varu32(*cost);
+        w.i32(0); // cases d'équipement visées : aucune en particulier
+        w.varu32(enchants.len() as u32);
+        for (id, level) in enchants {
+            w.u8(*id);
+            w.u8(*level);
+        }
+        w.varu32(0);
+        w.varu32(0);
+        w.string(["basalt", "magma", "obsidian"][i % 3]);
+        w.varu32(*net_id);
+    }
+    w.0
+}
+
+// (PlayerStartItemCooldown, paquet 142, le voile d'attente d'un objet dans la barre, n'est pas
+// envoyé. Deux dispositions essayées font quitter la partie au jeu 1.26.65, « paquet 142
+// incomplet » : nom + durée en entier variable (celle des bibliothèques du protocole), puis
+// nom + durée sur quatre octets. Il manque donc des champs : attendre un relevé du serveur
+// officiel, ne plus deviner.)
 pub const ID_ITEM_STACK_REQUEST: u32 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u32 = 148;
 
@@ -283,11 +313,12 @@ pub fn mob_armor(runtime_id: i64, body: Option<(i16, u8)>) -> Vec<u8> {
 }
 
 /// MobArmorEquipment d'un joueur : casque, plastron, jambières, bottes (objet, quantité ; 0 : rien).
-pub fn player_armor(runtime_id: i64, pieces: [(i16, u8); 4]) -> Vec<u8> {
+pub fn player_armor(runtime_id: i64, pieces: [(i16, u8, u16); 4]) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id as u64);
-    for (id, count) in pieces {
-        item_stack(&mut w, id, count, 0, 0);
+    // (la variante porte l'ornement de la pièce : il se voit aussi chez les autres joueurs)
+    for (id, count, meta) in pieces {
+        item_stack_full(&mut w, id, count, 0, 0, meta, 0, 0);
     }
     item_stack(&mut w, 0, 0, 0, 0); // corps (réservé aux montures)
     w.0
@@ -351,6 +382,14 @@ pub enum StackAction {
     Unsupported(u8),
 }
 
+/// Numéro de recette donné au travail de la meule (qui n'en a pas : tout dépend des cases).
+pub const GRINDSTONE_RECIPE: u32 = u32::MAX;
+/// … au travail de l'enclume, et à celui d'une enclume où un nom a été tapé.
+pub const ANVIL_RECIPE: u32 = u32::MAX - 1;
+pub const ANVIL_RENAME: u32 = u32::MAX - 2;
+/// … au métier à tisser : ce numéro moins celui du dessin choisi (voir `item::banner`).
+pub const LOOM_RECIPE: u32 = u32::MAX - 100;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackRequest {
     pub id: i32,
@@ -361,6 +400,11 @@ pub struct StackRequest {
     pub created_count: u16,
     /// Variante de l'objet créé (la couleur d'un lit)
     pub created_meta: u16,
+    /// Textes tapés par le joueur (le nom donné à l'enclume)
+    pub texts: Vec<String>,
+    /// Enchantements de l'objet créé, d'après ses données (un livre enchanté du menu
+    /// créatif) ; voir `item::Ench`
+    pub created_ench: u64,
 }
 
 fn read_slot_ref(d: &[u8], pos: &mut usize) -> Option<SlotRef> {
@@ -402,6 +446,7 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
         let mut created = None;
         let mut created_count = 0u16;
         let mut created_meta = 0u16;
+        let mut created_ench = 0u64;
         for _ in 0..n {
             // Chaque action commence par son rang dans la liste des variantes, puis son type
             read_varu32(body, &mut pos)?;
@@ -443,6 +488,33 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     pos += 1;
                     StackAction::CraftRecipe { recipe, times }
                 }
+                15 => {
+                    // Enclume. Relevé du jeu 1.26.65 : numéro de recette (nul), puis le rang,
+                    // sur quatre octets, du nom tapé parmi les textes de la demande.
+                    read_varu32(body, &mut pos)?;
+                    pos = pos.checked_add(4)?;
+                    StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }
+                }
+                17 => {
+                    // Métier à tisser. Relevé du jeu 1.26.65 : le code du dessin (« flw »),
+                    // puis le nombre de fabrications.
+                    let len = read_varu32(body, &mut pos)? as usize;
+                    let code = std::str::from_utf8(body.get(pos..pos.checked_add(len)?)?).ok()?;
+                    pos += len;
+                    let times = *body.get(pos)?;
+                    pos += 1;
+                    // (dessin inconnu : numéro 0, que le métier refusera)
+                    StackAction::CraftRecipe { recipe: LOOM_RECIPE - crate::item::banner::index_of(code).unwrap_or(0) as u32, times }
+                }
+                16 => {
+                    // Meule. Relevé du jeu 1.26.65 : un entier de quatre octets (le numéro de
+                    // la pile posée), le nombre de fabrications, puis le coût (entier variable).
+                    pos = pos.checked_add(4)?;
+                    let times = *body.get(pos)?;
+                    pos += 1;
+                    read_vari32(body, &mut pos)?;
+                    StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times }
+                }
                 14 => {
                     let creative_id = read_varu32(body, &mut pos)?;
                     pos += 1; // nombre de créations
@@ -476,8 +548,31 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     let q = body.get(pos..pos.checked_add(2)?)?;
                     created_count = u16::from_le_bytes([q[0], q[1]]);
                     pos += 2;
-                    read_varu32(body, &mut pos)?;
+                    // Un bloc (coffre, escalier…) : le jeu annonce ici l'état du bloc, pas une
+                    // variante de l'objet. Gardé, il empêchait ces blocs de s'empiler avec les
+                    // mêmes venus d'ailleurs (un coffre « 2 » contre un coffre « 0 »).
+                    if read_varu32(body, &mut pos)? != 0 {
+                        created_meta = 0;
+                    }
                     let extra = read_varu32(body, &mut pos)? as usize;
+                    // Données de l'objet : marqueur -1, version, puis un document NBT où la
+                    // liste « ench » porte les enchantements (identifiant, niveau)
+                    if let Some(data) = body.get(pos..pos.checked_add(extra)?).filter(|d| d.len() > 3 && d[0] == 0xff && d[1] == 0xff) {
+                        let mut at = 0;
+                        if let Some(doc) = crate::nbt::read_le(&data[3..], &mut at) {
+                            let mut ench = crate::item::Ench(0);
+                            for e in doc.get("ench").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(crate::item::Ench::MAX) {
+                                if let (Some(id @ 0..=125), Some(level @ 1..=31)) = (e.get("id").and_then(|t| t.as_i64()), e.get("lvl").and_then(|t| t.as_i64())) {
+                                    // (jamais au-dessus du niveau que le jeu permet)
+                                    let top = crate::item::enchant::ENCHANTS.iter().find(|k| k.0 == id as u8).map(|k| k.2);
+                                    if let Some(top) = top {
+                                        ench = ench.with(id as u8, (level as u8).min(top));
+                                    }
+                                }
+                            }
+                            created_ench = ench.0;
+                        }
+                    }
                     pos = pos.checked_add(extra)?.checked_add(1)?;
                     if pos > body.len() {
                         return None;
@@ -494,7 +589,7 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                 break;
             }
         }
-        out.push(StackRequest { id, actions, created, created_count, created_meta });
+        out.push(StackRequest { id, actions, created, created_count, created_meta, texts: Vec::new(), created_ench });
         if !complete {
             return Some(out); // la suite du paquet n'est plus lisible
         }
@@ -503,9 +598,23 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
         if strings > 16 {
             return None;
         }
+        // (un texte dans une demande d'enclume : l'objet y est renommé)
+        if strings > 0 {
+            if let Some(last) = out.last_mut() {
+                for a in last.actions.iter_mut() {
+                    if *a == (StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }) {
+                        *a = StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 };
+                    }
+                }
+            }
+        }
         for _ in 0..strings {
             let len = read_varu32(body, &mut pos)? as usize;
-            pos = pos.checked_add(len)?;
+            let text = body.get(pos..pos.checked_add(len)?)?;
+            if let Some(last) = out.last_mut() {
+                last.texts.push(String::from_utf8_lossy(&text[..text.len().min(256)]).to_string());
+            }
+            pos += len;
         }
         pos = pos.checked_add(4)?;
         if pos > body.len() {
@@ -516,8 +625,8 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
 }
 
 /// Réponse à une demande : `changed` liste les emplacements modifiés sous la forme
-/// (nom de conteneur, numéro, quantité, numéro de pile). None : demande refusée.
-pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) -> Vec<u8> {
+/// (nom de conteneur, numéro, quantité, numéro de pile, usure, nom propre). None : demande refusée.
+pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32, u16, u32)]>) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(1); // une réponse
     let slots = match changed {
@@ -540,9 +649,9 @@ pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) 
     for name in names {
         w.u8(name);
         w.bool(false); // identifiant dynamique : absent
-        let group: Vec<&(u8, u8, u8, i32)> = slots.iter().filter(|s| s.0 == name).collect();
+        let group: Vec<&(u8, u8, u8, i32, u16, u32)> = slots.iter().filter(|s| s.0 == name).collect();
         w.varu32(group.len() as u32);
-        for (_, slot, count, net_id) in group {
+        for (_, slot, count, net_id, damage, label) in group {
             w.u8(*slot); // emplacement demandé
             w.u8(*slot);
             w.u8(*count);
@@ -552,9 +661,14 @@ pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32)]>) 
             } else {
                 w.bool(false);
             }
-            w.string(""); // nom personnalisé
+            // Nom propre à l'objet (renommé à l'enclume) : comme l'usure, le jeu affiche ce
+            // que dit la réponse
+            let custom = if *count > 0 { crate::item::label::get(*label).map(|l| l.0).unwrap_or_default() } else { String::new() };
+            w.string(&custom);
             w.bool(false); // version filtrée : absente
-            w.vari32(0); // correction de durabilité
+            // Usure de l'objet : le jeu l'affiche telle quelle après la réponse (zéro lui
+            // ferait croire l'objet neuf, et l'enclume ne proposerait plus de le réparer)
+            w.vari32(if *count > 0 { *damage as i32 } else { 0 });
         }
     }
     w.0
@@ -632,9 +746,44 @@ mod inventory_tests {
         );
         assert!(matches!(reqs[0].actions[1], StackAction::Drop { count: 1, .. }));
         // action inconnue : signalée, sans lire plus loin
-        let unknown = [1u8, 2, 1, 8, 17, 9, 9, 9];
+        let unknown = [1u8, 2, 1, 8, 19, 9, 9, 9];
         let reqs = read_stack_requests(&unknown).unwrap();
-        assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(17)]);
+        assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(19)]);
+        // Le métier à tisser (début d'une demande relevée) : le dessin « flw », une fois
+        let hex = "01910d010f1103666c7701";
+        let loom: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).chain([0, 0xff, 0xff, 0xff, 0xff]).collect();
+        let reqs = read_stack_requests(&loom).unwrap();
+        let flow = crate::item::banner::index_of("flw").unwrap() as u32;
+        assert_eq!(reqs[0].actions, vec![StackAction::CraftRecipe { recipe: LOOM_RECIPE - flow, times: 1 }]);
+        // La meule, telle que le jeu 1.26.65 la demande (relevé ; les douze derniers octets,
+        // coupés dans le journal, suivent la forme des autres prises)
+        let hex = "019105040e10b9feffff01001214010101176d696e6563726166743a6469616d6f6e645f73776f7264000100002dffff010a000003060044616d61676500000000030a00526570616972436f73740000000000000000000000000001050501320010030000000000013c0032b7feffff3b0000000000000000ffffffff";
+        let grind: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&grind).unwrap();
+        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times: 1 });
+        assert_eq!(reqs[0].actions[1], StackAction::Results);
+        assert_eq!(reqs[0].created.as_deref(), Some("minecraft:diamond_sword"));
+        assert_eq!(reqs[0].actions[2], StackAction::Destroy { count: 1, from: SlotRef { container: 50, slot: 16, net_id: 3 } });
+        assert!(matches!(reqs[0].actions[3], StackAction::Take { count: 1, from: SlotRef { container: 60, slot: 50, .. }, .. }));
+        // Un coffre pris au menu créatif (relevé entier) : l'état du bloc n'est pas une variante
+        let hex = "01ed0b030c0ec40b0112140101010f6d696e6563726166743a63686573740401008e8695e40b0a00000000000000000000010000403c003209fdffff3b00000000000000ffffffff";
+        let chest: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&chest).unwrap();
+        assert_eq!((reqs[0].created.as_deref(), reqs[0].created_meta, reqs[0].created_count), (Some("minecraft:chest"), 0, 1));
+        // Un livre enchanté pris au menu créatif (relevé entier) : tranchant II
+        let hex = "01cd07030c0e9c0d011214010101186d696e6563726166743a656e6368616e7465645f626f6f6b000100002bffff010a0000090400656e63680a01000000020200696409000203006c766c020000000000000000000000010000013c003219feffff3b00000000000000ffffffff";
+        let book: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&book).unwrap();
+        assert_eq!(reqs[0].created.as_deref(), Some("minecraft:enchanted_book"));
+        assert_eq!(crate::item::Ench(reqs[0].created_ench).list(), vec![(9, 2)]);
+        // L'enclume où l'on tape « Salut » (relevé entier du jeu 1.26.65)
+        let hex = "01b105030d0f0000000000050501000001030000000101013c0032a7feffff0c000200000000010553616c757403000000";
+        let anvil: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let reqs = read_stack_requests(&anvil).unwrap();
+        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 });
+        assert_eq!(reqs[0].texts, vec!["Salut".to_string()]);
+        assert_eq!(reqs[0].actions[1], StackAction::Destroy { count: 1, from: SlotRef { container: 0, slot: 1, net_id: 3 } });
+        assert!(matches!(reqs[0].actions[2], StackAction::Place { count: 1, to: SlotRef { container: 12, slot: 2, .. }, .. }));
         // trop de demandes, paquet tronqué
         assert_eq!(read_stack_requests(&[200, 1]), None);
         assert_eq!(read_stack_requests(&[1, 2, 1, 0, 0, 5]), None);
@@ -643,7 +792,7 @@ mod inventory_tests {
 
     #[test]
     fn responses_group_slots_by_container() {
-        let ok = item_stack_response(3, Some(&[(28, 0, 32, 9), (59, 0, 32, 10), (28, 4, 0, 0)]));
+        let ok = item_stack_response(3, Some(&[(28, 0, 32, 9, 0, 0), (59, 0, 32, 10, 0, 0), (28, 4, 0, 0, 0, 0)]));
         // 1 réponse, succès, demande 3 (zigzag 6), conteneurs présents, 2 groupes
         assert_eq!(&ok[..5], &[1, 0, 6, 1, 2]);
         let refused = item_stack_response(3, None);
@@ -1028,8 +1177,9 @@ pub fn item_stack(w: &mut W, id: i16, count: u8, net_id: i32, block: u32) {
     item_stack_full(w, id, count, net_id, block, 0, 0, 0);
 }
 
-/// Case d'un conteneur : (objet, quantité, numéro de pile, bloc posé, variante, usure).
-pub type Slot = (i16, u8, i32, u32, u16, u16, u64);
+/// Case d'un conteneur : (objet, quantité, numéro de pile, bloc posé, variante, usure,
+/// enchantements, nom et description propres à l'objet — voir `item::label`).
+pub type Slot = (i16, u8, i32, u32, u16, u16, u64, u32);
 
 // Noms et descriptions donnés par les plugins aux objets de leurs inventaires
 // (`inventaire:setItem(case, objet, quantité, { name, lore })`), par numéro de pile : le
@@ -1082,7 +1232,12 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     }
     w.i16(id);
     w.0.extend_from_slice(&(count as u16).to_le_bytes());
-    w.varu32(meta as u32); // variante de l'objet
+    // (passages à l'enclume : comptés dans la variante côté serveur, « RepairCost » pour le jeu)
+    let (meta, repair_cost) = crate::item::work::wire(id, meta);
+    // (armure ornée : l'ornement est rangé dans la variante côté serveur, voir `item::trim` ;
+    // pour le jeu, la variante vaut 0 et l'ornement est dans les données de l'objet)
+    let trimmed = crate::item::trim::decode(meta).is_some() || (crate::item::banner::is_shield(id) && crate::item::banner::shield_base(meta).is_some());
+    w.varu32(if trimmed { 0 } else { meta as u32 }); // variante de l'objet
     if net_id != 0 {
         w.bool(true);
         w.vari32(net_id);
@@ -1090,9 +1245,38 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
         w.bool(false);
     }
     w.varu32(block);
-    let extra = item_extra_labeled(damage, ench, label);
+    // (bannière : son nombre porte ses motifs, pas des enchantements — voir `item::banner`)
+    // (bouclier décoré : sa couleur de fond est dans sa variante, ses motifs dans son nombre)
+    let shield = if crate::item::banner::is_shield(id) { crate::item::banner::shield_base(meta) } else { None };
+    let mut extra = if crate::item::banner::is_banner(id) {
+        item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench), None)
+    } else if shield.is_some() {
+        item_extra_with(damage, crate::item::banner::shield_enchants(meta).0, label, 0, &crate::item::banner::unpack(ench), shield)
+    } else {
+        item_extra_full(damage, ench, label, meta)
+    };
+    if repair_cost > 0 {
+        add_repair_cost(&mut extra, repair_cost);
+    }
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
+}
+
+/// Ajoute « RepairCost » (entier) aux données d'un objet : ce que ses passages à l'enclume
+/// coûtent en plus. Le jeu s'en sert pour afficher le bon prix. (Champ relevé dans une demande
+/// du jeu 1.26.65 à la meule.)
+fn add_repair_cost(extra: &mut Vec<u8>, cost: u32) {
+    if extra.is_empty() {
+        // (aucune donnée jusque-là : marqueur, version, document vide, puis les deux listes)
+        *extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+    }
+    // Le document finit par son octet de fin, suivi des huit octets des deux listes
+    let end = extra.len() - 9;
+    let mut field = vec![0x03];
+    field.extend_from_slice(&10u16.to_le_bytes());
+    field.extend_from_slice(b"RepairCost");
+    field.extend_from_slice(&(cost as i32).to_le_bytes());
+    extra.splice(end..end, field);
 }
 
 /// Données annexes d'un objet. Disposition du jeu : un marqueur (0 : rien ; -1 : des données
@@ -1109,13 +1293,46 @@ pub fn item_extra(damage: u16, ench: u64) -> Vec<u8> {
 /// Idem, avec un nom et des lignes de description : le document « display » du jeu, avec
 /// « Name » (texte) et « Lore » (liste de textes). Le jeu les montre dans l'infobulle.
 pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) -> Vec<u8> {
+    item_extra_full(damage, ench, label, 0)
+}
+
+/// Idem, avec l'ornement d'armure que porte la variante `meta` (voir `item::trim`) : le
+/// document « Trim » du jeu, avec « Material » et « Pattern » (relevé dans une demande du jeu
+/// 1.26.65 à la table de forgeron).
+pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16) -> Vec<u8> {
+    item_extra_with(damage, ench, label, meta, &[], None)
+}
+
+/// Idem, avec les motifs d'une bannière : (dessin, couleur), écrits dans la liste « Patterns »
+/// du jeu (« Color », « Pattern ») — telle que le jeu 1.26.65 l'écrit dans sa demande au
+/// métier à tisser (relevé).
+///
+/// `base` : la couleur de fond de la bannière posée sur un bouclier (« Base », relevé dans
+/// une demande du jeu 1.26.65 à l'établi : « Base », « Damage », « Patterns »).
+pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16, patterns: &[(u8, u8)], base: Option<u8>) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
-    if damage == 0 && enchants.is_empty() && !charged && label.is_none() {
+    let trim = crate::item::trim::decode(meta);
+    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() && patterns.is_empty() && base.is_none() {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
     out.extend_from_slice(&[0x0a, 0x00, 0x00]); // document sans nom
+    if let Some((pattern, material)) = trim {
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        out.push(0x0a);
+        text(&mut out, "Trim");
+        out.push(0x08);
+        text(&mut out, "Material");
+        text(&mut out, material);
+        out.push(0x08);
+        text(&mut out, "Pattern");
+        text(&mut out, pattern);
+        out.push(0x00);
+    }
     if let Some((name, lore)) = label {
         let text = |out: &mut Vec<u8>, s: &str| {
             let b = &s.as_bytes()[..s.len().min(32767)];
@@ -1158,6 +1375,31 @@ pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<St
         named(&mut out, 0x01, b"WasPickedUp");
         out.push(0);
         out.push(0x00);
+    }
+    if let Some(base) = base {
+        out.push(0x03);
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(b"Base");
+        out.extend_from_slice(&(base as i32).to_le_bytes());
+    }
+    if !patterns.is_empty() {
+        let named = |out: &mut Vec<u8>, kind: u8, name: &[u8]| {
+            out.push(kind);
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(name);
+        };
+        named(&mut out, 0x09, b"Patterns");
+        out.push(0x0a);
+        out.extend_from_slice(&(patterns.len() as i32).to_le_bytes());
+        for (pattern, color) in patterns {
+            let code = crate::item::banner::PATTERNS.get((*pattern as usize).wrapping_sub(1)).copied().unwrap_or("bo");
+            named(&mut out, 0x03, b"Color");
+            out.extend_from_slice(&(*color as i32).to_le_bytes());
+            named(&mut out, 0x08, b"Pattern");
+            out.extend_from_slice(&(code.len() as u16).to_le_bytes());
+            out.extend_from_slice(code.as_bytes());
+            out.push(0x00);
+        }
     }
     if damage != 0 {
         out.push(0x03); // entier
@@ -1202,8 +1444,9 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
     let mut w = W::default();
     w.varu32(window);
     w.varu32(slots.len() as u32);
-    for (id, count, net_id, block, meta, damage, ench) in slots {
-        let label = item_label(*net_id);
+    for (id, count, net_id, block, meta, damage, ench, own) in slots {
+        // (le nom donné par un plugin à cette case d'un menu, sinon celui de l'objet lui-même)
+        let label = item_label(*net_id).or_else(|| crate::item::label::get(*own));
         item_stack_labeled(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench, label.as_ref());
     }
     w.u8(name);
@@ -1218,6 +1461,31 @@ pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: boo
 
 #[cfg(test)]
 mod data_item_tests {
+    /// Les données d'une bannière à un motif : octet pour octet celles que le jeu 1.26.65
+    /// annonce au métier à tisser (relevé : « flw » en blanc).
+    #[test]
+    fn banner_patterns_are_written_as_the_game_writes_them() {
+        let flow = crate::item::banner::index_of("flw").unwrap();
+        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], None).iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(hex, "ffff010a00000908005061747465726e730a01000000030500436f6c6f720f0000000807005061747465726e0300666c7700000000000000000000");
+        // Un bouclier décoré porte en plus la couleur de fond, « Base » (relevé à l'établi)
+        let shield: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], Some(4)).iter().map(|b| format!("{:02x}", b)).collect();
+        assert!(shield.starts_with("ffff010a00000304004261736504000000090800506174746572"), "{}", shield);
+    }
+
+    /// « RepairCost » s'ajoute à la fin du document, avant les deux listes : seul (objet sans
+    /// autre donnée) ou après « Damage », comme dans la demande relevée du jeu à la meule.
+    #[test]
+    fn the_repair_cost_joins_the_item_data() {
+        let hex = |v: &[u8]| v.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        let mut alone = Vec::new();
+        super::add_repair_cost(&mut alone, 3);
+        assert_eq!(hex(&alone), "ffff010a0000030a00526570616972436f737403000000000000000000000000");
+        let mut worn = super::item_extra(7, 0);
+        super::add_repair_cost(&mut worn, 1);
+        assert_eq!(hex(&worn), "ffff010a000003060044616d61676507000000030a00526570616972436f737401000000000000000000000000");
+    }
+
     #[test]
     fn item_labels_are_written_as_the_game_reads_them() {
         let label = ("§bÉpée".to_string(), vec!["§7Prix : 10".to_string(), "Clic : acheter".to_string()]);
@@ -1233,11 +1501,14 @@ mod data_item_tests {
         // la pile numérotée garde son nom dans le contenu d'un conteneur
         super::set_item_label(77, "Nom", &[]);
         let f = crate::versions::features(2225);
-        let with = super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f);
-        let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0)], false, f);
+        let with = super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f);
+        let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, 0)], false, f);
+        // … et un objet renommé porte son propre nom, sans rien devoir à sa case
+        let own = crate::item::label::intern("Nom", &[]);
+        assert_eq!(super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, own)], false, f).len(), with.len());
         assert!(with.len() > without.len());
         super::clear_item_label(77);
-        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0)], false, f), without);
+        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f), without);
     }
 
     use super::*;

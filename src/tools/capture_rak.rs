@@ -525,6 +525,7 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let mut closed = false;
     // Fin de la session : `linger` après l'apparition (ou après un long silence en jeu)
     let mut end: Option<Instant> = None;
+    let mut horn_at: Option<Instant> = None;
     while Instant::now() < deadline && capture.stage != Stage::Failed {
         let in_game = capture.complete || (capture.records.iter().any(|(id, _)| *id == 11) && last_packet.elapsed() > Duration::from_secs(4));
         if in_game && end.is_none() {
@@ -532,6 +533,13 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         }
         if end.map(|e| Instant::now() >= e).unwrap_or(false) {
             break;
+        }
+        // Le joueur de capture souffle dans la corne qu'on lui a donnée, toutes les neuf secondes
+        // (le délai du jeu est de sept) : voir les consignes affichées.
+        if !witness && capture.complete && end.is_some() && horn_at.map(|t: Instant| t.elapsed() > Duration::from_secs(9)).unwrap_or(true) {
+            horn_at = Some(Instant::now());
+            let ask = capture.use_held_item();
+            send(&mut rak, &mut crypt, &ask);
         }
         let m = match rak.next(Duration::from_millis(20)) {
             Some(m) => m,

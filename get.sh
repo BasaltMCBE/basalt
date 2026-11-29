@@ -11,17 +11,20 @@
 # Options (après « sh -s -- ») :  -f  réinstalle même si la version est déjà la bonne
 #                                 -v v0.2.0  installe cette version précise
 #                                 -v dev (ou -d)  installe le dernier envoi sur la branche dev
+#                                 -l fr (ou en)  langue des messages (demandée à la première installation)
 set -eu
 
 REPO="${BASALT_REPO:-BasaltMCBE/basalt}"
 FORCE=0
 WANTED=""
+BLANG_OPT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -f) FORCE=1 ;;
         -v) shift; WANTED="${1:-}" ;;
         -d) WANTED="dev" ;;
-        *) echo "Option inconnue : $1" >&2; exit 2 ;;
+        -l) shift; BLANG_OPT="${1:-}" ;;
+        *) echo "Unknown option / Option inconnue : $1" >&2; exit 2 ;;
     esac
     shift
 done
@@ -34,28 +37,44 @@ fi
 say()  { printf '%b[Basalt]%b %s\n' "$C_TAG" "$C_END" "$*"; }
 ok()   { printf '%b[Basalt]%b %b%s%b\n' "$C_TAG" "$C_END" "$C_OK" "$*" "$C_END"; }
 warn() { printf '%b[Basalt]%b %b%s%b\n' "$C_TAG" "$C_END" "$C_WARN" "$*" "$C_END" >&2; }
-die()  { printf '%b[Basalt]%b %bERREUR : %s%b\n' "$C_TAG" "$C_END" "$C_ERR" "$*" "$C_END" >&2; exit 1; }
+die()  { printf '%b[Basalt]%b %b%s %s%b\n' "$C_TAG" "$C_END" "$C_ERR" "$(m "ERREUR :" "ERROR:")" "$*" "$C_END" >&2; exit 1; }
+
+# Langue des messages : l'option -l (fr ou en), sinon BASALT_LANG, sinon le choix fait à
+# l'installation (gardé dans .basalt-lang), sinon la question est posée ; anglais par défaut.
+BLANG="${BLANG_OPT:-${BASALT_LANG:-}}"
+if [ -z "$BLANG" ] && [ -f .basalt-lang ]; then
+    BLANG=$(head -n 1 .basalt-lang 2>/dev/null || true)
+fi
+if [ -z "$BLANG" ] && [ -t 1 ] && (: < /dev/tty) 2>/dev/null; then
+    printf '%b[Basalt]%b Language / Langue :  [1] English   [2] Français   (1) ' "$C_TAG" "$C_END" > /dev/tty
+    ANSWER=""
+    read -r ANSWER < /dev/tty || true
+    case "$ANSWER" in 2 | f* | F*) BLANG=fr ;; *) BLANG=en ;; esac
+fi
+case "$BLANG" in fr* | FR*) BLANG=fr ;; *) BLANG=en ;; esac
+# m "texte français" "English text" : le texte dans la langue choisie
+m() { if [ "$BLANG" = fr ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
 case "$REPO" in
-    *@*) die "Le dépôt GitHub n'est pas renseigné. Lancez : BASALT_REPO=proprietaire/depot sh get.sh" ;;
+    *@*) die "$(m "Le dépôt GitHub n'est pas renseigné. Lancez : BASALT_REPO=proprietaire/depot sh get.sh" "The GitHub repository is not set. Run: BASALT_REPO=owner/repo sh get.sh")" ;;
     */*) ;;
-    *) die "Dépôt invalide : « $REPO » (attendu : proprietaire/depot)" ;;
+    *) die "$(m "Dépôt invalide : « $REPO » (attendu : proprietaire/depot)" "Invalid repository: \"$REPO\" (expected: owner/repo)")" ;;
 esac
-command -v curl >/dev/null 2>&1 || die "curl est introuvable (sudo apt install curl)."
-command -v tar >/dev/null 2>&1 || die "tar est introuvable (sudo apt install tar)."
+command -v curl >/dev/null 2>&1 || die "$(m "curl est introuvable (sudo apt install curl)." "curl was not found (sudo apt install curl).")"
+command -v tar >/dev/null 2>&1 || die "$(m "tar est introuvable (sudo apt install tar)." "tar was not found (sudo apt install tar).")"
 OS=$(uname -s)
 case "$OS" in
     Linux)
         case "$(uname -m)" in
             x86_64 | amd64) ASSET="basalt-linux-x64.tar.gz" ;;
-            *) die "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" ;;
+            *) die "$(m "Pas de version prête pour ce processeur ($(uname -m)). Compilez depuis les sources : sh install.sh" "No ready-made build for this processor ($(uname -m)). Build from source: sh install.sh")" ;;
         esac
         ;;
     # macOS : une seule archive pour les Mac à processeur Apple (M1…) et les Mac Intel
     Darwin) ASSET="basalt-macos.tar.gz" ;;
-    *) die "Ce script est prévu pour Linux et macOS. Sous Windows, utilisez windows\\Installer.cmd." ;;
+    *) die "$(m "Ce script est prévu pour Linux et macOS. Sous Windows, utilisez windows\\Installer.cmd." "This script is for Linux and macOS. On Windows, use windows\\Installer.cmd.")" ;;
 esac
-[ -w . ] || die "Le dossier courant n'est pas accessible en écriture."
+[ -w . ] || die "$(m "Le dossier courant n'est pas accessible en écriture." "The current folder is not writable.")"
 
 # Adresse de base des téléchargements (remplaçable pour les essais)
 if [ -n "${BASALT_BASE_URL:-}" ]; then
@@ -65,10 +84,10 @@ else
     if [ -z "$WANTED" ]; then
         # La page « dernière version » redirige vers .../releases/tag/<version>
         WANTED=$(curl -sSfLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's|.*/releases/tag/||p')
-        [ -n "$WANTED" ] || die "Aucune version publiée sur https://github.com/$REPO/releases"
+        [ -n "$WANTED" ] || die "$(m "Aucune version publiée sur https://github.com/$REPO/releases" "No published version at https://github.com/$REPO/releases")"
     fi
     case "$WANTED" in
-        *[!A-Za-z0-9._-]*) die "Nom de version invalide : $WANTED" ;;
+        *[!A-Za-z0-9._-]*) die "$(m "Nom de version invalide : $WANTED" "Invalid version name: $WANTED")" ;;
     esac
     # « dev » : la préversion que chaque envoi sur la branche dev remplace
     if [ "$WANTED" = "dev" ]; then
@@ -82,7 +101,7 @@ fi
 CURRENT=""
 [ -f .version ] && CURRENT=$(cat .version 2>/dev/null || true)
 if [ "$FORCE" = 0 ] && [ -x ./basalt ] && [ "$CURRENT" = "$VERSION" ]; then
-    ok "Basalt $VERSION est déjà installé ici : rien à faire (-f pour réinstaller)."
+    ok "$(m "Basalt $VERSION est déjà installé ici : rien à faire (-f pour réinstaller)." "Basalt $VERSION is already installed here: nothing to do (-f to reinstall).")"
     exit 0
 fi
 
@@ -90,19 +109,19 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/basalt-get.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 if [ "$VERSION" = "dev-latest" ]; then
-    say "Installation du dernier envoi sur la branche dev"
+    say "$(m "Installation du dernier envoi sur la branche dev" "Installing the latest push on the dev branch")"
 elif [ -n "$CURRENT" ]; then
-    say "Mise à jour : $CURRENT -> $VERSION"
+    say "$(m "Mise à jour : $CURRENT -> $VERSION" "Updating: $CURRENT -> $VERSION")"
 else
-    say "Installation de Basalt $VERSION dans $(pwd)"
+    say "$(m "Installation de Basalt $VERSION dans $(pwd)" "Installing Basalt $VERSION in $(pwd)")"
 fi
-say "Téléchargement de $ASSET…"
+say "$(m "Téléchargement de $ASSET…" "Downloading $ASSET…")"
 if ! curl -sSfL --proto '=https,file' -o "$TMP/$ASSET" "$BASE/$ASSET"; then
-    warn "La version $VERSION n'est pas (encore) publiée. Après l'envoi d'une étiquette, GitHub met"
-    warn "une dizaine de minutes à la compiler : https://github.com/$REPO/actions"
-    die "Téléchargement impossible : $BASE/$ASSET"
+    warn "$(m "La version $VERSION n'est pas (encore) publiée. Après l'envoi d'une étiquette, GitHub met" "Version $VERSION is not published (yet). After a tag is pushed, GitHub takes")"
+    warn "$(m "une dizaine de minutes à la compiler : https://github.com/$REPO/actions" "about ten minutes to build it: https://github.com/$REPO/actions")"
+    die "$(m "Téléchargement impossible : $BASE/$ASSET" "Download failed: $BASE/$ASSET")"
 fi
-curl -sSfL --proto '=https,file' -o "$TMP/$ASSET.sha256" "$BASE/$ASSET.sha256" || die "Somme de contrôle introuvable : $BASE/$ASSET.sha256"
+curl -sSfL --proto '=https,file' -o "$TMP/$ASSET.sha256" "$BASE/$ASSET.sha256" || die "$(m "Somme de contrôle introuvable : $BASE/$ASSET.sha256" "Checksum not found: $BASE/$ASSET.sha256")"
 
 # Vérification : l'archive doit correspondre à l'empreinte publiée avec elle
 EXPECTED=$(awk '{print $1; exit}' "$TMP/$ASSET.sha256")
@@ -111,18 +130,18 @@ if command -v sha256sum >/dev/null 2>&1; then
 elif command -v shasum >/dev/null 2>&1; then
     ACTUAL=$(shasum -a 256 "$TMP/$ASSET" | awk '{print $1}')
 else
-    die "sha256sum est introuvable (sudo apt install coreutils)."
+    die "$(m "sha256sum est introuvable (sudo apt install coreutils)." "sha256sum was not found (sudo apt install coreutils).")"
 fi
-[ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || die "Archive corrompue : empreinte inattendue. Rien n'a été modifié."
+[ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || die "$(m "Archive corrompue : empreinte inattendue. Rien n'a été modifié." "Corrupted archive: unexpected checksum. Nothing was changed.")"
 
 # Extraction à part ; aucun fichier de l'archive ne doit sortir de son dossier
 if tar tzf "$TMP/$ASSET" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then
-    die "Archive refusée : elle contient des chemins dangereux."
+    die "$(m "Archive refusée : elle contient des chemins dangereux." "Archive refused: it contains unsafe paths.")"
 fi
 mkdir "$TMP/x"
 tar xzf "$TMP/$ASSET" -C "$TMP/x" --no-same-owner
 SRC="$TMP/x/basalt"
-[ -f "$SRC/basalt" ] || die "Archive inattendue : exécutable absent."
+[ -f "$SRC/basalt" ] || die "$(m "Archive inattendue : exécutable absent." "Unexpected archive: the executable is missing.")"
 
 # Le serveur : remplacé d'un coup (un serveur en marche continue avec l'ancien jusqu'au redémarrage)
 cp "$SRC/basalt" ./basalt.new
@@ -171,7 +190,7 @@ for lib in ./liblua5.4.so.0 ./liblua.5.4.dylib /usr/lib/*/liblua5.4.so* /usr/lib
     [ -e "$lib" ] && HAS_LUA=1
 done
 if [ "$HAS_LUA" = 0 ]; then
-    warn "Lua 5.4 est absent : les plugins ne se chargeront pas. Installez-le avec :"
+    warn "$(m "Lua 5.4 est absent : les plugins ne se chargeront pas. Installez-le avec :" "Lua 5.4 is missing: plugins will not load. Install it with:")"
     if [ "$OS" = Darwin ]; then
         warn "    brew install lua"
     else
@@ -190,8 +209,8 @@ WANT_RULES=0
 if [ ! -e structures ] && [ ! -e structures.zip ] && [ -z "${BASALT_NO_STRUCTURES:-}" ]; then WANT_PLANS=1; fi
 if [ ! -e spawn_rules ] && [ -z "${BASALT_NO_SPAWN_RULES:-}" ]; then WANT_RULES=1; fi
 if [ "$WANT_PLANS" = 1 ] || [ "$WANT_RULES" = 1 ]; then
-    say "Plans des structures et règles d'apparition officiels : téléchargement du serveur de Mojang (une seule fois)."
-    say "En le téléchargeant, vous acceptez le CLUF de Minecraft : https://www.minecraft.net/eula"
+    say "$(m "Plans des structures et règles d'apparition officiels : téléchargement du serveur de Mojang (une seule fois)." "Official structure templates and spawn rules: downloading Mojang's server (once).")"
+    say "$(m "En le téléchargeant, vous acceptez le CLUF de Minecraft : https://www.minecraft.net/eula" "By downloading it, you accept the Minecraft EULA: https://www.minecraft.net/eula")"
     LINKS=$(curl -sSfL --proto '=https' -A "Mozilla/5.0" "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links" 2>/dev/null || true)
     BDS_URL=$(printf '%s' "$LINKS" | tr '{}' '\n\n' | grep '"serverBedrockLinux"' | sed -n 's/.*"downloadUrl" *: *"\([^"]*\)".*/\1/p' | head -n 1)
     case "$BDS_URL" in
@@ -199,9 +218,9 @@ if [ "$WANT_PLANS" = 1 ] || [ "$WANT_RULES" = 1 ]; then
         *) BDS_URL="" ;;
     esac
     if [ -z "$BDS_URL" ]; then
-        warn "Adresse du serveur officiel introuvable : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)."
+        warn "$(m "Adresse du serveur officiel introuvable : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)." "Official server address not found: using Basalt's structures and spawn rules (try again with ./update.sh).")"
     elif ! curl -sSfL --proto '=https' -A "Mozilla/5.0" -o "$TMP/bds.zip" "$BDS_URL"; then
-        warn "Téléchargement du serveur officiel impossible : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)."
+        warn "$(m "Téléchargement du serveur officiel impossible : structures et règles d'apparition de Basalt (réessayez avec ./update.sh)." "Could not download the official server: using Basalt's structures and spawn rules (try again with ./update.sh).")"
     else
         mkdir -p "$TMP/bds"
         EXTRACTED=0
@@ -221,16 +240,16 @@ EOF
         fi
         V="$TMP/bds/behavior_packs/vanilla"
         if [ "$EXTRACTED" != 1 ]; then
-            warn "Impossible d'extraire les fichiers officiels (installez unzip : sudo apt install unzip)."
+            warn "$(m "Impossible d'extraire les fichiers officiels (installez unzip : sudo apt install unzip)." "Could not extract the official files (install unzip: sudo apt install unzip).")"
         fi
         if [ "$EXTRACTED" = 1 ] && [ "$WANT_PLANS" = 1 ]; then
             if [ -d "$V/structures" ]; then
                 rm -rf ./structures.new
                 mv "$V/structures" ./structures.new
                 mv ./structures.new ./structures
-                ok "Plans des structures installés ($(find structures -name '*.nbt' | wc -l) fichiers)."
+                ok "$(m "Plans des structures installés ($(find structures -name '*.nbt' | wc -l) fichiers)." "Structure templates installed ($(find structures -name '*.nbt' | wc -l) files).")"
             else
-                warn "Plans des structures introuvables dans le serveur officiel : structures faites à la main."
+                warn "$(m "Plans des structures introuvables dans le serveur officiel : structures faites à la main." "Structure templates not found in the official server: using hand-made structures.")"
             fi
         fi
         if [ "$EXTRACTED" = 1 ] && [ "$WANT_RULES" = 1 ]; then
@@ -238,10 +257,10 @@ EOF
             [ -f "$V/__brarchive/spawn_rules.brarchive" ] && cp "$V/__brarchive/spawn_rules.brarchive" ./spawn_rules/
             [ -d "$V/spawn_rules" ] && cp "$V"/spawn_rules/*.json ./spawn_rules/ 2>/dev/null
             if [ -n "$(ls -A ./spawn_rules 2>/dev/null)" ]; then
-                ok "Règles d'apparition installées ($(ls ./spawn_rules | wc -l) fichier(s))."
+                ok "$(m "Règles d'apparition installées ($(ls ./spawn_rules | wc -l) fichier(s))." "Spawn rules installed ($(ls ./spawn_rules | wc -l) file(s)).")"
             else
                 rmdir ./spawn_rules
-                warn "Règles d'apparition introuvables dans le serveur officiel : valeurs de Basalt."
+                warn "$(m "Règles d'apparition introuvables dans le serveur officiel : valeurs de Basalt." "Spawn rules not found in the official server: using Basalt's values.")"
             fi
         fi
         rm -rf "$TMP/bds"
@@ -257,16 +276,16 @@ if [ -d data ] && [ -z "${BASALT_NO_DATA_UPDATE:-}" ]; then
     INDEX=$(curl -sSfL --proto '=https' "$DATA_URL/index.json" 2>/dev/null || true)
     PAIRS=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"protocols":{\([^}]*\)}.*/\1/p' | tr ',' '\n' | tr -d '"')
     if [ -z "$PAIRS" ]; then
-        warn "Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées."
+        warn "$(m "Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées." "Up-to-date game data not found (bedrock-data): keeping the data shipped with Basalt.")"
     fi
     LATEST=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"latest":"\([0-9.]*\)".*/\1/p')
-    [ -z "$LATEST" ] || say "Données du jeu : dernière version sur bedrock-data, Minecraft $LATEST."
+    [ -z "$LATEST" ] || say "$(m "Données du jeu : dernière version sur bedrock-data, Minecraft $LATEST." "Game data: latest version on bedrock-data, Minecraft $LATEST.")"
     for PAIR in $PAIRS; do
         PROTO=${PAIR%%:*}; BDSV=${PAIR#*:}
         case "$PROTO$BDSV" in *[!0-9.]*) continue ;; esac
         STAMP="data/$PROTO/bedrock-data.txt"
         if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ]; then
-            say "Données du protocole $PROTO déjà à jour (Minecraft $BDSV)."
+            say "$(m "Données du protocole $PROTO déjà à jour (Minecraft $BDSV)." "Data for protocol $PROTO already up to date (Minecraft $BDSV).")"
             continue
         fi
         MANIFEST=$(curl -sSfL --proto '=https' "$DATA_URL/versions/$BDSV/manifest.json" 2>/dev/null || true)
@@ -282,9 +301,9 @@ if [ -d data ] && [ -z "${BASALT_NO_DATA_UPDATE:-}" ]; then
             mkdir -p "data/$PROTO/packets"
             cp "$TMP/packets-$PROTO"/* "data/$PROTO/packets/"
             printf '%s' "$BDSV" > "$STAMP"
-            ok "Données du jeu pour le protocole $PROTO (Minecraft $BDSV) : $GOT fichiers."
+            ok "$(m "Données du jeu pour le protocole $PROTO (Minecraft $BDSV) : $GOT fichiers." "Game data for protocol $PROTO (Minecraft $BDSV): $GOT files.")"
         else
-            warn "Données du protocole $PROTO incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées."
+            warn "$(m "Données du protocole $PROTO incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées." "Data for protocol $PROTO is incomplete on bedrock-data: keeping the data shipped with Basalt.")"
         fi
         rm -rf "$TMP/packets-$PROTO"
     done
@@ -298,14 +317,16 @@ if [ -f CHANGELOG.md ]; then
     esac
     NOTES=$(awk -v s="$SECTION" 'index($0, "## [" s "]") == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md | grep -v '^[[:space:]]*$' | head -n 25 || true)
     if [ -n "$NOTES" ]; then
-        say "Nouveautés :"
+        say "$(m "Nouveautés :" "What's new:")"
         printf '%s\n' "$NOTES"
-        say "(tout le journal : CHANGELOG.md)"
+        say "$(m "(tout le journal : CHANGELOG.md)" "(full changelog, in French: CHANGELOG.md)")"
     fi
 fi
 
-ok "Basalt $VERSION est prêt."
-say "Démarrer le serveur :   ./start.sh"
-if [ "$OS" = Darwin ]; then say "(ou double-cliquez sur Basalt.command dans le Finder)"; fi
-say "Mettre à jour plus tard : ./update.sh"
-say "Ports à ouvrir : 19132/tcp et 19140/udp"
+# Le choix de langue est gardé pour les mises à jour
+printf '%s\n' "$BLANG" > .basalt-lang 2>/dev/null || true
+ok "$(m "Basalt $VERSION est prêt." "Basalt $VERSION is ready.")"
+say "$(m "Démarrer le serveur :   ./start.sh" "Start the server:   ./start.sh")"
+if [ "$OS" = Darwin ]; then say "$(m "(ou double-cliquez sur Basalt.command dans le Finder)" "(or double-click Basalt.command in the Finder)")"; fi
+say "$(m "Mettre à jour plus tard : ./update.sh" "Update later:       ./update.sh")"
+say "$(m "Ports à ouvrir : 19132/tcp et 19140/udp" "Ports to open: 19132/tcp and 19140/udp")"

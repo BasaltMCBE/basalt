@@ -286,6 +286,7 @@ impl Server {
             }
             c.inv.open_window = WINDOW;
             c.inv.block_is_furnace = false;
+            c.inv.block_is_brewing = false;
             c.inv.block_pos = Some(pos);
             c.inv.ender_open = true;
             c.inv.block.slots = c.inv.ender.clone();
@@ -349,6 +350,10 @@ impl Server {
         w.vari32(pos.2);
         w.0.push(1);
         self.send(addr, ID_OPEN_SIGN, &w.0);
+        // (seul ce joueur, pour ce panneau, verra son texte accepté)
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.sign_edit = Some(pos);
+        }
     }
 
     /// Clic droit sur un panneau : on en réécrit le texte (pas accroupi, comme dans le jeu).
@@ -369,13 +374,23 @@ impl Server {
         let (Some(x), Some(y), Some(z)) = (bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at)) else { return };
         let pos = (x, y, z);
         let Some(tag) = crate::nbt::read_network(body, &mut at) else { return };
-        let Some(c) = self.clients.get(addr) else { return };
+        let Some(c) = self.clients.get_mut(addr) else { return };
         let near = (c.pos.0 - x as f32 - 0.5).powi(2) + (c.pos.1 - y as f32 - 0.5).powi(2) + (c.pos.2 - z as f32 - 0.5).powi(2) <= 10.0 * 10.0;
-        if !near || !c.mode.can_build() {
+        // Le serveur doit avoir ouvert l'éditeur de CE panneau chez CE joueur (il vient de le
+        // poser ou de cliquer dessus). Sans cela, un jeu modifié réécrivait n'importe quel
+        // panneau à dix blocs, sans passer par le clic que les plugins de protection surveillent.
+        let invited = c.sign_edit == Some(pos);
+        if !near || !c.mode.can_build() || !invited {
             return;
         }
-        // Le texte de la face avant (ou l'ancien champ « Text »)
-        let mut text = tag.get("FrontText").and_then(|f| f.str_of("Text")).or_else(|| tag.str_of("Text")).unwrap_or("").to_string();
+        let name = c.name.clone().unwrap_or_default();
+        // Le texte de la face avant (ou l'ancien champ « Text »), nettoyé : pas de caractère de
+        // contrôle hors retour à la ligne, quatre lignes et 256 caractères au plus, et les
+        // codes de couleur réservés aux opérateurs (comme dans le chat)
+        let raw = tag.get("FrontText").and_then(|f| f.str_of("Text")).or_else(|| tag.str_of("Text")).unwrap_or("").to_string();
+        let op = self.ops.is_op(&name);
+        let kept: String = raw.chars().filter(|c| (*c == '\n' || !c.is_control()) && (op || *c != '§')).take(256).collect();
+        let mut text = kept.split('\n').take(4).collect::<Vec<_>>().join("\n");
         if self.world.tiles.get(pos).map(|t| t.tile_type()) != Some(crate::block::TileType::Sign) {
             return;
         }

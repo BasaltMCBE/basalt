@@ -164,10 +164,9 @@ impl Server {
         let Some(key) = self.menus.keys().find(|k| k.rsplit('\t').next() == Some(id)).cloned() else { return };
         self.menu_settle(&key);
         let Some((title, size, free)) = self.menus.get(&key).map(|m| (m.title.clone(), m.slots.len(), m.free)) else { return };
-        if free && self.clients.values().any(|c| c.inv.menu.as_deref() == Some(key.as_str())) {
-            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw("§7Quelqu'un d'autre utilise déjà cet inventaire."));
-            return;
-        }
+        // (un inventaire libre s'ouvre à plusieurs : chacun voit ce que l'autre y change,
+        // voir `sync_block_viewers`)
+        let _ = free;
         let Some(chest) = self.data.as_ref().and_then(|d| d.default_state("minecraft:chest")) else { return };
         let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none()) else { return };
         // Au-dessus de sa tête, hors de sa vue ; sous ses pieds s'il est tout en haut du monde
@@ -214,6 +213,7 @@ impl Server {
             if let Some(c) = self.clients.get_mut(&addr) {
                 c.inv.open_window = WINDOW;
                 c.inv.block_is_furnace = false;
+            c.inv.block_is_brewing = false;
                 c.inv.block.slots = slots.clone();
                 c.inv.menu = Some(key);
                 at = c.inv.menu_blocks[0];

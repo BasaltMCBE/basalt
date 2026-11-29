@@ -366,7 +366,17 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 
 Actions : `joueur:sendMessage(texte)`, `joueur:kick(raison)`, `joueur:save()`,
 `joueur:give(objet, quantité)`, `joueur:setItemInHand(objet, quantité)` (remplace l'objet tenu
-en main ; sans objet, la main se vide).
+en main ; sans objet, la main se vide). Les deux acceptent des options pour donner à l'objet un
+nom et une description, qu'il garde ensuite partout (coffres, sol, sauvegardes) :
+
+```lua
+joueur:give("minecraft:diamond_sword", 1, {
+  name = "§bLame du nord",
+  lore = { "§7Forgée à l'enclume", "§7Ligne 2" },
+})
+```
+
+Un nom fait 50 caractères au plus, une description 16 lignes au plus.
 
 Effets : `joueur:addEffect(effet, secondes, niveau)`, `joueur:removeEffect(effet)` et
 `joueur:clearEffects()`. Le niveau commence à 1 ; sans durée, l'effet dure 30 secondes.
@@ -394,6 +404,8 @@ conduit_power, slow_falling, bad_omen, village_hero, darkness`.
 - La mort efface tous les effets ; ils ne survivent pas à une déconnexion.
 
 Regard et main : `joueur:getItemInHand()` (nom de l'objet tenu, vide si la main est vide),
+`joueur:getItemInHandName()` (le nom propre à cet objet, donné à l'enclume ou par un plugin ;
+vide s'il n'en a pas), `joueur:getItemInHandLore()` (ses lignes de description, dans une table),
 `joueur:getYaw()`, `joueur:getPitch()`, et `joueur:getDirection()` qui renvoie le décalage
 `dx, dy, dz` de la direction regardée parmi les six.
 
@@ -558,7 +570,8 @@ votre fonction décide. Un même inventaire verrouillé peut être ouvert chez p
 à la fois, et `setItem` le met à jour chez tous ceux qui le regardent.
 
 **Libre** avec `server.inventory("Coffre de guilde", 54, { free = true })` : les joueurs y
-prennent et y posent des objets comme dans un vrai coffre. Un seul joueur à la fois. Son
+prennent et y posent des objets comme dans un vrai coffre. Plusieurs joueurs peuvent l'ouvrir
+en même temps : chacun voit aussitôt ce que l'autre y change. Son
 contenu vit dans la mémoire du serveur : enregistrez-le vous-même dans `onClose` si vous
 voulez le retrouver après un redémarrage (voir « Fichiers et configuration »).
 
@@ -819,6 +832,31 @@ joueur:give("monserveur:rubis", 3)
 ```
 
 ou, dans la console et en jeu : `give Steve monserveur:rubis 3`.
+
+### Reconnaître un objet nommé
+
+Dans les événements qui portent un objet (`PlayerItemUseEvent`, `PlayerItemConsumeEvent`,
+`PlayerDropItemEvent`, `EntityItemPickupEvent`), `event:getItem()` donne aussi ce que l'objet
+a en propre : `customName` (texte vide s'il n'a pas de nom) et `lore` (table de lignes). On
+peut ainsi donner un rôle à un objet ordinaire sans en créer un nouveau :
+
+```lua
+local Baguettes = {}
+
+function Baguettes:onPlayerItemUse(event)
+  local objet = event:getItem()
+  if objet.name == "minecraft:stick" and objet.customName == "§dBaguette" then
+    event:getPlayer():sendMessage("§dZou !")
+  end
+end
+
+server.registerEvents(Baguettes)
+
+-- Ailleurs : joueur:give("minecraft:stick", 1, { name = "§dBaguette", lore = { "§7Clic droit" } })
+```
+
+Un joueur peut donner le même nom à un bâton sur une enclume, mais sans code de couleur :
+ils y sont retirés. Mettre une couleur dans le nom suffit donc à distinguer l'objet du plugin.
 
 ### Réagir quand l'objet est utilisé
 

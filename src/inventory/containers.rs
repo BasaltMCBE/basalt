@@ -45,11 +45,13 @@ inventory_type!(
 plain_inventory!(PlayerOffHandInventory);
 
 inventory_type!(
-    /// Grille de fabrication. Le jeu numérote ses cases 28 à 31 (grille 2×2 de l'inventaire)
-    /// et 32 à 40 (établi) : ces numéros sont gardés tels quels, les cases 0 à 27 ne servent pas.
+    /// Grille de fabrication et cases des ateliers. Le jeu numérote ces cases lui-même, et
+    /// ces numéros sont gardés tels quels : 3 tailleur de pierre, 4 et 5 échange, 14 et 15
+    /// table d'enchantement (objet, lapis), 28 à 31 grille 2×2 de l'inventaire, 32 à 40
+    /// établi, 51 à 53 table de forgeron (objet, matière, modèle). Les autres ne servent pas.
     CraftingGrid,
     "fabrication",
-    41
+    54
 );
 
 impl Inventory for CraftingGrid {
@@ -63,10 +65,10 @@ impl Inventory for CraftingGrid {
     fn slots_mut(&mut self) -> &mut [ItemStack] {
         &mut self.base.slots
     }
-    /// Seules les cases de la grille (28 à 40) reçoivent des objets, et les deux cases de
-    /// l'écran d'échange (4 et 5 : ce que le villageois demande).
+    /// Seules les cases de la grille (28 à 40) reçoivent des objets, les deux cases de
+    /// l'écran d'échange (4 et 5 : ce que le villageois demande) et celles des ateliers.
     fn accepts(&self, slot: usize, _item: &ItemStack) -> bool {
-        (28..=40).contains(&slot) || slot == 4 || slot == 5
+        (28..=40).contains(&slot) || matches!(slot, 1 | 2 | 3 | 4 | 5 | 9 | 10 | 11 | 14 | 15 | 16 | 17 | 51 | 52 | 53)
     }
 }
 

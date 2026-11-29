@@ -245,7 +245,7 @@ impl Server {
         let (food, saturation) = (meal.hunger as f32, meal.saturation);
         // Écouteurs : le repas peut être refusé (le jeu, qui l'a déjà mimé, retrouve son état)
         if self.plugins.listens("PlayerItemConsumeEvent") {
-            let item = self.clients.get(addr).map(|c| c.inv.held()).map(|h| self.item_json(h.id, 1)).unwrap_or(Json::Null);
+            let item = self.clients.get(addr).map(|c| c.inv.held()).map(|h| self.stack_json(&h, 1)).unwrap_or(Json::Null);
             let out = self.fire("PlayerItemConsumeEvent", vec![("player", self.name_json(addr)), ("item", item)]);
             if cancelled(&out) {
                 self.send_attributes(addr, false);
@@ -321,15 +321,27 @@ impl Server {
     /// Bruit du bloc que le joueur frappe en le minant : le jeu l'annonce au serveur, qui le
     /// rend à lui et à ceux qui sont autour (sans cela, personne ne l'entend).
     pub(super) fn relay_hit_sound(&mut self, addr: &SocketAddr, body: &[u8]) {
-        // [longueur du nom][nom]… : seul « hit » est relayé, tel quel
+        // [longueur du nom][nom]… : seul « hit » compte. Le paquet du joueur n'est pas renvoyé
+        // tel quel (fabriqué, il ferait quitter la partie à ceux qui le reçoivent) : le serveur
+        // refait le bruit lui-même, sur le bloc que ce joueur est en train de miner.
         if body.len() > 64 || body.get(..4) != Some(&[3, b'h', b'i', b't'][..]) {
             return;
         }
-        let at = match self.clients.get(addr) {
-            Some(c) if c.joined && c.dead.is_none() && c.mining.is_some() => c.pos,
+        let tick = self.tick;
+        let block = match self.clients.get_mut(addr) {
+            // (quatre fois par seconde au plus)
+            Some(c) if c.joined && c.dead.is_none() && tick.saturating_sub(c.hit_sound_at) >= 4 => match c.mining {
+                Some(p) => {
+                    c.hit_sound_at = tick;
+                    p
+                }
+                None => return,
+            },
             _ => return,
         };
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, body);
+        let state = self.world.get(block.0, block.1, block.2);
+        let centre = (block.0 as f32 + 0.5, block.1 as f32 + 0.5, block.2 as f32 + 0.5);
+        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with("hit", centre, state as i32, "", false, -1));
     }
 
     /// Le rot de fin de repas, pour le joueur et ceux qui le voient.
@@ -416,7 +428,7 @@ impl Server {
     fn mend(&mut self, addr: &SocketAddr, value: i32) -> i32 {
         let Some(c) = self.clients.get_mut(addr).filter(|c| c.joined && c.mode.takes_damage()) else { return value };
         let held = (c.inv.selected as usize).min(8);
-        let worn = |s: &&mut inventory::ItemStack| !s.is_empty() && s.damage > 0 && s.ench.level(crate::item::enchant::MENDING) > 0;
+        let worn = |s: &&mut inventory::ItemStack| !s.is_empty() && s.damage > 0 && crate::item::banner::enchants_of(s).level(crate::item::enchant::MENDING) > 0;
         let (main, armor, offhand) = (&mut c.inv.main.slots, &mut c.inv.armor.slots, &mut c.inv.offhand.slots);
         let Some(stack) = main.iter_mut().skip(held).take(1).chain(armor.iter_mut()).chain(offhand.iter_mut()).find(worn) else { return value };
         let repaired = (stack.damage as i32).min(value * 2);
@@ -517,6 +529,12 @@ impl Server {
                     }
                     let ticks = (seconds * 20.0).ceil().clamp(1.0, 6000.0);
                     // Un autre bloc était en cours : ses fissures s'effacent
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        // (un nouveau bloc : l'horloge de minage repart)
+                        if c.mining != Some((x, y, z)) || c.mining_since.map(|(at, _)| at != (x, y, z)).unwrap_or(true) {
+                            c.mining_since = Some(((x, y, z), Instant::now()));
+                        }
+                    }
                     let before = self.clients.get_mut(addr).and_then(|c| c.mining.replace((x, y, z)));
                     if let Some(p) = before.filter(|p| *p != (x, y, z)) {
                         let at = (p.0 as f32, p.1 as f32, p.2 as f32);
@@ -525,6 +543,15 @@ impl Server {
                     Some((bedrock::LEVEL_EVENT_START_BREAK, (x, y, z), (65535.0 / ticks) as i32))
                 }
                 18 => {
+                    // (éclats sur un bloc dont le début n'a pas été annoncé : le minage est
+                    // compté à partir de maintenant, pour ne pas refuser un joueur honnête)
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        let close = (x as f32 - me.0).abs() <= 8.0 && (y as f32 - me.1).abs() <= 8.0 && (z as f32 - me.2).abs() <= 8.0;
+                        if survival && close && c.mining != Some((x, y, z)) {
+                            c.mining = Some((x, y, z));
+                            c.mining_since = Some(((x, y, z), Instant::now()));
+                        }
+                    }
                     // Éclats : quatre fois par seconde au plus
                     let due = match self.clients.get_mut(addr) {
                         Some(c) if c.mining == Some((x, y, z)) && tick.saturating_sub(c.punched_at) >= 5 => {
@@ -668,7 +695,7 @@ impl Server {
                 let item = VanillaItems::get(&def.name);
                 let before = held;
                 // Solidité : une usure sur (niveau + 1) seulement
-                if self.mob_rng.below(held.ench.level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0 {
+                if self.mob_rng.below(crate::item::banner::enchants_of(&held).level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0 {
                     return;
                 }
                 let broke = crate::item::apply_wear(&mut held, item.as_ref(), usage);
