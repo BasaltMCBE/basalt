@@ -168,9 +168,18 @@ pub fn player_enchant_options(options: &[(u32, Vec<(u8, u8)>, u32)]) -> Vec<u8> 
     w.0
 }
 
-// (PlayerStartItemCooldown, le voile d'attente d'un objet dans la barre, n'est pas envoyé : sa
-// disposition n'a pas été relevée auprès du serveur officiel, et celle des bibliothèques du
-// protocole fait quitter la partie au jeu 1.26.65 — « paquet 142 illisible ».)
+pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 142;
+
+/// Voile d'attente d'un objet dans la barre. ESSAI NON VÉRIFIÉ : la disposition des bibliothèques
+/// du protocole (durée en entier variable) fait quitter la partie au jeu 1.26.65 — « paquet 142
+/// incomplet » ; la durée est donc écrite ici sur quatre octets. Envoyé pour la corne seulement.
+pub fn player_start_item_cooldown(category: &str, ticks: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(category);
+    w.i32(ticks);
+    w.0
+}
+
 pub const ID_ITEM_STACK_REQUEST: u32 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u32 = 148;
 
