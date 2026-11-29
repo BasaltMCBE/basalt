@@ -656,6 +656,9 @@ pub struct Server {
     /// Créatures (animaux) du monde
     mobs: HashMap<i64, mobs::Mob>,
     mob_rng: crate::world::generator::Rng,
+    /// Tailleur de pierre : par protocole, les numéros de recette du serveur officiel (ceux
+    /// que le jeu cite) et le nom de la recette
+    cut_ids: HashMap<i32, HashMap<u32, String>>,
     /// Limite de mémoire : plafond courant du cache de terrain, et tick du dernier avertissement
     memory_cap: usize,
     memory_warned: u64,
@@ -1108,6 +1111,7 @@ impl Server {
             npcs: HashMap::new(),
             mobs: HashMap::new(),
             mob_rng: mobs::mob_rng(),
+            cut_ids: HashMap::new(),
             memory_cap: usize::MAX,
             memory_warned: 0,
             mobs_refused: false,
@@ -9338,6 +9342,13 @@ impl Server {
                         if body.len() >= CACHE_FROM {
                             self.captured_ready.insert((protocol, *id), Arc::new(bedrock::encode_packet_with(*id, body, true, crate::utils::deflate::Level::Best)));
                         }
+                    }
+                }
+                // Recettes du tailleur de pierre : le jeu ne cite que leur numéro
+                if let (Some(d), Some(packet)) = (&self.data, found.get(&52)) {
+                    let ids = d.recipes.cut_net_ids(packet);
+                    if !ids.is_empty() {
+                        self.cut_ids.insert(protocol, ids);
                     }
                 }
                 self.captured.insert(protocol, found);

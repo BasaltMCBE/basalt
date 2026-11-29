@@ -47,7 +47,7 @@ impl Cut {
         if !(1.0..=64.0).contains(&count) {
             return None;
         }
-        Some(Cut { net_id: r.get("netId").and_then(|n| n.as_f64()).unwrap_or(-1.0) as i64, input, output: output.get("id")?.as_str()?.to_string(), count: count as u8 })
+        Some(Cut { id: r.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(), net_id: r.get("netId").and_then(|n| n.as_f64()).unwrap_or(-1.0) as i64, input, output: output.get("id")?.as_str()?.to_string(), count: count as u8 })
     }
 }
 
@@ -87,6 +87,8 @@ pub struct Craft {
 /// Recette du tailleur de pierre : un bloc en donne d'autres.
 #[derive(Debug, Clone)]
 struct Cut {
+    /// Nom de la recette dans les données du jeu (« minecraft:stonecutter_stone_slab »)
+    id: String,
     net_id: i64,
     input: Ingredient,
     output: String,
@@ -202,6 +204,15 @@ impl Recipes {
     /// Tailleur de pierre : ce que donne `input` (nom complet) pour la recette que le jeu
     /// désigne — par son numéro, ou à défaut par l'objet qu'il annonce. Renvoie (objet, quantité).
     pub fn stonecut(&self, net_id: u32, input: &str, announced: Option<&str>) -> Option<(String, u8)> {
+        self.stonecut_named(None, net_id, input, announced)
+    }
+
+    /// Idem, quand le numéro du jeu a pu être rattaché à une recette par son nom (voir
+    /// `cut_net_ids`) : c'est alors elle, et elle seule, si le bloc posé lui convient.
+    pub fn stonecut_named(&self, recipe: Option<&str>, net_id: u32, input: &str, announced: Option<&str>) -> Option<(String, u8)> {
+        if let Some(name) = recipe {
+            return self.cuts.iter().find(|c| c.id == name && c.input.accepts(input)).map(|c| (c.output.clone(), c.count));
+        }
         let fits = |c: &&Cut| c.input.accepts(input);
         let by_id = self.cuts.iter().filter(fits).find(|c| c.net_id == net_id as i64);
         let by_name = || {
@@ -217,6 +228,74 @@ impl Recipes {
             (None, _) => by_name()?,
         };
         Some((cut.output.clone(), cut.count))
+    }
+
+    /// Les numéros que le serveur officiel donne aux recettes du tailleur de pierre, lus dans
+    /// son paquet de recettes (celui que Basalt renvoie tel quel aux joueurs) : numéro → nom
+    /// de la recette. Le jeu ne cite que ce numéro quand on prend un résultat au tailleur.
+    ///
+    /// Dans le paquet (relevé du protocole 2225), une recette sans forme se termine par son
+    /// atelier (« stonecutter »), sa priorité, ce qui la débloque (un octet, un contexte, une
+    /// liste d'ingrédients : type, sorte, valeur, variante, quantité), puis son numéro. Son nom
+    /// est au début de l'entrée : le dernier nom de recette connu avant l'atelier.
+    pub fn cut_net_ids(&self, packet: &[u8]) -> HashMap<u32, String> {
+        let names: std::collections::HashSet<&[u8]> = self.cuts.iter().map(|c| c.id.as_bytes()).filter(|n| !n.is_empty()).collect();
+        let marker = b"\x0bstonecutter";
+        let mut out = HashMap::new();
+        let mut from = 0;
+        while let Some(found) = packet[from..].windows(marker.len()).position(|w| w == marker) {
+            let at = from + found;
+            from = at + marker.len();
+            // Le nom : en remontant, la première chaîne (longueur puis texte) qui est une recette
+            let name = (at.saturating_sub(600)..at).rev().find_map(|p| {
+                let len = *packet.get(p)? as usize;
+                let text = packet.get(p + 1..p + 1 + len)?;
+                (len > 0 && p + 1 + len <= at && names.contains(text)).then(|| String::from_utf8_lossy(text).to_string())
+            });
+            let Some(name) = name else { continue };
+            if let Some(id) = Self::trailing_net_id(packet, from) {
+                out.insert(id, name);
+            }
+        }
+        out
+    }
+
+    /// Le numéro qui termine une recette, lu à partir de la fin du nom de son atelier.
+    fn trailing_net_id(packet: &[u8], mut pos: usize) -> Option<u32> {
+        fn varint(d: &[u8], pos: &mut usize) -> Option<u32> {
+            let (mut value, mut shift) = (0u32, 0);
+            loop {
+                let byte = *d.get(*pos)?;
+                *pos += 1;
+                value |= ((byte & 0x7f) as u32) << shift;
+                if byte < 0x80 {
+                    return Some(value);
+                }
+                shift += 7;
+                if shift > 28 {
+                    return None;
+                }
+            }
+        }
+        fn skip_text(d: &[u8], pos: &mut usize) -> Option<()> {
+            let len = varint(d, pos)? as usize;
+            *pos = pos.checked_add(len).filter(|end| *end <= d.len())?;
+            Some(())
+        }
+        varint(packet, &mut pos)?; // priorité
+        pos += 3; // ce qui débloque la recette : trois octets (relevés : 01 00 01), puis ses ingrédients
+        let items = varint(packet, &mut pos)?;
+        if items > 8 {
+            return None;
+        }
+        for _ in 0..items {
+            pos += 1; // type d'ingrédient
+            skip_text(packet, &mut pos)?; // « name » ou « item_tag »
+            skip_text(packet, &mut pos)?; // l'objet ou la famille
+            varint(packet, &mut pos)?; // variante
+            varint(packet, &mut pos)?; // quantité
+        }
+        varint(packet, &mut pos)
     }
 
     /// Table de forgeron : l'objet obtenu avec ce modèle, cet objet et cette matière.
@@ -456,6 +535,18 @@ mod tests {
         assert_eq!(r.stonecut(2035, "minecraft:cobbled_deepslate", None).map(|c| c.0), Some("minecraft:chiseled_deepslate".to_string()));
         assert!(r.stonecut(2035, "minecraft:dirt", Some("minecraft:chiseled_deepslate")).is_none(), "mauvais bloc dans le tailleur");
         assert!(r.stonecut(u32::MAX, "minecraft:cobbled_deepslate", Some("minecraft:diamond_block")).is_none());
+        // Les numéros du serveur officiel, lus dans son paquet de recettes : un par recette
+        // du tailleur. Le 3323 relevé en jeu (pierre posée, deux objets pris) est une dalle.
+        let packet = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("2225").join("packets").join("crafting_data.bin");
+        if let Ok(packet) = std::fs::read(packet) {
+            let ids = r.cut_net_ids(&packet);
+            assert_eq!(ids.len(), cuts, "un numéro par recette du tailleur");
+            let names: std::collections::HashSet<&String> = ids.values().collect();
+            assert_eq!(names.len(), cuts, "aucune recette comptée deux fois");
+            let slab = r.stonecut_named(ids.get(&3323).map(|n| n.as_str()), 3323, "minecraft:stone", None);
+            assert_eq!(slab.as_ref().map(|s| s.1), Some(2), "{:?} : {:?}", ids.get(&3323), slab);
+            assert!(r.stonecut_named(ids.get(&3323).map(|n| n.as_str()), 3323, "minecraft:dirt", None).is_none());
+        }
         assert_eq!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:diamond_axe", "minecraft:netherite_ingot"), Some("minecraft:netherite_axe".to_string()));
         assert!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:iron_axe", "minecraft:netherite_ingot").is_none());
         // Eau + verrue du Nether : potion étrange (4) ; + poudre à canon : potion jetable

@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé : tailleur de pierre.** Le résultat ne se prenait pas : le jeu ne désigne la recette que par le numéro que lui donne le serveur officiel, et Basalt ne le connaissait pas. Ces numéros sont maintenant lus dans le paquet de recettes relevé auprès du serveur officiel (celui que Basalt renvoie aux joueurs), pour chaque protocole.
+
 - **`status` : fils d'exécution et limite de mémoire.** La commande affiche le nombre de fils d'exécution du serveur (et les cœurs de la machine), et la mémoire à côté de sa limite (`max-memory`), en rouge quand elle la dépasse. Sous Windows, la mémoire est maintenant mesurée : `status` l'affiche et la limite de mémoire s'y applique aussi.
 
 - **Alambic, suite.** La poudre de blaze remplit la jauge dès qu'elle est posée (comme dans le jeu), les flacons posés se voient sur le bloc, et la préparation finie s'entend.

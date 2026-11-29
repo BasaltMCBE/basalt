@@ -44,7 +44,9 @@ impl Server {
                 if input.is_empty() || input.count < times {
                     return None;
                 }
-                let (out, count) = data.recipes.stonecut(recipe, &name(&input)?, request.created.as_deref())?;
+                // Le jeu désigne la recette par le numéro que le serveur officiel lui donne
+                let named = self.cut_ids.get(&c.protocol).and_then(|ids| ids.get(&recipe)).map(|n| n.as_str());
+                let (out, count) = data.recipes.stonecut_named(named, recipe, &name(&input)?, request.created.as_deref())?;
                 let id = data.item(&out)?.id;
                 let total = count as u32 * times as u32;
                 if total > crate::item::max_stack_of(id) as u32 {
