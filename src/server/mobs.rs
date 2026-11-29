@@ -7571,10 +7571,7 @@ impl Server {
         if self.clients.get(addr).map(|c| c.inv.open_window != 0).unwrap_or(true) {
             return false;
         }
-        // Un seul joueur à la fois dans un même inventaire
-        if self.clients.values().any(|c| c.inv.block_mob == Some(id)) {
-            return false;
-        }
+        // (plusieurs joueurs peuvent regarder la même monture : voir `sync_block_viewers`)
         let Some(slots) = self.mob_inventory_view(id) else { return false };
         let llama = self.mobs.get(&id).map(|m| m.species == Species::Llama).unwrap_or(false);
         const WINDOW: u8 = 2;

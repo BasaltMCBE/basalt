@@ -6681,22 +6681,31 @@ impl Server {
         }
     }
 
-    /// Un joueur vient de changer le contenu du bloc qu'il regarde : les autres joueurs qui ont
-    /// le même bloc ouvert le voient aussitôt. (`watch_containers` rattrape tout le reste :
-    /// entonnoir, four qui cuit.)
+    /// Un joueur vient de changer le contenu de ce qu'il regarde (bloc, coffre d'une monture,
+    /// inventaire d'un plugin) : les autres joueurs qui ont le même écran ouvert le voient
+    /// aussitôt. (`watch_containers` rattrape le reste : entonnoir, four qui cuit.)
     fn sync_block_viewers(&mut self, addr: &SocketAddr) {
-        let Some(pos) = self.clients.get(addr).filter(|c| !c.inv.ender_open && c.inv.block_mob.is_none() && c.inv.menu.is_none()).and_then(|c| c.inv.block_pos) else { return };
-        let others: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.inv.block_pos == Some(pos) && !c.inv.ender_open).map(|(a, _)| *a).collect();
-        if others.is_empty() {
+        let Some(c) = self.clients.get(addr).filter(|c| !c.inv.ender_open) else { return };
+        let (pos, mob, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.menu.clone());
+        if pos.is_none() && mob.is_none() && menu.is_none() {
             return;
         }
-        let Some(now) = self.container_view(pos) else { return };
+        let others: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.menu == menu)
+            .map(|(a, _)| *a)
+            .collect();
         for other in others {
-            match self.clients.get_mut(&other) {
-                Some(c) if c.inv.block.slots != now => c.inv.block.slots = now.clone(),
-                _ => continue,
+            let before = self.clients.get(&other).map(|o| o.inv.block.slots.clone()).unwrap_or_default();
+            // (la vue est relue à la source ; les piles inchangées gardent leur numéro)
+            if !self.load_block_view(&other) {
+                continue;
             }
-            self.send_block_content(&other, &now);
+            let now = self.clients.get(&other).map(|o| o.inv.block.slots.clone()).unwrap_or_default();
+            if now != before {
+                self.send_block_content(&other, &now);
+            }
         }
     }
 

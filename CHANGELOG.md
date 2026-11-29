@@ -12,7 +12,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **Meule.** Un objet enchanté y perd ses enchantements (pas ses malédictions) et rend de l'expérience ; deux objets pareils s'y réparent l'un l'autre ; un livre enchanté redevient un livre.
 - Sons des ateliers : enclume, meule, tailleur de pierre, table de forgeron, table d'enchantement.
 - **Corrigé : un outil usé paraissait neuf après avoir été déplacé** dans un atelier (enclume, meule…). La réponse du serveur annonçait une usure nulle ; le jeu ne proposait alors plus de le réparer.
-- **Coffres partagés.** Plusieurs joueurs peuvent ouvrir le même coffre, tonneau, four, entonnoir… en même temps : chacun voit aussitôt ce que l'autre y change (avant, le second joueur était refusé).
+- **Coffres partagés.** Plusieurs joueurs peuvent ouvrir le même coffre, tonneau, four, entonnoir… en même temps : chacun voit aussitôt ce que l'autre y change (avant, le second joueur était refusé). De même pour le coffre d'une monture et les inventaires libres des plugins.
 - **Corrigé : les livres enchantés du menu créatif étaient vides.** Le serveur créait le livre sans ses enchantements ; l'enclume n'avait alors rien à poser.
 - **Enclume.** Renommer un objet, le réparer avec sa matière (un quart de solidité par unité), unir deux objets pareils, poser les enchantements d'un livre, contre des niveaux.
 - **Nom et description propres à un objet.** Un objet garde le nom donné à l'enclume, et une description (« lore »), partout : inventaire, coffres, objets au sol, sauvegardes (les anciennes restent lisibles). Commandes d'opérateur sur l'objet tenu : `/itemname <nom>` et `/lore <ligne 1|ligne 2>` (codes de couleur permis ; sans texte, le nom ou la description est retiré).

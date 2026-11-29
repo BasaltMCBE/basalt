@@ -568,7 +568,8 @@ votre fonction décide. Un même inventaire verrouillé peut être ouvert chez p
 à la fois, et `setItem` le met à jour chez tous ceux qui le regardent.
 
 **Libre** avec `server.inventory("Coffre de guilde", 54, { free = true })` : les joueurs y
-prennent et y posent des objets comme dans un vrai coffre. Un seul joueur à la fois. Son
+prennent et y posent des objets comme dans un vrai coffre. Plusieurs joueurs peuvent l'ouvrir
+en même temps : chacun voit aussitôt ce que l'autre y change. Son
 contenu vit dans la mémoire du serveur : enregistrez-le vous-même dans `onClose` si vous
 voulez le retrouver après un redémarrage (voir « Fichiers et configuration »).
 

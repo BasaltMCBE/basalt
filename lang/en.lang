@@ -135,7 +135,6 @@ say.§7Ce lit est occupé=§7This bed is occupied
 say.§7Vous ne pouvez dormir que la nuit=§7You can only sleep at night
 say.§7Votre lit a disparu ou est inaccessible=§7Your bed is missing or obstructed
 say.§e[Administration] §f{}=§e[Admin] §f{0}
-say.§7Quelqu'un d'autre utilise déjà cet inventaire.=§7Someone else is already using this inventory.
 say.§cCommande réservée aux joueurs=§cThis command is for players only
 say.Arrêt du serveur…=Server stopping…
 say.Serveur arrêté.=Server closed.
