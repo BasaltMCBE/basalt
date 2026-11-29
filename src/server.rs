@@ -6079,6 +6079,7 @@ impl Server {
             }
             if outcome.is_some() {
                 self.store_block_view(addr);
+                self.sync_block_viewers(addr);
                 // L'objet en main a pu changer (pile déplacée dans la barre)
                 self.show_held(addr);
                 // Table d'enchantement : l'objet posé a pu changer
@@ -6507,11 +6508,9 @@ impl Server {
         // (un coffre double s'ouvre toujours par sa première moitié, quelle que soit celle cliquée)
         let halves = if has_inventory { self.halves(pos) } else { vec![pos] };
         let pos = halves[0];
-        if has_inventory && self.clients.values().any(|c| c.inv.block_pos == Some(pos)) {
-            let text = crate::lang::phrase(&self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default(), "§7Quelqu'un d'autre utilise déjà ce bloc.");
-            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
-            return;
-        }
+        // Plusieurs joueurs peuvent regarder le même bloc, comme dans le jeu : chacun voit
+        // aussitôt ce que l'autre y change (voir `sync_block_viewers`)
+        let shared = has_inventory && self.clients.values().any(|c| c.inv.block_pos == Some(pos));
         let mut slots: Vec<inventory::ItemStack> = Vec::new();
         if has_inventory {
             // Numéros de pile propres au serveur : aucun risque de doublon avec ceux du joueur
@@ -6521,7 +6520,8 @@ impl Server {
                     Some(inv) => {
                         for i in 0..inv.slots().len() {
                             let mut s = inv.slots()[i];
-                            if !s.is_empty() {
+                            // (déjà regardé par un autre : les piles gardent le numéro qu'il connaît)
+                            if !s.is_empty() && (!shared || s.net_id == 0) {
                                 *next = if *next >= i32::MAX - 1 { 1_000_000_000 } else { *next + 1 };
                                 s.net_id = *next;
                                 inv.set_item(i, s);
@@ -6552,8 +6552,10 @@ impl Server {
         self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_block(WINDOW, screen, pos));
         if has_inventory {
             self.send_block_content(addr, &slots);
-            // Le couvercle s'ouvre, avec son bruit
-            self.lid(pos, true);
+            // Le couvercle s'ouvre, avec son bruit (une fois : il l'est déjà pour le second joueur)
+            if !self.lids.contains(&pos) {
+                self.lid(pos, true);
+            }
         }
     }
 
@@ -6676,6 +6678,25 @@ impl Server {
         self.container_store(pos, &slots);
         if let (Some(before), Some(after)) = (result_before, slots.get(2).copied()) {
             self.furnace_taken(addr, before, after);
+        }
+    }
+
+    /// Un joueur vient de changer le contenu du bloc qu'il regarde : les autres joueurs qui ont
+    /// le même bloc ouvert le voient aussitôt. (`watch_containers` rattrape tout le reste :
+    /// entonnoir, four qui cuit.)
+    fn sync_block_viewers(&mut self, addr: &SocketAddr) {
+        let Some(pos) = self.clients.get(addr).filter(|c| !c.inv.ender_open && c.inv.block_mob.is_none() && c.inv.menu.is_none()).and_then(|c| c.inv.block_pos) else { return };
+        let others: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.inv.block_pos == Some(pos) && !c.inv.ender_open).map(|(a, _)| *a).collect();
+        if others.is_empty() {
+            return;
+        }
+        let Some(now) = self.container_view(pos) else { return };
+        for other in others {
+            match self.clients.get_mut(&other) {
+                Some(c) if c.inv.block.slots != now => c.inv.block.slots = now.clone(),
+                _ => continue,
+            }
+            self.send_block_content(&other, &now);
         }
     }
 

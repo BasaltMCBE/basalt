@@ -886,6 +886,66 @@ fn player_data_belongs_to_the_server_not_to_a_world() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Deux joueurs ouvrent le même coffre : ce que l'un y pose, l'autre le voit aussitôt.
+#[test]
+fn two_players_share_an_open_chest() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-shared-chest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let chest_content = |c: &mut Client| loop {
+        let content = c.wait_for(49);
+        if content[0] == 2 {
+            break content;
+        }
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/give @s diamond 3");
+    steve.wait_for(9);
+    steve.wait_for(9);
+
+    // Les deux l'ouvrent : aucun n'est refusé
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(steve.wait_for(46), vec![2, 0, 0x02, 0x75, 0x02, 0x01]);
+    chest_content(&mut steve);
+    alex.game(30, &click, Some(0xff));
+    assert_eq!(alex.wait_for(46), vec![2, 0, 0x02, 0x75, 0x02, 0x01]);
+    let empty = chest_content(&mut alex);
+    assert_eq!(empty[1], 27);
+
+    // Steve y pose ses diamants : Alex reçoit le nouveau contenu sans rien demander
+    let mut request = vec![1, 0x05, 1, 1, 1, 3];
+    request.extend_from_slice(&[28, 0, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&[7, 0, 5, 0, 0, 0, 0]);
+    request.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &request, Some(0xff));
+    let answer = steve.wait_for(148);
+    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    let seen = chest_content(&mut alex);
+    assert!(seen.len() > empty.len(), "Alex doit voir les diamants de Steve");
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un coffre s'ouvre, reçoit un objet, et le garde pour la prochaine ouverture.
 #[test]
 fn a_chest_opens_and_keeps_what_is_put_in_it() {
