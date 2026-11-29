@@ -449,6 +449,9 @@ impl Server {
             s.archer = Some(*addr);
         }
         self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "", false, -1));
+        if kind.contains("wind_charge") {
+            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::player_start_item_cooldown("wind_charge", wait as i32));
+        }
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {
@@ -467,6 +470,11 @@ impl Server {
     /// le haut surtout pour qui la lance à ses pieds : le saut à la charge de vent).
     fn wind_burst(&mut self, at: (f32, f32, f32), archer: Option<SocketAddr>) {
         self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("wind_charge.burst", at, "", false, -1));
+        // (le souffle : la particule du jeu)
+        if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
+            let dim = self.world.generator().kind.dimension() as u8;
+            self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:wind_explosion_emitter"));
+        }
         self.vibrations.push((at, archer.map(mobs::Prey::Player), 30));
         if self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
             return;

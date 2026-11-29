@@ -138,10 +138,19 @@ mod tests {
         stand.inventory_mut().unwrap().set_item(4, ItemStack::new(3, 1, 4));
         stand.tick(&mut ctx);
         assert_eq!(stand.brewing(), Some((BREW_TIME, FUEL_USES - 1)));
+        // Le bloc montre ses flacons (cases 1 et 3), une seule fois tant que rien ne change
+        assert_eq!(stand.look_change(), Some((0b101, false)));
+        assert_eq!(stand.look_change(), None);
         assert!(stand.inventory().unwrap().get_item(4).unwrap().is_empty(), "la poudre est consommée");
         for _ in 0..BREW_TIME {
             stand.tick(&mut ctx);
         }
+        assert_eq!(stand.look_change(), Some((0b101, true)), "la préparation finie s'annonce");
+        // Seule, la poudre de blaze remplit déjà la jauge
+        let mut alone = BrewingTile::new();
+        alone.inventory_mut().unwrap().set_item(4, ItemStack::new(3, 2, 7));
+        alone.tick(&mut ctx);
+        assert_eq!((alone.brewing(), alone.inventory().unwrap().get_item(4).unwrap().count), (Some((0, FUEL_USES)), 1));
         let inv = stand.inventory().unwrap();
         assert_eq!((inv.get_item(1).unwrap().meta, inv.get_item(3).unwrap().meta), (4, 4), "les deux flacons sont changés");
         assert_eq!(inv.get_item(0).unwrap().count, 1, "une seule verrue pour tous les flacons");

@@ -23,12 +23,16 @@ pub struct BrewingTile {
     fuel: u32,
     /// Ingrédient de la préparation en cours : s'il change, elle s'arrête
     reagent: i16,
+    /// Flacons que le bloc montre (un bit par case ; 255 : pas encore montré)
+    shown: u8,
+    /// Une préparation vient de finir (pour son bruit)
+    brewed: bool,
 }
 
 impl BrewingTile {
     /// Alambic vide.
     pub fn new() -> BrewingTile {
-        BrewingTile { inventory: BaseInventory::new("alambic", 5), brew: 0, fuel: 0, reagent: 0 }
+        BrewingTile { inventory: BaseInventory::new("alambic", 5), brew: 0, fuel: 0, reagent: 0, shown: 255, brewed: false }
     }
 
     /// Ce que devient le flacon de cette case avec l'ingrédient présent.
@@ -63,6 +67,16 @@ impl Tile for BrewingTile {
 
     /// Un tick de préparation ; vrai si quelque chose a changé.
     fn tick(&mut self, ctx: &mut dyn TileContext) -> bool {
+        // La poudre de blaze est entamée dès qu'elle est posée : la jauge se remplit
+        let mut changed = false;
+        if self.fuel == 0 {
+            let powder = self.inventory.slots[4];
+            if !powder.is_empty() && ctx.name_of(powder.id).map(|n| n.trim_start_matches("minecraft:") == "blaze_powder").unwrap_or(false) {
+                self.inventory.set_item(4, ItemStack { count: powder.count - 1, ..powder });
+                self.fuel = FUEL_USES;
+                changed = true;
+            }
+        }
         let reagent = self.inventory.slots[0];
         let useful = (1..=3).any(|slot| self.result(slot, &*ctx).is_some());
         if self.brew > 0 {
@@ -85,26 +99,27 @@ impl Tile for BrewingTile {
                     }
                 }
                 self.inventory.set_item(0, ItemStack { count: reagent.count - 1, ..reagent });
+                self.brewed = true;
             }
             return true;
         }
-        if !useful {
-            return false;
-        }
-        // Une poudre de blaze n'est entamée que s'il y a quelque chose à préparer
-        if self.fuel == 0 {
-            let powder = self.inventory.slots[4];
-            let is_powder = !powder.is_empty() && ctx.name_of(powder.id).map(|n| n.trim_start_matches("minecraft:") == "blaze_powder").unwrap_or(false);
-            if !is_powder {
-                return false;
-            }
-            self.inventory.set_item(4, ItemStack { count: powder.count - 1, ..powder });
-            self.fuel = FUEL_USES;
+        if !useful || self.fuel == 0 {
+            return changed;
         }
         self.fuel -= 1;
         self.brew = BREW_TIME;
         self.reagent = reagent.id;
         true
+    }
+
+    fn look_change(&mut self) -> Option<(u8, bool)> {
+        let bottles = (1..=3).fold(0u8, |bits, slot| bits | ((!self.inventory.slots[slot].is_empty() as u8) << (slot - 1)));
+        let brewed = std::mem::take(&mut self.brewed);
+        if bottles == self.shown && !brewed {
+            return None;
+        }
+        self.shown = bottles;
+        Some((bottles, brewed))
     }
 
     /// Jauges de l'écran : (ticks restants de la préparation, préparations restantes).

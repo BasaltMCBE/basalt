@@ -84,8 +84,104 @@ fn packet_label(id: u32) -> &'static str {
     }
 }
 
+/// Mémoire et fils d'exécution du serveur sous Windows, demandés au système.
+#[cfg(windows)]
+mod win_process {
+    type Handle = *mut std::ffi::c_void;
+
+    /// `PROCESS_MEMORY_COUNTERS` (<psapi.h>)
+    #[repr(C)]
+    struct MemoryCounters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged: usize,
+        quota_paged: usize,
+        quota_peak_non_paged: usize,
+        quota_non_paged: usize,
+        pagefile: usize,
+        peak_pagefile: usize,
+    }
+
+    /// `THREADENTRY32` (<tlhelp32.h>)
+    #[repr(C)]
+    struct ThreadEntry {
+        size: u32,
+        usage: u32,
+        thread_id: u32,
+        owner_process_id: u32,
+        base_priority: i32,
+        delta_priority: i32,
+        flags: u32,
+    }
+
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+        fn GetCurrentProcessId() -> u32;
+        fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, size: u32) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
+        fn Thread32First(snapshot: Handle, entry: *mut ThreadEntry) -> i32;
+        fn Thread32Next(snapshot: Handle, entry: *mut ThreadEntry) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    /// Mémoire occupée (« working set »), en Mo.
+    pub fn memory_mb() -> Option<u64> {
+        let size = std::mem::size_of::<MemoryCounters>() as u32;
+        let mut counters = MemoryCounters { size, page_faults: 0, peak_working_set: 0, working_set: 0, quota_peak_paged: 0, quota_paged: 0, quota_peak_non_paged: 0, quota_non_paged: 0, pagefile: 0, peak_pagefile: 0 };
+        // SAFETY : le système écrit au plus `size` octets dans `counters`, qui a cette taille
+        let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+        (done != 0 && counters.working_set > 0).then(|| counters.working_set as u64 / (1024 * 1024))
+    }
+
+    /// Nombre de fils d'exécution du serveur : ceux de la liste du système qui lui appartiennent.
+    pub fn thread_count() -> Option<usize> {
+        const SNAP_THREADS: u32 = 0x4;
+        // SAFETY : fonctions du système appelées avec une structure de la taille annoncée ; la
+        // liste est refermée avant de sortir
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(SNAP_THREADS, 0);
+            if snapshot.is_null() || snapshot as isize == -1 {
+                return None;
+            }
+            let me = GetCurrentProcessId();
+            let mut entry = ThreadEntry { size: std::mem::size_of::<ThreadEntry>() as u32, usage: 0, thread_id: 0, owner_process_id: 0, base_priority: 0, delta_priority: 0, flags: 0 };
+            let mut count = 0usize;
+            let mut more = Thread32First(snapshot, &mut entry) != 0;
+            while more {
+                if entry.owner_process_id == me {
+                    count += 1;
+                }
+                more = Thread32Next(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+            (count > 0).then_some(count)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn memory_mb() -> Option<u64> {
+    win_process::memory_mb()
+}
+
+/// Nombre de fils d'exécution du serveur (Linux : lu dans /proc ; Windows : demandé au
+/// système ; pas mesuré ailleurs).
+fn thread_count() -> Option<usize> {
+    #[cfg(windows)]
+    {
+        win_process::thread_count()
+    }
+    #[cfg(not(windows))]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find(|l| l.starts_with("Threads:"))?.split_whitespace().nth(1)?.parse().ok()
+    }
+}
+
 /// Mémoire occupée par le serveur, en Mo (Linux : lue dans /proc ; macOS : demandée au noyau).
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn memory_mb() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
@@ -3426,6 +3522,14 @@ impl Server {
                 for t in targets {
                     let name = self.name_at(&t);
                     self.command_xp(&t, amount, levels);
+                    // (le tintement de l'expérience reçue)
+                    if amount > 0 {
+                        let at = self.clients.get(&t).map(|c| c.pos).unwrap_or((0.0, 0.0, 0.0));
+                        self.send(&t, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ORB, at, 0));
+                        if levels {
+                            self.send(&t, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_LEVELUP, at, 0x1000_0000, "", false, -1));
+                        }
+                    }
                     if levels {
                         self.reply(sender, &format!("{} niveau(x) d'expérience donné(s) à {}", amount, name));
                     } else {
@@ -3504,9 +3608,14 @@ impl Server {
                     format!("§6Charge : {}{:.1} ticks/s §7(objectif 20, pire retard {} ms)", color, tps, worst),
                     format!("§6Joueurs : §f{}/{} §7({} sessions de test, {} NetherNet)", self.players().len(), self.cfg.max_players, sessions.0, sessions.1),
                     format!("§6Réseau : §f{} Ko/s reçus, {} Ko/s envoyés §7({} et {} datagrammes/s)", rates.2 / 1024, rates.3 / 1024, rates.0, rates.1),
-                    match memory_mb() {
-                        Some(mb) => format!("§6Mémoire : §f{} Mo", mb),
-                        None => "§6Mémoire : §7non mesurée sur ce système".to_string(),
+                    match (memory_mb(), self.cfg.max_memory_mb) {
+                        (Some(mb), 0) => format!("§6Mémoire : §f{} Mo §7(sans limite)", mb),
+                        (Some(mb), limit) => format!("§6Mémoire : {}{} Mo §7(limite {} Mo, max-memory)", if mb > limit { "§c" } else { "§f" }, mb, limit),
+                        (None, _) => "§6Mémoire : §7non mesurée sur ce système".to_string(),
+                    },
+                    match thread_count() {
+                        Some(n) => format!("§6Fils d'exécution : §f{} §7({} cœurs sur cette machine)", n, std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1)),
+                        None => format!("§6Fils d'exécution : §7non mesurés sur ce système ({} cœurs)", std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1)),
                     },
                     format!("§6Monde : §f{} blocs modifiés, {} blocs à données (coffres, fours…)", self.world.edit_count(), self.world.tiles.len()),
                     format!("§6Plugins : §f{} §7— vérification des logins : {} fil(s), {} en attente", self.plugins.catalog().plugins.len(), self.logins.threads, self.logins.pending),
@@ -9472,6 +9581,11 @@ impl Server {
             let flips = self.world.tiles.tick(&mut ctx);
             for (pos, lit) in flips {
                 self.furnace_lit(pos, lit);
+            }
+            // Alambics : les flacons posés se voient sur le bloc, la préparation finie s'entend
+            let looks = std::mem::take(&mut self.world.tiles.looks);
+            for (pos, bottles, brewed) in looks {
+                self.show_brewing_stand(pos, bottles, brewed);
             }
         }
         self.portals_tick();

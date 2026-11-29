@@ -630,8 +630,8 @@ pub fn beard(near: &[(f64, i32)], y: i32) -> f64 {
 
 /// Seuil des entrées de grottes : le bruit doit descendre sous son opposé pour ouvrir le sol
 /// (0,37 dans le jeu ; un peu moins ici, où il n'y a ni ravins ni aquifères pour ouvrir le
-/// sous-sol autrement : 2 % de la surface environ, une entrée tous les vingt chunks)
-const ENTRANCE_BIAS: f64 = 0.30;
+/// sous-sol autrement : 1 % de la surface environ)
+const ENTRANCE_BIAS: f64 = 0.345;
 const CELL_W: i32 = 4;
 const CELL_H: i32 = 8;
 const GRID_Y: usize = ((MAX_Y - MIN_Y + 1) / CELL_H) as usize + 1;
@@ -811,6 +811,15 @@ impl Vanilla {
         self.caves(x, y, z, (top - y) as f64) < 0.03
     }
 
+    /// Une grotte perce-t-elle la surface dans cette colonne (ou juste à côté) ? `top` : le sol
+    /// prévu par le relief.
+    fn opens_at(&self, x: i32, z: i32, top: i32) -> bool {
+        if top < SEA_LEVEL + 3 {
+            return false;
+        }
+        [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)].iter().any(|(dx, dz)| [1, 3, 6].iter().any(|d| self.caves(x + dx, top - d, z + dz, *d as f64) < 0.04))
+    }
+
     /// Valeur des grottes (négative : vide). `depth` : profondeur sous le relief prévu.
     fn caves(&self, x: i32, y: i32, z: i32, depth: f64) -> f64 {
         if y < MIN_Y + 6 {
@@ -821,9 +830,11 @@ impl Vanilla {
         // Entrées : de grandes ouvertures qui percent la surface et descendent rejoindre les
         // grottes (le bruit « cave_entrance » du jeu : plus larges en profondeur, où s'ajoute
         // jusqu'à 0,3 entre y = 30 et y = -10). Sans elles, aucune grotte ne se voyait d'en haut.
+        // (la bouche est plus étroite que la grotte : le seuil se durcit dans les huit derniers blocs)
+        let mouth = ((8.0 - depth) / 8.0).clamp(0.0, 1.0) * 0.12;
         // (un grain plus fin par-dessus : sans lui, les parois sont des pentes trop régulières)
         let rough = self.noodle_a.sample(fx * 7.0, fy * 5.0, fz * 7.0) * 0.07;
-        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3 + rough;
+        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3 + rough + mouth;
         open = open.min(entrance);
         // Grandes cavités (« fromage »), seulement en profondeur
         if depth > 10.0 {
@@ -1832,6 +1843,11 @@ impl Vanilla {
             if top < SEA_LEVEL - if biome == B::MangroveSwamp { 3 } else { 0 } || top + 32 > MAX_Y || biome.ocean() || matches!(biome, B::River | B::FrozenRiver | B::Beach | B::Desert | B::StonyShore) {
                 continue;
             }
+            // Pas d'arbre au-dessus d'une entrée de grotte : il flotterait dans le vide. Le
+            // calcul ne dépend que de la position, pour que le chunk et ses voisins soient d'accord.
+            if self.opens_at(x, z, self.column_top_with(x, z, pads)) {
+                continue;
+            }
             let kind = match biome {
                 B::Forest | B::WindsweptForest => {
                     if roll % 5 == 0 {
@@ -2443,8 +2459,8 @@ mod tests {
         }
         let share = open as f64 / land.max(1) as f64;
         println!("colonnes ouvertes : {} sur {} ({:.2} %), chunks avec une ouverture : {} sur 432", open, land, share * 100.0, chunks_with);
-        assert!(share > 0.004 && share < 0.06, "{:.2} % de la surface ouverte", share * 100.0);
-        assert!(chunks_with >= 20, "{} chunks avec une ouverture", chunks_with);
+        assert!(share > 0.002 && share < 0.06, "{:.2} % de la surface ouverte", share * 100.0);
+        assert!(chunks_with >= 8, "{} chunks avec une ouverture", chunks_with);
     }
 
     /// Pour regarder une entrée de grotte : coupes verticales du premier chunk percé trouvé

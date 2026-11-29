@@ -20,6 +20,9 @@ pub struct TileMap {
     decor: std::collections::HashSet<Pos>,
     /// Modifié depuis le dernier enregistrement
     pub dirty: bool,
+    /// Alambics dont l'apparence a changé pendant le dernier tick : (position, flacons posés,
+    /// préparation finie). Le serveur les montre aux joueurs, puis vide la liste.
+    pub looks: Vec<(Pos, u8, bool)>,
 }
 
 impl TileMap {
@@ -95,6 +98,9 @@ impl TileMap {
         for (pos, tile) in self.tiles.iter_mut() {
             let before = tile.lit();
             changed |= tile.tick(ctx);
+            if let Some((bottles, brewed)) = tile.look_change() {
+                self.looks.push((*pos, bottles, brewed));
+            }
             if let Some(now) = tile.lit().filter(|now| Some(*now) != before) {
                 flips.push((*pos, now));
             }

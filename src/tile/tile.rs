@@ -51,6 +51,12 @@ pub trait Tile {
         None
     }
 
+    /// Apparence du bloc qui vient de changer : (flacons posés sur l'alambic, un bit par
+    /// flacon ; une préparation vient de finir). None : rien à montrer de neuf.
+    fn look_change(&mut self) -> Option<(u8, bool)> {
+        None
+    }
+
     /// Four allumé (vrai) ou éteint ; None pour ce qui n'est pas un four.
     fn lit(&self) -> Option<bool> {
         None

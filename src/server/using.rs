@@ -44,6 +44,8 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.horn_at = tick;
                 }
+                // (le voile d'attente sur la corne, dans la barre d'objets)
+                self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::player_start_item_cooldown("goat_horn", HORN_COOLDOWN as i32));
             }
             _ => return false,
         }
@@ -137,6 +139,28 @@ impl Server {
                 self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1 + dy, pos.2, air), None);
                 break;
             }
+        }
+    }
+
+    /// Un alambic change d'apparence : ses flacons posés (un bit par bras), et le bruit d'une
+    /// préparation qui s'achève.
+    pub(super) fn show_brewing_stand(&mut self, pos: (i32, i32, i32), bottles: u8, brewed: bool) {
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let shown = self.data.as_ref().and_then(|d| {
+            if d.block_name(state) != Some("minecraft:brewing_stand") {
+                return None;
+            }
+            let bit = |n: u8| Prop::Int(((bottles >> n) & 1) as i32);
+            d.with_props(state, &[("brewing_stand_slot_a_bit", bit(0)), ("brewing_stand_slot_b_bit", bit(1)), ("brewing_stand_slot_c_bit", bit(2))])
+        });
+        if let Some(new) = shown.filter(|new| *new != state) {
+            if self.world.set(pos.0, pos.1, pos.2, new) {
+                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, new), None);
+            }
+        }
+        if brewed {
+            let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("potion.brewed", at, "", false, -1));
         }
     }
 

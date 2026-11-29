@@ -168,6 +168,17 @@ pub fn player_enchant_options(options: &[(u32, Vec<(u8, u8)>, u32)]) -> Vec<u8> 
     w.0
 }
 
+/// PlayerStartItemCooldown : le voile qui se vide sur l'objet dans la barre (corne de chèvre,
+/// charge de vent…). `category` : la famille d'objets du jeu (« goat_horn ») ; durée en ticks.
+/// Disposition de BedrockProtocol : un texte, puis un entier.
+pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 142;
+pub fn player_start_item_cooldown(category: &str, ticks: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(category);
+    w.vari32(ticks);
+    w.0
+}
+
 pub const ID_ITEM_STACK_REQUEST: u32 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u32 = 148;
 
