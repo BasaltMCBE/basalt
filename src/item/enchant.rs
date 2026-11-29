@@ -231,3 +231,185 @@ mod tests {
         assert!(both.windows(6).any(|w| w == b"Damage") && both.windows(4).any(|w| w == b"ench"));
     }
 }
+
+// ---- Table d'enchantement ---------------------------------------------------------------
+
+/// Facilité d'un objet à recevoir des enchantements à la table (0 : il n'en reçoit pas).
+/// Valeurs du jeu, par matière. Nom sans `minecraft:`.
+pub fn enchantability(short: &str) -> u32 {
+    let armor = ["_helmet", "_chestplate", "_leggings", "_boots"].iter().any(|t| short.ends_with(t));
+    let tool = ["_sword", "_axe", "_pickaxe", "_shovel", "_hoe"].iter().any(|t| short.ends_with(t));
+    let material = short.split('_').next().unwrap_or("");
+    match short {
+        "book" | "bow" | "crossbow" | "trident" | "fishing_rod" => 1,
+        "turtle_helmet" => 9,
+        _ if tool => match material {
+            "wooden" | "netherite" => 15,
+            "stone" => 5,
+            "iron" => 14,
+            "golden" => 22,
+            "diamond" => 10,
+            "copper" => 13,
+            _ => 0,
+        },
+        _ if armor => match material {
+            "leather" | "netherite" => 15,
+            "chainmail" => 12,
+            "iron" => 9,
+            "golden" => 25,
+            "diamond" => 10,
+            "copper" => 8,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Chances relatives d'un enchantement à la table (0 : trésor, jamais proposé par la table).
+pub fn table_weight(id: u8) -> u32 {
+    match id {
+        0 | 9 | 15 | 19 | 34 => 10,
+        1 | 2 | 4 | 10 | 11 | 12 | 17 | 31 | 35 => 5,
+        3 | 6 | 7 | 8 | 13 | 14 | 18 | 20 | 21 | 23 | 24 | 29 | 30 | 33 => 2,
+        5 | 16 | 22 | 32 => 1,
+        _ => 0,
+    }
+}
+
+/// Puissance qu'il faut pour obtenir cet enchantement à ce niveau : (minimum, maximum).
+pub fn table_power(id: u8, level: u8) -> (u32, u32) {
+    let l = level.max(1) as u32 - 1;
+    let range = |min: u32, span: u32| (min, min + span);
+    match id {
+        0 => range(1 + l * 11, 11),
+        1 => range(10 + l * 8, 8),
+        2 => range(5 + l * 6, 6),
+        3 => range(5 + l * 8, 8),
+        4 => range(3 + l * 6, 6),
+        5 => range(10 + l * 20, 50),
+        6 => range(10 + l * 10, 30),
+        7 => range(10 + l * 10, 15),
+        8 => range(1, 40),
+        9 => range(1 + l * 11, 20),
+        10 | 11 => range(5 + l * 8, 20),
+        12 | 13 => range(5 + l * 20, 50),
+        14 | 18 | 23 | 24 => range(15 + l * 9, 50),
+        15 => range(1 + l * 10, 50),
+        16 => range(15, 50),
+        17 => range(5 + l * 8, 50),
+        19 => range(1 + l * 10, 15),
+        20 => range(12 + l * 20, 25),
+        21 | 22 | 33 => range(20, 30),
+        29 => range(1 + l * 8, 20),
+        30 => (17 + l * 7, 50),
+        31 => (12 + l * 7, 50),
+        32 => (25, 50),
+        34 => (1 + l * 10, 50),
+        35 => (12 + l * 20, 50),
+        _ => (u32::MAX, 0),
+    }
+}
+
+/// Niveaux demandés par les trois propositions de la table, selon le nombre de bibliothèques
+/// autour (15 au plus). `roll(n)` : un nombre de 0 à n − 1.
+pub fn table_levels(bookshelves: u32, roll: &mut dyn FnMut(u32) -> u32) -> [u32; 3] {
+    let b = bookshelves.min(15);
+    let base = roll(8) + 1 + b / 2 + roll(b + 1);
+    [(base / 3).max(1), base * 2 / 3 + 1, base.max(b * 2)]
+}
+
+/// Les enchantements que donne la table à cet objet (nom sans `minecraft:`) pour une
+/// proposition de ce niveau, à la manière du jeu : la puissance dépend du niveau et de la
+/// matière, le premier enchantement est tiré selon les chances de chacun, puis d'autres
+/// s'ajoutent de moins en moins souvent, jamais deux qui s'excluent.
+pub fn table_roll(short: &str, level: u32, roll: &mut dyn FnMut(u32) -> u32) -> Vec<(u8, u8)> {
+    let ease = enchantability(short);
+    if ease == 0 || level == 0 {
+        return Vec::new();
+    }
+    let power = level + 1 + roll(ease / 4 + 1) + roll(ease / 4 + 1);
+    // (± 15 %)
+    let swing = (roll(1000) as f32 + roll(1000) as f32) / 1000.0 - 1.0;
+    let mut power = ((power as f32) * (1.0 + swing * 0.15)).round().max(1.0) as u32;
+    let book = short == "book";
+    let mut pool: Vec<(u8, u8)> = ENCHANTS
+        .iter()
+        .filter(|e| table_weight(e.0) > 0 && (book || fits(e.0, short)))
+        .filter_map(|e| (1..=e.2).rev().find(|l| (table_power(e.0, *l).0..=table_power(e.0, *l).1).contains(&power)).map(|l| (e.0, l)))
+        .collect();
+    let mut out: Vec<(u8, u8)> = Vec::new();
+    loop {
+        let total: u32 = pool.iter().map(|e| table_weight(e.0)).sum();
+        if total == 0 || out.len() >= super::Ench::MAX {
+            break;
+        }
+        let mut pick = roll(total);
+        let chosen = pool.iter().copied().find(|e| {
+            let w = table_weight(e.0);
+            if pick < w {
+                true
+            } else {
+                pick -= w;
+                false
+            }
+        });
+        let Some(chosen) = chosen else { break };
+        out.push(chosen);
+        pool.retain(|e| e.0 != chosen.0 && !conflict(e.0, chosen.0));
+        // Un enchantement de plus ? De moins en moins probable.
+        if roll(50) > power {
+            break;
+        }
+        power /= 2;
+    }
+    out
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    /// Suite de nombres reproductible pour les tests.
+    fn dice(seed: u32) -> impl FnMut(u32) -> u32 {
+        let mut s = seed.max(1);
+        move |n| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            if n == 0 {
+                0
+            } else {
+                s % n
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_respects_the_rules_of_the_game() {
+        for seed in 1..400 {
+            let mut roll = dice(seed);
+            let levels = table_levels(15, &mut roll);
+            assert!(levels[0] >= 1 && levels[2] == 30 && levels[0] <= levels[2], "{:?}", levels);
+            for item in ["diamond_sword", "iron_pickaxe", "golden_helmet", "bow", "book", "fishing_rod", "trident", "crossbow"] {
+                let got = table_roll(item, levels[2], &mut roll);
+                assert!(!got.is_empty(), "{} au niveau 30 : au moins un enchantement", item);
+                for (i, (id, level)) in got.iter().enumerate() {
+                    let max = ENCHANTS.iter().find(|e| e.0 == *id).unwrap().2;
+                    assert!(*level >= 1 && *level <= max, "{} : niveau {} de {}", item, level, enchant_name(*id));
+                    assert!(table_weight(*id) > 0, "{} : pas de trésor à la table ({})", item, enchant_name(*id));
+                    assert!(item == "book" || fits(*id, item), "{} ne reçoit pas {}", item, enchant_name(*id));
+                    for (other, _) in &got[..i] {
+                        assert!(other != id && !conflict(*other, *id), "{} : {} et {} s'excluent", item, enchant_name(*other), enchant_name(*id));
+                    }
+                }
+            }
+            // Sans bibliothèque : 8 niveaux au plus
+            assert!(table_levels(0, &mut roll)[2] <= 8);
+        }
+        // Ce qui ne s'enchante pas
+        let mut roll = dice(7);
+        assert!(table_roll("stick", 30, &mut roll).is_empty());
+        assert!(table_roll("diamond_sword", 0, &mut roll).is_empty());
+        assert_eq!(enchantability("golden_chestplate"), 25);
+    }
+}

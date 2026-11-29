@@ -9,6 +9,24 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ateliers.** Quatre écrans de plus s'ouvrent et travaillent :
+  - **Table d'enchantement** : trois propositions selon l'objet, sa matière et les bibliothèques autour (15 au plus, à deux blocs, rien entre elles et la table) ; chacune coûte 1, 2 ou 3 niveaux et autant de lapis-lazuli. Les enchantements viennent des règles du jeu (puissance, chances de chacun, exclusions, pas de trésor comme raccommodage) ; un livre devient un livre enchanté. Les propositions ne changent qu'après un enchantement, comme dans le jeu.
+  - **Alambic** : poudre de blaze (une pour vingt préparations), ingrédient, jusqu'à trois flacons ; vingt secondes par préparation, d'après les recettes du jeu (potions, potions jetables et persistantes). Un flacon vide se remplit sur de l'eau.
+  - **Tailleur de pierre** : les 354 recettes du jeu.
+  - **Table de forgeron** : passage du diamant à la netherite (l'objet garde son usure et ses enchantements). Les ornements d'armure ne sont pas gérés.
+
+  Le serveur recalcule chaque résultat lui-même et vérifie que les cases ont perdu ce qu'il faut. Restent à faire : enclume, meule, métier à tisser.
+- **Corrigé : objets rendus à la fermeture d'un écran.** Un outil laissé dans la grille de fabrication ou au bout du curseur revenait neuf et sans enchantements dans le sac ; il revient tel quel.
+
+## [0.1.0] — 2026-11-29
+
+- **Corrigé : lit posé à moitié.** Un lit ne se pose plus quand la case de sa tête est occupée (fleur, bloc, autre lit…) : seul le pied apparaissait. Comme dans le jeu, la pose est refusée et le joueur garde son lit.
+- **Corrigé : lit rouge un instant** ([#3](https://github.com/BasaltMCBE/basalt/issues/3)). La couleur d'un lit posé part dans le même tick que le bloc, juste après lui (pied et tête) : un lit bleu ou blanc ne paraît plus rouge le temps d'un tick.
+- **Corrigé : devenir opérateur en jeu** ([#4](https://github.com/BasaltMCBE/basalt/issues/4)). Un joueur connecté que l'on passe opérateur (`op`, console ou jeu) reçoit tout de suite ses nouvelles permissions : le « / » du chat et les commandes apparaissent sans se reconnecter, et `deop` les retire de même. Les opérateurs ont désormais les permissions et le niveau de commandes d'opérateur dès leur entrée (ils étaient toujours annoncés comme membres). `op zoumi` vise aussi le joueur « Zoumi » connecté (majuscules ignorées).
+- **Corrigé : tailles de pile** ([#5](https://github.com/BasaltMCBE/basalt/issues/5)). Le serveur suit désormais la taille de pile que donnent les données du jeu (`max_stack_size` dans `item_components.nbt`) ; ses propres règles ne servent plus qu'aux objets que ce fichier ne décrit pas. En créatif, la charge de vent (64, et non 16), les sacs et les lances (1, et non 64) se prennent normalement. Un test compare les règles du serveur aux données du jeu, pour qu'un objet ajouté par une version du jeu ne puisse plus avoir une taille fausse sans qu'on le voie.
+
+## [0.0.9] — 2026-11-29
+
 - **Nouvelle version de Basalt.** Au démarrage, le serveur demande à GitHub la dernière version publiée ; si elle est plus récente, la console l'annonce avec le lien vers ses nouveautés, la commande de mise à jour (`./update.sh` ou `Mettre-a-jour.cmd`) et le guide. Les compilations de la branche dev ne sont pas comparées. `server.check-updates: false` dans `basalt.yml` l'arrête.
 - **Mises à jour des plugins.** Le serveur demande au catalogue du site de Basalt (au démarrage et après `reload`, sur un fil à part) si une version plus récente d'un plugin installé est publiée, et le signale dans la console et dans l'onglet État du tableau de bord, avec le lien vers le plugin. Rien n'est installé automatiquement. `plugins.check-updates: false` dans `basalt.yml` l'arrête ; l'API renvoie la liste dans `/v1/status` (`plugin_updates`).
 - **Plugins livrés.** Un nouveau serveur ne reçoit plus EasyEdit : il rejoint MultiWorld et Gardien parmi les plugins d'exemple (`examples/plugins/`), à copier dans `plugins/` pour s'en servir. Seul Archipel est encore fourni. Sur un serveur existant, EasyEdit reste en place (il n'est simplement plus mis à jour).
@@ -34,6 +52,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **Buissons de baies sauvages** : ils naissent poussés, avec leurs baies, comme dans le jeu. Ils étaient générés à leur tout premier stade : ni baies à cueillir, ni piqûres.
 - Plugins : `server.blockState` (et donc `setBlock`) accepte un état précis, `"minecraft:sweet_berry_bush[growth=3]"`.
 - Tests : le test du quota disque des plugins ne dépend plus de la vitesse de la machine (il échouait parfois, machine chargée).
+
 ## [0.0.8] — 2026-11-28
 
 - Le dépôt passe dans l'organisation GitHub **BasaltMCBE** : `https://github.com/BasaltMCBE/basalt`. `get.sh`, `update.sh`, le README et le guide d'installation pointent vers la nouvelle adresse ; les installations existantes continuent de se mettre à jour (GitHub redirige l'ancienne).

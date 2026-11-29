@@ -25,7 +25,9 @@ mod tool;
 pub use self::armor::Armor;
 pub use self::consumable::{Food, EAT_TICKS};
 pub use self::durable::{apply_wear, Usage};
-pub use self::vanilla_items::VanillaItems;
+pub use self::vanilla_items::{set_game_stack_sizes, VanillaItems};
+#[cfg(test)]
+pub(crate) use self::vanilla_items::stack_rule;
 pub use self::item::{BaseItem, BlockItem, FoodValues, GenericItem, Item};
 pub use self::stack::{Ench, ItemStack, MAX_STACK};
 pub use self::tool::{Tool, ToolTier, ToolType};

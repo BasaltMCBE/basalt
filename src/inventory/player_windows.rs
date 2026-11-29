@@ -44,6 +44,8 @@ pub struct PlayerWindows {
     pub trade_mob: Option<i64>,
     /// Le bloc ouvert est un four (ingrédient, combustible, résultat)
     pub block_is_furnace: bool,
+    /// Le bloc ouvert est un alambic (ingrédient, trois flacons, poudre de blaze)
+    pub block_is_brewing: bool,
     /// Inventaire créé par un plugin, ouvert à la place de celui d'un bloc
     pub menu: Option<String>,
     /// Les faux coffres montrés au joueur pour afficher cet inventaire
@@ -80,6 +82,7 @@ impl PlayerWindows {
             block_mob_carpet: false,
             trade_mob: None,
             block_is_furnace: false,
+            block_is_brewing: false,
             menu: None,
             menu_blocks: Vec::new(),
             menu_due: None,
@@ -233,6 +236,13 @@ impl PlayerWindows {
     pub fn create_kind(&mut self, id: i16, meta: u16, count: u8) {
         let net_id = self.fresh_net_id();
         self.created.set_item(0, ItemStack { id, count: count.min(MAX_STACK).min(crate::item::max_stack_of(id)), net_id, meta, damage: 0, ench: Default::default() });
+    }
+
+    /// Place dans l'emplacement de création un objet complet (variante, usure, enchantements) :
+    /// le résultat d'un atelier.
+    pub fn create_stack(&mut self, stack: ItemStack) {
+        let net_id = self.fresh_net_id();
+        self.created.set_item(0, ItemStack { net_id, count: stack.count.min(MAX_STACK), ..stack });
     }
 
     /// Jette ce qui reste dans l'emplacement de création.

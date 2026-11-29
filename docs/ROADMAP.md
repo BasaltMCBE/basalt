@@ -34,7 +34,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Carte en direct dans le tableau de bord, avec changement d'un bloc et téléportation d'un clic
 - [x] Carte en relief : terrain en cubes, boîtes et noms des joueurs et des créatures
 - [ ] Carte : outils d'édition (sélection, remplir, sphère, copier-coller, structures enregistrées)
-- [ ] Site de Basalt à héberger (présentation, téléchargements, documentation, gestion des serveurs)
+- [x] Site de Basalt (présentation, téléchargements, documentation, catalogue de plugins) : basalt-mcbe.net
 - [ ] Gardien : gérer le serveur quand le jeu est arrêté
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
 - [ ] Bannissements (joueur, adresse)
@@ -108,7 +108,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Enchantements sur les objets, `/enchant`, premiers effets (protection, tranchant, solidité, puissance…)
 - [x] Effets des enchantements d'outil, d'arme, d'arc et d'armure (fortune, toucher de soie, butin, recul, châtiment, flamme, frappe, épines, raccommodage…)
 - [x] Règles des enchantements (objets acceptés, exclusions), semelles givrantes, fortune sur le gravier, les feuilles et les cultures
-- [ ] Table d'enchantement, enclume, livres enchantés ; enchantements de trident, d'arbalète et de pêche
+- [x] Table d'enchantement (bibliothèques, lapis, niveaux), livres enchantés à la table
+- [ ] Enclume, meule ; appliquer un livre enchanté
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [ ] Bouclier
@@ -122,7 +123,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Expérience à chaque naissance (une orbe de 1 à 7 points, si un joueur est à 10 blocs)
 - [x] Trident et ses enchantements, noyés armés
 - [x] Pêche (poissons, rebuts, trésors ; appât et chance de la mer)
-- [ ] Ateliers : tailleur de pierre, métier à tisser, table de forgeron
+- [x] Ateliers : tailleur de pierre, table de forgeron (netherite)
+- [ ] Métier à tisser, ornements d'armure
 
 ## 7. Créatures
 
@@ -146,7 +148,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Créatures volantes : blaze, ghast, phantom
 - [x] Phantoms pour les joueurs qui ne dorment pas ; joueur en feu ; boule de feu renvoyée
 - [x] Potions (à boire, à lancer) et sorcière ; aliments à effets
-- [ ] Alambic (préparer les potions), nuage des potions persistantes, effets sur les créatures
+- [x] Alambic : préparer les potions (recettes du jeu), bouteille d'eau
+- [ ] Nuage des potions persistantes, effets sur les créatures
 - [x] Feu sur les blocs et les créatures
 - [x] Effets des joueurs : `/effect`, plugins, affichage chez le joueur
 - [ ] Ralentissement de la flèche du vagabond
@@ -225,5 +228,5 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Tests automatiques et faux client de bout en bout
 - [x] Journal des changements et versions publiées sur GitHub (Linux, Windows, macOS)
 - [ ] Image Docker
-- [ ] Site de documentation
+- [x] Site de documentation
 - [ ] Version 1.0 : une survie complète, jouable de bout en bout

@@ -10,6 +10,11 @@ pub trait TileContext {
     fn name_of(&self, id: i16) -> Option<String>;
     fn id_of(&self, name: &str) -> Option<i16>;
     fn next_net_id(&mut self) -> i32;
+    /// Alambic : ce que devient ce flacon (objet, variante) avec cet ingrédient, d'après les
+    /// recettes du jeu. Rien sans les données du jeu.
+    fn brew(&self, _bottle: (i16, u16), _reagent: i16) -> Option<(i16, u16)> {
+        None
+    }
 }
 
 pub trait Tile {
@@ -38,6 +43,11 @@ pub trait Tile {
 
     /// Jauges à afficher sur l'écran du bloc : (cuisson, cuisson totale, feu restant, feu total).
     fn gauges(&self) -> Option<(u32, u32, u32, u32)> {
+        None
+    }
+
+    /// Alambic : (ticks restants de la préparation, préparations que permet encore la poudre).
+    fn brewing(&self) -> Option<(u32, u32)> {
         None
     }
 
@@ -439,9 +449,8 @@ impl Tile for GenericTile {
 /// n'a rien à retenir.
 pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
     Some(match kind {
-        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper | TileType::BrewingStand => {
-            Box::new(ContainerTile::new(kind))
-        }
+        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper => Box::new(ContainerTile::new(kind)),
+        TileType::BrewingStand => Box::new(super::brewing::BrewingTile::new()),
         TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => Box::new(super::furnace::FurnaceTile::new(kind)),
         TileType::Sign => Box::new(SignTile::new()),
         TileType::Bed => Box::new(BedTile::default()),

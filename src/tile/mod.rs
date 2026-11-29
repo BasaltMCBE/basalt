@@ -6,10 +6,12 @@
 //!   `FurnaceTile` (four, haut fourneau, fumoir), `SignTile`, `GenericTile` : bâties dessus ;
 //! - `TileMap` : les données de tous les blocs du monde, avec leur sauvegarde.
 
+mod brewing;
 mod furnace;
 mod tile;
 mod tile_map;
 
+pub use self::brewing::{BrewingTile, BREW_TIME, FUEL_USES};
 pub use self::furnace::{fuel_time, smelt_result, smelt_xp, FurnaceTile};
 pub use self::tile::{create, skull_kind, BannerTile, BeehiveTile, ContainerTile, GenericTile, SignTile, SkullTile, Tile, TileContext, HIVE_ROOM};
 pub use self::tile_map::TileMap;
@@ -94,6 +96,68 @@ mod tests {
         }
         assert!(wrong.inventory().unwrap().get_item(2).unwrap().is_empty());
         assert_eq!(wrong.inventory().unwrap().get_item(1).unwrap().count, 1, "le combustible n'est pas gaspillé");
+    }
+
+    /// Faux catalogue pour l'alambic : 1 potion, 2 verrue du Nether, 3 poudre de blaze ; la
+    /// verrue change l'eau (variante 0) en potion étrange (variante 4).
+    struct Brews {
+        next: i32,
+    }
+
+    impl TileContext for Brews {
+        fn name_of(&self, id: i16) -> Option<String> {
+            ["potion", "nether_wart", "blaze_powder"].get(id as usize - 1).map(|n| format!("minecraft:{}", n))
+        }
+        fn id_of(&self, _name: &str) -> Option<i16> {
+            None
+        }
+        fn next_net_id(&mut self) -> i32 {
+            self.next += 1;
+            self.next
+        }
+        fn brew(&self, bottle: (i16, u16), reagent: i16) -> Option<(i16, u16)> {
+            (bottle == (1, 0) && reagent == 2).then_some((1, 4))
+        }
+    }
+
+    #[test]
+    fn a_brewing_stand_brews_with_blaze_powder() {
+        let mut ctx = Brews { next: 100 };
+        let mut stand = BrewingTile::new();
+        {
+            let inv = stand.inventory_mut().unwrap();
+            inv.set_item(0, ItemStack::new(2, 2, 1));
+            inv.set_item(1, ItemStack::new(1, 1, 2));
+            inv.set_item(3, ItemStack::new(1, 1, 3));
+        }
+        // Sans poudre de blaze : rien
+        for _ in 0..50 {
+            stand.tick(&mut ctx);
+        }
+        assert_eq!(stand.brewing(), Some((0, 0)));
+        stand.inventory_mut().unwrap().set_item(4, ItemStack::new(3, 1, 4));
+        stand.tick(&mut ctx);
+        assert_eq!(stand.brewing(), Some((BREW_TIME, FUEL_USES - 1)));
+        assert!(stand.inventory().unwrap().get_item(4).unwrap().is_empty(), "la poudre est consommée");
+        for _ in 0..BREW_TIME {
+            stand.tick(&mut ctx);
+        }
+        let inv = stand.inventory().unwrap();
+        assert_eq!((inv.get_item(1).unwrap().meta, inv.get_item(3).unwrap().meta), (4, 4), "les deux flacons sont changés");
+        assert_eq!(inv.get_item(0).unwrap().count, 1, "une seule verrue pour tous les flacons");
+        // Plus rien à préparer : la seconde verrue reste, la poudre n'est pas entamée davantage
+        for _ in 0..500 {
+            stand.tick(&mut ctx);
+        }
+        assert_eq!(stand.inventory().unwrap().get_item(0).unwrap().count, 1);
+        assert_eq!(stand.brewing(), Some((0, FUEL_USES - 1)));
+        // Flacon retiré en cours de route : la préparation s'arrête
+        stand.inventory_mut().unwrap().set_item(2, ItemStack::new(1, 1, 9));
+        stand.tick(&mut ctx);
+        assert_eq!(stand.brewing().unwrap().0, BREW_TIME);
+        stand.inventory_mut().unwrap().set_item(2, ItemStack::EMPTY);
+        stand.tick(&mut ctx);
+        assert_eq!(stand.brewing().unwrap().0, 0);
     }
 
     #[test]

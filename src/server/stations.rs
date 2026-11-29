@@ -1,0 +1,221 @@
+//! Les ateliers : tailleur de pierre, table de forgeron, table d'enchantement, et la
+//! bouteille remplie d'eau pour l'alambic (l'alambic lui-même est un bloc à données, voir
+//! `tile/brewing.rs`).
+//!
+//! Dans ces écrans, le jeu demande une « fabrication » en donnant un numéro de recette. Le
+//! serveur ne croit pas le résultat annoncé : il le recalcule d'après ce qui est posé dans
+//! les cases de l'atelier, et vérifie ensuite que chaque case a perdu ce qu'il faut.
+
+use super::*;
+use crate::block::ContainerType;
+use crate::item::enchant;
+
+/// Ce qu'une demande d'atelier validée crée et consomme.
+pub(super) struct StationCraft {
+    /// L'objet créé (variante, usure et enchantements compris)
+    pub result: inventory::ItemStack,
+    /// Par case de l'atelier : (case, perte minimale, perte maximale)
+    pub consumed: Vec<(usize, u8, u8)>,
+    /// Niveaux d'expérience à retirer au joueur
+    pub levels: i32,
+    /// Enchantement fait : les propositions de la table sont à refaire
+    pub enchanted: bool,
+}
+
+/// Les cases des ateliers dans la grille du joueur (numéros de l'écran du jeu)
+pub(super) const STATION_SLOTS: [usize; 6] = [3, 14, 15, 51, 52, 53];
+
+impl Server {
+    /// La demande de fabrication d'un joueur devant un atelier : ce qu'elle crée, ou None si
+    /// le joueur n'est pas devant un atelier ou si les cases ne permettent rien.
+    pub(super) fn check_station(&self, addr: &SocketAddr, request: &bedrock::StackRequest) -> Option<StationCraft> {
+        let data = self.data.as_ref()?;
+        let c = self.clients.get(addr)?;
+        let (kind, _) = c.station?;
+        let (recipe, times) = request.actions.iter().find_map(|a| match a {
+            bedrock::StackAction::CraftRecipe { recipe, times } => Some((*recipe, (*times).max(1))),
+            _ => None,
+        })?;
+        let slot = |i: usize| c.inv.craft.slots.get(i).copied().unwrap_or(inventory::ItemStack::EMPTY);
+        let name = |s: &inventory::ItemStack| data.item_by_id(s.id).map(|i| i.name.clone());
+        match kind {
+            ContainerType::Stonecutter => {
+                let input = slot(3);
+                if input.is_empty() || input.count < times {
+                    return None;
+                }
+                let (out, count) = data.recipes.stonecut(recipe, &name(&input)?, request.created.as_deref())?;
+                let id = data.item(&out)?.id;
+                let total = count as u32 * times as u32;
+                if total > crate::item::max_stack_of(id) as u32 {
+                    return None;
+                }
+                Some(StationCraft { result: inventory::ItemStack::new(id, total as u8, 0), consumed: vec![(3, times, times)], levels: 0, enchanted: false })
+            }
+            ContainerType::SmithingTable => {
+                let (base, addition, template) = (slot(51), slot(52), slot(53));
+                if base.is_empty() || addition.is_empty() || template.is_empty() {
+                    return None;
+                }
+                let out = data.recipes.smith(&name(&template)?, &name(&base)?, &name(&addition)?)?;
+                let id = data.item(&out)?.id;
+                // L'objet amélioré garde son usure et ses enchantements
+                let result = inventory::ItemStack { id, count: 1, net_id: 0, meta: 0, damage: base.damage, ench: base.ench };
+                Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false })
+            }
+            ContainerType::EnchantingTable => {
+                let input = slot(14);
+                let index = c.enchant_options.iter().position(|o| o.2 == recipe)?;
+                let (cost, enchants, _) = &c.enchant_options[index];
+                if input.is_empty() || input.count != 1 || !input.ench.is_empty() || !input.same_kind(&c.enchant_for) {
+                    return None;
+                }
+                // La proposition du haut coûte 1 niveau et 1 lapis, celle du bas 3 et 3
+                let tier = index as u8 + 1;
+                let creative = c.mode == GameMode::Creative;
+                let level = c.data.as_ref().map(|d| d.xp_level).unwrap_or(0);
+                let lapis = slot(15);
+                let has_lapis = !lapis.is_empty() && lapis.count >= tier && name(&lapis).as_deref() == Some("minecraft:lapis_lazuli");
+                if !creative && (level < *cost as i32 || !has_lapis) {
+                    return None;
+                }
+                let mut ench = input.ench;
+                for (id, level) in enchants {
+                    ench = ench.with(*id, *level);
+                }
+                // Un livre devient un livre enchanté
+                let id = if name(&input).as_deref() == Some("minecraft:book") { data.item("enchanted_book")?.id } else { input.id };
+                let result = inventory::ItemStack { id, ench, net_id: 0, ..input };
+                let consumed = vec![(14, 1, 1), (15, if creative { 0 } else { tier }, tier)];
+                Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true })
+            }
+            _ => None,
+        }
+    }
+
+    /// Une demande d'atelier vient d'être acceptée : les niveaux partent, et la table
+    /// d'enchantement prépare d'autres propositions.
+    pub(super) fn station_done(&mut self, addr: &SocketAddr, craft: &StationCraft) {
+        let fresh = self.mob_rng.below(u32::MAX - 1) + 1;
+        let mut levels = false;
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.inv_touched = true;
+            if craft.enchanted {
+                c.enchant_seed = fresh;
+                c.enchant_for = inventory::ItemStack::EMPTY;
+                c.enchant_options.clear();
+            }
+            if craft.levels > 0 {
+                if let Some(d) = c.data.as_mut() {
+                    d.xp_level = (d.xp_level - craft.levels).max(0);
+                    levels = true;
+                }
+            }
+        }
+        if levels {
+            self.sync_attributes(addr);
+        }
+    }
+
+    /// Table d'enchantement : envoie les propositions pour l'objet posé, s'il a changé.
+    /// Elles ne dépendent que du joueur, de l'objet et des bibliothèques : retirer l'objet
+    /// et le reposer redonne les mêmes, tant qu'aucun enchantement n'a été fait.
+    pub(super) fn refresh_enchant_options(&mut self, addr: &SocketAddr) {
+        let (pos, item, known, seed, next) = match self.clients.get(addr) {
+            Some(c) => match c.station {
+                Some((ContainerType::EnchantingTable, pos)) => (pos, c.inv.craft.slots.get(14).copied().unwrap_or(inventory::ItemStack::EMPTY), c.enchant_for, c.enchant_seed, c.enchant_next),
+                _ => return,
+            },
+            None => return,
+        };
+        if item.is_empty() == known.is_empty() && item.same_kind(&known) {
+            return;
+        }
+        let short = self.data.as_ref().and_then(|d| d.item_by_id(item.id)).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+        let seed = if seed == 0 { self.mob_rng.below(u32::MAX - 1) + 1 } else { seed };
+        let mut options: Vec<(u32, Vec<(u8, u8)>, u32)> = Vec::new();
+        if !item.is_empty() && item.count == 1 && item.ench.is_empty() && enchant::enchantability(&short) > 0 {
+            let shelves = self.bookshelves(pos);
+            let mut state = seed ^ (item.id as u32).wrapping_mul(0x9E37_79B9) ^ shelves.wrapping_mul(0x85EB_CA6B);
+            if state == 0 {
+                state = 1;
+            }
+            let mut roll = move |n: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                if n == 0 {
+                    0
+                } else {
+                    state % n
+                }
+            };
+            for level in enchant::table_levels(shelves, &mut roll) {
+                let enchants = enchant::table_roll(&short, level, &mut roll);
+                if !enchants.is_empty() {
+                    // (numéros loin de ceux des recettes du jeu)
+                    options.push((level, enchants, 100_000 + (next + options.len() as u32) % 1_000_000));
+                }
+            }
+        }
+        self.send(addr, bedrock::ID_PLAYER_ENCHANT_OPTIONS, &bedrock::player_enchant_options(&options));
+        if self.cfg.debug {
+            info!("{} : table d'enchantement, {} proposition(s) pour {} : {:?}", addr, options.len(), short, options);
+        }
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.enchant_next = c.enchant_next.wrapping_add(options.len() as u32);
+            c.enchant_options = options;
+            c.enchant_for = item;
+            c.enchant_seed = seed;
+        }
+    }
+
+    /// Bibliothèques qui comptent pour une table d'enchantement : à deux blocs, au niveau de
+    /// la table ou un bloc plus haut, avec de l'air entre elles et la table. 15 au plus.
+    fn bookshelves(&self, pos: (i32, i32, i32)) -> u32 {
+        let mut found = 0;
+        for dy in 0..=1 {
+            for dx in -2i32..=2 {
+                for dz in -2i32..=2 {
+                    if dx.abs().max(dz.abs()) != 2 {
+                        continue;
+                    }
+                    let shelf = self.world.get(pos.0 + dx, pos.1 + dy, pos.2 + dz);
+                    let between = self.world.get(pos.0 + dx / 2, pos.1 + dy, pos.2 + dz / 2);
+                    if between == self.world.air && self.block_is(shelf, &["bookshelf"]) {
+                        found += 1;
+                    }
+                }
+            }
+        }
+        found.min(15)
+    }
+
+    /// Flacon vide sur de l'eau : il se remplit (une bouteille d'eau, pour l'alambic). Vrai si
+    /// le clic a servi à cela.
+    pub(super) fn fill_bottle(&mut self, addr: &SocketAddr, item: i16, target: (i32, i32, i32), face: u8) -> bool {
+        use crate::world::liquid::Fluid;
+        let is_bottle = self.data.as_ref().and_then(|d| d.item_by_id(item)).map(|i| i.name == "minecraft:glass_bottle").unwrap_or(false);
+        if !is_bottle {
+            return false;
+        }
+        let Some(liquids) = self.liquids.as_ref() else { return false };
+        let clicked = bedrock::unplace_target(target, face);
+        let water = [clicked, target].into_iter().any(|p| matches!(liquids.fluid(self.world.get(p.0, p.1, p.2)), Some((Fluid::Water, _)))) || self.world.is_wet(clicked.0, clicked.1, clicked.2);
+        let Some(potion) = self.item_id("potion") else { return false };
+        if !water {
+            return false;
+        }
+        if let Some(c) = self.clients.get_mut(addr) {
+            // (la bouteille d'eau est la potion de variante 0 ; en créatif, le flacon reste)
+            if c.mode != GameMode::Creative {
+                c.inv.consume_held();
+            }
+            c.inv.add(potion, 1);
+            c.inv_touched = true;
+        }
+        self.send_inventory(addr);
+        self.show_held(addr);
+        true
+    }
+}

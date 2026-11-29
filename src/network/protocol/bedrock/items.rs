@@ -143,6 +143,31 @@ mod item_tests {
 pub const ID_INTERACT: u32 = 33;
 pub const ID_CONTAINER_OPEN: u32 = 46;
 pub const ID_CONTAINER_CLOSE: u32 = 47;
+/// PlayerEnchantOptions : les trois propositions de la table d'enchantement. Pour chacune :
+/// (niveaux demandés, enchantements (identifiant, niveau), numéro que le jeu renvoie dans sa
+/// demande de fabrication). Disposition des bibliothèques du protocole (BedrockProtocol,
+/// gophertunnel), inchangée depuis la 1.16 : coût, cases visées, trois listes d'enchantements
+/// (portés, tenus, propres à l'objet), nom affiché en runes, numéro.
+pub const ID_PLAYER_ENCHANT_OPTIONS: u32 = 146;
+pub fn player_enchant_options(options: &[(u32, Vec<(u8, u8)>, u32)]) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu32(options.len() as u32);
+    for (i, (cost, enchants, net_id)) in options.iter().enumerate() {
+        w.varu32(*cost);
+        w.i32(0); // cases d'équipement visées : aucune en particulier
+        w.varu32(enchants.len() as u32);
+        for (id, level) in enchants {
+            w.u8(*id);
+            w.u8(*level);
+        }
+        w.varu32(0);
+        w.varu32(0);
+        w.string(["basalt", "magma", "obsidian"][i % 3]);
+        w.varu32(*net_id);
+    }
+    w.0
+}
+
 pub const ID_ITEM_STACK_REQUEST: u32 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u32 = 148;
 

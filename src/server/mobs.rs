@@ -7483,6 +7483,7 @@ impl Server {
             c.inv.open_window = WINDOW;
             c.inv.block_mob = Some(id);
             c.inv.block_is_furnace = false;
+            c.inv.block_is_brewing = false;
             c.inv.block_mob_carpet = llama;
             c.inv.block.slots = slots.clone();
         }

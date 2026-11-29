@@ -39,6 +39,29 @@ impl Ingredient {
     }
 }
 
+impl Cut {
+    fn read(r: &Value) -> Option<Cut> {
+        let input = Ingredient::read(r.get("input")?.as_arr()?.first()?)?;
+        let output = r.get("output")?.as_arr()?.first()?;
+        let count = output.get("count")?.as_f64()?;
+        if !(1.0..=64.0).contains(&count) {
+            return None;
+        }
+        Some(Cut { net_id: r.get("netId").and_then(|n| n.as_f64()).unwrap_or(-1.0) as i64, input, output: output.get("id")?.as_str()?.to_string(), count: count as u8 })
+    }
+}
+
+impl Smith {
+    fn read(r: &Value) -> Option<Smith> {
+        Some(Smith {
+            template: Ingredient::read(r.get("template")?)?,
+            base: Ingredient::read(r.get("base")?)?,
+            addition: Ingredient::read(r.get("addition")?)?,
+            result: r.get("result")?.get("id")?.as_str()?.to_string(),
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Shape {
     /// Cases ligne par ligne (`None` : case vide)
@@ -61,19 +84,58 @@ pub struct Craft {
     pub consumed: Vec<(usize, u8)>,
 }
 
+/// Recette du tailleur de pierre : un bloc en donne d'autres.
+#[derive(Debug, Clone)]
+struct Cut {
+    net_id: i64,
+    input: Ingredient,
+    output: String,
+    count: u8,
+}
+
+/// Recette de la table de forgeron : modèle, objet et matière donnent un autre objet.
+#[derive(Debug, Clone)]
+struct Smith {
+    template: Ingredient,
+    base: Ingredient,
+    addition: Ingredient,
+    result: String,
+}
+
 #[derive(Default, Clone)]
 pub struct Recipes {
     by_output: HashMap<String, Vec<Recipe>>,
+    cuts: Vec<Cut>,
+    smiths: Vec<Smith>,
+    /// Alambic : (potion, variante, ingrédient) → (potion, variante)
+    potion_mixes: HashMap<(String, u16, String), (String, u16)>,
+    /// Alambic : (flacon, ingrédient) → flacon, la variante gardée (potion jetable, persistante)
+    container_mixes: Vec<(String, String, String)>,
 }
 
 impl Recipes {
     /// Lit les recettes de data/ et les range par objet fabriqué.
     pub fn parse(doc: &Value) -> Recipes {
         let mut by_output: HashMap<String, Vec<Recipe>> = HashMap::new();
+        let (mut cuts, mut smiths) = (Vec::new(), Vec::new());
         for r in doc.get("recipes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
             let block = r.get("block").and_then(|b| b.as_str()).unwrap_or("");
+            if block == "stonecutter" {
+                if let Some(cut) = Cut::read(r) {
+                    cuts.push(cut);
+                }
+                continue;
+            }
+            if block == "smithing_table" {
+                // (type 6 : transformation ; les ornements d'armure, type 7, demandent des
+                // données d'objet que le serveur ne garde pas)
+                if let Some(smith) = Smith::read(r) {
+                    smiths.push(smith);
+                }
+                continue;
+            }
             if block != "crafting_table" && block != "deprecated" {
-                continue; // four, tailleur de pierre, forge… : pas dans la grille
+                continue; // four, feu de camp… : pas dans la grille
             }
             let output = match r.get("output").and_then(|o| o.as_arr()).and_then(|o| o.first()) {
                 Some(o) => o,
@@ -120,7 +182,59 @@ impl Recipes {
             };
             by_output.entry(name).or_default().push(Recipe { shape, count });
         }
-        Recipes { by_output }
+        let text = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_str()).map(|x| x.to_string());
+        let number = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 32767.0) as u16;
+        let mut potion_mixes = HashMap::new();
+        for m in doc.get("potionMixes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+            if let (Some(input), Some(reagent), Some(output)) = (text(m, "inputId"), text(m, "reagentId"), text(m, "outputId")) {
+                potion_mixes.insert((input, number(m, "inputMeta"), reagent), (output, number(m, "outputMeta")));
+            }
+        }
+        let mut container_mixes = Vec::new();
+        for m in doc.get("containerMixes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+            if let (Some(input), Some(reagent), Some(output)) = (text(m, "inputId"), text(m, "reagentId"), text(m, "outputId")) {
+                container_mixes.push((input, reagent, output));
+            }
+        }
+        Recipes { by_output, cuts, smiths, potion_mixes, container_mixes }
+    }
+
+    /// Tailleur de pierre : ce que donne `input` (nom complet) pour la recette que le jeu
+    /// désigne — par son numéro, ou à défaut par l'objet qu'il annonce. Renvoie (objet, quantité).
+    pub fn stonecut(&self, net_id: u32, input: &str, announced: Option<&str>) -> Option<(String, u8)> {
+        let fits = |c: &&Cut| c.input.accepts(input);
+        let by_id = self.cuts.iter().filter(fits).find(|c| c.net_id == net_id as i64);
+        let by_name = || {
+            let wanted = announced?;
+            let wanted = if wanted.contains(':') { wanted.to_string() } else { format!("minecraft:{}", wanted) };
+            self.cuts.iter().filter(fits).find(|c| c.output == wanted)
+        };
+        // (le numéro d'abord ; mais si le jeu annonce autre chose que cette recette, c'est
+        // l'objet annoncé qui compte : les numéros peuvent différer d'une version à l'autre)
+        let cut = match (by_id, announced) {
+            (Some(c), Some(a)) if c.output.trim_start_matches("minecraft:") != a.trim_start_matches("minecraft:") => by_name()?,
+            (Some(c), _) => c,
+            (None, _) => by_name()?,
+        };
+        Some((cut.output.clone(), cut.count))
+    }
+
+    /// Table de forgeron : l'objet obtenu avec ce modèle, cet objet et cette matière.
+    pub fn smith(&self, template: &str, base: &str, addition: &str) -> Option<String> {
+        self.smiths.iter().find(|s| s.template.accepts(template) && s.base.accepts(base) && s.addition.accepts(addition)).map(|s| s.result.clone())
+    }
+
+    /// Alambic : ce que devient ce flacon (nom complet, variante) avec cet ingrédient.
+    pub fn brew(&self, input: &str, meta: u16, reagent: &str) -> Option<(String, u16)> {
+        if let Some(out) = self.potion_mixes.get(&(input.to_string(), meta, reagent.to_string())) {
+            return Some(out.clone());
+        }
+        self.container_mixes.iter().find(|(i, r, _)| i == input && r == reagent).map(|(_, _, o)| (o.clone(), meta))
+    }
+
+    /// Nombre de recettes du tailleur de pierre, de la table de forgeron et de l'alambic.
+    pub fn station_counts(&self) -> (usize, usize, usize) {
+        (self.cuts.len(), self.smiths.len(), self.potion_mixes.len() + self.container_mixes.len())
     }
 
     /// Nombre de recettes.
@@ -335,5 +449,18 @@ mod tests {
         let chest: Vec<(usize, &str, u8)> = [32, 33, 34, 35, 37, 38, 39, 40].iter().map(|s| (*s, "oak_planks", 1)).collect();
         assert!(r.check(&grid(&chest), "chest", 1).is_some());
         assert!(r.check(&grid(&chest), "diamond", 1).is_none());
+        // Ateliers : tailleur de pierre, table de forgeron, alambic
+        let (cuts, smiths, mixes) = r.station_counts();
+        assert!(cuts > 300 && smiths >= 10 && mixes > 200, "{} {} {}", cuts, smiths, mixes);
+        assert_eq!(r.stonecut(u32::MAX, "minecraft:cobbled_deepslate", Some("minecraft:chiseled_deepslate")), Some(("minecraft:chiseled_deepslate".to_string(), 1)));
+        assert_eq!(r.stonecut(2035, "minecraft:cobbled_deepslate", None).map(|c| c.0), Some("minecraft:chiseled_deepslate".to_string()));
+        assert!(r.stonecut(2035, "minecraft:dirt", Some("minecraft:chiseled_deepslate")).is_none(), "mauvais bloc dans le tailleur");
+        assert!(r.stonecut(u32::MAX, "minecraft:cobbled_deepslate", Some("minecraft:diamond_block")).is_none());
+        assert_eq!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:diamond_axe", "minecraft:netherite_ingot"), Some("minecraft:netherite_axe".to_string()));
+        assert!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:iron_axe", "minecraft:netherite_ingot").is_none());
+        // Eau + verrue du Nether : potion étrange (4) ; + poudre à canon : potion jetable
+        assert_eq!(r.brew("minecraft:potion", 0, "minecraft:nether_wart"), Some(("minecraft:potion".to_string(), 4)));
+        assert_eq!(r.brew("minecraft:potion", 9, "minecraft:gunpowder"), Some(("minecraft:splash_potion".to_string(), 9)));
+        assert!(r.brew("minecraft:potion", 0, "minecraft:dirt").is_none());
     }
 }

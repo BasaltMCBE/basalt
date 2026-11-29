@@ -40,6 +40,18 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         // Échange avec un villageois : les deux lots demandés (cases 4 et 5 de l'écran)
         47 if slot == 4 => Some((Target::Craft, 4)),
         48 if slot == 5 => Some((Target::Craft, 5)),
+        // Ateliers (numéros de case de l'écran du jeu) : tailleur de pierre ; table
+        // d'enchantement (objet, lapis) ; table de forgeron (objet, matière, modèle)
+        53 if slot == 3 => Some((Target::Craft, 3)),
+        22 if slot == 14 => Some((Target::Craft, 14)),
+        23 if slot == 15 => Some((Target::Craft, 15)),
+        3 if slot == 51 => Some((Target::Craft, 51)),
+        4 if slot == 52 => Some((Target::Craft, 52)),
+        61 if slot == 53 => Some((Target::Craft, 53)),
+        // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
+        9 if slot == 0 => Some((Target::Block, 0)),
+        10 if (1..=3).contains(&slot) => Some((Target::Block, slot)),
+        11 if slot == 4 => Some((Target::Block, 4)),
         _ => None,
     }
 }
@@ -56,6 +68,12 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Created => 60,
         Target::Craft if slot == 4 => 47,
         Target::Craft if slot == 5 => 48,
+        Target::Craft if slot == 3 => 53,
+        Target::Craft if slot == 14 => 22,
+        Target::Craft if slot == 15 => 23,
+        Target::Craft if slot == 51 => 3,
+        Target::Craft if slot == 52 => 4,
+        Target::Craft if slot == 53 => 61,
         Target::Craft => 13,
     }
 }

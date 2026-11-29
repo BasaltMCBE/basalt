@@ -286,6 +286,7 @@ impl Server {
             }
             c.inv.open_window = WINDOW;
             c.inv.block_is_furnace = false;
+            c.inv.block_is_brewing = false;
             c.inv.block_pos = Some(pos);
             c.inv.ender_open = true;
             c.inv.block.slots = c.inv.ender.clone();
