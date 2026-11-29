@@ -513,7 +513,7 @@ struct Client {
     /// Objet en main tel que les autres joueurs le voient (identifiant, présent ou non)
     shown_held: Option<(i16, u8)>,
     /// Armure montrée aux autres joueurs au dernier envoi
-    shown_armor: [(i16, u8); 4],
+    shown_armor: [(i16, u8, u16); 4],
     /// Arc : tick où il a commencé à le bander
     drawing: Option<u64>,
     /// Effets en cours : (numéro, niveau à partir de 0, tick de fin)
@@ -1959,7 +1959,7 @@ impl Server {
             sprinting: bool,
             held: (i16, u8, u32),
             /// Armure portée : casque, plastron, jambières, bottes
-            armor: [(i16, u8); 4],
+            armor: [(i16, u8, u16); 4],
             skin: Option<Arc<crate::player::Skin>>,
             mode: i32,
             npc: bool,
@@ -2011,7 +2011,7 @@ impl Server {
                 head_yaw: n.yaw,
                 moved_tick: n.moved_tick,
                 riding: None,
-                armor: [(0, 0); 4],
+                armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
                 sneaking: false,
                 sprinting: false,
@@ -6951,11 +6951,11 @@ impl Server {
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
     /// Armure portée par un joueur : (objet, quantité) pour le casque, le plastron, les
     /// jambières et les bottes.
-    fn worn(c: &Client) -> [(i16, u8); 4] {
-        let mut out = [(0i16, 0u8); 4];
+    fn worn(c: &Client) -> [(i16, u8, u16); 4] {
+        let mut out = [(0i16, 0u8, 0u16); 4];
         for (i, s) in c.inv.armor.slots.iter().take(4).enumerate() {
             if !s.is_empty() {
-                out[i] = (s.id, 1);
+                out[i] = (s.id, 1, s.meta);
             }
         }
         out
@@ -8564,7 +8564,7 @@ impl Server {
                         skin: None,
                         last_swing: 0,
                         shown_held: None,
-                        shown_armor: [(0, 0); 4],
+                        shown_armor: [(0, 0, 0); 4],
                         drawing: None,
                         effects: Vec::new(),
                         burn_until: 0,

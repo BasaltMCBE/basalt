@@ -59,10 +59,24 @@ impl Server {
                 if base.is_empty() || addition.is_empty() || template.is_empty() {
                     return None;
                 }
+                // Ornement d'armure : le motif du modèle et la matière posée, sur une pièce
+                // d'armure (qui garde tout le reste ; le même ornement deux fois est refusé)
+                let short = |s: &inventory::ItemStack| name(s).map(|n| n.trim_start_matches("minecraft:").to_string());
+                if let Some(pattern) = crate::item::trim::pattern_of(&short(&template)?) {
+                    let material = crate::item::trim::material_of(&short(&addition)?)?;
+                    let meta = crate::item::trim::encode(pattern, material);
+                    if !crate::item::trim::trimmable(&short(&base)?) || base.count != 1 || base.meta == meta {
+                        return None;
+                    }
+                    let result = inventory::ItemStack { meta, net_id: 0, ..base };
+                    return Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false });
+                }
                 let out = data.recipes.smith(&name(&template)?, &name(&base)?, &name(&addition)?)?;
                 let id = data.item(&out)?.id;
                 // L'objet amélioré garde son usure et ses enchantements
-                let result = inventory::ItemStack { id, count: 1, net_id: 0, meta: 0, damage: base.damage, ench: base.ench };
+                // (… et son ornement, rangé dans la variante d'une pièce d'armure)
+                let meta = if crate::item::trim::decode(base.meta).is_some() { base.meta } else { 0 };
+                let result = inventory::ItemStack { id, count: 1, net_id: 0, meta, damage: base.damage, ench: base.ench };
                 Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false })
             }
             ContainerType::EnchantingTable => {

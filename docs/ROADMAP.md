@@ -126,7 +126,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Trident et ses enchantements, noyés armés
 - [x] Pêche (poissons, rebuts, trésors ; appât et chance de la mer)
 - [x] Ateliers : tailleur de pierre, table de forgeron (netherite)
-- [ ] Métier à tisser, ornements d'armure
+- [x] Ornements d'armure (table de forgeron)
+- [ ] Métier à tisser
 
 ## 7. Créatures
 

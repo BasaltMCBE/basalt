@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ornements d'armure.** À la table de forgeron, un modèle d'ornement, une pièce d'armure et une matière (quartz, fer, netherite, redstone, cuivre, or, émeraude, diamant, lapis, améthyste, résine) donnent la pièce ornée : les 18 motifs du jeu. L'ornement se voit sur le joueur, chez lui et chez les autres, reste sur la pièce dans les coffres, au sol et après un redémarrage, et survit au passage en netherite. Le même ornement deux fois est refusé.
+
 - **Corrigé : tailleur de pierre.** Le résultat ne se prenait pas : le jeu ne désigne la recette que par le numéro que lui donne le serveur officiel, et Basalt ne le connaissait pas. Ces numéros sont maintenant lus dans le paquet de recettes relevé auprès du serveur officiel (celui que Basalt renvoie aux joueurs), pour chaque protocole.
 
 - **`status` : fils d'exécution et limite de mémoire.** La commande affiche le nombre de fils d'exécution du serveur (et les cœurs de la machine), et la mémoire à côté de sa limite (`max-memory`), en rouge quand elle la dépasse. Sous Windows, la mémoire est maintenant mesurée : `status` l'affiche et la limite de mémoire s'y applique aussi.
@@ -37,7 +39,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
   - **Table d'enchantement** : trois propositions selon l'objet, sa matière et les bibliothèques autour (15 au plus, à deux blocs, rien entre elles et la table) ; chacune coûte 1, 2 ou 3 niveaux et autant de lapis-lazuli. Les enchantements viennent des règles du jeu (puissance, chances de chacun, exclusions, pas de trésor comme raccommodage) ; un livre devient un livre enchanté. Les propositions ne changent qu'après un enchantement, comme dans le jeu.
   - **Alambic** : poudre de blaze (une pour vingt préparations), ingrédient, jusqu'à trois flacons ; vingt secondes par préparation, d'après les recettes du jeu (potions, potions jetables et persistantes). Un flacon vide se remplit sur de l'eau.
   - **Tailleur de pierre** : les 354 recettes du jeu.
-  - **Table de forgeron** : passage du diamant à la netherite (l'objet garde son usure et ses enchantements). Les ornements d'armure ne sont pas gérés.
+  - **Table de forgeron** : passage du diamant à la netherite (l'objet garde son usure et ses enchantements).
 
   Le serveur recalcule chaque résultat lui-même et vérifie que les cases ont perdu ce qu'il faut. Restent à faire : enclume, meule, métier à tisser.
 - **Corrigé : objets rendus à la fermeture d'un écran.** Un outil laissé dans la grille de fabrication ou au bout du curseur revenait neuf et sans enchantements dans le sac ; il revient tel quel.

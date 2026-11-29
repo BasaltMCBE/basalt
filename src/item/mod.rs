@@ -20,6 +20,7 @@ mod vanilla_items;
 mod item;
 mod stack;
 pub mod enchant;
+pub mod trim;
 mod tool;
 
 pub use self::armor::Armor;

@@ -319,11 +319,12 @@ pub fn mob_armor(runtime_id: i64, body: Option<(i16, u8)>) -> Vec<u8> {
 }
 
 /// MobArmorEquipment d'un joueur : casque, plastron, jambières, bottes (objet, quantité ; 0 : rien).
-pub fn player_armor(runtime_id: i64, pieces: [(i16, u8); 4]) -> Vec<u8> {
+pub fn player_armor(runtime_id: i64, pieces: [(i16, u8, u16); 4]) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id as u64);
-    for (id, count) in pieces {
-        item_stack(&mut w, id, count, 0, 0);
+    // (la variante porte l'ornement de la pièce : il se voit aussi chez les autres joueurs)
+    for (id, count, meta) in pieces {
+        item_stack_full(&mut w, id, count, 0, 0, meta, 0, 0);
     }
     item_stack(&mut w, 0, 0, 0, 0); // corps (réservé aux montures)
     w.0
@@ -1118,7 +1119,10 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     }
     w.i16(id);
     w.0.extend_from_slice(&(count as u16).to_le_bytes());
-    w.varu32(meta as u32); // variante de l'objet
+    // (armure ornée : l'ornement est rangé dans la variante côté serveur, voir `item::trim` ;
+    // pour le jeu, la variante vaut 0 et l'ornement est dans les données de l'objet)
+    let trimmed = crate::item::trim::decode(meta).is_some();
+    w.varu32(if trimmed { 0 } else { meta as u32 }); // variante de l'objet
     if net_id != 0 {
         w.bool(true);
         w.vari32(net_id);
@@ -1126,7 +1130,7 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
         w.bool(false);
     }
     w.varu32(block);
-    let extra = item_extra_labeled(damage, ench, label);
+    let extra = item_extra_full(damage, ench, label, meta);
     w.varu32(extra.len() as u32);
     w.0.extend_from_slice(&extra);
 }
@@ -1145,13 +1149,36 @@ pub fn item_extra(damage: u16, ench: u64) -> Vec<u8> {
 /// Idem, avec un nom et des lignes de description : le document « display » du jeu, avec
 /// « Name » (texte) et « Lore » (liste de textes). Le jeu les montre dans l'infobulle.
 pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) -> Vec<u8> {
+    item_extra_full(damage, ench, label, 0)
+}
+
+/// Idem, avec l'ornement d'armure que porte la variante `meta` (voir `item::trim`) : le
+/// document « Trim » du jeu, avec « Material » et « Pattern » (relevé dans une demande du jeu
+/// 1.26.65 à la table de forgeron).
+pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
-    if damage == 0 && enchants.is_empty() && !charged && label.is_none() {
+    let trim = crate::item::trim::decode(meta);
+    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
     out.extend_from_slice(&[0x0a, 0x00, 0x00]); // document sans nom
+    if let Some((pattern, material)) = trim {
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        out.push(0x0a);
+        text(&mut out, "Trim");
+        out.push(0x08);
+        text(&mut out, "Material");
+        text(&mut out, material);
+        out.push(0x08);
+        text(&mut out, "Pattern");
+        text(&mut out, pattern);
+        out.push(0x00);
+    }
     if let Some((name, lore)) = label {
         let text = |out: &mut Vec<u8>, s: &str| {
             let b = &s.as_bytes()[..s.len().min(32767)];
