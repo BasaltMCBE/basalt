@@ -450,9 +450,6 @@ impl Server {
             s.archer = Some(*addr);
         }
         self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "", false, -1));
-        if kind.contains("wind_charge") {
-            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::player_start_item_cooldown("wind_charge", wait as i32));
-        }
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {

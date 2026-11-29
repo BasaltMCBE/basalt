@@ -16,7 +16,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **`status` : fils d'exécution et limite de mémoire.** La commande affiche le nombre de fils d'exécution du serveur (et les cœurs de la machine), et la mémoire à côté de sa limite (`max-memory`), en rouge quand elle la dépasse. Sous Windows, la mémoire est maintenant mesurée : `status` l'affiche et la limite de mémoire s'y applique aussi.
 
 - **Alambic, suite.** La poudre de blaze remplit la jauge dès qu'elle est posée (comme dans le jeu), les flacons posés se voient sur le bloc, et la préparation finie s'entend.
-- **Temps d'attente dans la barre d'objets.** La corne de chèvre et la charge de vent montrent leur voile d'attente. La charge de vent a son souffle (particule) à l'impact ; `/xp` fait tinter l'expérience reçue.
+- **Charge de vent et `/xp`.** La charge de vent a son souffle (particule) à l'impact ; `/xp` fait tinter l'expérience reçue. Le voile d'attente dans la barre d'objets (corne de chèvre, charge de vent) n'est pas envoyé : son paquet n'a pas été relevé auprès du serveur officiel.
 
 - **`/tp <joueur> <joueur>`.** Téléporter un joueur (ou `@a`) auprès d'un autre ; seules la position et « moi vers un joueur » étaient acceptées.
 - **`/time set` : complétion.** Les formes de la commande sont annoncées au jeu une par une, comme le fait le jeu (`set` suivi d'un moment, `set` suivi d'un nombre, `add`, `query`), pour que `day`, `night`, `noon`… soient proposés après `/time set`.
