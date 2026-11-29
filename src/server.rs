@@ -6615,7 +6615,7 @@ impl Server {
                         // chacune de ses demandes (retirer la selle…) visait une pile inconnue
                         for (i, s) in slots.iter_mut().enumerate() {
                             if let Some(old) = c.inv.block.slots.get(i) {
-                                if !s.is_empty() && old.id == s.id && old.count == s.count {
+                                if !s.is_empty() && old.id == s.id && old.count == s.count && old.same_kind(s) {
                                     s.net_id = old.net_id;
                                 }
                             }

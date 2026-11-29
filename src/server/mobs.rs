@@ -1466,6 +1466,9 @@ pub(super) struct Mob {
     /// Inventaire d'une monture : 0 selle, 1 armure (cheval) ou tapis (lama), puis le coffre ;
     /// chaque case : (nom de l'objet, quantité)
     items: Vec<Option<(String, u8)>>,
+    /// Ce que ces objets ont en propre, par case : (objet, variante, usure, enchantements,
+    /// nom et description). Ne vaut que si la case porte encore cet objet.
+    item_kinds: Vec<Option<ItemKind>>,
     /// Loup apprivoisé : nom de son maître, son identifiant s'il est connecté (-1 sinon),
     /// assis, en train de le rejoindre
     owner: Option<String>,
@@ -1621,6 +1624,12 @@ impl Mob {
             self.items.resize(size, None);
         }
     }
+    /// Ce que l'objet de cette case a en propre, si la case porte encore cet objet.
+    fn kind_at(&self, slot: usize) -> Option<ItemKind> {
+        let kind = self.item_kinds.get(slot)?.as_ref()?;
+        let (name, _) = self.items.get(slot)?.as_ref()?;
+        (kind.0 == *name).then(|| kind.clone())
+    }
     /// Armure ou tapis porté (case 1)
     fn body_item(&self) -> Option<&str> {
         self.items.get(1).and_then(|i| i.as_ref()).map(|(n, _)| n.as_str())
@@ -1765,6 +1774,9 @@ const VIEW: f32 = 80.0;
 /// Chunks examinés autour de chaque joueur pour y installer des animaux
 const POPULATE_RADIUS: i32 = 4;
 /// Ce qu'on enregistre d'une créature.
+/// Variante, usure, enchantements et étiquette d'un objet rangé dans une monture.
+type ItemKind = (String, u16, u16, u64, u32);
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct MobRecord {
     pub species: Species,
@@ -1794,6 +1806,9 @@ pub(super) struct MobRecord {
     pub horns: u8,
     /// Inventaire d'une monture : (case, objet, quantité)
     pub items: Vec<(u8, String, u8)>,
+    /// … et ce que ces objets ont en propre : (case, objet, variante, usure, enchantements,
+    /// nom, lignes de description)
+    pub kinds: Vec<(u8, String, u16, u16, u64, String, Vec<String>)>,
     /// Loup apprivoisé : son maître, assis
     pub owner: Option<String>,
     pub sitting: bool,
@@ -1858,6 +1873,27 @@ impl MobRecord {
             ("trade_uses".into(), Json::Arr(self.trade_uses.iter().map(|u| Json::Num(*u as f64)).collect())),
             ("trade_restock".into(), Json::Num(self.trade_restock as f64)),
             ("items".into(), Json::Arr(self.items.iter().map(|(slot, name, count)| Json::Arr(vec![Json::Num(*slot as f64), Json::Str(name.clone()), Json::Num(*count as f64)])).collect())),
+            (
+                "kinds".into(),
+                Json::Arr(
+                    self.kinds
+                        .iter()
+                        .map(|(slot, item, meta, damage, ench, name, lore)| {
+                            // (enchantements en deux moitiés : un nombre JSON ne garde pas 60 bits)
+                            Json::Arr(vec![
+                                Json::Num(*slot as f64),
+                                Json::Str(item.clone()),
+                                Json::Num(*meta as f64),
+                                Json::Num(*damage as f64),
+                                Json::Num((*ench & 0x3fff_ffff) as f64),
+                                Json::Num((*ench >> 30) as f64),
+                                Json::Str(name.clone()),
+                                Json::Arr(lore.iter().map(|l| Json::Str(l.clone())).collect()),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ])
     }
 
@@ -1913,6 +1949,24 @@ impl MobRecord {
                     _ => None,
                 })
                 .collect(),
+            kinds: v
+                .get("kinds")
+                .and_then(|i| i.as_arr())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|e| match e.as_arr()? {
+                    [slot, item, meta, damage, lo, hi, name, lore] => Some((
+                        slot.as_f64()?.clamp(0.0, 64.0) as u8,
+                        item.as_str()?.to_string(),
+                        meta.as_f64()?.clamp(0.0, 32767.0) as u16,
+                        damage.as_f64()?.clamp(0.0, 65535.0) as u16,
+                        lo.as_f64()?.max(0.0) as u64 | ((hi.as_f64()?.max(0.0) as u64) << 30),
+                        name.as_str()?.to_string(),
+                        lore.as_arr()?.iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect(),
+                    )),
+                    _ => None,
+                })
+                .collect(),
             age: num("age").unwrap_or(0.0) as i64,
             color: num("color").unwrap_or(0.0) as u8 & 15,
             variant: num("variant").unwrap_or(0.0) as i32,
@@ -1957,6 +2011,13 @@ impl Mob {
             station: self.station,
             nectar: self.nectar,
             items: self.items.iter().enumerate().filter_map(|(i, it)| it.as_ref().map(|(n, c)| (i as u8, n.clone(), *c))).collect(),
+            kinds: (0..self.items.len())
+                .filter_map(|i| {
+                    let (item, meta, damage, ench, label) = self.kind_at(i)?;
+                    let (name, lore) = crate::item::label::get(label).unwrap_or_default();
+                    Some((i as u8, item, meta, damage, ench, name, lore))
+                })
+                .collect(),
         }
     }
 }
@@ -2944,6 +3005,7 @@ impl Server {
             angry: None,
             stew: false,
             items: Vec::new(),
+            item_kinds: Vec::new(),
             owner: None,
             owner_id: -1,
             sitting: false,
@@ -7614,12 +7676,18 @@ impl Server {
         let m = self.mobs.get_mut(&id).filter(|m| m.dead.is_none())?;
         m.fit_items();
         let items = m.items.clone();
+        let kinds: Vec<Option<ItemKind>> = (0..items.len()).map(|i| m.kind_at(i)).collect();
         let mut slots = Vec::with_capacity(items.len());
-        for cell in items {
+        for (i, cell) in items.into_iter().enumerate() {
             let stack = match cell.and_then(|(name, count)| self.item_id(&name).map(|i| (i, count))) {
                 Some((item, count)) => {
                     self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
-                    inventory::ItemStack::new(item, count, self.tile_net_id)
+                    let plain = inventory::ItemStack::new(item, count, self.tile_net_id);
+                    // (usure, enchantements, nom : l'objet ressort comme il est entré)
+                    match &kinds[i] {
+                        Some((_, meta, damage, ench, label)) => inventory::ItemStack { meta: *meta, damage: *damage, ench: crate::item::Ench(*ench), label: *label, ..plain },
+                        None => plain,
+                    }
                 }
                 None => inventory::ItemStack::EMPTY,
             };
@@ -7634,6 +7702,12 @@ impl Server {
         let names: Vec<Option<(String, u8)>> = slots
             .iter()
             .map(|s| if s.is_empty() { None } else { self.data.as_ref().and_then(|d| d.item_by_id(s.id)).map(|d| (d.name.trim_start_matches("minecraft:").to_string(), s.count)) })
+            .collect();
+        // Ce que chaque objet a en propre (usure, enchantements, nom), gardé à côté
+        let kinds: Vec<Option<ItemKind>> = slots
+            .iter()
+            .zip(names.iter())
+            .map(|(s, n)| n.as_ref().filter(|_| s.meta != 0 || s.damage != 0 || !s.ench.is_empty() || s.label != 0).map(|(name, _)| (name.clone(), s.meta, s.damage, s.ench.0, s.label)))
             .collect();
         let Some(m) = self.mobs.get_mut(&id) else { return };
         let (species, before_body, before_saddle) = (m.species, m.body_item().map(|s| s.to_string()), m.saddled);
@@ -7658,6 +7732,8 @@ impl Server {
             }
         }
         m.items = items;
+        m.item_kinds = kinds;
+        m.item_kinds.resize(m.items.len(), None);
         m.saddled = m.items.first().map(|i| i.is_some()).unwrap_or(false);
         let after_body = m.body_item().map(|s| s.to_string());
         let after_saddle = m.saddled;
@@ -8100,17 +8176,23 @@ impl Server {
         }
         let Some(m) = self.mobs.get(&id).cloned() else { return };
         // Ce qu'elle portait : selle, armure ou tapis, coffre et son contenu
-        let mut worn: Vec<(String, u8)> = m.items.iter().flatten().cloned().collect();
+        // (chaque objet tombe comme il était : usé, enchanté, nommé)
+        let mut worn: Vec<(String, u8, Option<ItemKind>)> = m.items.iter().enumerate().filter_map(|(i, it)| it.as_ref().map(|(n, c)| (n.clone(), *c, m.kind_at(i)))).collect();
         if m.saddled && !m.species.mount() {
-            worn.push(("saddle".into(), 1));
+            worn.push(("saddle".into(), 1, None));
         }
         if m.chested {
-            worn.push(("chest".into(), 1));
+            worn.push(("chest".into(), 1, None));
         }
-        for (name, count) in worn {
+        for (name, count, kind) in worn {
             if let Some(item) = self.item_id(&name) {
                 let vel = ((self.mob_rng.unit() as f32 - 0.5) * 0.2, 0.2, (self.mob_rng.unit() as f32 - 0.5) * 0.2);
-                self.drop_item((m.pos.0, m.pos.1 + 0.5, m.pos.2), vel, item, count, 10);
+                let plain = inventory::ItemStack::new(item, count, 0);
+                let stack = match kind {
+                    Some((_, meta, damage, ench, label)) => inventory::ItemStack { meta, damage, ench: crate::item::Ench(ench), label, ..plain },
+                    None => plain,
+                };
+                self.drop_stack((m.pos.0, m.pos.1 + 0.5, m.pos.2), vel, stack, 10);
             }
         }
         if m.baby() {
@@ -8442,6 +8524,12 @@ impl Server {
             for (slot, name, count) in r.items {
                 if let Some(cell) = m.items.get_mut(slot as usize) {
                     *cell = Some((name, count));
+                }
+            }
+            m.item_kinds = vec![None; m.items.len()];
+            for (slot, item, meta, damage, ench, name, lore) in r.kinds {
+                if let Some(cell) = m.item_kinds.get_mut(slot as usize) {
+                    *cell = Some((item, meta, damage, ench, crate::item::label::intern(&name, &lore)));
                 }
             }
             // Selle d'avant l'inventaire : elle y prend sa place
@@ -8965,6 +9053,8 @@ mod tests {
             chested: true,
             horns: 1,
             items: vec![(0, "saddle".into(), 1), (5, "diamond".into(), 3)],
+            // (une épée usée, enchantée et nommée rangée dans le coffre : rien ne se perd)
+            kinds: vec![(6, "diamond_sword".into(), 0, 120, crate::item::Ench(0).with(9, 5).with(17, 3).0, "§bLame".into(), vec!["ligne 1".into()])],
             owner: None,
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
