@@ -121,7 +121,7 @@ if [ -d data ]; then
     mkdir -p "$DEST/data"
     cp -r data/. "$DEST/data/"
 fi
-# Plugins fournis (EasyEdit…) : leur code suit la version du serveur ; leurs données sont
+# Plugins fournis (Archipel…) : leur code suit la version du serveur ; leurs données sont
 # dans plugin_data/, jamais touché
 for d in plugins/*/; do
     [ -f "$d/plugin.yml" ] || continue

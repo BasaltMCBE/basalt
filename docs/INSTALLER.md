@@ -16,6 +16,10 @@ mémoire libre et une connexion Internet suffisent pour commencer.
 - [Devenir opérateur](#devenir-opérateur)
 - [En cas de problème](#en-cas-de-problème)
 
+Quand une version plus récente de Basalt est publiée, la console le signale au démarrage, avec le lien vers ses nouveautés et la commande de mise à jour de votre
+système (voir « Mettre à jour » plus bas). `check-updates: false`, section `server` de
+`basalt.yml`, arrête cet avertissement.
+
 ---
 
 ## Windows

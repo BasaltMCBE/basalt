@@ -600,6 +600,12 @@ pub struct Server {
     textures: Option<textures::Textures>,
     /// Réponses longues de l'API gardées en réserve (listes des objets et des blocs)
     api_cache: HashMap<String, String>,
+    /// Versions plus récentes des plugins installés, publiées sur le catalogue du site
+    plugin_updates: crate::plugin::updates::Updates,
+    /// Vérification de ces mises à jour à faire (au démarrage, après un reload)
+    updates_next: Option<Instant>,
+    /// (vérification avancée par un reload : celle de Basalt n'a pas à être refaite)
+    updates_reload: bool,
     /// Couleurs des blocs tirées des textures, pour la carte (voir `map_colours`)
     map_colours: map::Colours,
     map_colours_started: bool,
@@ -1022,6 +1028,9 @@ impl Server {
             scan: scan::new_state(),
             textures: None,
             api_cache: HashMap::new(),
+            plugin_updates: crate::plugin::updates::Updates::default(),
+            updates_next: Some(Instant::now() + Duration::from_secs(5)),
+            updates_reload: false,
             map_colours: Default::default(),
             map_colours_started: false,
             api_tokens: None,
@@ -8520,6 +8529,9 @@ impl Server {
             }
             "reload" => {
                 self.api_cache.clear();
+                // (de nouveaux plugins, ou de nouvelles versions : on revérifie bientôt)
+                self.updates_next = Some(Instant::now() + Duration::from_secs(10));
+                self.updates_reload = true;
                 self.textures = None;
                 self.plugins.unload_all();
                 self.npcs.clear();
@@ -9576,6 +9588,19 @@ impl Server {
                 self.measure(now, now.duration_since(next_tick));
                 self.tick += 1;
                 next_tick += TICK;
+                // Mises à jour de Basalt et des plugins : une seule vérification, juste après le
+                // démarrage (et celle des plugins après un reload), sur un fil à part
+                if self.updates_next.is_some_and(|t| now >= t) {
+                    self.updates_next = None;
+                    if self.cfg.update_check && !self.updates_reload {
+                        crate::plugin::updates::check_basalt();
+                    }
+                    self.updates_reload = false;
+                    if self.cfg.plugin_update_check {
+                        let installed = self.plugins.catalog().plugins.iter().map(|(m, _)| (m.name.clone(), m.version.clone())).collect();
+                        self.plugin_updates.check(installed);
+                    }
+                }
                 if now.duration_since(self.last_save) > Duration::from_secs(60) {
                     let _t = timings::scope("Tick — sauvegarde du monde et des joueurs");
                     self.last_save = now;

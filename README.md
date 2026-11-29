@@ -66,7 +66,7 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
 | **Inventaire** | sac, armure, seconde main, menu créatif, fabrication et cuisson, enchantements, objets au sol |
 | **Créatures** | une soixantaine : animaux à élever, montures et compagnons, monstres qui apparaissent dans le noir, villageois avec métiers et échanges, créatures du Nether et de l'End |
 | **Commandes** | `/tp`, `/gamemode`, `/give`, `/summon`, `/setblock`, `/fill`, `/locate`, `/time`, `/weather`, `/effect`, modération, chat en couleur |
-| **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; EasyEdit et Archipel fournis |
+| **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; Archipel fourni, EasyEdit et MultiWorld en exemples |
 | **Administration** | console, opérateurs, liste blanche, `status` et `timings`, API de gestion à distance |
 
 Ce qui reste à faire est suivi dans la [feuille de route](docs/ROADMAP.md).

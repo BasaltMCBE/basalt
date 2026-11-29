@@ -373,7 +373,10 @@ server.registerEvent("PlayerChatEvent", function(event) event:setMessage("relu :
 
 /// Copie un plugin fourni avec le serveur dans un dossier de test.
 fn copy_bundled(plugin: &str, to: &std::path::Path) {
-    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins").join(plugin);
+    // (plugins fournis dans plugins/, plugins d'exemple dans examples/plugins/)
+    let racine = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fourni = racine.join("plugins").join(plugin);
+    let from = if fourni.exists() { fourni } else { racine.join("examples").join("plugins").join(plugin) };
     let target = to.join(plugin);
     copy_tree(&from, &target);
 }

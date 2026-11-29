@@ -766,6 +766,16 @@ impl Server {
                     ("world_edits", num(self.world.edit_count() as f64)),
                     ("creatures", num(self.mobs.len() as f64)),
                     ("plugins", Json::Arr(self.plugins.catalog().plugins.iter().map(|(p, _)| text(&p.name)).collect())),
+                    (
+                        "plugin_updates",
+                        Json::Arr(
+                            self.plugin_updates
+                                .list()
+                                .iter()
+                                .map(|u| obj(vec![("name", text(&u.name)), ("installed", text(&u.installed)), ("latest", text(&u.latest)), ("url", text(&u.url))]))
+                                .collect(),
+                        ),
+                    ),
                 ])
             }
             "/v1/scan" => return (200, self.scan_status()),

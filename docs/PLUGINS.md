@@ -97,6 +97,13 @@ plugin_data/
 - Les dossiers se règlent dans `basalt.yml`, section `plugins` : `dir` (plugins) et
   `data-dir` (données).
 - Les plugins sont chargés par ordre alphabétique (après leurs dépendances).
+- **Mises à jour.** Au démarrage et après un `reload`, le serveur
+  demande au [catalogue du site de Basalt](https://basalt-mcbe.net/plugins.html) si une version
+  plus récente d'un plugin installé y est publiée. Si oui, il le dit dans la console et sur le
+  tableau de bord (onglet État), avec le lien vers le plugin. Il n'installe rien lui-même :
+  téléchargez la nouvelle version, remplacez le dossier du plugin, puis `reload`. Seuls le nom
+  et la version des plugins partent vers le site ; `check-updates: false` (section `plugins`
+  de `basalt.yml`) arrête cette vérification.
 - Chaque plugin tourne dans **son propre interpréteur Lua** : deux plugins ne
   partagent ni variables ni fonctions.
 - Sous Windows, les plugins demandent `lua54.dll` à côté de `basalt.exe` ;
@@ -442,7 +449,7 @@ Un appel qui dure plus d'un quart de seconde est interrompu (voir
 un très grand nombre de blocs, travaillez par tranches : une minuterie à chaque tick
 (`server.everySeconds(0.05, …)`) qui traite des blocs tant que `server.millis()` n'a pas
 avancé de quelques millièmes de seconde, puis reprend au tick suivant. C'est ce que fait le
-plugin EasyEdit fourni (`plugins/EasyEdit`, fichier `src/editor.lua`) : un `/set` de
+plugin d'exemple EasyEdit (`examples/plugins/EasyEdit`, fichier `src/editor.lua`) : un `/set` de
 plusieurs millions de blocs avance sans jamais bloquer le serveur ni être interrompu.
 
 Comme WorldEdit dans le jeu, les blocs posés par un plugin ne déclenchent pas l'écoulement
@@ -1568,7 +1575,7 @@ local outils = require("outils")
 
 Un point dans le nom désigne un sous-dossier : `require("commands.util")` charge
 `src/commands/util.lua`. Chaque fichier n'est exécuté qu'une fois ; les suivants reçoivent la
-même valeur, ce qui permet de partager un état entre fichiers. Le plugin EasyEdit fourni est
+même valeur, ce qui permet de partager un état entre fichiers. Le plugin d'exemple EasyEdit est
 rangé ainsi.
 
 ## Erreurs et diagnostic

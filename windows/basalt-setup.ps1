@@ -248,7 +248,7 @@ function Build-FromSource {
     $stage = Join-Path $env:TEMP ('basalt-stage-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'plugins') | Out-Null
     Copy-Item (Join-Path $env:CARGO_TARGET_DIR 'release\basalt.exe') $stage
-    # Plugins fournis sous forme de dossier (EasyEdit...)
+    # Plugins fournis sous forme de dossier (Archipel...)
     Get-ChildItem -Path (Join-Path $SourceDir 'plugins') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'plugin.yml') } | ForEach-Object {
         Copy-Item $_.FullName (Join-Path $stage 'plugins') -Recurse -Force
     }
@@ -300,7 +300,7 @@ function Install-Files($package) {
     # Plugins fournis : ajoutes seulement s'ils n'existent pas deja
     $plugins = Join-Path $package.Folder 'plugins'
     if (Test-Path $plugins) {
-        # Plugins fournis (EasyEdit...) : leur code suit la version du serveur ; leurs donnees
+        # Plugins fournis (Archipel...) : leur code suit la version du serveur ; leurs donnees
         # sont dans plugin_data\, jamais touche
         Get-ChildItem -Path $plugins -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'plugin.yml') } | ForEach-Object {
             $target = Join-Path $InstallDir ("plugins\" + $_.Name)

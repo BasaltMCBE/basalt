@@ -174,6 +174,23 @@ async function lireEtat() {
     ligne.append(el("dt", nom), el("dd", valeur));
     liste.append(ligne);
   }
+  // Les plugins qui ont une version plus récente sur le catalogue du site
+  const majs = e.plugin_updates || [];
+  $("mises-a-jour").hidden = !majs.length;
+  const listeMaj = $("liste-mises-a-jour");
+  listeMaj.replaceChildren();
+  for (const u of majs) {
+    const ligne = el("li");
+    const quoi = el("span");
+    quoi.append(el("strong", u.name), " " + u.installed + " → ", el("strong", u.latest));
+    const lien = el("a", "Voir sur le catalogue");
+    // (seulement une adresse https : elle vient du serveur, qui la tient du catalogue)
+    if (/^https:\/\//.test(u.url)) lien.href = u.url;
+    lien.target = "_blank";
+    lien.rel = "noopener noreferrer";
+    ligne.append(quoi, lien);
+    listeMaj.append(ligne);
+  }
 }
 
 // ---- Joueurs ----

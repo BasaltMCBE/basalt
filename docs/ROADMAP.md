@@ -191,7 +191,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Personnages non joueurs qui marchent seuls
 - [x] Générateurs de terrain
 - [x] Minuteries, données enregistrées, `config.yml`
-- [x] Plugins fournis : EasyEdit, Archipel
+- [x] Plugin fourni : Archipel ; plugins d'exemple (non livrés) : EasyEdit, MultiWorld, Gardien
 - [x] Inventaires et coffres personnalisés (`server.inventory`), objets nommés et décrits
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss

@@ -234,3 +234,14 @@ button[aria-pressed="true"] { background: var(--surface); border-color: var(--la
   .lignes li > button { width: 100%; }
   dialog { padding: 1rem; }
 }
+
+/* Mises à jour de plugins disponibles (onglet État) */
+.mises-a-jour { background: var(--relief); border: 1px solid var(--lave); border-radius: 0.5rem; margin-top: 1.5rem; padding: 1rem 1.2rem; }
+
+.mises-a-jour h3 { color: var(--lave-vive); font-size: 1.05rem; margin: 0 0 0.4rem; }
+
+.mises-a-jour p { margin: 0 0 0.8rem; max-width: none; opacity: 0.85; }
+
+.mises-a-jour ul { display: grid; gap: 0.5rem; list-style: none; margin: 0; padding: 0; }
+
+.mises-a-jour li { align-items: center; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; justify-content: space-between; }

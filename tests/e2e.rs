@@ -1200,7 +1200,7 @@ fn easyedit_commands_typed_in_game_change_the_world() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-easyedit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugin = dir.join("EasyEdit");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins").join("EasyEdit");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("plugins").join("EasyEdit");
     fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap().flatten() {

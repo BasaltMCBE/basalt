@@ -417,6 +417,10 @@ apparaissent dans `plugin_data/<plugin>/config.yml` au premier lancement.
 | [`Menus`](exemples/Menus) | `/jeux` ouvre un menu de jeux en grille (avec le pack `menus-basalt.zip`, voir [FORMULAIRES.md](FORMULAIRES.md)) |
 | [`RubisPack`](exemples/RubisPack) | objets, blocs et créature avec leurs propres images (pack de ressources) |
 
+D'autres plugins, relus avant publication, sont sur le catalogue du site Basalt : téléchargez
+l'archive d'un plugin, décompressez-la dans `plugins/`, puis tapez `reload`. Pour publier le vôtre : un dépôt GitHub
+public par plugin, une release GitHub par version, puis la page « Publier un plugin » du site.
+
 ## 13. Quand ça ne marche pas
 
 Regardez la console : une erreur dit **quel fichier** et **quelle ligne**.
