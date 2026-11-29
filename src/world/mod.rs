@@ -59,7 +59,12 @@ struct Terrain {
     /// Chunks à garder en mémoire : au moins `CACHE_CHUNKS`, davantage quand les joueurs en
     /// voient plus (voir `World::keep_chunks`)
     limit: std::sync::atomic::AtomicUsize,
+    /// Plafond imposé par la limite de mémoire du serveur (voir `World::cap_chunks`)
+    ceiling: std::sync::atomic::AtomicUsize,
 }
+
+/// Chunks gardés en mémoire quoi qu'il arrive, même sous une limite de mémoire serrée
+const MIN_CACHE_CHUNKS: usize = 1024;
 
 impl Terrain {
     fn new(generator: Generator) -> Arc<Terrain> {
@@ -71,6 +76,7 @@ impl Terrain {
             jobs: Mutex::new(None),
             store: std::sync::OnceLock::new(),
             limit: std::sync::atomic::AtomicUsize::new(CACHE_CHUNKS),
+            ceiling: std::sync::atomic::AtomicUsize::new(usize::MAX),
         })
     }
 
@@ -87,13 +93,32 @@ impl Terrain {
         let stamp = self.clock.fetch_add(1, Ordering::Relaxed);
         let mut chunks = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
         chunks.insert(key, (column, stamp));
-        if chunks.len() > self.limit.load(Ordering::Relaxed).max(CACHE_CHUNKS) {
+        if chunks.len() > self.room() {
             // Les moins récemment utilisés sortent (ils seront régénérés au besoin)
             let mut stamps: Vec<u64> = chunks.values().map(|(_, s)| *s).collect();
             stamps.sort_unstable();
             let cut = stamps[stamps.len() / 4];
             chunks.retain(|_, (_, s)| *s > cut);
         }
+    }
+
+    /// Nombre de chunks que le cache peut garder en ce moment.
+    fn room(&self) -> usize {
+        self.limit.load(Ordering::Relaxed).max(CACHE_CHUNKS).min(self.ceiling.load(Ordering::Relaxed)).max(MIN_CACHE_CHUNKS)
+    }
+
+    /// Ramène tout de suite le cache à sa taille permise ; renvoie ce qu'il garde.
+    fn trim(&self) -> usize {
+        let room = self.room();
+        let mut chunks = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        if chunks.len() > room {
+            let mut stamps: Vec<u64> = chunks.values().map(|(_, s)| *s).collect();
+            stamps.sort_unstable();
+            let cut = stamps[stamps.len() - room];
+            chunks.retain(|_, (_, s)| *s >= cut);
+            chunks.shrink_to_fit();
+        }
+        chunks.len()
     }
 
     /// Fabrique un chunk : celui de la base s'il y est enregistré, sinon celui du générateur.
@@ -608,6 +633,18 @@ impl World {
     /// place (70 ms chacun) dès qu'un objet, une créature ou une pousse les touchait.
     pub fn keep_chunks(&self, wanted: usize) {
         self.terrain.limit.store((wanted + wanted / 4).clamp(CACHE_CHUNKS, 65_536), Ordering::Relaxed);
+    }
+
+    /// Limite de mémoire du serveur : le cache ne garde pas plus de `max` chunks (jamais moins
+    /// de 1 024), et rend tout de suite ce qui dépasse. Renvoie le nombre de chunks gardés.
+    pub fn cap_chunks(&self, max: usize) -> usize {
+        self.terrain.ceiling.store(max, Ordering::Relaxed);
+        self.terrain.trim()
+    }
+
+    /// Chunks de terrain en mémoire.
+    pub fn cached_chunks(&self) -> usize {
+        self.terrain.chunks.lock().map(|c| c.len()).unwrap_or(0)
     }
 
     /// Le chunk est-il généré (prêt à être envoyé sans attendre) ?

@@ -165,7 +165,7 @@ impl Server {
         self.menu_settle(&key);
         let Some((title, size, free)) = self.menus.get(&key).map(|m| (m.title.clone(), m.slots.len(), m.free)) else { return };
         if free && self.clients.values().any(|c| c.inv.menu.as_deref() == Some(key.as_str())) {
-            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw("§7Quelqu'un d'autre utilise déjà cet inventaire."));
+            self.say(addr, "§7Quelqu'un d'autre utilise déjà cet inventaire.");
             return;
         }
         let Some(chest) = self.data.as_ref().and_then(|d| d.default_state("minecraft:chest")) else { return };

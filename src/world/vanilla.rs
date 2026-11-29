@@ -628,6 +628,10 @@ pub fn beard(near: &[(f64, i32)], y: i32) -> f64 {
     sum
 }
 
+/// Seuil des entrées de grottes : le bruit doit descendre sous son opposé pour ouvrir le sol
+/// (0,37 dans le jeu ; un peu moins ici, où il n'y a ni ravins ni aquifères pour ouvrir le
+/// sous-sol autrement : 2 % de la surface environ, une entrée tous les vingt chunks)
+const ENTRANCE_BIAS: f64 = 0.30;
 const CELL_W: i32 = 4;
 const CELL_H: i32 = 8;
 const GRID_Y: usize = ((MAX_Y - MIN_Y + 1) / CELL_H) as usize + 1;
@@ -809,11 +813,16 @@ impl Vanilla {
 
     /// Valeur des grottes (négative : vide). `depth` : profondeur sous le relief prévu.
     fn caves(&self, x: i32, y: i32, z: i32, depth: f64) -> f64 {
-        if y < MIN_Y + 6 || depth < 2.0 {
+        if y < MIN_Y + 6 {
             return 1.0;
         }
         let (fx, fy, fz) = (x as f64, y as f64, z as f64);
         let mut open: f64 = 1.0;
+        // Entrées : de grandes ouvertures qui percent la surface et descendent rejoindre les
+        // grottes (le bruit « cave_entrance » du jeu : plus larges en profondeur, où s'ajoute
+        // jusqu'à 0,3 entre y = 30 et y = -10). Sans elles, aucune grotte ne se voyait d'en haut.
+        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3;
+        open = open.min(entrance);
         // Grandes cavités (« fromage »), seulement en profondeur
         if depth > 10.0 {
             let fade = ((depth - 10.0) / 20.0).min(1.0);
@@ -825,9 +834,10 @@ impl Vanilla {
         let a = self.spaghetti_a.sample(fx / rarity, fy / rarity, fz / rarity);
         let b = self.spaghetti_b.sample(fx / rarity, fy / rarity, fz / rarity);
         let spaghetti = a.abs().max(b.abs()) - 0.085;
-        if depth > 8.0 || self.entrances.sample(fx, fy, fz) > 0.25 {
+        if depth > 8.0 || self.entrances.sample(fx, fy, fz) > 0.1 {
             open = open.min(spaghetti);
         }
+        // (les deux blocs sous la surface ne s'ouvrent que par une entrée ou une galerie)
         // Boyaux étroits (« nouilles »), entre y = -60 et 64
         if (-60..=64).contains(&y) && depth > 8.0 && self.noodle.sample(fx, fy, fz) > 0.0 {
             let n = self.noodle_a.sample(fx * 2.0, fy * 2.0, fz * 2.0).abs().max(self.noodle_b.sample(fx * 2.0, fy * 2.0, fz * 2.0).abs()) - 0.04;
@@ -1046,11 +1056,15 @@ impl Vanilla {
                         break;
                     }
                 }
-                tops[x][z] = top;
                 let under_sea = top < SEA_LEVEL;
+                // Une grotte ne perce la surface que sur la terre ferme, au-dessus du niveau de
+                // la mer (sinon elle s'ouvrirait sur l'eau d'à côté sans se remplir), et pas
+                // sous une structure
+                let may_breach = shaped.is_empty() && top >= SEA_LEVEL + 3;
                 for y in MIN_Y..=top {
                     let solid = along(&terrain_col, y) + beard(&shaped, y) > 0.0;
-                    let cave = along(&caves_col, y) < 0.0 && !(under_sea && y > top - 5);
+                    let shallow = y > top - 8;
+                    let cave = along(&caves_col, y) < 0.0 && !(under_sea && y > top - 5) && (!shallow || (may_breach && y > SEA_LEVEL + 1));
                     let block = if y == MIN_Y || (y < MIN_Y + 5 && (rng.below(5) as i32) >= y - MIN_Y) {
                         p.bedrock
                     } else if !solid || cave {
@@ -1071,6 +1085,14 @@ impl Vanilla {
                 for y in (top + 1)..=SEA_LEVEL {
                     blocks[at(x, z, y)] = p.water;
                 }
+                // Surface percée par une grotte : le sol de la colonne est le fond de
+                // l'ouverture (herbe, neige et arbres s'y posent), s'il n'est pas trop bas
+                if may_breach && blocks[at(x, z, top)] == p.air {
+                    if let Some(floor) = ((top - 24).max(SEA_LEVEL + 1)..top).rev().find(|y| blocks[at(x, z, *y)] != p.air) {
+                        top = floor;
+                    }
+                }
+                tops[x][z] = top;
             }
         }
 
@@ -2379,6 +2401,41 @@ mod tests {
 
     fn palette() -> Palette {
         Palette::new(&|_| None)
+    }
+
+    /// Des grottes s'ouvrent à la surface, sans la cribler : quelques colonnes sur cent.
+    #[test]
+    fn caves_open_at_the_surface() {
+        let p = palette();
+        let (mut land, mut open, mut chunks_with) = (0u32, 0u32, 0u32);
+        for seed in [42u64, 2024, 7] {
+            let v = Vanilla::new(seed);
+            for cx in -6..6 {
+                for cz in -6..6 {
+                    let column = v.generate(&p, cx * 3, cz * 3);
+                    let mut here = 0;
+                    for lx in 0..16 {
+                        for lz in 0..16 {
+                            let top = v.column_top(cx * 48 + lx, cz * 48 + lz);
+                            if top < SEA_LEVEL + 3 {
+                                continue;
+                            }
+                            land += 1;
+                            // (ouverte : de l'air sur trois blocs sous le niveau prévu du sol)
+                            if (top - 3..=top - 1).all(|y| column.get(lx as usize, y, lz as usize) == p.air) {
+                                here += 1;
+                            }
+                        }
+                    }
+                    open += here;
+                    chunks_with += (here > 0) as u32;
+                }
+            }
+        }
+        let share = open as f64 / land.max(1) as f64;
+        println!("colonnes ouvertes : {} sur {} ({:.2} %), chunks avec une ouverture : {} sur 432", open, land, share * 100.0, chunks_with);
+        assert!(share > 0.004 && share < 0.06, "{:.2} % de la surface ouverte", share * 100.0);
+        assert!(chunks_with >= 20, "{} chunks avec une ouverture", chunks_with);
     }
 
     /// `hollow` devine les grottes sans générer le chunk : il doit en trouver l'essentiel,

@@ -22,7 +22,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Console, journaux, `status`, `timings`
 - [x] Fuseau horaire du journal (`timezone` : celui du système par défaut)
 - [x] Langues (`lang/`, anglais par défaut, chaque joueur dans la langue de son jeu) : arrivées, départs, morts, refus de connexion, erreurs de commande
-- [ ] Langues : réponses des commandes, menus, formulaires, journal de la console
+- [x] Langues : réponses des commandes, refus, messages d'expulsion ; scripts d'installation (Linux, macOS)
+- [ ] Langues : journal de la console, tableau de bord, installation Windows
+- [x] Limite de mémoire (`max-memory`)
 - [x] Opérateurs, liste blanche, `kick`
 - [x] Permissions
 - [x] Installation et mise à jour par script (Linux, Windows, macOS)

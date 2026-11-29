@@ -1,0 +1,175 @@
+//! Objets dont on se sert en gardant le clic : longue-vue, corne de chèvre, pinceau. Le
+//! serveur montre le geste au joueur et à ceux qui le voient (indicateur « se sert d'un
+//! objet »), et fait entendre la corne. S'y ajoute la limite de mémoire du serveur.
+
+use super::*;
+
+/// Indicateur « se sert d'un objet » des données d'entité
+const FLAG_USING: i64 = 1 << 4;
+/// Ticks entre deux appels de corne (7 secondes, comme dans le jeu)
+const HORN_COOLDOWN: u64 = 140;
+
+impl Server {
+    /// L'indicateur « se sert d'un objet » de ce joueur, pour ceux qui le voient.
+    pub(super) fn using_flag(c: &Client) -> i64 {
+        if c.using_until > 0 || c.eating.is_some() || c.drawing.map(|t| t != u64::MAX).unwrap_or(false) {
+            FLAG_USING
+        } else {
+            0
+        }
+    }
+
+    /// Clic dans le vide avec une longue-vue ou une corne de chèvre en main : le geste
+    /// commence (jusqu'à ce que le bouton soit relâché). Vrai si l'objet tenu en est un.
+    pub(super) fn use_held_long(&mut self, addr: &SocketAddr) -> bool {
+        let tick = self.tick;
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none()) else { return false };
+        let (name, at, meta, already) = (self.held_name(c), c.pos, c.inv.held().meta, c.using_until > 0);
+        match name.as_str() {
+            "spyglass" => {
+                if !already {
+                    self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("use_spyglass", at, "", false, -1));
+                }
+            }
+            "goat_horn" => {
+                // (le jeu répète le clic tant que le bouton est tenu : un seul appel)
+                let ready = self.clients.get(addr).map(|c| c.horn_at == 0 || tick.saturating_sub(c.horn_at) >= HORN_COOLDOWN).unwrap_or(false);
+                if already || !ready {
+                    return true;
+                }
+                // Huit cornes, huit airs : la variante de l'objet choisit
+                let call = format!("horn_call{}", meta.min(7));
+                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(&call, at, "", false, -1));
+                self.vibrations.push((at, Some(mobs::Prey::Player(*addr)), 60));
+                if let Some(c) = self.clients.get_mut(addr) {
+                    c.horn_at = tick;
+                }
+            }
+            _ => return false,
+        }
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.using_until = u64::MAX;
+        }
+        if !already {
+            self.show_using(addr);
+        }
+        true
+    }
+
+    /// Clic sur un bloc avec un pinceau : le geste dure tant que le jeu répète le clic.
+    pub(super) fn brush_block(&mut self, addr: &SocketAddr) {
+        let tick = self.tick;
+        let Some(c) = self.clients.get(addr) else { return };
+        if self.held_name(c) != "brush" {
+            return;
+        }
+        let already = c.using_until > 0;
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.using_until = tick + 8;
+        }
+        if !already {
+            self.show_using(addr);
+        }
+    }
+
+    /// Le bouton est relâché : le geste s'arrête. Vrai si un geste était en cours.
+    pub(super) fn stop_using(&mut self, addr: &SocketAddr) -> bool {
+        let Some(c) = self.clients.get_mut(addr).filter(|c| c.using_until > 0) else { return false };
+        c.using_until = 0;
+        let at = c.pos;
+        let scope = self.clients.get(addr).map(|c| self.held_name(c) == "spyglass").unwrap_or(false);
+        if scope {
+            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("stop_using_spyglass", at, "", false, -1));
+        }
+        self.show_using(addr);
+        true
+    }
+
+    /// Chaque tick : un geste s'arrête de lui-même quand le jeu ne répète plus le clic
+    /// (pinceau) ou quand le joueur a changé d'objet en main.
+    pub(super) fn using_tick(&mut self) {
+        let tick = self.tick;
+        let over: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.using_until > 0 && (c.using_until <= tick || !matches!(self.held_name(c).as_str(), "spyglass" | "goat_horn" | "brush")))
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in over {
+            self.stop_using(&addr);
+        }
+    }
+
+    /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
+    fn show_using(&mut self, addr: &SocketAddr) {
+        let Some(c) = self.clients.get(addr) else { return };
+        let id = c.id;
+        let extra = ((c.burn_until > 0) as i64) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 };
+        let own = Self::own_flags(c) | extra;
+        let others = Self::remote_flags(c.sneaking, c.sprinting) | extra | Self::using_flag(c);
+        self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]));
+        let packet = bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(others))]);
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// Le bloc peut-il être remplacé par un bloc qu'on pose, comme dans le jeu ? L'air, les
+    /// liquides, et les herbes : le bloc posé prend leur place au lieu de se mettre devant.
+    pub(super) fn placeable_over(&self, state: u32) -> bool {
+        const SOFT: [&str; 13] = ["tall_dry_grass", "short_grass", "tall_grass", "fern", "large_fern", "deadbush", "seagrass", "crimson_roots", "warped_roots", "nether_sprouts", "fire", "soul_fire", "short_dry_grass"];
+        self.replaceable(state) || self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| SOFT.contains(&n.trim_start_matches("minecraft:"))).unwrap_or(false)
+    }
+
+    /// Une plante de deux blocs (`before`, l'état qu'avait `pos`) vient d'être remplacée par
+    /// un bloc posé : son autre moitié disparaît avec elle.
+    pub(super) fn clear_other_half_of(&mut self, pos: (i32, i32, i32), before: u32) {
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(before)).map(|n| n.to_string()) else { return };
+        if !matches!(name.as_str(), "minecraft:tall_grass" | "minecraft:large_fern" | "minecraft:tall_dry_grass") {
+            return;
+        }
+        let air = self.world.air;
+        for dy in [1, -1] {
+            let other = self.world.get(pos.0, pos.1 + dy, pos.2);
+            let same = self.data.as_ref().and_then(|d| d.block_name(other)).map(|n| n == name).unwrap_or(false);
+            if same && self.world.set(pos.0, pos.1 + dy, pos.2, air) {
+                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1 + dy, pos.2, air), None);
+                break;
+            }
+        }
+    }
+
+    /// Limite de mémoire (`max-memory` dans basalt.yml) : toutes les cinq secondes, si le
+    /// serveur la dépasse, il garde moins de terrain en mémoire ; revenu nettement dessous, il
+    /// en reprend peu à peu. Ce qui sort du cache est régénéré ou relu au besoin.
+    pub(super) fn watch_memory(&mut self) {
+        let limit = self.cfg.max_memory_mb;
+        if limit == 0 || self.tick % 100 != 50 {
+            return;
+        }
+        let Some(used) = memory_mb() else { return };
+        if used > limit {
+            // (pas moins que ce que les joueurs ont sous les yeux)
+            let seen: usize = self.clients.values().filter(|c| c.joined).map(|c| ((2 * c.radius + 3) * (2 * c.radius + 3)) as usize).sum();
+            let cached = self.world.cached_chunks();
+            self.memory_cap = (cached * 3 / 4).max(seen).max(1024);
+            let kept = self.world.cap_chunks(self.memory_cap);
+            if self.tick.saturating_sub(self.memory_warned) >= 1200 || self.memory_warned == 0 {
+                self.memory_warned = self.tick.max(1);
+                if kept < cached {
+                    warn!(
+                        "Mémoire : {} Mo, au-dessus de la limite de {} Mo (max-memory dans basalt.yml) — terrain gardé en mémoire réduit de {} à {} chunks. Si cela dure : baissez view-distance ou relevez la limite",
+                        used, limit, cached, kept
+                    );
+                } else {
+                    warn!("Mémoire : {} Mo, au-dessus de la limite de {} Mo (max-memory dans basalt.yml), et plus de terrain à rendre : baissez view-distance ou relevez la limite", used, limit);
+                }
+            }
+        } else if self.memory_cap != usize::MAX && used * 10 < limit * 8 {
+            // De la marge retrouvée : le cache regrandit d'un quart, puis sans plafond
+            self.memory_cap = if self.memory_cap >= 65_536 { usize::MAX } else { self.memory_cap + self.memory_cap / 4 };
+            self.world.cap_chunks(self.memory_cap);
+        }
+    }
+}

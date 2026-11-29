@@ -116,6 +116,70 @@ pub fn tr(lang: &str, key: &str, args: &[&str]) -> String {
     fill(&template, args)
 }
 
+/// Une phrase écrite en français dans le code (réponse de commande, refus…) rendue dans la
+/// langue `lang` (vide : celle du serveur). Les fichiers de langue la décrivent par une ligne
+/// `say.<phrase française>=<traduction>`, où chaque `{}` de la phrase française tient lieu
+/// d'une valeur (pseudo, nombre…), reprise dans la traduction par `{0}`, `{1}`… Sans ligne
+/// qui corresponde, la phrase est rendue telle quelle.
+pub fn phrase(lang: &str, french: &str) -> String {
+    let Ok(s) = store().read() else { return french.to_string() };
+    let lang = normalize(if lang.is_empty() { &s.default } else { lang });
+    let base = lang.split('_').next().unwrap_or("").to_string();
+    if base == "fr" && !s.langs.get(&lang).or_else(|| s.langs.get(&base)).map(|m| m.keys().any(|k| k.starts_with("say."))).unwrap_or(false) {
+        return french.to_string();
+    }
+    // (la langue exacte, sa langue de base, puis l'anglais — sauf pour un joueur français)
+    let tables: Vec<&HashMap<String, String>> = [lang.as_str(), base.as_str(), if base == "fr" { "" } else { "en" }].iter().filter_map(|l| s.langs.get(*l)).collect();
+    let text = french.trim();
+    for table in tables {
+        if let Some(exact) = table.get(&format!("say.{}", text)) {
+            return exact.clone();
+        }
+        // La phrase à trous qui colle le mieux : celle qui a le plus de texte fixe
+        let mut best: Option<(usize, &String, Vec<&str>)> = None;
+        for (key, value) in table.iter() {
+            let Some(pattern) = key.strip_prefix("say.") else { continue };
+            if !pattern.contains("{}") {
+                continue;
+            }
+            let fixed = pattern.len() - 2 * pattern.matches("{}").count();
+            if best.as_ref().map(|b| b.0 >= fixed).unwrap_or(false) {
+                continue;
+            }
+            if let Some(values) = holes(pattern, text) {
+                best = Some((fixed, value, values));
+            }
+        }
+        if let Some((_, value, values)) = best {
+            // (une valeur peut être elle-même un bout de phrase : « , cycle naturel arrêté »)
+            let values: Vec<String> = values.iter().map(|v| if v.starts_with(", ") { table.get(&format!("say.{}", v.trim())).cloned().unwrap_or_else(|| v.to_string()) } else { v.to_string() }).collect();
+            let refs: Vec<&str> = values.iter().map(|v| v.as_str()).collect();
+            return fill(value, &refs);
+        }
+    }
+    french.to_string()
+}
+
+/// Les valeurs qui remplissent les `{}` de `pattern` pour donner `text` (None : pas la même phrase).
+fn holes<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
+    let parts: Vec<&str> = pattern.split("{}").collect();
+    let mut rest = text.strip_prefix(parts[0])?;
+    let mut values = Vec::with_capacity(parts.len() - 1);
+    for (i, part) in parts.iter().enumerate().skip(1) {
+        if i == parts.len() - 1 {
+            // (le dernier morceau fixe termine la phrase)
+            let value = rest.strip_suffix(part)?;
+            values.push(value);
+            rest = "";
+        } else {
+            let at = if part.is_empty() { return None } else { rest.find(part)? };
+            values.push(&rest[..at]);
+            rest = &rest[at + part.len()..];
+        }
+    }
+    (parts.len() > 1 || rest.is_empty()).then_some(values)
+}
+
 /// Remplace `{0}`, `{1}`… (une seule passe : un nom qui contient « {1} » reste tel quel).
 fn fill(template: &str, args: &[&str]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
@@ -143,6 +207,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn french_sentences_are_translated_with_their_values() {
+        assert_eq!(phrase("en_US", "Mode de jeu de Alex défini sur creative"), "Set Alex's game mode to creative");
+        assert_eq!(phrase("en", "§cObjet inconnu : truc"), "§cUnknown item: truc");
+        // La phrase la plus précise l'emporte, et un bout de phrase en valeur est traduit
+        assert_eq!(phrase("en", "Météo : rain (encore 12 s, cycle naturel arrêté)"), "Weather: rain (12 s left, natural cycle stopped)");
+        assert_eq!(phrase("en", "Météo : rain"), "Weather: rain");
+        assert_eq!(phrase("en", "Alex téléporté en 1.50, 64.00, -3.25"), "Teleported Alex to 1.50, 64.00, -3.25");
+        // Un joueur français, ou une phrase inconnue : telle quelle
+        assert_eq!(phrase("fr_FR", "§cObjet inconnu : truc"), "§cObjet inconnu : truc");
+        assert_eq!(phrase("en", "Une phrase que personne n'a traduite"), "Une phrase que personne n'a traduite");
+        // Langue sans traduction : l'anglais
+        assert_eq!(phrase("de_DE", "Bloc placé"), "Block placed");
+        // Ce qu'un joueur écrit n'est pas traduit
+        assert_eq!(phrase("en", "§7§oAlex vous chuchote : Bloc placé"), "§7§oAlex whispers to you: Bloc placé");
+    }
+
+    #[test]
     fn texts_follow_the_language_with_fallbacks() {
         assert_eq!(tr("fr_FR", "death.drown", &["Alex"]), "Alex s'est noyé");
         assert_eq!(tr("en_US", "death.drown", &["Alex"]), "Alex drowned");
@@ -166,7 +247,7 @@ mod tests {
         let s = store().read().unwrap();
         let en = &s.langs["en"];
         let fr = &s.langs["fr"];
-        for k in en.keys().filter(|k| !k.starts_with("killer.")) {
+        for k in en.keys().filter(|k| !k.starts_with("killer.") && !k.starts_with("say.")) {
             assert!(fr.contains_key(k), "fr.lang : {} manque", k);
         }
     }

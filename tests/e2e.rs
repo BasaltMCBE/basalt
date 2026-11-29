@@ -303,6 +303,8 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
     let dir = dir.clone();
     let handle = std::thread::spawn(move || {
         let mut cfg = Config::default();
+        // (tous les serveurs des tests partagent un même programme : sa mémoire ne dit rien d'un seul)
+        cfg.max_memory_mb = 0;
         cfg.ip = "127.0.0.1".into();
         cfg.port = 0;
         cfg.plugins_dir = dir.to_string_lossy().into_owned();

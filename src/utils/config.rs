@@ -16,6 +16,8 @@ pub struct Config {
     pub timezone: String,
     /// Prévenir dans la console quand une version plus récente de Basalt est publiée
     pub update_check: bool,
+    /// Mémoire à ne pas dépasser, en Mo (0 : pas de limite)
+    pub max_memory_mb: u64,
     pub ip: String,
     pub port: u16,
     pub max_players: u32,
@@ -117,6 +119,7 @@ impl Default for Config {
             language: "en".into(),
             timezone: "auto".into(),
             update_check: true,
+            max_memory_mb: 1024,
             ip: "0.0.0.0".into(),
             port: 19132,
             max_players: 20,
@@ -271,6 +274,9 @@ server:
   timezone: auto
   # Prévient dans la console quand une version plus récente de Basalt est publiée
   check-updates: true
+  # Mémoire que le serveur s'efforce de ne pas dépasser, en Mo (0 : pas de limite). Au-delà,
+  # il garde moins de terrain en mémoire (régénéré ou relu au besoin) et le dit dans la console
+  max-memory: 1024
 
 network:
   # Port UDP de la liaison WebRTC (transport NetherNet) : à ouvrir aussi dans le pare-feu
@@ -745,6 +751,7 @@ impl Config {
         c.language = text_of("server.language", &c.language);
         c.timezone = text_of("server.timezone", &c.timezone);
         c.update_check = on("server.check-updates", true);
+        c.max_memory_mb = map.get("server.max-memory").and_then(|v| v.trim().parse().ok()).unwrap_or(c.max_memory_mb);
         c.ip = text_of("network.ip", &c.ip);
         c.game_version = text_of("versions.game-version", &c.game_version);
         c.gamemode = text_of("server.gamemode", &c.gamemode);

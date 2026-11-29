@@ -23,6 +23,7 @@ mod shots;
 mod stations;
 mod survival;
 mod textures;
+mod using;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -446,6 +447,11 @@ struct Client {
     enchant_for: inventory::ItemStack,
     enchant_seed: u32,
     enchant_next: u32,
+    /// Geste en cours avec l'objet tenu (longue-vue, corne, pinceau) : le tick où il s'arrête
+    /// de lui-même (0 : aucun ; le plus grand nombre : jusqu'au relâchement du bouton)
+    using_until: u64,
+    /// Dernier appel de corne de chèvre
+    horn_at: u64,
     /// Le jeu de ce joueur a reçu sa vitesse du serveur : il l'attend désormais à chaque changement d'allure
     speed_managed: bool,
     /// Tick du dernier message « objet désactivé » qu'il a reçu
@@ -554,6 +560,9 @@ pub struct Server {
     /// Créatures (animaux) du monde
     mobs: HashMap<i64, mobs::Mob>,
     mob_rng: crate::world::generator::Rng,
+    /// Limite de mémoire : plafond courant du cache de terrain, et tick du dernier avertissement
+    memory_cap: usize,
+    memory_warned: u64,
     /// Le jeu a refusé l'apparition d'une créature : plus d'animaux
     mobs_refused: bool,
     /// Chunks déjà peuplés d'animaux (une fois par chunk, à la première visite)
@@ -1003,6 +1012,8 @@ impl Server {
             npcs: HashMap::new(),
             mobs: HashMap::new(),
             mob_rng: mobs::mob_rng(),
+            memory_cap: usize::MAX,
+            memory_warned: 0,
             mobs_refused: false,
             // Dossier provisoire : le vrai est fixé à l'ouverture du monde (load_mobs)
             mob_store: mob_store::MobStore::new(std::path::PathBuf::from("world").join("entities")),
@@ -1306,6 +1317,9 @@ impl Server {
                         self.send(&addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode, op));
                     }
                     self.send_commands(&addr);
+                    // Le joueur concerné est prévenu, dans sa langue
+                    let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
+                    self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
                 }
             }
             // Rien n'a changé : on le dit, sinon la commande semble sans effet
@@ -2831,7 +2845,17 @@ impl Server {
         }
     }
 
+    /// Une phrase écrite en français dans le code, envoyée à un joueur dans sa langue.
+    fn say(&mut self, addr: &SocketAddr, french: &str) {
+        let lang = self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default();
+        self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&crate::lang::phrase(&lang, french)));
+    }
+
     fn reply(&mut self, sender: Option<SocketAddr>, message: &str) {
+        // Les réponses sont écrites en français dans le code : chacun les lit dans sa langue
+        // (la console, dans celle du serveur), voir `lang::phrase`
+        let lang = sender.and_then(|a| self.clients.get(&a)).map(|c| c.lang.clone()).unwrap_or_default();
+        let message = &crate::lang::phrase(&lang, message);
         match sender {
             Some(addr) => self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&Self::styled(message))),
             None => {
@@ -2956,7 +2980,7 @@ impl Server {
                 } else {
                     for t in targets {
                         let to = self.name_at(&t);
-                        self.send(&t, bedrock::ID_TEXT, &bedrock::text_raw(&format!("§7§o{} vous chuchote : {}", who, text)));
+                        self.say(&t, &format!("§7§o{} vous chuchote : {}", who, text));
                         self.reply(sender, &format!("§7§oVous chuchotez à {} : {}", to, text));
                     }
                 }
@@ -2984,7 +3008,7 @@ impl Server {
                         self.reply(sender, &format!("Votre mode de jeu a été mis à jour : {}", mode));
                     } else {
                         let name = self.name_at(&t);
-                        self.send(&t, bedrock::ID_TEXT, &bedrock::text_raw(&format!("Votre mode de jeu a été mis à jour : {}", mode)));
+                        self.say(&t, &format!("Votre mode de jeu a été mis à jour : {}", mode));
                         self.reply(sender, &format!("Mode de jeu de {} défini sur {}", name, mode));
                     }
                 }
@@ -3922,6 +3946,8 @@ impl Server {
 
     /// Message de déconnexion, puis fermeture un peu plus tard pour qu'il arrive.
     fn kick(&mut self, addr: &SocketAddr, message: &str) {
+        let lang = self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default();
+        let message = &crate::lang::phrase(&lang, message);
         self.send(addr, bedrock::ID_DISCONNECT, &bedrock::disconnect(message));
         self.net_close(addr, Duration::from_millis(1500));
         if let Some(c) = self.clients.get_mut(addr) {
@@ -6268,7 +6294,8 @@ impl Server {
         let halves = if has_inventory { self.halves(pos) } else { vec![pos] };
         let pos = halves[0];
         if has_inventory && self.clients.values().any(|c| c.inv.block_pos == Some(pos)) {
-            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw("§7Quelqu'un d'autre utilise déjà ce bloc."));
+            let text = crate::lang::phrase(&self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default(), "§7Quelqu'un d'autre utilise déjà ce bloc.");
+            self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             return;
         }
         let mut slots: Vec<inventory::ItemStack> = Vec::new();
@@ -6651,7 +6678,7 @@ impl Server {
             }
             return;
         }
-        let room_above = upper.is_none() || (y < 319 && self.replaceable(self.world.get(x, y + 1, z)));
+        let room_above = upper.is_none() || (y < 319 && self.placeable_over(self.world.get(x, y + 1, z)));
         // Lit : la case de la tête (dans le sens du lit) doit être libre aussi, comme dans le jeu
         // (une fleur, un bloc ou un autre lit empêchent de le poser, au lieu d'un demi-lit)
         let bed_head = self.data.as_ref().and_then(|d| {
@@ -6660,7 +6687,7 @@ impl Server {
                 (x + dx, y, z + dz)
             })
         });
-        let room_above = room_above && bed_head.map_or(true, |h| self.replaceable(self.world.get(h.0, h.1, h.2)));
+        let room_above = room_above && bed_head.map_or(true, |h| self.placeable_over(self.world.get(h.0, h.1, h.2)));
         let refused = near && room_above && self.plugins.listens("BlockPlaceEvent") && {
             let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(block, (x, y, z)))];
             let out = self.fire("BlockPlaceEvent", fields);
@@ -6677,7 +6704,7 @@ impl Server {
         // Bloc ou objet désactivé par l'administration
         let off = !self.disabled.is_empty() && (self.held_disabled(addr) || self.data.as_ref().and_then(|d| d.block_name(block)).map(|n| self.disabled.contains(n.trim_start_matches("minecraft:"))).unwrap_or(false));
         let refused = refused || off;
-        if refused || !near || !room_above || !stands || !self.replaceable(was) || !self.world.set(x, y, z, block) {
+        if refused || !near || !room_above || !stands || !self.placeable_over(was) || !self.world.set(x, y, z, block) {
             // Pose refusée : le joueur retrouve son inventaire exact et le bloc d'origine
             self.send_inventory(addr);
             let current = self.world.get(x, y, z);
@@ -6769,7 +6796,7 @@ impl Server {
             Some(((x + dx, y, z + dz), d.with_props(block, &[("head_piece_bit", Prop::Int(1))])?))
         });
         if let Some((at, state)) = head {
-            if self.replaceable(self.world.get(at.0, at.1, at.2)) && self.world.set(at.0, at.1, at.2, state) {
+            if self.placeable_over(self.world.get(at.0, at.1, at.2)) && self.world.set(at.0, at.1, at.2, state) {
                 self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(at.0, at.1, at.2, state), None);
                 if let Some(new) = tile::create(crate::block::TileType::Bed) {
                     self.world.tiles.insert(at, new);
@@ -6871,7 +6898,8 @@ impl Server {
     fn posture_flags(c: &Client) -> i64 {
         // (4 : il se sert d'un objet — il mange, boit ou bande son arc ; sans lui, manger sous
         // l'eau était interrompu à chaque mise à jour de l'air)
-        let using = c.eating.is_some() || c.drawing.map(|t| t != u64::MAX).unwrap_or(false);
+        // (… ou regarde dans sa longue-vue, souffle dans une corne, passe le pinceau)
+        let using = Self::using_flag(c) != 0;
         (if c.sneaking { bedrock::FLAG_SNEAKING } else { 0 }) | (if c.sprinting { bedrock::FLAG_SPRINTING } else { 0 }) | (if c.swimming { bedrock::FLAG_SWIMMING } else { 0 }) | (if using { 1 << 4 } else { 0 })
     }
 
@@ -7985,7 +8013,8 @@ impl Server {
                     }
                     if let Some(id) = changed_posture {
                         // Les joueurs qui le voient reçoivent sa nouvelle posture
-                        let flags = Self::remote_flags(posture.0, posture.1);
+                        let using = self.clients.get(&addr).map(Self::using_flag).unwrap_or(0);
+                        let flags = Self::remote_flags(posture.0, posture.1) | using;
                         let packet = bedrock::set_actor_flags(id as u64, flags);
                         let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| **a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
                         for viewer in viewers {
@@ -8144,6 +8173,9 @@ impl Server {
                         self.on_key_drop(&addr, d);
                     }
                 }
+                // Le jeu annonce qu'il s'en va : la liaison est fermée tout de suite, sans
+                // attendre qu'elle s'éteigne d'elle-même
+                (Stage::InGame, bedrock::ID_DISCONNECT) => self.net_close(&addr, Duration::ZERO),
                 (Stage::InGame, bedrock::ID_ACTOR_EVENT) => self.relay_eating(&addr, &body),
                 (Stage::InGame, bedrock::ID_LEVEL_SOUND_EVENT) => self.relay_hit_sound(&addr, &body),
                 (Stage::InGame, bedrock::ID_PLAYER_ACTION) => {
@@ -8174,6 +8206,8 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) {
                                 // (la potion est partie)
+                            } else if self.use_held_long(&addr) {
+                                // (longue-vue portée à l'œil, corne de chèvre qui sonne)
                             } else if self.draw_bow(&addr) {
                                 // (l'arc se bande : la flèche part quand le bouton est relâché)
                             } else if !self.eat_in_air(&addr) && !self.boost_mount(&addr) {
@@ -8182,7 +8216,7 @@ impl Server {
                             }
                         }
                         Some(bedrock::ItemGesture::Release) => {
-                            if !self.release_bow(&addr) {
+                            if !self.release_bow(&addr) && !self.stop_using(&addr) {
                                 self.stop_eating(&addr)
                             }
                         }
@@ -8212,7 +8246,13 @@ impl Server {
                     }
                     if let Some(u) = block_use {
                         if u.action == 0 {
-                            let target = bedrock::place_target(u.pos, u.face);
+                            self.brush_block(&addr);
+                            // Herbe cliquée : comme dans le jeu, le bloc posé la remplace (au
+                            // lieu de se mettre devant, où le jeu ne l'attend pas : il
+                            // dessinait alors un second bloc que lui seul voyait)
+                            let clicked = self.world.get(u.pos.0, u.pos.1, u.pos.2);
+                            let over_grass = clicked != self.world.air && !self.replaceable(clicked) && self.placeable_over(clicked);
+                            let target = if over_grass { Some(u.pos) } else { bedrock::place_target(u.pos, u.face) };
                             if !self.block_event("block_click", &addr, u.pos) || self.interact_cancelled(&addr, u.pos) {
                                 // Refusé par un plugin : le joueur retrouve son inventaire et le bloc d'origine
                                 self.send_inventory(&addr);
@@ -8252,7 +8292,12 @@ impl Server {
                                     self.send(&addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(target.0, target.1, target.2, current));
                                 } else {
                                     if !self.grow_patch(&addr, u.pos) {
+                                        let before = self.world.get(target.0, target.1, target.2);
                                         self.on_place(&addr, target, u.face, u.click);
+                                        // (plante de deux blocs remplacée : son autre moitié part avec elle)
+                                        if over_grass && self.world.get(target.0, target.1, target.2) != before {
+                                            self.clear_other_half_of(target, before);
+                                        }
                                     }
                                 }
                             }
@@ -8396,6 +8441,8 @@ impl Server {
                         enchant_for: inventory::ItemStack::EMPTY,
                         enchant_seed: 0,
                         enchant_next: 0,
+                        using_until: 0,
+                        horn_at: 0,
                         speed_managed: false,
                         told_off_at: 0,
                         rested_at: self.world_time(),
@@ -9402,6 +9449,8 @@ impl Server {
             }
         }
         self.portals_tick();
+        self.using_tick();
+        self.watch_memory();
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
             self.move_ground_items();
