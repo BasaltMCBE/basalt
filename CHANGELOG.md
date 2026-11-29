@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.1.1] — 2026-11-29
+
 - **Meule.** Un objet enchanté y perd ses enchantements (pas ses malédictions) et rend de l'expérience ; deux objets pareils s'y réparent l'un l'autre ; un livre enchanté redevient un livre.
 - Sons des ateliers : enclume, meule, tailleur de pierre, table de forgeron, table d'enchantement.
 - **Corrigé : un outil usé paraissait neuf après avoir été déplacé** dans un atelier (enclume, meule…). La réponse du serveur annonçait une usure nulle ; le jeu ne proposait alors plus de le réparer.
