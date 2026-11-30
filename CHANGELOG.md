@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Si un port du serveur est déjà pris au démarrage (signalisation, NetherNet, API de gestion), le serveur le dit et s'arrête, au lieu de rester ouvert à moitié.
+- Le contenu expérimental du jeu (escaliers et dalles de laine et de béton, contenu « Drop 4 of 2026 ») n'apparaît plus dans le menu créatif : le jeu l'affichait sans image ni nom. `server.experiments` (vide par défaut) annonce une ou plusieurs expériences aux joueurs, par exemple `y_2026_drop_4`, et laisse alors ce contenu dans le menu.
 - Bouclier : la hache d'un vindicateur ou d'un piglin barbare l'abat cinq secondes, comme celle d'un joueur, avec le voile d'attente sur l'objet.
 - Sauter dans l'herbe haute ou les fleurs compte comme être en l'air : les coups critiques y passent, et la chute n'est plus arrêtée un bloc trop tôt.
 - Coups critiques : comptés dès que le joueur est sous le sommet de son saut, comme dans le jeu (certains étaient manqués).

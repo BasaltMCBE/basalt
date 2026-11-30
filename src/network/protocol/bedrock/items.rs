@@ -1171,6 +1171,75 @@ pub fn creative_content_append(body: &[u8], groups: &[(u8, String, i16, u32)], i
     Some(w.0)
 }
 
+/// Retire du menu créatif relevé les objets que `hidden(objet, variante)` désigne, et les
+/// groupes qui s'en trouvent vides. None si le menu est illisible ou si rien n'est retiré.
+pub fn creative_content_without(body: &[u8], hidden: &dyn Fn(i32, u32) -> bool) -> Option<Vec<u8>> {
+    let mut pos = 0;
+    let group_count = read_varu32(body, &mut pos)? as usize;
+    let mut groups: Vec<&[u8]> = Vec::with_capacity(group_count.min(4096));
+    for _ in 0..group_count {
+        let start = pos;
+        read_varu32(body, &mut pos)?;
+        let len = read_varu32(body, &mut pos)? as usize;
+        pos = pos.checked_add(len)?;
+        skip_creative_item(body, &mut pos)?;
+        groups.push(body.get(start..pos)?);
+    }
+    let item_count = read_varu32(body, &mut pos)? as usize;
+    // (octets de l'objet, groupe) de ceux qui restent
+    let mut kept: Vec<(&[u8], usize)> = Vec::with_capacity(item_count.min(8192));
+    for _ in 0..item_count {
+        read_varu32(body, &mut pos)?;
+        let start = pos;
+        let mut peek = pos;
+        let id = read_vari32(body, &mut peek)?;
+        let aux = if id == 0 {
+            0
+        } else {
+            peek = peek.checked_add(2)?;
+            read_varu32(body, &mut peek)?
+        };
+        skip_creative_item(body, &mut pos)?;
+        let item = body.get(start..pos)?;
+        let group = read_varu32(body, &mut pos)? as usize;
+        if !hidden(id, aux) {
+            kept.push((item, group));
+        }
+    }
+    if kept.len() == item_count {
+        return None;
+    }
+    let tail = body.get(pos..)?;
+    // Les groupes encore servis gardent leur ordre, sous de nouveaux rangs
+    let mut used = vec![false; groups.len()];
+    for (_, g) in &kept {
+        *used.get_mut(*g)? = true;
+    }
+    let mut rank = vec![0u32; groups.len()];
+    let mut next = 0;
+    for (g, u) in used.iter().enumerate() {
+        if *u {
+            rank[g] = next;
+            next += 1;
+        }
+    }
+    let mut w = W::default();
+    w.varu32(next);
+    for (g, bytes) in groups.iter().enumerate() {
+        if used[g] {
+            w.0.extend_from_slice(bytes);
+        }
+    }
+    w.varu32(kept.len() as u32);
+    for (n, (item, g)) in kept.iter().enumerate() {
+        w.varu32(n as u32 + 1);
+        w.0.extend_from_slice(item);
+        w.varu32(rank[*g]);
+    }
+    w.0.extend_from_slice(tail);
+    Some(w.0)
+}
+
 /// Description d'une pile quelconque. `block` : identifiant réseau du bloc que l'objet
 /// pose (0 si ce n'est pas un bloc).
 pub fn item_stack(w: &mut W, id: i16, count: u8, net_id: i32, block: u32) {
@@ -1601,6 +1670,26 @@ mod creative_tests {
         assert_eq!(rows, vec![(1, 5, 0), (2, 20000, 1), (3, 20001, 1), (4, -9745, 2)]);
         assert_eq!(pos, more.len());
         assert_eq!(creative_content_append(&[0x05], &groups, &[]), None);
+    }
+
+    /// Le menu créatif relevé perd les objets désignés, reste lisible, et rien d'autre ne bouge.
+    #[test]
+    fn the_creative_menu_can_lose_items() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/2225/packets/creative_content.bin");
+        let Ok(body) = std::fs::read(path) else { return };
+        // (-1160 : l'escalier de laine cyan, dans la liste des objets du jeu)
+        let less = creative_content_without(&body, &|id, _| id == -1160).expect("l'escalier de laine cyan est dans le menu");
+        assert!(less.len() < body.len());
+        // Relu : plus rien à retirer, et un objet de moins exactement
+        assert!(creative_content_without(&less, &|id, _| id == -1160).is_none());
+        let count = |menu: &[u8]| {
+            let seen = std::cell::Cell::new(0);
+            assert!(creative_content_without(menu, &|_, _| { seen.set(seen.get() + 1); false }).is_none());
+            seen.get()
+        };
+        assert_eq!(count(&less) + 1, count(&body));
+        // Sans rien désigner, le menu n'est pas touché
+        assert!(creative_content_without(&body, &|_, _| false).is_none());
     }
 
     #[test]

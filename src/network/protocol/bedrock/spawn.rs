@@ -45,7 +45,7 @@ pub fn resource_packs_info(packs: &[crate::utils::packs::ResourcePack], forced: 
 }
 
 /// Pile de packs de ressources : ceux que le jeu doit appliquer, dans l'ordre.
-pub fn resource_pack_stack(packs: &[crate::utils::packs::ResourcePack], forced: bool) -> Vec<u8> {
+pub fn resource_pack_stack(packs: &[crate::utils::packs::ResourcePack], forced: bool, experiments: &[String]) -> Vec<u8> {
     let mut w = W::default();
     w.bool(forced && !packs.is_empty()); // packs obligatoires
     w.varu32(packs.len() as u32); // liste des packs
@@ -55,8 +55,7 @@ pub fn resource_pack_stack(packs: &[crate::utils::packs::ResourcePack], forced: 
         w.string(""); // sous-pack
     }
     w.string("*"); // version de base du jeu
-    w.u32(0); // expériences
-    w.bool(false);
+    write_experiments(&mut w, experiments);
     w.u8(0); // packs de l'éditeur
     w.0
 }
@@ -162,6 +161,19 @@ pub struct StartGame<'a> {
     pub custom_blocks: &'a [(String, Vec<u8>)],
     /// Le joueur est opérateur (permissions annoncées dès l'entrée)
     pub op: bool,
+    /// Expériences du jeu activées (`server.experiments`), par leur nom
+    pub experiments: &'a [String],
+}
+
+/// Liste des expériences activées : leur nombre, puis nom et « activée » pour chacune, et
+/// enfin « des expériences ont déjà été activées dans ce monde ».
+fn write_experiments(w: &mut W, experiments: &[String]) {
+    w.u32(experiments.len() as u32);
+    for name in experiments {
+        w.string(name);
+        w.bool(true);
+    }
+    w.bool(!experiments.is_empty());
 }
 
 /// Paquet StartGame, d'après la documentation officielle du protocole
@@ -211,8 +223,7 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.bool(true); // commandes activées
     w.bool(false); // packs de textures obligatoires
     w.varu32(0); // règles du jeu
-    w.u32(0); // expériences
-    w.bool(false);
+    write_experiments(&mut w, s.experiments);
     w.bool(false); // coffre bonus
     w.bool(false); // carte de départ
     w.u8(if s.op { 2 } else { 1 }); // permissions : opérateur (2) ou membre (1)
@@ -421,7 +432,7 @@ mod pack_info_tests {
         let chunk = super::resource_pack_chunk_data(&id, 0, offset, bytes);
         assert!(chunk.ends_with(bytes) && chunk.len() > bytes.len() + id.len());
         // La pile reprend les packs dans l'ordre
-        let stack = super::resource_pack_stack(std::slice::from_ref(&pack), false);
+        let stack = super::resource_pack_stack(std::slice::from_ref(&pack), false, &[]);
         assert_eq!((stack[0], stack[1], stack[2] as usize), (0, 1, pack.uuid.len()));
     }
 }

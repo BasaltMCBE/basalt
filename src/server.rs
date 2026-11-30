@@ -875,6 +875,8 @@ pub struct Server {
     /// Expérience en cours (voir `experiment_name`) et verrou une fois qu'une expérience tient
     experiment: u8,
     experiment_locked: bool,
+    /// Un port n'a pas pu être ouvert au démarrage : le serveur s'arrête aussitôt
+    start_failed: bool,
     global_window: Instant,
     global_bytes: usize,
     auth_keys: Option<Arc<KeySet>>,
@@ -923,6 +925,16 @@ fn experiment_name(exp: u8) -> &'static str {
         4 => "plaines, terrain vide, sans état du joueur ni liste d'objets",
         _ => "plaines, envoi complet",
     }
+}
+
+/// Objet (nom court, variante) que le jeu ne connaît vraiment qu'avec une expérience activée :
+/// escaliers et dalles de laine et de béton, et le contenu du pack « Drop 4 of 2026 » du serveur officiel
+/// (glace, engelure, potions et flèches 47 à 49).
+fn experimental_item(name: &str, aux: u32) -> bool {
+    ["_wool_stairs", "_wool_slab", "_concrete_stairs", "_concrete_slab"].iter().any(|end| name.ends_with(end))
+        || matches!(name, "frostbite_spawn_egg" | "icicle" | "ice_crystal" | "ice_ball")
+        || (matches!(name, "potion" | "splash_potion" | "lingering_potion") && matches!(aux, 47 | 48))
+        || (name == "arrow" && matches!(aux, 48 | 49))
 }
 
 /// Expériences qui retirent la liste des objets, ou l'état du joueur.
@@ -1307,6 +1319,7 @@ impl Server {
             // d'objets et de biomes doivent être envoyées, même vides ; sans elles le jeu gèle.
             // Une liste de biomes mal formée, ou une liste d'entités vide, le font décrocher.
             experiment_locked: true,
+            start_failed: false,
             auth_keys: None,
             logins: LoginWorkers::start(),
             key_fetcher: None,
@@ -2527,8 +2540,21 @@ impl Server {
     /// Le menu créatif du jeu, complété des objets créés par les plugins. None s'il n'y en a
     /// pas (le menu relevé part alors tel quel).
     fn creative_with_plugin_items(&self, addr: &SocketAddr) -> Option<Vec<u8>> {
+        // Le contenu expérimental du jeu n'y figure que si une expérience est activée :
+        // sans elle, le jeu l'affiche sans image ni nom
+        let trimmed = if self.cfg.experiments.is_empty() {
+            self.captured(addr, bedrock::ID_CREATIVE_CONTENT).and_then(|body| {
+                let d = self.data.as_ref()?;
+                bedrock::creative_content_without(&body, &|id, aux| {
+                    let Some(name) = i16::try_from(id).ok().and_then(|id| d.item_by_id(id)).map(|i| i.name.as_str()) else { return false };
+                    experimental_item(name.trim_start_matches("minecraft:"), aux)
+                })
+            })
+        } else {
+            None
+        };
         if !crate::item::custom::any() && !crate::block::custom::any() {
-            return None;
+            return trimmed;
         }
         // (onglet, groupe, objet, bloc posé) : les blocs d'abord, puis les objets
         let mut entries: Vec<(u8, String, i16, u32)> = Vec::new();
@@ -2551,9 +2577,12 @@ impl Server {
             items.push((id, block, index));
         }
         if items.is_empty() {
-            return None;
+            return trimmed;
         }
-        let body = self.captured(addr, bedrock::ID_CREATIVE_CONTENT)?;
+        let body = match trimmed {
+            Some(body) => body,
+            None => self.captured(addr, bedrock::ID_CREATIVE_CONTENT)?,
+        };
         bedrock::creative_content_append(&body, &groups, &items)
     }
 
@@ -8583,7 +8612,7 @@ impl Server {
                     };
                     if stack_first {
                         let none = self.clients.get(&addr).map(|c| c.without_packs).unwrap_or(false);
-                        let stack = bedrock::resource_pack_stack(if none { &[] } else { &self.packs }, self.force_packs);
+                        let stack = bedrock::resource_pack_stack(if none { &[] } else { &self.packs }, self.force_packs, &self.cfg.experiments.clone());
                         self.send(&addr, bedrock::ID_RESOURCE_PACK_STACK, &stack);
                         continue;
                     }
@@ -8635,6 +8664,7 @@ impl Server {
                         features,
                         custom_blocks: &self.custom_blocks.clone(),
                         op: self.ops.is_op(&self.name_at(&addr)),
+                        experiments: &self.cfg.experiments.clone(),
                     });
                     if features.jigsaw_before_start {
                         self.send(&addr, bedrock::ID_JIGSAW_STRUCTURE_DATA, &bedrock::jigsaw_structure_data());
@@ -9574,10 +9604,10 @@ impl Server {
                 self.signaling = Some(sig);
                 self.start_nethernet();
             }
-            Err(e) => warn!(
-                "Signalisation NetherNet impossible sur le port TCP {} ({}) : les jeux récents ne verront pas le serveur",
-                port, e
-            ),
+            Err(e) => {
+                error!("Signalisation NetherNet impossible sur le port TCP {} ({}) : les jeux récents ne verront pas le serveur", port, e);
+                self.start_failed = true;
+            }
         }
     }
 
@@ -9600,7 +9630,10 @@ impl Server {
                 // La liaison WebRTC tourne sur son propre fil (voir nethernet_thread)
                 self.nether = Some(crate::network::nethernet_thread::NetherNetHandle::start(n, crate::config::nethernet_threads_for(c.nethernet_threads, c.max_players as usize, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2))));
             }
-            Err(e) => error!("Transport NetherNet indisponible : {}", e),
+            Err(e) => {
+                error!("Transport NetherNet indisponible : {}", e);
+                self.start_failed = true;
+            }
         }
     }
 
@@ -10532,8 +10565,16 @@ impl Server {
                     let _ = std::fs::write(self.cfg.root.join("api-port.txt"), addr.port().to_string());
                 }
             }
-            Err(e) => error!("API de gestion : impossible de l'ouvrir sur {}:{} ({})", self.cfg.api_bind, self.cfg.api_port, e),
+            Err(e) => {
+                error!("API de gestion : impossible de l'ouvrir sur {}:{} ({})", self.cfg.api_bind, self.cfg.api_port, e);
+                self.start_failed = true;
+            }
         }
+    }
+
+    /// Vrai si le serveur s'est arrêté faute d'avoir pu ouvrir un de ses ports.
+    pub fn start_failed(&self) -> bool {
+        self.start_failed
     }
 
     pub fn run(&mut self, stop: &AtomicBool, console: &Receiver<String>) {
@@ -10570,6 +10611,11 @@ impl Server {
         self.load_world_files();
         self.autoload_realms();
         self.start_signaling();
+        // Un port déjà pris (un autre serveur tourne ?) : inutile de rester ouvert à moitié
+        if self.start_failed {
+            error!("Un port du serveur n'a pas pu être ouvert (déjà pris par un autre programme ?) : le serveur s'arrête");
+            self.running = false;
+        }
         let mut events = Vec::new();
         let mut next_tick = Instant::now() + TICK;
         while self.running && !stop.load(Ordering::Relaxed) {

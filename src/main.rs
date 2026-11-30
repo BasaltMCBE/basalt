@@ -252,6 +252,9 @@ fn main() {
     basalt::log::flush();
     basalt::console::restore();
     DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    if server.start_failed() {
+        std::process::exit(1);
+    }
 }
 
 /// `basalt capture [adresse] [port]` : enregistre les données du jeu auprès d'un serveur officiel.

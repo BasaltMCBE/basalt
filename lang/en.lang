@@ -424,3 +424,4 @@ log.pas de sol connu à proximité, laissé en place=no known ground nearby, lef
 log.non authentifié=not authenticated
 log.{} : clé de joueurs simulés refusée={0}: simulated players key refused
 log.{} : entre dans un bloc plein en {} {} {} ({} fois) — joueur replacé={0}: walks into a full block at {1} {2} {3} (seen {4} time(s)) — player moved back
+log.Un port du serveur n'a pas pu être ouvert (déjà pris par un autre programme ?) : le serveur s'arrête=A server port could not be opened (already taken by another program?): the server is stopping

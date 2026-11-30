@@ -39,6 +39,8 @@ pub struct Config {
     pub local_bots: bool,
     /// Clé qui laisse entrer des joueurs simulés depuis une autre machine (vide : personne)
     pub bot_key: String,
+    /// Expériences du jeu annoncées aux joueurs (`server.experiments`), par leur nom
+    pub experiments: Vec<String>,
     /// Liste blanche : seuls les joueurs de `white-list.txt` (et les opérateurs) peuvent entrer
     pub white_list: bool,
     /// Inventaire gardé à la mort (règle « keepInventory » du jeu). Non : il tombe au sol.
@@ -145,6 +147,7 @@ impl Default for Config {
             xbox_auth: true,
             local_bots: false,
             bot_key: String::new(),
+            experiments: Vec::new(),
             white_list: false,
             keep_inventory: false,
             network_compression: true,
@@ -289,6 +292,10 @@ server:
   timezone: auto
   # Prévient dans la console quand une version plus récente de Basalt est publiée
   check-updates: true
+  # Expériences du jeu à activer chez les joueurs, séparées par des virgules (vide : aucune).
+  # Exemple : y_2026_drop_4. Sans elle, le contenu expérimental est retiré du menu créatif.
+  # Ce contenu n'est pas fini côté Mojang, et Basalt ne lui donne aucun comportement propre
+  experiments: \"\"
   # Mémoire que le serveur s'efforce de ne pas dépasser, en Mo (0 : pas de limite). Au-delà,
   # il garde moins de terrain en mémoire (régénéré ou relu au besoin) et le dit dans la console
   max-memory: 1024
@@ -803,6 +810,7 @@ impl Config {
         c.xbox_auth = on("players.xbox-auth", true);
         c.local_bots = on("players.local-bots", false);
         c.bot_key = text_of("players.bot-key", "").trim().to_string();
+        c.experiments = text_of("server.experiments", "").split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty() && e.len() <= 64 && e.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')).take(16).collect();
         c.white_list = on("players.white-list", false);
         c.network_compression = on("network.compression", true);
         c.level_type = text_of("world.type", "vanilla");
