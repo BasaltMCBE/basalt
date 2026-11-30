@@ -179,7 +179,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Joueur contre joueur, recul
 - [x] Loups qui défendent leur maître, golems qui défendent le village
 - [x] Coups critiques (en retombant d'un saut : moitié de dégâts en plus)
-- [x] Projectiles (flèches, boules de feu, potions)
+- [x] Projectiles (flèches, boules de feu, potions, perle de l'Ender, boules de neige, œufs)
 - [x] Messages de mort selon la cause (chute, créature, joueur, feu, magie…)
 - [x] Messages de mort précis : lave, flammes, flétrissement, foudre, flèche, boule de feu, trident, explosion, cri du warden, arme nommée
 - [ ] Messages de mort : variantes « en fuyant », « en combattant »

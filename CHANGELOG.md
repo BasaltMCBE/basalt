@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Perle de l'Ender : elle se lance, amène son lanceur là où elle tombe (cinq points de dégâts de chute, bruit de téléportation au départ et à l'arrivée), avec une seconde d'attente voilée sur l'objet ; une fois sur vingt, une endermite en sort.
+- Boules de neige et œufs se lancent : aucun dégât (trois au blaze pour la neige), la cible réagit au coup ; l'œuf se brise et donne un poussin une fois sur huit.
+- Les lancers à la main (fioles, perle, neige, œuf, charge de vent) font le bruit du jeu, et la charge de vent montre son attente sur l'objet.
 - Journal de la console en anglais quand `server.language` n'est pas le français : environ 250 lignes sont traduites (démarrage, joueurs, mondes, plugins, packs, API, erreurs), et les niveaux s'écrivent `WARNING` et `ERROR`. Une ligne sans traduction reste en français.
 - Contrôle du vol, à l'essai (`players.fly-check`, coupé par défaut) : un joueur en survie qui tient en l'air sans raison est ramené au dernier endroit où il avait pied. Lévitation, chute lente, élytres, montures et poussées du serveur sont laissés tranquilles.
 - Coups critiques : un coup porté en retombant d'un saut fait moitié de dégâts en plus, avec les étoiles sur la cible (`critical-hits` dans la section `gameplay`).

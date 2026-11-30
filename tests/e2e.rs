@@ -3593,6 +3593,47 @@ server.registerEvents(Arc)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Une perle de l'Ender lancée part comme dans le jeu, voile l'objet une seconde, puis amène
+/// son lanceur là où elle tombe, avec le bruit de la téléportation.
+#[test]
+fn a_thrown_ender_pearl_carries_its_thrower() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-perle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Perle = {}
+function Perle:onPlayerJoin(event) event:getPlayer():give("minecraft:ender_pearl", 4) end
+server.registerEvents(Perle)
+"#;
+    write_plugin(&dir, "perle", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let (mut pearl, mut veil, mut sound, mut moved) = (false, false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(12);
+    while std::time::Instant::now() < until && !(pearl && veil && sound && moved) {
+        let (id, body) = c.recv_game(true);
+        pearl |= id == 13 && body.windows(21).any(|w| w == b"minecraft:ender_pearl");
+        veil |= id == 176 && body.windows(11).any(|w| w == b"ender_pearl");
+        if pearl {
+            sound |= id == 123 && body.windows(8).any(|w| w == b"teleport");
+            moved |= id == 19;
+        }
+    }
+    assert!(pearl, "la perle n'est pas partie");
+    assert!(veil, "pas de voile d'attente sur la perle");
+    assert!(sound, "pas de bruit de téléportation");
+    assert!(moved, "le lanceur n'a pas été déplacé");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un plugin donne un effet à un joueur : le jeu en est prévenu (icône, décompte), puis de son retrait.
 #[test]
 fn players_receive_effects() {

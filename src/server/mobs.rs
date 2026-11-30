@@ -3326,6 +3326,18 @@ impl Server {
         self.mobs.values().filter_map(|m| m.asleep).any(|p| (p.0 - centre.0).abs() < 1.2 && (p.1 - centre.1).abs() < 1.2 && (p.2 - centre.2).abs() < 1.2)
     }
 
+    /// Un poussin sorti d'un œuf lancé.
+    pub(super) fn hatch_chick(&mut self, at: (f32, f32, f32)) {
+        if self.mobs.len() >= MAX_MOBS {
+            return;
+        }
+        let id = self.add_mob(Species::Chicken, at);
+        if let Some(m) = self.mobs.get_mut(&id) {
+            m.age = -GROW_TICKS;
+        }
+        self.mob_changed(id);
+    }
+
     /// Le marchand ambulant : de temps en temps il arrive près d'un joueur avec deux lamas,
     /// reste quarante minutes, puis repart. Un seul à la fois.
     pub(super) fn trader_tick(&mut self) {

@@ -407,7 +407,7 @@ impl Server {
             s.archer = Some(*addr);
             s.potion = Some((variant, share));
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "", false, -1));
+        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {
@@ -432,6 +432,11 @@ impl Server {
             // (pas d'attente pour la fiole : elle s'enchaîne au rythme des clics, comme dans le jeu)
             "experience_bottle" => ("minecraft:xp_bottle", 0.7, 0.07, 0.0, 1),
             "wind_charge" => ("minecraft:wind_charge_projectile", 1.5, 0.0, 1.0, 10),
+            // (boule de neige, œuf, perle : même lancer que dans le jeu, 1,5 bloc par tick)
+            "snowball" => ("minecraft:snowball", 1.5, 0.03, 0.0, 4),
+            "egg" => ("minecraft:egg", 1.5, 0.03, 0.0, 4),
+            // (une seconde entre deux perles : le voile d'attente du jeu)
+            "ender_pearl" => ("minecraft:ender_pearl", 1.5, 0.03, 0.0, 20),
             _ => return false,
         };
         // (le jeu répète le clic tant que le bouton est tenu)
@@ -439,8 +444,8 @@ impl Server {
             return true;
         }
         let (eye, yaw, pitch, survival) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage());
-        // La fiole part un peu au-dessus du regard, la charge de vent droit devant
-        let lift = if gravity > 0.0 { 0.35 } else { 0.0 };
+        // La fiole part un peu au-dessus du regard, le reste droit devant
+        let lift = if kind.contains("xp_bottle") { 0.35 } else { 0.0 };
         let dir = (-yaw.sin() * pitch.cos(), -(pitch - lift).sin(), yaw.cos() * pitch.cos());
         let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2).sqrt().max(0.01);
         let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
@@ -449,7 +454,12 @@ impl Server {
         if let Some(s) = self.shots.get_mut(&id) {
             s.archer = Some(*addr);
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "", false, -1));
+        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
+        // Le voile d'attente du jeu sur l'objet, le temps du délai (perle, charge de vent)
+        let family = if kind.contains("ender_pearl") { "ender_pearl" } else if kind.contains("wind_charge") { "wind_charge" } else { "" };
+        if !family.is_empty() && !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(family, wait as i32));
+        }
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {
@@ -798,6 +808,43 @@ impl Server {
             self.drop_xp((at.0, at.1 + 0.2, at.2), points);
             return;
         }
+        // Perle de l'Ender : celui qui l'a lancée arrive là où elle tombe
+        if kind.ends_with(":ender_pearl") {
+            return self.pearl_lands(at, vel, archer);
+        }
+        // Boule de neige et œuf : aucun dégât (sauf au blaze, qui craint la neige), mais le
+        // coup se sent — la créature réagit, le joueur est un peu repoussé
+        if kind.ends_with(":snowball") || kind.ends_with(":egg") {
+            let from = (at.0 - vel.0, at.1, at.2 - vel.2);
+            match target {
+                Touched::Player(a) => {
+                    let (pid, fair) = self.clients.get(&a).map(|c| (c.id, c.mode.takes_damage())).unwrap_or((-1, false));
+                    let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt().max(0.01);
+                    if fair && self.cfg.vanilla.pvp && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                        self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (vel.0 / flat * 0.3, 0.25, vel.2 / flat * 0.3)));
+                    }
+                }
+                Touched::Mob(m) => {
+                    let snow_on_blaze = kind.ends_with(":snowball") && self.mobs.get(&m).map(|x| x.species == mobs::Species::Blaze).unwrap_or(false);
+                    self.hit_mob(m, from, if snow_on_blaze { 3.0 } else { 0.0 }, archer.map(Attacker::Player).unwrap_or(Attacker::Mob(owner.unwrap_or(m))));
+                }
+                Touched::Block => {}
+            }
+            if kind.ends_with(":egg") {
+                // L'œuf se brise ; une fois sur huit il en sort un poussin (rarement quatre)
+                if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
+                    let dim = self.world.generator().kind.dimension() as u8;
+                    self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:egg_destroy_emitter"));
+                }
+                if self.mob_rng.below(8) == 0 {
+                    let chicks = if self.mob_rng.below(32) == 0 { 4 } else { 1 };
+                    for _ in 0..chicks {
+                        self.hatch_chick((at.0 - vel.0 * 0.2, at.1 + 0.1, at.2 - vel.2 * 0.2));
+                    }
+                }
+            }
+            return;
+        }
         // Charge de vent : une rafale qui repousse ce qui est autour, sans rien casser
         if kind.contains("wind_charge") {
             self.wind_burst(at, archer);
@@ -853,6 +900,33 @@ impl Server {
                 self.light_fire(cell);
             }
             _ => {}
+        }
+    }
+
+    /// La perle de l'Ender retombe : son lanceur, s'il est toujours en jeu et en vie, arrive
+    /// là (un peu en retrait du point touché, pieds au sol), avec le bruit de la téléportation
+    /// au départ et à l'arrivée et cinq points de dégâts de chute. Une fois sur vingt, une
+    /// endermite sort de la perle.
+    fn pearl_lands(&mut self, at: (f32, f32, f32), vel: (f32, f32, f32), archer: Option<SocketAddr>) {
+        let Some(addr) = archer else { return };
+        let Some(old) = self.clients.get(&addr).filter(|c| c.joined && c.dead.is_none()).map(|c| c.pos) else { return };
+        let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2).sqrt().max(0.01);
+        let mut feet = (at.0 - vel.0 / speed * 0.3, at.1 - vel.1 / speed * 0.3, at.2 - vel.2 / speed * 0.3);
+        // (jamais les pieds dans un bloc plein : on monte d'un cran, deux au plus)
+        for _ in 0..2 {
+            let cell = (feet.0.floor() as i32, (feet.1 + 0.1).floor() as i32, feet.2.floor() as i32);
+            let stuck = crate::world::World::in_bounds(cell.1) && self.world.get_loaded(cell.0, cell.1, cell.2).map(|s| s != self.world.air && self.suffocates(s)).unwrap_or(false);
+            if !stuck {
+                break;
+            }
+            feet.1 = cell.1 as f32 + 1.0;
+        }
+        self.send_near(old, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", old, "", false, -1));
+        self.teleport(&addr, (feet.0, feet.1 + EYE, feet.2));
+        self.send_near(feet, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", feet, "", false, -1));
+        self.hurt(&addr, 5.0, Cause::Fall);
+        if self.mob_rng.below(20) == 0 {
+            self.add_mob(mobs::Species::Endermite, feet);
         }
     }
 
