@@ -8,6 +8,10 @@ use super::*;
 const FLAG_USING: i64 = 1 << 4;
 /// Ticks entre deux appels de corne (7 secondes, comme dans le jeu)
 const HORN_COOLDOWN: u64 = 140;
+/// Marge sur ce délai : le voile du jeu se compte chez le joueur, et peut finir un peu avant
+/// le compte du serveur (retard du réseau, tick en retard). Sans elle, le premier clic après
+/// le voile est perdu.
+const HORN_SLACK: u64 = 20;
 
 impl Server {
     /// L'indicateur « se sert d'un objet » de ce joueur, pour ceux qui le voient.
@@ -33,8 +37,15 @@ impl Server {
             }
             "goat_horn" => {
                 // (le jeu répète le clic tant que le bouton est tenu : un seul appel)
-                let ready = self.clients.get(addr).map(|c| c.horn_at == 0 || tick.saturating_sub(c.horn_at) >= HORN_COOLDOWN).unwrap_or(false);
-                if already || !ready {
+                let ready = self.clients.get(addr).map(|c| c.horn_at == 0 || tick.saturating_sub(c.horn_at) + HORN_SLACK >= HORN_COOLDOWN).unwrap_or(false);
+                if !ready {
+                    return true;
+                }
+                if already {
+                    // (bouton toujours tenu : le geste continue, sans rejouer l'air)
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.using_until = tick + 8;
+                    }
                     return true;
                 }
                 // Huit cornes, huit airs : la variante de l'objet choisit
@@ -51,8 +62,11 @@ impl Server {
             }
             _ => return false,
         }
+        // La longue-vue dure jusqu'au relâchement ; la corne s'arrête d'elle-même, le jeu
+        // n'annonçant pas toujours la fin de son geste
+        let until = if name == "goat_horn" { tick + 8 } else { u64::MAX };
         if let Some(c) = self.clients.get_mut(addr) {
-            c.using_until = u64::MAX;
+            c.using_until = until;
         }
         if !already {
             self.show_using(addr);

@@ -9,6 +9,10 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Bouclier : la hache d'un vindicateur ou d'un piglin barbare l'abat cinq secondes, comme celle d'un joueur, avec le voile d'attente sur l'objet.
+- Sauter dans l'herbe haute ou les fleurs compte comme être en l'air : les coups critiques y passent, et la chute n'est plus arrêtée un bloc trop tôt.
+- Coups critiques : comptés dès que le joueur est sous le sommet de son saut, comme dans le jeu (certains étaient manqués).
+- Corne de chèvre : le premier clic après la fin du voile d'attente joue bien l'air (il pouvait être perdu).
 - Perle de l'Ender : elle se lance, amène son lanceur là où elle tombe (cinq points de dégâts de chute, bruit de téléportation au départ et à l'arrivée), avec une seconde d'attente voilée sur l'objet ; une fois sur vingt, une endermite en sort.
 - Boules de neige et œufs se lancent : aucun dégât (trois au blaze pour la neige), la cible réagit au coup ; l'œuf se brise et donne un poussin une fois sur huit.
 - Les lancers à la main (fioles, perle, neige, œuf, charge de vent) font le bruit du jeu, et la charge de vent montre son attente sur l'objet.

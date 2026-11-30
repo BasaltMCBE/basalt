@@ -440,7 +440,9 @@ impl Server {
             _ => return false,
         };
         // (le jeu répète le clic tant que le bouton est tenu)
-        if tick.saturating_sub(c.threw_at) < wait {
+        // (un quart de marge sur les longs délais : le voile du jeu se compte chez le joueur
+        // et peut finir un peu avant le compte du serveur)
+        if tick.saturating_sub(c.threw_at) < wait - wait / 4 {
             return true;
         }
         let (eye, yaw, pitch, survival) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage());

@@ -4945,6 +4945,16 @@ impl Server {
             m.bite_in = 20;
             self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
             self.hurt_from(&a, damage, Cause::Mob(name), m.pos);
+            // Une hache abat le bouclier qui l'a parée (vindicateur, piglin barbare) : cinq
+            // secondes sans pouvoir le lever
+            if self.hurt_blocked && matches!(m.species, Species::Vindicator | Species::PiglinBrute) {
+                let until = self.tick + 100;
+                if let Some(c) = self.clients.get_mut(&a) {
+                    c.shield_off_until = until;
+                }
+                self.sync_blocking(&a);
+                self.shield_veil(&a);
+            }
             // Armure à épines : la créature se blesse en frappant (appliqué après sa réflexion)
             if let Some(back) = self.thorns_roll(&a).filter(|_| !self.hurt_blocked) {
                 self.thorned.push((m.id, back));

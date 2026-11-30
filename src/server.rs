@@ -1919,7 +1919,9 @@ impl Server {
                         c.exhaustion += horizontal * if footing == Footing::Liquid { 0.01 } else if c.sprinting { 0.1 } else { 0.0 };
                     }
                     c.pos = pos;
-                    c.falling = footing == Footing::Air && dy < -0.05;
+                    // (en chute dès qu'il est sous le sommet de son saut, comme le juge le jeu :
+                    // un seuil sur le dernier mouvement ratait des coups critiques)
+                    c.falling = footing == Footing::Air && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
                     if fly_check {
                         if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || tick <= c.fly_free_until || !c.chunks_sent {
                             c.fly_score = 0.0;
@@ -4540,6 +4542,14 @@ impl Server {
         }
     }
 
+    /// Végétation qu'on traverse sans s'y appuyer : herbes, fougères, fleurs, pousses.
+    fn is_plant(&self, state: u32) -> bool {
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else { return false };
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        ["short_grass", "tall_grass", "fern", "flower", "sapling", "dead_bush", "tulip", "bush", "orchid", "petals", "sprouts", "roots"].iter().any(|w| short.contains(w)) && !short.contains("mangrove_roots") && !short.contains("pot")
+            || matches!(short, "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "peony" | "lilac" | "torchflower" | "wheat" | "carrots" | "potatoes" | "beetroot" | "brown_mushroom" | "red_mushroom" | "leaf_litter")
+    }
+
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
     fn footing(&self, eye: (f32, f32, f32)) -> Footing {
         let feet = eye.1 - player_eye_height();
@@ -4553,7 +4563,8 @@ impl Server {
                 // (sans jamais générer de chunk ici : à 500 joueurs qui explorent, les
                 // générer pendant le traitement des mouvements figeait la boucle du jeu)
                 let Some(state) = self.world.get_loaded(x, y, z) else { return Footing::Unknown };
-                if state == air {
+                // (une herbe ou une fleur ne porte personne : sauter dedans, c'est être en l'air)
+                if state == air || self.is_plant(state) {
                     continue;
                 }
                 let liquid = self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| n.contains("water") || n.contains("lava")).unwrap_or(false);
@@ -4652,6 +4663,13 @@ impl Server {
         self.hurt_from = Some(from);
         self.hurt(addr, amount, cause);
         self.hurt_from = None;
+    }
+
+    /// Le voile d'attente sur le bouclier abattu par une hache, cinq secondes.
+    pub(super) fn shield_veil(&mut self, addr: &SocketAddr) {
+        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown("shield", 100));
+        }
     }
 
     /// Le joueur pare-t-il ce coup ? Il faut être accroupi depuis un quart de seconde, un
@@ -5300,7 +5318,7 @@ impl Server {
         };
         // Coup critique : porté en retombant d'un saut (pas en selle, pas dans l'eau ni sur une
         // échelle, pas aveuglé ni en chute lente) — moitié de dégâts en plus
-        let critical = self.cfg.vanilla.critical_hits && self.clients.get(addr).map(|c| c.falling && c.riding.is_none() && !c.swimming).unwrap_or(false) && self.world.get_loaded(eye.0.floor() as i32, (eye.1 - player_eye_height()).floor() as i32, eye.2.floor() as i32) == Some(self.world.air) && self.effect_level(addr, effects::BLINDNESS) == 0 && self.effect_level(addr, effects::SLOW_FALLING) == 0;
+        let critical = self.cfg.vanilla.critical_hits && self.clients.get(addr).map(|c| c.falling && c.riding.is_none() && !c.swimming).unwrap_or(false) && self.world.get_loaded(eye.0.floor() as i32, (eye.1 - player_eye_height()).floor() as i32, eye.2.floor() as i32).map(|s| s == self.world.air || self.is_plant(s)).unwrap_or(false) && self.effect_level(addr, effects::BLINDNESS) == 0 && self.effect_level(addr, effects::SLOW_FALLING) == 0;
         let axe = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| !h.is_empty()).and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id)).map(|i| i.name.ends_with("_axe"))).unwrap_or(false);
         // Force : 3 points de plus par niveau ; faiblesse : 4 de moins
         let damage = (damage + 3.0 * self.effect_level(addr, effects::STRENGTH) as f32 - 4.0 * self.effect_level(addr, effects::WEAKNESS) as f32).max(0.0);
@@ -5351,6 +5369,7 @@ impl Server {
             if let Some(c) = self.clients.get_mut(&victim) {
                 c.shield_off_until = until;
             }
+            self.shield_veil(&victim);
             self.sync_blocking(&victim);
         }
         let hit = self.clients.get(&victim).map(|c| c.hurt_at != before).unwrap_or(false);
