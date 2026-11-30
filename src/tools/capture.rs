@@ -460,6 +460,12 @@ fn disconnect_reason(code: i32) -> &'static str {
     }
 }
 
+/// Numéros dans la table des objets du jeu (data/item_palette.json).
+pub const GOAT_HORN: u16 = 642;
+pub const ENDER_PEARL: u16 = 425;
+/// Faux numéro de paquet d'un repère posé par l'outil dans la suite reçue.
+const MARK: u32 = u32::MAX;
+
 impl Capture {
     /// Capture qui démarre au réglage du réseau.
     pub fn new(protocol: i32, login: Vec<u8>) -> Capture {
@@ -491,15 +497,123 @@ impl Capture {
     /// Le serveur officiel y répond par le son de la corne et, s'il en envoie un, par le voile
     /// d'attente (paquet 142) dont on cherche la disposition.
     pub fn use_held_item(&self) -> Vec<u8> {
+        self.use_item(GOAT_HORN)
+    }
+
+    /// La même demande pour un autre objet tenu dans la première case (`item` : son numéro
+    /// dans la table des objets, deux octets, petit bout d'abord — 642 pour la corne donne
+    /// bien les « 82 02 » relevés). La position est la dernière où le serveur a placé le joueur.
+    pub fn use_item(&self, item: u16) -> Vec<u8> {
         let mut body = vec![0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00];
-        // la corne : objet 258, un exemplaire, sans donnée
-        body.extend_from_slice(&[0x82, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let at = self.spawn_position().unwrap_or((0.0, 0.0, 0.0));
+        // L'objet tel que le serveur le connaît dans la première case (quantité et numéro de
+        // pile compris) : le serveur officiel refuse la demande, et renvoie tout l'inventaire,
+        // si l'objet annoncé n'est pas exactement le sien (capture du 30/11). À défaut : son
+        // numéro, un exemplaire, sans donnée.
+        match self.first_slot().filter(|d| d.len() >= 2 && d[..2] == item.to_le_bytes()) {
+            Some(known) => body.extend_from_slice(&known),
+            None => {
+                body.extend_from_slice(&item.to_le_bytes());
+                body.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            }
+        }
+        let at = self.position().unwrap_or((0.0, 0.0, 0.0));
         for v in [at.0, at.1, at.2] {
             body.extend_from_slice(&v.to_le_bytes());
         }
         body.extend_from_slice(&[0u8; 15]); // point cliqué, bloc visé, prédiction
         self.pack(30, &body)
+    }
+
+    /// L'objet de la première case, octets tels quels, d'après le dernier inventaire complet
+    /// reçu (paquet 49, fenêtre 0). Disposition relevée : numéro (2 octets), quantité (2),
+    /// donnée, « porte un numéro de pile » puis ce numéro, bloc, longueur du reste et reste.
+    pub fn first_slot(&self) -> Option<Vec<u8>> {
+        let body = self.sequence.iter().rev().filter(|(i, _)| *i == 49).map(|(_, b)| b).find(|b| b.first() == Some(&0))?;
+        let mut pos = 1;
+        (bedrock::read_varu32(body, &mut pos)? >= 1).then_some(())?;
+        let start = pos;
+        pos += 4;
+        bedrock::read_varu32(body, &mut pos)?;
+        let numbered = *body.get(pos)?;
+        pos += 1;
+        if numbered != 0 {
+            bedrock::read_vari32(body, &mut pos)?;
+        }
+        bedrock::read_vari32(body, &mut pos)?;
+        let extra = bedrock::read_varu32(body, &mut pos)? as usize;
+        body.get(start..pos + extra).map(|d| d.to_vec())
+    }
+
+    /// Le serveur a-t-il mis des perles de l'Ender dans l'inventaire du joueur de capture ?
+    /// (un paquet d'inventaire, 49 ou 50, reçu en jeu, qui porte le numéro de la perle suivi
+    /// d'une quantité plausible) Tant que non, lancer ne sert à rien : le serveur refuse et
+    /// renvoie l'inventaire, vide.
+    pub fn has_pearls(&self) -> bool {
+        let id = ENDER_PEARL.to_le_bytes();
+        self.sequence.iter().filter(|(i, _)| *i == 49 || *i == 50).any(|(_, b)| b.windows(4).any(|w| w[0] == id[0] && w[1] == id[1] && (1..=64).contains(&w[2]) && w[3] == 0))
+    }
+
+    /// Repère posé dans la suite des paquets reçus (« perle lancée ») : le rapport montre ce
+    /// que le serveur a envoyé juste après.
+    pub fn mark(&mut self, what: &str) {
+        self.sequence.push((MARK, what.as_bytes().to_vec()));
+    }
+
+    /// Où le serveur a placé le joueur en dernier : son dernier déplacement imposé (paquet 19
+    /// à son propre numéro, après une perle par exemple), sinon son point d'apparition.
+    fn position(&self) -> Option<(f32, f32, f32)> {
+        let start = self.records.iter().find(|(i, _)| *i == 11).map(|(_, b)| b)?;
+        let mut pos = 0;
+        bedrock::read_varu64(start, &mut pos)?;
+        let me = bedrock::read_varu64(start, &mut pos)?;
+        let moved = self.sequence.iter().rev().filter(|(id, _)| *id == 19).find_map(|(_, b)| {
+            let mut p = 0;
+            let who = bedrock::read_varu64(b, &mut p)?;
+            let f = |q: usize| b.get(q..q + 4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+            (who == me).then_some(())?;
+            Some((f(p)?, f(p + 4)?, f(p + 8)?))
+        });
+        moved.or_else(|| self.spawn_position())
+    }
+
+    /// Ce qu'on cherche dans la capture « perle et coup critique » : le voile d'attente (142),
+    /// tous les gestes (44) autres que le bras levé, et ce que le serveur envoie dans les
+    /// instants qui suivent chaque perle lancée (le voile passe peut-être par un autre paquet).
+    pub fn pearl_report(&self) -> String {
+        let hex = |b: &[u8]| b.iter().take(160).map(|x| format!("{:02x}", x)).collect::<String>();
+        let mut text = String::from("# Perle de l'Ender et coup critique : voile d'attente (142), gestes (44), suites d'une perle lancée\n");
+        let (mut after, mut swings, mut lines) = (0usize, 0usize, 0usize);
+        for (n, (id, body)) in self.sequence.iter().enumerate() {
+            if *id == MARK {
+                text.push_str(&format!("{} --- {} ---\n", n, String::from_utf8_lossy(body)));
+                after = 40;
+                continue;
+            }
+            let swing = *id == 44 && body.first() == Some(&1);
+            swings += swing as usize;
+            // (terrain et déplacements des autres : sans intérêt ici, et très nombreux)
+            let noisy = matches!(*id, 58 | 121 | 18 | 40 | 111 | 13 | 14 | 39);
+            let keep = *id == 142 || (*id == 44 && (!swing || swings <= 3)) || (after > 0 && !noisy);
+            if after > 0 && !noisy {
+                after -= 1;
+            }
+            if keep && lines < 600 {
+                lines += 1;
+                text.push_str(&format!("{} id={} len={} {}\n", n, id, body.len(), hex(body)));
+            }
+        }
+        for (what, id) in [("voile d'attente (142)", 142u32), ("geste (44)", 44)] {
+            if !self.sequence.iter().any(|(i, _)| *i == id) {
+                text.push_str(&format!("# aucun paquet reçu : {}\n", what));
+            }
+        }
+        if !self.has_pearls() {
+            text.push_str("# aucune perle reçue dans l'inventaire : le « give » n'est pas arrivé, rien n'a été lancé\n");
+        }
+        if !self.sequence.iter().any(|(i, b)| *i == 44 && b.first() != Some(&1)) {
+            text.push_str("# aucun geste autre que le bras levé : le coup critique n'a pas été vu\n");
+        }
+        text
     }
 
     /// Position d'apparition lue dans le paquet de début de partie.
@@ -757,6 +871,7 @@ impl Capture {
         std::fs::write("logs/capture-sequence.txt", text)?;
         std::fs::write("logs/capture-chunks.txt", self.chunk_report())?;
         std::fs::write("logs/capture-corne-tatou.txt", self.focus_report())?;
+        std::fs::write("logs/capture-perle-critique.txt", self.pearl_report())?;
         Ok(dir)
     }
 }
@@ -879,6 +994,45 @@ mod tests {
         let real = "000002000200000000ff0000820201000000000a00000000000000000000";
         assert_eq!(body[..30].iter().map(|b| format!("{:02x}", b)).collect::<String>(), real);
         assert_eq!(&body[30..34], &5.0f32.to_le_bytes());
+        // La perle : même demande, son numéro à la place de celui de la corne
+        let pearl = decode_all(&c.use_item(ENDER_PEARL), false, 1 << 20).unwrap();
+        assert_eq!(pearl[0].1.len(), 57);
+        assert_eq!(&pearl[0].1[12..14], &[0xa9, 0x01]);
+        assert_eq!(pearl[0].1[14..30], body[14..30]);
+        // Une fois l'inventaire reçu, la demande reprend la première case telle quelle
+        // (inventaire relevé auprès du serveur officiel : 16 perles, pile numéro 3)
+        let mut inventory = vec![0x00, 0x24, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01, 0x06, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        inventory.extend_from_slice(&[0u8; 35 * 8 + 10]);
+        c.sequence.push((49, inventory.clone()));
+        assert_eq!(c.first_slot().unwrap(), inventory[2..21].to_vec());
+        let exact = decode_all(&c.use_item(ENDER_PEARL), false, 1 << 20).unwrap();
+        assert_eq!(exact[0].1[12..31], inventory[2..21]);
+        assert_eq!(exact[0].1.len(), 12 + 19 + 12 + 15);
+        // (une case qui porte autre chose n'est pas reprise)
+        assert_eq!(decode_all(&c.use_item(GOAT_HORN), false, 1 << 20).unwrap()[0].1.len(), 57);
+    }
+
+    #[test]
+    fn the_pearl_report_keeps_what_follows_a_throw() {
+        let mut c = Capture::new(2225, Vec::new());
+        c.sequence.push((44, vec![1, 5, 0, 0, 0, 0, 0]));
+        c.sequence.push((58, vec![9; 4]));
+        c.mark("perle lancée");
+        c.sequence.push((58, vec![9; 4]));
+        c.sequence.push((142, vec![1, 2, 3]));
+        c.sequence.push((123, vec![7, 7]));
+        c.sequence.push((44, vec![4, 5, 0, 0, 0, 0, 0]));
+        let text = c.pearl_report();
+        assert!(text.contains("--- perle lancée ---") && text.contains("id=142 len=3 010203") && text.contains("id=123 len=2 0707"), "{}", text);
+        assert!(text.contains("id=44 len=7 04050000000000") && !text.contains("id=58") && !text.contains("aucun paquet") && !text.contains("aucun geste"), "{}", text);
+        assert!(text.contains("aucune perle reçue"), "{}", text);
+        assert!(Capture::new(2225, Vec::new()).pearl_report().contains("le coup critique n'a pas été vu"));
+        // Les perles ne comptent qu'une fois données : un inventaire vide n'en contient pas
+        assert!(!c.has_pearls());
+        c.sequence.push((49, vec![0; 300]));
+        assert!(!c.has_pearls());
+        c.sequence.push((50, vec![0x00, 0x00, 0x00, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01]));
+        assert!(c.has_pearls());
     }
 
     #[test]

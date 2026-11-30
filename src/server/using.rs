@@ -44,6 +44,10 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.horn_at = tick;
                 }
+                // Le voile d'attente sur la corne, le temps du délai
+                if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+                    self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown("goat_horn", HORN_COOLDOWN as i32));
+                }
             }
             _ => return false,
         }

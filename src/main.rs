@@ -290,7 +290,7 @@ fn capture(args: &[String]) {
         }
         None => Path::new("logs/client-data.b64"),
     };
-    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 18, RakNet, avec témoin, corne, tatou, objet au sol, téléportation, terrain et dimensions)", host, port);
+    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 21, RakNet, avec témoin, perle de l'Ender, coup critique, tatou, terrain et dimensions)", host, port);
     // Le témoin repart avant le joueur de la capture (20 s contre 35 s en jeu) : celui-ci reçoit
     // alors aussi le paquet qui retire un joueur de la liste.
     // Un second faux joueur, le « témoin », entre d'abord et reste en jeu : le serveur officiel
@@ -302,13 +302,18 @@ fn capture(args: &[String]) {
     });
     std::thread::sleep(std::time::Duration::from_secs(8));
     info!("==================================================================================");
-    info!("PENDANT LA CAPTURE (dans la minute qui suit), tapez dans la console du serveur officiel :");
-    info!("    give @a goat_horn");
-    info!("    execute at BasaltCapture run summon armadillo ~2 ~ ~");
-    info!("Le joueur de capture souffle alors dans la corne toutes les neuf secondes : le voile");
-    info!("d'attente que le serveur officiel lui renvoie est relevé. Le tatou sert à relever ses");
-    info!("données (déroulé, puis enroulé s'il prend peur). Attendez la fin de la capture, puis");
-    info!("envoyez le fichier logs/capture-corne-tatou.txt (quelques lignes, rien de personnel).");
+    info!("PENDANT LA CAPTURE (elle dure trois minutes), dans cet ordre :");
+    info!("  1. dans la console du serveur officiel :");
+    info!("         give @a ender_pearl 16");
+    info!("     (le joueur de capture y porte le nom du compte qui a servi de modèle : le serveur");
+    info!("     officiel l'affiche, « Player Spawned: … ». « @a » évite d'avoir à le connaître.)");
+    info!("     Dès qu'il a reçu les perles, il en lance trois, une toutes les six secondes ; la");
+    info!("     console l'annonce (« Perle 1 sur 3 lancée »).");
+    info!("  2. après la troisième, entrez sur le serveur officiel avec un AUTRE compte que celui");
+    info!("     du modèle, puis : /tp @s <nom affiché par « Player Spawned »>");
+    info!("     et frappez-le plusieurs fois EN RETOMBANT D'UN SAUT (les étoiles du coup critique");
+    info!("     sont le geste que l'on cherche). Restez en jeu jusqu'à la fin.");
+    info!("À la fin, envoyez logs/capture-perle-critique.txt (quelques lignes, rien de personnel).");
     info!("Les autres commandes restent utiles pour une capture complète, sans obligation :");
     info!("    setblock 0 -60 0 dirt / setblock 0 -60 0 air destroy   (objet au sol)");
     info!("    summon cow 3 -59 3                                     (créature et son cri)");
@@ -329,7 +334,7 @@ fn capture(args: &[String]) {
     let mut result = Err("aucun essai".to_string());
     for (label, mid, xid) in attempts.iter() {
         info!("Joueur de capture : essai avec {}", label);
-        result = basalt::tools::capture_rak::run_as(host, port, Some(Path::new("data")), model, "BasaltCapture", std::time::Duration::from_secs(60), (mid, xid));
+        result = basalt::tools::capture_rak::run_as(host, port, Some(Path::new("data")), model, "BasaltCapture", std::time::Duration::from_secs(180), (mid, xid));
         match &result {
             // Tout refus au moment du login : on passe à l'identité suivante
             Err(e) if e.contains("Login") => warn!("Refusé ({}) : essai suivant", e),

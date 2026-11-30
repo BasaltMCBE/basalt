@@ -295,8 +295,45 @@ pub fn animate_tail(body: &[u8]) -> Option<Vec<u8>> {
     swing_tail_ok(&body[pos..]).then(|| body[pos..].to_vec())
 }
 
+/// Étoiles d'un coup critique autour d'une entité. Disposition donnée par la documentation du
+/// protocole de Mojang (AnimatePacket) : geste (4 : coup critique), entité, donnée, précision
+/// facultative sur le geste (absente), main (0 : principale). La donnée est le nombre
+/// d'étoiles. Un premier essai sans l'octet de la main faisait quitter le jeu (30/11).
+pub fn animate_critical(id: i64) -> Vec<u8> {
+    let mut w = W::default();
+    w.u8(4);
+    w.varu64(id as u64);
+    w.f32(16.0);
+    w.u8(0);
+    w.u8(0);
+    w.0
+}
+
+/// Voile d'attente sur un objet (la corne de chèvre, sept secondes). Paquet 176 de la
+/// documentation de Mojang (PlayerStartItemCooldownPacket) : famille d'objets, durée en ticks.
+pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 176;
+pub fn item_cooldown(category: &str, ticks: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(category);
+    w.vari32(ticks);
+    w.0
+}
+
 #[cfg(test)]
 mod swing_tests {
+    #[test]
+    fn a_critical_hit_has_the_shape_of_a_real_swing() {
+        // Bras levé relevé d'un vrai jeu : 01 0e 00000000 01 06 « attack » 00 — après la
+        // précision vient un dernier octet, la main. Le coup critique le porte aussi.
+        assert_eq!(super::animate_critical(14), vec![4, 14, 0, 0, 0x80, 0x41, 0, 0]);
+        assert_eq!(super::animate_wake(14, &[]), vec![3, 14, 0, 0, 0, 0, 0, 0]);
+        // Voile de la corne : « goat_horn », 140 ticks (zigzag : 280, sur deux octets)
+        let veil = super::item_cooldown("goat_horn", 140);
+        assert_eq!(veil[0], 9);
+        assert_eq!(&veil[1..10], b"goat_horn");
+        assert_eq!(&veil[10..], &[0x98, 0x02]);
+    }
+
     #[test]
     fn only_the_shape_of_the_game_is_relayed() {
         let hex = |h: &str| -> Vec<u8> { (0..h.len() / 2).map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap()).collect() };
@@ -320,7 +357,10 @@ pub fn animate_wake(id: i64, tail: &[u8]) -> Vec<u8> {
     w.u8(3);
     w.varu64(id as u64);
     if tail.is_empty() {
+        // (donnée nulle, pas de précision sur le geste, main principale : la documentation
+        // du protocole de Mojang donne ces trois champs après le numéro de l'entité)
         w.f32(0.0);
+        w.u8(0);
         w.u8(0);
     } else {
         w.0.extend_from_slice(tail);

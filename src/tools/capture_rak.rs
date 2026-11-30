@@ -526,6 +526,8 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     // Fin de la session : `linger` après l'apparition (ou après un long silence en jeu)
     let mut end: Option<Instant> = None;
     let mut horn_at: Option<Instant> = None;
+    let mut pearls = 0;
+    let mut waited = false;
     while Instant::now() < deadline && capture.stage != Stage::Failed {
         let in_game = capture.complete || (capture.records.iter().any(|(id, _)| *id == 11) && last_packet.elapsed() > Duration::from_secs(4));
         if in_game && end.is_none() {
@@ -534,11 +536,21 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         if end.map(|e| Instant::now() >= e).unwrap_or(false) {
             break;
         }
-        // Le joueur de capture souffle dans la corne qu'on lui a donnée, toutes les neuf secondes
-        // (le délai du jeu est de sept) : voir les consignes affichées.
-        if !witness && capture.complete && end.is_some() && horn_at.map(|t: Instant| t.elapsed() > Duration::from_secs(9)).unwrap_or(true) {
+        // Le joueur de capture lance la perle de l'Ender qu'on lui a donnée, toutes les six
+        // secondes (le délai du jeu est d'une seconde) : voir les consignes affichées. Un repère
+        // dans la suite reçue dit où regarder la réponse du serveur.
+        // (trois perles seulement : chacune blesse en retombant, et il faut rester en vie pour
+        // les coups critiques qui suivent)
+        if !witness && pearls == 0 && !waited && capture.complete && end.is_some() && !capture.has_pearls() {
+            waited = true;
+            info!("En jeu. En attente des perles : tapez « give @a ender_pearl 16 » dans la console du serveur officiel.");
+        }
+        if !witness && pearls < 3 && capture.complete && end.is_some() && capture.has_pearls() && horn_at.map(|t: Instant| t.elapsed() > Duration::from_secs(6)).unwrap_or(true) {
+            pearls += 1;
             horn_at = Some(Instant::now());
-            let ask = capture.use_held_item();
+            info!("Perle {} sur 3 lancée", pearls);
+            let ask = capture.use_item(super::capture::ENDER_PEARL);
+            capture.mark("perle lancée");
             send(&mut rak, &mut crypt, &ask);
         }
         let m = match rak.next(Duration::from_millis(20)) {
