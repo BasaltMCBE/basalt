@@ -295,17 +295,6 @@ pub fn animate_tail(body: &[u8]) -> Option<Vec<u8>> {
     swing_tail_ok(&body[pos..]).then(|| body[pos..].to_vec())
 }
 
-/// Étoiles d'un coup critique autour d'une entité (geste 4 du même paquet que le bras levé,
-/// même disposition que le réveil).
-pub fn animate_critical(id: i64) -> Vec<u8> {
-    let mut w = W::default();
-    w.u8(4);
-    w.varu64(id as u64);
-    w.f32(0.0);
-    w.u8(0);
-    w.0
-}
-
 #[cfg(test)]
 mod swing_tests {
     #[test]

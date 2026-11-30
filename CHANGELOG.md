@@ -11,7 +11,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 - Journal de la console en anglais quand `server.language` n'est pas le français : environ 250 lignes sont traduites (démarrage, joueurs, mondes, plugins, packs, API, erreurs), et les niveaux s'écrivent `WARNING` et `ERROR`. Une ligne sans traduction reste en français.
 - Contrôle du vol, à l'essai (`players.fly-check`, coupé par défaut) : un joueur en survie qui tient en l'air sans raison est ramené au dernier endroit où il avait pied. Lévitation, chute lente, élytres, montures et poussées du serveur sont laissés tranquilles.
-- Coups critiques : un coup porté en retombant d'un saut fait moitié de dégâts en plus, avec les étoiles sur la cible (`critical-hits` dans la section `gameplay`).
+- Coups critiques : un coup porté en retombant d'un saut fait moitié de dégâts en plus (`critical-hits` dans la section `gameplay`).
 - Le bouclier pare : accroupi depuis un quart de seconde, bouclier en main ou en seconde main, les coups venus de face ne passent plus (créatures, joueurs, flèches, boules de feu, explosions). Le bouclier s'use des dégâts arrêtés, et une hache l'abat pour cinq secondes (`shields` dans la section `gameplay`). Les autres joueurs voient le bouclier levé, et un coup paré ne repousse pas.
 - Contrôle des murs, à l'essai (`players.wall-check`, coupé par défaut) : un joueur dont les pieds entrent dans un bloc plein est replacé où il était. Celui qui s'y trouve déjà (sable tombé, piston) peut en sortir.
 - Tableau de bord en anglais : il suit la langue du navigateur, et un bouton FR / EN en haut de la page permet de choisir (le choix est gardé dans le navigateur).

@@ -5251,18 +5251,6 @@ impl Server {
         }
     }
 
-    /// Les étoiles d'un coup critique, autour de l'entité frappée, pour ceux qui la voient.
-    fn critical_stars(&mut self, id: i64) {
-        if self.refused_extras.contains(&bedrock::ID_ANIMATE) {
-            return;
-        }
-        let packet = bedrock::animate_critical(id);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && (c.id == id || c.visible.contains(&id) || c.mobs_seen.contains(&id))).map(|(a, _)| *a).collect();
-        for v in viewers {
-            self.send(&v, bedrock::ID_ANIMATE, &packet);
-        }
-    }
-
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
         if self.cfg.debug {
@@ -5299,7 +5287,9 @@ impl Server {
             _ => return,
         };
         // Coup critique : porté en retombant d'un saut (pas en selle, pas dans l'eau ni sur une
-        // échelle, pas aveuglé ni en chute lente) — moitié de dégâts en plus
+        // échelle, pas aveuglé ni en chute lente) — moitié de dégâts en plus. Les étoiles ne
+        // sont pas envoyées : le geste 4 du paquet d'animation, essayé sans capture, fait
+        // quitter le jeu (« invalid numeric value », journal du 30/11)
         let critical = self.cfg.vanilla.critical_hits && self.clients.get(addr).map(|c| c.falling && c.riding.is_none() && !c.swimming).unwrap_or(false) && self.world.get_loaded(eye.0.floor() as i32, (eye.1 - player_eye_height()).floor() as i32, eye.2.floor() as i32) == Some(self.world.air) && self.effect_level(addr, effects::BLINDNESS) == 0 && self.effect_level(addr, effects::SLOW_FALLING) == 0;
         let axe = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| !h.is_empty()).and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id)).map(|i| i.name.ends_with("_axe"))).unwrap_or(false);
         // Force : 3 points de plus par niveau ; faiblesse : 4 de moins
@@ -5325,9 +5315,6 @@ impl Server {
             self.set_mob_fire(target as i64, self.tick + 80 * fiery as u64);
         }
         if self.hit_mob(target as i64, (eye.0, eye.1 - EYE, eye.2), damage, mobs::Attacker::Player(*addr)) {
-            if critical {
-                self.critical_stars(target as i64);
-            }
             self.boost_knock(target as i64, knock);
             // Le coup use l'arme
             self.wear_held(addr, crate::item::Usage::Strike);
@@ -5354,9 +5341,6 @@ impl Server {
             self.sync_blocking(&victim);
         }
         let hit = self.clients.get(&victim).map(|c| c.hurt_at != before).unwrap_or(false);
-        if hit && critical {
-            self.critical_stars(victim_id);
-        }
         // Armure à épines : l'agresseur se blesse
         if hit {
             if let Some(back) = self.thorns_roll(&victim) {
