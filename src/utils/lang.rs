@@ -67,6 +67,11 @@ pub fn set_default(code: &str) {
     }
 }
 
+/// La console parle-t-elle une autre langue que le français ? (sans attendre, comme `console`)
+pub fn console_translated() -> bool {
+    store().try_read().map(|s| !s.default.starts_with("fr")).unwrap_or(false)
+}
+
 /// Langue du serveur.
 pub fn default_lang() -> String {
     store().read().map(|s| s.default.clone()).unwrap_or_else(|_| "en".into())
@@ -122,23 +127,35 @@ pub fn tr(lang: &str, key: &str, args: &[&str]) -> String {
 /// d'une valeur (pseudo, nombre…), reprise dans la traduction par `{0}`, `{1}`… Sans ligne
 /// qui corresponde, la phrase est rendue telle quelle.
 pub fn phrase(lang: &str, french: &str) -> String {
-    let Ok(s) = store().read() else { return french.to_string() };
+    translate("say.", lang, french)
+}
+
+/// Une ligne du journal de la console, dans la langue du serveur (`server.language`). Même
+/// principe que `phrase`, avec des lignes `log.<phrase française>=<traduction>`. Une ligne
+/// sans traduction reste en français.
+pub fn console(french: &str) -> String {
+    translate("log.", "", french)
+}
+
+fn translate(prefix: &str, lang: &str, french: &str) -> String {
+    // (sans attendre : le journal peut être écrit pendant que les langues se chargent)
+    let Ok(s) = store().try_read() else { return french.to_string() };
     let lang = normalize(if lang.is_empty() { &s.default } else { lang });
     let base = lang.split('_').next().unwrap_or("").to_string();
-    if base == "fr" && !s.langs.get(&lang).or_else(|| s.langs.get(&base)).map(|m| m.keys().any(|k| k.starts_with("say."))).unwrap_or(false) {
+    if base == "fr" && !s.langs.get(&lang).or_else(|| s.langs.get(&base)).map(|m| m.keys().any(|k| k.starts_with(prefix))).unwrap_or(false) {
         return french.to_string();
     }
     // (la langue exacte, sa langue de base, puis l'anglais — sauf pour un joueur français)
     let tables: Vec<&HashMap<String, String>> = [lang.as_str(), base.as_str(), if base == "fr" { "" } else { "en" }].iter().filter_map(|l| s.langs.get(*l)).collect();
     let text = french.trim();
     for table in tables {
-        if let Some(exact) = table.get(&format!("say.{}", text)) {
+        if let Some(exact) = table.get(&format!("{}{}", prefix, text)) {
             return exact.clone();
         }
         // La phrase à trous qui colle le mieux : celle qui a le plus de texte fixe
         let mut best: Option<(usize, &String, Vec<&str>)> = None;
         for (key, value) in table.iter() {
-            let Some(pattern) = key.strip_prefix("say.") else { continue };
+            let Some(pattern) = key.strip_prefix(prefix) else { continue };
             if !pattern.contains("{}") {
                 continue;
             }
@@ -152,7 +169,9 @@ pub fn phrase(lang: &str, french: &str) -> String {
         }
         if let Some((_, value, values)) = best {
             // (une valeur peut être elle-même un bout de phrase : « , cycle naturel arrêté »)
-            let values: Vec<String> = values.iter().map(|v| if v.starts_with(", ") { table.get(&format!("say.{}", v.trim())).cloned().unwrap_or_else(|| v.to_string()) } else { v.to_string() }).collect();
+            // (ou, dans le journal seulement, une suite de mots : « ramené au sol » ; ce qu'un joueur
+            // a écrit n'est jamais traduit)
+            let values: Vec<String> = values.iter().map(|v| if v.starts_with(", ") || (prefix == "log." && v.contains(' ')) { table.get(&format!("{}{}", prefix, v.trim())).cloned().unwrap_or_else(|| v.to_string()) } else { v.to_string() }).collect();
             let refs: Vec<&str> = values.iter().map(|v| v.as_str()).collect();
             return fill(value, &refs);
         }
@@ -206,6 +225,19 @@ fn fill(template: &str, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
+    /// Le journal de la console suit la langue du serveur (l'anglais par défaut) ; une ligne
+    /// sans traduction reste telle quelle.
+    #[test]
+    fn console_lines_follow_the_language_of_the_server() {
+        assert_eq!(console("Alex a rejoint la partie"), "Alex joined the game");
+        assert_eq!(console("Alex : tient en l'air sans raison (pieds à la hauteur 71.5, 1 fois) — ramené au sol"), "Alex: stays in the air for no reason (feet at height 71.5, seen 1 time(s)) — brought back to the ground");
+        assert_eq!(console("Joueur introuvable : Alex"), "Player not found: Alex");
+        assert_eq!(console("  stop      arrête le serveur"), "stop      stops the server");
+        assert_eq!(console("Monde « world » enregistré (12 chunks écrits)"), "World \"world\" saved (12 chunks written)");
+        assert_eq!(console("Basalt 0.1.1 — serveur Minecraft Bedrock"), "Basalt 0.1.1 — Minecraft Bedrock server");
+        assert_eq!(console("Une ligne que personne n'a traduite"), "Une ligne que personne n'a traduite");
+    }
+
     #[test]
     fn french_sentences_are_translated_with_their_values() {
         assert_eq!(phrase("en_US", "Mode de jeu de Alex défini sur creative"), "Set Alex's game mode to creative");
@@ -247,7 +279,7 @@ mod tests {
         let s = store().read().unwrap();
         let en = &s.langs["en"];
         let fr = &s.langs["fr"];
-        for k in en.keys().filter(|k| !k.starts_with("killer.") && !k.starts_with("say.")) {
+        for k in en.keys().filter(|k| !k.starts_with("killer.") && !k.starts_with("say.") && !k.starts_with("log.")) {
             assert!(fr.contains_key(k), "fr.lang : {} manque", k);
         }
     }

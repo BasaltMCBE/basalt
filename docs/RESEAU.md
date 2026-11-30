@@ -110,6 +110,11 @@ Exception pour les tests : avec `local-bots: true` (section `players` de `basalt
 compte, mais seulement depuis la machine du serveur (adresse 127.x.x.x) et avec un pseudo
 qui commence par « Bot ». Laissez `local-bots: false` en temps normal.
 
+Pour un test de charge depuis une autre machine, `bot-key` (même section) reçoit une clé de
+16 caractères au moins : les joueurs simulés qui la présentent entrent sans compte, d'où
+qu'ils viennent, toujours avec un pseudo en « Bot ». La clé voyage en clair : choisissez-en
+une qui ne sert à rien d'autre, et videz `bot-key` une fois le test fini.
+
 Ce que le serveur vérifie à chaque login :
 
 1. le jeton du joueur est signé (RS256) par une clé du service d'autorisation de

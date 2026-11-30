@@ -535,12 +535,11 @@ impl Server {
                 }
             }
         }
-        // Les créatures ne connaissent que les dégâts instantanés
-        if let Some((_, level, _)) = doses.iter().find(|d| d.0 == 7) {
-            let hit: Vec<i64> = self.mobs.values().filter(|m| m.dead.is_none() && Some(m.id) != owner && (m.pos.0 - at.0).powi(2) + (m.pos.1 - at.1).powi(2) + (m.pos.2 - at.2).powi(2) < 9.0).map(|m| m.id).collect();
-            for id in hit {
-                self.hit_mob(id, at, (6i32 << (*level).min(5)) as f32, Attacker::Mob(owner.unwrap_or(id)));
-            }
+        // Les créatures : soin, dégâts, poison, flétrissement, régénération
+        self.potion_on_mobs(at, 4.0, variant, share, owner);
+        // Potion persistante : elle laisse un nuage pendant trente secondes
+        if share <= 0.25 && self.clouds.len() < 64 {
+            self.clouds.push((at, variant, self.tick + 600, owner));
         }
     }
 
@@ -559,6 +558,109 @@ impl Server {
     }
 
     /// Fait voler les projectiles d'un tick.
+    /// Ce qu'une potion fait aux créatures autour de `at` (rayon en blocs) : soin et dégâts
+    /// instantanés (inversés pour les morts-vivants), poison, flétrissement, régénération.
+    /// `share` : part de la durée (1 pour une potion bue, 0,75 jetée, 0,25 en nuage).
+    fn potion_on_mobs(&mut self, at: (f32, f32, f32), radius: f32, variant: u16, share: f32, owner: Option<i64>) {
+        use super::effects::{INSTANT_DAMAGE, INSTANT_HEALTH, POISON, REGENERATION, WITHER};
+        let tick = self.tick;
+        let doses = crate::item::potion::potion_effects(variant);
+        let near: Vec<(i64, f32, bool)> = self
+            .mobs
+            .values()
+            .filter(|m| m.dead.is_none() && Some(m.id) != owner)
+            .filter_map(|m| {
+                let d = ((m.pos.0 - at.0).powi(2) + (m.pos.1 - at.1).powi(2) + (m.pos.2 - at.2).powi(2)).sqrt();
+                (d < radius).then_some((m.id, 1.0 - d / radius, m.species.undead()))
+            })
+            .collect();
+        for (id, strength, undead) in near {
+            for (effect, level, ticks) in doses {
+                let level = (*level).min(5);
+                match *effect {
+                    // (soin : il blesse les morts-vivants ; dégâts : ils les soignent)
+                    e if (e == INSTANT_HEALTH) != undead && (e == INSTANT_HEALTH || e == INSTANT_DAMAGE) => {
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.health = (m.health + (4i32 << level) as f32 * strength.max(0.5)).min(m.max_health);
+                        }
+                    }
+                    e if e == INSTANT_HEALTH || e == INSTANT_DAMAGE => {
+                        if strength >= 0.5 {
+                            self.hit_mob(id, at, (6i32 << level) as f32, mobs::Attacker::Mob(owner.unwrap_or(id)));
+                        }
+                    }
+                    e if e == POISON || e == WITHER || e == REGENERATION => {
+                        // (les morts-vivants ne craignent pas le poison)
+                        let lasts = (*ticks as f32 * share * strength) as u64;
+                        if lasts >= 20 && !(undead && e != WITHER) {
+                            if let Some(m) = self.mobs.get_mut(&id) {
+                                m.fx.retain(|f| f.0 != e);
+                                m.fx.push((e, level as u8, tick + lasts));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Une fois par seconde : les effets en cours sur les créatures, et les nuages laissés
+    /// par les potions persistantes.
+    pub(super) fn potions_tick(&mut self) {
+        use super::effects::{POISON, REGENERATION, WITHER};
+        let tick = self.tick;
+        if tick % 20 != 0 {
+            return;
+        }
+        let sick: Vec<(i64, (f32, f32, f32), Vec<(i32, u8, u64)>)> = self.mobs.values().filter(|m| !m.fx.is_empty() && m.dead.is_none()).map(|m| (m.id, m.pos, m.fx.clone())).collect();
+        for (id, pos, fx) in sick {
+            for (effect, level, _) in fx.iter().filter(|f| f.2 > tick) {
+                match *effect {
+                    // (le poison laisse un demi-cœur, le flétrissement tue)
+                    e if e == POISON || e == WITHER => {
+                        let alive = self.mobs.get(&id).map(|m| m.health).unwrap_or(0.0);
+                        if e == WITHER || alive > 1.0 {
+                            self.hit_mob(id, pos, if e == POISON { (alive - 1.0).min(1.0 + *level as f32) } else { 1.0 }, mobs::Attacker::Mob(id));
+                        }
+                    }
+                    e if e == REGENERATION => {
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.health = (m.health + 1.0 + *level as f32).min(m.max_health);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(m) = self.mobs.get_mut(&id) {
+                m.fx.retain(|f| f.2 > tick);
+            }
+        }
+        // Nuages : trente secondes, trois blocs de rayon ; un quart de la durée de la potion
+        // à qui s'y trouve, redonné chaque seconde tant qu'il y reste
+        if self.clouds.is_empty() {
+            return;
+        }
+        self.clouds.retain(|c| c.2 > tick);
+        for (at, variant, _, owner) in self.clouds.clone() {
+            self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, crate::item::potion::potion_color(variant)));
+            let inside: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator())
+                .filter(|(_, c)| (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 9.0 && (c.pos.1 - EYE - at.1).abs() < 1.5)
+                .map(|(a, _)| *a)
+                .collect();
+            for addr in inside {
+                for (effect, level, ticks) in crate::item::potion::potion_effects(variant) {
+                    let lasts = if *ticks <= 1 { 1 } else { (*ticks / 4).max(20) };
+                    self.give_effect(&addr, *effect, *level, lasts as u64, true);
+                }
+            }
+            self.potion_on_mobs(at, 3.0, variant, 0.25, owner);
+        }
+    }
+
     pub(super) fn shots_tick(&mut self) {
         if self.shots.is_empty() {
             return;
@@ -713,15 +815,27 @@ impl Server {
                 // (tirée par un joueur : c'est lui que nomme le message de mort)
                 let by = archer.and_then(|s| self.clients.get(&s)).and_then(|c| c.name.clone());
                 self.hurt_by = 1;
-                self.hurt(&a, damage, by.map(Cause::Player).unwrap_or(Cause::Mob(cause)));
+                self.hurt_kind = if kind.contains("fireball") {
+                    "death.fireball"
+                } else if kind.contains("trident") {
+                    "death.trident"
+                } else if kind.contains("arrow") {
+                    "death.arrow"
+                } else {
+                    "death.thrown"
+                };
+                // (il vient de là d'où il volait : un bouclier levé de ce côté l'arrête)
+                self.hurt_from(&a, damage, by.map(Cause::Player).unwrap_or(Cause::Mob(cause)), (at.0 - vel.0 * 4.0, at.1, at.2 - vel.2 * 4.0));
                 self.hurt_by = 0;
+                self.hurt_kind = "";
+                let parried = self.hurt_blocked;
                 // La petite boule de feu du blaze enflamme sa cible cinq secondes, la flèche enflammée aussi
-                if kind.contains("small_fireball") || flame {
+                if (kind.contains("small_fireball") || flame) && !parried {
                     self.ignite(&a, 100);
                 }
                 // La flèche pousse un peu dans son sens
                 let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt().max(0.01);
-                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                if !parried && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
                     self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (vel.0 / flat * (0.3 + punch), 0.3, vel.2 / flat * (0.3 + punch))));
                 }
             }
@@ -888,8 +1002,13 @@ impl Server {
                 continue;
             }
             self.hurt_by = 2;
-            self.hurt(&addr, damage, Cause::Mob(cause));
+            self.hurt_kind = "death.explosion";
+            self.hurt_from(&addr, damage, Cause::Mob(cause), at);
             self.hurt_by = 0;
+            self.hurt_kind = "";
+            if self.hurt_blocked {
+                continue;
+            }
             if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) && self.clients.get(&addr).map(|c| c.mode.takes_damage()).unwrap_or(false) {
                 let push = (1.0 - dist / reach).max(0.0);
                 let d = dist.max(0.1);

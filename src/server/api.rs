@@ -44,11 +44,12 @@ const JSON: &str = "application/json; charset=utf-8";
 const PNG: &str = "image/png";
 const BIN: &str = "application/octet-stream";
 
-/// Le tableau de bord : trois fichiers servis tels quels, sans jeton (ils ne contiennent
+/// Le tableau de bord : ses fichiers servis tels quels, sans jeton (ils ne contiennent
 /// aucun secret ; c'est la page qui demande le jeton, puis interroge l'API avec).
-const PANEL: [(&str, &str, &str); 5] = [
+const PANEL: [(&str, &str, &str); 6] = [
     ("/", "text/html; charset=utf-8", include_str!("panel/index.html")),
     ("/panel.css", "text/css; charset=utf-8", include_str!("panel/panel.css")),
+    ("/lang.js", "text/javascript; charset=utf-8", include_str!("panel/lang.js")),
     ("/panel.js", "text/javascript; charset=utf-8", include_str!("panel/panel.js")),
     ("/logo.svg", "image/svg+xml", include_str!("../../docs/images/logo.svg")),
     ("/relief.js", "text/javascript; charset=utf-8", include_str!("panel/relief.js")),
@@ -80,6 +81,10 @@ pub(super) fn load_token(root: &std::path::Path, file: &str) -> std::io::Result<
 
 /// Comparaison en temps constant : sa durée ne dit rien de l'endroit où deux jetons diffèrent.
 pub(super) fn same_token(a: &[u8], b: &[u8]) -> bool {
+    // (un jeton vide n'ouvre jamais rien : deux vides « égaux » laisseraient entrer sans jeton)
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
         diff |= (*a.get(i).unwrap_or(&0) ^ *b.get(i).unwrap_or(&0)) as usize;
@@ -949,6 +954,7 @@ mod tests {
         assert_eq!(client_ip(local, "GET / HTTP/1.1\r\n\r\n"), local);
         assert!(same_token(b"secret", b"secret"));
         assert!(!same_token(b"secret", b"secreT") && !same_token(b"secret", b"secret2") && !same_token(b"", b"secret"));
+        assert!(!same_token(b"", b""), "un jeton vide n'est jamais accepté");
     }
 
     #[test]

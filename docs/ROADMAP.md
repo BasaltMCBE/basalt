@@ -23,7 +23,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Fuseau horaire du journal (`timezone` : celui du système par défaut)
 - [x] Langues (`lang/`, anglais par défaut, chaque joueur dans la langue de son jeu) : arrivées, départs, morts, refus de connexion, erreurs de commande
 - [x] Langues : réponses des commandes, refus, messages d'expulsion ; scripts d'installation (Linux, macOS)
-- [ ] Langues : journal de la console, tableau de bord, installation Windows
+- [x] Langues : journal de la console (lignes courantes), installation Windows
+- [x] Langues : tableau de bord (anglais selon le navigateur, bouton FR / EN)
 - [x] Limite de mémoire (`max-memory`)
 - [x] Opérateurs, liste blanche, `kick`
 - [x] Permissions
@@ -77,12 +78,12 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] Redstone, pistons, entonnoirs
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
-- [ ] Glace et neige qui fondent
+- [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
 - [ ] Entonnoirs, distributeurs, droppers : ils s'ouvrent et gardent leurs objets, mais ne font rien (pas de redstone)
 - [ ] Crafter : écran pas encore géré
 - [x] Bannières (au sol et au mur, couleur gardée) et têtes (sorte, orientation au sol)
-- [ ] Motifs des bannières (métier à tisser) : les objets ne gardent pas encore de données
+- [x] Motifs des bannières (métier à tisser), copie de bannière
 - [ ] Livres écrits (livre et plume), puis lutrin
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
@@ -111,10 +112,13 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Effets des enchantements d'outil, d'arme, d'arc et d'armure (fortune, toucher de soie, butin, recul, châtiment, flamme, frappe, épines, raccommodage…)
 - [x] Règles des enchantements (objets acceptés, exclusions), semelles givrantes, fortune sur le gravier, les feuilles et les cultures
 - [x] Table d'enchantement (bibliothèques, lapis, niveaux), livres enchantés à la table
-- [ ] Enclume, meule ; appliquer un livre enchanté
+- [x] Enclume (réparer, renommer, combiner, livre enchanté, usure), meule
+- [x] Objets nommés et décrits (`/itemname`, `/lore`)
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
-- [ ] Bouclier
+- [x] Bouclier : fabrication, bannière, enchantements, seconde main
+- [x] Bouclier qui pare les coups venus de face (accroupi) : créatures, joueurs, flèches, explosions ; abattu cinq secondes par une hache
+- [x] Bouclier levé visible chez les autres joueurs
 - [x] Section `gameplay` de `basalt.yml` : chaque mécanique du jeu se coupe d'une ligne
 - [x] `server.properties` aux réglages de PocketMine-MP, `basalt.yml` structuré pour le reste
 - [x] Plugins à la PocketMine : `plugin.yml`, `src/`, `resources/`, `plugin_data/`, événements seulement
@@ -127,7 +131,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Pêche (poissons, rebuts, trésors ; appât et chance de la mer)
 - [x] Ateliers : tailleur de pierre, table de forgeron (netherite)
 - [x] Ornements d'armure (table de forgeron)
-- [ ] Métier à tisser
+- [x] Métier à tisser
 
 ## 7. Créatures
 
@@ -139,7 +143,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Golems de fer : gardiens des villages, à bâtir et à réparer
 - [x] `/summon`
 - [ ] Échanges avancés : objets enchantés, cartes au trésor, prix qui varient
-- [ ] Fermiers qui récoltent, marchand ambulant
+- [x] Fermiers qui récoltent et replantent, marchand ambulant (visite, six offres, départ)
 - [x] Premiers monstres : zombie et araignée, qui poursuivent et frappent (`/summon`)
 - [x] Monstres la nuit : apparition en surface autour des joueurs, disparition au loin, zombies qui brûlent au soleil
 - [x] Autres monstres : squelette, vagabond, creeper, momie, noyé, zombie-villageois, araignée venimeuse, poisson d'argent, wither squelette, vindicateur, pillard
@@ -152,7 +156,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Phantoms pour les joueurs qui ne dorment pas ; joueur en feu ; boule de feu renvoyée
 - [x] Potions (à boire, à lancer) et sorcière ; aliments à effets
 - [x] Alambic : préparer les potions (recettes du jeu), bouteille d'eau
-- [ ] Nuage des potions persistantes, effets sur les créatures
+- [x] Potions sur les créatures (soin, dégâts, poison, flétrissement, régénération), nuage des potions persistantes
+- [ ] Nuage des potions persistantes : l'entité du jeu (il est montré par des éclaboussures) ; vitesse, lenteur, force et faiblesse sur les créatures
 - [x] Feu sur les blocs et les créatures
 - [x] Effets des joueurs : `/effect`, plugins, affichage chez le joueur
 - [ ] Ralentissement de la flèche du vagabond
@@ -173,10 +178,11 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 
 - [x] Joueur contre joueur, recul
 - [x] Loups qui défendent leur maître, golems qui défendent le village
-- [ ] Coups critiques et temps de recharge
+- [x] Coups critiques (en retombant d'un saut : moitié de dégâts en plus)
 - [x] Projectiles (flèches, boules de feu, potions)
 - [x] Messages de mort selon la cause (chute, créature, joueur, feu, magie…)
-- [ ] Messages de mort complets (toutes les causes et variantes du jeu)
+- [x] Messages de mort précis : lave, flammes, flétrissement, foudre, flèche, boule de feu, trident, explosion, cri du warden, arme nommée
+- [ ] Messages de mort : variantes « en fuyant », « en combattant »
 
 ## 9. Commandes
 
@@ -224,7 +230,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Paquets malformés, bombes de décompression, inondations
 - [x] Contrôle des déplacements, fabrication et échanges vérifiés
 - [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
-- [ ] Anti-triche : portée des coups, vitesse de minage
+- [x] Anti-triche : vitesse de minage (`break-check`), vol en survie à l'essai (`fly-check`)
+- [x] Anti-triche : portée des coups (6 blocs), traversée des murs à l'essai (`wall-check`)
 
 ## 13. Qualité et versions
 

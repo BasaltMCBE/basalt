@@ -89,7 +89,7 @@ fn airy(short: &str) -> bool {
 
 impl Server {
     /// Un état de bloc où l'on étouffe la tête dedans : plein, solide, sans jour.
-    fn suffocates(&self, state: u32) -> bool {
+    pub(super) fn suffocates(&self, state: u32) -> bool {
         if state == self.world.air || !self.blocks_movement(state) {
             return false;
         }

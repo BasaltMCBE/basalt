@@ -45,10 +45,23 @@ pub fn write(level: Level, msg: &str) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let secs = (now + utc_offset(now) as i64).rem_euclid(86_400);
     // Heure en gris ; niveau en couleur ; le texte d'un avertissement ou d'une erreur aussi
+    // (la ligne dans la langue du serveur, si elle a une traduction ; les relevés de paquets,
+    // très nombreux, ne sont pas cherchés)
+    let translated;
+    let msg = if msg.starts_with('[') {
+        msg
+    } else {
+        // (le retrait d'une ligne d'aide est gardé : la traduction se cherche sans lui)
+        let indent = &msg[..msg.len() - msg.trim_start().len()];
+        let text = crate::lang::console(msg);
+        translated = if indent.is_empty() || text == msg { text } else { format!("{}{}", indent, text) };
+        translated.as_str()
+    };
+    let english = crate::lang::console_translated();
     let (label, color, text_color) = match level {
         Level::Info => ("INFO", "\x1b[36m", ""),
-        Level::Warn => ("ATTENTION", "\x1b[1;33m", "\x1b[33m"),
-        Level::Error => ("ERREUR", "\x1b[1;31m", "\x1b[31m"),
+        Level::Warn => (if english { "WARNING" } else { "ATTENTION" }, "\x1b[1;33m", "\x1b[33m"),
+        Level::Error => (if english { "ERROR" } else { "ERREUR" }, "\x1b[1;31m", "\x1b[31m"),
     };
     let time = format!("[{:02}:{:02}:{:02}]", secs / 3600, secs / 60 % 60, secs % 60);
     // L'écriture (fichier et console) se fait sur un fil à part : un terminal ou un disque

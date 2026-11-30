@@ -1104,6 +1104,20 @@ impl Offer {
     }
 }
 
+/// Métier d'un marchand pour ses offres et le titre de son écran.
+fn trade_job(m: &Mob) -> i32 {
+    if m.species == Species::WanderingTrader {
+        TRADER_JOB
+    } else {
+        m.variant
+    }
+}
+
+/// « Métier » du marchand ambulant dans les tables d'offres.
+const TRADER_JOB: i32 = 100;
+/// Durée de sa visite : quarante minutes, comme dans le jeu.
+const TRADER_STAY: u64 = 48_000;
+
 /// Métier que donne un poste de travail (d'après le nom du bloc).
 fn station_job(block: &str) -> Option<i32> {
     Some(match block.trim_start_matches("minecraft:") {
@@ -1141,6 +1155,7 @@ fn villager_title(job: i32) -> Option<&'static str> {
         11 => "entity.villager.butcher",
         12 => "entity.villager.leather",
         13 => "entity.villager.mason",
+        TRADER_JOB => "entity.wandering_trader.name",
         _ => return None,
     })
 }
@@ -1155,6 +1170,32 @@ fn job_offers(job: i32, seed: u64) -> Vec<Offer> {
     let buys = |item: &'static str, count: u8| Offer { buy_a: (item, count), buy_b: None, sell: (E, 1), max_uses: 16, tier: 0 };
     let sells = |price: u8, item: &'static str, count: u8| Offer { buy_a: (E, price), buy_b: None, sell: (item, count), max_uses: 12, tier: 0 };
     let with = |price: u8, extra: (&'static str, u8), item: &'static str, count: u8| Offer { buy_a: (E, price), buy_b: Some(extra), sell: (item, count), max_uses: 12, tier: 0 };
+    // Marchand ambulant : six offres d'un seul niveau, tirées dans ses réserves — plantes,
+    // pousses et curiosités contre des émeraudes, peu de stock
+    if job == TRADER_JOB {
+        let few = |price: u8, item: &'static str, count: u8, max: i32| Offer { buy_a: (E, price), buy_b: None, sell: (item, count), max_uses: max, tier: 0 };
+        let common = [
+            few(1, "fern", 1, 12), few(1, "sugar_cane", 1, 8), few(1, "pumpkin", 1, 4), few(3, "kelp", 1, 12), few(3, "cactus", 1, 8), few(1, "dandelion", 1, 12), few(1, "poppy", 1, 12),
+            few(1, "blue_orchid", 1, 8), few(1, "allium", 1, 12), few(1, "azure_bluet", 1, 12), few(1, "oxeye_daisy", 1, 12), few(1, "cornflower", 1, 12), few(1, "lily_of_the_valley", 1, 7),
+            few(1, "wheat_seeds", 1, 12), few(1, "beetroot_seeds", 1, 12), few(1, "pumpkin_seeds", 1, 12), few(1, "melon_seeds", 1, 12), few(5, "oak_sapling", 1, 8), few(5, "spruce_sapling", 1, 8),
+            few(5, "birch_sapling", 1, 8), few(5, "jungle_sapling", 1, 8), few(5, "acacia_sapling", 1, 8), few(5, "dark_oak_sapling", 1, 8), few(5, "cherry_sapling", 1, 8), few(5, "mangrove_propagule", 1, 8),
+            few(1, "vine", 3, 4), few(1, "brown_mushroom", 3, 4), few(1, "red_mushroom", 3, 4), few(1, "waterlily", 5, 2), few(1, "small_dripleaf_block", 2, 5), few(1, "sand", 8, 8), few(1, "red_sand", 4, 6),
+            few(1, "pointed_dripstone", 2, 5), few(1, "dirt_with_roots", 2, 5), few(1, "moss_block", 2, 5), few(4, "sea_pickle", 1, 5), few(5, "glowstone", 1, 5), few(5, "nautilus_shell", 1, 5),
+        ];
+        let rare = [few(3, "packed_ice", 1, 6), few(6, "blue_ice", 1, 6), few(1, "gunpowder", 4, 2), few(3, "podzol", 3, 6), few(5, "tropical_fish_bucket", 1, 4), few(5, "pufferfish_bucket", 1, 4), few(4, "slime_ball", 1, 5)];
+        let mut out: Vec<Offer> = Vec::new();
+        let mut state = seed | 1;
+        while out.len() < 5 {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            let pick = common[((state >> 33) % common.len() as u64) as usize];
+            if !out.contains(&pick) {
+                out.push(pick);
+            }
+        }
+        state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        out.push(rare[((state >> 33) % rare.len() as u64) as usize]);
+        return out;
+    }
     // Par niveau : deux réserves, une offre tirée dans chacune (une réserve vide : rien)
     let tiers: Vec<(Pool, Pool)> = match job {
         1 => vec![
@@ -1338,7 +1379,7 @@ pub(super) struct Mob {
     /// Ticks avant le prochain œuf (poule)
     egg: u32,
     /// Vie maximale (tirée au sort pour les montures)
-    max_health: f32,
+    pub max_health: f32,
     /// Créature créée par un plugin : le rang de sa fiche (`entity/custom.rs`). Elle garde le
     /// comportement de son espèce ; la fiche change ce qui suit.
     custom: Option<u16>,
@@ -1454,6 +1495,9 @@ pub(super) struct Mob {
     pub roll: u8,
     roll_ticks: u32,
     roll_foe: Option<SocketAddr>,
+    /// Effets de potion en cours : (effet, niveau, tick de fin). Poison, flétrissement et
+    /// régénération seulement
+    pub fx: Vec<(i32, u8, u64)>,
     /// (dernier état annoncé aux joueurs)
     roll_sent: u8,
     /// Lapin : plant de carottes visé
@@ -2999,6 +3043,7 @@ impl Server {
             roll: 0,
             roll_ticks: 0,
             roll_foe: None,
+            fx: Vec::new(),
             roll_sent: 0,
             garden: None,
             caravan: None,
@@ -3279,6 +3324,61 @@ impl Server {
     pub(super) fn mob_sleeps_in(&self, (x, y, z): (i32, i32, i32)) -> bool {
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
         self.mobs.values().filter_map(|m| m.asleep).any(|p| (p.0 - centre.0).abs() < 1.2 && (p.1 - centre.1).abs() < 1.2 && (p.2 - centre.2).abs() < 1.2)
+    }
+
+    /// Le marchand ambulant : de temps en temps il arrive près d'un joueur avec deux lamas,
+    /// reste quarante minutes, puis repart. Un seul à la fois.
+    pub(super) fn trader_tick(&mut self) {
+        let tick = self.tick;
+        if tick % 200 != 0 || !self.cfg.vanilla.trading {
+            return;
+        }
+        // Départ : lui et ses lamas disparaissent (pas pendant un échange)
+        if let Some((ids, until)) = self.trader_visit.clone() {
+            let busy = self.clients.values().any(|c| c.inv.trade_mob == Some(ids[0]));
+            if !self.mobs.contains_key(&ids[0]) || (tick >= until && !busy) {
+                for id in ids {
+                    if self.mobs.contains_key(&id) {
+                        self.remove_mob(id);
+                    }
+                }
+                self.trader_visit = None;
+            }
+            return;
+        }
+        // Un marchand resté d'avant un redémarrage : sa visite reprend, puis il repartira
+        if let Some(old) = self.mobs.values().find(|m| m.species == Species::WanderingTrader && m.dead.is_none()).map(|m| (m.id, m.pos)) {
+            let mut ids = vec![old.0];
+            ids.extend(self.mobs.values().filter(|m| m.species == Species::TraderLlama && (m.pos.0 - old.1 .0).powi(2) + (m.pos.2 - old.1 .2).powi(2) < 256.0).map(|m| m.id));
+            self.trader_visit = Some((ids, tick + TRADER_STAY / 2));
+            return;
+        }
+        // Arrivée : une chance sur quatre toutes les vingt minutes
+        if tick % 24_000 != 6_000 || self.mob_rng.below(4) != 0 || self.mobs.len() + 3 > MAX_MOBS {
+            return;
+        }
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)).collect();
+        if players.is_empty() {
+            return;
+        }
+        let (px, py, pz) = players[self.mob_rng.below(players.len() as u32) as usize];
+        // À une douzaine de blocs, sur le sol à ciel ouvert le plus proche de sa hauteur
+        for _ in 0..8 {
+            let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
+            let (x, z) = ((px + angle.cos() * 12.0).floor() as i32, (pz + angle.sin() * 12.0).floor() as i32);
+            if !self.world.is_ready(x >> 4, z >> 4) {
+                continue;
+            }
+            let Some(y) = self.surface_y(x, z, py.floor() as i32) else { continue };
+            if !self.mob_free(x, y, z) || !self.mob_free(x, y + 1, z) {
+                continue;
+            }
+            let at = (x as f32 + 0.5, y as f32, z as f32 + 0.5);
+            let trader = self.add_mob(Species::WanderingTrader, at);
+            let llamas = [self.add_mob(Species::TraderLlama, (at.0 + 1.0, at.1, at.2)), self.add_mob(Species::TraderLlama, (at.0, at.1, at.2 + 1.0))];
+            self.trader_visit = Some((vec![trader, llamas[0], llamas[1]], tick + TRADER_STAY));
+            return;
+        }
     }
 
     pub(super) fn remove_mob(&mut self, id: i64) {
@@ -3790,8 +3890,9 @@ impl Server {
                 m.ram = None;
                 m.vel.0 = 0.0;
                 m.vel.2 = 0.0;
-                self.hurt(&a, if m.baby() { 1.0 } else { 2.0 }, Cause::Mob("une chèvre"));
-                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                self.hurt_from(&a, if m.baby() { 1.0 } else { 2.0 }, Cause::Mob("une chèvre"), m.pos);
+                // (un coup paré au bouclier ne repousse pas)
+                if !self.hurt_blocked && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
                     self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (dx * 1.2, 0.5, dz * 1.2)));
                 }
             }
@@ -4074,6 +4175,20 @@ impl Server {
             // (plus de rendez-vous ni de travail : un reste de chemin ne le mène nulle part)
             m.path.clear();
         }
+        // Le fermier, aux heures de travail : il va récolter une culture mûre des environs et
+        // la replante aussitôt
+        if m.variant == 1 && !m.baby() && (2_000..9_000).contains(&time) && self.cfg.vanilla.crop_growth && m.path.is_empty() && self.mob_rng.below(100) == 0 {
+            if let Some(crop) = self.ripe_crop_near(m.pos) {
+                let at = (crop.0 as f32 + 0.5, crop.2 as f32 + 0.5);
+                if flat2(at) <= 2.5 * 2.5 {
+                    self.replant(crop);
+                    self.mob_sound(m.id, bedrock::SOUND_AMBIENT, None);
+                } else {
+                    self.villager_go(m, (at.0, Some(crop.1 as f32), at.1));
+                    return if m.path.is_empty() { None } else { Some((ground_speed(attr * 0.6), PATH_STOP)) };
+                }
+            }
+        }
         // Le matin et en début d'après-midi : de temps en temps, un tour à son poste de travail
         if let Some(st) = m.station.filter(|_| (2_000..9_000).contains(&time) && !m.baby()) {
             let at = (st.0 as f32 + 0.5, st.2 as f32 + 0.5);
@@ -4104,6 +4219,44 @@ impl Server {
             return Some((ground_speed(attr * 0.6), PATH_STOP));
         }
         None
+    }
+
+    /// La culture mûre (blé, carottes, pommes de terre, betteraves) la plus proche, à huit
+    /// blocs au plus et deux de dénivelé.
+    fn ripe_crop_near(&self, pos: (f32, f32, f32)) -> Option<(i32, i32, i32)> {
+        let d = self.data.as_ref()?;
+        let (cx, cy, cz) = (pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32);
+        let mut best: Option<((i32, i32, i32), i32)> = None;
+        for dx in -8i32..=8 {
+            for dz in -8i32..=8 {
+                let far = dx * dx + dz * dz;
+                if best.map(|b| far >= b.1).unwrap_or(false) {
+                    continue;
+                }
+                for dy in -2i32..=2 {
+                    let Some(state) = self.world.get_loaded(cx + dx, cy + dy, cz + dz) else { continue };
+                    if state == self.world.air {
+                        continue;
+                    }
+                    let ripe = d.block_name(state).map(|n| matches!(n.trim_start_matches("minecraft:"), "wheat" | "carrots" | "potatoes" | "beetroot")).unwrap_or(false) && matches!(d.prop(state, "growth"), Some(crate::data::Prop::Int(7)));
+                    if ripe {
+                        best = Some(((cx + dx, cy + dy, cz + dz), far));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    /// Récolte d'un fermier : la culture repart du premier stade.
+    fn replant(&mut self, (x, y, z): (i32, i32, i32)) {
+        let Some(d) = self.data.clone() else { return };
+        let state = self.world.get(x, y, z);
+        if let Some(young) = d.with_props(state, &[("growth", crate::data::Prop::Int(0))]) {
+            if self.world.set(x, y, z, young) {
+                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, young), None);
+            }
+        }
     }
 
     /// Mène un villageois vers une destination par un chemin calculé : il vise le point
@@ -4779,9 +4932,9 @@ impl Server {
         if damage > 0.0 && flat2(p) < reach * reach && (p.1 - m.pos.1).abs() < height.max(1.8) && m.bite_in == 0 && in_view {
             m.bite_in = 20;
             self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
-            self.hurt(&a, damage, Cause::Mob(name));
+            self.hurt_from(&a, damage, Cause::Mob(name), m.pos);
             // Armure à épines : la créature se blesse en frappant (appliqué après sa réflexion)
-            if let Some(back) = self.thorns_roll(&a) {
+            if let Some(back) = self.thorns_roll(&a).filter(|_| !self.hurt_blocked) {
                 self.thorned.push((m.id, back));
             }
             // Araignée venimeuse : sept secondes de poison
@@ -4892,8 +5045,8 @@ impl Server {
                         m.dive += 1;
                         let bitten = dist2(p) < 1.3 * 1.3;
                         if bitten {
-                            self.hurt(&a, damage, Cause::Mob(name));
-                            if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                            self.hurt_from(&a, damage, Cause::Mob(name), m.pos);
+                            if !self.hurt_blocked && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
                                 self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (-away.0 * 0.4, 0.3, -away.1 * 0.4)));
                             }
                         }
@@ -4921,7 +5074,7 @@ impl Server {
                     if m.ranged().is_none() && m.species != Species::Blaze {
                         if dist2(p) < 1.6 * 1.6 && m.bite_in == 0 && damage > 0.0 {
                             m.bite_in = 20;
-                            self.hurt(&a, damage, Cause::Mob(name));
+                            self.hurt_from(&a, damage, Cause::Mob(name), m.pos);
                             if m.species == Species::Bee {
                                 // Le dard : dix secondes de poison, puis l'abeille meurt
                                 self.give_effect(&a, super::effects::POISON, 0, 200, true);
@@ -5278,8 +5431,8 @@ impl Server {
                 // Entre 7,5 et 21,5 points de dégâts, comme dans le jeu
                 let damage = 7.5 + self.mob_rng.unit() as f32 * 14.0;
                 self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
-                self.hurt(&a, damage, Cause::Mob("un golem de fer"));
-                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                self.hurt_from(&a, damage, Cause::Mob("un golem de fer"), m.pos);
+                if !self.hurt_blocked && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
                     let d = flat2(p).sqrt().max(0.01);
                     self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, ((p.0 - m.pos.0) / d * 0.3, 0.8, (p.2 - m.pos.2) / d * 0.3)));
                 }
@@ -5445,7 +5598,7 @@ impl Server {
                         self.hit_mob(id, m.pos, damage, Attacker::Mob(m.id));
                     }
                     Prey::Player(a) => {
-                        self.hurt(&a, damage, Cause::Mob(if m.species == Species::Cat { "un chat" } else { "un loup" }));
+                        self.hurt_from(&a, damage, Cause::Mob(if m.species == Species::Cat { "un chat" } else { "un loup" }), m.pos);
                         // Les loups de la victime la défendent
                         if let Some(name) = self.clients.get(&a).and_then(|c| c.name.clone()) {
                             self.rally_wolves(&name, Prey::Mob(m.id), m.pos);
@@ -5688,7 +5841,9 @@ impl Server {
             if hit {
                 let takes = self.clients.get(&s.target).map(|c| c.mode.takes_damage()).unwrap_or(false);
                 if takes {
+                    self.hurt_kind = "death.spit";
                     self.hurt(&s.target, 1.0, Cause::Mob("un lama"));
+                    self.hurt_kind = "";
                 }
             }
             if hit || wall || s.ttl == 0 {
@@ -6393,9 +6548,18 @@ impl Server {
     /// à chaque ouverture, et après un redémarrage.
     fn villager_offers(&self, id: i64) -> Vec<(bedrock::TradeOffer, i32)> {
         let Some(m) = self.mobs.get(&id) else { return Vec::new() };
+        // (le marchand ambulant n'a pas de maison : ses offres tiennent à lui seul)
+        if m.species == Species::WanderingTrader {
+            return self.offers_from(m, job_offers(TRADER_JOB, (m.id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+        }
         let home = m.home.unwrap_or(m.pos);
         let seed = (home.0.floor() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (home.2.floor() as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ (home.1.floor() as i64 as u64).rotate_left(17) ^ m.variant as u64;
-        job_offers(m.variant, seed)
+        self.offers_from(m, job_offers(m.variant, seed))
+    }
+
+    /// Les offres telles que le jeu les reçoit, avec l'usure de chacune chez ce marchand.
+    fn offers_from(&self, m: &Mob, offers: Vec<Offer>) -> Vec<(bedrock::TradeOffer, i32)> {
+        offers
             .into_iter()
             // (un objet inconnu de cette version du jeu : l'offre est laissée de côté)
             .filter(|o| self.item_id(o.buy_a.0).is_some() && self.item_id(o.sell.0).is_some() && o.buy_b.map(|b| self.item_id(b.0).is_some()).unwrap_or(true))
@@ -6421,7 +6585,7 @@ impl Server {
         if !self.cfg.vanilla.trading {
             return false;
         }
-        let Some(title) = self.mobs.get(&id).filter(|m| m.species == Species::Villager && !m.baby() && m.dead.is_none() && m.asleep.is_none()).and_then(|m| villager_title(m.variant)) else { return false };
+        let Some(title) = self.mobs.get(&id).filter(|m| matches!(m.species, Species::Villager | Species::WanderingTrader) && !m.baby() && m.dead.is_none() && m.asleep.is_none()).and_then(|m| villager_title(trade_job(m))) else { return false };
         if self.refused_extras.contains(&bedrock::ID_UPDATE_TRADE) || self.clients.get(addr).map(|c| c.inv.open_window != 0).unwrap_or(true) {
             return false;
         }
@@ -6436,7 +6600,8 @@ impl Server {
             // (un compte différent, pas seulement plus grand : si l'heure du monde a reculé —
             // commande time, monde d'avant l'enregistrement de l'heure — le villageois se
             // réassortit plutôt que d'attendre de la rattraper)
-            if m.trade_restock >= 0 && restocks != m.trade_restock {
+            // (le marchand ambulant ne se réassortit pas : il repart)
+            if m.trade_restock >= 0 && restocks != m.trade_restock && m.species == Species::Villager {
                 m.trade_uses.clear();
             }
             m.trade_restock = restocks;
@@ -6551,7 +6716,7 @@ impl Server {
             return true;
         }
         // Villageois qui a un métier : l'écran d'échange
-        if m.species == Species::Villager && !riding {
+        if matches!(m.species, Species::Villager | Species::WanderingTrader) && !riding {
             self.open_trade(addr, id);
             return true;
         }
@@ -7221,7 +7386,11 @@ impl Server {
             self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
             self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("attack", m.pos, "minecraft:warden", false, m.id));
             match who {
-                Prey::Player(a) => self.hurt(&a, 30.0, Cause::Mob("un warden")),
+                Prey::Player(a) => {
+                    self.hurt_kind = "death.sonic";
+                    self.hurt(&a, 30.0, Cause::Mob("un warden"));
+                    self.hurt_kind = "";
+                }
                 Prey::Mob(t) => {
                     self.hit_mob(t, m.pos, 30.0, Attacker::Mob(m.id));
                 }
@@ -9105,6 +9274,14 @@ mod tests {
             assert!(offers.windows(2).all(|w| w[0].tier <= w[1].tier));
         }
         assert!(job_offers(0, 1).is_empty() && job_offers(14, 1).is_empty() && villager_title(14).is_none());
+        // Marchand ambulant : six offres différentes, toutes au premier niveau, les mêmes
+        // pour un même marchand
+        let wares = job_offers(TRADER_JOB, 7);
+        assert_eq!(wares.len(), 6);
+        assert_eq!(wares, job_offers(TRADER_JOB, 7));
+        assert!(wares.iter().all(|o| o.tier == 0 && o.buy_a.0 == "emerald") && villager_title(TRADER_JOB).is_some());
+        assert!((0..6).all(|i| (i + 1..6).all(|j| wares[i] != wares[j])));
+        assert_ne!(wares, job_offers(TRADER_JOB, 8));
         // Postes de travail : chaque métier a le sien, et un seul
         for job in 1..=13 {
             let blocks = ["composter", "barrel", "loom", "fletching_table", "lectern", "cartography_table", "brewing_stand", "blast_furnace", "grindstone", "smithing_table", "smoker", "cauldron", "stonecutter_block"];

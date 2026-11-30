@@ -9,6 +9,21 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Journal de la console en anglais quand `server.language` n'est pas le français : environ 250 lignes sont traduites (démarrage, joueurs, mondes, plugins, packs, API, erreurs), et les niveaux s'écrivent `WARNING` et `ERROR`. Une ligne sans traduction reste en français.
+- Contrôle du vol, à l'essai (`players.fly-check`, coupé par défaut) : un joueur en survie qui tient en l'air sans raison est ramené au dernier endroit où il avait pied. Lévitation, chute lente, élytres, montures et poussées du serveur sont laissés tranquilles.
+- Coups critiques : un coup porté en retombant d'un saut fait moitié de dégâts en plus, avec les étoiles sur la cible (`critical-hits` dans la section `gameplay`).
+- Le bouclier pare : accroupi depuis un quart de seconde, bouclier en main ou en seconde main, les coups venus de face ne passent plus (créatures, joueurs, flèches, boules de feu, explosions). Le bouclier s'use des dégâts arrêtés, et une hache l'abat pour cinq secondes (`shields` dans la section `gameplay`). Les autres joueurs voient le bouclier levé, et un coup paré ne repousse pas.
+- Contrôle des murs, à l'essai (`players.wall-check`, coupé par défaut) : un joueur dont les pieds entrent dans un bloc plein est replacé où il était. Celui qui s'y trouve déjà (sable tombé, piston) peut en sortir.
+- Tableau de bord en anglais : il suit la langue du navigateur, et un bouton FR / EN en haut de la page permet de choisir (le choix est gardé dans le navigateur).
+- Messages de mort plus précis : la lave, les flammes, le flétrissement, la foudre, la flèche, la boule de feu, le trident, l'explosion et le cri du warden ont chacun le leur, et une arme qui porte un nom est citée.
+- La glace et la couche de neige fondent près d'une lumière vive (torche, lave, feu de camp), jamais au soleil (`melting` dans la section `gameplay`).
+- Les potions jetées agissent sur les créatures : soin et dégâts (inversés pour les morts-vivants), poison, flétrissement, régénération. Une potion persistante laisse un nuage de trente secondes.
+- Marchand ambulant : il arrive de temps en temps près d'un joueur avec deux lamas, propose six offres, et repart au bout de quarante minutes.
+- Les fermiers récoltent les cultures mûres des environs et les replantent.
+- Tests de charge depuis une autre machine : `players.bot-key` règle une clé ; les joueurs simulés qui la présentent entrent sans compte Xbox, avec un pseudo en « Bot ». Vide par défaut : personne.
+- Sécurité : les demandes de connexion sont limitées par adresse (quatre fois `max-connections-per-ip` par 30 secondes), pour qu'une seule machine ne remplisse pas la file des liaisons en préparation.
+- Sécurité : un jeton d'API vide n'est jamais accepté, même si un fichier de jeton venait à être vide.
+
 ## [0.1.1] — 2026-11-29
 
 - **Meule.** Un objet enchanté y perd ses enchantements (pas ses malédictions) et rend de l'expérience ; deux objets pareils s'y réparent l'un l'autre ; un livre enchanté redevient un livre.

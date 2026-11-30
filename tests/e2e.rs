@@ -209,6 +209,16 @@ impl Client {
         self.game(144, &b, Some(0xff));
     }
 
+    /// Paquet de déplacement du joueur vers (x, z), les yeux à la hauteur `y`.
+    fn move_to(&mut self, x: f32, y: f32, z: f32) {
+        let mut b = vec![0u8; 8];
+        for v in [x, y, z] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.resize(48, 0);
+        self.game(144, &b, Some(0xff));
+    }
+
     /// Connexion complète jusqu'à l'apparition dans le monde (sans authentification).
     fn join(addr: SocketAddr, name: &str) -> Client {
         let mut c = Client::new(addr);
@@ -319,6 +329,9 @@ fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr,
         cfg.api_test = dir.join("api").exists();
         // Déplacements libres (grands pas d'un coup), sur fichier témoin
         cfg.movement_check = !dir.join("deplacements-libres").exists();
+        // Contrôle du vol (coupé par défaut), sur fichier témoin
+        cfg.fly_check = dir.join("controle-vol").exists();
+        cfg.wall_check = dir.join("controle-murs").exists();
         // Jeu figé repéré en 2 secondes au lieu d'une minute, sur fichier témoin
         if dir.join("gel-court").exists() {
             cfg.freeze_after = Duration::from_secs(2);
@@ -5230,6 +5243,94 @@ end)
     command(&mut steve, "/liane");
     assert!(wait(&mut steve, 9, b"liane 1").is_some(), "liane accrochée au bloc cliqué (bit sud)");
     stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Contrôle du vol (`players.fly-check`) : un joueur en survie qui s'élève puis tient en l'air
+/// est ramené au dernier endroit où il avait pied ; un saut et une chute ne dérangent personne.
+#[test]
+fn a_survival_player_who_hovers_is_brought_back_down() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-vol-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(dir.join("controle-vol"), "").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let mut body = vec![18u8];
+    body.extend_from_slice(b"/gamemode survival");
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    let ground = -58.38f32;
+    let pause = || std::thread::sleep(Duration::from_millis(12));
+    // Un saut : un bloc et quart de montée, puis la retombée. Rien ne doit arriver.
+    let jump = [0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0];
+    for h in jump {
+        steve.move_to(0.5, ground + h, 0.5);
+        pause();
+    }
+    // Il monte à huit blocs et y reste deux secondes
+    let mut y = ground;
+    while y < ground + 8.0 {
+        y += 0.4;
+        steve.move_to(0.5, y, 0.5);
+        pause();
+    }
+    for _ in 0..40 {
+        steve.move_to(0.5, y, 0.5);
+        pause();
+    }
+    // Le serveur le replace au sol (paquet MovePlayer, hauteur des yeux au sol)
+    let mut back = None;
+    for _ in 0..20 {
+        let moved = steve.wait_for(19);
+        let at = f32::from_le_bytes([moved[5], moved[6], moved[7], moved[8]]);
+        if (at - ground).abs() < 1.5 {
+            back = Some(at);
+            break;
+        }
+    }
+    assert!(back.is_some(), "le joueur qui vole est ramené au sol");
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Contrôle des murs (`players.wall-check`) : un joueur dont les pieds entrent dans un bloc
+/// plein est replacé où il était ; marcher sur le sol ne dérange personne.
+#[test]
+fn a_player_cannot_walk_into_a_full_block() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-murs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(dir.join("controle-murs"), "").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let ground = -58.38f32;
+    // Quelques pas sur le sol, puis il s'enfonce d'un bloc dans la terre
+    for i in 0..5 {
+        steve.move_to(0.5 + i as f32 * 0.2, ground, 0.5);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    steve.move_to(1.3, ground - 1.0, 0.5);
+    let mut back = None;
+    for _ in 0..20 {
+        let moved = steve.wait_for(19);
+        let at = f32::from_le_bytes([moved[5], moved[6], moved[7], moved[8]]);
+        if (at - ground).abs() < 0.1 {
+            back = Some(at);
+            break;
+        }
+    }
+    assert!(back.is_some(), "le joueur entré dans le sol est replacé");
+    stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

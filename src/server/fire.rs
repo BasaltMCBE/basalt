@@ -311,13 +311,17 @@ impl Server {
             let (in_lava, in_fire) = (cells.iter().any(|s| self.is_lava(*s)), cells.iter().any(|s| self.is_fire(*s)));
             if in_lava {
                 self.ignite(&addr, 300);
+                self.hurt_kind = "death.lava";
                 self.hurt(&addr, 4.0, Cause::Fire);
+                self.hurt_kind = "";
             } else if in_fire {
                 // (un demi-cœur par seconde ici, un autre parce qu'on est en feu : deux par
                 // seconde en tout, comme dans le jeu)
                 self.ignite(&addr, 160);
                 if tick % 20 < 10 {
+                    self.hurt_kind = "death.inFire";
                     self.hurt(&addr, 1.0, Cause::Fire);
+                    self.hurt_kind = "";
                 }
             }
         }

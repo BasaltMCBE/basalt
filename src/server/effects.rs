@@ -49,7 +49,10 @@ pub(super) const INSTANT_DAMAGE: i32 = 7;
 pub(super) const REGENERATION: i32 = 10;
 pub(super) const RESISTANCE: i32 = 11;
 pub(super) const FIRE_RESISTANCE: i32 = 12;
+pub(super) const BLINDNESS: i32 = 15;
 pub(super) const HUNGER: i32 = 17;
+pub(super) const LEVITATION: i32 = 24;
+pub(super) const SLOW_FALLING: i32 = 27;
 pub(super) const WEAKNESS: i32 = 18;
 pub(super) const POISON: i32 = 19;
 pub(super) const WITHER: i32 = 20;
@@ -288,7 +291,11 @@ impl Server {
             match effect {
                 // Le poison laisse toujours un demi-cœur ; sa forme mortelle et le flétrissement, non
                 POISON if fair && health > 1.0 => self.hurt(&addr, 1.0, Cause::Poison),
-                FATAL_POISON | WITHER if fair => self.hurt(&addr, 1.0, Cause::Magic),
+                FATAL_POISON | WITHER if fair => {
+                    self.hurt_kind = if effect == WITHER { "death.wither" } else { "" };
+                    self.hurt(&addr, 1.0, Cause::Magic);
+                    self.hurt_kind = "";
+                }
                 REGENERATION => self.heal(&addr, 1.0),
                 HUNGER if fair => self.exhaust(&addr, 0.1 * (level + 1) as f32),
                 _ => {}

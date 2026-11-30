@@ -83,6 +83,12 @@ impl NetherLink {
     /// serveur, en TCP). `id` distingue les joueurs : un nombre différent pour chacun.
     /// Bloque le temps de l'échange HTTP ; la liaison s'ouvre ensuite au fil des `poll`.
     pub fn connect(signal: SocketAddr, id: u64) -> Result<NetherLink, String> {
+        NetherLink::connect_with(signal, id, "")
+    }
+
+    /// Comme `connect`, avec la clé des joueurs simulés du serveur (`players.bot-key`) quand
+    /// ils viennent d'une autre machine. Clé vide : demande ordinaire.
+    pub fn connect_with(signal: SocketAddr, id: u64, bot_key: &str) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
         let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -97,7 +103,7 @@ impl NetherLink {
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
         let offer_sdp = offer.to_sdp_string();
-        let (status, body) = http(signal, "POST", &format!("/v1/join/{}", id), offer_sdp.as_bytes())?;
+        let (status, body) = http(signal, "POST", &if bot_key.is_empty() { format!("/v1/join/{}", id) } else { format!("/v1/join/{}?bots={}", id, bot_key) }, offer_sdp.as_bytes())?;
         let text = String::from_utf8_lossy(&body).to_string();
         let at = match text.find("v=0") {
             Some(at) if status == 200 || status == 201 => at,

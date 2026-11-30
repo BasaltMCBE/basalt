@@ -314,7 +314,9 @@ impl Server {
             .map(|(a, _)| *a)
             .collect();
         for addr in struck {
+            self.hurt_kind = "death.lightning";
             self.hurt(&addr, BOLT_DAMAGE, Cause::Mob("la foudre"));
+            self.hurt_kind = "";
             self.ignite(&addr, 160);
         }
         let mobs: Vec<i64> = self.mobs.iter().filter(|(_, m)| (m.pos.0 - at.0).hypot(m.pos.2 - at.2) < BOLT_REACH && (m.pos.1 - at.1).abs() < BOLT_REACH + 1.0).map(|(id, _)| *id).collect();

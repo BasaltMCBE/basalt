@@ -45,10 +45,13 @@ vanilla! {
     drowning, "drowning", "La noyade des joueurs et des créatures.";
     block_damage, "block-damage", "Le cactus, le bloc de magma et les buissons de baies blessent ; on étouffe la tête dans un bloc.";
     pvp, "pvp", "Les joueurs peuvent se blesser entre eux.";
+    critical_hits, "critical-hits", "Un coup porté en retombant d'un saut fait moitié de dégâts en plus.";
+    shields, "shields", "Accroupi, un bouclier pare les coups venus de face.";
     daylight_burn, "daylight-burn", "Zombies et squelettes brûlent au soleil.";
     lightning, "lightning", "La foudre tombe pendant les orages.";
     snow_and_ice, "snow-and-ice", "Sous la pluie, la neige se dépose et l'eau gèle dans les biomes froids ; les chaudrons se remplissent.";
     crop_growth, "crop-growth", "Les cultures poussent.";
+    melting, "melting", "La glace et la couche de neige fondent près d'une lumière vive.";
     tree_growth, "tree-growth", "Les pousses deviennent des arbres (la poudre d'os agit toujours).";
     grass_spread, "grass-spread", "L'herbe gagne la terre voisine.";
     leaf_decay, "leaf-decay", "Les feuilles d'un arbre abattu disparaissent.";

@@ -336,8 +336,11 @@ décalés de deux espaces. Les plus utiles :
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |
+| `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison (à l'essai) | `false` |
+| `players` | `wall-check` | replace un joueur qui entre dans un bloc plein (à l'essai) | `false` |
 | | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
 | | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
+| | `bot-key` | clé qui admet des joueurs simulés venus d'une autre machine (vide : personne) | vide |
 | `plugins` | `dir`, `data-dir` | dossier des plugins et de leurs données | `plugins`, `plugin_data` |
 | | `sandbox`, `trusted`, `memory-mb` | protection des plugins (voir [PLUGINS.md](PLUGINS.md#sécurité--un-plugin-na-que-ce-que-le-serveur-lui-donne)) | `true`, `[]`, `64` |
 | `api` | `port`, `bind` | API de gestion à distance ; port `0` : éteinte (voir [API.md](API.md)) | `0`, `127.0.0.1` |
@@ -370,6 +373,8 @@ cultures.
 | `keep-inventory` | `true` : on garde son inventaire à la mort |
 | `hunger`, `natural-regeneration` | la faim ; la vie qui remonte seule |
 | `fall-damage`, `fire-damage`, `drowning` | les dégâts de chute, du feu et de la lave, la noyade |
+| `critical-hits`, `shields` | les coups critiques (en retombant d'un saut), le bouclier qui pare quand on s'accroupit |
+| `melting` | la glace et la couche de neige qui fondent près d'une lumière vive |
 | `block-damage` | les piqûres du cactus et des buissons de baies, la brûlure du bloc de magma, l'étouffement dans un bloc |
 | `daylight-burn`, `lightning`, `snow-and-ice` | les morts-vivants qui brûlent au soleil, la foudre, la neige et la glace sous la pluie |
 | `crop-growth`, `tree-growth`, `grass-spread`, `leaf-decay`, `bone-meal` | la pousse des cultures et des arbres, l'herbe qui s'étend, les feuilles qui tombent, la poudre d'os |

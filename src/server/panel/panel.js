@@ -25,7 +25,7 @@ async function api(methode, chemin, corps) {
   let donnees = null;
   try { donnees = await reponse.json(); } catch (e) { /* réponse vide */ }
   if (!reponse.ok) {
-    const erreur = new Error((donnees && donnees.error) || "Le serveur a répondu " + reponse.status);
+    const erreur = new Error((donnees && donnees.error) || tr("Le serveur a répondu ") + reponse.status);
     erreur.code = reponse.status;
     throw erreur;
   }
@@ -43,7 +43,7 @@ function avis(texte, alerte) {
 
 function duree(secondes) {
   const j = Math.floor(secondes / 86400), h = Math.floor(secondes % 86400 / 3600), m = Math.floor(secondes % 3600 / 60);
-  if (j > 0) return j + " j " + h + " h";
+  if (j > 0) return j + tr(" j ") + h + " h";
   if (h > 0) return h + " h " + m + " min";
   return m + " min " + Math.floor(secondes % 60) + " s";
 }
@@ -61,13 +61,13 @@ async function ouvrir() {
     const moi = await api("GET", "/v1/me");
     admin = !!moi.admin;
   } catch (e) {
-    fermer(e.code === 401 ? "Ce jeton n'est pas reconnu par le serveur." : "Le serveur ne répond pas : " + e.message);
+    fermer(e.code === 401 ? tr("Ce jeton n'est pas reconnu par le serveur.") : tr("Le serveur ne répond pas : ") + e.message);
     return;
   }
   sessionStorage.setItem("basalt-jeton", jeton);
   $("porte").hidden = true;
   $("tableau").hidden = false;
-  $("droit").textContent = admin ? "Administration" : "Lecture seule";
+  $("droit").textContent = admin ? tr("Administration") : tr("Lecture seule");
   for (const b of [$("recharger"), $("commande-form").querySelector("button"), $("commande")]) b.disabled = !admin;
   montrer("etat");
 }
@@ -98,7 +98,7 @@ $("fermer").addEventListener("click", () => fermer());
 // ---- Les onglets ----
 
 const sections = { etat: lireEtat, joueurs: lireJoueurs, carte: lireCarte, contenu: lireContenu, analyse: lireAnalyse, packs: lirePacks, console: async () => {} };
-const titres = { etat: "Aperçu", joueurs: "Joueurs", carte: "Carte", contenu: "Objets et blocs", analyse: "Analyse de la carte", packs: "Packs", console: "Console" };
+const titres = { etat: tr("Aperçu"), joueurs: tr("Joueurs"), carte: tr("Carte"), contenu: tr("Objets et blocs"), analyse: tr("Analyse de la carte"), packs: "Packs", console: "Console" };
 let ongletCourant = "etat";
 
 function montrer(nom) {
@@ -110,7 +110,7 @@ function montrer(nom) {
   ongletCourant = nom;
   $("titre").textContent = titres[nom];
   const lire = () => sections[nom]().catch((e) => {
-    if (e.code === 401) fermer("Le jeton n'est plus accepté par le serveur."); else avis(e.message, true);
+    if (e.code === 401) fermer(tr("Le jeton n'est plus accepté par le serveur.")); else avis(e.message, true);
   });
   lire();
   // L'état et les joueurs se rafraîchissent d'eux-mêmes, tant que la page est regardée et
@@ -158,13 +158,13 @@ async function lireEtat() {
   }
   const faits = [
     ["Version", e.version],
-    ["En marche depuis", duree(e.uptime_seconds)],
-    ["Joueurs", e.players_online + " sur " + e.players_max],
-    ["Créatures", e.creatures],
-    ["Mémoire", e.memory_mb === null ? "inconnue" : e.memory_mb + " Mo"],
-    ["Plus long retard d'un tick", e.worst_tick_delay_ms + " ms"],
-    ["Heure du monde", heureDuMonde(e.world_time)],
-    ["Blocs modifiés", e.world_edits.toLocaleString("fr-FR")],
+    [tr("En marche depuis"), duree(e.uptime_seconds)],
+    [tr("Joueurs"), e.players_online + tr(" sur ") + e.players_max],
+    [tr("Créatures"), e.creatures],
+    [tr("Mémoire"), e.memory_mb === null ? "inconnue" : e.memory_mb + tr(" Mo")],
+    [tr("Plus long retard d'un tick"), e.worst_tick_delay_ms + " ms"],
+    [tr("Heure du monde"), heureDuMonde(e.world_time)],
+    [tr("Blocs modifiés"), e.world_edits.toLocaleString("fr-FR")],
     ["Plugins", e.plugins.length ? e.plugins.join(", ") : "aucun"],
   ];
   const liste = $("faits");
@@ -183,7 +183,7 @@ async function lireEtat() {
     const ligne = el("li");
     const quoi = el("span");
     quoi.append(el("strong", u.name), " " + u.installed + " → ", el("strong", u.latest));
-    const lien = el("a", "Voir sur le catalogue");
+    const lien = el("a", tr("Voir sur le catalogue"));
     // (seulement une adresse https : elle vient du serveur, qui la tient du catalogue)
     if (/^https:\/\//.test(u.url)) lien.href = u.url;
     lien.target = "_blank";
@@ -197,7 +197,7 @@ async function lireEtat() {
 // La liste est demandée page par page, avec la recherche faite par le serveur : avec mille
 // joueurs connectés, on ne rapatrie ni n'affiche jamais tout.
 
-const modes = { survival: "survie", creative: "créatif", adventure: "aventure", spectator: "spectateur" };
+const modes = { survival: tr("survie"), creative: tr("créatif"), adventure: tr("aventure"), spectator: tr("spectateur") };
 const PAGE = 50;
 let pageJoueurs = 0;
 let ficheDe = null;
@@ -208,31 +208,31 @@ async function lireJoueurs() {
   // (la page demandée n'existe plus : des joueurs sont partis)
   if (!r.players.length && pageJoueurs > 0) { pageJoueurs = 0; return lireJoueurs(); }
   const debut = r.offset + 1, fin = r.offset + r.players.length;
-  $("compte-joueurs").textContent = r.online + " joueur(s) en jeu" + (q ? ", " + r.total + " pour cette recherche" : "") + (r.total > PAGE ? ", du " + debut + "e au " + fin + "e" : "");
+  $("compte-joueurs").textContent = r.online + tr(" joueur(s) en jeu") + (q ? ", " + r.total + tr(" pour cette recherche") : "") + (r.total > PAGE ? tr(", du ") + debut + tr("e au ") + fin + "e" : "");
   $("joueurs-avant").disabled = pageJoueurs === 0;
   $("joueurs-apres").disabled = fin >= r.total;
   document.querySelector(".pages").hidden = r.total <= PAGE;
   const liste = $("liste-joueurs");
   liste.replaceChildren();
   if (!r.players.length) {
-    liste.append(el("li", q ? "Aucun joueur en jeu ne porte ce nom." : "Personne n'est connecté.", "vide"));
+    liste.append(el("li", q ? tr("Aucun joueur en jeu ne porte ce nom.") : tr("Personne n'est connecté."), "vide"));
     return;
   }
   for (const j of r.players) {
     const ligne = el("li");
     const nom = el("span", j.name, "nom");
-    if (j.operator) nom.append(" ", el("span", "opérateur", "marque-op"));
+    if (j.operator) nom.append(" ", el("span", tr("opérateur"), "marque-op"));
     ligne.append(nom);
     if (j.health !== null) {
       const jauge = el("span", null, "jauge");
-      jauge.title = (j.health / 2).toLocaleString("fr-FR") + " cœurs";
+      jauge.title = (j.health / 2).toLocaleString("fr-FR") + tr(" cœurs");
       const plein = el("span");
       plein.style.width = Math.max(0, Math.min(100, j.health / (j.max_health || 20) * 100)) + "%";
       jauge.append(plein);
       ligne.append(jauge);
     }
-    ligne.append(el("span", (modes[j.gamemode] || j.gamemode) + (j.dead ? ", mort" : "") + ", en " + Math.floor(j.x) + " " + Math.floor(j.y) + " " + Math.floor(j.z), "detail"));
-    const ouvrirFiche = el("button", admin ? "Gérer" : "Voir");
+    ligne.append(el("span", (modes[j.gamemode] || j.gamemode) + (j.dead ? tr(", mort") : "") + tr(", en ") + Math.floor(j.x) + " " + Math.floor(j.y) + " " + Math.floor(j.z), "detail"));
+    const ouvrirFiche = el("button", admin ? tr("Gérer") : tr("Voir"));
     ouvrirFiche.type = "button";
     ouvrirFiche.addEventListener("click", () => montrerFiche(j));
     ligne.append(ouvrirFiche);
@@ -251,7 +251,7 @@ $("joueurs-apres").addEventListener("click", () => { pageJoueurs += 1; lireJoueu
 
 // ---- La fiche d'un joueur ----
 
-const EFFETS = [["speed", "Vitesse"], ["slowness", "Lenteur"], ["haste", "Hâte"], ["strength", "Force"], ["weakness", "Faiblesse"], ["jump_boost", "Saut"], ["regeneration", "Régénération"], ["resistance", "Résistance"], ["fire_resistance", "Résistance au feu"], ["night_vision", "Vision nocturne"], ["invisibility", "Invisibilité"], ["slow_falling", "Chute lente"], ["levitation", "Lévitation"], ["poison", "Poison"], ["blindness", "Cécité"]];
+const EFFETS = [["speed", tr("Vitesse")], ["slowness", tr("Lenteur")], ["haste", tr("Hâte")], ["strength", tr("Force")], ["weakness", tr("Faiblesse")], ["jump_boost", tr("Saut")], ["regeneration", tr("Régénération")], ["resistance", tr("Résistance")], ["fire_resistance", tr("Résistance au feu")], ["night_vision", tr("Vision nocturne")], ["invisibility", tr("Invisibilité")], ["slow_falling", tr("Chute lente")], ["levitation", tr("Lévitation")], ["poison", "Poison"], ["blindness", tr("Cécité")]];
 for (const [valeur, nom] of EFFETS) {
   const o = el("option", nom);
   o.value = valeur;
@@ -262,10 +262,10 @@ function montrerFiche(j) {
   ficheDe = j.name;
   $("fiche-nom").textContent = j.name;
   const morceaux = [modes[j.gamemode] || j.gamemode];
-  if (j.health !== null) morceaux.push((j.health / 2).toLocaleString("fr-FR") + " cœurs sur " + ((j.max_health || 20) / 2).toLocaleString("fr-FR"));
-  if (j.food !== null) morceaux.push("faim " + Math.round(j.food) + " sur 20");
-  morceaux.push("en " + Math.floor(j.x) + " " + Math.floor(j.y) + " " + Math.floor(j.z));
-  if (j.operator) morceaux.push("opérateur");
+  if (j.health !== null) morceaux.push((j.health / 2).toLocaleString("fr-FR") + tr(" cœurs sur ") + ((j.max_health || 20) / 2).toLocaleString("fr-FR"));
+  if (j.food !== null) morceaux.push("faim " + Math.round(j.food) + tr(" sur 20"));
+  morceaux.push(tr("en ") + Math.floor(j.x) + " " + Math.floor(j.y) + " " + Math.floor(j.z));
+  if (j.operator) morceaux.push(tr("opérateur"));
   if (j.effects && j.effects.length) morceaux.push("effets : " + j.effects.join(", "));
   $("fiche-etat").textContent = morceaux.join(", ");
   $("fiche-actions").hidden = !admin;
@@ -299,7 +299,7 @@ $("f-effet").addEventListener("submit", (ev) => { ev.preventDefault(); agir("eff
 $("f-message").addEventListener("submit", (ev) => { ev.preventDefault(); agir("message", { text: $("message-texte").value.trim() }, true).then(() => { $("message-texte").value = ""; }); });
 $("f-expulser").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  if (confirm("Expulser " + ficheDe + " du serveur ?")) agir("kick", { reason: $("expulser-raison").value.trim() });
+  if (confirm(tr("Expulser ") + ficheDe + tr(" du serveur ?"))) agir("kick", { reason: $("expulser-raison").value.trim() });
 });
 for (const b of document.querySelectorAll("#fiche-actions button[data-action]")) {
   b.addEventListener("click", () => { if (!b.dataset.confirme || confirm(b.dataset.confirme)) agir(b.dataset.action); });
@@ -368,7 +368,7 @@ function genre() {
 async function lireContenu() {
   const g = genre();
   if (!contenu[g]) {
-    $("compte").textContent = "Lecture de la liste…";
+    $("compte").textContent = tr("Lecture de la liste…");
     contenu[g] = await api("GET", "/v1/" + g);
   }
   if (imagesDuJeu === null) {
@@ -382,15 +382,15 @@ function detailDe(x, g) {
   const morceaux = [];
   if (x.custom) morceaux.push("plugin");
   if (g === "items") {
-    morceaux.push("pile de " + x.max_stack);
-    if (x.durability > 0) morceaux.push(x.durability + " utilisations");
-    if (x.attack_damage > 1) morceaux.push(x.attack_damage + " de dégâts");
-    if (x.armor_points > 0) morceaux.push(x.armor_points + " d'armure");
+    morceaux.push(tr("pile de ") + x.max_stack);
+    if (x.durability > 0) morceaux.push(x.durability + tr(" utilisations"));
+    if (x.attack_damage > 1) morceaux.push(x.attack_damage + tr(" de dégâts"));
+    if (x.armor_points > 0) morceaux.push(x.armor_points + tr(" d'armure"));
     if (x.food) morceaux.push("se mange");
   } else {
-    if (x.hardness !== null) morceaux.push(x.hardness < 0 ? "incassable" : "dureté " + x.hardness);
-    if (x.light > 0) morceaux.push("lumière " + x.light);
-    if (x.states > 1) morceaux.push(x.states + " états");
+    if (x.hardness !== null) morceaux.push(x.hardness < 0 ? tr("incassable") : tr("dureté ") + x.hardness);
+    if (x.light > 0) morceaux.push(tr("lumière ") + x.light);
+    if (x.states > 1) morceaux.push(x.states + tr(" états"));
   }
   return morceaux.join(", ");
 }
@@ -401,15 +401,15 @@ function afficherContenu() {
   const mot = $("recherche").value.trim().toLowerCase();
   const garde = tout.filter((x) => (!mot || x.name.toLowerCase().includes(mot)) && (!$("seul-plugins").checked || x.custom) && (!$("seul-coupes").checked || x.disabled));
   const montre = garde.slice(0, 150);
-  $("compte").textContent = garde.length + (g === "items" ? " objet(s)" : " bloc(s)") + (garde.length > montre.length ? ", les " + montre.length + " premiers affichés : précisez la recherche" : "");
+  $("compte").textContent = garde.length + (g === "items" ? tr(" objet(s)") : tr(" bloc(s)")) + (garde.length > montre.length ? tr(", les ") + montre.length + tr(" premiers affichés : précisez la recherche") : "");
   const liste = $("liste-contenu");
   liste.replaceChildren();
   for (const x of montre) {
     const court = x.name.replace(/^minecraft:/, "");
     const ligne = el("li", null, x.disabled ? "coupe" : "");
-    ligne.append(vignette(g === "items" ? "item" : "block", court), el("span", court, "nom"), el("span", (x.disabled ? "désactivé, " : "") + detailDe(x, g), "detail"));
+    ligne.append(vignette(g === "items" ? "item" : "block", court), el("span", court, "nom"), el("span", (x.disabled ? tr("désactivé, ") : "") + detailDe(x, g), "detail"));
     if (admin) {
-      const bouton = el("button", x.disabled ? "Réactiver" : "Désactiver", x.disabled ? "plein" : "");
+      const bouton = el("button", x.disabled ? tr("Réactiver") : tr("Désactiver"), x.disabled ? "plein" : "");
       bouton.type = "button";
       bouton.addEventListener("click", async () => {
         bouton.disabled = true;
@@ -417,7 +417,7 @@ function afficherContenu() {
           const r = await api("POST", x.disabled ? "/v1/enable" : "/v1/disable", { name: court });
           // Un objet et son bloc portent souvent le même nom : les deux listes suivent
           for (const cle of ["items", "blocks"]) for (const y of contenu[cle] || []) if (y.name.replace(/^minecraft:/, "") === court) y.disabled = r.disabled;
-          avis(court + (r.disabled ? " est désactivé : on ne peut plus le poser ni s'en servir." : " est réactivé."));
+          avis(court + (r.disabled ? tr(" est désactivé : on ne peut plus le poser ni s'en servir.") : tr(" est réactivé.")));
           afficherContenu();
         } catch (e) { avis(e.message, true); bouton.disabled = false; }
       });
@@ -425,7 +425,7 @@ function afficherContenu() {
     }
     liste.append(ligne);
   }
-  if (!montre.length) liste.append(el("li", "Rien ne correspond à cette recherche.", "vide"));
+  if (!montre.length) liste.append(el("li", tr("Rien ne correspond à cette recherche."), "vide"));
 }
 
 $("recherche").addEventListener("input", afficherContenu);
@@ -440,7 +440,7 @@ for (const r of document.querySelectorAll('input[name="genre"]')) r.addEventList
 // qu'elles sont à l'écran ; les joueurs, toutes les deux secondes.
 const TUILE = 64;
 const ZOOMS = [1, 2, 4, 8, 16];
-const AIDES = { plan: "Glissez pour vous déplacer, cliquez un bloc pour le choisir. Les zones rayées ne sont pas chargées : aucun joueur n'est à proximité.", relief: "Glissez pour tourner, glissez à deux doigts (ou avec Maj) pour vous déplacer, cliquez un bloc pour le choisir. Seul le terrain autour des joueurs est chargé." };
+const AIDES = { plan: tr("Glissez pour vous déplacer, cliquez un bloc pour le choisir. Les zones rayées ne sont pas chargées : aucun joueur n'est à proximité."), relief: tr("Glissez pour tourner, glissez à deux doigts (ou avec Maj) pour vous déplacer, cliquez un bloc pour le choisir. Seul le terrain autour des joueurs est chargé.") };
 const carte = { mode: "plan", x: 0, z: 0, zoom: 4, tuiles: new Map(), joueurs: [], choix: null, centree: false, demandes: 0, noms: false };
 
 function toile() {
@@ -548,7 +548,7 @@ async function lireCarte() {
     carte.vraies = null;
     api("GET", "/v1/textures").then((t) => { carte.vraies = !!t.vanilla; }).catch(() => { carte.vraies = undefined; });
   }
-  $("carte-lieu").textContent = AIDES[carte.mode] + (carte.vraies === false ? " Couleurs approchées : avec le pack du jeu dans vanilla_resource_pack/, la carte prend les vraies textures." : "");
+  $("carte-lieu").textContent = AIDES[carte.mode] + (carte.vraies === false ? tr(" Couleurs approchées : avec le pack du jeu dans vanilla_resource_pack/, la carte prend les vraies textures.") : "");
   if (carte.mode === "relief") {
     Relief.suivre(carte.x, carte.z);
     api("GET", "/v1/entities?x=" + carte.x.toFixed(1) + "&z=" + carte.z.toFixed(1) + "&r=96").then((e) => Relief.poserEntites(e.entities)).catch(() => {});
@@ -566,12 +566,12 @@ async function choisirBloc(x, z, y) {
   try {
     const b = await api("GET", "/v1/world/block?x=" + x + "&z=" + z + (y === undefined ? "" : "&y=" + y));
     carte.choix = b;
-    $("carte-bloc").textContent = b.block + " en " + b.x + " " + b.y + " " + b.z;
+    $("carte-bloc").textContent = b.block + tr(" en ") + b.x + " " + b.y + " " + b.z;
     $("carte-choix").hidden = false;
   } catch (e) {
     carte.choix = null;
     $("carte-choix").hidden = true;
-    avis(e.code === 409 ? "Cette zone n'est pas chargée : aucun joueur n'est à proximité." : e.message, true);
+    avis(e.code === 409 ? tr("Cette zone n'est pas chargée : aucun joueur n'est à proximité.") : e.message, true);
   }
   dessinerCarte();
 }
@@ -581,7 +581,7 @@ async function changerBloc(nom) {
   if (!c) return;
   try {
     const r = await api("POST", "/v1/world/block", { x: c.x, y: c.y, z: c.z, block: nom });
-    avis(r.changed ? "Bloc changé en " + r.block + " en " + c.x + " " + c.y + " " + c.z + "." : "Ce bloc était déjà " + r.block + ".");
+    avis(r.changed ? tr("Bloc changé en ") + r.block + tr(" en ") + c.x + " " + c.y + " " + c.z + "." : tr("Ce bloc était déjà ") + r.block + ".");
     const tuile = carte.tuiles.get(Math.floor(c.x / TUILE) + "," + Math.floor(c.z / TUILE));
     if (tuile) tuile.lue = 0;
     if (carte.mode === "relief") Relief.suivre(carte.x, carte.z);
@@ -642,7 +642,7 @@ async function changerBloc(nom) {
     if (!c) return;
     try {
       await api("POST", "/v1/players/action", { name: $("carte-qui").value, action: "teleport", x: c.x + 0.5, y: c.y + 1, z: c.z + 0.5 });
-      avis($("carte-qui").value + " est téléporté en " + c.x + " " + (c.y + 1) + " " + c.z + ".");
+      avis($("carte-qui").value + tr(" est téléporté en ") + c.x + " " + (c.y + 1) + " " + c.z + ".");
       lireCarte().catch(() => {});
     } catch (err) { avis(err.message, true); }
   });
@@ -654,7 +654,7 @@ async function changerBloc(nom) {
       $("carte-volume").hidden = false;
       if (!Relief.demarrer($("carte-toile3d"), $("carte-noms3d"))) {
         $("carte-volume").hidden = true;
-        avis("Ce navigateur n'affiche pas la vue en relief (WebGL indisponible).", true);
+        avis(tr("Ce navigateur n'affiche pas la vue en relief (WebGL indisponible)."), true);
         return;
       }
       if (!branche) {
@@ -685,7 +685,7 @@ let suiviAnalyse = null;
 function ligneObjet(t) {
   const ligne = el("li");
   const ou = t.top.map((h) => h.where + " (" + h.count.toLocaleString("fr-FR") + ")").join(", ");
-  ligne.append(vignette("item", t.item), el("span", t.item, "nom"), el("span", t.total.toLocaleString("fr-FR") + " au total, dont " + t.containers.toLocaleString("fr-FR") + " en conteneurs et " + t.players.toLocaleString("fr-FR") + " chez les joueurs. Le plus : " + ou, "detail"));
+  ligne.append(vignette("item", t.item), el("span", t.item, "nom"), el("span", t.total.toLocaleString("fr-FR") + tr(" au total, dont ") + t.containers.toLocaleString("fr-FR") + tr(" en conteneurs et ") + t.players.toLocaleString("fr-FR") + tr(" chez les joueurs. Le plus : ") + ou, "detail"));
   return ligne;
 }
 
@@ -695,21 +695,21 @@ function afficherTotaux() {
   liste.replaceChildren();
   const garde = (rapport ? rapport.totals : []).filter((t) => !mot || t.item.includes(mot)).slice(0, 100);
   for (const t of garde) liste.append(ligneObjet(t));
-  if (!garde.length) liste.append(el("li", "Aucun objet de ce nom n'a été trouvé.", "vide"));
+  if (!garde.length) liste.append(el("li", tr("Aucun objet de ce nom n'a été trouvé."), "vide"));
 }
 
 function afficherRapport(r) {
   rapport = r;
   $("analyse-rapport").hidden = false;
   const faits = [
-    ["Conteneurs non vides", r.containers.toLocaleString("fr-FR")],
-    ["Joueurs en jeu", r.players_online],
-    ["Joueurs absents", r.players_offline.toLocaleString("fr-FR")],
-    ["Objets comptés", r.items.toLocaleString("fr-FR")],
-    ["Sortes d'objets", r.kinds],
-    ["Piles impossibles", r.impossible_stacks],
-    ["Groupes de conteneurs jumeaux", r.twin_groups],
-    ["Durée de l'analyse", r.seconds.toLocaleString("fr-FR") + " s"],
+    [tr("Conteneurs non vides"), r.containers.toLocaleString("fr-FR")],
+    [tr("Joueurs en jeu"), r.players_online],
+    [tr("Joueurs absents"), r.players_offline.toLocaleString("fr-FR")],
+    [tr("Objets comptés"), r.items.toLocaleString("fr-FR")],
+    [tr("Sortes d'objets"), r.kinds],
+    [tr("Piles impossibles"), r.impossible_stacks],
+    [tr("Groupes de conteneurs jumeaux"), r.twin_groups],
+    [tr("Durée de l'analyse"), r.seconds.toLocaleString("fr-FR") + " s"],
   ];
   const dl = $("analyse-faits");
   dl.replaceChildren();
@@ -723,19 +723,19 @@ function afficherRapport(r) {
   for (const a of r.alerts) {
     const ligne = el("li");
     if (a.kind === "stack") {
-      ligne.append(vignette("item", a.item), el("span", "Pile impossible : " + a.item, "nom"), el("span", a.count + " dans une case qui en tient " + a.max + " au plus, dans " + a.where, "detail"));
+      ligne.append(vignette("item", a.item), el("span", tr("Pile impossible : ") + a.item, "nom"), el("span", a.count + tr(" dans une case qui en tient ") + a.max + tr(" au plus, dans ") + a.where, "detail"));
     } else if (a.kind === "twins") {
-      ligne.append(el("span", a.count + " conteneurs au contenu identique", "nom"), el("span", a.items.toLocaleString("fr-FR") + " objets chacun, rangés case pour case de la même façon : " + a.where.join(", ") + (a.count > a.where.length ? "…" : ""), "detail"));
+      ligne.append(el("span", a.count + tr(" conteneurs au contenu identique"), "nom"), el("span", a.items.toLocaleString("fr-FR") + tr(" objets chacun, rangés case pour case de la même façon : ") + a.where.join(", ") + (a.count > a.where.length ? "…" : ""), "detail"));
     } else {
-      ligne.append(vignette("item", a.item), el("span", "Objet désactivé encore présent : " + a.item, "nom"), el("span", a.count.toLocaleString("fr-FR") + " au total", "detail"));
+      ligne.append(vignette("item", a.item), el("span", tr("Objet désactivé encore présent : ") + a.item, "nom"), el("span", a.count.toLocaleString("fr-FR") + tr(" au total"), "detail"));
     }
     alertes.append(ligne);
   }
-  if (!r.alerts.length) alertes.append(el("li", "Rien d'anormal : aucune pile impossible, aucun conteneur jumeau, aucun objet désactivé en circulation.", "vide"));
+  if (!r.alerts.length) alertes.append(el("li", tr("Rien d'anormal : aucune pile impossible, aucun conteneur jumeau, aucun objet désactivé en circulation."), "vide"));
   const rares = $("analyse-rares");
   rares.replaceChildren();
   for (const t of r.rare) rares.append(ligneObjet(t));
-  if (!r.rare.length) rares.append(el("li", "Aucun objet rare n'est rangé nulle part.", "vide"));
+  if (!r.rare.length) rares.append(el("li", tr("Aucun objet rare n'est rangé nulle part."), "vide"));
   afficherTotaux();
 }
 
@@ -744,12 +744,12 @@ async function lireAnalyse() {
   const s = await api("GET", "/v1/scan");
   clearTimeout(suiviAnalyse);
   if (s.state === "running") {
-    $("analyse-etat").textContent = "Analyse en cours…";
+    $("analyse-etat").textContent = tr("Analyse en cours…");
     $("analyser").disabled = true;
     suiviAnalyse = setTimeout(() => { if (ongletCourant === "analyse") lireAnalyse().catch((e) => avis(e.message, true)); }, 1000);
   } else {
     $("analyser").disabled = false;
-    $("analyse-etat").textContent = s.state === "done" ? "Dernière analyse ci-dessous." : (admin ? "Aucune analyse n'a encore été faite." : "Aucune analyse n'a encore été faite. La lancer demande le jeton d'administration.");
+    $("analyse-etat").textContent = s.state === "done" ? tr("Dernière analyse ci-dessous.") : (admin ? tr("Aucune analyse n'a encore été faite.") : tr("Aucune analyse n'a encore été faite. La lancer demande le jeton d'administration."));
     if (s.state === "done") afficherRapport(s.report);
   }
 }
@@ -765,7 +765,7 @@ $("analyse-cherche").addEventListener("input", afficherTotaux);
 // ---- Packs ----
 
 function taille(octets) {
-  return octets >= 1048576 ? (octets / 1048576).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Mo" : Math.max(1, Math.round(octets / 1024)) + " Ko";
+  return octets >= 1048576 ? (octets / 1048576).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + tr(" Mo") : Math.max(1, Math.round(octets / 1024)) + tr(" Ko");
 }
 
 async function lirePacks() {
@@ -774,23 +774,23 @@ async function lirePacks() {
   charges.replaceChildren();
   for (const pack of p.loaded) {
     const ligne = el("li");
-    ligne.append(el("span", pack.name + " " + pack.version, "nom"), el("span", taille(pack.size) + (pack.encrypted ? ", chiffré" : ", en clair"), "detail"));
+    ligne.append(el("span", pack.name + " " + pack.version, "nom"), el("span", taille(pack.size) + (pack.encrypted ? tr(", chiffré") : tr(", en clair")), "detail"));
     charges.append(ligne);
   }
-  if (!p.loaded.length) charges.append(el("li", "Aucun pack n'est envoyé aux joueurs.", "vide"));
+  if (!p.loaded.length) charges.append(el("li", tr("Aucun pack n'est envoyé aux joueurs."), "vide"));
   const fichiers = $("liste-fichiers");
   fichiers.replaceChildren();
   for (const f of p.files) {
     const ligne = el("li");
-    ligne.append(el("span", f.file, "nom"), el("span", taille(f.size) + (f.has_key ? ", avec sa clé" : ", sans clé"), "detail"));
+    ligne.append(el("span", f.file, "nom"), el("span", taille(f.size) + (f.has_key ? tr(", avec sa clé") : tr(", sans clé")), "detail"));
     if (admin && !f.has_key) {
-      const bouton = el("button", "Chiffrer");
+      const bouton = el("button", tr("Chiffrer"));
       bouton.type = "button";
       bouton.addEventListener("click", async () => {
         bouton.disabled = true;
         try {
           await api("POST", "/v1/packs/encrypt", { file: f.file });
-          avis("Chiffrement de " + f.file + " lancé. Le fichier chiffré apparaîtra dans cette liste.");
+          avis(tr("Chiffrement de ") + f.file + tr(" lancé. Le fichier chiffré apparaîtra dans cette liste."));
           setTimeout(() => lirePacks().catch(() => {}), 4000);
         } catch (e) { avis(e.message, true); bouton.disabled = false; }
       });
@@ -798,7 +798,7 @@ async function lirePacks() {
     }
     fichiers.append(ligne);
   }
-  if (!p.files.length) fichiers.append(el("li", "Le dossier resource_packs ne contient aucun pack.", "vide"));
+  if (!p.files.length) fichiers.append(el("li", tr("Le dossier resource_packs ne contient aucun pack."), "vide"));
 }
 
 // ---- Console ----
@@ -810,7 +810,7 @@ $("commande-form").addEventListener("submit", async (ev) => {
   if (!ligne) return;
   try {
     await api("POST", "/v1/command", { command: ligne });
-    avis("Commande lancée : " + ligne);
+    avis(tr("Commande lancée : ") + ligne);
     champ.value = "";
     const trace = el("li");
     trace.append(el("span", ligne, "nom"), el("span", new Date().toLocaleTimeString("fr-FR"), "detail"));
@@ -820,13 +820,13 @@ $("commande-form").addEventListener("submit", async (ev) => {
 });
 
 $("recharger").addEventListener("click", async () => {
-  if (!confirm("Recharger tous les plugins ?")) return;
+  if (!confirm(tr("Recharger tous les plugins ?"))) return;
   try {
     await api("POST", "/v1/plugins/reload");
     contenu = { items: null, blocks: null };
     images.clear();
     imagesDuJeu = null;
-    avis("Plugins rechargés.");
+    avis(tr("Plugins rechargés."));
   } catch (e) { avis(e.message, true); }
 });
 

@@ -697,6 +697,34 @@ impl Server {
         }
     }
 
+    /// Un bloc lumineux à trois blocs au plus (au-delà, aucune lumière ne dépasse 11) : tri
+    /// rapide avant le vrai calcul de lumière.
+    fn bright_block_near(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        let air = self.world.air;
+        for dx in -3i32..=3 {
+            for dy in -3i32..=3 {
+                for dz in -3i32..=3 {
+                    if dx.abs() + dy.abs() + dz.abs() > 3 {
+                        continue;
+                    }
+                    match self.world.get_loaded(x + dx, y + dy, z + dz) {
+                        Some(s) if s != air && self.light_cell(s).emit > 11 => return true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Un bloc fond : il devient `state` (eau ou air), montré à tous.
+    fn melt_to(&mut self, (x, y, z): (i32, i32, i32), state: u32) {
+        if self.world.set(x, y, z, state) {
+            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+            self.liquid_neighbours((x, y, z));
+        }
+    }
+
     fn random_tick_at(&mut self, d: &crate::data::GameData, (x, y, z): (i32, i32, i32)) {
         let air = self.world.air;
         let state = self.world.get(x, y, z);
@@ -737,6 +765,14 @@ impl Server {
         };
         let above = if y < 319 { self.world.get(x, y + 1, z) } else { air };
         match name.as_str() {
+            // Glace et couche de neige : elles fondent près d'une lumière vive (torche à deux
+            // blocs, lave, feu de camp…), jamais au soleil — comme dans le jeu
+            "ice" | "snow_layer" if self.cfg.vanilla.melting => {
+                if self.bright_block_near((x, y, z)) && self.light_at(x, y, z).block > 11 {
+                    let melted = if name == "ice" { self.world.generator().blocks.water } else { air };
+                    self.melt_to((x, y, z), melted);
+                }
+            }
             // Cultures : huit stades ; plus vite sur une terre arrosée
             n if is_crop(n) || n == "melon_stem" || n == "pumpkin_stem" => {
                 let growth = int("growth").unwrap_or(7);

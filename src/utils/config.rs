@@ -37,6 +37,8 @@ pub struct Config {
     pub xbox_auth: bool,
     /// Joueurs simulés acceptés sans compte Xbox, depuis la machine du serveur seulement
     pub local_bots: bool,
+    /// Clé qui laisse entrer des joueurs simulés depuis une autre machine (vide : personne)
+    pub bot_key: String,
     /// Liste blanche : seuls les joueurs de `white-list.txt` (et les opérateurs) peuvent entrer
     pub white_list: bool,
     /// Inventaire gardé à la mort (règle « keepInventory » du jeu). Non : il tombe au sol.
@@ -63,6 +65,10 @@ pub struct Config {
     pub movement_check: bool,
     /// Refuser un bloc dur cassé sans avoir été miné le temps qu'il faut (`players.break-check`)
     pub break_check: bool,
+    /// Ramener au sol un joueur en survie qui tient en l'air sans raison (`players.fly-check`)
+    pub fly_check: bool,
+    /// Replacer un joueur qui entre dans un bloc plein (`players.wall-check`)
+    pub wall_check: bool,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
@@ -138,6 +144,7 @@ impl Default for Config {
             max_per_ip: 5,
             xbox_auth: true,
             local_bots: false,
+            bot_key: String::new(),
             white_list: false,
             keep_inventory: false,
             network_compression: true,
@@ -153,6 +160,8 @@ impl Default for Config {
             identity_cpk_jwk: true,
             movement_check: true,
             break_check: true,
+            fly_check: false,
+            wall_check: false,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
@@ -223,7 +232,10 @@ const LEGACY: &[(&str, &str)] = &[
     ("tick-distance", "world.tick-distance"),
     ("auth-keys-file", "players.auth-keys-file"),
     ("local-bots", "players.local-bots"),
+    ("bot-key", "players.bot-key"),
     ("movement-check", "players.movement-check"),
+    ("fly-check", "players.fly-check"),
+    ("wall-check", "players.wall-check"),
     ("show-players", "players.show-players"),
     ("player-view-distance", "players.view-distance"),
     ("max-visible-players", "players.max-visible"),
@@ -322,8 +334,16 @@ players:
   # true : des joueurs simulés (outil basalt-bots) entrent sans compte Xbox, depuis cette
   # machine seulement (127.0.0.1) et avec un pseudo qui commence par « Bot »
   local-bots: false
+  # Clé (16 caractères au moins, lettres et chiffres) qui laisse entrer des joueurs simulés
+  # depuis une autre machine, sans compte Xbox. Vide : personne. À vider après un test de charge
+  bot-key: \"\"
   # true : les déplacements impossibles (vitesse, téléportation) sont refusés
   movement-check: true
+  # true : un joueur en survie qui tient en l'air sans raison est ramené au sol.
+  # À l'essai : coupé par défaut, à activer d'abord sur un serveur de test
+  fly-check: false
+  # true : un joueur qui entre dans un bloc plein (traversée des murs) est replacé. À l'essai
+  wall-check: false
   # true : les joueurs se voient entre eux
   show-players: true
   # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
@@ -761,6 +781,8 @@ impl Config {
         c.world_name = text_of("world.display-name", &c.world_name);
         c.movement_check = on("players.movement-check", true);
         c.break_check = on("players.break-check", true);
+        c.fly_check = on("players.fly-check", false);
+        c.wall_check = on("players.wall-check", false);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map.get("api.port").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -780,6 +802,7 @@ impl Config {
         c.http_signaling = on("network.signaling", true);
         c.xbox_auth = on("players.xbox-auth", true);
         c.local_bots = on("players.local-bots", false);
+        c.bot_key = text_of("players.bot-key", "").trim().to_string();
         c.white_list = on("players.white-list", false);
         c.network_compression = on("network.compression", true);
         c.level_type = text_of("world.type", "vanilla");

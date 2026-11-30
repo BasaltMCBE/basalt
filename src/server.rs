@@ -300,6 +300,13 @@ const SPEED_CREATIVE: f32 = 30.0;
 /// Déplacement maximal accepté en un seul paquet, en blocs.
 const MAX_STEP: f32 = 5.0;
 const MAX_STEP_VERTICAL: f32 = 8.0;
+/// Contrôle du vol : au-delà de ce total de mouvements en plein air sans tomber, le joueur
+/// est ramené au sol (1 par mouvement, davantage s'il monte ; un saut en compte moins de 10)
+const FLY_LIMIT: f32 = 30.0;
+/// Un mouvement qui descend d'au moins autant est une vraie chute
+const FLY_FALL: f32 = 0.25;
+/// Ticks sans contrôle après une poussée du serveur (coup, trident, charge de vent)
+const FLY_GRACE: u64 = 40;
 /// Les listes de joueurs visibles sont recalculées tous les N ticks.
 const VISIBILITY_EVERY: u64 = 5;
 /// Logins en attente de vérification ; au-delà, les nouveaux sont refusés poliment.
@@ -560,6 +567,14 @@ struct Client {
     /// Dégâts du dernier coup reçu (avant armure) : pendant la demi-seconde
     /// d'invulnérabilité qui suit, seul un coup plus fort passe
     hurt_amount: f32,
+    /// En train de tomber (dernier déplacement) : son coup est critique
+    falling: bool,
+    /// Tick où il s'est accroupi (le bouclier se lève cinq ticks après)
+    sneak_since: u64,
+    /// Bouclier abaissé de force jusqu'à ce tick (frappé à la hache)
+    shield_off_until: u64,
+    /// Bouclier levé, tel que les autres joueurs le voient
+    shown_blocking: bool,
     /// Anti-abus du chat : début de la fenêtre et messages envoyés dedans
     chat_window: Instant,
     chat_count: u32,
@@ -617,6 +632,14 @@ struct Client {
     move_budget: f32,
     move_budget_at: Instant,
     corrections: u32,
+    /// Contrôle du vol : mouvements passés en plein air sans tomber, dernier endroit sûr,
+    /// tick jusqu'auquel le joueur est laissé tranquille (poussé par le serveur), alertes
+    fly_score: f32,
+    fly_safe: Option<(f32, f32, f32)>,
+    fly_free_until: u64,
+    fly_flags: u32,
+    /// Contrôle des murs : nombre de fois replacé
+    wall_flags: u32,
     /// Autres joueurs actuellement affichés chez ce client
     visible: HashSet<i64>,
     /// Joueurs inscrits dans sa liste des joueurs : identifiant d'entité → identifiant universel
@@ -747,6 +770,10 @@ pub struct Server {
     pub api_addr: Option<SocketAddr>,
     /// Projectiles en vol
     shots: HashMap<i64, shots::Shot>,
+    /// Nuages des potions persistantes : (lieu, potion, tick de fin, lanceur)
+    clouds: Vec<((f32, f32, f32), u16, u64, Option<i64>)>,
+    /// Marchand ambulant en visite : lui et ses lamas, et le tick de son départ
+    trader_visit: Option<(Vec<i64>, u64)>,
     /// Creepers arrivés au bout de leur mèche : (créature, centre, puissance, nom)
     booms: Vec<(i64, (f32, f32, f32), f32, &'static str)>,
     /// Feuilles privées de tronc, et le tick où chacune tombera
@@ -788,6 +815,14 @@ pub struct Server {
     frost: HashMap<(i32, i32, i32), u64>,
     /// Ce qui porte le coup en cours : 1 un projectile, 2 une explosion (0 : autre chose)
     hurt_by: u8,
+    /// Précision sur le coup en cours pour le message de mort (clé de lang/ : « death.lava »),
+    /// vide d'ordinaire
+    hurt_kind: &'static str,
+    /// D'où vient le coup en cours (pieds de l'attaquant, lieu de l'explosion) : un bouclier
+    /// levé de ce côté le pare. Aucun : le coup ne se pare pas.
+    hurt_from: Option<(f32, f32, f32)>,
+    /// Le dernier coup porté par `hurt` a été paré au bouclier
+    hurt_blocked: bool,
     /// Départs de joueurs en jeu depuis le démarrage, par cause (pour le rapport de mesures)
     leaves: HashMap<&'static str, u64>,
     /// Le jeu a refusé le paquet de déplacement des autres joueurs : il n'est plus envoyé
@@ -854,6 +889,11 @@ pub struct Server {
     chunk_pool: ChunkPool,
     /// Demandes d'entrée NetherNet en attente de leur session (préparée sur un fil à part)
     join_waiting: HashMap<SocketAddr, Request>,
+    /// Demandes d'entrée récentes, par adresse (voir `join_allowed`)
+    join_recent: VecDeque<(std::net::IpAddr, Instant)>,
+    join_refused_at: Option<Instant>,
+    /// Sessions admises comme joueurs simulés venus d'une autre machine (clé `players.bot-key`)
+    bot_sessions: HashMap<SocketAddr, Instant>,
 }
 
 /// Mesure de la charge : le serveur vise 20 ticks par seconde.
@@ -925,6 +965,55 @@ struct GroundItem {
 const ITEM_LIFETIME: u64 = 6000;
 /// Objets au sol au plus : au-delà, les plus anciens disparaissent.
 const MAX_GROUND_ITEMS: usize = 2000;
+
+/// La clé présentée par des joueurs simulés est-elle celle du serveur (`players.bot-key`) ?
+/// Une clé de moins de 16 caractères n'ouvre rien : elle se devinerait.
+fn bot_key_ok(wanted: &str, given: Option<&str>) -> bool {
+    match given {
+        Some(g) if wanted.len() >= 16 => api::same_token(wanted.as_bytes(), g.as_bytes()),
+        _ => false,
+    }
+}
+
+/// Durée pendant laquelle une demande d'entrée compte contre son adresse.
+const JOIN_WINDOW: Duration = Duration::from_secs(30);
+
+/// Une adresse peut-elle encore demander à entrer : au plus `max` demandes par fenêtre de
+/// 30 secondes. La demande acceptée est notée ; les anciennes sont oubliées.
+fn join_allowed(recent: &mut VecDeque<(std::net::IpAddr, Instant)>, ip: std::net::IpAddr, now: Instant, max: usize) -> bool {
+    while recent.front().map(|(_, at)| now.duration_since(*at) >= JOIN_WINDOW).unwrap_or(false) {
+        recent.pop_front();
+    }
+    // (file bornée : sous une avalanche venue de mille adresses, les plus anciennes sortent)
+    if recent.len() >= 4096 {
+        recent.pop_front();
+    }
+    if recent.iter().filter(|(a, _)| *a == ip).count() >= max {
+        return false;
+    }
+    recent.push_back((ip, now));
+    true
+}
+
+/// Un joueur tourné vers `yaw` (degrés, 0 = sud) fait-il face à ce qui se trouve dans la
+/// direction `to` (écart en x et en z) ? Le demi-cercle devant lui compte.
+fn facing(yaw: f32, to: (f32, f32)) -> bool {
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    // (regard : x = -sin, z = cos ; un coup venu d'exactement au-dessus ou en dessous passe)
+    -sin * to.0 + cos * to.1 > 0.0
+}
+
+/// Le nombre à longueur variable placé au début d'un paquet (identifiant d'entité).
+fn leading_varint(body: &[u8]) -> Option<u64> {
+    let mut value = 0u64;
+    for (i, b) in body.iter().take(10).enumerate() {
+        value |= ((b & 0x7f) as u64) << (7 * i);
+        if b & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
 
 /// Ce qui se trouve sous les pieds d'un joueur.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1167,6 +1256,9 @@ impl Server {
             form_seq: 0,
             frost: HashMap::new(),
             hurt_by: 0,
+            hurt_kind: "",
+            hurt_from: None,
+            hurt_blocked: false,
             decaying: HashMap::new(),
             falling: HashSet::new(),
             fires: HashSet::new(),
@@ -1184,6 +1276,8 @@ impl Server {
             api_rx: None,
             api_addr: None,
             shots: HashMap::new(),
+            clouds: Vec::new(),
+            trader_visit: None,
             booms: Vec::new(),
             bed_colors: HashMap::new(),
             move_actor_refused: false,
@@ -1221,6 +1315,9 @@ impl Server {
             nether: None,
             chunk_pool: ChunkPool::new(),
             join_waiting: HashMap::new(),
+            join_recent: VecDeque::new(),
+            join_refused_at: None,
+            bot_sessions: HashMap::new(),
             perf: Perf {
                 window: Instant::now(),
                 ticks: 0,
@@ -1673,6 +1770,9 @@ impl Server {
             Some(c) => {
                 c.pos = pos;
                 c.move_budget = SPEED_CREATIVE * 2.0;
+                c.fly_score = 0.0;
+                c.fly_safe = None;
+                c.fall_peak = None;
                 // Les autres joueurs le voient à sa nouvelle place, même s'il ne bouge plus
                 c.moved_tick = self.tick + 1;
                 bedrock::teleport_player(c.protocol, c.id, pos, c.pitch, c.yaw, c.head_yaw)
@@ -1720,6 +1820,18 @@ impl Server {
         // En selle : la vitesse est celle de la monture, et pas de chute
         let riding = self.clients.get(addr).map(|c| c.riding.is_some()).unwrap_or(false);
         let check = self.cfg.movement_check && !riding;
+        // Contrôle du vol : en plein air, loin de tout bloc (jamais en selle)
+        let fly_check = self.cfg.fly_check && !riding;
+        let open_air = fly_check && footing == Footing::Air && self.open_air(input.pos);
+        let mut fly_suspect = false;
+        // Contrôle des murs : les pieds entrent dans un bloc plein alors qu'ils n'y étaient pas
+        // (déjà dedans — sable tombé dessus, piston — on le laisse en sortir)
+        let walled = self.cfg.wall_check && !riding && {
+            let cell = |p: (f32, f32, f32)| (p.0.floor() as i32, (p.1 - player_eye_height() + 0.2).floor() as i32, p.2.floor() as i32);
+            let inside = |s: &Self, c: (i32, i32, i32)| s.world.get_loaded(c.0, c.1, c.2).map(|state| s.suffocates(state)).unwrap_or(false);
+            let (to, from) = (cell(input.pos), self.clients.get(addr).map(|c| cell(c.pos)));
+            from.map(|f| f != to && inside(self, to) && !inside(self, f)).unwrap_or(false)
+        };
         // Le déplacement sera diffusé au prochain tick
         let tick = self.tick + 1;
         let mut correction = None;
@@ -1763,6 +1875,20 @@ impl Server {
                         c.move_budget -= horizontal;
                     }
                 }
+                if correction.is_none() && walled && c.chunks_sent && !c.mode.is_spectator() {
+                    c.wall_flags += 1;
+                    if c.wall_flags == 1 || c.wall_flags % 50 == 0 {
+                        warn!(
+                            "{} : entre dans un bloc plein en {:.1} {:.1} {:.1} ({} fois) — joueur replacé",
+                            c.name.as_deref().unwrap_or("?"),
+                            pos.0,
+                            pos.1 - player_eye_height(),
+                            pos.2,
+                            c.wall_flags,
+                        );
+                    }
+                    correction = Some(bedrock::teleport_player(c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw));
+                }
                 if correction.is_none() {
                     if horizontal > 0.0 || dy != 0.0 {
                         c.moved_tick = tick;
@@ -1793,6 +1919,26 @@ impl Server {
                         c.exhaustion += horizontal * if footing == Footing::Liquid { 0.01 } else if c.sprinting { 0.1 } else { 0.0 };
                     }
                     c.pos = pos;
+                    c.falling = footing == Footing::Air && dy < -0.05;
+                    if fly_check {
+                        if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || tick <= c.fly_free_until || !c.chunks_sent {
+                            c.fly_score = 0.0;
+                        } else if open_air {
+                            // Une vraie chute efface peu à peu les soupçons ; rester à la même
+                            // hauteur les fait monter, s'élever encore plus vite
+                            if dy <= -FLY_FALL {
+                                c.fly_score = (c.fly_score - 1.0).max(0.0);
+                            } else {
+                                c.fly_score += 1.0 + dy.max(0.0) * 3.0;
+                            }
+                            fly_suspect = c.fly_score >= FLY_LIMIT;
+                        } else if footing != Footing::Unknown {
+                            c.fly_score = 0.0;
+                            if footing != Footing::Air {
+                                c.fly_safe = Some(pos);
+                            }
+                        }
+                    }
                     let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
                     if c.chunks_sent && center != c.center {
                         c.center = center;
@@ -1815,6 +1961,9 @@ impl Server {
         }
         if riding {
             self.follow_rider(addr);
+        }
+        if fly_suspect {
+            self.fly_caught(addr);
         }
         if let Some(cause) = fall {
             // (une chute qui fait mal s'entend : les wardens l'entendent)
@@ -4110,6 +4259,17 @@ impl Server {
     /// Envoie un paquet de jeu à un joueur (compressé si sa session le demande).
     fn send(&mut self, addr: &SocketAddr, id: u32, body: &[u8]) {
         let compression = self.client_anywhere(addr).map(|c| c.compression).unwrap_or(false);
+        // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
+        // du vol le laisse tranquille le temps qu'elle retombe
+        if id == bedrock::ID_SET_ACTOR_MOTION && self.cfg.fly_check {
+            let until = self.tick + FLY_GRACE;
+            if let Some(c) = self.clients.get_mut(addr) {
+                if leading_varint(body) == Some(c.id as u64) {
+                    c.fly_free_until = until;
+                    c.fly_score = 0.0;
+                }
+            }
+        }
         if self.cfg.debug {
             if id != bedrock::ID_LEVEL_CHUNK {
                 info!("[paquets] -> {} : id {} ({} octets)", addr, id, body.len());
@@ -4323,6 +4483,63 @@ impl Server {
         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format!("<{}§r> {}", shown, clean)));
     }
 
+    /// Le joueur est-il en plein air : aucun bloc à moins d'un bloc de lui, de deux blocs sous
+    /// ses pieds jusqu'au-dessus de sa tête. Un bord de bloc, une échelle, une liane, une toile
+    /// ou de l'eau à côté de lui suffisent à répondre non. Terrain inconnu : non.
+    fn open_air(&self, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let air = self.world.air;
+        let (x, z) = (eye.0.floor() as i32, eye.2.floor() as i32);
+        let (low, high) = ((feet - 2.0).floor() as i32, (feet + 2.0).floor() as i32);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                for y in low..=high {
+                    if self.world.get_loaded(x + dx, y, z + dz) != Some(air) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Un joueur en survie tient en l'air sans raison connue : il est ramené au dernier
+    /// endroit où il avait pied. Lévitation, chute lente et élytres l'expliquent : rien alors.
+    fn fly_caught(&mut self, addr: &SocketAddr) {
+        let tick = self.tick;
+        let floating = self.effect_level(addr, effects::LEVITATION) > 0 || self.effect_level(addr, effects::SLOW_FALLING) > 0;
+        let wings = {
+            let data = self.data.as_ref();
+            self.clients.get(addr).map(|c| c.inv.armor.slots.iter().any(|s| !s.is_empty() && data.and_then(|d| d.item_by_id(s.id)).map(|i| i.name.contains("elytra")).unwrap_or(false))).unwrap_or(false)
+        };
+        let Some(c) = self.clients.get_mut(addr) else { return };
+        c.fly_score = 0.0;
+        if floating || wings {
+            c.fly_free_until = tick + 100;
+            return;
+        }
+        c.fly_flags += 1;
+        let feet = c.pos.1 - player_eye_height();
+        // (ramené seulement à un endroit proche : après un long voyage, le dernier sol connu
+        // n'a plus de sens)
+        let back = c.fly_safe.filter(|s| (s.0 - c.pos.0).abs() < 64.0 && (s.2 - c.pos.2).abs() < 64.0);
+        if c.fly_flags == 1 || c.fly_flags % 20 == 0 {
+            warn!(
+                "{} : tient en l'air sans raison (pieds à la hauteur {:.1}, {} fois) — {}",
+                c.name.as_deref().unwrap_or("?"),
+                feet,
+                c.fly_flags,
+                if back.is_some() { "ramené au sol" } else { "pas de sol connu à proximité, laissé en place" },
+            );
+        }
+        if let Some(pos) = back {
+            self.teleport(addr, pos);
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.fly_safe = Some(pos);
+            }
+        }
+    }
+
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
     fn footing(&self, eye: (f32, f32, f32)) -> Footing {
         let feet = eye.1 - player_eye_height();
@@ -4397,6 +4614,91 @@ impl Server {
         amount * crate::item::armor::armor_factor(points)
     }
 
+    /// Le bouclier levé ou baissé d'un joueur, montré à ceux qui le voient (et à lui-même).
+    /// Indicateurs 72 (pare) et 73 (lève son bouclier) de la seconde série, donnée 92 — les
+    /// numéros publiés (71 et 72) décalés d'un rang, comme le sont « endormi », « nage » et
+    /// « rugit », relevés avec le jeu.
+    fn sync_blocking(&mut self, addr: &SocketAddr) {
+        if !self.cfg.vanilla.shields {
+            return;
+        }
+        let tick = self.tick;
+        let (id, up) = match self.clients.get_mut(addr) {
+            Some(c) if c.stage == Stage::InGame => {
+                let up = c.sneaking && tick >= c.shield_off_until && c.riding.is_none() && c.dead.is_none() && {
+                    let hand = (c.inv.selected as usize).min(8);
+                    let held = c.inv.main.slots[hand];
+                    (!held.is_empty() && crate::item::banner::is_shield(held.id)) || c.inv.offhand.slots.first().map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id)).unwrap_or(false)
+                };
+                if up == c.shown_blocking {
+                    return;
+                }
+                c.shown_blocking = up;
+                (c.id, up)
+            }
+            _ => return,
+        };
+        // (indicateur 89, « caché quand invisible » : celui que le serveur officiel donne à tous)
+        let second: i64 = (1 << (89 - 64)) | if up { (1 << (72 - 64)) | (1 << (73 - 64)) } else { 0 };
+        let packet = bedrock::set_actor_data(id, &[(92u32, bedrock::Meta::Long(second))]);
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        for viewer in viewers {
+            self.send(&viewer, bedrock::ID_SET_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// Un coup qui vient d'un endroit précis : un bouclier levé de ce côté le pare.
+    fn hurt_from(&mut self, addr: &SocketAddr, amount: f32, cause: Cause, from: (f32, f32, f32)) {
+        self.hurt_from = Some(from);
+        self.hurt(addr, amount, cause);
+        self.hurt_from = None;
+    }
+
+    /// Le joueur pare-t-il ce coup ? Il faut être accroupi depuis un quart de seconde, un
+    /// bouclier en main ou en seconde main, et faire face au coup (demi-cercle devant soi).
+    /// Le bouclier s'use des dégâts arrêtés (à partir de 3), et peut casser.
+    fn shield_parries(&mut self, addr: &SocketAddr, from: (f32, f32, f32), amount: f32) -> bool {
+        let tick = self.tick;
+        let Some(data) = self.data.clone() else { return false };
+        let spared_roll = self.mob_rng.unit() as f32;
+        let (at, broke) = match self.clients.get_mut(addr) {
+            Some(c) if c.sneaking && tick.saturating_sub(c.sneak_since) >= 5 && tick >= c.shield_off_until && c.riding.is_none() => {
+                let hand = (c.inv.selected as usize).min(8);
+                let in_hand = crate::item::banner::is_shield(c.inv.main.slots[hand].id) && !c.inv.main.slots[hand].is_empty();
+                let in_off = c.inv.offhand.slots.first().map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id)).unwrap_or(false);
+                if !in_hand && !in_off {
+                    return false;
+                }
+                if !facing(c.yaw, (from.0 - c.pos.0, from.2 - c.pos.2)) {
+                    return false;
+                }
+                let mut broke = false;
+                if amount >= 3.0 && self.cfg.vanilla.durability {
+                    let stack = if in_hand { &mut c.inv.main.slots[hand] } else { &mut c.inv.offhand.slots[0] };
+                    let max = data.item_by_id(stack.id).map(|d| VanillaItems::get(&d.name).max_durability().min(u16::MAX as u32) as u16).filter(|m| *m > 0).unwrap_or(336);
+                    // (solidité : une usure sur (niveau + 1) seulement)
+                    let level = crate::item::banner::enchants_of(stack).level(crate::item::enchant::UNBREAKING) as f32;
+                    if spared_roll < 1.0 / (level + 1.0) {
+                        stack.damage = stack.damage.saturating_add(amount.floor().min(1000.0) as u16 + 1);
+                        if stack.damage >= max {
+                            *stack = inventory::ItemStack::EMPTY;
+                            broke = true;
+                        }
+                        c.inv_touched = true;
+                    }
+                }
+                (c.pos, broke)
+            }
+            _ => return false,
+        };
+        self.send_inventory(addr);
+        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(if broke { bedrock::SOUND_BREAK } else { "item.shield.block" }, at, "", false, -1));
+        if broke {
+            self.show_held(addr);
+        }
+        true
+    }
+
     fn hurt(&mut self, addr: &SocketAddr, amount: f32, cause: Cause) {
         // Mécaniques coupées dans basalt.yml (section gameplay) ou par pvp=off
         let rules = &self.cfg.vanilla;
@@ -4465,6 +4767,14 @@ impl Server {
             }
             if let Some(n) = out.as_ref().and_then(|v| v.get("baseDamage")).and_then(|n| n.as_f64()) {
                 amount = n.clamp(0.0, 1.0e6) as f32;
+            }
+        }
+        // Bouclier levé du côté d'où vient le coup : rien ne passe, le bouclier s'use
+        self.hurt_blocked = false;
+        if let Some(from) = self.hurt_from.take() {
+            if self.cfg.vanilla.shields && self.shield_parries(addr, from, amount) {
+                self.hurt_blocked = true;
+                return;
             }
         }
         // Résistance : un cinquième de moins par niveau (sauf le vide, les commandes et la faim)
@@ -4574,12 +4884,21 @@ impl Server {
             Cause::Block(contact::Hazard::Berries) => ("death.berries", None, false),
             Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
         };
+        // Précisions : la lave plutôt que le feu, la flèche plutôt que le coup, l'explosion…
+        let key = if self.hurt_kind.is_empty() { key } else { self.hurt_kind };
+        // Tué par un joueur avec un objet qui porte un nom : le message le dit
+        let weapon = match &cause {
+            Cause::Player(by) if key == "death.player" => self.addr_of(by).and_then(|a| self.clients.get(&a)).map(|c| c.inv.held()).filter(|h| !h.is_empty() && h.label != 0).and_then(|h| crate::item::label::get(h.label)).map(|(n, _)| n).filter(|n| !n.is_empty()),
+            _ => None,
+        };
+        let key = if weapon.is_some() { "death.player.item" } else { key };
         // (le tueur d'une créature est nommé en français dans Basalt : son nom dans la langue
         // du lecteur vient des lignes « killer. » de lang/, sinon il reste tel quel)
         let render = |lang: &str| -> String {
             let reader = if lang.is_empty() { crate::lang::default_lang() } else { lang.to_string() };
             let other = other.as_deref().map(|o| if mob { crate::lang::exact(&reader, &format!("killer.{}", o)).unwrap_or_else(|| o.to_string()) } else { o.to_string() });
             match &other {
+                Some(o) if weapon.is_some() => crate::lang::tr(lang, key, &[name.as_str(), o.as_str(), weapon.as_deref().unwrap_or("")]),
                 Some(o) => crate::lang::tr(lang, key, &[name.as_str(), o.as_str()]),
                 None => crate::lang::tr(lang, key, &[name.as_str()]),
             }
@@ -4932,6 +5251,18 @@ impl Server {
         }
     }
 
+    /// Les étoiles d'un coup critique, autour de l'entité frappée, pour ceux qui la voient.
+    fn critical_stars(&mut self, id: i64) {
+        if self.refused_extras.contains(&bedrock::ID_ANIMATE) {
+            return;
+        }
+        let packet = bedrock::animate_critical(id);
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && (c.id == id || c.visible.contains(&id) || c.mobs_seen.contains(&id))).map(|(a, _)| *a).collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_ANIMATE, &packet);
+        }
+    }
+
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
         if self.cfg.debug {
@@ -4963,12 +5294,17 @@ impl Server {
                     _ => 0.0,
                 };
                 let damage = tool.attack_damage().max(1.0) + 1.25 * held.ench.level(SHARPNESS) as f32 + special;
-                (c.id, c.pos, c.name.clone().unwrap_or_default(), damage, held.ench)
+                (c.id, c.pos, c.name.clone().unwrap_or_default(), damage, crate::item::banner::enchants_of(&held))
             }
             _ => return,
         };
+        // Coup critique : porté en retombant d'un saut (pas en selle, pas dans l'eau ni sur une
+        // échelle, pas aveuglé ni en chute lente) — moitié de dégâts en plus
+        let critical = self.cfg.vanilla.critical_hits && self.clients.get(addr).map(|c| c.falling && c.riding.is_none() && !c.swimming).unwrap_or(false) && self.world.get_loaded(eye.0.floor() as i32, (eye.1 - player_eye_height()).floor() as i32, eye.2.floor() as i32) == Some(self.world.air) && self.effect_level(addr, effects::BLINDNESS) == 0 && self.effect_level(addr, effects::SLOW_FALLING) == 0;
+        let axe = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| !h.is_empty()).and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id)).map(|i| i.name.ends_with("_axe"))).unwrap_or(false);
         // Force : 3 points de plus par niveau ; faiblesse : 4 de moins
         let damage = (damage + 3.0 * self.effect_level(addr, effects::STRENGTH) as f32 - 4.0 * self.effect_level(addr, effects::WEAKNESS) as f32).max(0.0);
+        let damage = if critical { damage * 1.5 } else { damage };
         if self.clients.get(addr).map(|c| c.mode.is_spectator()).unwrap_or(true) {
             return;
         }
@@ -4989,6 +5325,9 @@ impl Server {
             self.set_mob_fire(target as i64, self.tick + 80 * fiery as u64);
         }
         if self.hit_mob(target as i64, (eye.0, eye.1 - EYE, eye.2), damage, mobs::Attacker::Player(*addr)) {
+            if critical {
+                self.critical_stars(target as i64);
+            }
             self.boost_knock(target as i64, knock);
             // Le coup use l'arme
             self.wear_held(addr, crate::item::Usage::Strike);
@@ -5005,8 +5344,19 @@ impl Server {
             return;
         }
         let before = self.clients.get(&victim).map(|c| c.hurt_at).unwrap_or(0);
-        self.hurt(&victim, damage, Cause::Player(name));
+        self.hurt_from(&victim, damage, Cause::Player(name), (eye.0, eye.1 - EYE, eye.2));
+        // Une hache abat le bouclier qui l'a parée : cinq secondes sans pouvoir le lever
+        if self.hurt_blocked && axe {
+            let until = self.tick + 100;
+            if let Some(c) = self.clients.get_mut(&victim) {
+                c.shield_off_until = until;
+            }
+            self.sync_blocking(&victim);
+        }
         let hit = self.clients.get(&victim).map(|c| c.hurt_at != before).unwrap_or(false);
+        if hit && critical {
+            self.critical_stars(victim_id);
+        }
         // Armure à épines : l'agresseur se blesse
         if hit {
             if let Some(back) = self.thorns_roll(&victim) {
@@ -8133,7 +8483,7 @@ impl Server {
                         xbox_auth: self.cfg.xbox_auth,
                         // Joueur simulé : depuis cette machine, et par NetherNet seulement si son
                         // offre est arrivée sans identité Xbox (sinon c'est un vrai jeu local)
-                        local_bot: self.cfg.local_bots && addr.ip().is_loopback() && self.nether.as_ref().map(|n| !n.has(&addr) || n.bound_cpk(&addr).is_none()).unwrap_or(true),
+                        local_bot: ((self.cfg.local_bots && addr.ip().is_loopback()) || self.bot_sessions.contains_key(&addr)) && self.nether.as_ref().map(|n| !n.has(&addr) || n.bound_cpk(&addr).is_none()).unwrap_or(true),
                         now,
                         bound_cpk: self.nether.as_ref().and_then(|n| n.bound_cpk(&addr)),
                     };
@@ -8409,6 +8759,9 @@ impl Server {
                             c.swimming = false;
                         }
                         if (c.sneaking, c.sprinting) != posture && c.stage == Stage::InGame {
+                            if posture.0 && !c.sneaking {
+                                c.sneak_since = self.tick;
+                            }
                             c.sneaking = posture.0;
                             c.sprinting = posture.1;
                             changed_posture = Some(c.id);
@@ -8433,6 +8786,7 @@ impl Server {
                             self.send(&viewer, bedrock::ID_SET_ACTOR_DATA, &packet);
                         }
                     }
+                    self.sync_blocking(&addr);
                     let debug = self.cfg.debug;
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.inputs += 1;
@@ -8824,6 +9178,10 @@ impl Server {
                         mode: GameMode::parse(&self.cfg.gamemode).unwrap_or(GameMode::Survival),
                         dead: None,
                         hurt_at: 0,
+                        falling: false,
+                        sneak_since: 0,
+                        shield_off_until: 0,
+                        shown_blocking: false,
                         fall_peak: None,
                         last_toggle: 0,
                         last_interact: 0,
@@ -8896,6 +9254,11 @@ impl Server {
                         move_budget: 0.0,
                         move_budget_at: Instant::now(),
                         corrections: 0,
+                        fly_score: 0.0,
+                        fly_safe: None,
+                        fly_free_until: 0,
+                        fly_flags: 0,
+                        wall_flags: 0,
                         visible: HashSet::new(),
                         listed: HashMap::new(),
                         items_seen: HashSet::new(),
@@ -9342,11 +9705,30 @@ impl Server {
             return req.respond(503, "text/plain", b"NetherNet transport not available");
         }
         // Joueurs simulés (local-bots dans basalt.yml) : ils arrivent tous de cette machine, sans compte
-        let local_bots = self.cfg.local_bots && req.addr.ip().is_loopback();
+        // ou d'une autre machine s'ils présentent la clé du serveur (bot-key, « ?bots=<clé> »)
+        let keyed = bot_key_ok(&self.cfg.bot_key, req.param("bots"));
+        let local_bots = (self.cfg.local_bots && req.addr.ip().is_loopback()) || keyed;
         // Limite de connexions par adresse
         let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip()).count();
         if same_ip >= self.cfg.max_per_ip && !local_bots {
             return req.respond(503, "text/plain", b"too many connections");
+        }
+        // Et de demandes par adresse : sans cela, une seule machine remplissait la file des
+        // liaisons en préparation et fermait la porte à tout le monde. Jugé avant de vérifier
+        // l'identité, qui coûte du calcul.
+        if !local_bots && !join_allowed(&mut self.join_recent, req.addr.ip(), Instant::now(), self.cfg.max_per_ip * 4) {
+            // (une ligne toutes les 10 secondes au plus : une avalanche ne noie pas le journal)
+            let now = Instant::now();
+            if self.join_refused_at.map(|at| now.duration_since(at) >= Duration::from_secs(10)).unwrap_or(true) {
+                self.join_refused_at = Some(now);
+                warn!("{} : trop de demandes de connexion en peu de temps, refusées", req.addr.ip());
+            }
+            return req.respond(429, "text/plain", b"too many requests");
+        }
+        // (jugée après la limite ci-dessus : on ne cherche pas la clé à tâtons)
+        if req.param("bots").is_some() && !keyed {
+            warn!("{} : clé de joueurs simulés refusée", req.addr.ip());
+            return req.respond(403, "text/plain", b"bot key rejected");
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -9399,6 +9781,13 @@ impl Server {
         // jeu — elle prenait alors sa place et le coupait (« retry », 86 départs à 800 bots).
         // Elle reçoit dans ce cas un autre numéro, libre, à la même adresse IP.
         let key = self.free_session_key(req.addr);
+        if keyed {
+            // (les sessions restées sans suite sont oubliées après deux minutes)
+            let now = Instant::now();
+            let clients = &self.clients;
+            self.bot_sessions.retain(|a, at| clients.contains_key(a) || now.duration_since(*at) < Duration::from_secs(120));
+            self.bot_sessions.insert(key, now);
+        }
         let result = match self.nether.as_mut() {
             Some(n) => n.accept(key, local_ip, &clean, cpk, now),
             None => Err((503, "NetherNet transport not available")),
@@ -9900,6 +10289,7 @@ impl Server {
                 self.sleep_tick();
             }
             self.shots_tick();
+            self.potions_tick();
             if self.tick % 2 == 0 {
                 self.orb_tick();
                 self.fall_tick();
@@ -9990,6 +10380,7 @@ impl Server {
         }
         if self.tick % 2 == 0 {
             self.frost_tick();
+            self.trader_tick();
         }
         self.boats_tick();
         self.fishing_tick();
@@ -10342,6 +10733,51 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bots_from_elsewhere_need_the_key_of_the_server() {
+        let key = "une-cle-bien-longue-0123";
+        assert!(super::bot_key_ok(key, Some(key)));
+        assert!(!super::bot_key_ok(key, Some("une-cle-bien-longue-0124")));
+        assert!(!super::bot_key_ok(key, None));
+        assert!(!super::bot_key_ok("", Some("")), "sans clé réglée, rien n'entre");
+        assert!(!super::bot_key_ok("courte", Some("courte")), "une clé trop courte n'ouvre rien");
+    }
+
+    #[test]
+    fn a_shield_only_covers_what_is_in_front() {
+        // Tourné vers le sud (z croissant)
+        assert!(super::facing(0.0, (0.0, 3.0)));
+        assert!(super::facing(0.0, (2.0, 0.5)));
+        assert!(!super::facing(0.0, (0.0, -3.0)), "dans le dos, rien n'est paré");
+        // Tourné vers l'ouest (x décroissant) : 90 degrés
+        assert!(super::facing(90.0, (-3.0, 0.0)));
+        assert!(!super::facing(90.0, (3.0, 0.0)));
+        assert!(!super::facing(0.0, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn join_requests_are_capped_per_address() {
+        let mut recent = std::collections::VecDeque::new();
+        let (a, b): (std::net::IpAddr, std::net::IpAddr) = ("203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap());
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert!(super::join_allowed(&mut recent, a, start, 10));
+        }
+        assert!(!super::join_allowed(&mut recent, a, start, 10), "la onzième est refusée");
+        assert!(super::join_allowed(&mut recent, b, start, 10), "une autre adresse n'est pas gênée");
+        let later = start + super::JOIN_WINDOW;
+        assert!(super::join_allowed(&mut recent, a, later, 10), "la fenêtre passée, l'adresse revient");
+        assert_eq!(recent.len(), 1);
+    }
+
+    #[test]
+    fn entity_id_is_read_at_the_head_of_a_packet() {
+        let packet = crate::network::protocol::bedrock::set_actor_motion(300, (0.0, 0.4, 0.0));
+        assert_eq!(super::leading_varint(&packet), Some(300));
+        assert_eq!(super::leading_varint(&[0x80]), None);
+        assert_eq!(super::leading_varint(&[]), None);
+    }
+
     use super::*;
 
     /// La mémoire du serveur se mesure sous Linux et macOS (« status », API, rapports).
