@@ -3982,7 +3982,18 @@ impl Server {
                             if late == 0 {
                                 "Joueurs en retard (données en attente d'envoi) : aucun".to_string()
                             } else {
-                                format!("Joueurs en retard (données en attente d'envoi) : {} dont {} très en retard — {} Ko en attente, {} Ko pour le pire", late, heavy, total / 1024, worst / 1024)
+                                // (les dix pires, par leur nom)
+                                let mut who: Vec<(&SocketAddr, &usize)> = self.slow.iter().collect();
+                                who.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+                                let names: Vec<String> = who.iter().take(10).map(|(addr, n)| format!("{} {} Ko", self.name_at(addr), **n / 1024)).collect();
+                                format!(
+                                    "Joueurs en retard (données en attente d'envoi) : {} dont {} très en retard — {} Ko en attente, {} Ko pour le pire\n  Les pires : {}",
+                                    late,
+                                    heavy,
+                                    total / 1024,
+                                    worst / 1024,
+                                    names.join(", ")
+                                )
                             }
                         },
                     ];
