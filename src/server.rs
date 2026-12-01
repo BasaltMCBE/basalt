@@ -615,6 +615,9 @@ struct Client {
     probe: u8,
     probe_tick: u64,
     synced_tick: u64,
+    /// Idem pour les joueurs à moyenne distance et pour les lointains (voir `broadcast_players`)
+    synced_mid: u64,
+    synced_far: u64,
     /// Faim : satiété (réserve invisible), fatigue accumulée, minuterie de la vie regagnée
     saturation: f32,
     exhaustion: f32,
@@ -2384,10 +2387,36 @@ impl Server {
             // de tout le monde partiraient au même tick et rien aux suivants)
             if tick > c.synced_tick && (phase % every == 0 || tick >= c.synced_tick + every + 1) {
                 let format = if move_player_known(c.protocol) { 0 } else { 1 };
-                for id in c.visible.iter() {
-                    if let Some(&i) = by_id.get(id) {
+                // Trois cercles autour du joueur : les voisins (moins de 16 blocs) à la cadence
+                // ci-dessus, ceux du milieu (moins de 48 blocs) et les lointains moins souvent,
+                // d'autant moins qu'ils sont nombreux. Dans une foule de mille joueurs, donner
+                // la position de chacun à chacun sept fois par seconde demandait plus de 25 Ko
+                // par seconde et par joueur ; un lointain se contente d'une position de temps
+                // en temps, le jeu le fait glisser de l'une à l'autre.
+                let me = c.pos;
+                let rings: Vec<(usize, u8)> = c
+                    .visible
+                    .iter()
+                    .filter_map(|id| by_id.get(id).copied())
+                    .map(|i| {
+                        let (dx, dz) = (players[i].pos.0 - me.0, players[i].pos.2 - me.2);
+                        let d = dx * dx + dz * dz;
+                        (i, if d < 16.0 * 16.0 { 0 } else if d < 48.0 * 48.0 { 1 } else { 2 })
+                    })
+                    .collect();
+                let (mid_n, far_n) = (rings.iter().filter(|r| r.1 == 1).count() as u64, rings.iter().filter(|r| r.1 == 2).count() as u64);
+                let mid_due = tick >= c.synced_mid + (every * 2).max(mid_n / 10).min(40);
+                let far_due = tick >= c.synced_far + (every * 4).max(far_n / 5).min(60);
+                for (i, ring) in rings {
+                    let since = match ring {
+                        0 => c.synced_tick,
+                        1 if mid_due => c.synced_mid,
+                        2 if far_due => c.synced_far,
+                        _ => continue,
+                    };
+                    {
                         let o = &players[i];
-                        if o.moved_tick > c.synced_tick && (format == 0 || !still) {
+                        if o.moved_tick > since && (format == 0 || !still) {
                             let framed = moves[i][format].get_or_insert_with(|| {
                                 // En selle, la position que donne son jeu le placerait sous sa
                                 // monture : il est montré sur le siège de celle-ci
@@ -2408,6 +2437,12 @@ impl Server {
                     }
                 }
                 c.synced_tick = tick;
+                if mid_due {
+                    c.synced_mid = tick;
+                }
+                if far_due {
+                    c.synced_far = tick;
+                }
             }
             if !packets.is_empty() || !tail.is_empty() {
                 // (mis en forme ici, emballé et compressé avec les autres paquets du joueur
@@ -4353,6 +4388,11 @@ impl Server {
 
     /// Envoie un paquet de jeu à un joueur (compressé si sa session le demande).
     fn send(&mut self, addr: &SocketAddr, id: u32, body: &[u8]) {
+        // Un jeu très en retard ne reçoit plus les positions des créatures et des projectiles :
+        // elles seraient périmées à l'arrivée, et la prochaine les remplace de toute façon
+        if id == bedrock::ID_MOVE_ACTOR_ABSOLUTE && !self.slow.is_empty() && self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+            return;
+        }
         let compression = self.client_anywhere(addr).map(|c| c.compression).unwrap_or(false);
         // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
         // du vol le laisse tranquille le temps qu'elle retombe
@@ -9516,6 +9556,8 @@ impl Server {
                         probe: 0,
                         probe_tick: 0,
                         synced_tick: 0,
+                        synced_mid: 0,
+                        synced_far: 0,
                         saturation: 5.0,
                         exhaustion: 0.0,
                         food_timer: 0,

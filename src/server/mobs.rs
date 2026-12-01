@@ -3619,7 +3619,9 @@ impl Server {
                 m.tilt += (want - m.tilt) * 0.1;
             }
             let moved = (m.pos.0 - m.sent.0).abs() + (m.pos.1 - m.sent.1).abs() + (m.pos.2 - m.sent.2).abs() > 0.01 || (m.yaw - m.sent_yaw).abs() > 3.0 || (m.tilt - m.sent_tilt).abs() > 3.0;
-            if moved {
+            // (au-delà de 200 joueurs, une position sur trois : chacune part chez tous ceux qui
+            // voient la créature, et le jeu la fait glisser de l'une à l'autre)
+            if moved && (self.clients.len() <= 200 || (self.tick.wrapping_add(m.id as u64)) % 3 == 0) {
                 m.sent = m.pos;
                 m.sent_yaw = m.yaw;
                 m.sent_tilt = m.tilt;

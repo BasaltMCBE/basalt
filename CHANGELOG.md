@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Foule : les positions des autres joueurs sont envoyées selon la distance (voisins à pleine cadence, joueurs à moyenne distance et lointains moins souvent, d'autant moins qu'ils sont nombreux). À mille joueurs au même endroit, elles pesaient plus de la moitié de ce que le serveur envoyait. Au-delà de 200 joueurs, créatures et projectiles sont aussi rafraîchis moins souvent.
 - Réseau sous forte charge : un fil NetherNet en retard traite huit fois plus d'ordres par tour (il plafonnait à 27 000 par seconde avec 330 sessions, et les paquets attendaient), et le réglage automatique prend plus de fils quand la machine a assez de cœurs (4 au lieu de 3 sur 6 cœurs).
 - Rapport de mesures : une section « Ce que le serveur envoie » donne, par type de paquet, le volume envoyé et les Ko/s par joueur.
 - Objets au sol avec beaucoup de joueurs : le ramassage et le vieillissement ne comparent plus chaque objet à chaque joueur, et l'affichage est réparti sur dix ticks au lieu de tomber d'un coup.
