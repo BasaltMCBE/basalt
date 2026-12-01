@@ -902,6 +902,9 @@ pub struct Server {
     nether: Option<crate::network::nethernet_thread::NetherNetHandle>,
     /// Joueurs dont le jeu ne suit plus : octets en attente d'envoi (rafraîchi tous les 4 ticks)
     slow: HashMap<SocketAddr, usize>,
+    /// Pendant les mesures : paquets et octets envoyés par type de paquet, et depuis quand
+    sent_stats: HashMap<u32, (u64, u64)>,
+    sent_since: Instant,
     chunk_pool: ChunkPool,
     /// Demandes d'entrée NetherNet en attente de leur session (préparée sur un fil à part)
     join_waiting: HashMap<SocketAddr, Request>,
@@ -1341,6 +1344,8 @@ impl Server {
             signaling: None,
             nether: None,
             slow: HashMap::new(),
+            sent_stats: HashMap::new(),
+            sent_since: Instant::now(),
             chunk_pool: ChunkPool::new(),
             join_waiting: HashMap::new(),
             join_recent: VecDeque::new(),
@@ -2510,6 +2515,10 @@ impl Server {
             out.push((addr, bedrock::encode_packet(bedrock::ID_LEVEL_CHUNK, &pk, compression)));
         }
         for (addr, packet) in out {
+            if timings::is_enabled() {
+                let e = self.sent_stats.entry(bedrock::ID_LEVEL_CHUNK).or_insert((0, 0));
+                (e.0, e.1) = (e.0 + 1, e.1 + packet.len() as u64);
+            }
             self.net_send(&addr, &packet);
         }
         for (addr, zone) in zones {
@@ -3941,6 +3950,10 @@ impl Server {
             }
             "timings" => match arg(0) {
                 "on" => {
+                    if !timings::is_enabled() {
+                        self.sent_stats.clear();
+                        self.sent_since = Instant::now();
+                    }
                     if timings::enable() {
                         self.reply(sender, "§aMesures allumées. Laissez tourner le serveur, puis lancez §f/timings report§a.");
                     } else {
@@ -3957,6 +3970,8 @@ impl Server {
                 }
                 "reset" => {
                     timings::reset();
+                    self.sent_stats.clear();
+                    self.sent_since = Instant::now();
                     if timings::is_enabled() {
                         self.reply(sender, "§aCompteurs remis à zéro. Les mesures continuent : inutile de refaire §f/timings on§a.");
                     } else {
@@ -4001,6 +4016,7 @@ impl Server {
                         (Some(t), Some(s)) if !s.2.is_empty() => (t, s),
                         _ => return self.reply(sender, "§cAucune mesure : lancez d'abord §f/timings on§c et laissez tourner le serveur."),
                     };
+                    let text = format!("{}{}", text, self.sent_report());
                     // Le rapport complet va dans un fichier ; l'essentiel est affiché tout de suite
                     let dir = self.cfg.root.join("timings");
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -4375,13 +4391,97 @@ impl Server {
                     p
                 }
             };
+            if timings::is_enabled() {
+                let e = self.sent_stats.entry(id).or_insert((0, 0));
+                (e.0, e.1) = (e.0 + 1, e.1 + packet.len() as u64);
+            }
             return self.net_send(addr, &packet);
         }
         self.queue_framed(addr, &bedrock::frame_packet(id, body), compression);
     }
 
+    /// Pendant les mesures : compte par type les paquets d'une suite déjà mise en forme
+    /// (longueur, numéro, contenu, l'un derrière l'autre).
+    fn count_framed(&mut self, framed: &[u8]) {
+        let mut pos = 0;
+        while pos < framed.len() {
+            let start = pos;
+            let Some(len) = bedrock::read_varu32(framed, &mut pos) else { return };
+            let body = pos;
+            let Some(head) = bedrock::read_varu32(framed, &mut pos) else { return };
+            pos = body + len as usize;
+            let e = self.sent_stats.entry(head & 0x3ff).or_insert((0, 0));
+            (e.0, e.1) = (e.0 + 1, e.1 + (pos - start) as u64);
+        }
+    }
+
+    /// La part de chaque type de paquet dans ce que le serveur envoie, pour le rapport de
+    /// mesures : ce qui pèse sur la connexion des joueurs.
+    fn sent_report(&self) -> String {
+        let seconds = self.sent_since.elapsed().as_secs_f64().max(1.0);
+        let players = self.players().len().max(1) as f64;
+        let total: u64 = self.sent_stats.values().map(|v| v.1).sum();
+        let mut rows: Vec<(&u32, &(u64, u64))> = self.sent_stats.iter().collect();
+        rows.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
+        let mut text = format!(
+            "\nCe que le serveur envoie (avant compression ; le terrain est compté compressé)\n  {:.1} Mo en {:.0} s, soit {:.1} Ko/s par joueur\n\n{:<44} {:>12} {:>10} {:>8} {:>16}\n{}\n",
+            total as f64 / 1_048_576.0,
+            seconds,
+            total as f64 / 1024.0 / seconds / players,
+            "Paquet envoyé",
+            "paquets",
+            "Mo",
+            "part",
+            "Ko/s par joueur",
+            "-".repeat(94)
+        );
+        for (id, (count, bytes)) in rows.into_iter().take(25) {
+            let name = match id {
+                9 => "texte (chat, messages)",
+                10 => "heure",
+                12 => "apparition d'un joueur",
+                13 => "apparition d'une créature ou entité",
+                14 => "retrait d'une entité",
+                15 => "apparition d'un objet au sol",
+                18 => "position d'une entité (absolue)",
+                19 => "position d'un joueur",
+                21 => "bloc changé",
+                25 => "événement du monde (particules, sons)",
+                27 => "événement d'entité",
+                29 => "attributs (vie, faim)",
+                31 => "objet en main",
+                32 => "armure",
+                39 => "données d'entité",
+                40 => "élan d'une entité",
+                44 => "geste (bras, critique)",
+                49 => "contenu d'inventaire",
+                50 => "case d'inventaire",
+                56 => "données de bloc (coffre, panneau)",
+                58 => "terrain (chunk)",
+                63 => "liste des joueurs",
+                111 => "position d'une entité (écart)",
+                118 => "particules",
+                121 => "zone de terrain chargée",
+                123 => "son",
+                _ => "",
+            };
+            text.push_str(&format!(
+                "{:<44} {:>12} {:>10.1} {:>7.1}% {:>16.2}\n",
+                format!("n° {} {}", id, name),
+                count,
+                *bytes as f64 / 1_048_576.0,
+                *bytes as f64 * 100.0 / total.max(1) as f64,
+                *bytes as f64 / 1024.0 / seconds / players
+            ));
+        }
+        text
+    }
+
     /// Met en attente des paquets déjà mis en forme (`frame_packet`) pour un joueur.
     fn queue_framed(&mut self, addr: &SocketAddr, framed: &[u8], compression: bool) {
+        if timings::is_enabled() {
+            self.count_framed(framed);
+        }
         if self.outbox.get(addr).map(|e| e.1 != compression).unwrap_or(false) {
             // (la compression vient de changer : ce qui attend part d'abord, tel quel)
             self.flush_outbox(addr);
