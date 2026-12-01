@@ -959,6 +959,52 @@ fn two_players_share_an_open_chest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un coffre que le jeu refuse d'ouvrir ne bloque pas le joueur : le serveur l'oublie au
+/// refus (fermeture de la fenêtre -1), et sinon au clic suivant, pour que le coffre s'ouvre.
+#[test]
+fn a_refused_chest_does_not_lock_the_player_out() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-coffre-refuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    // (le même clic droit que le test du coffre, relevé avec le vrai jeu)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let opened = vec![2, 0, 0x02, 0x75, 0x02, 0x01];
+    let mut steve = Client::join(addr, "Steve");
+    let text = "/setblock 1 -59 1 chest";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    steve.wait_for(21);
+
+    // Le jeu refuse l'écran : il ferme la fenêtre -1. Le clic suivant rouvre le coffre.
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(steve.wait_for(46), opened);
+    steve.game(47, &[0xff, 0, 0], Some(0xff));
+    assert_eq!(steve.wait_for(47), vec![0xff, 0, 1]);
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(steve.wait_for(46), opened, "le coffre se rouvre après un refus");
+
+    // Aucun signe du jeu cette fois : un clic une demi-seconde plus tard suffit à prouver
+    // qu'il ne montre pas l'écran. Le serveur le ferme d'autorité, puis rouvre.
+    std::thread::sleep(Duration::from_millis(900));
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(steve.wait_for(47), vec![2, 0, 1]);
+    assert_eq!(steve.wait_for(46), opened, "le coffre se rouvre après un écran resté ouvert");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un coffre s'ouvre, reçoit un objet, et le garde pour la prochaine ouverture.
 #[test]
 fn a_chest_opens_and_keeps_what_is_put_in_it() {
@@ -2375,8 +2421,16 @@ fn animals_appear_and_wander() {
     let mut animal = None;
     let mut moved = false;
     // (Large délai : machine chargée par les autres tests ; la boucle s'arrête dès que c'est vu)
+    let (mut x, mut last_step) = (0.5f32, std::time::Instant::now());
     while (animal.is_none() || !moved) && started.elapsed() < Duration::from_secs(90) {
-        if let Some((id, body)) = steve.poll_game(Duration::from_millis(500)) {
+        // Un chunk sur dix reçoit un troupeau : si le hasard n'en a mis aucun autour du point
+        // d'apparition, Steve marche vers des chunks neufs (demi-bloc par demi-bloc)
+        if animal.is_none() && started.elapsed() > Duration::from_secs(8) && last_step.elapsed() >= Duration::from_millis(100) {
+            last_step = std::time::Instant::now();
+            x += 0.5;
+            steve.walk_to(x, 0.5);
+        }
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
             if id == 13 {
                 for kind in ["minecraft:cow", "minecraft:pig", "minecraft:sheep", "minecraft:chicken"] {
                     if body.windows(kind.len()).any(|w| w == kind.as_bytes()) {
@@ -2407,8 +2461,15 @@ fn animals_appear_and_wander() {
     let mut alex = Client::join(addr, "Alex");
     let started = std::time::Instant::now();
     let mut again = false;
-    while !again && started.elapsed() < Duration::from_secs(20) {
-        if let Some((id, _)) = alex.poll_game(Duration::from_millis(500)) {
+    // (si Steve a dû marcher pour en trouver, Alex refait le même chemin)
+    let (mut ax, mut last_step) = (0.5f32, std::time::Instant::now());
+    while !again && started.elapsed() < Duration::from_secs(if x > 0.5 { 120 } else { 20 }) {
+        if ax < x && last_step.elapsed() >= Duration::from_millis(100) {
+            last_step = std::time::Instant::now();
+            ax += 0.5;
+            alex.walk_to(ax, 0.5);
+        }
+        if let Some((id, _)) = alex.poll_game(Duration::from_millis(200)) {
             again = id == 13;
         }
     }

@@ -307,6 +307,12 @@ const FLY_LIMIT: f32 = 30.0;
 const FLY_FALL: f32 = 0.25;
 /// Ticks sans contrôle après une poussée du serveur (coup, trident, charge de vent)
 const FLY_GRACE: u64 = 40;
+/// Ticks après l'ouverture d'un écran pendant lesquels une fermeture de la fenêtre -1 est le
+/// refus de cet écran par le jeu.
+const SCREEN_REFUSAL: u64 = 60;
+/// Ticks après l'ouverture d'un écran pendant lesquels un clic est encore la répétition de
+/// celui qui l'a ouvert, pas la preuve que le jeu ne le montre pas.
+const SCREEN_SETTLE: u64 = 10;
 /// Les listes de joueurs visibles sont recalculées tous les N ticks.
 const VISIBILITY_EVERY: u64 = 5;
 /// Logins en attente de vérification ; au-delà, les nouveaux sont refusés poliment.
@@ -575,6 +581,8 @@ struct Client {
     shield_off_until: u64,
     /// Bouclier levé, tel que les autres joueurs le voient
     shown_blocking: bool,
+    /// Tick de la dernière ouverture d'écran envoyée à ce joueur
+    screen_tick: u64,
     /// Anti-abus du chat : début de la fenêtre et messages envoyés dedans
     chat_window: Instant,
     chat_count: u32,
@@ -4292,6 +4300,12 @@ impl Server {
         let compression = self.client_anywhere(addr).map(|c| c.compression).unwrap_or(false);
         // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
         // du vol le laisse tranquille le temps qu'elle retombe
+        if id == bedrock::ID_CONTAINER_OPEN {
+            let tick = self.tick;
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.screen_tick = tick;
+            }
+        }
         if id == bedrock::ID_SET_ACTOR_MOTION && self.cfg.fly_check {
             let until = self.tick + FLY_GRACE;
             if let Some(c) = self.clients.get_mut(addr) {
@@ -6376,6 +6390,8 @@ impl Server {
         if resend {
             self.send_inventory(addr);
         }
+        // Tout autre écran resté ouvert chez nous (coffre refusé par le jeu…) : oublié aussi
+        self.forget_stale_screen(addr);
         // En selle sur une monture apprivoisée : c'est son inventaire qui s'ouvre
         if let Some(mob) = self.clients.get(addr).and_then(|c| c.riding) {
             if self.open_mob_inventory(addr, mob) {
@@ -6412,8 +6428,46 @@ impl Server {
         }
         if open != 0 && window as u8 != open as u8 && !trading {
             self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, true));
+            // Fenêtre -1 juste après l'ouverture d'un bloc (coffre, four, établi…) : le jeu
+            // refuse cet écran. Sans l'oublier ici, le joueur resterait « dans » ce coffre et
+            // plus aucun écran ne s'ouvrirait jusqu'à sa reconnexion. (Pour une monture, cette
+            // même fermeture prépare son écran : celui-là reste ouvert.)
+            let refused = window as u8 == 0xff
+                && self.clients.get(addr).map(|c| c.inv.block_mob.is_none() && self.tick.saturating_sub(c.screen_tick) <= SCREEN_REFUSAL).unwrap_or(false);
+            if refused {
+                if self.cfg.debug {
+                    info!("{} : écran {} refusé par le jeu, oublié", addr, open);
+                }
+                self.reset_screen(addr);
+            }
             return;
         }
+        self.reset_screen(addr);
+        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
+    }
+
+    /// Un écran resté ouvert chez nous alors que le jeu ne le montre pas (il l'a refusé, ou sa
+    /// fermeture s'est perdue) : oublié, pour que le suivant puisse s'ouvrir. `true` s'il y en
+    /// avait un. À n'appeler que sur un geste que le jeu ne permet pas avec un écran ouvert
+    /// (clic sur un bloc ou une créature, demande d'inventaire) ; un écran ouvert à l'instant
+    /// est laissé, le jeu répétant son clic tant que le bouton est tenu.
+    pub(super) fn forget_stale_screen(&mut self, addr: &SocketAddr) -> bool {
+        let window = match self.clients.get(addr) {
+            Some(c) if c.inv.open_window != 0 && self.tick.saturating_sub(c.screen_tick) > SCREEN_SETTLE => c.inv.open_window,
+            _ => return false,
+        };
+        if self.cfg.debug {
+            info!("{} : écran {} resté ouvert sans que le jeu le montre, oublié", addr, window);
+        }
+        self.reset_screen(addr);
+        // (au cas où le jeu l'aurait tout de même : il le ferme)
+        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
+        true
+    }
+
+    /// Remet à zéro l'écran ouvert d'un joueur : plus de bloc ni de créature regardés, et ce
+    /// que tenait la souris ou la grille de fabrication retourne dans son sac.
+    fn reset_screen(&mut self, addr: &SocketAddr) {
         // Fin d'un échange : le villageois n'échange plus avec personne
         if let Some(mob) = self.clients.get(addr).and_then(|c| c.inv.trade_mob) {
             self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(mob, &[(68, bedrock::Meta::Long(0))]));
@@ -6451,7 +6505,6 @@ impl Server {
                 }
             }
         }
-        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
         if resend {
             self.send_inventory(addr);
         }
@@ -7038,6 +7091,8 @@ impl Server {
                 return;
             }
         };
+        // Un clic sur un bloc alors qu'un écran serait ouvert : le jeu ne le montre pas
+        self.forget_stale_screen(addr);
         match self.clients.get(addr) {
             // Le jeu répète le clic tant que le bouton est tenu : un seul écran à la fois
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
@@ -7264,15 +7319,13 @@ impl Server {
         self.menu_closed(addr);
         let window = match self.clients.get_mut(addr) {
             Some(c) if c.inv.open_window != 0 => {
-                let w = c.inv.open_window;
-                c.inv.block_pos = None;
-                c.inv.ender_open = false;
-                c.inv.block_mob = None;
-                c.inv.block.slots.clear();
-                w
+                c.inv.open_window
             }
             _ => return,
         };
+        // (oublié tout de suite, sans attendre que le jeu confirme : s'il ne montrait pas cet
+        // écran, sa confirmation ne viendrait jamais)
+        self.reset_screen(addr);
         self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
     }
 
@@ -9231,6 +9284,7 @@ impl Server {
                         sneak_since: 0,
                         shield_off_until: 0,
                         shown_blocking: false,
+                        screen_tick: 0,
                         fall_peak: None,
                         last_toggle: 0,
                         last_interact: 0,

@@ -6608,6 +6608,8 @@ impl Server {
             return false;
         }
         let Some(title) = self.mobs.get(&id).filter(|m| matches!(m.species, Species::Villager | Species::WanderingTrader) && !m.baby() && m.dead.is_none() && m.asleep.is_none()).and_then(|m| villager_title(trade_job(m))) else { return false };
+        // (un clic sur une créature alors qu'un écran serait ouvert : le jeu ne le montre pas)
+        self.forget_stale_screen(addr);
         if self.refused_extras.contains(&bedrock::ID_UPDATE_TRADE) || self.clients.get(addr).map(|c| c.inv.open_window != 0).unwrap_or(true) {
             return false;
         }
