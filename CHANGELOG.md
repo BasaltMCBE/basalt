@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Orage : la foudre est tirée par zone occupée et non plus par joueur. Une foule au même endroit ne multiplie plus les éclairs.
 - Les joueurs simulés entrés avec `bot-key` ne comptent plus dans la limite de connexions par adresse : un vrai joueur de la même adresse peut entrer (le jeu affichait « monde plein »).
 - Un coffre (ou tout autre écran) que le jeu refuse d'ouvrir ne bloque plus le joueur : le serveur l'oublie dès que le jeu signale le refus, et au plus tard au clic suivant sur un bloc, une créature ou à l'ouverture de l'inventaire. Il fallait se reconnecter.
 - Si un port du serveur est déjà pris au démarrage (signalisation, NetherNet, API de gestion), le serveur le dit et s'arrête, au lieu de rester ouvert à moitié.

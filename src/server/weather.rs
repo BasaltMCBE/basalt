@@ -233,13 +233,19 @@ impl Server {
         for id in soaked {
             self.set_mob_fire(id, 0);
         }
-        // L'orage : de temps en temps, la foudre tombe près d'un joueur
+        // L'orage : de temps en temps, la foudre tombe près des joueurs
         if self.weather.sky == Sky::Thunder && self.cfg.vanilla.lightning {
-            let around: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos).collect();
-            for pos in around {
+            // Un tirage par zone de 128 blocs occupée, pas par joueur : cent joueurs au même
+            // endroit voient le même orage qu'un seul, pas cent fois plus d'éclairs
+            let mut zones: std::collections::BTreeMap<(i32, i32), Vec<(f32, f32, f32)>> = std::collections::BTreeMap::new();
+            for c in self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame) {
+                zones.entry(((c.pos.0.floor() as i32) >> 7, (c.pos.2.floor() as i32) >> 7)).or_default().push(c.pos);
+            }
+            for players in zones.into_values() {
                 if self.mob_rng.below(12) != 0 {
                     continue;
                 }
+                let pos = players[self.mob_rng.below(players.len() as u32) as usize];
                 let (x, z) = (pos.0.floor() as i32 + self.mob_rng.below(129) as i32 - 64, pos.2.floor() as i32 + self.mob_rng.below(129) as i32 - 64);
                 let solid = |state: u32| state != air;
                 if self.world.is_ready(x >> 4, z >> 4) {
