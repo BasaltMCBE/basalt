@@ -5643,8 +5643,11 @@ impl Server {
         for (id, g) in &self.ground {
             grid.entry(((g.body.pos.0.floor() as i32) >> 4, (g.body.pos.2.floor() as i32) >> 4)).or_default().push(*id);
         }
+        // Deux fois par seconde pour chacun, mais un dixième des joueurs par tick : avec un
+        // millier de joueurs, tous au même tick le faisaient dépasser
+        let turn = self.tick;
         for (addr, c) in self.clients.iter_mut() {
-            if !c.joined || c.stage != Stage::InGame {
+            if !c.joined || c.stage != Stage::InGame || (c.id as u64).wrapping_add(turn) % 10 != 0 {
                 continue;
             }
             let me = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
@@ -5764,10 +5767,20 @@ impl Server {
         let tick = self.tick;
         // Vieillissement (toutes les secondes) : seulement près d'un joueur
         if tick % 20 == 0 {
-            let players: Vec<(f32, f32)> = self.clients.values().filter(|c| c.joined).map(|c| (c.pos.0, c.pos.2)).collect();
+            // (par cases de 128 blocs : celle d'un joueur et ses voisines — comparer chaque
+            // objet à chaque joueur coûtait deux millions de calculs avec un millier de joueurs)
+            let mut near: HashSet<(i32, i32)> = HashSet::new();
+            for c in self.clients.values().filter(|c| c.joined) {
+                let (cx, cz) = ((c.pos.0.floor() as i32) >> 7, (c.pos.2.floor() as i32) >> 7);
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        near.insert((cx + dx, cz + dz));
+                    }
+                }
+            }
             let mut expired = Vec::new();
             for (id, g) in self.ground.iter_mut() {
-                if players.iter().any(|p| (p.0 - g.body.pos.0).powi(2) + (p.1 - g.body.pos.2).powi(2) < 128.0 * 128.0) {
+                if near.contains(&((g.body.pos.0.floor() as i32) >> 7, (g.body.pos.2.floor() as i32) >> 7)) {
                     g.age += 20;
                 }
                 if g.age > ITEM_LIFETIME {
@@ -5784,18 +5797,34 @@ impl Server {
             self.merge_ground_items();
         }
         // Ramassage : objet dans la zone du joueur élargie d'un bloc (et d'un demi en hauteur)
+        // (les objets rangés par cases de 2 blocs : chaque joueur ne regarde que les siennes)
+        let mut cells: HashMap<(i32, i32), Vec<i64>> = HashMap::new();
+        for (id, g) in &self.ground {
+            if tick >= g.pickup_at {
+                cells.entry(((g.body.pos.0.floor() as i32) >> 1, (g.body.pos.2.floor() as i32) >> 1)).or_default().push(*id);
+            }
+        }
         let mut taken: Vec<(SocketAddr, i64, i64)> = Vec::new();
+        let mut claimed: HashSet<i64> = HashSet::new();
         for (addr, c) in self.clients.iter() {
             // Un spectateur ne ramasse rien
             if !c.joined || c.stage != Stage::InGame || c.dead.is_some() || c.mode.is_spectator() {
                 continue;
             }
             let feet = c.pos.1 - player_eye_height();
-            for (id, g) in &self.ground {
-                let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
-                let y = g.body.pos.1;
-                if tick >= g.pickup_at && dx.abs() <= 1.3 && dz.abs() <= 1.3 && y >= feet - 0.75 && y <= feet + 2.3 && !taken.iter().any(|t| t.1 == *id) {
-                    taken.push((*addr, *id, c.id));
+            let (x0, x1) = (((c.pos.0 - 1.3).floor() as i32) >> 1, ((c.pos.0 + 1.3).floor() as i32) >> 1);
+            let (z0, z1) = (((c.pos.2 - 1.3).floor() as i32) >> 1, ((c.pos.2 + 1.3).floor() as i32) >> 1);
+            for cx in x0..=x1 {
+                for cz in z0..=z1 {
+                    let Some(ids) = cells.get(&(cx, cz)) else { continue };
+                    for id in ids {
+                        let Some(g) = self.ground.get(id) else { continue };
+                        let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
+                        let y = g.body.pos.1;
+                        if dx.abs() <= 1.3 && dz.abs() <= 1.3 && y >= feet - 0.75 && y <= feet + 2.3 && claimed.insert(*id) {
+                            taken.push((*addr, *id, c.id));
+                        }
+                    }
                 }
             }
         }
@@ -10447,7 +10476,7 @@ impl Server {
             let _t = timings::scope("Tick — objets au sol (ramassage, fusion)");
             self.update_ground_items();
         }
-        if self.tick % 10 == 0 && !self.ground.is_empty() {
+        if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (affichage)");
             self.show_ground_items();
         }
