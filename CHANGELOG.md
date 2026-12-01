@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Monde venu du jeu : les murets, barrières, vitres et barreaux enregistrés sans liaison (monde d'une ancienne version, ou converti) sont reliés à leurs voisins à la lecture du chunk, y compris d'un chunk à l'autre. Ceux que le jeu a déjà reliés ne sont pas touchés.
 - Orage : la foudre est tirée par zone occupée et non plus par joueur. Une foule au même endroit ne multiplie plus les éclairs.
 - Les joueurs simulés entrés avec `bot-key` ne comptent plus dans la limite de connexions par adresse : un vrai joueur de la même adresse peut entrer (le jeu affichait « monde plein »).
 - Un coffre (ou tout autre écran) que le jeu refuse d'ouvrir ne bloque plus le joueur : le serveur l'oublie dès que le jeu signale le refus, et au plus tard au clic suivant sur un bloc, une créature ou à l'ouverture de l'inventaire. Il fallait se reconnecter.

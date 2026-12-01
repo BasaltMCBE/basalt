@@ -5101,6 +5101,7 @@ impl Server {
         let level = crate::world::mojang::read_level(&dir).ok().flatten();
         let native = level.as_ref().map(|l| l.get("BasaltGenerator").is_some()).unwrap_or(true);
         if let Some(data) = self.data.clone() {
+            self.world.attach_game_data(data.clone());
             match crate::world::mojang::Store::open(&dir, data.table.clone(), native) {
                 Ok(store) => self.world.attach_store(store),
                 Err(e) => error!("Base du monde illisible dans {} ({}) : le monde repart du terrain généré, sans ce qui y était enregistré", dir.join("db").display(), e),

@@ -14,6 +14,7 @@
 pub mod generator;
 pub mod leveldb;
 pub mod mojang;
+pub mod relink;
 pub mod light;
 pub mod liquid;
 pub mod structures;
@@ -56,6 +57,8 @@ struct Terrain {
     jobs: Mutex<Option<Sender<(i32, i32)>>>,
     /// Base du monde : un chunk qui y est enregistré est servi tel quel, au lieu d'être généré
     store: std::sync::OnceLock<Arc<mojang::Store>>,
+    /// Données du jeu, pour relier barrières et murets d'un monde venu du jeu (voir `relink`)
+    links: std::sync::OnceLock<Arc<crate::data::GameData>>,
     /// Chunks à garder en mémoire : au moins `CACHE_CHUNKS`, davantage quand les joueurs en
     /// voient plus (voir `World::keep_chunks`)
     limit: std::sync::atomic::AtomicUsize,
@@ -75,6 +78,7 @@ impl Terrain {
             pending: Mutex::new(HashSet::new()),
             jobs: Mutex::new(None),
             store: std::sync::OnceLock::new(),
+            links: std::sync::OnceLock::new(),
             limit: std::sync::atomic::AtomicUsize::new(CACHE_CHUNKS),
             ceiling: std::sync::atomic::AtomicUsize::new(usize::MAX),
         })
@@ -135,6 +139,12 @@ impl Terrain {
                     Column::from_blocks(&vec![air; 256 * (MAX_Y - MIN_Y + 1) as usize], air, generator::Biome::Plains)
                 };
                 stored.apply(&mut column, air);
+                // Monde venu du jeu : les barrières et murets enregistrés sans liaison sont reliés
+                if !store.native {
+                    if let Some(data) = self.links.get() {
+                        relink::relink(data, &mut column, air, &|dx, dz| store.load(key.0 + dx, key.1 + dz));
+                    }
+                }
                 column
             }
             None => self.generator.generate(key.0, key.1),
@@ -650,6 +660,12 @@ impl World {
     /// Le chunk est-il généré (prêt à être envoyé sans attendre) ?
     pub fn is_ready(&self, cx: i32, cz: i32) -> bool {
         self.terrain.ready((cx, cz))
+    }
+
+    /// Donne au terrain les données du jeu : dans un monde venu du jeu, les barrières, murets
+    /// et vitres enregistrés sans liaison sont reliés à la lecture de leur chunk.
+    pub fn attach_game_data(&mut self, data: Arc<crate::data::GameData>) {
+        let _ = self.terrain.links.set(data);
     }
 
     /// Rattache le monde à sa base (`db/`, au format du jeu). À faire avant de s'en servir.
