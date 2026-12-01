@@ -956,7 +956,9 @@ pub fn nethernet_threads_for(asked: usize, max_players: usize, cores: usize) -> 
         return asked.clamp(1, 16);
     }
     let wanted = max_players.div_ceil(150).max(1);
-    wanted.min((cores / 2).max(1)).clamp(1, 16)
+    // La moitié des cœurs, ou tous sauf deux (la boucle du jeu et le terrain) s'il y en a
+    // assez : à 330 sessions par fil, les fils du réseau ne suivaient plus
+    wanted.min((cores / 2).max(cores.saturating_sub(2)).max(1)).clamp(1, 16)
 }
 
 #[cfg(test)]
@@ -968,6 +970,8 @@ mod nethernet_threads_tests {
         assert_eq!(nethernet_threads_for(0, 20, 8), 1);
         assert_eq!(nethernet_threads_for(0, 520, 24), 4);
         assert_eq!(nethernet_threads_for(0, 520, 4), 2);
+        assert_eq!(nethernet_threads_for(0, 1050, 6), 4);
+        assert_eq!(nethernet_threads_for(0, 1050, 2), 1);
         assert_eq!(nethernet_threads_for(3, 20, 2), 3);
         assert_eq!(nethernet_threads_for(40, 20, 64), 16);
     }

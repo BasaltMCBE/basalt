@@ -309,6 +309,8 @@ impl Drop for NetherNetHandle {
 fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, index: usize, routes: Option<Routes>, slow: Slow) {
     let mut known: HashMap<SocketAddr, Option<String>> = HashMap::new();
     let mut slow_at = Instant::now();
+    // Le tour précédent a laissé des ordres en attente
+    let mut behind = false;
     let mut events = Vec::new();
     // Bilan toutes les 5 s (au-delà de 50 sessions) : ordres traités, tours où il en restait
     // (le fil prend du retard), tour le plus long, et l'état des sessions
@@ -319,8 +321,12 @@ fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, in
         let mut busy = false;
         let mut taken = 0u32;
         // (au plus quelques centaines d'ordres d'affilée : sous un flot continu de datagrammes,
-        // les envois et les minuteries doivent garder leur tour)
-        for _ in 0..512 {
+        // les envois et les minuteries doivent garder leur tour. Mais si le tour précédent en
+        // a laissé, le fil est en retard : il en prend huit fois plus, car chaque tour coûte
+        // d'abord le passage en revue de toutes les sessions — à 512 ordres par tour, un fil
+        // de 330 sessions plafonnait à 27 000 ordres par seconde et les paquets attendaient)
+        let limit = if behind { 4096 } else { 512 };
+        for _ in 0..limit {
             match inbox.try_recv() {
                 Ok(cmd) => {
                     busy = true;
@@ -365,7 +371,8 @@ fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, in
         known = now;
         turns += 1;
         orders += taken as u64;
-        if taken >= 512 {
+        behind = taken >= limit;
+        if behind {
             full_turns += 1;
         }
         worst_turn = worst_turn.max(turn_start.elapsed());

@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Réseau sous forte charge : un fil NetherNet en retard traite huit fois plus d'ordres par tour (il plafonnait à 27 000 par seconde avec 330 sessions, et les paquets attendaient), et le réglage automatique prend plus de fils quand la machine a assez de cœurs (4 au lieu de 3 sur 6 cœurs).
 - Rapport de mesures : une section « Ce que le serveur envoie » donne, par type de paquet, le volume envoyé et les Ko/s par joueur.
 - Objets au sol avec beaucoup de joueurs : le ramassage et le vieillissement ne comparent plus chaque objet à chaque joueur, et l'affichage est réparti sur dix ticks au lieu de tomber d'un coup.
 - Joueurs dont le jeu ou la connexion ne suit plus : le serveur leur envoie moins au lieu d'empiler des données périmées (positions des autres 4, 2 puis 1 fois par seconde, terrain et nouveaux objets en pause), et coupe la liaison au-delà de 6 Mo en attente au lieu de 16. La mémoire ne gonfle plus avec des centaines de connexions lentes. `/timings report` indique combien de joueurs sont en retard.
