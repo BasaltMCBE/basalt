@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Pluie et neige : la neige qui se pose, la glace et les chaudrons qui se remplissent sont calculés par zone occupée et non par joueur (étape lente avec des centaines de joueurs).
+- L'eau éteint les flammes : un feu qui a de l'eau au-dessus ou à côté s'éteint dans la demi-seconde.
 - Monde venu du jeu : les murets, barrières, vitres et barreaux enregistrés sans liaison (monde d'une ancienne version, ou converti) sont reliés à leurs voisins à la lecture du chunk, y compris d'un chunk à l'autre. Ceux que le jeu a déjà reliés ne sont pas touchés.
 - Orage : la foudre est tirée par zone occupée et non plus par joueur. Une foule au même endroit ne multiplie plus les éclairs.
 - Les joueurs simulés entrés avec `bot-key` ne comptent plus dans la limite de connexions par adresse : un vrai joueur de la même adresse peut entrer (le jeu affichait « monde plein »).

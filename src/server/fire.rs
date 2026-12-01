@@ -144,6 +144,14 @@ impl Server {
                 self.fires.remove(&(x, y, z));
                 continue;
             }
+            // De l'eau au-dessus ou à côté : la flamme s'éteint, même sur de la netherrack
+            if AROUND.iter().filter(|d| d.1 >= 0).any(|d| self.is_water(self.world.get(x + d.0, y + d.1, z + d.2))) {
+                self.fires.remove(&(x, y, z));
+                self.change_block((x, y, z), air);
+                let at = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("fizz", at, "", false, -1));
+                continue;
+            }
             let below = self.world.get(x, y - 1, z);
             // (sur de la netherrack ou du magma, le feu ne s'éteint jamais)
             let eternal = self.block_is(below, &["netherrack", "magma"]);
