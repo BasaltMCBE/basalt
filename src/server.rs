@@ -9815,8 +9815,16 @@ impl Server {
         let keyed = bot_key_ok(&self.cfg.bot_key, req.param("bots"));
         let local_bots = (self.cfg.local_bots && req.addr.ip().is_loopback()) || keyed;
         // Limite de connexions par adresse
-        let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip()).count();
+        // (les joueurs simulés entrés avec la clé ne comptent pas : lancés depuis la machine
+        // du propriétaire, ils lui fermaient la porte de son propre serveur — « monde plein »)
+        let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip() && !self.bot_sessions.contains_key(a)).count();
         if same_ip >= self.cfg.max_per_ip && !local_bots {
+            // (dit dans le journal : le jeu, lui, n'affiche que « monde plein »)
+            let now = Instant::now();
+            if self.join_refused_at.map(|at| now.duration_since(at) >= Duration::from_secs(10)).unwrap_or(true) {
+                self.join_refused_at = Some(now);
+                warn!("{} : déjà {} connexions depuis cette adresse (max-connections-per-ip), demande refusée", req.addr.ip(), same_ip);
+            }
             return req.respond(503, "text/plain", b"too many connections");
         }
         // Et de demandes par adresse : sans cela, une seule machine remplissait la file des

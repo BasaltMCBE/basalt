@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Les joueurs simulés entrés avec `bot-key` ne comptent plus dans la limite de connexions par adresse : un vrai joueur de la même adresse peut entrer (le jeu affichait « monde plein »).
 - Un coffre (ou tout autre écran) que le jeu refuse d'ouvrir ne bloque plus le joueur : le serveur l'oublie dès que le jeu signale le refus, et au plus tard au clic suivant sur un bloc, une créature ou à l'ouverture de l'inventaire. Il fallait se reconnecter.
 - Si un port du serveur est déjà pris au démarrage (signalisation, NetherNet, API de gestion), le serveur le dit et s'arrête, au lieu de rester ouvert à moitié.
 - Le contenu expérimental du jeu (escaliers et dalles de laine et de béton, contenu « Drop 4 of 2026 ») n'apparaît plus dans le menu créatif : le jeu l'affichait sans image ni nom. `server.experiments` (vide par défaut) annonce une ou plusieurs expériences aux joueurs, par exemple `y_2026_drop_4`, et laisse alors ce contenu dans le menu.
