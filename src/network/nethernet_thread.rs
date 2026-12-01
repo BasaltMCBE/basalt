@@ -39,6 +39,12 @@ enum Command {
     Shutdown,
 }
 
+/// Sessions en retard d'un fil : octets en attente d'envoi de celles dont le jeu ne suit plus.
+type Slow = Arc<Mutex<HashMap<SocketAddr, usize>>>;
+
+/// File d'envoi à partir de laquelle une session est signalée en retard à la boucle du jeu.
+const SLOW_FLOOR: usize = 96 * 1024;
+
 /// Expéditeur d'un datagramme -> fil qui tient sa session (plusieurs fils seulement).
 type Routes = Arc<Mutex<HashMap<SocketAddr, usize>>>;
 
@@ -63,6 +69,8 @@ pub struct NetherNetHandle {
     shard_of: HashMap<SocketAddr, usize>,
     prepared: Vec<(SocketAddr, Result<String, (u16, &'static str)>)>,
     fingerprint: String,
+    /// Sessions en retard, tenues à jour par chaque fil (un tableau par fil)
+    slow: Vec<Slow>,
 }
 
 impl NetherNetHandle {
@@ -95,11 +103,14 @@ impl NetherNetHandle {
         }
         let routes: Routes = Arc::new(Mutex::new(HashMap::new()));
         let shared = reader.is_some();
+        let mut slow: Vec<Slow> = Vec::new();
         for (index, mut instance) in std::iter::once(net).chain(siblings).enumerate() {
+            let late: Slow = Arc::new(Mutex::new(HashMap::new()));
+            slow.push(late.clone());
             let (tx, inbox) = mpsc::channel::<Command>();
             let (out, routes) = (outbox.clone(), if shared { Some(routes.clone()) } else { None });
             let name = if shared { format!("nethernet-{}", index) } else { "nethernet".to_string() };
-            if let Ok(h) = std::thread::Builder::new().name(name).spawn(move || run(&mut instance, inbox, out, index, routes)) {
+            if let Ok(h) = std::thread::Builder::new().name(name).spawn(move || run(&mut instance, inbox, out, index, routes, late)) {
                 commands.push(tx);
                 handles.push(h);
             }
@@ -111,7 +122,7 @@ impl NetherNetHandle {
             }
             info!("NetherNet : sessions réparties sur {} fils (même port)", commands.len());
         }
-        NetherNetHandle { commands, outputs, threads: handles, stop, peers: HashMap::new(), shard_of: HashMap::new(), prepared: Vec::new(), fingerprint }
+        NetherNetHandle { commands, outputs, threads: handles, stop, peers: HashMap::new(), shard_of: HashMap::new(), prepared: Vec::new(), fingerprint, slow }
     }
 
     /// Canal du fil qui tient cette session.
@@ -187,6 +198,18 @@ impl NetherNetHandle {
 
     /// Les envois partent depuis le fil, sans attendre : rien à faire ici.
     pub fn flush(&mut self, _events: &mut Vec<NetEvent>) {}
+
+    /// Les sessions dont le jeu ne suit plus : octets qui attendent de partir, pour celles
+    /// qui dépassent une centaine de Ko. La boucle du jeu s'en sert pour leur envoyer moins
+    /// (positions moins souvent, terrain en pause) au lieu d'empiler des données périmées.
+    pub fn slow_sessions(&self) -> HashMap<SocketAddr, usize> {
+        let mut all = HashMap::new();
+        for late in &self.slow {
+            let late = late.lock().unwrap_or_else(|e| e.into_inner());
+            all.extend(late.iter().map(|(k, v)| (*k, *v)));
+        }
+        all
+    }
 
     /// Cette adresse est-elle une connexion NetherNet ?
     pub fn has(&self, key: &SocketAddr) -> bool {
@@ -283,8 +306,9 @@ impl Drop for NetherNetHandle {
 }
 
 /// Boucle du fil NetherNet.
-fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, index: usize, routes: Option<Routes>) {
+fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, index: usize, routes: Option<Routes>, slow: Slow) {
     let mut known: HashMap<SocketAddr, Option<String>> = HashMap::new();
+    let mut slow_at = Instant::now();
     let mut events = Vec::new();
     // Bilan toutes les 5 s (au-delà de 50 sessions) : ordres traités, tours où il en restait
     // (le fil prend du retard), tour le plus long, et l'état des sessions
@@ -345,6 +369,15 @@ fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, in
             full_turns += 1;
         }
         worst_turn = worst_turn.max(turn_start.elapsed());
+        // Cinq fois par seconde : les sessions en retard, pour la boucle du jeu
+        if slow_at.elapsed() >= Duration::from_millis(200) {
+            slow_at = Instant::now();
+            let late: HashMap<SocketAddr, usize> = net.backlogs(SLOW_FLOOR).into_iter().collect();
+            let mut shared = slow.lock().unwrap_or_else(|e| e.into_inner());
+            if !(late.is_empty() && shared.is_empty()) {
+                *shared = late;
+            }
+        }
         if report_at.elapsed() >= Duration::from_secs(5) {
             let (peers, opening, preparing, oldest, queued, worst) = net.health();
             if peers >= 50 {

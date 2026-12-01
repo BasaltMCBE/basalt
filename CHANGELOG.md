@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Joueurs dont le jeu ou la connexion ne suit plus : le serveur leur envoie moins au lieu d'empiler des données périmées (positions des autres 4, 2 puis 1 fois par seconde, terrain et nouveaux objets en pause), et coupe la liaison au-delà de 6 Mo en attente au lieu de 16. La mémoire ne gonfle plus avec des centaines de connexions lentes. `/timings report` indique combien de joueurs sont en retard.
+- Objets au sol : leurs déplacements partent un tick sur deux.
+- Rapport de mesures : « faim et sommeil » est détaillé (projectiles, orbes, feuilles, lits et décor).
 - Pluie et neige : la neige qui se pose, la glace et les chaudrons qui se remplissent sont calculés par zone occupée et non par joueur (étape lente avec des centaines de joueurs).
 - L'eau éteint les flammes : un feu qui a de l'eau au-dessus ou à côté s'éteint dans la demi-seconde.
 - Monde venu du jeu : les murets, barrières, vitres et barreaux enregistrés sans liaison (monde d'une ancienne version, ou converti) sont reliés à leurs voisins à la lecture du chunk, y compris d'un chunk à l'autre. Ceux que le jeu a déjà reliés ne sont pas touchés.

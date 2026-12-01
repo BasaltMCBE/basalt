@@ -307,6 +307,10 @@ const FLY_LIMIT: f32 = 30.0;
 const FLY_FALL: f32 = 0.25;
 /// Ticks sans contrôle après une poussée du serveur (coup, trident, charge de vent)
 const FLY_GRACE: u64 = 40;
+/// Octets en attente d'envoi à partir desquels un jeu est jugé très en retard (terrain et
+/// nouveaux objets en pause, positions deux fois par seconde), puis bloqué (une fois par seconde).
+const SLOW_HEAVY: usize = 512 * 1024;
+const SLOW_STUCK: usize = 2 * 1024 * 1024;
 /// Ticks après l'ouverture d'un écran pendant lesquels une fermeture de la fenêtre -1 est le
 /// refus de cet écran par le jeu.
 const SCREEN_REFUSAL: u64 = 60;
@@ -896,6 +900,8 @@ pub struct Server {
     signaling: Option<Signaling>,
     /// Transport NetherNet (liaison WebRTC), si disponible
     nether: Option<crate::network::nethernet_thread::NetherNetHandle>,
+    /// Joueurs dont le jeu ne suit plus : octets en attente d'envoi (rafraîchi tous les 4 ticks)
+    slow: HashMap<SocketAddr, usize>,
     chunk_pool: ChunkPool,
     /// Demandes d'entrée NetherNet en attente de leur session (préparée sur un fil à part)
     join_waiting: HashMap<SocketAddr, Request>,
@@ -1334,6 +1340,7 @@ impl Server {
             last_key_error: String::new(),
             signaling: None,
             nether: None,
+            slow: HashMap::new(),
             chunk_pool: ChunkPool::new(),
             join_waiting: HashMap::new(),
             join_recent: VecDeque::new(),
@@ -2360,6 +2367,14 @@ impl Server {
                 17..=32 => 2,
                 _ => 3,
             };
+            // Un jeu qui ne suit plus (données en attente d'envoi) reçoit les positions moins
+            // souvent encore : toujours la dernière, jamais une pile de positions périmées
+            let every = match self.slow.get(addr).copied().unwrap_or(0) {
+                0 => every,
+                n if n < SLOW_HEAVY => every.max(5),
+                n if n < SLOW_STUCK => every.max(10),
+                _ => every.max(20),
+            };
             // (même principe : à cadence réduite, chacun son tick, sinon toutes les positions
             // de tout le monde partiraient au même tick et rien aux suivants)
             if tick > c.synced_tick && (phase % every == 0 || tick >= c.synced_tick + every + 1) {
@@ -2421,6 +2436,10 @@ impl Server {
         let exp = self.experiment;
         let mut jobs = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
+            // (un jeu très en retard : son terrain attend qu'il ait rattrapé)
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             let features = crate::versions::features(c.protocol);
             for _ in 0..CHUNKS_PER_TICK {
                 if c.chunk_next - c.chunk_sent >= MAX_CHUNKS_IN_FLIGHT {
@@ -3955,6 +3974,16 @@ impl Server {
                             causes.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
                             let list: Vec<String> = causes.iter().map(|(why, n)| format!("{} × {}", n, why)).collect();
                             format!("Départs depuis le démarrage : {}", if list.is_empty() { "aucun".to_string() } else { list.join(" ; ") })
+                        },
+                        {
+                            // Les jeux qui ne suivent plus : le serveur leur envoie moins
+                            let (late, heavy) = (self.slow.len(), self.slow.values().filter(|n| **n >= SLOW_HEAVY).count());
+                            let (total, worst) = (self.slow.values().sum::<usize>(), self.slow.values().copied().max().unwrap_or(0));
+                            if late == 0 {
+                                "Joueurs en retard (données en attente d'envoi) : aucun".to_string()
+                            } else {
+                                format!("Joueurs en retard (données en attente d'envoi) : {} dont {} très en retard — {} Ko en attente, {} Ko pour le pire", late, heavy, total / 1024, worst / 1024)
+                            }
                         },
                     ];
                     let (text, top) = match (timings::report(&header), timings::snapshot()) {
@@ -5618,6 +5647,10 @@ impl Server {
                     out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(bedrock::item_unique_id(id))));
                 }
             }
+            // (un jeu très en retard ne reçoit pas de nouveaux objets tant qu'il n'a pas rattrapé)
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             // Ceux d'à côté (64 blocs : 4 chunks autour, et la case en cours)
             for cx in me.0 - 4..=me.0 + 4 {
                 for cz in me.1 - 4..=me.1 + 4 {
@@ -5646,6 +5679,7 @@ impl Server {
     /// dessous, bloc posé dessus).
     fn move_ground_items(&mut self) {
         let recheck = self.tick % 10 == 0;
+        let even = self.tick % 2 == 0;
         let ids: Vec<i64> = self.ground.iter().filter(|(_, g)| !g.resting || recheck).map(|(id, _)| *id).collect();
         let mut destroyed = Vec::new();
         let mut moves: Vec<(i64, (f32, f32, f32), bool)> = Vec::new();
@@ -5659,7 +5693,9 @@ impl Server {
                 g.body = body;
                 g.resting = outcome == Step::Resting;
                 let (dx, dy, dz) = (body.pos.0 - g.sent.0, body.pos.1 - g.sent.1, body.pos.2 - g.sent.2);
-                if dx * dx + dy * dy + dz * dz > 0.0001 {
+                // (position envoyée un tick sur deux, et toujours à l'arrêt : le jeu fait
+                // lui-même glisser l'objet entre deux positions)
+                if dx * dx + dy * dy + dz * dz > 0.0001 && (even || g.resting) {
                     g.sent = body.pos;
                     moves.push((id, body.pos, body.on_ground));
                 }
@@ -5683,6 +5719,9 @@ impl Server {
         let framed: HashMap<i64, Vec<u8>> = moves.iter().map(|(id, pos, on_ground)| (*id, bedrock::frame_packet(bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(*id, *pos, 0.0, 0.0, 0.0, *on_ground)))).collect();
         let mut out: Vec<(SocketAddr, Vec<u8>, bool)> = Vec::new();
         for (addr, c) in self.clients.iter() {
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             let mut mine: Vec<u8> = Vec::new();
             if c.items_seen.len() < framed.len() {
                 for id in &c.items_seen {
@@ -10385,6 +10424,10 @@ impl Server {
         self.portals_tick();
         self.using_tick();
         self.watch_memory();
+        // Les jeux qui ne suivent plus, d'après les fils du réseau
+        if self.tick % 4 == 0 {
+            self.slow = self.nether.as_ref().map(|n| n.slow_sessions()).unwrap_or_default();
+        }
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
             self.move_ground_items();
@@ -10403,19 +10446,25 @@ impl Server {
             if self.tick % 20 == 0 {
                 self.sleep_tick();
             }
+        }
+        {
+            let _t = timings::scope("Tick — projectiles et potions");
             self.shots_tick();
             self.potions_tick();
-            if self.tick % 2 == 0 {
-                self.orb_tick();
-                self.fall_tick();
-            }
-            if self.tick % 5 == 0 {
-                self.decay_tick();
-            }
-            if self.tick % 10 == 0 {
-                self.sync_beds();
-                self.sync_decor();
-            }
+        }
+        if self.tick % 2 == 0 {
+            let _t = timings::scope("Tick — orbes d'expérience et blocs qui tombent");
+            self.orb_tick();
+            self.fall_tick();
+        }
+        if self.tick % 5 == 0 {
+            let _t = timings::scope("Tick — feuilles qui dépérissent");
+            self.decay_tick();
+        }
+        if self.tick % 10 == 0 {
+            let _t = timings::scope("Tick — lits et décor montrés aux joueurs");
+            self.sync_beds();
+            self.sync_decor();
         }
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");

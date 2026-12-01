@@ -45,7 +45,7 @@ const MAX_PENDING: usize = 64;
 /// Datagrammes lus au plus par passage.
 const MAX_READS: usize = 4096;
 /// Données en attente d'envoi tolérées par joueur avant de couper la liaison.
-const MAX_OUTBOUND: usize = 16 * 1024 * 1024;
+const MAX_OUTBOUND: usize = 6 * 1024 * 1024;
 /// Fils qui préparent les nouvelles sessions.
 const PREPARE_THREADS: usize = 2;
 /// Au-delà, une préparation est abandonnée (fil bloqué) et le joueur reçoit un refus.
@@ -485,6 +485,12 @@ impl NetherNet {
         let queued: usize = self.peers.values().map(|p| p.outbound_bytes).sum();
         let worst = self.peers.values().map(|p| p.outbound_bytes).max().unwrap_or(0);
         (self.peers.len(), waiting, self.preparing.len(), oldest, queued, worst)
+    }
+
+    /// Sessions dont la file d'envoi dépasse `floor` octets, avec la taille de cette file :
+    /// celles dont le jeu ne suit plus (voir `NetherNetHandle::slow_sessions`).
+    pub fn backlogs(&self, floor: usize) -> Vec<(SocketAddr, usize)> {
+        self.peers.iter().filter(|(_, p)| p.outbound_bytes > floor).map(|(k, p)| (*k, p.outbound_bytes)).collect()
     }
 
     pub fn is_empty(&self) -> bool {
