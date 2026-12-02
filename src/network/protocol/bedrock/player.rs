@@ -161,38 +161,61 @@ pub fn player_list_add(players: &[ListedPlayer]) -> Vec<u8> {
         w.string(""); // identifiant de chat de la plateforme
         w.u8(0);
         w.i32(8); // plateforme, comme dans le paquet d'apparition
-        // --- skin ---
-        w.string(&skin.id);
-        bytes(&mut w, &skin.patch);
-        w.u32(skin.width);
-        w.u32(skin.height);
-        bytes(&mut w, &skin.data);
-        w.varu32(0); // animations du visage : aucune
-        w.u32(skin.cape_width);
-        w.u32(skin.cape_height);
-        bytes(&mut w, &skin.cape);
-        bytes(&mut w, &skin.geometry);
-        bytes(&mut w, &skin.engine_version);
-        bytes(&mut w, &skin.animation_data);
-        w.string(&skin.cape_id);
-        w.string(&skin.id); // identifiant complet : le même, comme dans le relevé
-        w.u8(skin.wide_arms as u8);
-        w.u32(skin.colour);
-        w.varu32(0); // pièces du personnage
-        w.varu32(0); // teintes
-        w.bool(skin.premium);
-        w.bool(skin.persona);
-        w.bool(skin.cape_on_classic);
-        w.bool(false); // utilisateur principal
-        w.bool(false); // apparence imposée
-        w.string("true"); // texte relevé tel quel
-        w.string(&skin.profile_hash);
-        // --- fin du skin ---
+        write_skin(&mut w, skin);
         w.bool(false); // enseignant
         w.bool(false); // hôte
         w.bool(false); // second joueur du même appareil
         w.u32(*colour); // couleur du joueur dans la liste
     }
+    w.0
+}
+
+/// Apparence d'un joueur, telle que la portent la liste des joueurs et le paquet de skin.
+fn write_skin(w: &mut W, skin: &crate::player::Skin) {
+    w.string(&skin.id);
+    bytes(w, &skin.patch);
+    w.u32(skin.width);
+    w.u32(skin.height);
+    bytes(w, &skin.data);
+    w.varu32(0); // animations du visage : aucune
+    w.u32(skin.cape_width);
+    w.u32(skin.cape_height);
+    bytes(w, &skin.cape);
+    bytes(w, &skin.geometry);
+    bytes(w, &skin.engine_version);
+    bytes(w, &skin.animation_data);
+    w.string(&skin.cape_id);
+    w.string(&skin.id); // identifiant complet : le même, comme dans le relevé
+    w.u8(skin.wide_arms as u8);
+    w.u32(skin.colour);
+    w.varu32(0); // pièces du personnage
+    w.varu32(0); // teintes
+    w.bool(skin.premium);
+    w.bool(skin.persona);
+    w.bool(skin.cape_on_classic);
+    w.bool(false); // utilisateur principal
+    w.bool(false); // apparence imposée
+    w.string("true"); // texte relevé tel quel
+    w.string(&skin.profile_hash);
+}
+
+/// Change l'apparence d'un joueur déjà connu du jeu, sans le faire réapparaître : un joueur
+/// de sa liste (sous l'identifiant qu'il y porte), ou le joueur lui-même (sous l'identifiant
+/// que son jeu se donne, voir `crypto::player_uuid`). Disposition du protocole 2225 :
+/// l'identifiant écrit en deux moitiés retournées, le skin, puis deux noms laissés vides.
+pub const ID_PLAYER_SKIN: u32 = 93;
+pub fn player_skin(uuid: &[u8; 16], listed: bool, skin: &crate::player::Skin) -> Vec<u8> {
+    let mut w = W::default();
+    if listed {
+        // (celui de la liste est déjà dans l'ordre du réseau : il y est écrit tel quel)
+        w.0.extend_from_slice(uuid);
+    } else {
+        w.0.extend(uuid[..8].iter().rev());
+        w.0.extend(uuid[8..].iter().rev());
+    }
+    write_skin(&mut w, skin);
+    w.string(""); // nouveau nom du skin
+    w.string(""); // ancien nom
     w.0
 }
 
@@ -312,6 +335,98 @@ pub fn animate_critical(id: i64) -> Vec<u8> {
 /// Voile d'attente sur un objet (la corne de chèvre, sept secondes). Paquet 176 de la
 /// documentation de Mojang (PlayerStartItemCooldownPacket) : famille d'objets, durée en ticks.
 pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 176;
+
+/// Un son joué chez le joueur, par son nom dans les packs de ressources (« random.orb »,
+/// « mob.wolf.bark »…) : nom, position (en huitièmes de bloc), volume, hauteur.
+pub const ID_PLAY_SOUND: u32 = 86;
+pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(name);
+    for v in [pos.0, pos.1, pos.2] {
+        w.vari32((v * 8.0).round() as i32);
+    }
+    w.f32(volume);
+    w.f32(pitch);
+    w.vari32(0); // pas de répétition
+    w.bool(false); // portée ordinaire
+    w.bool(false); // pas de poignée pour l'arrêter
+    w.bool(false); // depuis le début du son
+    w.0
+}
+
+/// Tableau des scores sur le côté de l'écran. Un « objectif » (ici toujours `basalt`) est
+/// affiché dans la zone `sidebar`, puis rempli de lignes : chacune est un faux joueur dont le
+/// nom est le texte, et le score son rang (1 en haut, tri croissant).
+pub const ID_REMOVE_OBJECTIVE: u32 = 106;
+pub const ID_SET_DISPLAY_OBJECTIVE: u32 = 107;
+pub const ID_SET_SCORE: u32 = 108;
+pub fn remove_objective(objective: &str) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(objective);
+    w.0
+}
+pub fn set_display_objective(slot: &str, objective: &str, title: &str) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(slot);
+    w.string(objective);
+    w.string(title);
+    w.string("dummy");
+    w.vari32(0); // tri croissant
+    w.0
+}
+pub fn set_score_lines(objective: &str, lines: &[&str]) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu32(lines.len() as u32);
+    for (i, line) in lines.iter().enumerate() {
+        w.varu32(3); // faux joueur : un simple texte
+        w.string("changefakeplayer");
+        w.vari64(i as i64 + 1); // numéro de la ligne
+        w.string(objective);
+        w.0.extend_from_slice(&(i as i32 + 1).to_le_bytes()); // score : son rang
+        w.string(line);
+    }
+    w.0
+}
+
+/// Barre de boss en haut de l'écran, accrochée au joueur lui-même (`id` : le sien), ce qui
+/// la garde affichée où qu'il aille. `show` : titre, remplissage de 0 à 1, couleur (0 rose,
+/// 1 bleu, 2 rouge, 3 vert, 4 jaune, 5 violet, 6 blanc). `hide` la retire.
+pub const ID_BOSS_EVENT: u32 = 74;
+pub fn boss_show(id: i64, title: &str, progress: f32, color: u32) -> Vec<u8> {
+    boss_event(id, 0, title, progress, color as u8)
+}
+pub fn boss_hide(id: i64) -> Vec<u8> {
+    boss_event(id, 2, "", 0.0, 0)
+}
+/// (tous les champs sont écrits quel que soit le type : 0 affiche, 2 retire)
+fn boss_event(id: i64, kind: u8, title: &str, progress: f32, color: u8) -> Vec<u8> {
+    let mut w = W::default();
+    w.vari64(id);
+    w.u8(kind);
+    w.string(title);
+    w.string(title); // titre filtré
+    w.f32(progress);
+    w.u8(color);
+    w.u8(0); // barre pleine, sans crans
+    w.0
+}
+
+/// Titre à l'écran. `kind` : 0 efface, 2 titre, 3 sous-titre, 4 barre d'action, 5 durées
+/// (apparition, maintien, disparition, en ticks). Les trois derniers champs (identifiant Xbox,
+/// identifiant de plateforme, texte filtré) restent vides.
+pub const ID_SET_TITLE: u32 = 88;
+pub fn set_title(kind: i32, text: &str, fade_in: i32, stay: i32, fade_out: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.vari32(kind);
+    w.string(text);
+    w.vari32(fade_in);
+    w.vari32(stay);
+    w.vari32(fade_out);
+    w.string("");
+    w.string("");
+    w.string("");
+    w.0
+}
 pub fn item_cooldown(category: &str, ticks: i32) -> Vec<u8> {
     let mut w = W::default();
     w.string(category);

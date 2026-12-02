@@ -1519,6 +1519,10 @@ pub(super) struct Mob {
     owner_id: i64,
     sitting: bool,
     following: bool,
+    /// Joueur qu'un plugin lui fait suivre (familier)
+    leader: Option<String>,
+    /// Mise en selle par un plugin : son cavalier la dirige, quelle que soit son espèce
+    plugin_ridden: bool,
     /// Loup : sa cible, ticks avant la prochaine morsure
     attack: Option<Prey>,
     bite_in: u32,
@@ -1639,6 +1643,10 @@ impl Mob {
         if self.species == Species::Wolf && matches!(self.attack, Some(Prey::Player(_))) {
             f |= bedrock::FLAG_ANGRY;
         }
+        // Montée par la volonté d'un plugin : dirigée par son cavalier, sellée ou non
+        if self.plugin_ridden {
+            f |= bedrock::FLAG_WASD_CONTROLLED;
+        }
         if self.saddled {
             f |= bedrock::FLAG_SADDLED;
             // Apprivoisée et sellée : son cavalier la dirige (saut chargé du cheval)
@@ -1693,7 +1701,7 @@ impl Mob {
     }
     /// Dirigée par son cavalier (le jeu de celui-ci la déplace)
     fn driven_by_rider(&self) -> bool {
-        self.rider.is_some() && self.tamed && self.saddled && self.species.steerable()
+        self.rider.is_some() && (self.plugin_ridden || (self.tamed && self.saddled && self.species.steerable()))
     }
     /// Slime : sa taille (1, 2 ou 4).
     fn slime_size(&self) -> f32 {
@@ -1855,6 +1863,8 @@ pub(super) struct MobRecord {
     pub kinds: Vec<(u8, String, u16, u16, u64, String, Vec<String>)>,
     /// Loup apprivoisé : son maître, assis
     pub owner: Option<String>,
+    /// Joueur qu'un plugin lui fait suivre (familier)
+    pub leader: Option<String>,
     pub sitting: bool,
     /// Villageois : là où il vit
     pub home: Option<(f32, f32, f32)>,
@@ -1901,6 +1911,10 @@ impl MobRecord {
             ("horns".into(), Json::Num(self.horns as f64)),
             ("owner".into(), match &self.owner {
                 Some(o) => Json::Str(o.clone()),
+                None => Json::Null,
+            }),
+            ("leader".into(), match &self.leader {
+                Some(l) => Json::Str(l.clone()),
                 None => Json::Null,
             }),
             ("sitting".into(), Json::Bool(self.sitting)),
@@ -1970,6 +1984,7 @@ impl MobRecord {
             chested: v.get("chested").and_then(|s| s.as_bool()).unwrap_or(false),
             horns: num("horns").unwrap_or(2.0).clamp(0.0, 2.0) as u8,
             owner: v.get("owner").and_then(|o| o.as_str()).filter(|o| !o.is_empty() && o.len() <= 64).map(|o| o.to_string()),
+            leader: v.get("leader").and_then(|o| o.as_str()).filter(|o| !o.is_empty() && o.len() <= 32).map(|o| o.to_string()),
             sitting: v.get("sitting").and_then(|s| s.as_bool()).unwrap_or(false),
             home: v.get("home").and_then(|k| k.as_arr()).and_then(|k| match k {
                 [x, y, z] => Some((x.as_f64()? as f32, y.as_f64()? as f32, z.as_f64()? as f32)),
@@ -2047,6 +2062,7 @@ impl Mob {
             chested: self.chested,
             horns: self.horns,
             owner: self.owner.clone(),
+            leader: self.leader.clone(),
             sitting: self.sitting,
             home: self.home,
             trade_xp: self.trade_xp,
@@ -3055,6 +3071,8 @@ impl Server {
             owner_id: -1,
             sitting: false,
             following: false,
+            leader: None,
+            plugin_ridden: false,
             attack: None,
             bite_in: 0,
             refresh: false,
@@ -3619,7 +3637,9 @@ impl Server {
                 m.tilt += (want - m.tilt) * 0.1;
             }
             let moved = (m.pos.0 - m.sent.0).abs() + (m.pos.1 - m.sent.1).abs() + (m.pos.2 - m.sent.2).abs() > 0.01 || (m.yaw - m.sent_yaw).abs() > 3.0 || (m.tilt - m.sent_tilt).abs() > 3.0;
-            if moved {
+            // (au-delà de 200 joueurs, une position sur trois : chacune part chez tous ceux qui
+            // voient la créature, et le jeu la fait glisser de l'une à l'autre)
+            if moved && (self.clients.len() <= 200 || (self.tick.wrapping_add(m.id as u64)) % 3 == 0) {
                 m.sent = m.pos;
                 m.sent_yaw = m.yaw;
                 m.sent_tilt = m.tilt;
@@ -3947,7 +3967,27 @@ impl Server {
         } else {
             None
         };
-        if let Some(h) = leash_to.filter(|h| (h.0 - m.pos.0).powi(2) + (h.2 - m.pos.2).powi(2) > LEASH_SOFT * LEASH_SOFT) {
+        // Familier d'un plugin : sur les talons de son joueur, et de retour près de lui s'il
+        // est distancé
+        let led = m.leader.as_deref().and_then(|l| {
+            self.clients.values().find(|c| c.joined && c.dead.is_none() && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(l)).unwrap_or(false)).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+        });
+        if let Some(p) = led {
+            let d2 = (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2);
+            if d2 > 24.0 * 24.0 || (p.1 - m.pos.1).abs() > 10.0 {
+                m.pos = (p.0 + 1.0, p.1, p.2 + 1.0);
+                m.vel = (0.0, 0.0, 0.0);
+                m.sent = (f32::MAX, 0.0, 0.0);
+                m.target = None;
+                m.path.clear();
+            } else if d2 > 3.0 * 3.0 {
+                m.target = Some((p.0, p.2));
+                stop_at = 2.5;
+                speed = ground_speed(attr * 1.3);
+            } else {
+                m.target = None;
+            }
+        } else if let Some(h) = leash_to.filter(|h| (h.0 - m.pos.0).powi(2) + (h.2 - m.pos.2).powi(2) > LEASH_SOFT * LEASH_SOFT) {
             // En laisse, trop loin de celui qui la tient : elle le rejoint (tirée fort au-delà
             // de 6 blocs)
             let d = ((h.0 - m.pos.0).powi(2) + (h.2 - m.pos.2).powi(2)).sqrt();
@@ -5396,7 +5436,7 @@ impl Server {
         }
         for c in self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator()) {
             let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
-            grid.entry(cell(feet)).or_default().push((c.id, feet, 0.6, 1.8));
+            grid.entry(cell(feet)).or_default().push((c.id, feet, 0.6 * c.scale, 1.8 * c.scale));
         }
         grid
     }
@@ -6302,6 +6342,54 @@ impl Server {
                     self.send_to_viewers(id, bedrock::ID_UPDATE_ATTRIBUTES, &bedrock::health_attribute(id, now, max));
                 }
             }
+            "teleport" => {
+                let v: Vec<f32> = value.split('\t').filter_map(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).collect();
+                let [x, y, z] = v[..] else { return Err("teleport attend x, y, z".into()) };
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.pos = (x, y, z);
+                    m.vel = (0.0, 0.0, 0.0);
+                    m.target = None;
+                    m.path.clear();
+                    // (renvoyée à ceux qui la voient au prochain tick)
+                    m.sent = (f32::MAX, 0.0, 0.0);
+                }
+                self.mobs_dirty = true;
+            }
+            // Un joueur en selle (ou personne : le cavalier descend)
+            "ride" => {
+                let rider = self.mobs.get(&id).and_then(|m| m.rider);
+                match self.addr_of(value) {
+                    Some(addr) if rider.is_none() => {
+                        if self.clients.get(&addr).map(|c| c.riding.is_some()).unwrap_or(false) {
+                            self.dismount(&addr);
+                        }
+                        // (dirigée par son cavalier, et pas de dressage : elle ne le jette pas)
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.plugin_ridden = true;
+                        }
+                        self.mount_mob(&addr, id);
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.plugin_ridden = m.rider.is_some();
+                            m.tame_in = 0;
+                        }
+                        self.mob_changed(id);
+                    }
+                    Some(_) => return Err("cette créature a déjà un cavalier".into()),
+                    None if value.is_empty() => {
+                        if let Some(addr) = rider {
+                            self.dismount(&addr);
+                        }
+                    }
+                    None => return Err(format!("joueur « {} » introuvable", crate::log::clean(value, 32))),
+                }
+            }
+            "follow" => {
+                let leader: String = value.chars().filter(|c| !c.is_control()).take(32).collect();
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.leader = (!leader.is_empty()).then_some(leader);
+                    m.target = None;
+                }
+            }
             "name" => {
                 let label: String = value.chars().filter(|c| !c.is_control()).take(64).collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
@@ -6608,6 +6696,8 @@ impl Server {
             return false;
         }
         let Some(title) = self.mobs.get(&id).filter(|m| matches!(m.species, Species::Villager | Species::WanderingTrader) && !m.baby() && m.dead.is_none() && m.asleep.is_none()).and_then(|m| villager_title(trade_job(m))) else { return false };
+        // (un clic sur une créature alors qu'un écran serait ouvert : le jeu ne le montre pas)
+        self.forget_stale_screen(addr);
         if self.refused_extras.contains(&bedrock::ID_UPDATE_TRADE) || self.clients.get(addr).map(|c| c.inv.open_window != 0).unwrap_or(true) {
             return false;
         }
@@ -8163,6 +8253,7 @@ impl Server {
         }
         if let Some(m) = self.mobs.get_mut(&mob) {
             m.rider = None;
+            m.plugin_ridden = false;
             m.tame_in = 0;
             m.sent = (f32::MAX, 0.0, 0.0); // position renvoyée à tous au prochain tick
             // En l'air : c'est le serveur qui la fait retomber, à partir d'ici
@@ -8723,6 +8814,7 @@ impl Server {
             m.chested = r.chested;
             m.horns = r.horns;
             m.owner = r.owner;
+            m.leader = r.leader;
             m.sitting = r.sitting;
             if r.home.is_some() {
                 m.home = r.home;
@@ -9268,6 +9360,7 @@ mod tests {
             // (une épée usée, enchantée et nommée rangée dans le coffre : rien ne se perd)
             kinds: vec![(6, "diamond_sword".into(), 0, 120, crate::item::Ench(0).with(9, 5).with(17, 3).0, "§bLame".into(), vec!["ligne 1".into()])],
             owner: None,
+            leader: Some("Alex".into()),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
             trade_xp: 75,

@@ -438,7 +438,18 @@ local function labelled(item, options, usage)
   for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
     lore[#lore + 1] = clean(line)
   end
-  return item .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+  -- Enchantements : { sharpness = 3, unbreaking = 1 } (noms du jeu, niveau de 1 à 31)
+  local enchants = {}
+  if options.enchants ~= nil then
+    if type(options.enchants) ~= "table" then error(usage .. " : enchants est une table, par exemple { sharpness = 3 }", 3) end
+    for name, level in pairs(options.enchants) do
+      if type(name) == "string" and name:match("^[%l_]+$") then
+        enchants[#enchants + 1] = name .. "=" .. math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+      end
+    end
+    table.sort(enchants)
+  end
+  return item .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31") .. "\t" .. table.concat(enchants, ",")
 end
 -- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
 -- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
@@ -446,6 +457,105 @@ function Player:give(item, count, options) pdo(self.name, "give", labelled(tostr
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
+-- Particule visible de ce joueur seulement : joueur:spawnParticle("minecraft:heart_particle") à
+-- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources.
+function Player:spawnParticle(name, x, y, z)
+  if type(name) ~= "string" or name == "" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+  if x == nil then
+    local px, py, pz = self:getPosition()
+    x, y, z = px, py, pz
+  end
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+  pdo(self.name, "particle", name, x, y, z)
+end
+-- Son entendu de ce joueur seulement : joueur:playSound("random.orb"), avec au besoin le volume
+-- (1), la hauteur (1) et l'endroit (là où il est). Les noms sont ceux des packs de ressources.
+function Player:playSound(name, volume, pitch, x, y, z)
+  if type(name) ~= "string" or name == "" then error("joueur:playSound(nom, volume, hauteur, x, y, z)", 2) end
+  volume, pitch = tonumber(volume) or 1, tonumber(pitch) or 1
+  if type(x) == "number" and type(y) == "number" and type(z) == "number" then
+    pdo(self.name, "sound", name, volume, pitch, x, y, z)
+  else
+    pdo(self.name, "sound", name, volume, pitch)
+  end
+end
+-- Titre au milieu de l'écran : joueur:sendTitle("Bienvenue", "sur le serveur"), et au besoin les
+-- durées en secondes : { fadeIn = 0.5, stay = 3.5, fadeOut = 1 }
+function Player:sendTitle(title, subtitle, times)
+  if type(title) ~= "string" then error("joueur:sendTitle(titre, sous-titre, durées)", 2) end
+  times = type(times) == "table" and times or {}
+  local ticks = function(v, default) return math.floor((tonumber(v) or default) * 20 + 0.5) end
+  local text = (title:gsub("[\t\r\n]", " ")) .. "\t" .. (tostring(subtitle or ""):gsub("[\t\r\n]", " "))
+  pdo(self.name, "title", text, ticks(times.fadeIn, 0.5), ticks(times.stay, 3.5), ticks(times.fadeOut, 1))
+end
+-- Texte au-dessus de la barre d'objets : joueur:sendActionBar("+5 pièces")
+function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):gsub("[\t\r\n]", " "))) end
+-- Efface le titre affiché
+function Player:clearTitle() pdo(self.name, "cleartitle", "") end
+-- Armure portée : joueur:getArmor() rend { helmet = "minecraft:iron_helmet", chestplate = "", … }
+-- (texte vide : rien dans la case)
+local armor_slots = { helmet = 0, chestplate = 1, leggings = 2, boots = 3 }
+function Player:getArmor()
+  local raw = pget(self.name, "armor") or "\n\n\n"
+  local parts = {}
+  for piece in (raw .. "\n"):gmatch("(.-)\n") do parts[#parts + 1] = piece end
+  return { helmet = parts[1] or "", chestplate = parts[2] or "", leggings = parts[3] or "", boots = parts[4] or "" }
+end
+-- Pose une pièce d'armure : joueur:setArmor("helmet", "minecraft:golden_helmet", { name = "§6Couronne" }) ;
+-- sans objet, la case se vide. Cases : helmet, chestplate, leggings, boots. Ce qui s'y trouvait
+-- est remplacé.
+function Player:setArmor(slot, item, options)
+  local index = armor_slots[tostring(slot)]
+  if not index then error("joueur:setArmor(\"helmet\" | \"chestplate\" | \"leggings\" | \"boots\", objet, options)", 2) end
+  pdo(self.name, "armor", labelled(item and tostring(item) or "", options, "joueur:setArmor(case, objet, options)"), index)
+end
+-- Taille du joueur à l'écran : joueur:setScale(0.5) le rend deux fois plus petit, 1 le remet
+-- à sa taille (de 0,1 à 10). Sa zone de coups suit sa taille ; sa portée ne change pas.
+function Player:setScale(scale)
+  if type(scale) ~= "number" or scale <= 0 then error("joueur:setScale(nombre positif)", 2) end
+  pdo(self.name, "scale", "", scale)
+end
+-- Tableau sur le côté de l'écran : joueur:setSidebar("§6Mon serveur", { "Pièces : 12", "Rang : VIP" })
+-- (15 lignes au plus, toutes différentes) ; joueur:clearSidebar() le retire.
+function Player:setSidebar(title, lines)
+  if type(title) ~= "string" or type(lines) ~= "table" then error("joueur:setSidebar(titre, lignes)", 2) end
+  local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
+  local parts = { clean(title) }
+  for i = 1, math.min(#lines, 15) do parts[#parts + 1] = clean(lines[i]) end
+  pdo(self.name, "sidebar", table.concat(parts, "\t"))
+end
+function Player:clearSidebar() pdo(self.name, "clearsidebar", "") end
+-- Barre en haut de l'écran : joueur:setBossBar("§dÉvénement", 0.75, "purple") — remplissage de
+-- 0 à 1, couleur parmi pink, blue, red, green, yellow, purple, white. joueur:clearBossBar() la retire.
+local boss_colors = { pink = 0, blue = 1, red = 2, green = 3, yellow = 4, purple = 5, white = 6 }
+function Player:setBossBar(title, progress, color)
+  if type(title) ~= "string" then error("joueur:setBossBar(titre, remplissage, couleur)", 2) end
+  local c = boss_colors[tostring(color or "purple")]
+  if not c then error("joueur:setBossBar : couleur parmi pink, blue, red, green, yellow, purple, white", 2) end
+  pdo(self.name, "bossbar", (title:gsub("[%c]", " ")), tonumber(progress) or 1, c)
+end
+function Player:clearBossBar() pdo(self.name, "clearbossbar", "") end
+-- Apparence. Les fichiers sont dans resources/ du plugin :
+--   joueur:setSkin("roi")              resources/skins/roi.png (64 × 32, 64 × 64 ou 128 × 128)
+--   joueur:setSkin("roi", { slim = true })   bras fins
+--   une forme resources/skins/roi.geo.json à côté de l'image donne un personnage sur mesure
+--   joueur:setCape("rouge")            resources/capes/rouge.png (64 × 32)
+--   joueur:resetSkin()                 rend au joueur le skin et la cape de son jeu
+local function look_file(folder, name, usage)
+  if type(name) ~= "string" or not name:match("^[%w_%-]+$") or #name > 64 then
+    error(usage .. " : nom fait de lettres, chiffres, _ et - (le fichier, sans .png)", 3)
+  end
+  return res .. "/" .. folder .. "/" .. name
+end
+function Player:setSkin(name, options)
+  if options ~= nil and type(options) ~= "table" then error("joueur:setSkin(nom, { slim = true })", 2) end
+  pdo(self.name, "skin", look_file("skins", name, "joueur:setSkin(nom)"), (options and options.slim) and 1 or 0)
+end
+function Player:setCape(name) pdo(self.name, "cape", look_file("capes", name, "joueur:setCape(nom)")) end
+function Player:resetSkin() pdo(self.name, "resetskin", "") end
+-- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
+-- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
+function Player:getXuid() return pget(self.name, "xuid") or "" end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
 -- Angle vertical du regard : négatif vers le haut, positif vers le bas.
@@ -869,7 +979,12 @@ local EVENTS = {
   PlayerLoginEvent = { cancellable = true, fields = { { "player", "player" }, { "kickMessage", "string", true } } },
   PlayerJoinEvent = { fields = { { "player", "player" }, { "joinMessage", "string", true } } },
   PlayerQuitEvent = { fields = { { "player", "player" }, { "quitMessage", "string", true }, { "quitReason", "string" } } },
-  PlayerChatEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
+  PlayerChatEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true }, { "format", "string", true } } },
+  PlayerToggleSneakEvent = { fields = { { "player", "player" }, { "sneaking", "boolean" } } },
+  PlayerJumpEvent = { fields = { { "player", "player" } } },
+  PlayerMoveEvent = { fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
+  NpcInteractEvent = { fields = { { "player", "player" }, { "npc", "string" }, { "action", "string" } } },
+  PluginMessageEvent = { fields = { { "sender", "string" }, { "channel", "string" }, { "data", "string" } } },
   PlayerCommandPreprocessEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
   ServerCommandEvent = { cancellable = true, fields = { { "command", "string", true } } },
   BlockBreakEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "drops", "drops", true } } },
@@ -1021,6 +1136,23 @@ function World:getPlayers()
   end
   return list
 end
+-- Particule ou son pour tous les joueurs de ce monde à moins de 64 blocs :
+-- monde:spawnParticle("minecraft:heart_particle", x, y, z) ; monde:playSound("random.orb", x, y, z, volume, hauteur)
+local function nearby(world, x, y, z, usage)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error(usage, 3) end
+  local list = {}
+  for _, p in ipairs(world:getPlayers()) do
+    local px, py, pz = p:getPosition()
+    if px and (px - x) ^ 2 + (py - y) ^ 2 + (pz - z) ^ 2 <= 64 * 64 then list[#list + 1] = p end
+  end
+  return list
+end
+function World:spawnParticle(name, x, y, z)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z)")) do p:spawnParticle(name, x, y, z) end
+end
+function World:playSound(name, x, y, z, volume, pitch)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:playSound(nom, x, y, z, volume, hauteur)")) do p:playSound(name, volume, pitch, x, y, z) end
+end
 -- Créature ou PNJ placé dans ce monde (voir server.entities.spawn et server.spawnNpc)
 function World:spawnEntity(name, x, y, z) use_world(self.name) use_world_guard(server.entities.spawn, name, x, y, z) end
 function World:spawnNpc(name, x, y, z) use_world(self.name) use_world_guard(server.spawnNpc, name, x, y, z) end
@@ -1039,6 +1171,28 @@ function server.getWorld(name)
   return nil
 end
 server._block, server._blocks, server._setblocks, server._useworld = nil, nil, nil, nil
+
+-- Un message pour les autres plugins : tous ceux qui écoutent PluginMessageEvent le reçoivent au
+-- tick suivant (event:getSender(), event:getChannel(), event:getData()). Le contenu est un texte :
+-- à vous de choisir sa forme (« pseudo;montant » par exemple).
+function server.sendPluginMessage(channel, data)
+  if type(channel) ~= "string" or channel == "" or #channel > 64 then error("server.sendPluginMessage(canal, texte) : canal de 1 à 64 caractères", 2) end
+  data = tostring(data == nil and "" or data)
+  if #data > 16384 then error("server.sendPluginMessage(canal, texte) : 16 384 caractères au plus", 2) end
+  modify("plugin-message", channel, "", data)
+end
+-- Apparence d'un PNJ : server.setNpcSkin("Garde", "roi") prend resources/skins/roi.png (et
+-- roi.geo.json s'il existe) ; server.setNpcSkin("Garde") lui rend l'apparence par défaut.
+function server.setNpcSkin(npc, name, options)
+  if type(npc) ~= "string" or npc == "" then error("server.setNpcSkin(pnj, skin)", 2) end
+  if name == nil then return modify("npc-skin", npc, "", "") end
+  modify("npc-skin", npc, (type(options) == "table" and options.slim) and "1" or "0", look_file("skins", name, "server.setNpcSkin(pnj, skin)"))
+end
+-- Lance une commande comme depuis la console : server.dispatchCommand("give Steve diamond 3")
+function server.dispatchCommand(line)
+  if type(line) ~= "string" or line == "" then error("server.dispatchCommand(commande)", 2) end
+  modify("command", (line:gsub("[%c]", " ")), "", "")
+end
 
 -- Créature (animal, villageois, créature créée par un plugin) telle qu'un événement la donne.
 -- C'est un instantané : ses valeurs sont celles du moment de l'événement.
@@ -1059,6 +1213,29 @@ function Creature:kill() modify("mob-act", string.format("%d", self.id), "kill",
 function Creature:setHealth(value)
   if type(value) ~= "number" or value <= 0 then error("creature:setHealth(nombre positif)", 2) end
   modify("mob-act", string.format("%d", self.id), "health", tostring(value))
+end
+-- Déplace la créature : creature:teleport(x, y, z)
+function Creature:teleport(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("creature:teleport(x, y, z)", 2) end
+  modify("mob-act", string.format("%d", self.id), "teleport", string.format("%.3f\t%.3f\t%.3f", x, y, z))
+end
+-- Familier : la créature suit ce joueur (creature:follow(joueur)) et réapparaît près de lui si
+-- elle est distancée ; sans joueur, elle reprend sa vie. Enregistré avec la créature.
+function Creature:follow(player)
+  local name = ""
+  if player ~= nil then
+    name = type(player) == "table" and player.name or tostring(player)
+  end
+  modify("mob-act", string.format("%d", self.id), "follow", (tostring(name):gsub("[%c]", "")))
+end
+-- Monture : creature:setRider(joueur) met ce joueur en selle, creature:setRider(nil) le fait
+-- descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage.
+function Creature:setRider(player)
+  local name = ""
+  if player ~= nil then
+    name = type(player) == "table" and player.name or tostring(player)
+  end
+  modify("mob-act", string.format("%d", self.id), "ride", (tostring(name):gsub("[%c]", "")))
 end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
@@ -1111,6 +1288,8 @@ for name, spec in pairs(EVENTS) do
       end
       return v
     end
+    -- (un oui/non se lit aussi avec « is » : event:isSneaking())
+    if kind == "boolean" then class["is" .. capital(field)] = class["get" .. capital(field)] end
     if writable then
       class["set" .. capital(field)] = function(self, a, b, c)
         if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 2) end

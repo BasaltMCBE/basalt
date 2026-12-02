@@ -711,6 +711,18 @@ fn section_of(blocks: &[u32]) -> (Section, bool) {
 }
 
 impl Stored {
+    /// Bloc de ce chunk enregistré (position locale, `y` absolu) ; `air` là où rien n'est rangé.
+    pub fn get(&self, x: usize, y: i32, z: usize, air: u32) -> u32 {
+        if y < MIN_Y {
+            return air;
+        }
+        let dy = (y - MIN_Y) as usize;
+        match self.sections.get(dy >> 4) {
+            Some(Some(s)) => s.get(x, dy & 15, z),
+            _ => air,
+        }
+    }
+
     /// Pose ce chunk enregistré sur une colonne (générée, ou vide pour un monde venu du jeu).
     pub fn apply(self, column: &mut Column, air: u32) {
         for (s, section) in self.sections.into_iter().enumerate() {

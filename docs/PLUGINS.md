@@ -409,6 +409,131 @@ vide s'il n'en a pas), `joueur:getItemInHandLore()` (ses lignes de description, 
 `joueur:getYaw()`, `joueur:getPitch()`, et `joueur:getDirection()` qui renvoie le décalage
 `dx, dy, dz` de la direction regardée parmi les six.
 
+### Particules, sons, titres et armure
+
+De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièces d'armure.
+
+| | | |
+|---|---|---|
+| Particule | `joueur:spawnParticle(nom, x, y, z)` | visible de ce joueur seulement ; sans position, à ses pieds |
+| | `monde:spawnParticle(nom, x, y, z)` | pour tous les joueurs du monde à moins de 64 blocs |
+| Son | `joueur:playSound(nom, volume, hauteur, x, y, z)` | entendu de ce joueur seulement ; volume et hauteur valent 1, la position est la sienne |
+| | `monde:playSound(nom, x, y, z, volume, hauteur)` | pour tous les joueurs du monde à moins de 64 blocs |
+| Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
+| | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
+| | `joueur:clearTitle()` | efface le titre affiché |
+| Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
+| | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
+| Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
+
+Les noms de particules et de sons sont ceux des packs de ressources du jeu
+(`minecraft:heart_particle`, `minecraft:villager_happy`, `random.orb`, `random.levelup`,
+`note.pling`…) ou des vôtres. Un nom inconnu ne fait rien.
+
+```lua
+-- Une traînée de cœurs derrière chaque joueur, deux fois par seconde
+server.everySeconds(0.5, function()
+  for _, joueur in ipairs(server.getOnlinePlayers()) do
+    local x, y, z = joueur:getPosition()
+    server.getWorld(joueur:getWorld()):spawnParticle("minecraft:heart_particle", x, y + 0.2, z)
+  end
+end)
+```
+
+`setArmor` remplace ce que le joueur portait, sans le lui rendre : gardez la pièce d'origine
+(lue avec `getArmor`) si vous voulez la remettre. Pour conserver des données par joueur d'un
+pseudo à l'autre, rangez-les sous `getXuid()` plutôt que sous `getName()`.
+
+### Objets enchantés, taille, tableau latéral
+
+`give`, `setItemInHand` et `setArmor` acceptent une option `enchants` : des noms d'enchantements
+du jeu et leur niveau. L'objet brille et l'enchantement agit vraiment.
+
+```lua
+joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharpness = 3, unbreaking = 1 } })
+```
+
+| | |
+|---|---|
+| `joueur:setScale(n)` | taille du joueur (1 : normale, de 0,1 à 10) ; sa zone de coups suit sa taille |
+| `joueur:setSidebar(titre, lignes)` | tableau sur le côté de l'écran, 15 lignes au plus, toutes différentes |
+| `joueur:clearSidebar()` | le retire |
+| `joueur:setBossBar(titre, remplissage, couleur)` | barre en haut de l'écran ; remplissage de 0 à 1 ; couleur parmi `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `white` |
+| `joueur:clearBossBar()` | la retire |
+| `joueur:setSkin(nom, { slim = true })` | donne au joueur le skin `resources/skins/<nom>.png` du plugin ; `slim` : bras fins |
+| `joueur:setCape(nom)` | lui donne la cape `resources/capes/<nom>.png` (64 × 32) |
+| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu |
+| `server.setNpcSkin(pnj, nom)` | donne un skin du plugin à un PNJ ; sans nom, l'apparence par défaut |
+
+**Skins, capes et formes.** Rangez les images dans le dossier `resources/` du plugin :
+
+```
+plugins/MonPlugin/resources/skins/roi.png        64 × 32, 64 × 64 ou 128 × 128 points
+plugins/MonPlugin/resources/skins/ange.png       image d'une forme sur mesure (512 × 512 au plus)
+plugins/MonPlugin/resources/skins/ange.geo.json  la forme, au format du jeu (Blockbench l'exporte)
+plugins/MonPlugin/resources/capes/rouge.png      64 × 32 points
+```
+
+Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage sur mesure
+(ailes, chapeau, queue…) : c'est la forme qui est employée, avec l'image comme texture.
+
+À savoir :
+
+- Le joueur voit son propre changement, comme les autres joueurs, sans que rien ne clignote.
+  Seule exception : un jeu connecté sans compte Xbox et sans identité annoncée ne voit pas le sien.
+- Un PNJ, ou un joueur dont le jeu n'avait donné aucun skin, réapparaît pour changer d'apparence.
+- Si le jeu refuse un de ces skins, le serveur les retire tous et le signale dans le journal.
+
+### Sauter, s'accroupir, parler
+
+| Événement | Écouteur | Ce qu'il donne |
+|---|---|---|
+| `PlayerToggleSneakEvent` | `onPlayerToggleSneak` | `getPlayer()`, `isSneaking()` : le joueur s'accroupit ou se relève |
+| `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
+| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
+
+| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc |
+
+`PlayerMoveEvent` ne part que lorsque le joueur change de bloc, jamais à chaque mouvement :
+c'est quelques fois par seconde pour un joueur qui marche. N'y faites rien de lourd, il est
+appelé pour tous les joueurs en mouvement.
+
+### PNJ, familiers et montures
+
+| | |
+|---|---|
+| `server.lookNpc(nom, direction, inclinaison)` | tourne le regard d'un PNJ, en degrés |
+| `NpcInteractEvent` (`onNpcInteract`) | un joueur clique ou frappe un PNJ : `getPlayer()`, `getNpc()` (son nom), `getAction()` (`"interact"` ou `"attack"`) |
+| `creature:teleport(x, y, z)` | déplace une créature |
+| `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
+| `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
+
+Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que
+vous venez de faire apparaître pour lui donner des ordres ensuite.
+
+### Parler aux autres plugins, lancer une commande
+
+`server.sendPluginMessage(canal, texte)` envoie un message à tous les plugins : ceux qui
+écoutent `PluginMessageEvent` (`onPluginMessage`) le reçoivent juste après, avec
+`getSender()` (le plugin qui l'envoie), `getChannel()` et `getData()`. Le contenu est un
+texte, à vous d'en choisir la forme. C'est ce qui permet à une boutique de demander un retrait
+à un plugin d'économie :
+
+```lua
+-- Boutique
+server.sendPluginMessage("economie:retirer", joueur:getName() .. ";50")
+
+-- Économie
+function Eco:onPluginMessage(event)
+  if event:getChannel() == "economie:retirer" then
+    local pseudo, montant = event:getData():match("^(.-);(%d+)$")
+    -- …
+  end
+end
+```
+
+`server.dispatchCommand("give Steve diamond 3")` lance une commande comme depuis la console.
+
 ### Commandes tapées en jeu
 
 Une commande de plugin se lance depuis la console, ou en jeu par un joueur (`/expulser Léa`).

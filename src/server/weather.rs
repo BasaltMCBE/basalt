@@ -135,8 +135,8 @@ impl Server {
         }
         let Some(d) = self.data.clone() else { return };
         let (air, water) = (self.world.air, self.world.generator().blocks.water);
-        let around: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos).collect();
-        for pos in around {
+        // (par zone occupée, pas par joueur : une foule ne multiplie pas le travail)
+        for pos in self.one_player_per_zone(6) {
             for _ in 0..8 {
                 let (x, z) = (pos.0.floor() as i32 + self.mob_rng.below(97) as i32 - 48, pos.2.floor() as i32 + self.mob_rng.below(97) as i32 - 48);
                 if !self.world.is_ready(x >> 4, z >> 4) {
@@ -180,6 +180,17 @@ impl Server {
     pub(super) fn under_sky(&self, (x, y, z): (i32, i32, i32)) -> bool {
         let air = self.world.air;
         self.world.is_ready(x >> 4, z >> 4) && (y + 1..crate::world::MAX_Y).all(|above| self.world.get(x, above, z) == air)
+    }
+
+    /// La position d'un joueur, pris au hasard, par zone occupée de 2^`shift` blocs de côté.
+    /// Pour ce que la météo fait « autour des joueurs » : le travail suit la surface occupée,
+    /// pas le nombre de joueurs.
+    fn one_player_per_zone(&mut self, shift: u32) -> Vec<(f32, f32, f32)> {
+        let mut zones: std::collections::BTreeMap<(i32, i32), Vec<(f32, f32, f32)>> = std::collections::BTreeMap::new();
+        for c in self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame) {
+            zones.entry(((c.pos.0.floor() as i32) >> shift, (c.pos.2.floor() as i32) >> shift)).or_default().push(c.pos);
+        }
+        zones.into_values().map(|players| players[self.mob_rng.below(players.len() as u32) as usize]).collect()
     }
 
     /// Une fois par seconde : le cycle naturel, les feux que la pluie éteint, la foudre.
@@ -233,10 +244,11 @@ impl Server {
         for id in soaked {
             self.set_mob_fire(id, 0);
         }
-        // L'orage : de temps en temps, la foudre tombe près d'un joueur
+        // L'orage : de temps en temps, la foudre tombe près des joueurs
         if self.weather.sky == Sky::Thunder && self.cfg.vanilla.lightning {
-            let around: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos).collect();
-            for pos in around {
+            // Un tirage par zone de 128 blocs occupée, pas par joueur : cent joueurs au même
+            // endroit voient le même orage qu'un seul, pas cent fois plus d'éclairs
+            for pos in self.one_player_per_zone(7) {
                 if self.mob_rng.below(12) != 0 {
                     continue;
                 }

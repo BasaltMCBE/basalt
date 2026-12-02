@@ -717,6 +717,10 @@ impl Server {
             let (yaw, pitch) = heading(s.vel);
             let packet = bedrock::move_actor_absolute(id, pos, pitch, yaw, yaw, false);
             let motion = s.kind.contains("thrown_trident").then(|| bedrock::set_actor_motion(id, s.vel));
+            // (au-delà de 200 joueurs, une position sur deux)
+            if self.clients.len() > 200 && (self.tick.wrapping_add(id as u64)) % 2 != 0 {
+                continue;
+            }
             self.send_near(pos, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
             // (le trident : sa vitesse avec sa position, le jeu ne le déplace pas sur la position seule)
             if let Some(motion) = motion.filter(|_| !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)) {

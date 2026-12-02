@@ -124,6 +124,64 @@ function Player:give(objet, quantite) end
 function Player:setItemInHand(objet, quantite) end
 ---@return string nom de l'objet tenu ("" si la main est vide)
 function Player:getItemInHand() end
+--- Particule visible de ce joueur seulement ; sans position, à ses pieds.
+---@param nom string nom de la particule ("minecraft:heart_particle")
+---@param x? number
+---@param y? number
+---@param z? number
+function Player:spawnParticle(nom, x, y, z) end
+--- Son entendu de ce joueur seulement.
+---@param nom string nom du son ("random.orb")
+---@param volume? number 1 par défaut
+---@param hauteur? number 1 par défaut
+---@param x? number
+---@param y? number
+---@param z? number
+function Player:playSound(nom, volume, hauteur, x, y, z) end
+--- Titre au milieu de l'écran.
+---@param titre string
+---@param sous_titre? string
+---@param durees? { fadeIn?: number, stay?: number, fadeOut?: number } en secondes
+function Player:sendTitle(titre, sous_titre, durees) end
+--- Texte au-dessus de la barre d'objets.
+---@param texte string
+function Player:sendActionBar(texte) end
+--- Efface le titre affiché.
+function Player:clearTitle() end
+---@return { helmet: string, chestplate: string, leggings: string, boots: string } noms des pièces portées ("" : rien)
+function Player:getArmor() end
+--- Pose une pièce d'armure ; sans objet, la case se vide.
+---@param case "helmet"|"chestplate"|"leggings"|"boots"
+---@param objet? string nom de l'objet
+---@param options? { name?: string, lore?: string[] }
+function Player:setArmor(case, objet, options) end
+---@return string identifiant Xbox ("" si le compte n'est pas vérifié)
+function Player:getXuid() end
+--- Taille du joueur à l'écran (1 : normale).
+---@param taille number de 0.1 à 10
+function Player:setScale(taille) end
+--- Tableau sur le côté de l'écran.
+---@param titre string
+---@param lignes string[] 15 au plus, toutes différentes
+function Player:setSidebar(titre, lignes) end
+--- Retire le tableau latéral.
+function Player:clearSidebar() end
+--- Barre en haut de l'écran.
+---@param titre string
+---@param remplissage? number de 0 à 1
+---@param couleur? "pink"|"blue"|"red"|"green"|"yellow"|"purple"|"white"
+function Player:setBossBar(titre, remplissage, couleur) end
+--- Retire la barre de boss.
+function Player:clearBossBar() end
+--- Donne au joueur le skin resources/skins/<nom>.png du plugin (et <nom>.geo.json s'il existe).
+---@param nom string
+---@param options? { slim: boolean }
+function Player:setSkin(nom, options) end
+--- Donne au joueur la cape resources/capes/<nom>.png du plugin (64 × 32).
+---@param nom string
+function Player:setCape(nom) end
+--- Rend au joueur le skin et la cape de son jeu.
+function Player:resetSkin() end
 ---@return number
 function Player:getYaw() end
 ---@return number
@@ -590,3 +648,9 @@ PlayerInteractEvent = { LEFT_CLICK_BLOCK = 0, RIGHT_CLICK_BLOCK = 1 }
 EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM", CAUSE_STARVATION = "STARVATION", CAUSE_MAGIC = "MAGIC", CAUSE_FIRE = "FIRE", CAUSE_FIRE_TICK = "FIRE_TICK", CAUSE_DROWNING = "DROWNING", CAUSE_CONTACT = "CONTACT", CAUSE_SUFFOCATION = "SUFFOCATION" }
 ---@type table<string, string> couleurs et styles du chat (TextFormat.GREEN, RED, GOLD…)
 TextFormat = {}
+
+--- Donne à un PNJ le skin resources/skins/<nom>.png du plugin ; sans nom, l'apparence par défaut.
+---@param pnj string
+---@param nom? string
+---@param options? { slim: boolean }
+function server.setNpcSkin(pnj, nom, options) end

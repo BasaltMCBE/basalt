@@ -368,6 +368,11 @@ pub enum Action {
     PlayerMessage(String, String),
     PlayerTeleport(String, f32, f32, f32),
     PlayerSave(String),
+    /// Effet chez un joueur : (pseudo, genre, texte, nombres). Genres : `particle` (nom ; x, y,
+    /// z), `sound` (nom ; volume, hauteur, puis x, y, z s'ils sont donnés), `title` (titre et
+    /// sous-titre séparés par une tabulation ; apparition, maintien, disparition en ticks),
+    /// `actionbar` (texte), `cleartitle`, `armor` (objet et son nom ; case de 0 à 3)
+    PlayerFx(String, String, String, Vec<f64>),
     /// Donne des objets à un joueur : (pseudo, nom de l'objet, quantité)
     PlayerGive(String, String, u16),
     /// joueur:setItemInHand : objet (vide : main vide), quantité
@@ -391,6 +396,8 @@ pub enum NpcOrder {
     /// Marche en continu : vitesse en blocs par seconde sur x et z (0, 0 : s'arrête)
     Walk(String, f32, f32),
     Teleport(String, f32, f32, f32),
+    /// Tourne le regard : direction (yaw) et inclinaison (pitch), en degrés
+    Look(String, f32, f32),
     Remove(String),
     /// Retire tous les PNJ du plugin
     RemoveAll,
@@ -416,6 +423,10 @@ pub struct PlayerSnap {
     pub held: String,
     /// Nom propre et description de cet objet (renommé à l'enclume, nommé par un plugin)
     pub held_label: (String, Vec<String>),
+    /// Armure portée : casque, plastron, jambières, bottes (vide : rien)
+    pub armor: [String; 4],
+    /// Identifiant Xbox du joueur (vide s'il n'est pas vérifié)
+    pub xuid: String,
     /// Opérateur du serveur
     pub op: bool,
     /// Mode de jeu : 0 survie, 1 créatif, 2 aventure, 3 spectateur
@@ -745,6 +756,8 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "yaw" => num(p.yaw as f64),
         "pitch" => num(p.pitch as f64),
         "held" => text(&p.held),
+        "armor" => text(&p.armor.join("\n")),
+        "xuid" => text(&p.xuid),
         "held_name" => text(&p.held_label.0),
         // (les lignes, séparées par un retour à la ligne : découpées côté Lua)
         "held_lore" => text(&p.held_label.1.join("\n")),
@@ -999,6 +1012,11 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             _ => return bad_call(c, "joueur:teleport(x, y, z)"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
+        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" => {
+            let text: String = arg_str(c, l, 3).unwrap_or_default().chars().filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control()).take(1024).collect();
+            let numbers: Vec<f64> = (4..=8).map_while(|i| arg_num(c, l, i)).filter(|n| n.is_finite()).collect();
+            c.actions.push(Action::PlayerFx(name, verb, text, numbers))
+        }
         "give" => match arg_str(c, l, 3) {
             Some(item) => {
                 let count = arg_num(c, l, 4).unwrap_or(1.0).clamp(1.0, 2304.0) as u16;
@@ -1051,6 +1069,10 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             (Some(x), Some(y), Some(z)) => NpcOrder::Teleport(name, x, y, z),
             _ => return bad_call(c, "server.teleportNpc(nom, x, y, z)"),
         },
+        ("look", Some(name)) => match (n(2), n(3)) {
+            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(name, yaw, pitch.filter(|p| p.is_finite()).unwrap_or(0.0).clamp(-90.0, 90.0)),
+            _ => return bad_call(c, "server.lookNpc(nom, direction, inclinaison)"),
+        },
         ("remove", Some(name)) => NpcOrder::Remove(name),
         ("remove_all", _) => NpcOrder::RemoveAll,
         _ => return bad_call(c, "server.removeNpc(nom)"),
@@ -1063,6 +1085,9 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
 /// Fonctions des PNJ, toutes traitées par npc_order.
 unsafe extern "C" fn l_npc_spawn(l: L) -> c_int {
     npc_order(l, "spawn")
+}
+unsafe extern "C" fn l_npc_look(l: L) -> c_int {
+    npc_order(l, "look")
 }
 unsafe extern "C" fn l_npc_walk(l: L) -> c_int {
     npc_order(l, "walk")
@@ -1470,11 +1495,12 @@ impl PluginManager {
             let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 29] = [
+            let funcs: [(&str, CFn); 30] = [
                 ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
                 ("teleportNpc\0", l_npc_teleport),
+                ("lookNpc\0", l_npc_look),
                 ("removeNpc\0", l_npc_remove),
                 ("removeNpcs\0", l_npc_remove_all),
                 ("_block\0", l_block),

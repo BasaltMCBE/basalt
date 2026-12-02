@@ -9,8 +9,26 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
-## [0.1.2] — 2026-11-30
-
+- Plugins : skins, capes et formes sur mesure. `joueur:setSkin`, `setCape` et `resetSkin`, `server.setNpcSkin` ; les fichiers sont dans `resources/skins/` et `resources/capes/` du plugin (PNG, avec un `.geo.json` facultatif pour la forme). Le joueur et ceux qui le voient reçoivent le changement sans réapparition. Son, barre de boss et tableau latéral sont réécrits d'après la disposition du protocole 2225 (ils étaient mal formés).
+- Plugins : `joueur:setBossBar` et `clearBossBar`, `PlayerMoveEvent` (au changement de bloc). Un familier (`creature:follow`) est enregistré avec la créature, un joueur mis en selle par `creature:setRider` dirige n'importe quelle créature, et la zone de coups d'un joueur suit sa taille (`setScale`). Si le jeu refuse un des paquets de son, de titre, de tableau latéral ou de barre de boss, le serveur cesse de l'envoyer.
+- Plugins, suite : option `enchants` des objets donnés, `joueur:setScale`, `joueur:setSidebar` et `clearSidebar`, événements `PlayerToggleSneakEvent`, `PlayerJumpEvent`, `NpcInteractEvent` et `PluginMessageEvent`, `event:setFormat` du chat, `server.lookNpc`, `creature:teleport`, `creature:follow`, `creature:setRider`, `server.sendPluginMessage` et `server.dispatchCommand`.
+- Plugins, de quoi faire des cosmétiques : `joueur:spawnParticle` et `monde:spawnParticle`, `joueur:playSound` et `monde:playSound`, `joueur:sendTitle`, `joueur:sendActionBar`, `joueur:clearTitle`, `joueur:getArmor`, `joueur:setArmor`, et `joueur:getXuid` (identifiant stable d'un joueur).
+- `players.position-budget` (900 par défaut, 0 : sans limite) et `players.close-range` (24 blocs) règlent la finesse du suivi des autres joueurs : un serveur de combat en masse peut monter le budget pour que tout le monde reste fluide, au prix du débit.
+- Positions des autres joueurs : réglées par un budget (900 par seconde et par joueur). Les voisins à moins de 24 blocs sont suivis 20 fois par seconde (10 au-delà de 16 voisins), ceux à moins de 64 blocs de 3 à 10 fois, les lointains au moins une fois toutes les 2 secondes. Un joueur n'est jugé en retard qu'à partir de 256 Ko en attente (96 avant) : l'arrivée du terrain suffisait à ralentir ses positions.
+- Au-delà de 200 joueurs, les nouveaux objets au sol ne sont montrés qu'à 32 blocs.
+- Foule : les positions des autres joueurs sont envoyées selon la distance (voisins à pleine cadence, joueurs à moyenne distance et lointains moins souvent, d'autant moins qu'ils sont nombreux). À mille joueurs au même endroit, elles pesaient plus de la moitié de ce que le serveur envoyait. Au-delà de 200 joueurs, créatures et projectiles sont aussi rafraîchis moins souvent.
+- Réseau sous forte charge : un fil NetherNet en retard traite huit fois plus d'ordres par tour (il plafonnait à 27 000 par seconde avec 330 sessions, et les paquets attendaient), et le réglage automatique prend plus de fils quand la machine a assez de cœurs (4 au lieu de 3 sur 6 cœurs).
+- Rapport de mesures : une section « Ce que le serveur envoie » donne, par type de paquet, le volume envoyé et les Ko/s par joueur.
+- Objets au sol avec beaucoup de joueurs : le ramassage et le vieillissement ne comparent plus chaque objet à chaque joueur, et l'affichage est réparti sur dix ticks au lieu de tomber d'un coup.
+- Joueurs dont le jeu ou la connexion ne suit plus : le serveur leur envoie moins au lieu d'empiler des données périmées (positions des autres 4, 2 puis 1 fois par seconde, terrain et nouveaux objets en pause), et coupe la liaison au-delà de 6 Mo en attente au lieu de 16. La mémoire ne gonfle plus avec des centaines de connexions lentes. `/timings report` indique combien de joueurs sont en retard.
+- Objets au sol : leurs déplacements partent un tick sur deux.
+- Rapport de mesures : « faim et sommeil » est détaillé (projectiles, orbes, feuilles, lits et décor).
+- Pluie et neige : la neige qui se pose, la glace et les chaudrons qui se remplissent sont calculés par zone occupée et non par joueur (étape lente avec des centaines de joueurs).
+- L'eau éteint les flammes : un feu qui a de l'eau au-dessus ou à côté s'éteint dans la demi-seconde.
+- Monde venu du jeu : les murets, barrières, vitres et barreaux enregistrés sans liaison (monde d'une ancienne version, ou converti) sont reliés à leurs voisins à la lecture du chunk, y compris d'un chunk à l'autre. Ceux que le jeu a déjà reliés ne sont pas touchés.
+- Orage : la foudre est tirée par zone occupée et non plus par joueur. Une foule au même endroit ne multiplie plus les éclairs.
+- Les joueurs simulés entrés avec `bot-key` ne comptent plus dans la limite de connexions par adresse : un vrai joueur de la même adresse peut entrer (le jeu affichait « monde plein »).
+- Un coffre (ou tout autre écran) que le jeu refuse d'ouvrir ne bloque plus le joueur : le serveur l'oublie dès que le jeu signale le refus, et au plus tard au clic suivant sur un bloc, une créature ou à l'ouverture de l'inventaire. Il fallait se reconnecter.
 - Si un port du serveur est déjà pris au démarrage (signalisation, NetherNet, API de gestion), le serveur le dit et s'arrête, au lieu de rester ouvert à moitié.
 - Le contenu expérimental du jeu (escaliers et dalles de laine et de béton, contenu « Drop 4 of 2026 ») n'apparaît plus dans le menu créatif : le jeu l'affichait sans image ni nom. `server.experiments` (vide par défaut) annonce une ou plusieurs expériences aux joueurs, par exemple `y_2026_drop_4`, et laisse alors ce contenu dans le menu.
 - Bouclier : la hache d'un vindicateur ou d'un piglin barbare l'abat cinq secondes, comme celle d'un joueur, avec le voile d'attente sur l'objet.

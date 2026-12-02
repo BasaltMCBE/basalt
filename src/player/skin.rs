@@ -106,9 +106,128 @@ impl Skin {
         })
     }
 
+    /// Apparence de base d'un personnage sans skin (un PNJ, un joueur dont le jeu n'en a pas
+    /// donné) : la forme ordinaire et une image unie, telles que le serveur officiel les accepte.
+    pub fn standard() -> Skin {
+        Skin {
+            id: "basalt.standard".into(),
+            patch: br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#.to_vec(),
+            width: 64,
+            height: 64,
+            data: std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect(),
+            cape_width: 0,
+            cape_height: 0,
+            cape: Vec::new(),
+            cape_id: String::new(),
+            geometry: b"null\n".to_vec(),
+            engine_version: b"1.14.0".to_vec(),
+            animation_data: Vec::new(),
+            wide_arms: true,
+            colour: 0xffb0b0b0,
+            premium: false,
+            persona: false,
+            cape_on_classic: false,
+            profile_hash: String::new(),
+        }
+    }
+
+    /// Skin donné par un plugin : l'image `<chemin>.png` et, s'il existe, la forme
+    /// `<chemin>.geo.json`. Sans forme, c'est le personnage ordinaire (bras fins si `slim`) et
+    /// l'image fait 64 × 32, 64 × 64 ou 128 × 128 points. La cape de `self` est gardée.
+    pub fn with_files(&self, path: &str, slim: bool) -> Result<Skin, String> {
+        let image = read_image(&format!("{path}.png"))?;
+        let geometry = match std::fs::metadata(format!("{path}.geo.json")) {
+            Ok(m) if m.len() as usize > MAX_GEOMETRY => return Err(format!("{path}.geo.json : forme trop lourde ({} Ko au plus)", MAX_GEOMETRY / 1024)),
+            Ok(_) => Some(std::fs::read(format!("{path}.geo.json")).map_err(|e| format!("{path}.geo.json : {e}"))?),
+            Err(_) => None,
+        };
+        let (patch, geometry, wide_arms) = match geometry {
+            Some(g) => {
+                let name = geometry_name(&g).ok_or_else(|| format!("{path}.geo.json : pas de forme « geometry.… » dans ce fichier"))?;
+                (format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(), g, !slim)
+            }
+            None => {
+                if ![(64, 32), (64, 64), (128, 128)].contains(&(image.w, image.h)) {
+                    return Err(format!("{path}.png : {} × {} points ; sans forme (.geo.json), un skin fait 64 × 32, 64 × 64 ou 128 × 128", image.w, image.h));
+                }
+                let name = if slim { "geometry.humanoid.customSlim" } else { "geometry.humanoid.custom" };
+                (format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(), b"null\n".to_vec(), !slim)
+            }
+        };
+        // Le jeu garde les images par identifiant : il change avec le contenu
+        let mut seed = image.rgba.clone();
+        seed.extend_from_slice(&geometry);
+        seed.push(slim as u8);
+        seed.extend_from_slice(&self.cape);
+        Ok(Skin {
+            id: format!("basalt.{}", mark(&seed)),
+            patch,
+            width: image.w as u32,
+            height: image.h as u32,
+            data: image.rgba,
+            geometry,
+            engine_version: b"1.14.0".to_vec(),
+            animation_data: Vec::new(),
+            wide_arms,
+            premium: false,
+            persona: false,
+            profile_hash: String::new(),
+            ..self.clone()
+        })
+    }
+
+    /// Le même skin avec la cape `<chemin>.png` (64 × 32 points).
+    pub fn with_cape(&self, path: &str) -> Result<Skin, String> {
+        let image = read_image(&format!("{path}.png"))?;
+        if (image.w, image.h) != (64, 32) {
+            return Err(format!("{path}.png : {} × {} points ; une cape fait 64 × 32", image.w, image.h));
+        }
+        let mut seed = image.rgba.clone();
+        seed.extend_from_slice(self.id.as_bytes());
+        let mark = mark(&seed);
+        // (l'identifiant du skin change aussi : le jeu reconnaît l'ensemble skin et cape par lui)
+        let own = self.id.split(".cape-").next().unwrap_or("");
+        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), ..self.clone() })
+    }
+
     /// Place occupée en mémoire, à peu près.
     pub fn size(&self) -> usize {
         self.data.len() + self.cape.len() + self.geometry.len() + self.patch.len() + self.animation_data.len()
+    }
+}
+
+/// Lit une image PNG d'un plugin (512 × 512 points au plus).
+fn read_image(file: &str) -> Result<crate::utils::image::Image, String> {
+    match std::fs::metadata(file) {
+        Ok(m) if m.len() > 2 * 1024 * 1024 => return Err(format!("{file} : fichier trop lourd (2 Mo au plus)")),
+        Ok(_) => {}
+        Err(_) => return Err(format!("{file} : fichier introuvable")),
+    }
+    let data = std::fs::read(file).map_err(|e| format!("{file} : {e}"))?;
+    let image = crate::utils::image::decode(&data).ok_or_else(|| format!("{file} : image illisible (PNG 8 bits attendu)"))?;
+    if image.w == 0 || image.h == 0 || image.w > 512 || image.h > 512 {
+        return Err(format!("{file} : {} × {} points (512 × 512 au plus)", image.w, image.h));
+    }
+    Ok(image)
+}
+
+/// Courte empreinte d'un contenu, pour les identifiants.
+fn mark(data: &[u8]) -> String {
+    crate::crypto::sha256(data)[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Nom de la première forme d'un fichier de géométrie : « geometry.… ». Les deux écritures du
+/// jeu sont lues : la récente (`minecraft:geometry`) et l'ancienne (le nom en clé).
+fn geometry_name(data: &[u8]) -> Option<String> {
+    let doc = json::parse(std::str::from_utf8(data).ok()?).ok()?;
+    let fine = |s: &str| s.starts_with("geometry.") && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c));
+    if let Some(name) = doc.get("minecraft:geometry").and_then(|g| g.as_arr()).and_then(|a| a.first()).and_then(|g| g.get("description")).and_then(|d| d.get("identifier")).and_then(|i| i.as_str()) {
+        return fine(name).then(|| name.to_string());
+    }
+    match &doc {
+        // (« geometry.nom:geometry.parent » : seul le nom compte)
+        Value::Obj(fields) => fields.iter().map(|(k, _)| k.split(':').next().unwrap_or("")).find(|k| fine(k)).map(|k| k.to_string()),
+        _ => None,
     }
 }
 
@@ -116,6 +235,38 @@ impl Skin {
 mod tests {
     use super::*;
     use crate::json::base64_encode;
+
+    #[test]
+    fn a_plugin_skin_is_read_from_its_files() {
+        let dir = std::env::temp_dir().join(format!("basalt-skin-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let at = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let png = |w: usize, h: usize, v: u8| crate::utils::image::to_png(&crate::utils::image::Image { w, h, rgba: vec![v; w * h * 4] });
+        std::fs::write(at("roi.png"), png(64, 64, 7)).unwrap();
+        std::fs::write(at("large.png"), png(32, 32, 7)).unwrap();
+        std::fs::write(at("aile.png"), png(32, 32, 9)).unwrap();
+        std::fs::write(at("aile.geo.json"), br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.aile","texture_width":32,"texture_height":32},"bones":[]}]}"#).unwrap();
+        std::fs::write(at("cape.png"), png(64, 32, 3)).unwrap();
+        let base = Skin::standard();
+        let roi = base.with_files(&at("roi"), true).unwrap();
+        assert_eq!((roi.width, roi.height, roi.data.len(), roi.wide_arms), (64, 64, 64 * 64 * 4, false));
+        assert!(std::str::from_utf8(&roi.patch).unwrap().contains("geometry.humanoid.customSlim"));
+        assert_ne!(roi.id, base.id);
+        // Sans forme, seules les tailles ordinaires passent ; avec une forme, l'image est libre
+        assert!(base.with_files(&at("large"), false).is_err());
+        assert!(base.with_files(&at("absent"), false).is_err());
+        let aile = base.with_files(&at("aile"), false).unwrap();
+        assert!(std::str::from_utf8(&aile.patch).unwrap().contains("\"geometry.aile\""));
+        assert!(aile.geometry.starts_with(b"{\"format_version\""));
+        // La cape s'ajoute sans toucher à l'image, et change l'identifiant
+        let caped = roi.with_cape(&at("cape")).unwrap();
+        assert_eq!((caped.cape_width, caped.cape_height, caped.cape.len()), (64, 32, 64 * 32 * 4));
+        assert_eq!(caped.data, roi.data);
+        assert_ne!(caped.id, roi.id);
+        assert!(roi.with_cape(&at("roi")).is_err());
+        assert_eq!(geometry_name(br#"{"geometry.vieux:geometry.humanoid":{}}"#).as_deref(), Some("geometry.vieux"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn b64(data: &[u8]) -> String {
         base64_encode(data, false, true)

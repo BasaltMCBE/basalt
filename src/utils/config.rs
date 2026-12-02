@@ -96,6 +96,10 @@ pub struct Config {
     pub weather_cycle: bool,
     pub player_view: i32,
     pub max_visible: usize,
+    /// Positions d'autres joueurs envoyées à chacun, par seconde au plus (`players.position-budget`)
+    pub position_budget: u64,
+    /// Rayon, en blocs, des joueurs suivis au plus près (`players.close-range`)
+    pub close_range: u32,
     pub auth_keys_file: String,
     pub plugins_dir: String,
     /// Dossier des données des plugins : `plugin_data/<plugin>/`
@@ -178,6 +182,8 @@ impl Default for Config {
             weather_cycle: true,
             player_view: 4,
             max_visible: usize::MAX,
+            position_budget: 900,
+            close_range: 24,
             auth_keys_file: String::new(),
             plugins_dir: "plugins".into(),
             plugin_data_dir: "plugin_data".into(),
@@ -358,6 +364,16 @@ players:
   # Autres joueurs affichés à chacun, au plus (0 : pas de plafond). Dans une très grosse
   # foule, un plafond (48 par exemple, 500 au plus) réduit fortement le trafic
   max-visible: 0
+  # Positions des autres joueurs envoyées à chacun, par seconde au plus (0 : sans limite).
+  # Elles vont d'abord aux plus proches ; dans une foule, les plus lointains sont rafraîchis
+  # moins souvent. 900 demande environ 18 Ko/s par joueur dans la plus grosse foule. Pour du
+  # combat entre joueurs en masse, montez à 2500 ou plus (50 Ko/s par joueur : vérifiez le
+  # débit du serveur)
+  position-budget: 900
+  # Rayon, en blocs, dans lequel les autres joueurs sont suivis au plus près (20 fois par
+  # seconde tant que le budget le permet). Au-delà et jusqu'à 2,7 fois ce rayon : de 3 à 10
+  # fois par seconde. 32 ou 48 pour du combat à l'arc
+  close-range: 24
 
 plugins:
   # Dossier des plugins : un dossier par plugin (plugin.yml, src/, resources/)
@@ -877,6 +893,10 @@ impl Config {
         num!("network.max-connections-per-ip", max_per_ip);
         num!("players.view-distance", player_view);
         num!("players.max-visible", max_visible);
+        num!("players.position-budget", position_budget);
+        num!("players.close-range", close_range);
+        c.position_budget = if c.position_budget == 0 { 1_000_000 } else { c.position_budget.clamp(100, 1_000_000) };
+        c.close_range = c.close_range.clamp(8, 128);
         c.player_view = c.player_view.clamp(1, 16);
         // 0 : pas de plafond, chacun voit tous les joueurs à portée de vue
         c.max_visible = if c.max_visible == 0 { usize::MAX } else { c.max_visible.min(500) };
@@ -956,7 +976,9 @@ pub fn nethernet_threads_for(asked: usize, max_players: usize, cores: usize) -> 
         return asked.clamp(1, 16);
     }
     let wanted = max_players.div_ceil(150).max(1);
-    wanted.min((cores / 2).max(1)).clamp(1, 16)
+    // La moitié des cœurs, ou tous sauf deux (la boucle du jeu et le terrain) s'il y en a
+    // assez : à 330 sessions par fil, les fils du réseau ne suivaient plus
+    wanted.min((cores / 2).max(cores.saturating_sub(2)).max(1)).clamp(1, 16)
 }
 
 #[cfg(test)]
@@ -968,6 +990,8 @@ mod nethernet_threads_tests {
         assert_eq!(nethernet_threads_for(0, 20, 8), 1);
         assert_eq!(nethernet_threads_for(0, 520, 24), 4);
         assert_eq!(nethernet_threads_for(0, 520, 4), 2);
+        assert_eq!(nethernet_threads_for(0, 1050, 6), 4);
+        assert_eq!(nethernet_threads_for(0, 1050, 2), 1);
         assert_eq!(nethernet_threads_for(3, 20, 2), 3);
         assert_eq!(nethernet_threads_for(40, 20, 64), 16);
     }

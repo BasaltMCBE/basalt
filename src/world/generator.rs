@@ -387,6 +387,34 @@ impl Column {
         }
     }
 
+    /// Change un bloc (position locale, `y` absolu). Faux si la position est hors du chunk ou
+    /// si la palette du sous-chunk est pleine (256 blocs différents).
+    pub fn set(&mut self, x: usize, y: i32, z: usize, state: u32) -> bool {
+        if !(MIN_Y..=MAX_Y).contains(&y) || x > 15 || z > 15 {
+            return false;
+        }
+        let dy = (y - MIN_Y) as usize;
+        let Some(section) = self.sections.get_mut(dy >> 4) else { return false };
+        let cell = (x << 8) | (z << 4) | (dy & 15);
+        if let Section::Uniform(b) = *section {
+            if b == state {
+                return true;
+            }
+            *section = Section::Mixed { palette: vec![b], index: Box::new([0u8; 4096]) };
+        }
+        let Section::Mixed { palette, index } = section else { return false };
+        let i = match palette.iter().position(|p| *p == state) {
+            Some(i) => i,
+            None if palette.len() < 256 => {
+                palette.push(state);
+                palette.len() - 1
+            }
+            None => return false,
+        };
+        index[cell] = i as u8;
+        true
+    }
+
     /// Construit la colonne à partir d'un tableau plein (x, z, y).
     pub fn from_blocks(blocks: &[u32], air: u32, biome: Biome) -> Column {
         let height = (MAX_Y - MIN_Y + 1) as usize;

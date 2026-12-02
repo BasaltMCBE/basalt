@@ -307,6 +307,31 @@ const FLY_LIMIT: f32 = 30.0;
 const FLY_FALL: f32 = 0.25;
 /// Ticks sans contrôle après une poussée du serveur (coup, trident, charge de vent)
 const FLY_GRACE: u64 = 40;
+/// Octets en attente d'envoi à partir desquels un jeu est jugé très en retard (terrain et
+/// nouveaux objets en pause, positions deux fois par seconde), puis bloqué (une fois par seconde).
+const SLOW_HEAVY: usize = 1024 * 1024;
+const SLOW_STUCK: usize = 3 * 1024 * 1024;
+/// Mise en forme d'un message de chat, qu'un plugin peut changer pendant `PlayerChatEvent`.
+const CHAT_FORMAT: &str = "<{name}§r> {message}";
+
+/// Ticks entre deux positions pour les joueurs à moyenne distance et pour les lointains,
+/// d'après le budget (positions par seconde), la cadence des voisins et le nombre de joueurs
+/// dans chaque cercle. Tant que le budget le permet, tout le monde est suivi comme les voisins ;
+/// sinon le milieu descend jusqu'à 3 fois par seconde et les lointains jusqu'à une fois
+/// toutes les 2 secondes.
+fn ring_cadence(budget: u64, near_every: u64, near_n: u64, mid_n: u64, far_n: u64) -> (u64, u64) {
+    let near_rate = near_n * 20 / near_every.max(1);
+    let rest = budget.saturating_sub(near_rate).max(budget / 4).max(1);
+    let mid = (mid_n * 20).div_ceil((rest * 7 / 10).max(1)).min(6).max(near_every);
+    let far = (far_n * 20).div_ceil((rest * 3 / 10).max(1)).min(40).max(mid);
+    (mid, far)
+}
+/// Ticks après l'ouverture d'un écran pendant lesquels une fermeture de la fenêtre -1 est le
+/// refus de cet écran par le jeu.
+const SCREEN_REFUSAL: u64 = 60;
+/// Ticks après l'ouverture d'un écran pendant lesquels un clic est encore la répétition de
+/// celui qui l'a ouvert, pas la preuve que le jeu ne le montre pas.
+const SCREEN_SETTLE: u64 = 10;
 /// Les listes de joueurs visibles sont recalculées tous les N ticks.
 const VISIBILITY_EVERY: u64 = 5;
 /// Logins en attente de vérification ; au-delà, les nouveaux sont refusés poliment.
@@ -446,6 +471,12 @@ struct Client {
     compression: bool,
     /// Jeton de chiffrement envoyé, réponse du jeu attendue : rien d'autre n'est accepté
     name: Option<String>,
+    /// Identifiant Xbox, quand le compte a été vérifié (vide sinon)
+    xuid: String,
+    /// Taille donnée par un plugin (1 : normale)
+    scale: f32,
+    /// Position des pieds au dernier `PlayerMoveEvent`
+    event_pos: Option<(f32, f32, f32)>,
     protocol: i32,
     connected_at: Instant,
     window: Instant,
@@ -513,8 +544,13 @@ struct Client {
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
     in_wall: u8,
-    /// Apparence annoncée par le jeu à la connexion (None : apparence par défaut)
+    /// Apparence montrée aux autres : celle du jeu, ou celle qu'un plugin a donnée
+    /// (None : apparence par défaut)
     skin: Option<Arc<crate::player::Skin>>,
+    /// Identifiant universel que le jeu se donne (None : inconnu, jeu hors ligne sans identité)
+    uuid: Option<[u8; 16]>,
+    /// Apparence annoncée par le jeu à la connexion, pour y revenir (`joueur:resetSkin`)
+    own_skin: Option<Arc<crate::player::Skin>>,
     /// Tick du dernier geste du bras relayé aux autres joueurs
     last_swing: u64,
     /// Objet en main tel que les autres joueurs le voient (identifiant, présent ou non)
@@ -575,6 +611,8 @@ struct Client {
     shield_off_until: u64,
     /// Bouclier levé, tel que les autres joueurs le voient
     shown_blocking: bool,
+    /// Tick de la dernière ouverture d'écran envoyée à ce joueur
+    screen_tick: u64,
     /// Anti-abus du chat : début de la fenêtre et messages envoyés dedans
     chat_window: Instant,
     chat_count: u32,
@@ -603,6 +641,11 @@ struct Client {
     probe: u8,
     probe_tick: u64,
     synced_tick: u64,
+    /// Idem pour les joueurs à moyenne distance et pour les lointains (voir `broadcast_players`)
+    synced_mid: u64,
+    synced_far: u64,
+    /// Joueurs visibles proches, à moyenne distance et lointains, au dernier passage
+    ring_counts: (u32, u32, u32),
     /// Faim : satiété (réserve invisible), fatigue accumulée, minuterie de la vie regagnée
     saturation: f32,
     exhaustion: f32,
@@ -832,6 +875,9 @@ pub struct Server {
     animate_refused: bool,
     /// Idem pour la liste des joueurs (noms et skins)
     player_list_refused: bool,
+    /// Un skin de plugin a été montré ; et le jeu en a refusé un (ils ne sont plus employés)
+    plugin_skins_shown: bool,
+    plugin_skins_refused: bool,
     /// Boutons enfoncés à relâcher : (tick, position, état au repos)
     releases: Vec<(u64, (i32, i32, i32), u32)>,
     /// Portes ouvertes par un villageois : (position, tick où la refermer)
@@ -888,6 +934,11 @@ pub struct Server {
     signaling: Option<Signaling>,
     /// Transport NetherNet (liaison WebRTC), si disponible
     nether: Option<crate::network::nethernet_thread::NetherNetHandle>,
+    /// Joueurs dont le jeu ne suit plus : octets en attente d'envoi (rafraîchi tous les 4 ticks)
+    slow: HashMap<SocketAddr, usize>,
+    /// Pendant les mesures : paquets et octets envoyés par type de paquet, et depuis quand
+    sent_stats: HashMap<u32, (u64, u64)>,
+    sent_since: Instant,
     chunk_pool: ChunkPool,
     /// Demandes d'entrée NetherNet en attente de leur session (préparée sur un fil à part)
     join_waiting: HashMap<SocketAddr, Request>,
@@ -1296,6 +1347,8 @@ impl Server {
             equip_refused: false,
             animate_refused: false,
             player_list_refused: false,
+            plugin_skins_shown: false,
+            plugin_skins_refused: false,
             releases: Vec::new(),
             open_doors: Vec::new(),
             saving: Arc::new(std::sync::Mutex::new(HashSet::new())),
@@ -1326,6 +1379,9 @@ impl Server {
             last_key_error: String::new(),
             signaling: None,
             nether: None,
+            slow: HashMap::new(),
+            sent_stats: HashMap::new(),
+            sent_since: Instant::now(),
             chunk_pool: ChunkPool::new(),
             join_waiting: HashMap::new(),
             join_recent: VecDeque::new(),
@@ -1433,6 +1489,10 @@ impl Server {
                     pitch: c.pitch,
                     held: Some(c.inv.held()).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default(),
                     held_label: crate::item::label::get(c.inv.held().label).unwrap_or_default(),
+                    armor: std::array::from_fn(|i| {
+                        Some(c.inv.armor.slots[i]).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default()
+                    }),
+                    xuid: c.xuid.clone(),
                     op: self.ops.is_op(&d.name),
                     gamemode: c.mode.save_id(),
                     perms: d.permissions.clone(),
@@ -2008,7 +2068,7 @@ impl Server {
                 // Un PNJ replacé change d'identifiant : les joueurs le voient réapparaître
                 let id = self.next_id;
                 self.next_id += 1;
-                self.npcs.insert(key, Npc { id, owner, name, pos: (x, y, z), velocity: (0.0, 0.0), fall: 0.0, yaw: 0.0, moved_tick: self.tick });
+                self.npcs.insert(key, Npc { id, owner, name, pos: (x, y, z), velocity: (0.0, 0.0), fall: 0.0, yaw: 0.0, pitch: 0.0, moved_tick: self.tick, skin: None });
             }
             NpcOrder::Walk(name, vx, vz) => {
                 if let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| mine(n)) {
@@ -2023,6 +2083,13 @@ impl Server {
                 if let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| mine(n)) {
                     n.pos = (x, y, z);
                     n.fall = 0.0;
+                    n.moved_tick = self.tick;
+                }
+            }
+            NpcOrder::Look(name, yaw, pitch) => {
+                if let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| mine(n)) {
+                    n.yaw = yaw;
+                    n.pitch = pitch;
                     n.moved_tick = self.tick;
                 }
             }
@@ -2135,6 +2202,7 @@ impl Server {
             moved_tick: u64,
             name: String,
             sneaking: bool,
+            scale: f32,
             sprinting: bool,
             held: (i16, u8, u32),
             /// (avec ce qu'ils ont en propre : main, seconde main)
@@ -2168,6 +2236,7 @@ impl Server {
                     moved_tick: c.moved_tick,
                     name: c.name.clone().unwrap_or_default(),
                     sneaking: c.sneaking,
+                    scale: c.scale,
                     sprinting: c.sprinting,
                     skin: c.skin.clone(),
                     mode: c.mode.bedrock_id(),
@@ -2190,13 +2259,16 @@ impl Server {
             }
         }
         let mut online = online;
+        // Un PNJ ne reste dans la liste des joueurs que le temps d'apparaître : le jeu y prend
+        // son apparence, et son nom ne s'ajoute pas au menu des joueurs connectés
+        let npc_ids: HashSet<i64> = self.npcs.values().map(|n| n.id).collect();
         for n in self.npcs.values() {
             online.insert(n.id);
             players.push(Seen {
                 id: n.id,
                 chunk: ((n.pos.0.floor() as i32) >> 4, (n.pos.2.floor() as i32) >> 4),
                 pos: (n.pos.0, n.pos.1 + EYE, n.pos.2),
-                pitch: 0.0,
+                pitch: n.pitch,
                 yaw: n.yaw,
                 head_yaw: n.yaw,
                 moved_tick: n.moved_tick,
@@ -2204,11 +2276,11 @@ impl Server {
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
                 sneaking: false,
+                scale: 1.0,
                 sprinting: false,
-                // Pas d'entrée dans la liste des joueurs : le jeu refuse un skin fabriqué
-                // (et couperait alors la liste de tout le monde) ; il les montre avec
-                // l'apparence par défaut
-                skin: None,
+                // Sans skin donné par le plugin, pas d'entrée dans la liste des joueurs : le
+                // jeu le montre avec l'apparence par défaut
+                skin: n.skin.clone(),
                 mode: 0,
                 npc: true,
                 held: (0, 0, 0),
@@ -2230,6 +2302,7 @@ impl Server {
         let mut moves: Vec<[Option<Vec<u8>>; 2]> = (0..players.len()).map(|_| [None, None]).collect();
         let range = self.cfg.player_view;
         let cap = self.cfg.max_visible;
+        let (full_budget, close) = (self.cfg.position_budget, self.cfg.close_range as f32);
         let hidden = self.add_player_refused;
         let still = self.move_actor_refused;
         let no_equipment = self.equip_refused;
@@ -2264,7 +2337,7 @@ impl Server {
                     packets.push((bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(id)));
                 }
                 // Ceux qui ont quitté le serveur sortent aussi de la liste des joueurs
-                let departed: Vec<i64> = c.listed.keys().copied().filter(|id| !online.contains(id)).collect();
+                let departed: Vec<i64> = c.listed.keys().copied().filter(|id| !online.contains(id) || npc_ids.contains(id)).collect();
                 if !departed.is_empty() {
                     let uuids: Vec<[u8; 16]> = departed.iter().filter_map(|id| c.listed.remove(id)).collect();
                     packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_remove(&uuids)));
@@ -2317,6 +2390,13 @@ impl Server {
                                         bedrock::ID_ADD_PLAYER,
                                         bedrock::add_player(&id16, &o.name, o.id, o.riding.map(|(_, seat, at)| (at.0, at.1 + seat.1 - 1.62, at.2)).unwrap_or((o.pos.0, o.pos.1 - 1.62, o.pos.2)), o.pitch, o.yaw, o.head_yaw, o.mode, Self::remote_flags(o.sneaking, o.sprinting), (0, 0, 0)),
                                     ));
+                                    // (sa taille, si un plugin l'a changée)
+                                    if o.scale != 1.0 {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(o.id, &[(38u32, bedrock::Meta::Float(o.scale)), (53, bedrock::Meta::Float(0.6 * o.scale)), (54, bedrock::Meta::Float(1.8 * o.scale))]),
+                                        ));
+                                    }
                                     // L'objet qu'il tient suit dans un paquet à part : s'il était
                                     // refusé par le jeu, l'apparition du joueur ne le serait pas
                                     if o.held.1 > 0 && !no_equipment {
@@ -2345,21 +2425,57 @@ impl Server {
                     }
                 }
             }
-            // Dans une foule, les positions des autres sont rafraîchies moins souvent :
-            // 20 fois par seconde jusqu'à 16 joueurs visibles, 10 fois jusqu'à 32, puis environ 7 fois.
-            let every = match c.visible.len() {
-                0..=16 => 1,
-                17..=32 => 2,
-                _ => 3,
+            // Les positions des autres joueurs, selon un budget : au plus `players.position-budget`
+            // positions par seconde pour ce joueur, données d'abord à ceux qui sont près de lui.
+            // Un jeu qui ne suit plus (données en attente d'envoi) a un budget réduit : toujours
+            // la dernière position, jamais une pile de positions périmées.
+            let (budget, floor): (u64, u64) = match self.slow.get(addr).copied().unwrap_or(0) {
+                0 => (full_budget, 1),
+                n if n < SLOW_HEAVY => (full_budget / 2, 2),
+                n if n < SLOW_STUCK => (full_budget / 4, 5),
+                _ => (full_budget / 8, 10),
             };
-            // (même principe : à cadence réduite, chacun son tick, sinon toutes les positions
-            // de tout le monde partiraient au même tick et rien aux suivants)
+            // Les voisins (`players.close-range`) : 20 fois par seconde tant qu'ils tiennent
+            // dans les six dixièmes du budget, sinon 10 puis environ 7 fois (d'après le compte
+            // du dernier passage)
+            let every: u64 = (c.ring_counts.0 as u64 * 20).div_ceil((budget * 6 / 10).max(1)).clamp(1, 3).max(floor);
+            // (chacun son tick, sinon toutes les positions de tout le monde partiraient au même
+            // tick et rien aux suivants)
             if tick > c.synced_tick && (phase % every == 0 || tick >= c.synced_tick + every + 1) {
                 let format = if move_player_known(c.protocol) { 0 } else { 1 };
-                for id in c.visible.iter() {
-                    if let Some(&i) = by_id.get(id) {
+                // Trois cercles autour du joueur : les voisins à la cadence ci-dessus ; ceux du
+                // milieu (moins de 64 blocs) et les lointains se partagent ce qui reste du
+                // budget, sept dixièmes pour le milieu. Dans une foule de mille joueurs, donner
+                // la position de chacun à chacun sept fois par seconde demandait plus de 25 Ko
+                // par seconde et par joueur ; le jeu fait glisser un personnage d'une position
+                // à la suivante.
+                let me = c.pos;
+                let rings: Vec<(usize, u8)> = c
+                    .visible
+                    .iter()
+                    .filter_map(|id| by_id.get(id).copied())
+                    .map(|i| {
+                        let (dx, dz) = (players[i].pos.0 - me.0, players[i].pos.2 - me.2);
+                        let d = dx * dx + dz * dz;
+                        (i, if d < close * close { 0 } else if d < close * close * 7.1 { 1 } else { 2 })
+                    })
+                    .collect();
+                let count = |ring: u8| rings.iter().filter(|r| r.1 == ring).count() as u64;
+                let (near_n, mid_n, far_n) = (count(0), count(1), count(2));
+                c.ring_counts = (near_n as u32, mid_n as u32, far_n as u32);
+                let (mid_every, far_every) = ring_cadence(budget, every, near_n, mid_n, far_n);
+                let mid_due = tick >= c.synced_mid + mid_every;
+                let far_due = tick >= c.synced_far + far_every;
+                for (i, ring) in rings {
+                    let since = match ring {
+                        0 => c.synced_tick,
+                        1 if mid_due => c.synced_mid,
+                        2 if far_due => c.synced_far,
+                        _ => continue,
+                    };
+                    {
                         let o = &players[i];
-                        if o.moved_tick > c.synced_tick && (format == 0 || !still) {
+                        if o.moved_tick > since && (format == 0 || !still) {
                             let framed = moves[i][format].get_or_insert_with(|| {
                                 // En selle, la position que donne son jeu le placerait sous sa
                                 // monture : il est montré sur le siège de celle-ci
@@ -2380,6 +2496,12 @@ impl Server {
                     }
                 }
                 c.synced_tick = tick;
+                if mid_due {
+                    c.synced_mid = tick;
+                }
+                if far_due {
+                    c.synced_far = tick;
+                }
             }
             if !packets.is_empty() || !tail.is_empty() {
                 // (mis en forme ici, emballé et compressé avec les autres paquets du joueur
@@ -2413,6 +2535,10 @@ impl Server {
         let exp = self.experiment;
         let mut jobs = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
+            // (un jeu très en retard : son terrain attend qu'il ait rattrapé)
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             let features = crate::versions::features(c.protocol);
             for _ in 0..CHUNKS_PER_TICK {
                 if c.chunk_next - c.chunk_sent >= MAX_CHUNKS_IN_FLIGHT {
@@ -2483,6 +2609,10 @@ impl Server {
             out.push((addr, bedrock::encode_packet(bedrock::ID_LEVEL_CHUNK, &pk, compression)));
         }
         for (addr, packet) in out {
+            if timings::is_enabled() {
+                let e = self.sent_stats.entry(bedrock::ID_LEVEL_CHUNK).or_insert((0, 0));
+                (e.0, e.1) = (e.0 + 1, e.1 + packet.len() as u64);
+            }
             self.net_send(&addr, &packet);
         }
         for (addr, zone) in zones {
@@ -2638,7 +2768,7 @@ impl Server {
                 }
             };
             let reached = match &a {
-                Action::Kick(n, _) | Action::PlayerSet(n, _, _) | Action::PlayerMessage(n, _) | Action::PlayerTeleport(n, _, _, _) | Action::PlayerSave(n) | Action::PlayerGive(n, _, _) | Action::PlayerHand(n, _, _) => {
+                Action::Kick(n, _) | Action::PlayerSet(n, _, _) | Action::PlayerMessage(n, _) | Action::PlayerTeleport(n, _, _, _) | Action::PlayerSave(n) | Action::PlayerGive(n, _, _) | Action::PlayerHand(n, _, _) | Action::PlayerFx(n, _, _, _) => {
                     self.enter_player(n);
                     true
                 }
@@ -2666,7 +2796,7 @@ impl Server {
                             }
                             ok
                         }
-                        NpcOrder::Walk(name, ..) | NpcOrder::Teleport(name, ..) | NpcOrder::Remove(name) => {
+                        NpcOrder::Walk(name, ..) | NpcOrder::Teleport(name, ..) | NpcOrder::Look(name, ..) | NpcOrder::Remove(name) => {
                             if let Some(w) = self.world_of_npc(name) {
                                 self.enter(&w);
                             }
@@ -2724,6 +2854,41 @@ impl Server {
                     }
                 }
                 Action::Modify(plugin, kind, name, key, sheet) if kind == "menu" => self.menu_action(&plugin, &name, &key, &sheet),
+                // Un plugin parle aux autres : tous ceux qui écoutent PluginMessageEvent le reçoivent
+                Action::Modify(plugin, kind, channel, _, data) if kind == "plugin-message" => {
+                    self.fire("PluginMessageEvent", vec![("sender", Json::Str(plugin)), ("channel", Json::Str(channel)), ("data", Json::Str(data))]);
+                }
+                // Apparence d'un PNJ : server.setNpcSkin(nom, skin)
+                Action::Modify(plugin, kind, name, slim, path) if kind == "npc-skin" => {
+                    let refused = self.plugin_skins_refused;
+                    let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| n.owner == plugin) else {
+                        warn!("[{}] server.setNpcSkin : pas de PNJ « {} » à ce plugin", plugin, name);
+                        continue;
+                    };
+                    let next = match path.is_empty() {
+                        true => None,
+                        false if refused => continue,
+                        false => match crate::player::Skin::standard().with_files(&path, slim == "1") {
+                            Ok(skin) => Some(Arc::new(skin)),
+                            Err(why) => {
+                                warn!("[{}] server.setNpcSkin(\"{}\") : {}", plugin, name, why);
+                                continue;
+                            }
+                        },
+                    };
+                    let id = n.id;
+                    if n.skin != next {
+                        self.plugin_skins_shown |= next.is_some();
+                        n.skin = next;
+                        self.show_again(id);
+                    }
+                }
+                // Un plugin lance une commande, comme depuis la console
+                Action::Modify(plugin, kind, line, _, _) if kind == "command" => {
+                    let line: String = line.chars().filter(|c| !c.is_control()).take(256).collect();
+                    info!("[{}] lance la commande : {}", plugin, line);
+                    self.command(&line);
+                }
                 Action::Modify(plugin, kind, name, key, sheet) if kind == "form" => self.form_action(&plugin, &name, &key, &sheet),
                 Action::Modify(plugin, kind, name, _, sheet) if kind == "new-entity" => {
                     let made = crate::entity::custom::CustomEntity::parse(&name, &sheet).and_then(|def| {
@@ -2931,14 +3096,15 @@ impl Server {
                 Action::In(_, _) => {}
                 Action::Npc(owner, order) => self.npc_order(owner, order),
                 Action::PlayerGive(name, item, count) => {
+                    let ench = Self::plugin_ench(&item);
                     let (item, label) = Self::plugin_item(&item);
                     if let (Some(addr), Some(id)) = (self.addr_of(&name), self.item_id(item)) {
-                        if label == 0 {
+                        if label == 0 && ench.is_empty() {
                             self.add_item(&addr, id, count);
                         } else {
                             if let Some(c) = self.clients.get_mut(&addr) {
                                 c.inv_touched = true;
-                                c.inv.add_kind(inventory::ItemStack { label, ..inventory::ItemStack::new(id, 0, 0) }, count as u32);
+                                c.inv.add_kind(inventory::ItemStack { label, ench, ..inventory::ItemStack::new(id, 0, 0) }, count as u32);
                             }
                             self.send_inventory(&addr);
                         }
@@ -2947,18 +3113,25 @@ impl Server {
                 Action::PlayerHand(name, item, count) => {
                     if let Some(addr) = self.addr_of(&name) {
                         // (un objet inconnu laisse la main telle quelle ; vide : la main se vide)
+                        let ench = Self::plugin_ench(&item);
                         let (item, label) = Self::plugin_item(&item);
                         let id = if item.is_empty() { Some(0) } else { self.item_id(item) };
                         if let (Some(id), Some(c)) = (id, self.clients.get_mut(&addr)) {
                             c.inv.set_held(id, count);
-                            if label != 0 && id != 0 && count > 0 {
+                            if id != 0 && count > 0 {
                                 let slot = (c.inv.selected as usize).min(8);
                                 c.inv.main.slots[slot].label = label;
+                                c.inv.main.slots[slot].ench = ench;
                             }
                             c.inv_touched = true;
                             self.send_inventory(&addr);
                             self.show_held(&addr);
                         }
+                    }
+                }
+                Action::PlayerFx(name, kind, text, n) => {
+                    if let Some(addr) = self.addr_of(&name) {
+                        self.player_fx(&addr, &kind, &text, &n);
                     }
                 }
                 Action::PlayerSave(name) => {
@@ -3914,6 +4087,10 @@ impl Server {
             }
             "timings" => match arg(0) {
                 "on" => {
+                    if !timings::is_enabled() {
+                        self.sent_stats.clear();
+                        self.sent_since = Instant::now();
+                    }
                     if timings::enable() {
                         self.reply(sender, "§aMesures allumées. Laissez tourner le serveur, puis lancez §f/timings report§a.");
                     } else {
@@ -3930,6 +4107,8 @@ impl Server {
                 }
                 "reset" => {
                     timings::reset();
+                    self.sent_stats.clear();
+                    self.sent_since = Instant::now();
                     if timings::is_enabled() {
                         self.reply(sender, "§aCompteurs remis à zéro. Les mesures continuent : inutile de refaire §f/timings on§a.");
                     } else {
@@ -3948,11 +4127,33 @@ impl Server {
                             let list: Vec<String> = causes.iter().map(|(why, n)| format!("{} × {}", n, why)).collect();
                             format!("Départs depuis le démarrage : {}", if list.is_empty() { "aucun".to_string() } else { list.join(" ; ") })
                         },
+                        {
+                            // Les jeux qui ne suivent plus : le serveur leur envoie moins
+                            let (late, heavy) = (self.slow.len(), self.slow.values().filter(|n| **n >= SLOW_HEAVY).count());
+                            let (total, worst) = (self.slow.values().sum::<usize>(), self.slow.values().copied().max().unwrap_or(0));
+                            if late == 0 {
+                                "Joueurs en retard (données en attente d'envoi) : aucun".to_string()
+                            } else {
+                                // (les dix pires, par leur nom)
+                                let mut who: Vec<(&SocketAddr, &usize)> = self.slow.iter().collect();
+                                who.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+                                let names: Vec<String> = who.iter().take(10).map(|(addr, n)| format!("{} {} Ko", self.name_at(addr), **n / 1024)).collect();
+                                format!(
+                                    "Joueurs en retard (données en attente d'envoi) : {} dont {} très en retard — {} Ko en attente, {} Ko pour le pire\n  Les pires : {}",
+                                    late,
+                                    heavy,
+                                    total / 1024,
+                                    worst / 1024,
+                                    names.join(", ")
+                                )
+                            }
+                        },
                     ];
                     let (text, top) = match (timings::report(&header), timings::snapshot()) {
                         (Some(t), Some(s)) if !s.2.is_empty() => (t, s),
                         _ => return self.reply(sender, "§cAucune mesure : lancez d'abord §f/timings on§c et laissez tourner le serveur."),
                     };
+                    let text = format!("{}{}", text, self.sent_report());
                     // Le rapport complet va dans un fichier ; l'essentiel est affiché tout de suite
                     let dir = self.cfg.root.join("timings");
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -4289,9 +4490,20 @@ impl Server {
 
     /// Envoie un paquet de jeu à un joueur (compressé si sa session le demande).
     fn send(&mut self, addr: &SocketAddr, id: u32, body: &[u8]) {
+        // Un jeu très en retard ne reçoit plus les positions des créatures et des projectiles :
+        // elles seraient périmées à l'arrivée, et la prochaine les remplace de toute façon
+        if id == bedrock::ID_MOVE_ACTOR_ABSOLUTE && !self.slow.is_empty() && self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+            return;
+        }
         let compression = self.client_anywhere(addr).map(|c| c.compression).unwrap_or(false);
         // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
         // du vol le laisse tranquille le temps qu'elle retombe
+        if id == bedrock::ID_CONTAINER_OPEN {
+            let tick = self.tick;
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.screen_tick = tick;
+            }
+        }
         if id == bedrock::ID_SET_ACTOR_MOTION && self.cfg.fly_check {
             let until = self.tick + FLY_GRACE;
             if let Some(c) = self.clients.get_mut(addr) {
@@ -4321,13 +4533,97 @@ impl Server {
                     p
                 }
             };
+            if timings::is_enabled() {
+                let e = self.sent_stats.entry(id).or_insert((0, 0));
+                (e.0, e.1) = (e.0 + 1, e.1 + packet.len() as u64);
+            }
             return self.net_send(addr, &packet);
         }
         self.queue_framed(addr, &bedrock::frame_packet(id, body), compression);
     }
 
+    /// Pendant les mesures : compte par type les paquets d'une suite déjà mise en forme
+    /// (longueur, numéro, contenu, l'un derrière l'autre).
+    fn count_framed(&mut self, framed: &[u8]) {
+        let mut pos = 0;
+        while pos < framed.len() {
+            let start = pos;
+            let Some(len) = bedrock::read_varu32(framed, &mut pos) else { return };
+            let body = pos;
+            let Some(head) = bedrock::read_varu32(framed, &mut pos) else { return };
+            pos = body + len as usize;
+            let e = self.sent_stats.entry(head & 0x3ff).or_insert((0, 0));
+            (e.0, e.1) = (e.0 + 1, e.1 + (pos - start) as u64);
+        }
+    }
+
+    /// La part de chaque type de paquet dans ce que le serveur envoie, pour le rapport de
+    /// mesures : ce qui pèse sur la connexion des joueurs.
+    fn sent_report(&self) -> String {
+        let seconds = self.sent_since.elapsed().as_secs_f64().max(1.0);
+        let players = self.players().len().max(1) as f64;
+        let total: u64 = self.sent_stats.values().map(|v| v.1).sum();
+        let mut rows: Vec<(&u32, &(u64, u64))> = self.sent_stats.iter().collect();
+        rows.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
+        let mut text = format!(
+            "\nCe que le serveur envoie (avant compression ; le terrain est compté compressé)\n  {:.1} Mo en {:.0} s, soit {:.1} Ko/s par joueur\n\n{:<44} {:>12} {:>10} {:>8} {:>16}\n{}\n",
+            total as f64 / 1_048_576.0,
+            seconds,
+            total as f64 / 1024.0 / seconds / players,
+            "Paquet envoyé",
+            "paquets",
+            "Mo",
+            "part",
+            "Ko/s par joueur",
+            "-".repeat(94)
+        );
+        for (id, (count, bytes)) in rows.into_iter().take(25) {
+            let name = match id {
+                9 => "texte (chat, messages)",
+                10 => "heure",
+                12 => "apparition d'un joueur",
+                13 => "apparition d'une créature ou entité",
+                14 => "retrait d'une entité",
+                15 => "apparition d'un objet au sol",
+                18 => "position d'une entité (absolue)",
+                19 => "position d'un joueur",
+                21 => "bloc changé",
+                25 => "événement du monde (particules, sons)",
+                27 => "événement d'entité",
+                29 => "attributs (vie, faim)",
+                31 => "objet en main",
+                32 => "armure",
+                39 => "données d'entité",
+                40 => "élan d'une entité",
+                44 => "geste (bras, critique)",
+                49 => "contenu d'inventaire",
+                50 => "case d'inventaire",
+                56 => "données de bloc (coffre, panneau)",
+                58 => "terrain (chunk)",
+                63 => "liste des joueurs",
+                111 => "position d'une entité (écart)",
+                118 => "particules",
+                121 => "zone de terrain chargée",
+                123 => "son",
+                _ => "",
+            };
+            text.push_str(&format!(
+                "{:<44} {:>12} {:>10.1} {:>7.1}% {:>16.2}\n",
+                format!("n° {} {}", id, name),
+                count,
+                *bytes as f64 / 1_048_576.0,
+                *bytes as f64 * 100.0 / total.max(1) as f64,
+                *bytes as f64 / 1024.0 / seconds / players
+            ));
+        }
+        text
+    }
+
     /// Met en attente des paquets déjà mis en forme (`frame_packet`) pour un joueur.
     fn queue_framed(&mut self, addr: &SocketAddr, framed: &[u8], compression: bool) {
+        if timings::is_enabled() {
+            self.count_framed(framed);
+        }
         if self.outbox.get(addr).map(|e| e.1 != compression).unwrap_or(false) {
             // (la compression vient de changer : ce qui attend part d'abord, tel quel)
             self.flush_outbox(addr);
@@ -4496,7 +4792,7 @@ impl Server {
         if clean.is_empty() {
             return;
         }
-        let out = self.fire("PlayerChatEvent", vec![("player", Json::Str(name.clone())), ("message", Json::Str(clean.clone()))]);
+        let out = self.fire("PlayerChatEvent", vec![("player", Json::Str(name.clone())), ("message", Json::Str(clean.clone())), ("format", Json::Str(CHAT_FORMAT.to_string()))]);
         if cancelled(&out) {
             return;
         }
@@ -4511,7 +4807,9 @@ impl Server {
         // Envoyé comme un message du serveur, « <pseudo> message », et non comme un message de
         // joueur : le jeu applique aux messages de joueurs son filtre de grossièretés (mots
         // remplacés par des #), que le serveur ne veut pas.
-        self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format!("<{}§r> {}", shown, clean)));
+        // La mise en forme, qu'un plugin a pu changer (`event:setFormat`) : {name} et {message}
+        let format = text_of(&out, "format", 256).filter(|f| f.contains("{message}")).unwrap_or_else(|| CHAT_FORMAT.to_string());
+        self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format.replace("{name}", &shown).replace("{message}", &clean)));
     }
 
     /// Le joueur est-il en plein air : aucun bloc à moins d'un bloc de lui, de deux blocs sous
@@ -5087,6 +5385,7 @@ impl Server {
         let level = crate::world::mojang::read_level(&dir).ok().flatten();
         let native = level.as_ref().map(|l| l.get("BasaltGenerator").is_some()).unwrap_or(true);
         if let Some(data) = self.data.clone() {
+            self.world.attach_game_data(data.clone());
             match crate::world::mojang::Store::open(&dir, data.table.clone(), native) {
                 Ok(store) => self.world.attach_store(store),
                 Err(e) => error!("Base du monde illisible dans {} ({}) : le monde repart du terrain généré, sans ce qui y était enregistré", dir.join("db").display(), e),
@@ -5588,8 +5887,14 @@ impl Server {
         for (id, g) in &self.ground {
             grid.entry(((g.body.pos.0.floor() as i32) >> 4, (g.body.pos.2.floor() as i32) >> 4)).or_default().push(*id);
         }
+        // (au-delà de 200 joueurs, les nouveaux objets ne sont montrés qu'à 32 blocs au lieu
+        // de 64 : dans une foule qui casse tout, ils pesaient un quart de ce qui est envoyé)
+        let reach: f32 = if self.clients.len() > 200 { 32.0 } else { 64.0 };
+        // Deux fois par seconde pour chacun, mais un dixième des joueurs par tick : avec un
+        // millier de joueurs, tous au même tick le faisaient dépasser
+        let turn = self.tick;
         for (addr, c) in self.clients.iter_mut() {
-            if !c.joined || c.stage != Stage::InGame {
+            if !c.joined || c.stage != Stage::InGame || (c.id as u64).wrapping_add(turn) % 10 != 0 {
                 continue;
             }
             let me = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
@@ -5603,6 +5908,10 @@ impl Server {
                     out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(bedrock::item_unique_id(id))));
                 }
             }
+            // (un jeu très en retard ne reçoit pas de nouveaux objets tant qu'il n'a pas rattrapé)
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             // Ceux d'à côté (64 blocs : 4 chunks autour, et la case en cours)
             for cx in me.0 - 4..=me.0 + 4 {
                 for cz in me.1 - 4..=me.1 + 4 {
@@ -5614,7 +5923,7 @@ impl Server {
                     for id in ids {
                         let Some(g) = self.ground.get(id) else { continue };
                         let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
-                        if dx * dx + dz * dz < 64.0 * 64.0 && c.items_seen.insert(*id) {
+                        if dx * dx + dz * dz < reach * reach && c.items_seen.insert(*id) {
                             out.push((*addr, bedrock::ID_ADD_ITEM_ACTOR, bedrock::add_item_actor_kind(*id, g.item, g.count, g.block, g.meta, g.damage, g.ench.0, g.body.pos, g.body.vel)));
                         }
                     }
@@ -5631,6 +5940,7 @@ impl Server {
     /// dessous, bloc posé dessus).
     fn move_ground_items(&mut self) {
         let recheck = self.tick % 10 == 0;
+        let even = self.tick % 2 == 0;
         let ids: Vec<i64> = self.ground.iter().filter(|(_, g)| !g.resting || recheck).map(|(id, _)| *id).collect();
         let mut destroyed = Vec::new();
         let mut moves: Vec<(i64, (f32, f32, f32), bool)> = Vec::new();
@@ -5644,7 +5954,9 @@ impl Server {
                 g.body = body;
                 g.resting = outcome == Step::Resting;
                 let (dx, dy, dz) = (body.pos.0 - g.sent.0, body.pos.1 - g.sent.1, body.pos.2 - g.sent.2);
-                if dx * dx + dy * dy + dz * dz > 0.0001 {
+                // (position envoyée un tick sur deux, et toujours à l'arrêt : le jeu fait
+                // lui-même glisser l'objet entre deux positions)
+                if dx * dx + dy * dy + dz * dz > 0.0001 && (even || g.resting) {
                     g.sent = body.pos;
                     moves.push((id, body.pos, body.on_ground));
                 }
@@ -5668,6 +5980,9 @@ impl Server {
         let framed: HashMap<i64, Vec<u8>> = moves.iter().map(|(id, pos, on_ground)| (*id, bedrock::frame_packet(bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(*id, *pos, 0.0, 0.0, 0.0, *on_ground)))).collect();
         let mut out: Vec<(SocketAddr, Vec<u8>, bool)> = Vec::new();
         for (addr, c) in self.clients.iter() {
+            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+                continue;
+            }
             let mut mine: Vec<u8> = Vec::new();
             if c.items_seen.len() < framed.len() {
                 for id in &c.items_seen {
@@ -5699,10 +6014,20 @@ impl Server {
         let tick = self.tick;
         // Vieillissement (toutes les secondes) : seulement près d'un joueur
         if tick % 20 == 0 {
-            let players: Vec<(f32, f32)> = self.clients.values().filter(|c| c.joined).map(|c| (c.pos.0, c.pos.2)).collect();
+            // (par cases de 128 blocs : celle d'un joueur et ses voisines — comparer chaque
+            // objet à chaque joueur coûtait deux millions de calculs avec un millier de joueurs)
+            let mut near: HashSet<(i32, i32)> = HashSet::new();
+            for c in self.clients.values().filter(|c| c.joined) {
+                let (cx, cz) = ((c.pos.0.floor() as i32) >> 7, (c.pos.2.floor() as i32) >> 7);
+                for dx in -1..=1 {
+                    for dz in -1..=1 {
+                        near.insert((cx + dx, cz + dz));
+                    }
+                }
+            }
             let mut expired = Vec::new();
             for (id, g) in self.ground.iter_mut() {
-                if players.iter().any(|p| (p.0 - g.body.pos.0).powi(2) + (p.1 - g.body.pos.2).powi(2) < 128.0 * 128.0) {
+                if near.contains(&((g.body.pos.0.floor() as i32) >> 7, (g.body.pos.2.floor() as i32) >> 7)) {
                     g.age += 20;
                 }
                 if g.age > ITEM_LIFETIME {
@@ -5719,18 +6044,34 @@ impl Server {
             self.merge_ground_items();
         }
         // Ramassage : objet dans la zone du joueur élargie d'un bloc (et d'un demi en hauteur)
+        // (les objets rangés par cases de 2 blocs : chaque joueur ne regarde que les siennes)
+        let mut cells: HashMap<(i32, i32), Vec<i64>> = HashMap::new();
+        for (id, g) in &self.ground {
+            if tick >= g.pickup_at {
+                cells.entry(((g.body.pos.0.floor() as i32) >> 1, (g.body.pos.2.floor() as i32) >> 1)).or_default().push(*id);
+            }
+        }
         let mut taken: Vec<(SocketAddr, i64, i64)> = Vec::new();
+        let mut claimed: HashSet<i64> = HashSet::new();
         for (addr, c) in self.clients.iter() {
             // Un spectateur ne ramasse rien
             if !c.joined || c.stage != Stage::InGame || c.dead.is_some() || c.mode.is_spectator() {
                 continue;
             }
             let feet = c.pos.1 - player_eye_height();
-            for (id, g) in &self.ground {
-                let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
-                let y = g.body.pos.1;
-                if tick >= g.pickup_at && dx.abs() <= 1.3 && dz.abs() <= 1.3 && y >= feet - 0.75 && y <= feet + 2.3 && !taken.iter().any(|t| t.1 == *id) {
-                    taken.push((*addr, *id, c.id));
+            let (x0, x1) = (((c.pos.0 - 1.3).floor() as i32) >> 1, ((c.pos.0 + 1.3).floor() as i32) >> 1);
+            let (z0, z1) = (((c.pos.2 - 1.3).floor() as i32) >> 1, ((c.pos.2 + 1.3).floor() as i32) >> 1);
+            for cx in x0..=x1 {
+                for cz in z0..=z1 {
+                    let Some(ids) = cells.get(&(cx, cz)) else { continue };
+                    for id in ids {
+                        let Some(g) = self.ground.get(id) else { continue };
+                        let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
+                        let y = g.body.pos.1;
+                        if dx.abs() <= 1.3 && dz.abs() <= 1.3 && y >= feet - 0.75 && y <= feet + 2.3 && claimed.insert(*id) {
+                            taken.push((*addr, *id, c.id));
+                        }
+                    }
                 }
             }
         }
@@ -6298,14 +6639,186 @@ impl Server {
 
     /// Ajoute des objets à l'inventaire d'un joueur et lui renvoie son inventaire.
     /// Faux si tout n'a pas pu être rangé.
+    /// Annonce la nouvelle apparence d'un joueur : à lui-même et à ceux qui l'ont dans leur
+    /// liste, par le paquet de skin (rien ne clignote) ; aux autres, en le faisant réapparaître.
+    fn skin_changed(&mut self, addr: &SocketAddr) {
+        let Some((id, skin, uuid)) = self.clients.get(addr).map(|c| (c.id, c.skin.clone(), c.uuid)) else { return };
+        let Some(skin) = skin.filter(|_| !self.refused_extras.contains(&bedrock::ID_PLAYER_SKIN)) else {
+            // (sans skin à annoncer : il sort de la liste et reprend l'apparence par défaut)
+            return self.show_again(id);
+        };
+        if let Some(uuid) = uuid {
+            self.send(addr, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, false, &skin));
+        }
+        let listed: Vec<(SocketAddr, [u8; 16])> = self.clients.iter().filter(|(a, _)| *a != addr).filter_map(|(a, c)| c.listed.get(&id).map(|u| (*a, *u))).collect();
+        for (viewer, uuid) in listed {
+            self.send(&viewer, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, true, &skin));
+        }
+        // Ceux qui le voient sans l'avoir dans leur liste (il n'avait pas de skin jusque-là)
+        let unlisted: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id) && !c.listed.contains_key(&id)).map(|(a, _)| *a).collect();
+        for viewer in unlisted {
+            if let Some(c) = self.clients.get_mut(&viewer) {
+                c.visible.remove(&id);
+            }
+            self.send(&viewer, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+        }
+    }
+
+    /// Fait réapparaître un joueur ou un PNJ chez ceux qui le voient, après un changement
+    /// d'apparence : le jeu ne prend le skin qu'à l'apparition, dans la liste des joueurs.
+    /// Retiré ici, il revient au prochain tour de visibilité avec sa nouvelle entrée.
+    fn show_again(&mut self, id: i64) {
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.id != id && (c.visible.contains(&id) || c.listed.contains_key(&id))).map(|(a, _)| *a).collect();
+        for v in viewers {
+            let Some(c) = self.clients.get_mut(&v) else { continue };
+            let (seen, listed) = (c.visible.remove(&id), c.listed.remove(&id));
+            if seen {
+                self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+            }
+            if let Some(uuid) = listed {
+                self.send(&v, bedrock::ID_PLAYER_LIST, &bedrock::player_list_remove(&[uuid]));
+            }
+        }
+    }
+
+    /// Un effet demandé par un plugin pour un joueur : particule, son, titre, pièce d'armure.
+    fn player_fx(&mut self, addr: &SocketAddr, kind: &str, text: &str, n: &[f64]) {
+        let Some(me) = self.clients.get(addr).filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos) else { return };
+        let at = |from: usize| match (n.get(from), n.get(from + 1), n.get(from + 2)) {
+            (Some(x), Some(y), Some(z)) => (*x as f32, *y as f32, *z as f32),
+            _ => me,
+        };
+        match kind {
+            "particle" if !text.is_empty() && !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) => {
+                let dim = self.world.generator().kind.dimension() as u8;
+                self.send(addr, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at(0), text));
+            }
+            "sound" if !text.is_empty() && !self.refused_extras.contains(&bedrock::ID_PLAY_SOUND) => {
+                let volume = n.first().map(|v| (*v as f32).clamp(0.0, 16.0)).unwrap_or(1.0);
+                let pitch = n.get(1).map(|v| (*v as f32).clamp(0.01, 4.0)).unwrap_or(1.0);
+                self.send(addr, bedrock::ID_PLAY_SOUND, &bedrock::play_sound(text, at(2), volume, pitch));
+            }
+            "title" | "actionbar" | "cleartitle" if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) => {
+                let ticks = |i: usize, default: i32| n.get(i).map(|v| (*v as i32).clamp(0, 72_000)).unwrap_or(default);
+                match kind {
+                    "cleartitle" => self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(0, "", 0, 0, 0)),
+                    "actionbar" => self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(4, text, 0, 0, 0)),
+                    _ => {
+                        let (title, subtitle) = text.split_once('\t').unwrap_or((text, ""));
+                        self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(5, "", ticks(0, 10), ticks(1, 70), ticks(2, 20)));
+                        // (le sous-titre d'abord : il s'affiche avec le titre qui le suit)
+                        if !subtitle.is_empty() {
+                            self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(3, subtitle, 0, 0, 0));
+                        }
+                        self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(2, title, 0, 0, 0));
+                    }
+                }
+            }
+            "scale" => {
+                let scale = n.first().map(|v| (*v as f32).clamp(0.1, 10.0)).unwrap_or(1.0);
+                let Some(id) = self.clients.get_mut(addr).map(|c| {
+                    c.scale = scale;
+                    c.id
+                }) else {
+                    return;
+                };
+                // Lui-même, et ceux qui le voient ; les autres l'apprendront en le voyant
+                // (la taille, et la zone de coups qui va avec : 0,6 sur 1,8 à taille normale)
+                let packet = bedrock::set_actor_data(id, &[(38u32, bedrock::Meta::Float(scale)), (53, bedrock::Meta::Float(0.6 * scale)), (54, bedrock::Meta::Float(1.8 * scale))]);
+                let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+                for v in viewers {
+                    self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+                }
+            }
+            "sidebar" | "clearsidebar" if !self.refused_extras.contains(&bedrock::ID_SET_DISPLAY_OBJECTIVE) => {
+                // (toujours retiré d'abord : le jeu garde les anciennes lignes sinon)
+                self.send(addr, bedrock::ID_REMOVE_OBJECTIVE, &bedrock::remove_objective("basalt"));
+                if kind == "sidebar" {
+                    let mut lines = text.split('\t');
+                    let title = lines.next().unwrap_or("");
+                    let lines: Vec<&str> = lines.take(15).collect();
+                    self.send(addr, bedrock::ID_SET_DISPLAY_OBJECTIVE, &bedrock::set_display_objective("sidebar", "basalt", title));
+                    if !lines.is_empty() {
+                        self.send(addr, bedrock::ID_SET_SCORE, &bedrock::set_score_lines("basalt", &lines));
+                    }
+                }
+            }
+            "bossbar" | "clearbossbar" if !self.refused_extras.contains(&bedrock::ID_BOSS_EVENT) => {
+                let Some(id) = self.clients.get(addr).map(|c| c.id) else { return };
+                // (retirée d'abord : le jeu ne remplace pas une barre déjà affichée)
+                self.send(addr, bedrock::ID_BOSS_EVENT, &bedrock::boss_hide(id));
+                if kind == "bossbar" {
+                    let progress = n.first().map(|v| (*v as f32).clamp(0.0, 1.0)).unwrap_or(1.0);
+                    let color = n.get(1).map(|v| (*v as u32).min(6)).unwrap_or(5);
+                    self.send(addr, bedrock::ID_BOSS_EVENT, &bedrock::boss_show(id, text, progress, color));
+                }
+            }
+            "skin" | "cape" | "resetskin" => {
+                let Some((name, current, own)) = self.clients.get(addr).map(|c| (c.name.clone().unwrap_or_default(), c.skin.clone(), c.own_skin.clone())) else { return };
+                let next = match kind {
+                    "resetskin" => own,
+                    _ if self.plugin_skins_refused => return,
+                    _ => {
+                        let base = current.map(|s| (*s).clone()).unwrap_or_else(crate::player::Skin::standard);
+                        let made = if kind == "skin" { base.with_files(text, n.first() == Some(&1.0)) } else { base.with_cape(text) };
+                        match made {
+                            Ok(skin) => Some(Arc::new(skin)),
+                            Err(why) => {
+                                warn!("Skin de plugin pour {} : {}", name, why);
+                                return;
+                            }
+                        }
+                    }
+                };
+                if let Some(c) = self.clients.get_mut(addr) {
+                    if c.skin == next {
+                        return;
+                    }
+                    c.skin = next;
+                }
+                self.plugin_skins_shown |= kind != "resetskin";
+                self.skin_changed(addr);
+            }
+            "armor" => {
+                let slot = n.first().map(|v| *v as usize).unwrap_or(0).min(3);
+                // (un objet inconnu laisse la pièce telle quelle ; vide : la case se vide)
+                let ench = Self::plugin_ench(text);
+                let (item, label) = Self::plugin_item(text);
+                let id = if item.is_empty() { Some(0) } else { self.item_id(item) };
+                if let (Some(id), Some(c)) = (id, self.clients.get_mut(addr)) {
+                    c.inv.set_armor(slot, id, if id == 0 { 0 } else { label });
+                    if id != 0 {
+                        c.inv.armor.slots[slot].ench = ench;
+                    }
+                    c.inv_touched = true;
+                    self.send_inventory(addr);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// L'objet qu'un plugin donne : « objet » ou « objet<TAB>nom<TAB>lignes » (voir
     /// `Player:give` dans sandbox.lua). Renvoie le nom de l'objet et son étiquette.
     fn plugin_item(sheet: &str) -> (&str, u32) {
-        let mut parts = sheet.splitn(3, '\t');
+        let mut parts = sheet.splitn(4, '\t');
         let item = parts.next().unwrap_or("");
         let name = parts.next().unwrap_or("");
         let lore: Vec<String> = parts.next().unwrap_or("").split('\u{1f}').filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
         (item, crate::item::label::intern(name, &lore))
+    }
+
+    /// Les enchantements qu'un plugin donne à un objet : quatrième champ de sa fiche,
+    /// « sharpness=3,unbreaking=1 » (noms du jeu ; un nom inconnu est ignoré, le niveau est
+    /// ramené entre 1 et 31).
+    fn plugin_ench(sheet: &str) -> crate::item::Ench {
+        let mut ench = crate::item::Ench(0);
+        for pair in sheet.splitn(4, '\t').nth(3).unwrap_or("").split(',') {
+            let Some((name, level)) = pair.split_once('=') else { continue };
+            let Some((id, _, _)) = crate::item::enchant::ENCHANTS.iter().find(|e| e.1 == name.trim()) else { continue };
+            ench = ench.with(*id, level.trim().parse::<u8>().unwrap_or(1).clamp(1, 31));
+        }
+        ench
     }
 
     fn add_item(&mut self, addr: &SocketAddr, id: i16, count: u16) -> bool {
@@ -6376,6 +6889,8 @@ impl Server {
         if resend {
             self.send_inventory(addr);
         }
+        // Tout autre écran resté ouvert chez nous (coffre refusé par le jeu…) : oublié aussi
+        self.forget_stale_screen(addr);
         // En selle sur une monture apprivoisée : c'est son inventaire qui s'ouvre
         if let Some(mob) = self.clients.get(addr).and_then(|c| c.riding) {
             if self.open_mob_inventory(addr, mob) {
@@ -6412,8 +6927,46 @@ impl Server {
         }
         if open != 0 && window as u8 != open as u8 && !trading {
             self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, true));
+            // Fenêtre -1 juste après l'ouverture d'un bloc (coffre, four, établi…) : le jeu
+            // refuse cet écran. Sans l'oublier ici, le joueur resterait « dans » ce coffre et
+            // plus aucun écran ne s'ouvrirait jusqu'à sa reconnexion. (Pour une monture, cette
+            // même fermeture prépare son écran : celui-là reste ouvert.)
+            let refused = window as u8 == 0xff
+                && self.clients.get(addr).map(|c| c.inv.block_mob.is_none() && self.tick.saturating_sub(c.screen_tick) <= SCREEN_REFUSAL).unwrap_or(false);
+            if refused {
+                if self.cfg.debug {
+                    info!("{} : écran {} refusé par le jeu, oublié", addr, open);
+                }
+                self.reset_screen(addr);
+            }
             return;
         }
+        self.reset_screen(addr);
+        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
+    }
+
+    /// Un écran resté ouvert chez nous alors que le jeu ne le montre pas (il l'a refusé, ou sa
+    /// fermeture s'est perdue) : oublié, pour que le suivant puisse s'ouvrir. `true` s'il y en
+    /// avait un. À n'appeler que sur un geste que le jeu ne permet pas avec un écran ouvert
+    /// (clic sur un bloc ou une créature, demande d'inventaire) ; un écran ouvert à l'instant
+    /// est laissé, le jeu répétant son clic tant que le bouton est tenu.
+    pub(super) fn forget_stale_screen(&mut self, addr: &SocketAddr) -> bool {
+        let window = match self.clients.get(addr) {
+            Some(c) if c.inv.open_window != 0 && self.tick.saturating_sub(c.screen_tick) > SCREEN_SETTLE => c.inv.open_window,
+            _ => return false,
+        };
+        if self.cfg.debug {
+            info!("{} : écran {} resté ouvert sans que le jeu le montre, oublié", addr, window);
+        }
+        self.reset_screen(addr);
+        // (au cas où le jeu l'aurait tout de même : il le ferme)
+        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
+        true
+    }
+
+    /// Remet à zéro l'écran ouvert d'un joueur : plus de bloc ni de créature regardés, et ce
+    /// que tenait la souris ou la grille de fabrication retourne dans son sac.
+    fn reset_screen(&mut self, addr: &SocketAddr) {
         // Fin d'un échange : le villageois n'échange plus avec personne
         if let Some(mob) = self.clients.get(addr).and_then(|c| c.inv.trade_mob) {
             self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(mob, &[(68, bedrock::Meta::Long(0))]));
@@ -6451,7 +7004,6 @@ impl Server {
                 }
             }
         }
-        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
         if resend {
             self.send_inventory(addr);
         }
@@ -7038,6 +7590,8 @@ impl Server {
                 return;
             }
         };
+        // Un clic sur un bloc alors qu'un écran serait ouvert : le jeu ne le montre pas
+        self.forget_stale_screen(addr);
         match self.clients.get(addr) {
             // Le jeu répète le clic tant que le bouton est tenu : un seul écran à la fois
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
@@ -7264,15 +7818,13 @@ impl Server {
         self.menu_closed(addr);
         let window = match self.clients.get_mut(addr) {
             Some(c) if c.inv.open_window != 0 => {
-                let w = c.inv.open_window;
-                c.inv.block_pos = None;
-                c.inv.ender_open = false;
-                c.inv.block_mob = None;
-                c.inv.block.slots.clear();
-                w
+                c.inv.open_window
             }
             _ => return,
         };
+        // (oublié tout de suite, sans attendre que le jeu confirme : s'il ne montrait pas cet
+        // écran, sa confirmation ne viendrait jamais)
+        self.reset_screen(addr);
         self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
     }
 
@@ -8201,6 +8753,7 @@ impl Server {
         // Apparence du joueur, gardée pour la montrer aux autres (ignorée si elle est incohérente)
         let skin = crate::player::Skin::from_client_jwt(&login.client_jwt).map(Arc::new);
         if let Some(c) = self.clients.get_mut(&addr) {
+            c.own_skin = skin.clone();
             c.skin = skin;
             c.lang = login.language.clone();
         }
@@ -8240,6 +8793,8 @@ impl Server {
         }
         if let Some(c) = self.clients.get_mut(&addr) {
             c.name = Some(login.name.clone());
+            c.xuid = login.xuid.clone();
+            c.uuid = login.uuid;
             c.stage = Stage::Packs;
         }
         self.net_set_game_limits(&addr);
@@ -8405,7 +8960,20 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(&addr) {
                     c.reported_error = true;
                 }
-                if packet == bedrock::ID_PLAYER_LIST as i32 && !self.player_list_refused {
+                if packet == bedrock::ID_PLAYER_LIST as i32 && self.plugin_skins_shown && !self.plugin_skins_refused {
+                    // Le plus probable : un skin de plugin que le jeu n'accepte pas. Ils sont
+                    // retirés, et la liste des joueurs continue pour tout le monde.
+                    self.plugin_skins_refused = true;
+                    warn!("Le jeu a refusé la liste des joueurs alors qu'un plugin avait changé un skin : les skins et capes des plugins sont retirés et ne seront plus employés.");
+                    let changed: Vec<i64> = self.clients.values_mut().filter(|c| c.skin != c.own_skin).map(|c| {
+                        c.skin = c.own_skin.clone();
+                        c.id
+                    }).collect();
+                    let npcs: Vec<i64> = self.npcs.values_mut().filter_map(|n| n.skin.take().map(|_| n.id)).collect();
+                    for id in changed.into_iter().chain(npcs) {
+                        self.show_again(id);
+                    }
+                } else if packet == bedrock::ID_PLAYER_LIST as i32 && !self.player_list_refused {
                     self.player_list_refused = true;
                     warn!("La liste des joueurs (noms et skins) est refusée par le jeu : elle n'est plus envoyée. Les joueurs peuvent se reconnecter ; ils garderont l'apparence par défaut.");
                 }
@@ -8787,6 +9355,9 @@ impl Server {
                     let moves = bedrock::input_flags(&body);
                     let mut posture = (moves.contains(&8), moves.contains(&20));
                     let mut changed_posture = None;
+                    // (31 : le jeu annonce le début d'un saut)
+                    let jumped = moves.contains(&31) && self.clients.get(&addr).map(|c| c.stage == Stage::InGame).unwrap_or(false);
+                    let was_sneaking = self.clients.get(&addr).map(|c| c.sneaking).unwrap_or(false);
                     if let Some(c) = self.clients.get_mut(&addr) {
                         // La course se lit à ses débuts (25) et à ses fins (26), comme la nage :
                         // la touche relâchée, le joueur court encore tant qu'il avance. La suivre
@@ -8815,6 +9386,13 @@ impl Server {
                             c.sprinting = posture.1;
                             changed_posture = Some(c.id);
                         }
+                    }
+                    // Les plugins : le joueur s'accroupit ou se relève, il saute
+                    if changed_posture.is_some() && posture.0 != was_sneaking && self.plugins.listens("PlayerToggleSneakEvent") {
+                        self.fire("PlayerToggleSneakEvent", vec![("player", self.name_json(&addr)), ("sneaking", Json::Bool(posture.0))]);
+                    }
+                    if jumped && self.plugins.listens("PlayerJumpEvent") {
+                        self.fire("PlayerJumpEvent", vec![("player", self.name_json(&addr))]);
                     }
                     // S'accroupir en selle : on descend
                     if changed_posture.is_some() && posture.0 && self.clients.get(&addr).map(|c| c.riding.is_some()).unwrap_or(false) {
@@ -8860,6 +9438,23 @@ impl Server {
                     if let Some(input) = parsed {
                         let _t = timings::scope("Mouvement — déplacement (contrôle, chute)");
                         self.on_move(&addr, input);
+                    }
+                    // Les plugins : le joueur a changé de bloc (jamais plus souvent : un
+                    // événement par mouvement reçu en ferait vingt par seconde et par joueur)
+                    if self.plugins.listens("PlayerMoveEvent") {
+                        let step = self.clients.get_mut(&addr).filter(|c| c.stage == Stage::InGame && c.joined).and_then(|c| {
+                            let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
+                            let block = (feet.0.floor() as i32, feet.1.floor() as i32, feet.2.floor() as i32);
+                            let from = c.event_pos;
+                            (from.map(|f| (f.0.floor() as i32, f.1.floor() as i32, f.2.floor() as i32)) != Some(block)).then(|| {
+                                c.event_pos = Some(feet);
+                                (from.unwrap_or(feet), feet)
+                            })
+                        });
+                        if let Some((from, to)) = step {
+                            let at = |p: (f32, f32, f32)| Json::Obj(vec![("x".into(), Json::Num(p.0 as f64)), ("y".into(), Json::Num(p.1 as f64)), ("z".into(), Json::Num(p.2 as f64))]);
+                            self.fire("PlayerMoveEvent", vec![("player", self.name_json(&addr)), ("from", at(from)), ("to", at(to))]);
+                        }
                     }
                     if self.cfg.debug {
                         // Mise au point : gestes sur les blocs (35) et demandes d'objets (36) joints au mouvement
@@ -8971,7 +9566,11 @@ impl Server {
                 (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) if bedrock::read_attack(&body).is_some() => {
                     // Coup porté à un autre joueur
                     if let Some((target, action)) = bedrock::read_attack(&body) {
-                        if bedrock::is_attack(action) {
+                        // Un PNJ cliqué ou frappé : aux plugins d'en faire quelque chose
+                        if let Some(npc) = self.npcs.values().find(|n| n.id as u64 == target).map(|n| n.name.clone()) {
+                            let how = if bedrock::is_attack(action) { "attack" } else { "interact" };
+                            self.fire("NpcInteractEvent", vec![("player", self.name_json(&addr)), ("npc", Json::Str(npc)), ("action", Json::Str(how.to_string()))]);
+                        } else if bedrock::is_attack(action) {
                             self.on_attack(&addr, target);
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
@@ -9198,6 +9797,9 @@ impl Server {
                         stage: Stage::Handshake,
                         compression: false,
                         name: None,
+                        xuid: String::new(),
+                        scale: 1.0,
+                        event_pos: None,
                         protocol: 0,
                         connected_at: Instant::now(),
                         window: Instant::now(),
@@ -9231,6 +9833,7 @@ impl Server {
                         sneak_since: 0,
                         shield_off_until: 0,
                         shown_blocking: false,
+                        screen_tick: 0,
                         fall_peak: None,
                         last_toggle: 0,
                         last_interact: 0,
@@ -9250,6 +9853,8 @@ impl Server {
                         effects: Vec::new(),
                         burn_until: 0,
                         returning: Vec::new(),
+                        own_skin: None,
+                        uuid: None,
                         resync_at: 0,
                         air: 300,
                         threw_at: 0,
@@ -9282,6 +9887,9 @@ impl Server {
                         probe: 0,
                         probe_tick: 0,
                         synced_tick: 0,
+                        synced_mid: 0,
+                        synced_far: 0,
+                        ring_counts: (0, 0, 0),
                         saturation: 5.0,
                         exhaustion: 0.0,
                         food_timer: 0,
@@ -9761,8 +10369,16 @@ impl Server {
         let keyed = bot_key_ok(&self.cfg.bot_key, req.param("bots"));
         let local_bots = (self.cfg.local_bots && req.addr.ip().is_loopback()) || keyed;
         // Limite de connexions par adresse
-        let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip()).count();
+        // (les joueurs simulés entrés avec la clé ne comptent pas : lancés depuis la machine
+        // du propriétaire, ils lui fermaient la porte de son propre serveur — « monde plein »)
+        let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip() && !self.bot_sessions.contains_key(a)).count();
         if same_ip >= self.cfg.max_per_ip && !local_bots {
+            // (dit dans le journal : le jeu, lui, n'affiche que « monde plein »)
+            let now = Instant::now();
+            if self.join_refused_at.map(|at| now.duration_since(at) >= Duration::from_secs(10)).unwrap_or(true) {
+                self.join_refused_at = Some(now);
+                warn!("{} : déjà {} connexions depuis cette adresse (max-connections-per-ip), demande refusée", req.addr.ip(), same_ip);
+            }
             return req.respond(503, "text/plain", b"too many connections");
         }
         // Et de demandes par adresse : sans cela, une seule machine remplissait la file des
@@ -10322,6 +10938,10 @@ impl Server {
         self.portals_tick();
         self.using_tick();
         self.watch_memory();
+        // Les jeux qui ne suivent plus, d'après les fils du réseau
+        if self.tick % 4 == 0 {
+            self.slow = self.nether.as_ref().map(|n| n.slow_sessions()).unwrap_or_default();
+        }
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
             self.move_ground_items();
@@ -10330,7 +10950,7 @@ impl Server {
             let _t = timings::scope("Tick — objets au sol (ramassage, fusion)");
             self.update_ground_items();
         }
-        if self.tick % 10 == 0 && !self.ground.is_empty() {
+        if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (affichage)");
             self.show_ground_items();
         }
@@ -10340,19 +10960,25 @@ impl Server {
             if self.tick % 20 == 0 {
                 self.sleep_tick();
             }
+        }
+        {
+            let _t = timings::scope("Tick — projectiles et potions");
             self.shots_tick();
             self.potions_tick();
-            if self.tick % 2 == 0 {
-                self.orb_tick();
-                self.fall_tick();
-            }
-            if self.tick % 5 == 0 {
-                self.decay_tick();
-            }
-            if self.tick % 10 == 0 {
-                self.sync_beds();
-                self.sync_decor();
-            }
+        }
+        if self.tick % 2 == 0 {
+            let _t = timings::scope("Tick — orbes d'expérience et blocs qui tombent");
+            self.orb_tick();
+            self.fall_tick();
+        }
+        if self.tick % 5 == 0 {
+            let _t = timings::scope("Tick — feuilles qui dépérissent");
+            self.decay_tick();
+        }
+        if self.tick % 10 == 0 {
+            let _t = timings::scope("Tick — lits et décor montrés aux joueurs");
+            self.sync_beds();
+            self.sync_decor();
         }
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");
@@ -10798,6 +11424,26 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    /// Le budget de positions : peu de monde, tout le monde est suivi de près ; dans une
+    /// foule, le milieu et les lointains ralentissent, sans jamais passer devant les voisins.
+    #[test]
+    fn position_rings_follow_the_budget() {
+        // Dix joueurs autour : tous suivis 20 fois par seconde
+        assert_eq!(super::ring_cadence(900, 1, 4, 4, 2), (1, 1));
+        // Sans limite (0 dans la config), même mille joueurs le sont
+        assert_eq!(super::ring_cadence(1_000_000, 1, 25, 155, 820), (1, 1));
+        // Budget de combat en masse (2500) à mille joueurs : le milieu environ 7 fois par seconde
+        assert_eq!(super::ring_cadence(2500, 1, 45, 137, 818).0, 3);
+        // Cinq cents joueurs : le milieu environ 5 fois par seconde, les lointains toutes les 2 s
+        let (mid, far) = super::ring_cadence(900, 1, 12, 75, 400);
+        assert!((3..=5).contains(&mid) && far == 40, "{} {}", mid, far);
+        // Mille joueurs : le milieu au plus lent (3 fois par seconde), les lointains aussi
+        assert_eq!(super::ring_cadence(900, 2, 25, 155, 820), (6, 40));
+        // Un jeu en retard (voisins toutes les 10 ticks) : rien ne va plus vite que les voisins
+        let (mid, far) = super::ring_cadence(112, 10, 3, 3, 3);
+        assert!(mid >= 10 && far >= mid);
+    }
+
     #[test]
     fn bots_from_elsewhere_need_the_key_of_the_server() {
         let key = "une-cle-bien-longue-0123";
@@ -10902,6 +11548,12 @@ mod tests {
         assert_eq!(item, "minecraft:diamond_sword");
         assert_eq!(crate::item::label::get(label), Some(("§bLame de plugin".to_string(), vec!["ligne 1".to_string(), "ligne 2".to_string()])));
         // (une description seule, sans nom)
+        // Les enchantements, quatrième champ : noms du jeu, les inconnus sont ignorés
+        let sheet = "minecraft:diamond_sword\tLame\t\tsharpness=3,unbreaking=1,inconnu=2";
+        assert_eq!(Server::plugin_item(sheet).0, "minecraft:diamond_sword");
+        let ench = Server::plugin_ench(sheet);
+        assert_eq!((ench.level(crate::item::enchant::SHARPNESS), ench.level(crate::item::enchant::UNBREAKING), ench.list().len()), (3, 1, 2));
+        assert!(Server::plugin_ench("minecraft:stick").is_empty());
         let (_, only_lore) = Server::plugin_item("minecraft:stick\t\tune ligne");
         assert_eq!(crate::item::label::get(only_lore).map(|l| l.1.len()), Some(1));
     }
@@ -10998,7 +11650,11 @@ struct Npc {
     /// Vitesse de chute (blocs par tick)
     fall: f32,
     yaw: f32,
+    /// Inclinaison du regard, en degrés
+    pitch: f32,
     moved_tick: u64,
+    /// Apparence donnée par le plugin (None : celle par défaut)
+    skin: Option<Arc<crate::player::Skin>>,
 }
 
 fn washed_away(name: &str) -> bool {
