@@ -209,6 +209,11 @@ impl Server {
     }
 
     /// Le monde où se trouve cette créature, et on y entre.
+    /// Identifiants des créatures des autres mondes.
+    pub(super) fn realms_mob_ids(&self) -> Vec<i64> {
+        self.realms.values().flat_map(|r| r.mobs.keys().copied()).collect()
+    }
+
     pub(super) fn enter_mob(&mut self, id: i64) {
         if self.mobs.contains_key(&id) {
             return;
@@ -228,6 +233,18 @@ impl Server {
     }
 
     /// Le terrain des autres mondes que le principal, pour les plugins.
+    /// Les créatures de chaque monde ouvert, pour les plugins. Refaite au plus une fois par
+    /// tick : une créature apparue pendant le tick y figure au suivant.
+    pub(super) fn all_mob_snaps(&self) -> Arc<Vec<(String, Vec<crate::lua::MobSnap>)>> {
+        let mut cache = self.mob_snaps.borrow_mut();
+        if cache.0 != self.tick || cache.1.is_empty() {
+            let mut all = vec![(self.realm.clone(), Self::mob_snaps(&self.mobs))];
+            all.extend(self.realms.iter().filter(|(n, _)| **n != self.realm).map(|(n, r)| (n.clone(), Self::mob_snaps(&r.mobs))));
+            *cache = (self.tick, Arc::new(all));
+        }
+        cache.1.clone()
+    }
+
     pub(super) fn other_views(&self) -> Vec<(String, crate::world::WorldView)> {
         let mut views: Vec<(String, crate::world::WorldView)> = self.realms.iter().filter(|(n, _)| **n != self.main_realm).map(|(n, r)| (n.clone(), r.world.view())).collect();
         if self.realm != self.main_realm {

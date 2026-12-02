@@ -427,6 +427,13 @@ pub struct PlayerSnap {
     pub armor: [String; 4],
     /// Identifiant Xbox du joueur (vide s'il n'est pas vérifié)
     pub xuid: String,
+    /// En selle ou dans un bateau
+    pub riding: bool,
+    /// En vol (créatif, spectateur), et les pieds sur un bloc
+    pub flying: bool,
+    pub on_ground: bool,
+    /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
+    pub parts_ok: bool,
     /// Opérateur du serveur
     pub op: bool,
     /// Mode de jeu : 0 survie, 1 créatif, 2 aventure, 3 spectateur
@@ -440,6 +447,21 @@ pub struct PlayerSnap {
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
 /// cet état est recopié à chaque événement, pour chaque plugin, et le recopier pour de bon
 /// coûtait plus d'une milliseconde par événement avec quelques centaines de joueurs.
+/// Une créature, telle qu'un plugin la voit dans la liste d'un monde.
+#[derive(Debug, Clone, Default)]
+pub struct MobSnap {
+    pub id: i64,
+    /// Créature du jeu dont elle a l'apparence
+    pub looks: &'static str,
+    /// Nom de sa fiche, pour une créature créée par un plugin
+    pub custom: Option<String>,
+    pub pos: (f32, f32, f32),
+    pub health: f32,
+    pub max_health: f32,
+    pub baby: bool,
+    pub name: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Info {
     pub motd: String,
@@ -458,6 +480,8 @@ pub struct Info {
     pub others: Vec<(String, crate::world::WorldView)>,
     /// Noms des blocs et de leurs états
     pub blocks: Option<std::sync::Arc<crate::data::BlockNames>>,
+    /// Créatures de chaque monde ouvert (photo du début du tick)
+    pub mobs: std::sync::Arc<Vec<(String, Vec<MobSnap>)>>,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -706,6 +730,26 @@ unsafe extern "C" fn l_set_wrap(l: L) -> c_int {
 }
 
 /// `server._pget(pseudo, donnée)` : lit une donnée d'un joueur en jeu.
+/// server._mobs(monde) : les créatures d'un monde (vide : le principal), une par ligne, champs
+/// séparés par des tabulations — identifiant, sorte, apparence, fiche de plugin (0 ou 1),
+/// x, y, z, vie, vie maximale, petit (0 ou 1), nom. Le préambule en fait des objets Creature.
+unsafe extern "C" fn l_mobs(l: L) -> c_int {
+    let c = ctx(l);
+    let world = arg_str(c, l, 1).unwrap_or_default();
+    let main = c.info.worlds.first().cloned().unwrap_or_default();
+    let wanted = if world.is_empty() { main } else { world };
+    let mut out = String::new();
+    if let Some((_, mobs)) = c.info.mobs.iter().find(|(n, _)| n.eq_ignore_ascii_case(&wanted)) {
+        for m in mobs {
+            use std::fmt::Write;
+            let name: String = m.name.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
+            let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", m.id, m.custom.as_deref().unwrap_or(m.looks), m.looks, m.custom.is_some() as u8, m.pos.0, m.pos.1, m.pos.2, m.health, m.max_health, m.baby as u8, name);
+        }
+    }
+    (c.api.pushlstring)(l, out.as_ptr() as *const c_char, out.len());
+    1
+}
+
 unsafe extern "C" fn l_pget(l: L) -> c_int {
     let c = ctx(l);
     let (name, key) = match (arg_str(c, l, 1), arg_str(c, l, 2)) {
@@ -758,6 +802,16 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "held" => text(&p.held),
         "armor" => text(&p.armor.join("\n")),
         "xuid" => text(&p.xuid),
+        "riding" | "flying" | "on_ground" | "parts_ok" => {
+            let v = match key.as_str() {
+                "riding" => p.riding,
+                "flying" => p.flying,
+                "on_ground" => p.on_ground,
+                _ => p.parts_ok,
+            };
+            (c.api.pushboolean)(l, v as c_int);
+            1
+        }
         "held_name" => text(&p.held_label.0),
         // (les lignes, séparées par un retour à la ligne : découpées côté Lua)
         "held_lore" => text(&p.held_label.1.join("\n")),
@@ -1012,7 +1066,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             _ => return bad_call(c, "joueur:teleport(x, y, z)"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
-        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" => {
+        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
             let text: String = arg_str(c, l, 3).unwrap_or_default().chars().filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control()).take(1024).collect();
             let numbers: Vec<f64> = (4..=8).map_while(|i| arg_num(c, l, i)).filter(|n| n.is_finite()).collect();
             c.actions.push(Action::PlayerFx(name, verb, text, numbers))
@@ -1495,7 +1549,7 @@ impl PluginManager {
             let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 30] = [
+            let funcs: [(&str, CFn); 31] = [
                 ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
@@ -1510,6 +1564,7 @@ impl PluginManager {
                 ("blockName\0", l_block_name),
                 ("_wrap\0", l_set_wrap),
                 ("_pget\0", l_pget),
+                ("_mobs\0", l_mobs),
                 ("_pset\0", l_pset),
                 ("_pdo\0", l_pdo),
                 ("_modify\0", l_modify),

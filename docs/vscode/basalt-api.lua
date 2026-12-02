@@ -654,3 +654,34 @@ TextFormat = {}
 ---@param nom? string
 ---@param options? { slim: boolean }
 function server.setNpcSkin(pnj, nom, options) end
+
+--- Pose la créature sur ce joueur (sur sa tête par défaut) ; `nil` la repose à terre.
+---@param joueur Player|string|nil
+---@param place? { x: number, y: number, z: number } comptée depuis les yeux du joueur
+function Creature:rideOn(joueur, place) end
+
+--- `false` : la créature n'est jamais enregistrée dans le monde (familier, cosmétique).
+---@param garder boolean
+function Creature:setPersistent(garder) end
+
+--- Vrai si le joueur est en selle ou dans un bateau.
+---@return boolean
+function Player:isRiding() end
+
+--- Ajoute au skin du joueur la pièce resources/parts/<nom>.png et <nom>.geo.json.
+---@param nom string
+function Player:addSkinPart(nom) end
+---@param nom string
+function Player:removeSkinPart(nom) end
+function Player:clearSkinParts() end
+--- Faux si le skin du joueur n'accepte pas de pièces.
+---@return boolean
+function Player:canWearSkinParts() end
+---@return boolean
+function Player:isFlying() end
+---@return boolean
+function Player:isOnGround() end
+--- Les créatures de ce monde, toutes ou d'une sorte.
+---@param sorte? string
+---@return Creature[]
+function World:getEntities(sorte) end

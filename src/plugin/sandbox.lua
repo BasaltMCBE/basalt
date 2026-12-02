@@ -316,11 +316,18 @@ function server.entities.create(name, values)
   create_entity(name, rest)
 end
 -- Faire apparaître une créature, du jeu ou créée par un plugin
+-- Rend la créature : ses ordres (teleport, follow, rideOn, setRider, setPersistent, remove…)
+-- sont utilisables tout de suite. Ses valeurs sont celles demandées ; pour sa vie ou sa
+-- position réelles, passez par monde:getEntities() ou par un événement.
+local spawn_ticket = 0
+local spawned
 function server.entities.spawn(name, x, y, z)
   if type(name) ~= "string" or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
     error("server.entities.spawn(nom, x, y, z)", 2)
   end
-  modify("spawn-entity", name, "", x .. "\t" .. y .. "\t" .. z)
+  spawn_ticket = spawn_ticket - 1
+  modify("spawn-entity", name, string.format("%d", spawn_ticket), x .. "\t" .. y .. "\t" .. z)
+  return spawned(spawn_ticket, name, x, y, z)
 end
 -- Tirer un projectile : une entité du jeu (« minecraft:arrow ») lancée d'un point dans une direction
 function server.entities.shoot(name, x, y, z, dx, dy, dz, options)
@@ -553,9 +560,26 @@ function Player:setSkin(name, options)
 end
 function Player:setCape(name) pdo(self.name, "cape", look_file("capes", name, "joueur:setCape(nom)")) end
 function Player:resetSkin() pdo(self.name, "resetskin", "") end
+-- Pièces ajoutées au skin du joueur, sans le remplacer : chapeau, ailes, queue…
+--   joueur:addSkinPart("ailes")      resources/parts/ailes.png et ailes.geo.json
+--   joueur:removeSkinPart("ailes")   joueur:clearSkinParts()
+-- Dans la forme de la pièce, chaque os s'accroche à un os du personnage par son champ
+-- « parent » : head, body, leftArm, rightArm, leftLeg, rightLeg. Huit pièces au plus.
+-- Le skin doit être un skin ordinaire de 64 × 64 : joueur:canWearSkinParts() le dit (faux
+-- pour un skin du créateur de personnage ou de la boutique ; donnez-lui d'abord un skin
+-- avec joueur:setSkin).
+function Player:addSkinPart(name) pdo(self.name, "part", look_file("parts", name, "joueur:addSkinPart(nom)")) end
+function Player:removeSkinPart(name) pdo(self.name, "unpart", look_file("parts", name, "joueur:removeSkinPart(nom)")) end
+function Player:clearSkinParts() pdo(self.name, "noparts", "") end
+function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true end
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- En selle sur une créature, ou dans un bateau
+function Player:isRiding() return pget(self.name, "riding") == true end
+-- En vol (créatif ou spectateur), et les pieds sur un bloc
+function Player:isFlying() return pget(self.name, "flying") == true end
+function Player:isOnGround() return pget(self.name, "on_ground") == true end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
 -- Angle vertical du regard : négatif vers le haut, positif vers le bas.
@@ -980,6 +1004,8 @@ local EVENTS = {
   PlayerJoinEvent = { fields = { { "player", "player" }, { "joinMessage", "string", true } } },
   PlayerQuitEvent = { fields = { { "player", "player" }, { "quitMessage", "string", true }, { "quitReason", "string" } } },
   PlayerChatEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true }, { "format", "string", true } } },
+  PlayerMountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
+  PlayerDismountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
   PlayerToggleSneakEvent = { fields = { { "player", "player" }, { "sneaking", "boolean" } } },
   PlayerJumpEvent = { fields = { { "player", "player" } } },
   PlayerMoveEvent = { fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
@@ -1102,7 +1128,9 @@ local function use_world_guard(f, ...)
   local ok, err = pcall(f, ...)
   use_world("")
   if not ok then error(err, 3) end
+  return err
 end
+local list_entities
 local World = {}
 World.__index = World
 World.__name = "World"
@@ -1154,7 +1182,8 @@ function World:playSound(name, x, y, z, volume, pitch)
   for _, p in ipairs(nearby(self, x, y, z, "monde:playSound(nom, x, y, z, volume, hauteur)")) do p:playSound(name, volume, pitch, x, y, z) end
 end
 -- Créature ou PNJ placé dans ce monde (voir server.entities.spawn et server.spawnNpc)
-function World:spawnEntity(name, x, y, z) use_world(self.name) use_world_guard(server.entities.spawn, name, x, y, z) end
+function World:spawnEntity(name, x, y, z) use_world(self.name) return use_world_guard(server.entities.spawn, name, x, y, z) end
+function World:getEntities(kind) return list_entities(self.name, kind) end
 function World:spawnNpc(name, x, y, z) use_world(self.name) use_world_guard(server.spawnNpc, name, x, y, z) end
 World.__tostring = function(w) return w:getName() end
 local the_world = setmetatable({ name = "" }, World)
@@ -1199,6 +1228,28 @@ end
 local Creature = {}
 Creature.__index = Creature
 Creature.__name = "Creature"
+spawned = function(ticket, name, x, y, z)
+  return setmetatable({ id = ticket, type = name, looks = name, x = x, y = y, z = z, name = "" }, Creature)
+end
+-- Créatures d'un monde : toutes, ou celles d'une sorte (« minecraft:pig », ou le nom d'une
+-- créature de plugin). C'est la photo du début du tick.
+local raw_mobs = server._mobs
+server._mobs = nil
+list_entities = function(world, kind)
+  if kind ~= nil and type(kind) ~= "string" then error("monde:getEntities(sorte)", 3) end
+  local list = {}
+  for line in raw_mobs(world):gmatch("[^\n]+") do
+    local id, sort, looks, custom, x, y, z, health, max, baby, name = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+    if id and (kind == nil or sort == kind or sort == "minecraft:" .. kind) then
+      list[#list + 1] = setmetatable({
+        id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
+        x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
+        baby = baby == "1", name = name,
+      }, Creature)
+    end
+  end
+  return list
+end
 function Creature:getId() return self.id end
 function Creature:getType() return self.type end
 function Creature:getLooks() return self.looks end
@@ -1236,6 +1287,26 @@ function Creature:setRider(player)
     name = type(player) == "table" and player.name or tostring(player)
   end
   modify("mob-act", string.format("%d", self.id), "ride", (tostring(name):gsub("[%c]", "")))
+end
+-- Créature de passage : creature:setPersistent(false) l'empêche d'être enregistrée dans le monde
+-- (familier, décor d'un événement). Elle disparaît à l'arrêt du serveur, ou quand plus aucun
+-- joueur n'est près d'elle : au plugin de la recréer. creature:setPersistent(true) l'annule.
+function Creature:setPersistent(keep)
+  modify("mob-act", string.format("%d", self.id), "persist", keep == false and "0" or "1")
+end
+-- Créature portée : creature:rideOn(joueur) la pose sur ce joueur (sur sa tête par défaut),
+-- creature:rideOn(nil) la repose à terre. La place se règle, comptée depuis les yeux du joueur :
+--   creature:rideOn(joueur, { x = 0.4, y = -0.2, z = 0 })   sur l'épaule
+-- Tant qu'elle est portée, elle ne bouge plus d'elle-même et ne peut pas être frappée.
+function Creature:rideOn(player, seat)
+  if player == nil then return modify("mob-act", string.format("%d", self.id), "perch", "") end
+  if seat ~= nil and type(seat) ~= "table" then error("creature:rideOn(joueur, { x = 0, y = 0.3, z = 0 })", 2) end
+  local name = type(player) == "table" and player.name or tostring(player)
+  local value = (tostring(name):gsub("[%c]", ""))
+  if seat then
+    value = string.format("%s\t%.3f\t%.3f\t%.3f", value, tonumber(seat.x) or 0, tonumber(seat.y) or 0, tonumber(seat.z) or 0)
+  end
+  modify("mob-act", string.format("%d", self.id), "perch", value)
 end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end

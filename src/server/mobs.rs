@@ -1523,6 +1523,12 @@ pub(super) struct Mob {
     leader: Option<String>,
     /// Mise en selle par un plugin : son cavalier la dirige, quelle que soit son espèce
     plugin_ridden: bool,
+    /// Posée sur un joueur par un plugin : son pseudo, et la place qu'elle y occupe, comptée
+    /// depuis les yeux du joueur (x, y, z)
+    perched: Option<(String, (f32, f32, f32))>,
+    /// Créature de passage (`creature:setPersistent(false)`) : jamais enregistrée dans le
+    /// monde ; elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle
+    transient: bool,
     /// Loup : sa cible, ticks avant la prochaine morsure
     attack: Option<Prey>,
     bite_in: u32,
@@ -1642,6 +1648,9 @@ impl Mob {
         // Loup en colère : il s'en prend à un joueur, ou sauvage il se bat
         if self.species == Species::Wolf && matches!(self.attack, Some(Prey::Player(_))) {
             f |= bedrock::FLAG_ANGRY;
+        }
+        if self.perched.is_some() {
+            f |= bedrock::FLAG_RIDING;
         }
         // Montée par la volonté d'un plugin : dirigée par son cavalier, sellée ou non
         if self.plugin_ridden {
@@ -3073,6 +3082,8 @@ impl Server {
             following: false,
             leader: None,
             plugin_ridden: false,
+            perched: None,
+            transient: false,
             attack: None,
             bite_in: 0,
             refresh: false,
@@ -3316,7 +3327,7 @@ impl Server {
                     if c.mobs_seen.insert(m.id) {
                         out.push((*addr, bedrock::ID_ADD_ACTOR, Self::mob_packet(m, m.rider.and_then(|r| ids.get(&r).copied()), holder_of(m))));
                         // Monture : sa vitesse et son saut (le jeu du cavalier s'en sert)
-                        if m.species.mount() && !refused_attributes {
+                        if (m.species.mount() || m.plugin_ridden) && !refused_attributes {
                             out.push((*addr, bedrock::ID_UPDATE_ATTRIBUTES, bedrock::mount_attributes(m.id, m.movement(), m.jump)));
                         }
                         if let Some(held) = (if m.trident { Some("minecraft:trident") } else { m.species.held() }).and_then(|n| held_ids.get(n)) {
@@ -3476,6 +3487,37 @@ impl Server {
             let near = players.iter().any(|(p, _)| (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2) < active * active);
             // (son chunk pas en mémoire : elle attend, plutôt que de le faire générer sur place)
             if !near {
+                continue;
+            }
+            // Posée sur un joueur par un plugin : elle ne pense ni ne tombe, elle le suit. Le
+            // jeu l'attache au joueur (lien de passager) ; le serveur la garde à la même
+            // place de son côté, ce qui la montre au bon endroit même à un jeu qui
+            // n'aurait pas pris le lien.
+            if let Some((owner, seat)) = m.perched.clone() {
+                let host = self.clients.values().find(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(&owner)).unwrap_or(false)).map(|c| (c.id, c.pos, c.yaw));
+                let Some((host, at, yaw)) = host else {
+                    // Son joueur est parti ou mort : elle redescend et reprend sa vie
+                    self.unperch(id);
+                    continue;
+                };
+                m.pos = (at.0 + seat.0, at.1 + seat.1, at.2 + seat.2);
+                m.vel = (0.0, 0.0, 0.0);
+                m.yaw = yaw;
+                m.target = None;
+                m.path.clear();
+                let moved = (m.pos.0 - m.sent.0).abs() + (m.pos.1 - m.sent.1).abs() + (m.pos.2 - m.sent.2).abs() > 0.01 || (m.yaw - m.sent_yaw).abs() > 3.0;
+                if moved {
+                    m.sent = m.pos;
+                    m.sent_yaw = m.yaw;
+                    let packet = bedrock::move_actor_absolute(id, m.pos, 0.0, m.yaw, m.yaw, false);
+                    self.send_to_viewers(id, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
+                }
+                self.mobs.insert(id, m);
+                // Le lien est redit chaque seconde : un joueur qui vient de la voir apparaître,
+                // ou de voir apparaître son porteur, le reçoit alors
+                if tick.wrapping_add(id as u64) % 20 == 0 {
+                    self.send_perch(id, host, seat);
+                }
                 continue;
             }
             // Villageois endormi : il ne bouge pas de son lit jusqu'au matin
@@ -6288,6 +6330,23 @@ impl Server {
 
     /// Créature telle que les écouteurs des plugins la voient : identifiant, sorte (le nom
     /// donné par le plugin pour une créature créée, celui du jeu sinon), position, vie, nom.
+    /// Les créatures de ce monde, telles que les plugins les listent (`monde:getEntities`).
+    pub(super) fn mob_snaps(mobs: &HashMap<i64, Mob>) -> Vec<crate::lua::MobSnap> {
+        mobs.values()
+            .filter(|m| m.dead.is_none())
+            .map(|m| crate::lua::MobSnap {
+                id: m.id,
+                looks: m.species.id(),
+                custom: m.custom.and_then(crate::entity::custom::get).map(|def| def.name),
+                pos: m.pos,
+                health: m.health.max(0.0),
+                max_health: m.max_health,
+                baby: m.baby(),
+                name: m.label.clone(),
+            })
+            .collect()
+    }
+
     pub(super) fn mob_json(&self, id: i64) -> Json {
         let Some(m) = self.mobs.get(&id) else { return Json::Null };
         let custom = m.custom.and_then(crate::entity::custom::get);
@@ -6383,6 +6442,39 @@ impl Server {
                     None => return Err(format!("joueur « {} » introuvable", crate::log::clean(value, 32))),
                 }
             }
+            // Posée sur un joueur (ou reposée à terre) : « pseudo », puis au besoin la place
+            "perch" => {
+                let mut parts = value.split('\t');
+                let name = parts.next().unwrap_or("");
+                let v: Vec<f32> = parts.filter_map(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(-8.0, 8.0)).collect();
+                if name.is_empty() {
+                    self.unperch(id);
+                    return Ok(());
+                }
+                let Some(host) = self.addr_of(name).and_then(|a| self.clients.get(&a)).map(|c| c.id) else {
+                    return Err(format!("joueur « {} » introuvable", crate::log::clean(name, 32)));
+                };
+                // (par défaut : juste au-dessus de la tête)
+                let seat = match v[..] {
+                    [x, y, z] => (x, y, z),
+                    _ => (0.0, 0.3, 0.0),
+                };
+                if let Some(addr) = self.mobs.get(&id).and_then(|m| m.rider) {
+                    self.dismount(&addr);
+                }
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.perched = Some((name.to_string(), seat));
+                    m.leader = None;
+                    m.attack = None;
+                    m.target = None;
+                }
+                self.send_perch(id, host, seat);
+            }
+            "persist" => {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.transient = value == "0";
+                }
+            }
             "follow" => {
                 let leader: String = value.chars().filter(|c| !c.is_control()).take(32).collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
@@ -6407,7 +6499,36 @@ impl Server {
         Ok(())
     }
 
+    /// Dit à ceux qui voient la créature et son porteur (et au porteur lui-même) qu'elle est
+    /// posée sur lui, et à quelle place.
+    fn send_perch(&mut self, id: i64, host: i64, seat: (f32, f32, f32)) {
+        let Some(flags) = self.mobs.get(&id).map(|m| m.flags()) else { return };
+        let link = bedrock::set_actor_link(host, id, 2, true); // passagère
+        let data = bedrock::set_actor_data(id, &[(0u32, bedrock::Meta::Long(flags)), (bedrock::META_SEAT_POSITION, bedrock::Meta::Vec3(seat.0, seat.1, seat.2))]);
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.mobs_seen.contains(&id) && (c.id == host || c.visible.contains(&host))).map(|(a, _)| *a).collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_SET_ACTOR_LINK, &link);
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &data);
+        }
+    }
+
+    /// La créature quitte le joueur qui la portait et retombe là où elle est.
+    fn unperch(&mut self, id: i64) {
+        let Some((owner, _)) = self.mobs.get_mut(&id).and_then(|m| m.perched.take()) else { return };
+        if let Some(host) = self.addr_of(&owner).and_then(|a| self.clients.get(&a)).map(|c| c.id) {
+            self.send_to_viewers(id, bedrock::ID_SET_ACTOR_LINK, &bedrock::set_actor_link(host, id, bedrock::LINK_REMOVE, true));
+        }
+        if let Some(m) = self.mobs.get_mut(&id) {
+            m.sent = (f32::MAX, 0.0, 0.0);
+        }
+        self.mob_changed(id);
+    }
+
     pub(super) fn hit_mob(&mut self, id: i64, from: (f32, f32, f32), damage: f32, by: Attacker) -> bool {
+        // Posée sur un joueur : hors d'atteinte (elle est devant le visage de son porteur)
+        if self.mobs.get(&id).map(|m| m.perched.is_some()).unwrap_or(false) {
+            return false;
+        }
         let tick = self.tick;
         // Écouteurs : le coup peut être annulé, ou ses dégâts changés
         let mut damage = damage;
@@ -7861,6 +7982,7 @@ impl Server {
         let emerging = species == Species::Warden;
         let mark = if species == Species::Horse { self.mob_rng.below(5) as i32 } else { 0 };
         let id = self.add_mob(species, pos);
+        self.last_summoned = Some(id);
         if let Some(m) = self.mobs.get_mut(&id) {
             if emerging {
                 m.act = WardenAct::Emerging;
@@ -8200,6 +8322,9 @@ impl Server {
         }
         let link = bedrock::set_actor_link(id, player, bedrock::LINK_RIDER, false);
         self.send_to_viewers(id, bedrock::ID_SET_ACTOR_LINK, &link);
+        if self.plugins.listens("PlayerMountEvent") {
+            self.fire("PlayerMountEvent", vec![("player", self.name_json(addr)), ("entity", self.mob_json(id))]);
+        }
         if let Some(m) = self.mobs.get(&id) {
             let attributes = bedrock::mount_attributes(id, m.movement(), m.jump);
             self.send_to_viewers(id, bedrock::ID_UPDATE_ATTRIBUTES, &attributes);
@@ -8239,6 +8364,15 @@ impl Server {
         };
         self.release_mount(mob, player);
         self.rider_data(addr, None);
+        // Les plugins : quelle que soit la façon de descendre (bouton du jeu, accroupi, mort,
+        // ordre d'un plugin). D'un bateau, il n'y a pas de créature à donner.
+        if self.plugins.listens("PlayerDismountEvent") {
+            let mut fields = vec![("player", self.name_json(addr))];
+            if self.mobs.contains_key(&mob) {
+                fields.push(("entity", self.mob_json(mob)));
+            }
+            self.fire("PlayerDismountEvent", fields);
+        }
     }
 
     /// La monture n'a plus de cavalier (lien retiré chez tous ceux qui la voient).
@@ -8772,6 +8906,11 @@ impl Server {
             .filter(|(_, c)| !self.mob_chunks.contains(c))
             .collect();
         for (id, chunk) in away {
+            // (de passage : elle n'est pas rangée, elle disparaît)
+            if self.mobs.get(&id).map(|m| m.transient).unwrap_or(false) {
+                self.remove_mob(id);
+                continue;
+            }
             let Some(record) = self.mobs.get(&id).map(|m| m.record()) else { continue };
             // Région pas encore lue : la créature attend en mémoire
             let Some(region) = self.mob_store.region(mob_store::region_of(chunk)) else { continue };
@@ -8853,7 +8992,7 @@ impl Server {
     /// (`last`), tout est écrit, quitte à lire d'abord les régions manquantes.
     pub(super) fn save_mobs(&mut self, last: bool) {
         let mut live: HashMap<(i32, i32), Vec<MobRecord>> = HashMap::new();
-        for m in self.mobs.values().filter(|m| m.dead.is_none()) {
+        for m in self.mobs.values().filter(|m| m.dead.is_none() && !m.transient) {
             live.entry(mob_store::region_of(mob_store::chunk_of(m.pos.0, m.pos.2))).or_default().push(m.record());
         }
         if last {

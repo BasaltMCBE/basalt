@@ -3724,6 +3724,238 @@ end)
 
 /// Le reste de l'API des cosmétiques : format du chat, message entre plugins, commande lancée
 /// par un plugin, tableau latéral, taille du joueur.
+/// `spawn` rend la créature (ses ordres marchent tout de suite), `getEntities` liste celles du
+/// monde, et une pièce ajoutée au skin arrive aux autres joueurs dans une forme complète.
+#[test]
+fn a_plugin_finds_its_creatures_and_adds_skin_parts() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local fois = 0
+function Tout:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  fois = fois + 1
+  if fois == 1 then
+    local x, y, z = joueur:getPosition()
+    local cochon = server.getWorld():spawnEntity("minecraft:pig", x + 1, y, z)
+    cochon:setNameTag("Par ticket")
+    cochon:setPersistent(false)
+    joueur:addSkinPart("chapeau")
+  else
+    local liste = server.getWorld():getEntities("minecraft:pig")
+    local nomme = 0
+    for _, c in ipairs(liste) do
+      if c:getNameTag() == "Par ticket" then nomme = nomme + 1 end
+    end
+    server.broadcast("cochons nommes " .. nomme .. " sol " .. tostring(joueur:isOnGround()) .. " vol " .. tostring(joueur:isFlying()) .. " pieces " .. tostring(joueur:canWearSkinParts()))
+    joueur:clearSkinParts()
+  end
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let parts = dir.join("tout").join("resources").join("parts");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join("chapeau.png"), basalt::utils::image::to_png(&basalt::utils::image::Image { w: 32, h: 16, rgba: vec![0x44; 32 * 16 * 4] })).unwrap();
+    std::fs::write(
+        parts.join("chapeau.geo.json"),
+        br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.chapeau","texture_width":32,"texture_height":16},"bones":[{"name":"bord","parent":"head","pivot":[0,32,0],"cubes":[{"origin":[-5,32,-5],"size":[10,1,10],"uv":[0,0]}]}]}]}"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut other = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+        other.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "un");
+    let (mut hat, mut own) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(hat && own) {
+        let (id, body) = other.recv_game(true);
+        hat |= id == 63 && has(&body, b"Steve") && has(&body, b"geometry.basalt.parts") && has(&body, b"p0_bord") && has(&body, br#""name":"head""#);
+        let (id, body) = c.recv_game(true);
+        own |= id == 93 && has(&body, b"p0_bord");
+    }
+    assert!(hat, "la pièce de skin n'arrive pas à l'autre joueur");
+    assert!(own, "le joueur ne reçoit pas son skin avec la pièce");
+    std::thread::sleep(Duration::from_millis(300));
+    say(&mut c, "deux");
+    let (mut found, mut cleared) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(found && cleared) {
+        let (id, body) = c.recv_game(true);
+        found |= id == 9 && has(&body, b"cochons nommes 1 sol true vol false pieces true");
+        // (sans skin de son jeu ni pièce, il reprend l'apparence par défaut : retiré de la liste)
+        let (id, body) = other.recv_game(true);
+        cleared |= id == 63 && body.len() == 19 && body[..3] == [1, 0, 1];
+    }
+    assert!(found, "la créature rendue par spawn n'est pas retrouvée par getEntities");
+    assert!(cleared, "les pièces ne sont pas retirées");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Monter et descendre préviennent les plugins, même quand le joueur descend par le bouton du
+/// jeu ; `joueur:isRiding()` dit s'il est en selle.
+#[test]
+fn plugins_learn_of_mounting_and_dismounting() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-selle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local attendue = false
+function Tout:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  attendue = true
+  server.entities.spawn("minecraft:pig", x + 1, y, z)
+end
+function Tout:onCreatureSpawn(event)
+  if attendue and event:getEntity():getType() == "minecraft:pig" then
+    attendue = false
+    event:getEntity():setRider("Steve")
+  end
+end
+function Tout:onPlayerMount(event)
+  local joueur = event:getPlayer()
+  server.afterSeconds(0.2, function()
+    server.broadcast("monte sur " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
+  end)
+end
+function Tout:onPlayerDismount(event)
+  local joueur = event:getPlayer()
+  server.afterSeconds(0.2, function()
+    server.broadcast("descend de " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
+  end)
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve\x02un");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let mut up = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !up {
+        let (id, body) = c.recv_game(true);
+        up |= id == 9 && has(&body, b"monte sur minecraft:pig true");
+    }
+    assert!(up, "le plugin n'apprend pas que le joueur est en selle");
+    // Le bouton « descendre » du jeu
+    c.game(33, &[3, 0], Some(0xff));
+    let mut down = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !down {
+        let (id, body) = c.recv_game(true);
+        down |= id == 9 && has(&body, b"descend de minecraft:pig false");
+    }
+    assert!(down, "le plugin n'apprend pas que le joueur est descendu par le bouton du jeu");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin pose une créature sur un joueur, puis la repose à terre : le jeu reçoit le lien
+/// de passager (le joueur porte, la créature est portée), la place, puis la fin du lien.
+#[test]
+fn a_plugin_puts_a_creature_on_a_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-portee-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local portee, attendue = nil, false
+function Tout:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  if not portee then
+    local x, y, z = joueur:getPosition()
+    attendue = true
+    server.entities.spawn("minecraft:parrot", x + 1, y, z)
+  else
+    portee:rideOn(nil)
+  end
+end
+function Tout:onCreatureSpawn(event)
+  local creature = event:getEntity()
+  if attendue and creature:getType() == "minecraft:parrot" then
+    attendue = false
+    portee = creature
+    creature:rideOn("Steve", { x = 0.4, y = -0.2, z = 0 })
+  end
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "un");
+    let (mut linked, mut seated) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(linked && seated) {
+        let (id, body) = c.recv_game(true);
+        // (passagère, tout de suite)
+        linked |= id == 41 && body.ends_with(&[2, 1, 1, 0, 0, 0, 0]);
+        // (la place : 0,4 de côté, 0,2 sous les yeux)
+        let mut seat = Vec::new();
+        for v in [0.4f32, -0.2, 0.0] {
+            seat.extend_from_slice(&v.to_le_bytes());
+        }
+        seated |= id == 39 && has(&body, &seat);
+    }
+    assert!(linked, "pas de lien entre le joueur et la créature");
+    assert!(seated, "la place de la créature n'est pas envoyée");
+    say(&mut c, "deux");
+    let mut freed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !freed {
+        let (id, body) = c.recv_game(true);
+        freed |= id == 41 && body.ends_with(&[0, 1, 1, 0, 0, 0, 0]);
+    }
+    assert!(freed, "la créature n'est pas détachée");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un plugin change le skin et la cape d'un joueur, et le skin d'un PNJ : les autres joueurs
 /// reçoivent la nouvelle apparence par la liste des joueurs, puis le personnage réapparaît.
 #[test]

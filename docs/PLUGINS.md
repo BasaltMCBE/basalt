@@ -314,7 +314,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
 continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement
-(`PlayerMoveEvent`) n'existe pas encore, il serait trop fréquent pour ce mécanisme.
+(`PlayerMoveEvent`) ne part qu'au changement de bloc, pour rester supportable.
 
 ### Dégâts et messages de mort
 
@@ -465,6 +465,21 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 | `joueur:resetSkin()` | lui rend le skin et la cape de son jeu |
 | `server.setNpcSkin(pnj, nom)` | donne un skin du plugin à un PNJ ; sans nom, l'apparence par défaut |
 
+| `joueur:addSkinPart(nom)` | ajoute au skin du joueur la pièce `resources/parts/<nom>.png` et `<nom>.geo.json` (chapeau, ailes, queue…), sans remplacer son skin ; huit pièces au plus |
+| `joueur:removeSkinPart(nom)`, `joueur:clearSkinParts()` | retire une pièce, ou toutes |
+| `joueur:canWearSkinParts()` | faux si son skin n'accepte pas de pièces (skin du créateur de personnage ou de la boutique, image autre que 64 × 64) |
+
+**Pièces de skin.** Une pièce est une petite forme (export Blockbench « Bedrock Entity ») et son
+image. Chaque os s'accroche à un os du personnage par son champ `parent` : `head`, `body`,
+`leftArm`, `rightArm`, `leftLeg`, `rightLeg`. Un os nommé comme un os du personnage et sans
+cube (le squelette que Blockbench exporte avec la pièce) sert seulement de repère. L'image de
+la pièce doit avoir la taille annoncée par sa forme (256 × 256 au plus).
+
+Le jeu ne montre qu'une image et une forme par joueur : Basalt agrandit l'image du skin, range
+celles des pièces en dessous et envoie le personnage entier suivi des os des pièces. Il faut
+donc un skin ordinaire de 64 × 64 points. Pour un joueur dont le skin n'en accepte pas,
+donnez-lui d'abord un skin avec `joueur:setSkin`, puis les pièces.
+
 **Skins, capes et formes.** Rangez les images dans le dossier `resources/` du plugin :
 
 ```
@@ -488,6 +503,8 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 
 | Événement | Écouteur | Ce qu'il donne |
 |---|---|---|
+| `PlayerMountEvent` | `onPlayerMount` | `getPlayer()`, `getEntity()` : le joueur monte sur une créature |
+| `PlayerDismountEvent` | `onPlayerDismount` | `getPlayer()`, `getEntity()` (`nil` pour un bateau) : le joueur descend, quelle qu'en soit la raison (bouton du jeu, accroupi, mort, ordre d'un plugin) |
 | `PlayerToggleSneakEvent` | `onPlayerToggleSneak` | `getPlayer()`, `isSneaking()` : le joueur s'accroupit ou se relève |
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
 | `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
@@ -506,6 +523,12 @@ appelé pour tous les joueurs en mouvement.
 | `NpcInteractEvent` (`onNpcInteract`) | un joueur clique ou frappe un PNJ : `getPlayer()`, `getNpc()` (son nom), `getAction()` (`"interact"` ou `"attack"`) |
 | `creature:teleport(x, y, z)` | déplace une créature |
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
+| `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
+| `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
+| `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
+| `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
+| `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
+| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur) ; les pieds sur un bloc |
 | `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
 
 Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que
@@ -1990,12 +2013,9 @@ prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : pré
 L'API suit l'avancement du serveur. Ne sont pas encore accessibles aux plugins :
 
 - pour les créatures : attaques à distance, vol, et apparition naturelle des monstres ;
-- un événement de déplacement (`PlayerMoveEvent`), trop fréquent pour le fil des plugins ;
 - le contenu des inventaires (seuls `joueur:give` et `joueur:getItemInHand` existent) ;
-- les entités autres que les joueurs et les PNJ (animaux, monstres) ;
 - les coffres remplis par un générateur (ses structures peuvent poser des coffres, vides) ;
-- l'annulation d'une minuterie ;
-- la communication directe entre plugins (en dehors des événements qu'ils écoutent tous).
+- l'annulation d'une minuterie.
 
 Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.

@@ -187,12 +187,220 @@ impl Skin {
         let mark = mark(&seed);
         // (l'identifiant du skin change aussi : le jeu reconnaît l'ensemble skin et cape par lui)
         let own = self.id.split(".cape-").next().unwrap_or("");
-        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), ..self.clone() })
+        // Un skin du créateur de personnage (« persona ») ne montre pas d'image de cape : il
+        // est annoncé comme un skin ordinaire, avec la même image et la même forme
+        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), persona: false, cape_on_classic: false, ..self.clone() })
+    }
+
+    /// Ce skin accepte-t-il des pièces (`with_parts`) ? Il faut le personnage ordinaire, bras
+    /// larges ou fins, et une image de 64 × 64 points. Un skin du créateur de personnage, un
+    /// skin de la boutique ou un personnage sur mesure ont leur propre forme : rien à y greffer.
+    pub fn takes_parts(&self) -> bool {
+        let shape = std::str::from_utf8(&self.patch).ok().and_then(|t| json::parse(t).ok()).and_then(|d| d.get("geometry").and_then(|g| g.get("default")).and_then(|n| n.as_str()).map(|n| n.to_string()));
+        !self.persona && (self.width, self.height) == (64, 64) && matches!(shape.as_deref(), Some("geometry.humanoid.custom") | Some("geometry.humanoid.customSlim"))
+    }
+
+    /// Le même skin avec des pièces en plus (chapeau, ailes, queue…) : pour chacune, l'image
+    /// `<chemin>.png` et la forme `<chemin>.geo.json`, dont les os s'accrochent à ceux du
+    /// personnage (`head`, `body`, `leftArm`…) par leur champ `parent`.
+    ///
+    /// Le jeu ne sait montrer qu'une image et une forme par joueur : l'image du skin est
+    /// agrandie, les images des pièces rangées sous elle, et la forme envoyée est le
+    /// personnage entier suivi des os des pièces, leurs coordonnées d'image décalées d'autant.
+    pub fn with_parts(&self, paths: &[String]) -> Result<Skin, String> {
+        if !self.takes_parts() {
+            return Err("ce skin n'accepte pas de pièces (il faut un skin ordinaire de 64 × 64 points, pas un skin du créateur de personnage ni de la boutique)".into());
+        }
+        let slim = std::str::from_utf8(&self.patch).map(|t| t.contains("customSlim")).unwrap_or(false);
+        let mut bones = humanoid_bones(slim);
+        let body: Vec<String> = bones.iter().filter_map(|b| b.get("name").and_then(|n| n.as_str()).map(|n| n.to_string())).collect();
+        // Rangement des images : sous le skin, de gauche à droite, une nouvelle rangée au besoin
+        let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
+        let (mut x, mut y, mut row) = (0usize, 64usize, 0usize);
+        for (rank, path) in paths.iter().enumerate() {
+            let image = read_image(&format!("{path}.png"))?;
+            if image.w > 256 || image.h > 256 {
+                return Err(format!("{path}.png : {} × {} points (256 × 256 au plus pour une pièce)", image.w, image.h));
+            }
+            if x + image.w > 256 {
+                x = 0;
+                y += row;
+                row = 0;
+            }
+            if y + image.h > 512 {
+                return Err("trop de pièces : leurs images ne tiennent plus dans celle du skin".into());
+            }
+            let file = format!("{path}.geo.json");
+            let size = std::fs::metadata(&file).map_err(|_| format!("{file} : fichier introuvable"))?.len() as usize;
+            if size > MAX_GEOMETRY {
+                return Err(format!("{file} : forme trop lourde ({} Ko au plus)", MAX_GEOMETRY / 1024));
+            }
+            let text = std::fs::read_to_string(&file).map_err(|e| format!("{file} : {e}"))?;
+            let doc = json::parse(&text).map_err(|e| format!("{file} : {e}"))?;
+            let shape = doc.get("minecraft:geometry").and_then(|g| g.as_arr()).and_then(|a| a.first()).ok_or_else(|| format!("{file} : forme au format « minecraft:geometry » attendue (export Blockbench « Bedrock Entity »)"))?;
+            let stated = |key: &str| shape.get("description").and_then(|d| d.get(key)).and_then(|v| v.as_f64()).map(|v| v as usize);
+            if let (Some(w), Some(h)) = (stated("texture_width"), stated("texture_height")) {
+                if (w, h) != (image.w, image.h) {
+                    return Err(format!("{file} : la forme annonce une image de {w} × {h} points, {path}.png en fait {} × {}", image.w, image.h));
+                }
+            }
+            let part = shape.get("bones").and_then(|b| b.as_arr()).ok_or_else(|| format!("{file} : aucun os"))?;
+            if part.len() > 64 {
+                return Err(format!("{file} : {} os (64 au plus)", part.len()));
+            }
+            // Un os du nom d'un os du personnage et sans cube n'est qu'un repère d'accroche :
+            // il n'est pas repris. Les autres sont renommés, pour ne gêner ni le personnage ni
+            // les autres pièces.
+            let has_cubes = |b: &Value| b.get("cubes").and_then(|c| c.as_arr()).map(|c| !c.is_empty()).unwrap_or(false);
+            let name_of = |b: &Value| b.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            let kept: Vec<&Value> = part.iter().filter(|b| !name_of(b).is_empty() && !(body.contains(&name_of(b)) && !has_cubes(b))).collect();
+            let own: Vec<String> = kept.iter().map(|b| name_of(b)).collect();
+            for bone in kept {
+                let name = name_of(bone);
+                let Value::Obj(fields) = bone else { continue };
+                let mut out: Vec<(String, Value)> = Vec::new();
+                let mut parent = bone.get("parent").and_then(|p| p.as_str()).map(|p| p.to_string());
+                // (des cubes posés directement dans « head » : ils suivent la tête)
+                if body.contains(&name) {
+                    parent = Some(name.clone());
+                } else if let Some(p) = &parent {
+                    if own.contains(p) && !body.contains(p) {
+                        parent = Some(format!("p{rank}_{p}"));
+                    } else if !body.contains(p) {
+                        return Err(format!("{file} : l'os « {name} » s'accroche à « {p} », qui n'existe ni dans la pièce ni dans le personnage"));
+                    }
+                }
+                out.push(("name".into(), Value::Str(format!("p{rank}_{name}"))));
+                if let Some(p) = parent {
+                    out.push(("parent".into(), Value::Str(p)));
+                }
+                for (key, value) in fields {
+                    match key.as_str() {
+                        "name" | "parent" => {}
+                        "cubes" => out.push((key.clone(), Value::Arr(value.as_arr().unwrap_or(&[]).iter().map(|c| shifted(c, x as f64, y as f64)).collect()))),
+                        _ => out.push((key.clone(), value.clone())),
+                    }
+                }
+                bones.push(Value::Obj(out));
+            }
+            row = row.max(image.h);
+            let at = x;
+            x += image.w;
+            placed.push((image, at, y));
+        }
+        let width = placed.iter().map(|(i, x, _)| x + i.w).max().unwrap_or(64).max(64);
+        let height = placed.iter().map(|(i, _, y)| y + i.h).max().unwrap_or(64).max(64);
+        let mut data = vec![0u8; width * height * 4];
+        let mut paste = |rgba: &[u8], w: usize, h: usize, at: (usize, usize)| {
+            for line in 0..h {
+                let to = ((at.1 + line) * width + at.0) * 4;
+                data[to..to + w * 4].copy_from_slice(&rgba[line * w * 4..(line + 1) * w * 4]);
+            }
+        };
+        paste(&self.data, 64, 64, (0, 0));
+        for (image, x, y) in &placed {
+            paste(&image.rgba, image.w, image.h, (*x, *y));
+        }
+        let description = Value::Obj(vec![
+            ("identifier".into(), Value::Str("geometry.basalt.parts".into())),
+            ("texture_width".into(), Value::Num(width as f64)),
+            ("texture_height".into(), Value::Num(height as f64)),
+            ("visible_bounds_width".into(), Value::Num(4.0)),
+            ("visible_bounds_height".into(), Value::Num(4.0)),
+            ("visible_bounds_offset".into(), Value::Arr(vec![Value::Num(0.0), Value::Num(1.0), Value::Num(0.0)])),
+        ]);
+        let geometry = Value::Obj(vec![
+            ("format_version".into(), Value::Str("1.12.0".into())),
+            ("minecraft:geometry".into(), Value::Arr(vec![Value::Obj(vec![("description".into(), description), ("bones".into(), Value::Arr(bones))])])),
+        ])
+        .to_json()
+        .into_bytes();
+        if geometry.len() > MAX_GEOMETRY {
+            return Err("trop de pièces : la forme obtenue est trop lourde".into());
+        }
+        let mut seed = data.clone();
+        seed.extend_from_slice(&geometry);
+        Ok(Skin {
+            id: format!("basalt.{}", mark(&seed)),
+            patch: br#"{"geometry":{"default":"geometry.basalt.parts"}}"#.to_vec(),
+            width: width as u32,
+            height: height as u32,
+            data,
+            geometry,
+            engine_version: b"1.14.0".to_vec(),
+            animation_data: Vec::new(),
+            premium: false,
+            profile_hash: String::new(),
+            ..self.clone()
+        })
     }
 
     /// Place occupée en mémoire, à peu près.
     pub fn size(&self) -> usize {
         self.data.len() + self.cape.len() + self.geometry.len() + self.patch.len() + self.animation_data.len()
+    }
+}
+
+/// Un cube dont les coordonnées d'image sont décalées : `uv` est soit un coin `[u, v]`, soit
+/// une table par face (`{"north": {"uv": [u, v], …}, …}`).
+fn shifted(cube: &Value, dx: f64, dy: f64) -> Value {
+    let moved = |uv: &Value| match uv.as_arr() {
+        Some([u, v]) => Value::Arr(vec![Value::Num(u.as_f64().unwrap_or(0.0) + dx), Value::Num(v.as_f64().unwrap_or(0.0) + dy)]),
+        _ => uv.clone(),
+    };
+    let Value::Obj(fields) = cube else { return cube.clone() };
+    Value::Obj(
+        fields
+            .iter()
+            .map(|(key, value)| match (key.as_str(), value) {
+                ("uv", Value::Arr(_)) => (key.clone(), moved(value)),
+                ("uv", Value::Obj(faces)) => (
+                    key.clone(),
+                    Value::Obj(
+                        faces
+                            .iter()
+                            .map(|(face, f)| match f {
+                                Value::Obj(inner) => (face.clone(), Value::Obj(inner.iter().map(|(k, v)| if k == "uv" { (k.clone(), moved(v)) } else { (k.clone(), v.clone()) }).collect())),
+                                _ => (face.clone(), f.clone()),
+                            })
+                            .collect(),
+                    ),
+                ),
+                _ => (key.clone(), value.clone()),
+            })
+            .collect(),
+    )
+}
+
+/// Les os du personnage ordinaire, bras larges ou fins, pour une image de 64 × 64 points :
+/// mêmes noms que ceux du jeu, que ses animations cherchent (`head`, `body`, `leftArm`…), et
+/// la seconde couche (`hat`, `jacket`, manches, jambes de pantalon).
+fn humanoid_bones(slim: bool) -> Vec<Value> {
+    let (arm, top, shoulder, right) = if slim { (3, 11.5, 21.5, -7.0) } else { (4, 12.0, 22.0, -8.0) };
+    let text = format!(
+        r#"[
+{{"name":"root","pivot":[0,0,0]}},
+{{"name":"waist","parent":"root","pivot":[0,12,0]}},
+{{"name":"body","parent":"waist","pivot":[0,24,0],"cubes":[{{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}}]}},
+{{"name":"jacket","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,32],"inflate":0.25}}]}},
+{{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}}]}},
+{{"name":"hat","parent":"head","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[32,0],"inflate":0.5}}]}},
+{{"name":"cape","parent":"body","pivot":[0,24,3]}},
+{{"name":"leftArm","parent":"body","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[32,48]}}]}},
+{{"name":"leftSleeve","parent":"leftArm","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[48,48],"inflate":0.25}}]}},
+{{"name":"leftItem","parent":"leftArm","pivot":[6,15,1]}},
+{{"name":"rightArm","parent":"body","pivot":[-5,{shoulder},0],"cubes":[{{"origin":[{right},{top},-2],"size":[{arm},12,4],"uv":[40,16]}}]}},
+{{"name":"rightSleeve","parent":"rightArm","pivot":[-5,{shoulder},0],"cubes":[{{"origin":[{right},{top},-2],"size":[{arm},12,4],"uv":[40,32],"inflate":0.25}}]}},
+{{"name":"rightItem","parent":"rightArm","pivot":[-6,15,1]}},
+{{"name":"leftLeg","parent":"root","pivot":[1.9,12,0],"cubes":[{{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[16,48]}}]}},
+{{"name":"leftPants","parent":"leftLeg","pivot":[1.9,12,0],"cubes":[{{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,48],"inflate":0.25}}]}},
+{{"name":"rightLeg","parent":"root","pivot":[-1.9,12,0],"cubes":[{{"origin":[-3.9,0,-2],"size":[4,12,4],"uv":[0,16]}}]}},
+{{"name":"rightPants","parent":"rightLeg","pivot":[-1.9,12,0],"cubes":[{{"origin":[-3.9,0,-2],"size":[4,12,4],"uv":[0,32],"inflate":0.25}}]}}
+]"#
+    );
+    match json::parse(&text) {
+        Ok(Value::Arr(bones)) => bones,
+        _ => Vec::new(),
     }
 }
 
@@ -262,9 +470,43 @@ mod tests {
         let caped = roi.with_cape(&at("cape")).unwrap();
         assert_eq!((caped.cape_width, caped.cape_height, caped.cape.len()), (64, 32, 64 * 32 * 4));
         assert_eq!(caped.data, roi.data);
+        let persona = Skin { persona: true, ..roi.clone() }.with_cape(&at("cape")).unwrap();
+        assert!(!persona.persona, "une cape sur un skin persona ne s'affiche pas");
         assert_ne!(caped.id, roi.id);
         assert!(roi.with_cape(&at("roi")).is_err());
         assert_eq!(geometry_name(br#"{"geometry.vieux:geometry.humanoid":{}}"#).as_deref(), Some("geometry.vieux"));
+        // Pièces : l'image s'agrandit, le skin reste en haut à gauche, les os de la pièce
+        // suivent ceux du personnage, renommés, leurs coordonnées d'image décalées
+        std::fs::write(at("chapeau.png"), png(32, 16, 0x44)).unwrap();
+        std::fs::write(
+            at("chapeau.geo.json"),
+            br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.chapeau","texture_width":32,"texture_height":16},"bones":[
+                {"name":"head","pivot":[0,24,0]},
+                {"name":"bord","parent":"head","pivot":[0,32,0],"cubes":[{"origin":[-5,32,-5],"size":[10,1,10],"uv":[0,0]}]},
+                {"name":"pointe","parent":"bord","pivot":[0,33,0],"cubes":[{"origin":[-2,33,-2],"size":[4,4,4],"uv":{"north":{"uv":[8,4],"uv_size":[4,4]}}}]}]}]}"#,
+        )
+        .unwrap();
+        let hat = roi.with_parts(&[at("chapeau"), at("chapeau")]).unwrap();
+        assert_eq!((hat.width, hat.height), (64, 80));
+        assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
+        assert_eq!(hat.data[(64 * 64 + 40) * 4], 0x44, "la seconde pièce est rangée à côté de la première");
+        assert_eq!(hat.data[(64 * 64 + 63) * 4 + 3], 0x44);
+        let shape = json::parse(std::str::from_utf8(&hat.geometry).unwrap()).unwrap();
+        let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0].get("bones").unwrap().as_arr().unwrap().to_vec();
+        let bone = |name: &str| bones.iter().find(|b| b.get("name").and_then(|n| n.as_str()) == Some(name)).cloned().unwrap_or_else(|| panic!("os {name} absent"));
+        assert_eq!(bones.iter().filter(|b| b.get("name").and_then(|n| n.as_str()) == Some("head")).count(), 1, "le repère « head » de la pièce n'est pas repris");
+        assert_eq!(bone("leftArm").get("cubes").unwrap().as_arr().unwrap()[0].get("size").unwrap().as_arr().unwrap()[0], Value::Num(3.0), "bras fins");
+        assert_eq!(bone("p0_bord").get("parent").unwrap().as_str(), Some("head"));
+        assert_eq!(bone("p0_pointe").get("parent").unwrap().as_str(), Some("p0_bord"));
+        assert_eq!(bone("p0_bord").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap(), &Value::Arr(vec![Value::Num(0.0), Value::Num(64.0)]));
+        assert_eq!(bone("p1_bord").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap(), &Value::Arr(vec![Value::Num(32.0), Value::Num(64.0)]));
+        assert_eq!(bone("p1_pointe").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap().get("north").unwrap().get("uv").unwrap(), &Value::Arr(vec![Value::Num(40.0), Value::Num(68.0)]));
+        assert!(std::str::from_utf8(&hat.patch).unwrap().contains("geometry.basalt.parts"));
+        // Refus propres : skin persona, personnage sur mesure, pièce introuvable
+        assert!(Skin { persona: true, ..roi.clone() }.with_parts(&[at("chapeau")]).is_err());
+        assert!(aile.with_parts(&[at("chapeau")]).is_err());
+        assert!(roi.with_parts(&[at("absente")]).is_err());
+        assert!(roi.takes_parts() && !hat.takes_parts());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

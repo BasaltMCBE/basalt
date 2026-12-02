@@ -547,6 +547,11 @@ struct Client {
     /// Apparence montrée aux autres : celle du jeu, ou celle qu'un plugin a donnée
     /// (None : apparence par défaut)
     skin: Option<Arc<crate::player::Skin>>,
+    /// Ce que les plugins ont demandé pour son apparence : un skin, une cape (son fichier),
+    /// des pièces ajoutées au skin (leurs fichiers). `skin` est refait à partir de là.
+    plugin_skin: Option<Arc<crate::player::Skin>>,
+    plugin_cape: Option<String>,
+    skin_parts: Vec<String>,
     /// Identifiant universel que le jeu se donne (None : inconnu, jeu hors ligne sans identité)
     uuid: Option<[u8; 16]>,
     /// Apparence annoncée par le jeu à la connexion, pour y revenir (`joueur:resetSkin`)
@@ -605,6 +610,9 @@ struct Client {
     hurt_amount: f32,
     /// En train de tomber (dernier déplacement) : son coup est critique
     falling: bool,
+    /// Les pieds sur un bloc (dernier déplacement), et en vol (annoncé par son jeu)
+    grounded: bool,
+    flying: bool,
     /// Tick où il s'est accroupi (le bouclier se lève cinq ticks après)
     sneak_since: u64,
     /// Bouclier abaissé de force jusqu'à ce tick (frappé à la hache)
@@ -875,6 +883,14 @@ pub struct Server {
     animate_refused: bool,
     /// Idem pour la liste des joueurs (noms et skins)
     player_list_refused: bool,
+    /// Photo des créatures pour les plugins, et le tick où elle a été prise
+    mob_snaps: std::cell::RefCell<(u64, Arc<Vec<(String, Vec<crate::lua::MobSnap>)>>)>,
+    /// Dernière créature apparue par `summon_mob`
+    last_summoned: Option<i64>,
+    /// Créatures qu'un plugin vient de faire apparaître : (plugin, son numéro d'attente) →
+    /// identifiant. `server.entities.spawn` rend la créature avant qu'elle n'existe ; ses
+    /// ordres portent ce numéro (négatif), traduit ici.
+    tickets: HashMap<(String, i64), i64>,
     /// Un skin de plugin a été montré ; et le jeu en a refusé un (ils ne sont plus employés)
     plugin_skins_shown: bool,
     plugin_skins_refused: bool,
@@ -1347,6 +1363,9 @@ impl Server {
             equip_refused: false,
             animate_refused: false,
             player_list_refused: false,
+            mob_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
+            last_summoned: None,
+            tickets: HashMap::new(),
             plugin_skins_shown: false,
             plugin_skins_refused: false,
             releases: Vec::new(),
@@ -1493,6 +1512,10 @@ impl Server {
                         Some(c.inv.armor.slots[i]).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default()
                     }),
                     xuid: c.xuid.clone(),
+                    riding: c.riding.is_some(),
+                    flying: c.mode.is_spectator() || (c.flying && c.mode.may_fly()),
+                    on_ground: c.grounded,
+                    parts_ok: c.plugin_skin.as_ref().or(c.own_skin.as_ref()).map(|s| s.takes_parts()).unwrap_or(true),
                     op: self.ops.is_op(&d.name),
                     gamemode: c.mode.save_id(),
                     perms: d.permissions.clone(),
@@ -1510,6 +1533,7 @@ impl Server {
             worlds: Arc::new(self.world_names()),
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
+            mobs: self.all_mob_snaps(),
         };
         info
     }
@@ -1994,6 +2018,7 @@ impl Server {
                     c.pos = pos;
                     // (en chute dès qu'il est sous le sommet de son saut, comme le juge le jeu :
                     // un seuil sur le dernier mouvement ratait des coups critiques)
+                    c.grounded = footing != Footing::Air;
                     c.falling = footing == Footing::Air && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
                     if fly_check {
                         if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || tick <= c.fly_free_until || !c.chunks_sent {
@@ -2775,8 +2800,9 @@ impl Server {
                 Action::SetBlocks(_) => go(self),
                 Action::Modify(_, kind, _, _, _) if kind == "spawn-entity" || kind == "shoot" => go(self),
                 // Une créature est là où elle est : l'ordre la suit dans son monde
-                Action::Modify(_, kind, id, _, _) if kind == "mob-act" => {
+                Action::Modify(plugin, kind, id, _, _) if kind == "mob-act" => {
                     if let Ok(id) = id.parse::<i64>() {
+                        let id = if id < 0 { self.tickets.get(&(plugin.clone(), id)).copied().unwrap_or(id) } else { id };
                         self.enter_mob(id);
                     }
                     true
@@ -2904,6 +2930,10 @@ impl Server {
                 }
                 Action::Modify(plugin, kind, id, verb, value) if kind == "mob-act" => {
                     let done = match id.parse::<i64>() {
+                        Ok(id) if id < 0 => match self.tickets.get(&(plugin.clone(), id)).copied() {
+                            Some(real) => self.mob_order(real, &verb, &value),
+                            None => Err("cette créature n'est pas apparue".to_string()),
+                        },
                         Ok(id) => self.mob_order(id, &verb, &value),
                         Err(_) => Err("créature invalide".to_string()),
                     };
@@ -2936,12 +2966,23 @@ impl Server {
                         warn!("[{}] server.entities.shoot(\"{}\") : {}", plugin, name, why);
                     }
                 }
-                Action::Modify(plugin, kind, name, _, place) if kind == "spawn-entity" => {
+                Action::Modify(plugin, kind, name, ticket, place) if kind == "spawn-entity" => {
                     let at: Vec<f32> = place.split('\t').filter_map(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).collect();
+                    self.last_summoned = None;
                     let done = match at[..] {
                         [x, y, z] => self.summon_mob(&name, (x, y, z), false, false),
                         _ => Err("position invalide".to_string()),
                     };
+                    // La créature que `spawn` a rendue au plugin prend son identifiant
+                    if let (Ok(ticket), Some(id)) = (ticket.parse::<i64>(), self.last_summoned.filter(|id| self.mobs.contains_key(id))) {
+                        if self.tickets.len() >= 4096 {
+                            let alive: HashSet<i64> = self.mobs.keys().copied().chain(self.realms_mob_ids()).collect();
+                            self.tickets.retain(|_, id| alive.contains(id));
+                        }
+                        if ticket < 0 && self.tickets.len() < 65536 {
+                            self.tickets.insert((plugin.clone(), ticket), id);
+                        }
+                    }
                     if let Err(why) = done {
                         warn!("[{}] server.entities.spawn(\"{}\") : {}", plugin, name, why);
                     }
@@ -3059,7 +3100,7 @@ impl Server {
                                 }
                                 continue;
                             }
-                            ("display", LVal::Str(s)) => d.display_name = clean_text(s, 32),
+                            ("display", LVal::Str(s)) => d.display_name = clean_text(s, 64),
                             ("tag", LVal::Str(s)) => d.name_tag = clean_text(s, 64),
                             ("health", LVal::Num(v)) => d.health = *v as f32,
                             ("max_health", LVal::Num(v)) => d.max_health = *v as f32,
@@ -6753,29 +6794,58 @@ impl Server {
                     self.send(addr, bedrock::ID_BOSS_EVENT, &bedrock::boss_show(id, text, progress, color));
                 }
             }
-            "skin" | "cape" | "resetskin" => {
-                let Some((name, current, own)) = self.clients.get(addr).map(|c| (c.name.clone().unwrap_or_default(), c.skin.clone(), c.own_skin.clone())) else { return };
-                let next = match kind {
-                    "resetskin" => own,
-                    _ if self.plugin_skins_refused => return,
-                    _ => {
-                        let base = current.map(|s| (*s).clone()).unwrap_or_else(crate::player::Skin::standard);
-                        let made = if kind == "skin" { base.with_files(text, n.first() == Some(&1.0)) } else { base.with_cape(text) };
-                        match made {
-                            Ok(skin) => Some(Arc::new(skin)),
-                            Err(why) => {
-                                warn!("Skin de plugin pour {} : {}", name, why);
-                                return;
-                            }
+            "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
+                if self.plugin_skins_refused && kind != "resetskin" {
+                    return;
+                }
+                let Some(c) = self.clients.get_mut(addr) else { return };
+                let name = c.name.clone().unwrap_or_default();
+                // Ce que les plugins ont demandé pour ce joueur : un skin, une cape, des pièces.
+                // L'apparence montrée est refaite à partir de là ; si elle ne peut pas l'être
+                // (fichier absent, skin qui n'accepte pas de pièces), la demande est oubliée.
+                let before = (c.plugin_skin.clone(), c.plugin_cape.clone(), c.skin_parts.clone());
+                match kind {
+                    "skin" => {
+                        let base = c.own_skin.as_deref().cloned().unwrap_or_else(crate::player::Skin::standard);
+                        match base.with_files(text, n.first() == Some(&1.0)) {
+                            Ok(skin) => c.plugin_skin = Some(Arc::new(skin)),
+                            Err(why) => return warn!("Skin de plugin pour {} : {}", name, why),
                         }
                     }
-                };
-                if let Some(c) = self.clients.get_mut(addr) {
-                    if c.skin == next {
-                        return;
+                    "cape" => c.plugin_cape = Some(text.to_string()),
+                    "part" if c.skin_parts.iter().any(|p| p == text) => return,
+                    "part" if c.skin_parts.len() >= 8 => return warn!("Pièce de skin pour {} : 8 pièces au plus", name),
+                    "part" => c.skin_parts.push(text.to_string()),
+                    "unpart" => c.skin_parts.retain(|p| p != text),
+                    "noparts" => c.skin_parts.clear(),
+                    _ => {
+                        c.plugin_skin = None;
+                        c.plugin_cape = None;
+                        c.skin_parts.clear();
                     }
-                    c.skin = next;
                 }
+                let made: Result<Option<Arc<crate::player::Skin>>, String> = if c.plugin_skin.is_none() && c.plugin_cape.is_none() && c.skin_parts.is_empty() {
+                    Ok(c.own_skin.clone())
+                } else {
+                    let base = c.plugin_skin.as_deref().or(c.own_skin.as_deref()).cloned().unwrap_or_else(crate::player::Skin::standard);
+                    let with_parts = if c.skin_parts.is_empty() { Ok(base) } else { base.with_parts(&c.skin_parts) };
+                    with_parts.and_then(|s| match &c.plugin_cape {
+                        Some(cape) => s.with_cape(cape),
+                        None => Ok(s),
+                    })
+                    .map(|s| Some(Arc::new(s)))
+                };
+                let next = match made {
+                    Ok(next) => next,
+                    Err(why) => {
+                        (c.plugin_skin, c.plugin_cape, c.skin_parts) = before;
+                        return warn!("Skin de plugin pour {} : {}", name, why);
+                    }
+                };
+                if c.skin == next {
+                    return;
+                }
+                c.skin = next;
                 self.plugin_skins_shown |= kind != "resetskin";
                 self.skin_changed(addr);
             }
@@ -8967,6 +9037,9 @@ impl Server {
                     warn!("Le jeu a refusé la liste des joueurs alors qu'un plugin avait changé un skin : les skins et capes des plugins sont retirés et ne seront plus employés.");
                     let changed: Vec<i64> = self.clients.values_mut().filter(|c| c.skin != c.own_skin).map(|c| {
                         c.skin = c.own_skin.clone();
+                        c.plugin_skin = None;
+                        c.plugin_cape = None;
+                        c.skin_parts.clear();
                         c.id
                     }).collect();
                     let npcs: Vec<i64> = self.npcs.values_mut().filter_map(|n| n.skin.take().map(|_| n.id)).collect();
@@ -9354,6 +9427,12 @@ impl Server {
                     // Accroupi (8) et en course (20) : état annoncé par le jeu à chaque mouvement
                     let moves = bedrock::input_flags(&body);
                     let mut posture = (moves.contains(&8), moves.contains(&20));
+                    // (42 et 43 : le jeu annonce qu'il s'envole, puis qu'il se pose)
+                    if moves.contains(&42) || moves.contains(&43) {
+                        if let Some(c) = self.clients.get_mut(&addr) {
+                            c.flying = moves.contains(&42);
+                        }
+                    }
                     let mut changed_posture = None;
                     // (31 : le jeu annonce le début d'un saut)
                     let jumped = moves.contains(&31) && self.clients.get(&addr).map(|c| c.stage == Stage::InGame).unwrap_or(false);
@@ -9830,6 +9909,8 @@ impl Server {
                         dead: None,
                         hurt_at: 0,
                         falling: false,
+                        grounded: true,
+                        flying: false,
                         sneak_since: 0,
                         shield_off_until: 0,
                         shown_blocking: false,
@@ -9854,6 +9935,9 @@ impl Server {
                         burn_until: 0,
                         returning: Vec::new(),
                         own_skin: None,
+                        plugin_skin: None,
+                        plugin_cape: None,
+                        skin_parts: Vec::new(),
                         uuid: None,
                         resync_at: 0,
                         air: 300,
