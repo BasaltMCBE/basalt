@@ -2372,6 +2372,30 @@ impl Server {
                 // par petits groupes, un skin pesant lourd
                 if !no_list && c.protocol == 2225 {
                     let mut added = 0;
+                    // Lui-même d'abord, sous l'identifiant que son jeu se donne : c'est par
+                    // cette entrée que son jeu accepte ensuite un changement de son propre skin
+                    if let (Some(skin), false) = (&c.skin, c.listed.contains_key(&c.id)) {
+                        let id16 = match c.uuid {
+                            Some(u) => {
+                                // (écrit en deux moitiés retournées, comme partout dans le protocole)
+                                let mut wire = [0u8; 16];
+                                for i in 0..8 {
+                                    wire[i] = u[7 - i];
+                                    wire[8 + i] = u[15 - i];
+                                }
+                                wire
+                            }
+                            None => {
+                                let hash = crate::crypto::sha256(c.name.as_deref().unwrap_or("").to_lowercase().as_bytes());
+                                let mut id16 = [0u8; 16];
+                                id16.copy_from_slice(&hash[..16]);
+                                id16
+                            }
+                        };
+                        c.listed.insert(c.id, id16);
+                        packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_add(&[(&id16, c.id, c.name.as_deref().unwrap_or(""), skin, list_colour(c.id))])));
+                        added += 1;
+                    }
                     for (oid, oname, oskin) in everyone.iter().filter(|e| e.0 != c.id) {
                         if added >= 3 {
                             break;
@@ -6688,12 +6712,16 @@ impl Server {
             // (sans skin à annoncer : il sort de la liste et reprend l'apparence par défaut)
             return self.show_again(id);
         };
-        if let Some(uuid) = uuid {
-            self.send(addr, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, false, &skin));
-        }
-        let listed: Vec<(SocketAddr, [u8; 16])> = self.clients.iter().filter(|(a, _)| *a != addr).filter_map(|(a, c)| c.listed.get(&id).map(|u| (*a, *u))).collect();
+        // Tous ceux qui l'ont dans leur liste, lui compris, sous l'identifiant qu'il y porte
+        let listed: Vec<(SocketAddr, [u8; 16])> = self.clients.iter().filter_map(|(a, c)| c.listed.get(&id).map(|u| (*a, *u))).collect();
+        let knows_self = listed.iter().any(|(a, _)| a == addr);
         for (viewer, uuid) in listed {
             self.send(&viewer, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, true, &skin));
+        }
+        // Pas encore dans sa propre liste (il n'avait pas de skin, ou vient d'arriver) : le
+        // paquet part quand même sous l'identifiant de son jeu, et la liste suivra
+        if let (false, Some(uuid)) = (knows_self, uuid) {
+            self.send(addr, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, false, &skin));
         }
         // Ceux qui le voient sans l'avoir dans leur liste (il n'avait pas de skin jusque-là)
         let unlisted: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id) && !c.listed.contains_key(&id)).map(|(a, _)| *a).collect();
@@ -6709,7 +6737,7 @@ impl Server {
     /// d'apparence : le jeu ne prend le skin qu'à l'apparition, dans la liste des joueurs.
     /// Retiré ici, il revient au prochain tour de visibilité avec sa nouvelle entrée.
     fn show_again(&mut self, id: i64) {
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.id != id && (c.visible.contains(&id) || c.listed.contains_key(&id))).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&id) || c.listed.contains_key(&id)).map(|(a, _)| *a).collect();
         for v in viewers {
             let Some(c) = self.clients.get_mut(&v) else { continue };
             let (seen, listed) = (c.visible.remove(&id), c.listed.remove(&id));

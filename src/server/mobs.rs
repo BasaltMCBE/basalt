@@ -3496,8 +3496,14 @@ impl Server {
             if let Some((owner, seat)) = m.perched.clone() {
                 let host = self.clients.values().find(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(&owner)).unwrap_or(false)).map(|c| (c.id, c.pos, c.yaw));
                 let Some((host, at, yaw)) = host else {
-                    // Son joueur est parti ou mort : elle redescend et reprend sa vie
-                    self.unperch(id);
+                    // Son joueur est parti ou mort : elle redescend et reprend sa vie. Une créature
+                    // de passage, elle, disparaît : sans son porteur, elle resterait en double
+                    // quand le plugin en recrée une.
+                    if m.transient {
+                        self.remove_mob(id);
+                    } else {
+                        self.unperch(id);
+                    }
                     continue;
                 };
                 m.pos = (at.0 + seat.0, at.1 + seat.1, at.2 + seat.2);

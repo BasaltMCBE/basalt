@@ -193,8 +193,10 @@ fn write_skin(w: &mut W, skin: &crate::player::Skin) {
     w.bool(skin.premium);
     w.bool(skin.persona);
     w.bool(skin.cape_on_classic);
-    w.bool(false); // utilisateur principal
-    w.bool(false); // apparence imposée
+    // (faux tous deux pour le skin qu'un jeu a annoncé, comme dans le relevé ; vrais pour un
+    // skin de plugin : le jeu du joueur le prend alors à la place du sien)
+    w.bool(skin.forced); // utilisateur principal
+    w.bool(skin.forced); // apparence imposée
     w.string("true"); // texte relevé tel quel
     w.string(&skin.profile_hash);
 }
@@ -554,6 +556,7 @@ mod add_player_tests {
             persona: true,
             cape_on_classic: false,
             profile_hash: "h".into(),
+            forced: false,
         };
         let uuid = [7u8; 16];
         let p = player_list_add(&[(&uuid, -68_719_476_735, "Ab", &skin, 0xffededed)]);

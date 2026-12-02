@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Skins de plugin : le joueur figure dans sa propre liste des joueurs, son changement de skin lui arrive sous cet identifiant, et le skin est annoncé comme imposé par le serveur (comme le fait PocketMine). Une créature de passage posée sur un joueur disparaît quand son porteur meurt ou part.
 - Plugins : pièces de skin (`joueur:addSkinPart`, `removeSkinPart`, `clearSkinParts`, `canWearSkinParts`) pour ajouter chapeaux et ailes au skin du joueur. `server.entities.spawn` rend la créature, `monde:getEntities(sorte)` liste celles d'un monde, `joueur:isFlying()` et `isOnGround()`. Une créature mise en selle par un plugin dès son apparition donne bien sa vitesse au cavalier.
 - Plugins : `PlayerMountEvent` et `PlayerDismountEvent` (toute descente, y compris par le bouton du jeu), et `joueur:isRiding()`.
 - Plugins : `creature:setPersistent(false)` pour une créature qui ne doit pas être enregistrée dans le monde (familier, cosmétique). Le nom affiché d'un joueur (`setDisplayName`) passe de 32 à 64 caractères.

@@ -35,6 +35,9 @@ pub struct Skin {
     pub persona: bool,
     pub cape_on_classic: bool,
     pub profile_hash: String,
+    /// Skin donné par un plugin : annoncé comme imposé par le serveur, pour que le jeu du
+    /// joueur le montre à la place de celui qu'il a choisi
+    pub forced: bool,
 }
 
 impl Skin {
@@ -103,6 +106,7 @@ impl Skin {
             persona: flag("PersonaSkin"),
             cape_on_classic: flag("CapeOnClassicSkin"),
             profile_hash: text("ProfileHash", 128),
+            forced: false,
         })
     }
 
@@ -128,6 +132,7 @@ impl Skin {
             persona: false,
             cape_on_classic: false,
             profile_hash: String::new(),
+            forced: false,
         }
     }
 
@@ -172,6 +177,7 @@ impl Skin {
             premium: false,
             persona: false,
             profile_hash: String::new(),
+            forced: true,
             ..self.clone()
         })
     }
@@ -189,7 +195,7 @@ impl Skin {
         let own = self.id.split(".cape-").next().unwrap_or("");
         // Un skin du créateur de personnage (« persona ») ne montre pas d'image de cape : il
         // est annoncé comme un skin ordinaire, avec la même image et la même forme
-        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), persona: false, cape_on_classic: false, ..self.clone() })
+        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), persona: false, cape_on_classic: false, forced: true, ..self.clone() })
     }
 
     /// Ce skin accepte-t-il des pièces (`with_parts`) ? Il faut le personnage ordinaire, bras
@@ -331,6 +337,7 @@ impl Skin {
             animation_data: Vec::new(),
             premium: false,
             profile_hash: String::new(),
+            forced: true,
             ..self.clone()
         })
     }
