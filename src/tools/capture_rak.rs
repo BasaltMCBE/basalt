@@ -714,8 +714,13 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
                     for part in jwt.split('.').take(2) {
                         warn!("[sonde] jeton : {}", base64_decode(part).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default());
                     }
-                    crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
-                    info!("Chiffrement convenu avec le serveur officiel");
+                    // NetherNet est déjà chiffré (DTLS) : essai sans chiffrement du jeu par-dessus
+                    if matches!(rak, Link::Rak(_)) || std::env::var("BASALT_CAPTURE_NN_CRYPT").is_ok() {
+                        crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
+                        info!("Chiffrement convenu avec le serveur officiel");
+                    } else {
+                        info!("[sonde] poignée de main reçue, réponse en clair (NetherNet)");
+                    }
                     let reply = capture.handshake_reply();
                     send(&mut rak, &mut crypt, &reply);
                 }
