@@ -99,18 +99,21 @@ impl NetherLink {
     /// Comme `connect`, avec la clé des joueurs simulés du serveur (`players.bot-key`) quand
     /// ils viennent d'une autre machine. Clé vide : demande ordinaire.
     pub fn connect_with(signal: SocketAddr, id: u64, bot_key: &str) -> Result<NetherLink, String> {
-        NetherLink::open(signal, id, bot_key, false)
+        NetherLink::open(signal, id, bot_key, None)
     }
 
-    /// Comme `connect`, avec une offre signée par une clé jetable (`a=identity`). Le serveur
+    /// Comme `connect`, avec une offre signée (`a=identity`) par une clé auto-signée. Le serveur
     /// officiel (1.27 et après) l'exige même avec online-mode=false : sans elle il répond
     /// « 37 » au lieu de la réponse SDP. L'identité porte la clé publique au format SPKI
     /// (base64) ; au format JWK, le serveur officiel la refuse de la même façon.
-    pub fn connect_signed(signal: SocketAddr, id: u64) -> Result<NetherLink, String> {
-        NetherLink::open(signal, id, "", true)
+    ///
+    /// `sign` signe en ES384 (r || s) et `cpk` est la clé publique correspondante, déjà en
+    /// JSON : celle du login, que le serveur rapproche de l'offre (autre clé : raison 46).
+    pub fn connect_signed(signal: SocketAddr, id: u64, sign: &dyn Fn(&[u8]) -> Vec<u8>, cpk: &str) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, "", Some((sign, cpk)))
     }
 
-    fn open(signal: SocketAddr, id: u64, bot_key: &str, signed: bool) -> Result<NetherLink, String> {
+    fn open(signal: SocketAddr, id: u64, bot_key: &str, signer: Option<(&dyn Fn(&[u8]) -> Vec<u8>, &str)>) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
         let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -125,10 +128,9 @@ impl NetherLink {
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
         let mut offer_sdp = offer.to_sdp_string();
-        if signed {
-            let identity = crate::security::identity::ServerIdentity::ephemeral("basalt.local", false)?;
+        if let Some((sign, cpk)) = signer {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let assertion = identity.assertion(&crate::signaling::sdp_fingerprints(&offer_sdp), now);
+            let assertion = crate::auth::build_server_assertion(sign, cpk, "basalt.local", &crate::signaling::sdp_fingerprints(&offer_sdp), now);
             offer_sdp = crate::signaling::sdp_insert_identity(&offer_sdp, &assertion);
         }
         let (status, body) = http(signal, "POST", &if bot_key.is_empty() { format!("/v1/join/{}", id) } else { format!("/v1/join/{}?bots={}", id, bot_key) }, offer_sdp.as_bytes())?;

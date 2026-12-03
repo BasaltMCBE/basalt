@@ -73,24 +73,6 @@ impl ServerIdentity {
                 found.ok_or("impossible de générer la clé du serveur")?
             }
         };
-        ServerIdentity::from_key(key, domain, cpk_as_jwk)
-    }
-
-    /// Une identité jetable, gardée en mémoire seulement (outil de capture, côté joueur).
-    pub fn ephemeral(domain: &str, cpk_as_jwk: bool) -> Result<ServerIdentity, String> {
-        for _ in 0..16 {
-            let mut secret = [0u8; 48];
-            if !os_random(&mut secret) {
-                return Err("aucune source d'aléa disponible sur ce système".into());
-            }
-            if let Ok(k) = SigningKey::from_slice(&secret) {
-                return ServerIdentity::from_key(k, domain, cpk_as_jwk);
-            }
-        }
-        Err("impossible de générer une clé".into())
-    }
-
-    fn from_key(key: SigningKey, domain: &str, cpk_as_jwk: bool) -> Result<ServerIdentity, String> {
         let point = key.verifying_key().to_encoded_point(false);
         let raw = point.as_bytes(); // 0x04 || X || Y
         if raw.len() != 97 {

@@ -34,7 +34,7 @@ mod nethernet_absent {
         Err(WHY.into())
     }
     impl NetherLink {
-        pub fn connect_signed(_: SocketAddr, _: u64) -> Result<NetherLink, String> {
+        pub fn connect_signed(_: SocketAddr, _: u64, _: &dyn Fn(&[u8]) -> Vec<u8>, _: &str) -> Result<NetherLink, String> {
             Err(WHY.into())
         }
         pub fn is_open(&self) -> bool {
@@ -590,6 +590,8 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let sock = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
     sock.connect(server).map_err(|e| e.to_string())?;
 
+    let secret = EcSecret::generate().ok_or("aucune source d'aléa disponible sur ce système")?;
+    let spki = base64_encode(&secret.spki(), false, true);
     // 1. Le serveur officiel se présente : en RakNet (jusqu'à la 1.26), sinon par la
     // signalisation locale de NetherNet (1.27 et après : `GET /v1/join` sur le port TCP)
     let (protocol, mut rak) = match RakClient::ping(&sock) {
@@ -613,14 +615,13 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
             info!("Serveur officiel trouvé : version {} (protocole {}, NetherNet)", json_text(&about, "version").unwrap_or_else(|| "?".into()), protocol);
             // 2. Liaison NetherNet : un identifiant propre à chaque joueur
             let id = (guid_of(&sock) as u64) | 1;
-            let link = NetherLink::connect_signed(server, id)?;
+            let sign = |m: &[u8]| secret.sign_sha384(m).unwrap_or_else(|| vec![0u8; 96]);
+            let link = NetherLink::connect_signed(server, id, &sign, &format!("\"{}\"", spki))?;
             (protocol, Link::Net(link, VecDeque::new(), Instant::now()))
         }
     };
 
     // 3. Dialogue du jeu
-    let secret = EcSecret::generate().ok_or("aucune source d'aléa disponible sur ce système")?;
-    let spki = base64_encode(&secret.spki(), false, true);
     let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let sign = |m: &[u8]| secret.sign_sha384(m).unwrap_or_else(|| vec![0u8; 96]);
     // Le témoin se présente avec d'autres identifiants d'appareil que le joueur de capture
