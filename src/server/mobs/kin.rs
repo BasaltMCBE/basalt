@@ -87,8 +87,8 @@ pub(in crate::server) struct KinWorld {
     /// Cœurs de grinceur vus près des joueurs (et le grinceur qu'ils ont fait naître)
     pub hearts: HashMap<(i32, i32, i32), Option<i64>>,
     pub raids: Vec<super::Raid>,
-    /// Zombies villageois guéris, à changer en villageois
-    pub cured: Vec<i64>,
+    /// Créatures à changer d'espèce (zombie villageois guéri, zombie noyé…)
+    pub converts: Vec<(i64, Species)>,
     pub omens: super::raids::Omens,
     pub next_raid: u32,
     pub fight: super::boss::Fight,
@@ -200,8 +200,22 @@ impl Server {
                 if m.ext.charge > 0 {
                     m.ext.charge -= 1;
                     if m.ext.charge == 0 {
-                        self.kin.cured.push(m.id);
+                        self.kin.converts.push((m.id, Species::Villager));
                     }
+                }
+                false
+            }
+            // Zombie (ou zombie momifié) la tête sous l'eau : au bout de trente secondes il
+            // commence à se noyer, et quinze secondes plus tard il devient noyé (zombie)
+            Species::Zombie | Species::Husk => {
+                let (_, h) = m.size();
+                if self.mob_water(m.pos.0, m.pos.1 + h * 0.9, m.pos.2) {
+                    m.ext.timer += 1;
+                    if m.ext.timer == 900 {
+                        self.kin.converts.push((m.id, if m.species == Species::Husk { Species::Zombie } else { Species::Drowned }));
+                    }
+                } else if m.ext.timer < 600 {
+                    m.ext.timer = 0;
                 }
                 false
             }
@@ -1114,18 +1128,28 @@ impl Server {
             self.trials_tick(&chunks);
         }
         self.raids_tick();
-        // Les zombies villageois guéris redeviennent villageois, avec leur métier
-        for id in std::mem::take(&mut self.kin.cured) {
-            let Some((pos, job, age, yaw)) = self.mobs.get(&id).filter(|z| z.dead.is_none()).map(|z| (z.pos, z.variant, z.age, z.yaw)) else { continue };
+        // Changements d'espèce : le zombie villageois guéri redevient villageois (avec son
+        // métier), le zombie noyé devient noyé, le zombie momifié zombie
+        for (id, into) in std::mem::take(&mut self.kin.converts) {
+            let Some((pos, variant, age, yaw, natural)) = self.mobs.get(&id).filter(|z| z.dead.is_none()).map(|z| (z.pos, z.variant, z.age, z.yaw, z.natural)) else { continue };
             self.remove_mob(id);
-            let v = self.add_mob(Species::Villager, pos);
+            let v = self.add_mob(into, pos);
             if let Some(vm) = self.mobs.get_mut(&v) {
-                vm.variant = job;
+                if into == Species::Villager {
+                    vm.variant = variant;
+                    vm.natural = false;
+                } else {
+                    vm.natural = natural;
+                }
                 vm.age = age.min(0);
                 vm.yaw = yaw;
-                vm.natural = false;
             }
-            self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("unfect", pos, "minecraft:villager_v2", false, -1));
+            let sound = match into {
+                Species::Villager => "unfect",
+                Species::Drowned => "convert_to_drowned",
+                _ => "convert_to_zombie",
+            };
+            self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, pos, into.id(), false, -1));
         }
         if self.tick % 20 == 5 {
             self.fight_tick();

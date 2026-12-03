@@ -1826,6 +1826,10 @@ impl Mob {
         if self.species == Species::Bee && self.nectar {
             f |= 1 << 9;
         }
+        // Creeper chargé par la foudre : son aura bleue (même drapeau « powered »)
+        if self.species == Species::Creeper && self.mark == 1 {
+            f |= 1 << 9;
+        }
         if self.fuse > 0 {
             f |= 1 << 10; // mèche allumée : le creeper gonfle et clignote
         }
@@ -2018,7 +2022,9 @@ impl Mob {
     }
     /// Explose au contact : la puissance, d'après sa fiche ou son espèce.
     fn explodes(&self) -> Option<f32> {
-        self.custom_explode.or(self.species.explodes())
+        // (le creeper chargé explose deux fois plus fort)
+        let charged = if self.species == Species::Creeper && self.mark == 1 { 2.0 } else { 1.0 };
+        self.custom_explode.or(self.species.explodes().map(|p| p * charged))
     }
     fn hitbox(&self) -> (f32, f32) {
         let adult = self.species.scale(false);
@@ -3678,6 +3684,42 @@ impl Server {
         for v in viewers {
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
+    }
+
+    /// La foudre tombe sur une créature : certaines changent (le cochon devient piglin zombifié,
+    /// le villageois sorcière, le creeper se charge, la meuh-meuh change de couleur). Vrai si
+    /// elle a été remplacée.
+    pub(super) fn struck_mob(&mut self, id: i64) -> bool {
+        let Some(m) = self.mobs.get(&id).filter(|m| m.dead.is_none()) else { return false };
+        let (species, pos, yaw) = (m.species, m.pos, m.yaw);
+        let into = match species {
+            Species::Pig => Species::ZombifiedPiglin,
+            Species::Villager => Species::Witch,
+            Species::Creeper => {
+                if let Some(c) = self.mobs.get_mut(&id) {
+                    c.mark = 1;
+                    c.refresh = true;
+                }
+                self.mob_changed(id);
+                return false;
+            }
+            Species::Mooshroom => {
+                if let Some(c) = self.mobs.get_mut(&id) {
+                    c.variant = 1 - c.variant.clamp(0, 1);
+                    c.refresh = true;
+                }
+                self.mob_changed(id);
+                return true;
+            }
+            _ => return false,
+        };
+        self.remove_mob(id);
+        let new = self.add_mob(into, pos);
+        if let Some(n) = self.mobs.get_mut(&new) {
+            n.yaw = yaw;
+            n.natural = false;
+        }
+        true
     }
 
     /// Envoie un paquet aux joueurs qui voient cette créature.
