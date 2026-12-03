@@ -503,6 +503,7 @@ impl Link {
                         info!("Liaison NetherNet ouverte ({} ms)", opened.elapsed().as_millis());
                     }
                     if inbox.is_empty() && link.is_closed() {
+                        warn!("[sonde] NetherNet : liaison fermée (ouverte : {})", link.is_open());
                         return Some(vec![0x15]);
                     }
                     if !link.is_open() && opened.elapsed() > Duration::from_secs(20) {
@@ -706,7 +707,13 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
                 };
                 last_packet = Instant::now();
                 let replies = capture.on_message(&plain);
+                if matches!(rak, Link::Net(..)) {
+                    warn!("[sonde] message reçu : {} octets, clair {} : {:02x?}", m.len(), plain.len(), &plain[..plain.len().min(24)]);
+                }
                 if let Some(jwt) = capture.handshake.take() {
+                    for part in jwt.split('.').take(2) {
+                        warn!("[sonde] jeton : {}", base64_decode(part).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default());
+                    }
                     crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
                     info!("Chiffrement convenu avec le serveur officiel");
                     let reply = capture.handshake_reply();
