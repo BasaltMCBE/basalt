@@ -146,6 +146,8 @@ fn container_for(short: &str) -> Option<(ContainerType, Option<TileType>)> {
         "lectern" => (ContainerType::Lectern, Some(TileType::Other)),
         "crafter" => (ContainerType::Crafter, Some(TileType::Other)),
         _ if plain.ends_with("shulker_box") => (ContainerType::ShulkerBox, Some(TileType::ShulkerBox)),
+        // (coffres en cuivre, ceux que vide le golem de cuivre : un coffre comme un autre)
+        _ if plain.ends_with("copper_chest") => (ContainerType::Chest, Some(TileType::Chest)),
         _ => return None,
     })
 }

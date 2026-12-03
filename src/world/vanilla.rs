@@ -2206,6 +2206,12 @@ impl Plant {
                         put(x + dx, y, z + dz, log, true);
                     }
                 }
+                // Un chêne pâle sur douze cache un cœur de grinceur dans son tronc, entre deux
+                // bûches (choisi d'après sa place : le reste de la forêt ne change pas)
+                let h = (x as i64).wrapping_mul(73_856_093) ^ (z as i64).wrapping_mul(19_349_663);
+                if self.kind == Tree::PaleOak && h.rem_euclid(12) == 0 {
+                    put(x, base + 2, z, named("creaking_heart[creaking_heart_state=dormant,natural=1]"), true);
+                }
                 // Sur une pente, les colonnes du tronc plus basses descendent jusqu'au sol
                 for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
                     for y in (base - 3..base).rev() {
