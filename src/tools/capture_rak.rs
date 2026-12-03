@@ -1,10 +1,11 @@
 //! Transport de l'outil de capture : Basalt joue ici le rôle d'un joueur et se connecte
-//! au serveur officiel par RakNet (UDP), l'ancien transport du jeu.
+//! au serveur officiel par RakNet (UDP), l'ancien transport du jeu, ou par NetherNet.
 //!
-//! Le serveur officiel n'accepte une liaison NetherNet que d'un joueur muni d'un vrai
-//! compte ; en RakNet, avec `online-mode=false`, il accepte un joueur qui signe lui-même
-//! son identité. Il faut donc régler `transport=raknet` dans son `server.properties` le
-//! temps de la capture.
+//! Jusqu'à la 1.26, le serveur officiel n'accepte sans compte que RakNet (`transport=raknet`
+//! dans son `server.properties`, avec `online-mode=false`). Depuis la 1.27, il n'a plus de
+//! RakNet et accepte par NetherNet, avec `online-mode=false`, un joueur qui signe lui-même
+//! son identité : offre WebRTC signée par la clé du login, puis pas de chiffrement du jeu
+//! (la liaison est déjà chiffrée). L'outil essaie RakNet, puis NetherNet.
 //!
 //! Tout est écrit ici sans bibliothèque externe, ce qui permet de tester l'outil contre
 //! Basalt lui-même.
@@ -503,7 +504,6 @@ impl Link {
                         info!("Liaison NetherNet ouverte ({} ms)", opened.elapsed().as_millis());
                     }
                     if inbox.is_empty() && link.is_closed() {
-                        warn!("[sonde] NetherNet : liaison fermée (ouverte : {})", link.is_open());
                         return Some(vec![0x15]);
                     }
                     if !link.is_open() && opened.elapsed() > Duration::from_secs(20) {
@@ -707,19 +707,14 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
                 };
                 last_packet = Instant::now();
                 let replies = capture.on_message(&plain);
-                if matches!(rak, Link::Net(..)) {
-                    warn!("[sonde] message reçu : {} octets, clair {} : {:02x?}", m.len(), plain.len(), &plain[..plain.len().min(24)]);
-                }
                 if let Some(jwt) = capture.handshake.take() {
-                    for part in jwt.split('.').take(2) {
-                        warn!("[sonde] jeton : {}", base64_decode(part).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default());
-                    }
-                    // NetherNet est déjà chiffré (DTLS) : essai sans chiffrement du jeu par-dessus
-                    if matches!(rak, Link::Rak(_)) || std::env::var("BASALT_CAPTURE_NN_CRYPT").is_ok() {
+                    // NetherNet est déjà chiffré (DTLS) : le serveur officiel envoie bien sa poignée
+                    // de main, mais attend la suite en clair (chiffrée, elle coupe la liaison)
+                    if matches!(rak, Link::Rak(_)) {
                         crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
                         info!("Chiffrement convenu avec le serveur officiel");
                     } else {
-                        info!("[sonde] poignée de main reçue, réponse en clair (NetherNet)");
+                        info!("Poignée de main du serveur officiel : NetherNet, sans chiffrement du jeu");
                     }
                     let reply = capture.handshake_reply();
                     send(&mut rak, &mut crypt, &reply);
