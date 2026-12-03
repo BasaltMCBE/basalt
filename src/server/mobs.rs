@@ -13,6 +13,7 @@ use super::*;
 
 mod bees;
 mod boss;
+mod habits;
 mod kin;
 mod raids;
 pub(super) use kin::{Ext, KinWorld};
@@ -446,7 +447,7 @@ impl Species {
 
     /// Neutre : il ne s'en prend qu'au joueur qui l'a frappé (l'enderman).
     fn neutral(self) -> bool {
-        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin | Species::Nautilus)
+        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin | Species::Nautilus | Species::Panda)
     }
 
     /// Points d'armure naturels (ceux du jeu) : chaque point retire 4 % des dégâts reçus.
@@ -1809,7 +1810,8 @@ impl Mob {
             WardenAct::SonicBoom => 1 << (107 - 64),
             WardenAct::Sniffing => 1 << (105 - 64),
         };
-        f
+        // (les manies : couché, endormi, fait le mort… voir `habits.rs`)
+        f | self.ext.flags2 as i64
     }
     fn flags(&self) -> i64 {
         let mut f = bedrock::MOB_FLAGS;
@@ -1876,7 +1878,7 @@ impl Mob {
                 f |= bedrock::FLAG_WASD_CONTROLLED | bedrock::FLAG_CAN_POWER_JUMP;
             }
         }
-        f
+        f | self.ext.flags as i64
     }
     /// Taille de l'inventaire d'une monture : selle et armure, plus le coffre (15 cases pour
     /// l'âne et la mule, 3 par point de force pour le lama)
@@ -3383,8 +3385,8 @@ impl Server {
                 cell.1 = v;
             }
         }
-        // Wither : invulnérabilité de sa naissance, cibles de ses têtes
-        for (k, v) in Self::wither_meta(m) {
+        // Wither : invulnérabilité de sa naissance, cibles de ses têtes ; bloc de l'enderman
+        for (k, v) in Self::wither_meta(m).into_iter().chain(Self::habits_meta(m)) {
             match meta.iter_mut().find(|(key, _)| *key == k) {
                 Some(cell) => cell.1 = v,
                 None => meta.push((k, v)),
@@ -6428,6 +6430,12 @@ impl Server {
                 // écloront plus tard ; pas de sable, pas de ponte
                 if kind == Species::Turtle {
                     self.lay_turtle_eggs(at);
+                    self.send_to_viewers(a.0, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(a.0, bedrock::EVENT_LOVE_PARTICLES, 0));
+                    continue;
+                }
+                // Grenouilles : la mère pond du frai à la surface de l'eau voisine, qui éclora
+                // plus tard (sans eau, les têtards naissent tout de suite)
+                if kind == Species::Tadpole && self.lay_frogspawn(at) {
                     self.send_to_viewers(a.0, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(a.0, bedrock::EVENT_LOVE_PARTICLES, 0));
                     continue;
                 }
