@@ -8,7 +8,7 @@
 use super::*;
 
 /// Effets du jeu : (numéro, nom).
-pub(super) const EFFECTS: [(i32, &str); 30] = [
+pub(super) const EFFECTS: [(i32, &str); 37] = [
     (1, "speed"),
     (2, "slowness"),
     (3, "haste"),
@@ -39,6 +39,13 @@ pub(super) const EFFECTS: [(i32, &str); 30] = [
     (28, "bad_omen"),
     (29, "village_hero"),
     (30, "darkness"),
+    (31, "trial_omen"),
+    (32, "wind_charged"),
+    (33, "weaving"),
+    (34, "oozing"),
+    (35, "infested"),
+    (36, "raid_omen"),
+    (37, "breath_of_the_nautilus"),
 ];
 
 pub(super) const SPEED: i32 = 1;
@@ -58,6 +65,9 @@ pub(super) const WEAKNESS: i32 = 18;
 pub(super) const POISON: i32 = 19;
 pub(super) const WITHER: i32 = 20;
 pub(super) const SATURATION: i32 = 23;
+pub(super) const BAD_OMEN: i32 = 28;
+pub(super) const VILLAGE_HERO: i32 = 29;
+pub(super) const RAID_OMEN: i32 = 36;
 pub(super) const FATAL_POISON: i32 = 25;
 
 /// Numéro d'un effet d'après son nom (`speed`, `minecraft:speed`) ou son numéro.

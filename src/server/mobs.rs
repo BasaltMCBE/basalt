@@ -4202,7 +4202,8 @@ impl Server {
         let wolf = if m.species == Species::Warden {
             self.warden_think(m)
         } else if let Some((damage, sight, name)) = m.hostile() {
-            self.hostile_think(m, damage, sight, name)
+            // (pillard d'un raid sans joueur à attaquer : villageois, golems, ou le village)
+            self.hostile_think(m, damage, sight, name).or_else(|| self.raider_think(m))
         } else if m.species.pet() || !m.species.hunts().0.is_empty() {
             self.wolf_think(m)
         } else if m.species == Species::IronGolem {
@@ -4424,7 +4425,9 @@ impl Server {
         let time = self.world_time().rem_euclid(24_000);
         let attr = m.movement();
         let flat2 = |p: (f32, f32)| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.2).powi(2);
-        if time >= 12_000 {
+        // Un raid sur le village : il court s'enfermer chez lui, comme la nuit (sans dormir)
+        let raided = self.raid_at(m.pos).is_some();
+        if time >= 12_000 || raided {
             m.meet = None;
             // La nuit : chez lui, près de son lit
             if flat2((home.0, home.2)) < 1.5 * 1.5 && (home.1 - m.pos.1).abs() < 2.0 {
@@ -4432,7 +4435,7 @@ impl Server {
                 m.errand = None;
                 m.late = 0;
                 // Un lit libre tout près : il s'y couche
-                if time >= 12_500 && self.mob_rng.below(20) == 0 {
+                if time >= 12_500 && !raided && self.mob_rng.below(20) == 0 {
                     if let Some((bed, yaw)) = self.free_bed(home, m.id) {
                         m.asleep = Some(bed);
                         m.pos = bed;
@@ -5798,6 +5801,32 @@ impl Server {
                 }
             }
             return Some((ground_speed(attr * 1.3), 1.6));
+        }
+        // Les monstres des environs (sauf le creeper) : il les attaque, pillards d'un raid
+        // compris (« nearest_attackable_target » de sa fiche du jeu)
+        let foe = m.ext.foe.and_then(|f| self.mobs.get(&f)).filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0).map(|f| (f.id, f.pos));
+        let foe = foe.or_else(|| {
+            (self.mob_rng.below(10) == 0)
+                .then(|| {
+                    self.mobs
+                        .values()
+                        .filter(|f| f.dead.is_none() && f.species.hostile().is_some() && !f.species.neutral() && f.species != Species::Creeper && f.id != m.id)
+                        .filter(|f| flat2(f.pos) < 16.0 * 16.0 && (f.pos.1 - m.pos.1).abs() < 4.0 && f.species.swims().is_none() && f.species.flies().is_none())
+                        .min_by(|a, b| flat2(a.pos).total_cmp(&flat2(b.pos)))
+                        .map(|f| (f.id, f.pos))
+                })
+                .flatten()
+        });
+        m.ext.foe = foe.map(|f| f.0);
+        if let Some((fid, p)) = foe {
+            m.target = Some((p.0, p.2));
+            if flat2(p) < 2.4 * 2.4 && (p.1 - m.pos.1).abs() < 3.0 && m.bite_in == 0 {
+                m.bite_in = 20;
+                let damage = 7.5 + self.mob_rng.unit() as f32 * 14.0;
+                self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
+                self.hit_mob(fid, m.pos, damage, Attacker::Mob(m.id));
+            }
+            return Some((ground_speed(attr * 1.0), 1.6));
         }
         if let Some(h) = m.home {
             // Coincé sur un puits ou perché sur un toit (là où d'anciennes versions le

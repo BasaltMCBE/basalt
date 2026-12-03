@@ -69,6 +69,8 @@ pub(in crate::server) struct Ext {
     /// Raid auquel il prend part (numéro), et s'il en porte la bannière
     pub raid: Option<u32>,
     pub captain: bool,
+    /// Créature qu'il attaque (pillard contre villageois, golem de fer contre monstre)
+    pub foe: Option<i64>,
     /// Boss : phase (voir `boss.rs`), point visé, ticks dans la phase
     pub phase: u8,
     pub aim_at: Option<(f32, f32, f32)>,
@@ -83,6 +85,7 @@ pub(in crate::server) struct KinWorld {
     /// Cœurs de grinceur vus près des joueurs (et le grinceur qu'ils ont fait naître)
     pub hearts: HashMap<(i32, i32, i32), Option<i64>>,
     pub raids: Vec<super::Raid>,
+    pub omens: super::raids::Omens,
     pub next_raid: u32,
     pub fight: super::boss::Fight,
 }
@@ -138,7 +141,7 @@ pub(in crate::server) fn looks_at(eye: (f32, f32, f32), yaw: f32, pitch: f32, at
 }
 
 impl Server {
-    fn kin_fair(c: &Client) -> bool {
+    pub(super) fn kin_fair(c: &Client) -> bool {
         c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()
     }
 
@@ -991,6 +994,20 @@ impl Server {
             _ => {}
         }
         let _ = from;
+        // Capitaine de patrouille ou de raid : sa fiole sinistre
+        if dead {
+            if let Some(m) = self.mobs.get(&id).cloned() {
+                self.captain_dies(&m);
+            }
+        }
+        // Monstre frappé par une créature (golem de fer, loup) : il lui rend ses coups
+        if let Attacker::Mob(o) = by {
+            if o != id && !dead && species.hostile().is_some() && !species.neutral() {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.ext.foe = Some(o);
+                }
+            }
+        }
         if species == Species::Wither || species == Species::EnderDragon {
             self.boss_bar(id);
         }

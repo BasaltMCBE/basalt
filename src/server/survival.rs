@@ -292,6 +292,9 @@ impl Server {
         self.send_inventory(addr);
         self.show_held(addr);
         self.burp(addr);
+        if short == "ominous_bottle" {
+            self.drink_ominous(addr, variant);
+        }
         for (effect, level, ticks) in doses {
             self.give_effect(addr, effect, level, ticks as u64, true);
         }

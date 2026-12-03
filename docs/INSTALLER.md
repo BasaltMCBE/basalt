@@ -383,6 +383,7 @@ cultures.
 | `mob-drops`, `block-drops`, `experience`, `durability` | le butin des créatures et des blocs, l'expérience, l'usure des objets |
 | `enchant-rules` | les refus de `/enchant` (objet inadapté, enchantements qui s'excluent) |
 | `village-animals` | les animaux dans les enclos des villages |
+| `patrols`, `raids` | les patrouilles de pillards, les raids sur les villages |
 
 Les coups entre joueurs se règlent avec `pvp` dans `server.properties`. Pour une règle au cas
 par cas (pas de chute dans une zone, un message de mort maison), un plugin fait mieux : voir

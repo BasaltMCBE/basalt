@@ -55,6 +55,8 @@ impl Food {
             "potato" => (1, 0.6),
             // (une potion se boit comme on mange : elle ne nourrit pas, ses effets viennent de sa variante)
             "potion" => (0, 0.0),
+            // (la fiole sinistre se boit : elle donne le mauvais présage)
+            "ominous_bottle" => (0, 0.0),
             "pufferfish" => (1, 0.2),
             "pumpkin_pie" => (8, 4.8),
             "rabbit_stew" => (10, 12.0),
@@ -66,10 +68,11 @@ impl Food {
         let values = FoodValues {
             hunger,
             saturation,
-            always_edible: matches!(short, "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "honey_bottle" | "suspicious_stew" | "potion"),
+            always_edible: matches!(short, "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "honey_bottle" | "suspicious_stew" | "potion" | "ominous_bottle"),
             eat_ticks: match short {
                 "dried_kelp" => 16,
                 "honey_bottle" => 40,
+                "ominous_bottle" => 32,
                 _ => EAT_TICKS,
             },
             leftover: match short {
