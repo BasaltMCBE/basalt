@@ -835,7 +835,16 @@ impl Server {
             };
             return self.splash(at, variant, share, direct, owner);
         }
+        // Souffle du dragon : un nuage qui blesse au sol
+        if kind.contains("dragon_fireball") {
+            self.dragon_breath(at);
+            return;
+        }
         if power > 0.0 {
+            // (le crâne du Wither flétrit qui le reçoit en plein)
+            if let (Touched::Player(a), Some((effect, level, ticks))) = (target, tipped) {
+                self.give_effect(&a, effect, level, ticks, true);
+            }
             self.explode(at, power, owner, cause);
             return;
         }
@@ -935,7 +944,10 @@ impl Server {
             }
             Touched::Mob(m) if damage > 0.0 => {
                 let from = (at.0 - vel.0, at.1, at.2 - vel.2);
+                // (l'armure du Wither arrête les flèches)
+                self.kin.fight.arrow = kind.contains("arrow");
                 self.hit_mob(m, from, damage, archer.map(Attacker::Player).unwrap_or(Attacker::Mob(owner.unwrap_or(m))));
+                self.kin.fight.arrow = false;
                 self.boost_knock(m, punch);
                 if kind.contains("small_fireball") || flame {
                     self.set_mob_fire(m, self.tick + 100);

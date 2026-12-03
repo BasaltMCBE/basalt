@@ -144,6 +144,8 @@ pub(super) enum Species {
     /// Les deux boss (voir `mobs/boss.rs`)
     Wither,
     EnderDragon,
+    /// Cristal de l'End (pas une créature : une entité immobile qui soigne le dragon)
+    EndCrystal,
 }
 
 /// Basalt sait-il faire vivre cette créature du jeu (`minecraft:cow`) ?
@@ -224,7 +226,7 @@ const WOLF_WILD_HEALTH: f32 = 8.0;
 const WOLF_TAMED_HEALTH: f32 = 40.0;
 
 impl Species {
-    const ALL: [Species; 88] = [
+    const ALL: [Species; 89] = [
         Species::Cow,
         Species::Pig,
         Species::Sheep,
@@ -313,6 +315,7 @@ impl Species {
         Species::SulfurCube,
         Species::Wither,
         Species::EnderDragon,
+        Species::EndCrystal,
     ];
 
     /// Monstre : (dégâts d'un coup, distance à laquelle il repère un joueur, son nom dans le
@@ -566,6 +569,7 @@ impl Species {
             Species::SulfurCube => "minecraft:sulfur_cube",
             Species::Wither => "minecraft:wither",
             Species::EnderDragon => "minecraft:ender_dragon",
+            Species::EndCrystal => "minecraft:ender_crystal",
             Species::MagmaCube => "minecraft:magma_cube",
             Species::Endermite => "minecraft:endermite",
             Species::Ravager => "minecraft:ravager",
@@ -703,6 +707,7 @@ impl Species {
             Species::SulfurCube => 8.0,
             Species::Wither => 600.0,
             Species::EnderDragon => 200.0,
+            Species::EndCrystal => 1.0,
             Species::Cow | Species::Pig | Species::Mooshroom | Species::Goat | Species::Cat => 10.0,
             Species::Sheep => 8.0,
             Species::Chicken => 4.0,
@@ -780,6 +785,7 @@ impl Species {
             Species::SulfurCube => (0.98, 0.98),
             Species::Wither => (1.0, 3.0),
             Species::EnderDragon => (13.0, 4.0),
+            Species::EndCrystal => (2.0, 2.0),
             Species::Cow | Species::Mooshroom | Species::Goat => (0.9, 1.3),
             Species::Pig => (0.9, 0.9),
             Species::Sheep => (0.9, 1.3),
@@ -898,7 +904,7 @@ impl Species {
             Species::Piglin => (0.6, 1.1, 1.0, 1.0),
             Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Bee | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Axolotl | Species::SnowGolem | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => (0.8, 1.25, 1.0, 1.0),
             Species::CamelHusk => (2.0, 4.0, 2.5, 1.1),
-            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::HappyGhast | Species::Nautilus | Species::ZombieNautilus | Species::Parched | Species::SulfurCube | Species::Wither | Species::EnderDragon => (0.8, 1.25, 1.25, 1.0),
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::HappyGhast | Species::Nautilus | Species::ZombieNautilus | Species::Parched | Species::SulfurCube | Species::Wither | Species::EnderDragon | Species::EndCrystal => (0.8, 1.25, 1.25, 1.0),
             Species::Cow | Species::Mooshroom | Species::Sheep => (0.8, 1.25, 1.25, 1.1),
             Species::Pig => (1.0, 1.25, 1.2, 1.1),
             Species::Chicken => (1.0, 1.5, 1.0, 1.1),
@@ -931,7 +937,7 @@ impl Species {
             Species::Nautilus | Species::ZombieNautilus => &NAUTILUS_FOOD,
             Species::CamelHusk => &["rabbit_foot"],
             Species::SulfurCube => &["slime_ball"],
-            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Parched | Species::Wither | Species::EnderDragon => &[],
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Parched | Species::Wither | Species::EnderDragon | Species::EndCrystal => &[],
             Species::PolarBear | Species::SnowGolem | Species::SkeletonHorse | Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Piglin | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Hoglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => &[],
             Species::Cow | Species::Sheep | Species::Mooshroom | Species::Goat => &["wheat"],
             Species::Pig => &["carrot", "potato", "beetroot"],
@@ -982,7 +988,7 @@ impl Species {
             Species::HappyGhast => &[("snowball", 0.1)],
             Species::Nautilus => &[("pufferfish", 0.1), ("cod", 0.1), ("salmon", 0.1), ("tropical_fish", 0.1)],
             Species::SulfurCube => &[("slime_ball", 0.1)],
-            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::ZombieNautilus | Species::CamelHusk | Species::Parched | Species::Wither | Species::EnderDragon => &[],
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::ZombieNautilus | Species::CamelHusk | Species::Parched | Species::Wither | Species::EnderDragon | Species::EndCrystal => &[],
             Species::PolarBear | Species::SnowGolem | Species::SkeletonHorse | Species::ZombieHorse | Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Piglin | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => &[],
             Species::Horse | Species::Donkey | Species::Mule => &EQUINE,
             Species::Llama => &[("wheat", 0.1), ("hay_block", 0.9)],
@@ -1015,7 +1021,7 @@ impl Species {
     /// Ne se noie pas : les morts-vivants respirent sous l'eau, le blaze et le golem de fer
     /// ne respirent pas (d'après les fiches du jeu, composant « breathable »).
     pub(super) fn breathes_water(self) -> bool {
-        self.undead() || matches!(self, Species::Blaze | Species::IronGolem | Species::Turtle | Species::Frog | Species::Axolotl | Species::Guardian | Species::ElderGuardian | Species::Nautilus | Species::HappyGhast | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Shulker | Species::EnderDragon)
+        self.undead() || matches!(self, Species::Blaze | Species::IronGolem | Species::Turtle | Species::Frog | Species::Axolotl | Species::Guardian | Species::ElderGuardian | Species::Nautilus | Species::HappyGhast | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Shulker | Species::EnderDragon | Species::EndCrystal)
     }
     /// Coule dans l'eau au lieu d'y flotter : les morts-vivants qui marchent, noyé compris (il
     /// vit au fond ; le phantom vole).
@@ -1038,7 +1044,7 @@ impl Species {
     /// Résistance au recul (« minecraft:knockback_resistance » des fiches du jeu).
     pub(super) fn knockback_resistance(self) -> f32 {
         match self {
-            Species::IronGolem | Species::Warden | Species::Shulker | Species::Wither | Species::EnderDragon => 1.0,
+            Species::IronGolem | Species::Warden | Species::Shulker | Species::Wither | Species::EnderDragon | Species::EndCrystal => 1.0,
             Species::Nautilus | Species::ZombieNautilus => 0.3,
             Species::Ravager => 0.75,
             Species::Hoglin | Species::Zoglin => 0.6,
@@ -1180,7 +1186,7 @@ impl Species {
             Species::ElderGuardian => &[("minecraft:prismarine_shard", 0, 2), ("minecraft:prismarine_crystals", 0, 1), ("minecraft:cod", 0, 1), ("minecraft:wet_sponge", 1, 1)],
             Species::Shulker => &[("minecraft:shulker_shell", 0, 1)],
             Species::Breeze => &[("minecraft:breeze_rod", 1, 2)],
-            Species::Vex | Species::Creaking | Species::HappyGhast | Species::Nautilus | Species::SulfurCube | Species::EnderDragon => &[],
+            Species::Vex | Species::Creaking | Species::HappyGhast | Species::Nautilus | Species::SulfurCube | Species::EnderDragon | Species::EndCrystal => &[],
             Species::CopperGolem => &[("minecraft:copper_ingot", 1, 3)],
             Species::ZombieNautilus => &[("minecraft:rotten_flesh", 0, 3)],
             Species::CamelHusk => &[("minecraft:rotten_flesh", 2, 3)],
@@ -1203,8 +1209,8 @@ impl Species {
             Species::Guardian | Species::ElderGuardian | Species::Breeze => Some((10, 10)),
             Species::Shulker | Species::Vex | Species::Parched => Some((5, 5)),
             Species::Wither => Some((50, 50)),
-            // (12 000 la première fois, 500 ensuite : voir `dragon_dies`)
-            Species::EnderDragon => Some((500, 500)),
+            // (12 000 la première fois, 500 ensuite : lâchée pendant son agonie, voir `boss.rs`)
+            Species::EnderDragon | Species::EndCrystal => Some((0, 0)),
             Species::Creaking => Some((0, 0)),
             _ => None,
         }
@@ -1897,7 +1903,7 @@ impl Mob {
     }
     /// Insensible au feu et à la lave, comme dans le jeu.
     pub(super) fn fireproof(&self) -> bool {
-        matches!(self.species, Species::Blaze | Species::Ghast | Species::WitherSkeleton | Species::Strider | Species::MagmaCube | Species::ZombifiedPiglin | Species::Warden | Species::Shulker | Species::Vex | Species::Creaking | Species::Wither | Species::EnderDragon)
+        matches!(self.species, Species::Blaze | Species::Ghast | Species::WitherSkeleton | Species::Strider | Species::MagmaCube | Species::ZombifiedPiglin | Species::Warden | Species::Shulker | Species::Vex | Species::Creaking | Species::Wither | Species::EnderDragon | Species::EndCrystal)
     }
 
     /// L'identifiant de l'espèce (`minecraft:blaze`) : le jeu choisit ses bruits d'après lui.
@@ -3340,6 +3346,13 @@ impl Server {
         for (k, v) in Self::container_meta(m) {
             if let Some(cell) = meta.iter_mut().find(|(key, _)| *key == k) {
                 cell.1 = v;
+            }
+        }
+        // Wither : invulnérabilité de sa naissance, cibles de ses têtes
+        for (k, v) in Self::wither_meta(m) {
+            match meta.iter_mut().find(|(key, _)| *key == k) {
+                Some(cell) => cell.1 = v,
+                None => meta.push((k, v)),
             }
         }
         // Villageois : son niveau (l'insigne à sa ceinture), le niveau le plus haut, son expérience
@@ -9621,7 +9634,7 @@ mod tests {
     #[test]
     fn every_species_is_complete() {
         let data = crate::data::GameData::load(std::path::Path::new("data")).unwrap();
-        assert_eq!(Species::ALL.len(), 88);
+        assert_eq!(Species::ALL.len(), 89);
         for s in Species::ALL {
             assert!(s.health() > 0.0 && s.size().0 > 0.0 && s.size().1 > 0.0, "{:?}", s);
             assert!(s.id().starts_with("minecraft:"), "{:?}", s);

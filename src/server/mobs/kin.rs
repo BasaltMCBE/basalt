@@ -194,6 +194,11 @@ impl Server {
                 self.boss_tick(m, players);
                 true
             }
+            // (le cristal de l'End ne bouge pas : le jeu le fait tourner)
+            Species::EndCrystal => {
+                m.vel = (0.0, 0.0, 0.0);
+                true
+            }
             _ => false,
         }
     }
@@ -203,6 +208,8 @@ impl Server {
         match m.species {
             // (« minecraft:timer » de la fiche du vex : 30 à 119 secondes)
             Species::Vex if m.ext.life == 0 => m.ext.life = 20 * (30 + self.mob_rng.below(90)),
+            // (un Wither rechargé du disque a fini de naître)
+            Species::Wither if m.ext.timer == 0 => m.ext.phase = 1,
             Species::Shulker => {
                 if m.variant == 0 {
                     m.variant = 16;
@@ -964,6 +971,7 @@ impl Server {
                 None
             }
             Species::Wither | Species::EnderDragon => self.boss_damage(id, damage, by),
+            Species::EndCrystal => self.crystal_hit(id),
             _ => Some(damage),
         }
     }
