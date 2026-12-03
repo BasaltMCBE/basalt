@@ -133,7 +133,8 @@ impl Terrain {
         match store.load(key.0, key.1) {
             Some(stored) => {
                 let air = self.generator.blocks.air;
-                let mut column = if store.native {
+                // (un chunk d'avant la 1.18 se pose sur le terrain généré : son sous-sol en vient)
+                let mut column = if store.native || stored.old_height {
                     self.generator.generate(key.0, key.1)
                 } else {
                     Column::from_blocks(&vec![air; 256 * (MAX_Y - MIN_Y + 1) as usize], air, generator::Biome::Plains)
@@ -141,6 +142,10 @@ impl Terrain {
                 stored.apply(&mut column, air);
                 // Monde venu du jeu : les barrières et murets enregistrés sans liaison sont reliés
                 if !store.native {
+                    // (rien de ce que le générateur aurait mis dans ce chunk n'y est vraiment)
+                    column.chests.clear();
+                    column.beds.clear();
+                    column.bells.clear();
                     if let Some(data) = self.links.get() {
                         relink::relink(data, &mut column, air, &|dx, dz| store.load(key.0 + dx, key.1 + dz));
                     }
@@ -534,10 +539,7 @@ impl World {
         let column = self.terrain.column((cx, cz));
         let edits = self.edits.get(&(cx, cz));
         for (i, section) in column.sections.iter().enumerate() {
-            let hit = match section {
-                generator::Section::Uniform(b) => wanted(*b),
-                generator::Section::Mixed { palette, .. } => palette.iter().any(|b| wanted(*b)),
-            };
+            let hit = section.palette().iter().any(|b| wanted(*b));
             if !hit {
                 continue;
             }
@@ -731,20 +733,20 @@ impl World {
     /// Ajoute à un enregistrement les blocs à données (coffres, fours, panneaux…) : seuls les
     /// chunks dont le contenu a changé sont réécrits, et ceux qui n'en ont plus sont effacés.
     pub fn plan_tiles(&mut self, mut chunks: HashMap<(i32, i32), Vec<u8>>, plan: &mut SavePlan) {
-        let SavePlan::Db { batch, .. } = plan else { return };
+        let SavePlan::Db { batch, store, .. } = plan else { return };
         for (chunk, raw) in &self.foreign_tiles {
             chunks.entry(*chunk).or_default().extend_from_slice(raw);
         }
         let gone: Vec<(i32, i32)> = self.tile_chunks.keys().filter(|c| !chunks.contains_key(c)).copied().collect();
         for chunk in gone {
             self.tile_chunks.remove(&chunk);
-            mojang::Store::encode_block_entities(chunk.0, chunk.1, None, batch);
+            store.encode_block_entities(chunk.0, chunk.1, None, batch);
         }
         for (chunk, data) in chunks {
             // (zéro est réservé à « lu dans la base, contenu pas encore comparé »)
             let print = mojang::fnv1a(&data).max(1);
             if self.tile_chunks.insert(chunk, print) != Some(print) {
-                mojang::Store::encode_block_entities(chunk.0, chunk.1, Some(data), batch);
+                store.encode_block_entities(chunk.0, chunk.1, Some(data), batch);
             }
         }
     }

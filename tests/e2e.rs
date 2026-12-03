@@ -1990,7 +1990,7 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
         ]);
         let mut both = basalt::nbt::write_le(&chest);
         both.extend_from_slice(&basalt::nbt::write_le(&sign));
-        Store::encode_block_entities(0, 0, Some(both), &mut batch);
+        store.encode_block_entities(0, 0, Some(both), &mut batch);
         store.write(batch).unwrap();
         let level = basalt::nbt::Tag::compound(vec![
             ("Time", basalt::nbt::Tag::Long(18_000)),
@@ -2120,6 +2120,153 @@ end)
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un monde du jeu garde son Nether et ses animaux : le Nether devient un monde de Basalt qui
+/// lit et écrit sa dimension dans la base d'origine, et les animaux repris sont réécrits dans
+/// cette base (à la place des originaux) quand Basalt enregistre ; le monde rendu au jeu a
+/// tout ce qui a changé.
+#[test]
+fn a_game_world_keeps_its_nether_and_its_animals() {
+    use basalt::nbt::Tag;
+    use basalt::world::generator::{Biome, Column};
+    use basalt::world::mojang::{Batch, Store};
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-nether-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = basalt::data::GameData::load(std::path::Path::new("data")).unwrap();
+    let state = |name: &str| data.default_state(name).unwrap();
+    let air = state("minecraft:air");
+    let game_dir = dir.join("worlds").join("jeu");
+    // L'entité du jeu : compteur de sessions 3, numéro 96 (l'identifiant que le jeu lui donne)
+    let sheep_id = [0u8, 0, 0, 3, 0, 0, 0, 96];
+    let ghast_id = [0u8, 0, 0, 3, 0, 0, 0, 97];
+    let frame_id = [0u8, 0, 0, 3, 0, 0, 0, 98];
+    let prefixed = |id: &[u8]| {
+        let mut k = b"actorprefix".to_vec();
+        k.extend_from_slice(id);
+        k
+    };
+    let digp = |dimension: i32| {
+        let mut k = b"digp".to_vec();
+        k.extend_from_slice(&0i32.to_le_bytes());
+        k.extend_from_slice(&0i32.to_le_bytes());
+        if dimension != 0 {
+            k.extend_from_slice(&dimension.to_le_bytes());
+        }
+        k
+    };
+    {
+        let emerald = state("minecraft:emerald_block");
+        let rack = state("minecraft:netherrack");
+        let over = Store::open(&game_dir, data.table.clone(), false).unwrap();
+        let nether = Store::open_dimension(&game_dir, 1, data.table.clone(), false).unwrap();
+        let mut batch = Batch::new();
+        over.encode(0, 0, &|_, y, _| if y == 10 { emerald } else { air }, &|_, _, _| false, &|_, _, _, _| 1, &mut batch);
+        nether.encode(0, 0, &|_, y, _| if y <= 30 { rack } else { air }, &|_, _, _| false, &|_, _, _, _| 8, &mut batch);
+        let actor = |kind: &str, pos: (f32, f32, f32), dimension: i32| {
+            basalt::nbt::write_le(&Tag::compound(vec![
+                ("identifier", Tag::string(kind)),
+                ("Pos", Tag::List(5, vec![Tag::Float(pos.0), Tag::Float(pos.1), Tag::Float(pos.2)])),
+                ("Rotation", Tag::List(5, vec![Tag::Float(90.0), Tag::Float(0.0)])),
+                ("Color", Tag::Byte(14)),
+                ("LastDimensionId", Tag::Int(dimension)),
+            ]))
+        };
+        batch.push((prefixed(&sheep_id), Some(actor("minecraft:sheep", (8.5, 11.0, 8.5), 0))));
+        // (un cadre : Basalt ne le gère pas, il reste tel quel)
+        batch.push((prefixed(&frame_id), Some(actor("minecraft:painting", (2.5, 12.0, 2.5), 0))));
+        batch.push((digp(0), Some([sheep_id, frame_id].concat())));
+        batch.push((prefixed(&ghast_id), Some(actor("minecraft:ghast", (8.5, 40.0, 8.5), 1))));
+        batch.push((digp(1), Some(ghast_id.to_vec())));
+        over.write(batch).unwrap();
+        let level = Tag::compound(vec![
+            ("Generator", Tag::Int(2)),
+            ("RandomSeed", Tag::Long(5)),
+            ("SpawnX", Tag::Int(3)),
+            ("SpawnY", Tag::Int(11)),
+            ("SpawnZ", Tag::Int(3)),
+            ("LevelName", Tag::string("Carte du jeu")),
+        ]);
+        let body = basalt::nbt::write_le(&level);
+        let mut raw = 10i32.to_le_bytes().to_vec();
+        raw.extend_from_slice(&(body.len() as i32).to_le_bytes());
+        raw.extend_from_slice(&body);
+        std::fs::write(game_dir.join("level.dat"), raw).unwrap();
+    }
+    write_plugin(
+        &dir,
+        "nether",
+        r#"
+server.command("enfer", "lit et change le Nether", function(args, joueur)
+  local n = server.getWorld("jeu_nether")
+  if n == nil then joueur:sendMessage("pas de nether") return end
+  joueur:sendMessage("nether " .. n:getBlock(3, 30, 3):getName() .. " " .. n:getBlock(3, 31, 3):getName())
+  n:setBlock(4, 31, 4, "minecraft:glowstone")
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).into_owned();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu (reçus : {:?})", needle, seen);
+    };
+    // Premier démarrage : le monde du jeu est ouvert, son Nether devient le monde « jeu_nether »
+    let (_, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(800));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let nether_dir = dir.join("worlds").join("jeu_nether");
+    assert!(nether_dir.join("level.dat").exists(), "le Nether du jeu devient un monde de Basalt");
+    // Second démarrage : le Nether s'ouvre avec les autres mondes
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/enfer");
+    expect_text(&mut steve, "nether minecraft:netherrack minecraft:air");
+    std::thread::sleep(Duration::from_millis(300));
+    drop(steve);
+    std::thread::sleep(Duration::from_millis(300));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+
+    // Le Nether est un monde de Basalt sans base à lui : il écrit dans celle du jeu
+    let level = basalt::world::mojang::read_level(&nether_dir).unwrap().unwrap();
+    assert_eq!((level.str_of("BasaltLinkedWorld"), level.get("BasaltDimension").and_then(|t| t.as_i64())), (Some("jeu"), Some(1)));
+    assert!(!nether_dir.join("db").exists(), "pas de copie de la base");
+    let nether = Store::open_dimension(&game_dir, 1, data.table.clone(), false).unwrap();
+    let mut column = Column::from_blocks(&vec![air; 256 * 384], air, Biome::Plains);
+    nether.load(0, 0).expect("chunk du Nether").apply(&mut column, air);
+    assert_eq!(data.block_name(column.get(4, 31, 4)), Some("minecraft:glowstone"), "le bloc posé dans le Nether est dans la base du jeu");
+    assert_eq!(data.block_name(column.get(3, 30, 3)), Some("minecraft:netherrack"));
+    // Les animaux : le mouton repris est réécrit par Basalt à la place de l'original, le cadre
+    // reste ; le ghast est repris dans le monde du Nether, pas dans le monde normal
+    let over = Store::open(&game_dir, data.table.clone(), false).unwrap();
+    let kinds = |s: &Store| {
+        let mut k: Vec<(bool, String)> = s.actors_with_keys().into_iter().map(|(id, t)| (id.map(|i| i[..4] == basalt::world::mojang::ACTOR_MARK.to_be_bytes()).unwrap_or(false), t.str_of("identifier").unwrap_or("?").to_string())).collect();
+        k.sort();
+        k
+    };
+    assert_eq!(kinds(&over), [(false, "minecraft:painting".to_string()), (true, "minecraft:sheep".to_string())]);
+    assert!(over.raw(&prefixed(&sheep_id)).is_none(), "l'original du mouton a laissé la place");
+    assert!(over.raw(&prefixed(&frame_id)).is_some());
+    let sheep = over.actors().into_iter().find(|t| t.str_of("identifier") == Some("minecraft:sheep")).unwrap();
+    assert_eq!(sheep.get("Color").and_then(|t| t.as_i64()), Some(14), "le mouton rouge reste rouge");
+    assert_eq!(kinds(&nether).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), ["minecraft:ghast"]);
+    assert!(game_dir.join("entities").join("reprises.bin").exists() && nether_dir.join("entities").join("reprises.bin").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

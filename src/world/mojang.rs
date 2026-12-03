@@ -22,12 +22,17 @@ const CHUNK_VERSION: u8 = 41;
 const STORAGE_VERSION: i32 = 10;
 
 const TAG_DATA_3D: u8 = 0x2b;
+/// Hauteurs et biomes d'un chunk d'avant la 1.18 (un biome par colonne)
+const TAG_DATA_2D: u8 = 0x2d;
 const TAG_VERSION: u8 = 0x2c;
 const TAG_SUB_CHUNK: u8 = 0x2f;
 const TAG_BLOCK_ENTITIES: u8 = 0x31;
 /// Marque des entités écrites par Basalt : elle tient la place du compteur de sessions du jeu
 /// dans leur clé (quatre octets) et, en négatif, dans la moitié haute de leur `UniqueID`.
 pub const ACTOR_MARK: u32 = 0x0042_4153;
+/// Marque des entités d'un vieux monde du jeu (rangées par chunk sous l'étiquette 0x32) que
+/// Basalt a remises sous des clés « actorprefix », comme le fait le jeu en les relisant.
+const MOVED_MARK: u32 = 0x0042_414d;
 
 /// `UniqueID` d'une entité de Basalt d'après son numéro (comme le jeu : compteur de sessions
 /// en négatif dans la moitié haute, numéro dans la moitié basse).
@@ -35,10 +40,15 @@ pub fn actor_unique_id(number: u32) -> i64 {
     (-(ACTOR_MARK as i64) << 32) | number as i64
 }
 
-fn digp_key(cx: i32, cz: i32) -> Vec<u8> {
+/// Clé de la liste des entités d'un chunk : « digp », la position du chunk, puis sa dimension
+/// hors du monde normal.
+fn digp_key(cx: i32, cz: i32, dimension: i32) -> Vec<u8> {
     let mut k = b"digp".to_vec();
     k.extend_from_slice(&cx.to_le_bytes());
     k.extend_from_slice(&cz.to_le_bytes());
+    if dimension != 0 {
+        k.extend_from_slice(&dimension.to_le_bytes());
+    }
     k
 }
 
@@ -355,11 +365,15 @@ fn write_sub_chunk(index: i8, blocks: &[u32], water: Option<&[bool]>, table: &Bl
     out
 }
 
-/// Clé d'une donnée de chunk dans la base (monde normal : pas de numéro de dimension).
-fn chunk_key(cx: i32, cz: i32, tag: u8, sub: Option<i8>) -> Vec<u8> {
-    let mut k = Vec::with_capacity(10);
+/// Clé d'une donnée de chunk dans la base : position du chunk, numéro de la dimension (sauf
+/// pour le monde normal, 0), sorte de donnée, puis indice du sous-chunk s'il y a lieu.
+fn chunk_key(cx: i32, cz: i32, dimension: i32, tag: u8, sub: Option<i8>) -> Vec<u8> {
+    let mut k = Vec::with_capacity(14);
     k.extend_from_slice(&cx.to_le_bytes());
     k.extend_from_slice(&cz.to_le_bytes());
+    if dimension != 0 {
+        k.extend_from_slice(&dimension.to_le_bytes());
+    }
     k.push(tag);
     if let Some(s) = sub {
         k.push(s as u8);
@@ -459,6 +473,34 @@ fn read_data_3d(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Biomes d'un « Data2D » (mondes d'avant la 1.18) : 256 hauteurs, puis un biome par colonne.
+/// Ramenés à une valeur par case de 4×4×4, la même sur toute la hauteur.
+fn read_data_2d(data: &[u8]) -> Option<Vec<u8>> {
+    let columns = data.get(512..768)?;
+    let mut cells = vec![1u8; 64];
+    for x in 0..4 {
+        for z in 0..4 {
+            let biome = columns[(z * 4 + 1) * 16 + x * 4 + 1];
+            for y in 0..4 {
+                cells[x * 16 + z * 4 + y] = biome;
+            }
+        }
+    }
+    Some(cells.repeat(SECTIONS))
+}
+
+/// Une clé de chunk décomposée : (cx, cz, dimension, sorte de donnée, indice de sous-chunk).
+fn parse_chunk_key(key: &[u8]) -> Option<(i32, i32, i32, u8, Option<i8>)> {
+    let int = |at: usize| i32::from_le_bytes([key[at], key[at + 1], key[at + 2], key[at + 3]]);
+    match key.len() {
+        9 => Some((int(0), int(4), 0, key[8], None)),
+        10 => Some((int(0), int(4), 0, key[8], Some(key[9] as i8))),
+        13 => Some((int(0), int(4), int(8), key[12], None)),
+        14 => Some((int(0), int(4), int(8), key[12], Some(key[13] as i8))),
+        _ => None,
+    }
+}
+
 // --------------------------------------------------------------------------------------
 // Le monde sur le disque
 // --------------------------------------------------------------------------------------
@@ -468,35 +510,79 @@ pub struct Stored {
     pub sections: Vec<Option<Section>>,
     pub wet: Vec<(u8, i16, u8)>,
     pub biome_ids: Option<Vec<u8>>,
+    /// Chunk d'avant la 1.18 (monde normal de 0 à 255) : sous y = 0, le jeu fait pousser le
+    /// terrain d'aujourd'hui (grottes, ardoise des profondeurs) au lieu de laisser du vide.
+    pub old_height: bool,
+    /// Identifiant de la bedrock (pour retirer l'ancien fond d'un chunk d'avant la 1.18)
+    pub bedrock: Option<u32>,
 }
 
 /// Écritures à faire dans la base : (clé, valeur) ou (clé, rien) pour une suppression.
 pub type Batch = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
-/// La base d'un monde, partagée entre la boucle du serveur, les fils de génération (qui
-/// lisent les chunks enregistrés) et le fil d'écriture.
-pub struct Store {
+/// Une base ouverte, partagée par toutes les dimensions d'un même monde du jeu (le Nether et
+/// l'End vivent dans la même base que le monde normal, sous d'autres clés).
+struct Shared {
     db: Mutex<Db>,
+    /// Prochain numéro d'entité de Basalt, commun à toutes les dimensions (0 : pas encore lu)
+    next_actor: Mutex<u32>,
+}
+
+fn open_shared(dir: &Path) -> Result<Arc<Shared>, String> {
+    static OPEN: std::sync::OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<Shared>>>> = std::sync::OnceLock::new();
+    let path = dir.join("db");
+    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let mut open = OPEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    open.retain(|_, w| w.strong_count() > 0);
+    if let Some(shared) = open.get(&canonical).and_then(|w| w.upgrade()) {
+        return Ok(shared);
+    }
+    let db = Db::open(&path)?;
+    // (la base vient peut-être d'être créée : son chemin réel existe maintenant)
+    let canonical = std::fs::canonicalize(&path).unwrap_or(canonical);
+    let shared = Arc::new(Shared { db: Mutex::new(db), next_actor: Mutex::new(0) });
+    open.insert(canonical, Arc::downgrade(&shared));
+    Ok(shared)
+}
+
+/// La base d'un monde, partagée entre la boucle du serveur, les fils de génération (qui
+/// lisent les chunks enregistrés) et le fil d'écriture. Chaque `Store` voit une dimension.
+pub struct Store {
+    shared: Arc<Shared>,
     pub table: Arc<BlockTable>,
     /// Monde créé par Basalt : les chunks enregistrés gardent ce que le générateur sait
     /// d'eux (coffres des structures, lits des villages). Faux pour un monde venu du jeu.
     pub native: bool,
+    /// Dimension lue et écrite : 0 le monde normal, 1 le Nether, 2 l'End
+    pub dimension: i32,
     unknown: Mutex<std::collections::BTreeSet<String>>,
     overflow: std::sync::atomic::AtomicUsize,
+    replaced: Mutex<std::collections::HashSet<[u8; 8]>>,
+    foreign_actors: std::sync::atomic::AtomicBool,
 }
 
 impl Store {
     pub fn open(dir: &Path, table: Arc<BlockTable>, native: bool) -> Result<Arc<Store>, String> {
-        let db = Db::open(&dir.join("db"))?;
-        Ok(Arc::new(Store { db: Mutex::new(db), table, native, unknown: Default::default(), overflow: Default::default() }))
+        Self::open_dimension(dir, 0, table, native)
+    }
+
+    /// Ouvre une dimension de la base du monde rangé dans `dir`. Ouvrir deux dimensions du
+    /// même monde partage la base (une seule copie en mémoire, écritures dans l'ordre).
+    pub fn open_dimension(dir: &Path, dimension: i32, table: Arc<BlockTable>, native: bool) -> Result<Arc<Store>, String> {
+        let shared = open_shared(dir)?;
+        Ok(Arc::new(Store { shared, table, native, dimension, unknown: Default::default(), overflow: Default::default(), replaced: Default::default(), foreign_actors: Default::default() }))
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Db> {
-        self.db.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn key(&self, cx: i32, cz: i32, tag: u8, sub: Option<i8>) -> Vec<u8> {
+        chunk_key(cx, cz, self.dimension, tag, sub)
     }
 
     /// Blocs d'un type inconnu rencontrés à la lecture (remplacés par de l'air), et
-    /// sous-chunks de plus de 256 blocs différents (simplifiés).
+    /// sous-chunks illisibles.
     pub fn losses(&self) -> (Vec<String>, usize) {
         let names = self.unknown.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
         (names, self.overflow.load(std::sync::atomic::Ordering::Relaxed))
@@ -505,25 +591,37 @@ impl Store {
     /// Le chunk enregistré à cet endroit, s'il y en a un.
     pub fn load(&self, cx: i32, cz: i32) -> Option<Stored> {
         let mut db = self.db();
-        if db.get(&chunk_key(cx, cz, TAG_VERSION, None)).is_none() && db.get(&chunk_key(cx, cz, TAG_OLD_VERSION, None)).is_none() {
+        if db.get(&self.key(cx, cz, TAG_VERSION, None)).is_none() && db.get(&self.key(cx, cz, TAG_OLD_VERSION, None)).is_none() {
             return None;
         }
         let mut unknown = Vec::new();
         let (mut sections, mut wet) = (Vec::with_capacity(SECTIONS), Vec::new());
+        let mut below_zero = false;
         for s in 0..SECTIONS {
             let index = (LOWEST + s as i32) as i8;
-            let sub = db.get(&chunk_key(cx, cz, TAG_SUB_CHUNK, Some(index))).and_then(|data| read_sub_chunk(&data, &self.table, &mut unknown));
+            let raw = db.get(&self.key(cx, cz, TAG_SUB_CHUNK, Some(index)));
+            below_zero |= raw.is_some() && index < 0;
+            let sub = raw.as_deref().and_then(|data| {
+                let sub = read_sub_chunk(data, &self.table, &mut unknown);
+                if sub.is_none() {
+                    self.overflow.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                sub
+            });
             sections.push(sub.map(|sub| {
                 let base_y = MIN_Y + s as i32 * 16;
                 wet.extend(sub.wet.iter().map(|i| ((i >> 8) as u8, (base_y + (i & 15) as i32) as i16, ((i >> 4) & 15) as u8)));
-                let (section, lost) = section_of(&sub.blocks);
-                if lost {
-                    self.overflow.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-                section
+                Section::from_cells(&sub.blocks)
             }));
         }
-        let stored = Stored { sections, wet, biome_ids: db.get(&chunk_key(cx, cz, TAG_DATA_3D, None)).and_then(|d| read_data_3d(&d)) };
+        let data_3d = db.get(&self.key(cx, cz, TAG_DATA_3D, None));
+        let biome_ids = match &data_3d {
+            Some(d) => read_data_3d(d),
+            None => db.get(&self.key(cx, cz, TAG_DATA_2D, None)).and_then(|d| read_data_2d(&d)),
+        };
+        // (seul le monde normal a grandi vers le bas ; le Nether et l'End n'ont pas changé)
+        let old_height = self.dimension == 0 && data_3d.is_none() && !below_zero;
+        let stored = Stored { sections, wet, biome_ids, old_height, bedrock: self.table.defaults.get("minecraft:bedrock").copied() };
         if !unknown.is_empty() {
             let mut names = self.unknown.lock().unwrap_or_else(|e| e.into_inner());
             for name in unknown {
@@ -562,60 +660,153 @@ impl Store {
                 }
             }
             let index = (LOWEST + s as i32) as i8;
-            let key = chunk_key(cx, cz, TAG_SUB_CHUNK, Some(index));
+            let key = self.key(cx, cz, TAG_SUB_CHUNK, Some(index));
             // (un sous-chunk d'air n'est pas enregistré, comme dans le jeu)
             out.push((key, (!empty).then(|| write_sub_chunk(index, &blocks, any_water.then_some(&water[..]), &self.table))));
         }
-        out.push((chunk_key(cx, cz, TAG_DATA_3D, None), Some(write_data_3d(&heights, biome))));
-        out.push((chunk_key(cx, cz, TAG_VERSION, None), Some(vec![CHUNK_VERSION])));
-        out.push((chunk_key(cx, cz, TAG_FINALIZED, None), Some(2i32.to_le_bytes().to_vec())));
+        out.push((self.key(cx, cz, TAG_DATA_3D, None), Some(write_data_3d(&heights, biome))));
+        // (le chunk passe au format d'aujourd'hui : les données des vieux formats s'en vont)
+        out.push((self.key(cx, cz, TAG_DATA_2D, None), None));
+        out.push((self.key(cx, cz, TAG_OLD_VERSION, None), None));
+        out.push((self.key(cx, cz, TAG_VERSION, None), Some(vec![CHUNK_VERSION])));
+        out.push((self.key(cx, cz, TAG_FINALIZED, None), Some(2i32.to_le_bytes().to_vec())));
     }
 
-    /// Tous les blocs à données enregistrés (coffres, fours, panneaux…), chunk par chunk.
-    /// Parcourt toute la base : à faire une fois, à l'ouverture du monde.
+    /// Tous les blocs à données enregistrés (coffres, fours, panneaux…) de cette dimension,
+    /// chunk par chunk. Parcourt toute la base : à faire une fois, à l'ouverture du monde.
     pub fn block_entities(&self) -> Vec<((i32, i32), Vec<Tag>)> {
         let mut db = self.db();
         let mut out = Vec::new();
         for key in db.keys() {
-            if key.len() != 9 || key[8] != TAG_BLOCK_ENTITIES {
+            let Some((cx, cz, dimension, TAG_BLOCK_ENTITIES, None)) = parse_chunk_key(&key) else { continue };
+            if dimension != self.dimension {
                 continue;
             }
-            let chunk = (i32::from_le_bytes([key[0], key[1], key[2], key[3]]), i32::from_le_bytes([key[4], key[5], key[6], key[7]]));
             let Some(data) = db.get(&key) else { continue };
-            let (mut pos, mut entries) = (0, Vec::new());
-            while pos < data.len() {
-                match nbt::read_le(&data, &mut pos) {
-                    Some(tag) => entries.push(tag),
-                    None => break,
-                }
-            }
-            out.push((chunk, entries));
+            out.push(((cx, cz), read_all(&data)));
         }
         out
     }
 
-    /// Les créatures et autres entités enregistrées par le jeu : une clé « actorprefix » par
-    /// entité (mondes récents), ou la liste d'un chunk sous l'étiquette 0x32 (mondes plus
-    /// anciens). Parcourt toute la base : à faire une fois, à l'import d'un monde.
+    /// Les créatures et autres entités enregistrées par le jeu dans cette dimension : celles
+    /// que nomment les listes « digp » de ses chunks (mondes récents), ou la liste d'un chunk
+    /// sous l'étiquette 0x32 (mondes plus anciens). Parcourt toute la base : à faire une fois,
+    /// à l'import d'un monde.
     pub fn actors(&self) -> Vec<Tag> {
+        self.actors_with_keys().into_iter().map(|(_, tag)| tag).collect()
+    }
+
+    /// Comme `actors`, avec l'identifiant (huit octets) de chaque entité rangée sous sa propre
+    /// clé « actorprefix » (`None` pour celles des anciennes listes par chunk).
+    pub fn actors_with_keys(&self) -> Vec<(Option<[u8; 8]>, Tag)> {
         let mut db = self.db();
+        let keys = db.keys();
+        let mut mine: Vec<[u8; 8]> = Vec::new();
+        let mut listed: std::collections::HashSet<[u8; 8]> = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for key in db.keys() {
-            let modern = key.starts_with(b"actorprefix");
-            let legacy = key.len() == 9 && key[8] == TAG_ENTITIES;
-            if !modern && !legacy {
+        for key in &keys {
+            if let Some(rest) = key.strip_prefix(b"digp") {
+                if rest.len() != 8 && rest.len() != 12 {
+                    continue;
+                }
+                let dimension = if rest.len() == 12 { i32::from_le_bytes([rest[8], rest[9], rest[10], rest[11]]) } else { 0 };
+                let ids: Vec<[u8; 8]> = db.get(key).unwrap_or_default().chunks_exact(8).map(|c| c.try_into().unwrap_or([0; 8])).collect();
+                listed.extend(ids.iter().copied());
+                if dimension == self.dimension {
+                    mine.extend(ids);
+                }
                 continue;
             }
-            let Some(data) = db.get(&key) else { continue };
-            let mut pos = 0;
-            while pos < data.len() {
-                match nbt::read_le(&data, &mut pos) {
-                    Some(tag) => out.push(tag),
-                    None => break,
+            if let Some((_, _, dimension, TAG_ENTITIES, None)) = parse_chunk_key(key) {
+                if dimension == self.dimension {
+                    let Some(data) = db.get(key) else { continue };
+                    out.extend(read_all(&data).into_iter().map(|t| (None, t)));
+                }
+            }
+        }
+        let prefixed = |id: &[u8]| {
+            let mut k = b"actorprefix".to_vec();
+            k.extend_from_slice(id);
+            k
+        };
+        for id in mine {
+            if let Some(data) = db.get(&prefixed(&id)) {
+                out.extend(read_all(&data).into_iter().take(1).map(|t| (Some(id), t)));
+            }
+        }
+        // Entités qu'aucune liste ne nomme : rangées d'après leur dernière dimension connue
+        for key in keys.iter().filter(|k| k.len() == 19 && k.starts_with(b"actorprefix")) {
+            let id: [u8; 8] = key[11..19].try_into().unwrap_or([0; 8]);
+            if listed.contains(&id) {
+                continue;
+            }
+            let Some(data) = db.get(key) else { continue };
+            for tag in read_all(&data).into_iter().take(1) {
+                let dimension = tag.get("LastDimensionId").and_then(|t| t.as_int()).unwrap_or(0);
+                if dimension == self.dimension {
+                    out.push((Some(id), tag));
                 }
             }
         }
         out
+    }
+
+    /// Range sous des clés « actorprefix » les entités d'un vieux monde du jeu, encore en
+    /// liste par chunk (étiquette 0x32), comme le jeu le fait en relisant ces chunks. Ensuite,
+    /// chaque entité a son identifiant et peut être remplacée seule. Rend leur nombre.
+    pub fn modernize_actors(&self) -> std::io::Result<usize> {
+        let lists: Vec<(Vec<u8>, i32, i32)> = {
+            let mut db = self.db();
+            db.keys().into_iter().filter_map(|k| match parse_chunk_key(&k) {
+                Some((cx, cz, dimension, TAG_ENTITIES, None)) if dimension == self.dimension => Some((k, cx, cz)),
+                _ => None,
+            }).collect()
+        };
+        let mut moved = 0;
+        for (key, cx, cz) in lists {
+            let Some(data) = self.raw(&key) else { continue };
+            let entities = read_all(&data);
+            let list = digp_key(cx, cz, self.dimension);
+            let mut ids = self.raw(&list).unwrap_or_default();
+            let mut batch = Batch::new();
+            let first = self.reserve_actors(entities.len() as u32);
+            for (k, entity) in entities.into_iter().enumerate() {
+                let number = first.wrapping_add(k as u32);
+                let mut id = MOVED_MARK.to_be_bytes().to_vec();
+                id.extend_from_slice(&number.to_be_bytes());
+                let entity = match entity {
+                    Tag::Compound(mut entries) => {
+                        let unique = (-(MOVED_MARK as i64) << 32) | number as i64;
+                        entries.retain(|(k, _)| k != "UniqueID");
+                        entries.push(("UniqueID".to_string(), Tag::Long(unique)));
+                        Tag::Compound(entries)
+                    }
+                    other => other,
+                };
+                let mut actor_key = b"actorprefix".to_vec();
+                actor_key.extend_from_slice(&id);
+                batch.push((actor_key, Some(nbt::write_le(&entity))));
+                ids.extend_from_slice(&id);
+                moved += 1;
+            }
+            batch.push((list, (!ids.is_empty()).then_some(ids)));
+            batch.push((key, None));
+            self.write(batch)?;
+        }
+        Ok(moved)
+    }
+
+    /// Réserve `count` numéros pour des entités de Basalt et rend le premier. Les numéros
+    /// sont communs à toutes les dimensions d'une même base : deux mondes ouverts sur la
+    /// même base (le monde normal et son Nether) ne se marchent pas dessus.
+    pub fn reserve_actors(&self, count: u32) -> u32 {
+        let mut next = self.shared.next_actor.lock().unwrap_or_else(|e| e.into_inner());
+        if *next == 0 {
+            *next = self.next_actor();
+        }
+        let first = *next;
+        *next = next.wrapping_add(count).max(1);
+        first
     }
 
     /// Plus grand numéro d'entité déjà écrit par Basalt dans cette base, plus un. Les entités
@@ -628,23 +819,43 @@ impl Store {
         db.keys().iter().filter(|k| k.len() == prefix.len() + 4 && k.starts_with(&prefix)).map(|k| u32::from_be_bytes([k[15], k[16], k[17], k[18]])).max().map(|n| n.wrapping_add(1)).unwrap_or(1)
     }
 
+    /// Entités du jeu reprises par Basalt à l'import : Basalt les gère désormais, et les
+    /// remplace dans la base quand il réécrit les entités de leur chunk.
+    pub fn set_replaced(&self, ids: std::collections::HashSet<[u8; 8]>) {
+        *self.replaced.lock().unwrap_or_else(|e| e.into_inner()) = ids;
+        self.foreign_actors.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Basalt tient-il à jour les entités de cette base ? Toujours pour un monde à lui ; pour
+    /// un monde du jeu, une fois ses créatures reprises (voir `set_replaced`).
+    pub fn exports_actors(&self) -> bool {
+        self.native || self.foreign_actors.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Cette entité de la liste d'un chunk est-elle à Basalt (écrite par lui, ou reprise) ?
+    fn managed(&self, id: &[u8], replaced: &std::collections::HashSet<[u8; 8]>) -> bool {
+        id[..4] == ACTOR_MARK.to_be_bytes() || <[u8; 8]>::try_from(id).map(|id| replaced.contains(&id)).unwrap_or(false)
+    }
+
     /// Ce chunk a-t-il des entités de Basalt dans la base ?
     pub fn has_actors(&self, cx: i32, cz: i32) -> bool {
-        let mark = ACTOR_MARK.to_be_bytes();
-        self.db().get(&digp_key(cx, cz)).map(|v| v.chunks_exact(8).any(|id| id[..4] == mark)).unwrap_or(false)
+        let replaced = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
+        self.db().get(&digp_key(cx, cz, self.dimension)).map(|v| v.chunks_exact(8).any(|id| self.managed(id, &replaced))).unwrap_or(false)
     }
 
     /// Écrit les entités d'un chunk comme le fait le jeu : une clé « actorprefix » par entité,
     /// et la liste de leurs clés sous « digp » + position du chunk. Les entités que Basalt y
-    /// avait écrites sont remplacées ; celles d'une autre origine (le jeu lui-même) restent.
+    /// avait écrites, ou reprises du jeu, sont remplacées ; les autres (celles que Basalt ne
+    /// gère pas : cadres, supports d'armure…) restent.
     pub fn write_actors(&self, cx: i32, cz: i32, actors: &[(u32, Vec<u8>)]) -> std::io::Result<()> {
         let mark = ACTOR_MARK.to_be_bytes();
-        let list = digp_key(cx, cz);
+        let replaced = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
+        let list = digp_key(cx, cz, self.dimension);
         let old = self.db().get(&list).unwrap_or_default();
         let mut batch = Batch::new();
         let mut ids: Vec<u8> = Vec::new();
         for id in old.chunks_exact(8) {
-            if id[..4] == mark {
+            if self.managed(id, &replaced) {
                 let mut key = b"actorprefix".to_vec();
                 key.extend_from_slice(id);
                 batch.push((key, None));
@@ -665,8 +876,8 @@ impl Store {
     }
 
     /// Prépare l'écriture des blocs à données d'un chunk (`None` : il n'en a plus).
-    pub fn encode_block_entities(cx: i32, cz: i32, data: Option<Vec<u8>>, out: &mut Batch) {
-        out.push((chunk_key(cx, cz, TAG_BLOCK_ENTITIES, None), data));
+    pub fn encode_block_entities(&self, cx: i32, cz: i32, data: Option<Vec<u8>>, out: &mut Batch) {
+        out.push((self.key(cx, cz, TAG_BLOCK_ENTITIES, None), data));
     }
 
     /// Écrit un lot dans la base (sur le disque avant de rendre la main).
@@ -680,34 +891,34 @@ impl Store {
         }
         db.flush()
     }
+
+    /// Les chunks enregistrés de cette dimension. Parcourt toute la base.
+    pub fn chunks(&self) -> Vec<(i32, i32)> {
+        let mut db = self.db();
+        db.keys()
+            .iter()
+            .filter_map(|k| parse_chunk_key(k))
+            .filter(|(_, _, dimension, tag, sub)| *dimension == self.dimension && sub.is_none() && (*tag == TAG_VERSION || *tag == TAG_OLD_VERSION))
+            .map(|(cx, cz, ..)| (cx, cz))
+            .collect()
+    }
+
+    /// Lit une donnée brute de la base (outils, tests).
+    pub fn raw(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.db().get(key)
+    }
 }
 
-/// Section d'un chunk à partir de ses 4096 blocs. Vrai en second si elle compte plus de 256
-/// blocs différents : les derniers sont alors confondus avec le 256e.
-fn section_of(blocks: &[u32]) -> (Section, bool) {
-    let mut palette: Vec<u32> = Vec::new();
-    let mut slots: HashMap<u32, u8> = HashMap::new();
-    let mut index = Box::new([0u8; 4096]);
-    let mut lost = false;
-    for (i, b) in blocks.iter().enumerate().take(4096) {
-        index[i] = match slots.get(b) {
-            Some(s) => *s,
-            None if palette.len() < 256 => {
-                palette.push(*b);
-                slots.insert(*b, (palette.len() - 1) as u8);
-                (palette.len() - 1) as u8
-            }
-            None => {
-                lost = true;
-                255
-            }
-        };
+/// Tous les NBT mis bout à bout dans une valeur.
+fn read_all(data: &[u8]) -> Vec<Tag> {
+    let (mut pos, mut out) = (0, Vec::new());
+    while pos < data.len() {
+        match nbt::read_le(data, &mut pos) {
+            Some(tag) => out.push(tag),
+            None => break,
+        }
     }
-    if palette.len() == 1 {
-        (Section::Uniform(palette[0]), false)
-    } else {
-        (Section::Mixed { palette, index }, lost)
-    }
+    out
 }
 
 impl Stored {
@@ -724,10 +935,30 @@ impl Stored {
     }
 
     /// Pose ce chunk enregistré sur une colonne (générée, ou vide pour un monde venu du jeu).
+    ///
+    /// Chunk d'avant la 1.18 (`old_height`) posé sur une colonne générée : comme dans le jeu,
+    /// le sous-sol d'aujourd'hui (sous y = 0) est gardé, et l'ancien fond de bedrock (y de 0
+    /// à 4) laisse place au terrain généré, pour que les deux se rejoignent.
     pub fn apply(self, column: &mut Column, air: u32) {
+        let floor = (0 - MIN_Y) as usize >> 4;
         for (s, section) in self.sections.into_iter().enumerate() {
-            if let Some(slot) = column.sections.get_mut(s) {
-                *slot = section.unwrap_or(Section::Uniform(air));
+            let Some(slot) = column.sections.get_mut(s) else { continue };
+            match section {
+                Some(mut section) if self.old_height && s == floor => {
+                    if let Some(bedrock) = self.bedrock.filter(|b| section.palette().contains(b)) {
+                        let mut cells: Vec<u32> = (0..4096).map(|i| section.get(i >> 8, i & 15, (i >> 4) & 15)).collect();
+                        for (i, cell) in cells.iter_mut().enumerate() {
+                            if *cell == bedrock && (i & 15) <= 4 {
+                                *cell = slot.get(i >> 8, i & 15, (i >> 4) & 15);
+                            }
+                        }
+                        section = Section::from_cells(&cells);
+                    }
+                    *slot = section;
+                }
+                Some(section) => *slot = section,
+                None if self.old_height && s < floor => {}
+                None => *slot = Section::Uniform(air),
             }
         }
         column.wet = self.wet;
@@ -759,6 +990,9 @@ pub struct LevelInfo {
     pub weather_cycle: bool,
     pub protocol: i32,
     pub game_version: String,
+    /// Nether ou End d'un monde du jeu : (dossier du monde d'origine, à côté de celui-ci,
+    /// et numéro de la dimension). Noté dans `level.dat` à la création, gardé ensuite.
+    pub linked: Option<(String, i32)>,
 }
 
 fn level_path(dir: &Path) -> PathBuf {
@@ -774,32 +1008,6 @@ pub fn read_level(dir: &Path) -> Result<Option<Tag>, String> {
     };
     let mut pos = 8;
     nbt::read_le(&bytes, &mut pos).map(Some).ok_or_else(|| "level.dat illisible".to_string())
-}
-
-/// Copie les chunks d'une autre dimension d'un monde du jeu (1 : le Nether, 2 : l'End) dans la
-/// base d'un monde à part, où ils deviennent des chunks ordinaires. Dans la base du jeu, leur
-/// clé porte la dimension après les coordonnées ; elle est retirée. Rend le nombre de chunks
-/// copiés et la position de l'un d'eux. La base d'origine n'est pas modifiée.
-pub fn split_dimension(src: &Path, dimension: i32, dst: &Path) -> Result<(usize, Option<(i32, i32)>), String> {
-    let mut from = super::leveldb::Db::open(&src.join("db"))?;
-    let wanted: Vec<Vec<u8>> = from.keys().into_iter().filter(|k| (k.len() == 13 || k.len() == 14) && k[8..12] == dimension.to_le_bytes()).collect();
-    if wanted.is_empty() {
-        return Ok((0, None));
-    }
-    let mut to = super::leveldb::Db::open(&dst.join("db"))?;
-    let (mut chunks, mut one) = (0, None);
-    for key in wanted {
-        let Some(value) = from.get(&key) else { continue };
-        let mut plain = key[..8].to_vec();
-        plain.extend_from_slice(&key[12..]);
-        if key.len() == 13 && (key[12] == TAG_VERSION || key[12] == TAG_OLD_VERSION) {
-            chunks += 1;
-            one = Some((i32::from_le_bytes([key[0], key[1], key[2], key[3]]), i32::from_le_bytes([key[4], key[5], key[6], key[7]])));
-        }
-        to.put(&plain, value);
-    }
-    to.flush().map_err(|e| e.to_string())?;
-    Ok((chunks, one))
 }
 
 /// Terrain et graine d'après `level.dat` : ceux qu'a notés Basalt, sinon ceux du jeu.
@@ -860,6 +1068,10 @@ pub fn write_level(dir: &Path, info: &LevelInfo) -> std::io::Result<()> {
             None => entries.push((key.to_string(), value)),
         };
         set("BasaltGenerator", Tag::string(&info.generator));
+        if let Some((world, dimension)) = &info.linked {
+            set("BasaltLinkedWorld", Tag::string(world));
+            set("BasaltDimension", Tag::Int(*dimension));
+        }
         if fresh {
             let layers = match kind {
                 Kind::Void => r#"{"block_name":"minecraft:air","count":1}"#.to_string(),
@@ -983,7 +1195,7 @@ mod tests {
     fn level_dat_keeps_what_the_game_wrote() {
         let dir = std::env::temp_dir().join(format!("basalt-leveldat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let info = LevelInfo { name: "lobby".into(), generator: "void".into(), seed: 42, spawn: (1, 64, -3), time: 6000, raining: true, thundering: false, weather_time: 900, daylight_cycle: true, weather_cycle: false, protocol: 2225, game_version: "1.26.60".into() };
+        let info = LevelInfo { name: "lobby".into(), generator: "void".into(), seed: 42, spawn: (1, 64, -3), time: 6000, raining: true, thundering: false, weather_time: 900, daylight_cycle: true, weather_cycle: false, protocol: 2225, linked: None, game_version: "1.26.60".into() };
         write_level(&dir, &info).unwrap();
         let level = read_level(&dir).unwrap().unwrap();
         assert_eq!(level_generator(&level), (Kind::Void, 42, None));
@@ -1006,46 +1218,133 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Les chunks du Nether d'un monde du jeu passent dans la base d'un monde à part, où ils se
-    /// lisent comme n'importe quel chunk ; ceux de la surface et de l'End n'y vont pas.
+    /// Le Nether et l'End d'un monde du jeu sont rangés dans la même base, sous des clés qui
+    /// portent leur numéro de dimension. Chaque dimension s'ouvre à part, sur la même base
+    /// (partagée) : chacune ne voit que ses chunks, et ce qu'elle écrit reste à sa place.
     #[test]
-    fn another_dimension_becomes_a_world_of_its_own() {
+    fn dimensions_share_the_game_database() {
         let Some(t) = table() else { return };
         let root = std::env::temp_dir().join(format!("basalt-mojang-dim-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (src, dst) = (root.join("monde"), root.join("monde_nether"));
-        let rack = t.defaults["minecraft:netherrack"];
-        let block = |_x: usize, y: i32, _z: usize| if (0..=40).contains(&y) { rack } else { t.air };
-        {
-            // Un chunk écrit comme le fait Basalt, puis rangé sous les clés du jeu : surface,
-            // Nether (dimension 1) et End (dimension 2)
-            let store = Store::open(&src, t.clone(), false).unwrap();
+        let src = root.join("monde");
+        let (rack, stone, end) = (t.defaults["minecraft:netherrack"], t.defaults["minecraft:stone"], t.defaults["minecraft:end_stone"]);
+        let air = t.air;
+        let fill = |id: u32, top: i32| move |_x: usize, y: i32, _z: usize| if (0..=top).contains(&y) { id } else { air };
+        let over = Store::open(&src, t.clone(), false).unwrap();
+        let nether = Store::open_dimension(&src, 1, t.clone(), false).unwrap();
+        let the_end = Store::open_dimension(&src, 2, t.clone(), false).unwrap();
+        assert!(Arc::ptr_eq(&over.shared, &nether.shared), "une seule base ouverte pour les trois");
+        for (store, id, top) in [(&over, stone, 60), (&nether, rack, 40), (&the_end, end, 20)] {
             let mut batch = Batch::new();
-            store.encode(3, -1, &block, &|_, _, _| false, &|_, _, _, _| 8, &mut batch);
-            let mut all = Batch::new();
-            for (key, value) in batch {
-                for dim in [1i32, 2] {
-                    let mut k = key[..8].to_vec();
-                    k.extend_from_slice(&dim.to_le_bytes());
-                    k.extend_from_slice(&key[8..]);
-                    all.push((k, value.clone()));
-                }
-                all.push((key, value));
-            }
-            store.write(all).unwrap();
+            store.encode(3, -1, &fill(id, top), &|_, _, _| false, &|_, _, _, _| 8, &mut batch);
+            store.write(batch).unwrap();
         }
-        assert_eq!(split_dimension(&src, 1, &dst).unwrap(), (1, Some((3, -1))));
-        assert_eq!(split_dimension(&src, 3, &root.join("rien")).unwrap(), (0, None));
-        assert!(!root.join("rien").exists(), "rien n'est créé pour une dimension absente");
-        let store = Store::open(&dst, t.clone(), true).unwrap();
-        let stored = store.load(3, -1).expect("le chunk du Nether est là");
-        let mut column = Column::from_blocks(&vec![t.air; 256 * (MAX_Y - MIN_Y + 1) as usize], t.air, super::super::generator::Biome::Plains);
-        stored.apply(&mut column, t.air);
-        assert_eq!((column.get(5, 40, 5), column.get(5, 41, 5), column.get(5, 0, 5)), (rack, t.air, rack));
-        // (et rien d'autre : ni clé à 13 ou 14 octets, ni chunk voisin)
-        assert!(store.db().keys().iter().all(|k| k.len() == 9 || k.len() == 10));
-        assert!(store.load(0, 0).is_none());
+        // Les clés du jeu : 9 ou 10 octets pour le monde normal, 13 ou 14 avec la dimension
+        let keys = over.db().keys();
+        for dimension in 0..3 {
+            assert!(keys.iter().filter_map(|k| parse_chunk_key(k)).any(|(_, _, d, tag, _)| d == dimension && tag == TAG_VERSION));
+        }
+        assert!(keys.iter().any(|k| k.len() == 14 && k[8..12] == 1i32.to_le_bytes() && k[12] == TAG_SUB_CHUNK));
+        drop((over, nether, the_end));
+        // Rouverte plus tard : chaque dimension retrouve ses blocs, et seulement les siens
+        let column_of = |store: &Store| {
+            let mut column = Column::from_blocks(&vec![t.air; 256 * (MAX_Y - MIN_Y + 1) as usize], t.air, super::super::generator::Biome::Plains);
+            store.load(3, -1).expect("chunk enregistré").apply(&mut column, t.air);
+            column
+        };
+        for (dimension, id, top) in [(0, stone, 60), (1, rack, 40), (2, end, 20)] {
+            let store = Store::open_dimension(&src, dimension, t.clone(), false).unwrap();
+            let column = column_of(&store);
+            assert_eq!((column.get(5, top, 5), column.get(5, top + 1, 5)), (id, t.air), "dimension {}", dimension);
+            assert_eq!(store.chunks(), vec![(3, -1)]);
+            assert!(store.load(0, 0).is_none());
+        }
+        assert!(Store::open_dimension(&src, 7, t.clone(), false).unwrap().chunks().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Un chunk d'avant la 1.18 (pas de « Data3D », rien sous y = 0) : ses biomes viennent du
+    /// « Data2D », et il se pose sur le terrain généré, dont il garde le sous-sol ; son ancien
+    /// fond de bedrock laisse place au terrain.
+    #[test]
+    fn a_chunk_from_before_caves_and_cliffs_keeps_the_new_underground() {
+        let Some(t) = table() else { return };
+        let dir = std::env::temp_dir().join(format!("basalt-mojang-ancien-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (bedrock, dirt, deepslate) = (t.defaults["minecraft:bedrock"], t.defaults["minecraft:dirt"], t.defaults["minecraft:deepslate"]);
+        let store = Store::open(&dir, t.clone(), false).unwrap();
+        // Le sous-chunk 0 (y de 0 à 15) : bedrock de 0 à 2, terre au-dessus jusqu'à 10
+        let mut blocks = vec![t.air; 4096];
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..=10 {
+                    blocks[(x << 8) | (z << 4) | y] = if y <= 2 { bedrock } else { dirt };
+                }
+            }
+        }
+        let mut data_2d = vec![0u8; 512];
+        data_2d.extend((0..256).map(|i| if i % 16 < 8 { 2 } else { 21 })); // désert à l'ouest, jungle à l'est
+        store
+            .write(vec![
+                (chunk_key(0, 0, 0, TAG_VERSION, None), Some(vec![22])),
+                (chunk_key(0, 0, 0, TAG_SUB_CHUNK, Some(0)), Some(write_sub_chunk(0, &blocks, None, &t))),
+                (chunk_key(0, 0, 0, TAG_DATA_2D, None), Some(data_2d)),
+            ])
+            .unwrap();
+        let stored = store.load(0, 0).unwrap();
+        assert!(stored.old_height);
+        let biomes = stored.biome_ids.clone().unwrap();
+        assert_eq!(biomes.len(), SECTIONS * 64);
+        // (case x = 0 : désert ; case x = 3 : jungle ; la même à toutes les hauteurs)
+        assert_eq!((biomes[0], biomes[3 * 16], biomes[20 * 64 + 3 * 16 + 2]), (2, 21, 21));
+        // Posé sur une colonne « générée » : ardoise partout
+        let mut column = Column::from_blocks(&vec![deepslate; 256 * (MAX_Y - MIN_Y + 1) as usize], t.air, super::super::generator::Biome::Plains);
+        stored.apply(&mut column, t.air);
+        assert_eq!(column.get(4, -30, 4), deepslate, "le sous-sol généré reste");
+        assert_eq!((column.get(4, 0, 4), column.get(4, 2, 4)), (deepslate, deepslate), "l'ancien fond de bedrock s'en va");
+        assert_eq!((column.get(4, 3, 4), column.get(4, 10, 4), column.get(4, 11, 4), column.get(4, 100, 4)), (dirt, dirt, t.air, t.air));
+        // Un chunk d'aujourd'hui, lui, n'a rien sous ce qui est enregistré
+        let mut batch = Batch::new();
+        store.encode(1, 0, &|_, y, _| if y == 5 { dirt } else { t.air }, &|_, _, _| false, &|_, _, _, _| 1, &mut batch);
+        store.write(batch).unwrap();
+        assert!(!store.load(1, 0).unwrap().old_height);
+        // Réécrit par Basalt, le vieux chunk passe au format d'aujourd'hui
+        let mut batch = Batch::new();
+        store.encode(0, 0, &|x, y, z| column.get(x, y, z), &|_, _, _| false, &|s, x, _, z| biomes[s * 64 + (x / 4) * 16 + (z / 4) * 4] as u32, &mut batch);
+        store.write(batch).unwrap();
+        assert!(store.raw(&chunk_key(0, 0, 0, TAG_DATA_2D, None)).is_none());
+        let again = store.load(0, 0).unwrap();
+        assert!(!again.old_height);
+        assert_eq!(again.biome_ids.unwrap()[3 * 16], 21);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un sous-chunk de plus de 256 blocs différents se lit sans rien perdre.
+    #[test]
+    fn a_crowded_sub_chunk_is_read_without_loss() {
+        let Some(t) = table() else { return };
+        let mut ids: Vec<u32> = t.entries.keys().copied().collect();
+        ids.sort_unstable();
+        ids.truncate(600);
+        let blocks: Vec<u32> = (0..4096).map(|i| ids[i % ids.len()]).collect();
+        let raw = write_sub_chunk(2, &blocks, None, &t);
+        let sub = read_sub_chunk(&raw, &t, &mut Vec::new()).unwrap();
+        let section = Section::from_cells(&sub.blocks);
+        assert!(matches!(section, Section::Wide { .. }));
+        assert_eq!(section.palette().len(), 600);
+        for i in [0usize, 255, 256, 599, 4095] {
+            assert_eq!(section.get(i >> 8, i & 15, (i >> 4) & 15), blocks[i]);
+        }
+        // Et une colonne dont une section se remplit au-delà de 256 blocs passe aux indices larges
+        let mut column = Column::from_blocks(&vec![t.air; 256 * (MAX_Y - MIN_Y + 1) as usize], t.air, super::super::generator::Biome::Plains);
+        assert!(matches!(column.sections[4], Section::Uniform(_)));
+        for (k, id) in ids.iter().enumerate().take(300) {
+            assert!(column.set(k >> 4 & 15, (k >> 8) as i32, k & 15, *id), "bloc {}", k);
+        }
+        for (k, id) in ids.iter().enumerate().take(300) {
+            assert_eq!(column.get(k >> 4 & 15, (k >> 8) as i32, k & 15), *id);
+        }
+        assert!(matches!(column.sections[4], Section::Wide { .. }));
     }
 
     /// Lecture d'un vrai monde du jeu (`BASALT_MOJANG_WORLD=<dossier>`) : affiche ce qui s'y trouve.
@@ -1114,7 +1413,7 @@ mod tests {
         let mut top: Vec<(usize, String)> = counts.iter().map(|(id, n)| (*n, data.block_name(*id).unwrap_or("?").to_string())).collect();
         top.sort_by(|a, b| b.cmp(a));
         println!("blocs : {:?}", &top[..top.len().min(14)]);
-        println!("cases avec de l'eau en plus : {}, chunks avec biomes : {}, pertes (inconnus, palettes pleines) : {:?}", wet, biomes, store.losses());
+        println!("cases avec de l'eau en plus : {}, chunks avec biomes : {}, pertes (inconnus, sous-chunks illisibles) : {:?}", wet, biomes, store.losses());
         assert!(!chunks.is_empty());
     }
 }
@@ -1122,6 +1421,102 @@ mod tests {
 #[cfg(test)]
 mod actor_tests {
     use super::*;
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+
+    /// Une vraie base écrite par le jeu (monde plat d'avant la 1.18, voir tests/mondes) : ses
+    /// chunks, ses biomes « Data2D » et ses moutons se lisent ; les moutons, rangés à l'ancienne
+    /// (liste par chunk), passent sous leurs propres clés, puis Basalt peut remplacer ceux qu'il
+    /// a repris sans toucher aux autres.
+    #[test]
+    fn reads_a_base_written_by_the_game() {
+        let Ok(data) = crate::data::GameData::load(Path::new("data")) else { return };
+        let t = data.table.clone();
+        let dir = std::env::temp_dir().join(format!("basalt-mojang-plat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_dir(Path::new("tests/mondes/plat-1.16/db"), &dir.join("db"));
+        let store = Store::open(&dir, t.clone(), false).unwrap();
+        let mut chunks = store.chunks();
+        chunks.sort_unstable();
+        assert_eq!(chunks.len(), 57);
+        let name = |id: u32| data.block_name(id).unwrap_or("?").to_string();
+        for (cx, cz) in &chunks {
+            let stored = store.load(*cx, *cz).unwrap();
+            assert!(stored.old_height, "chunk d'avant la 1.18");
+            assert!(stored.biome_ids.is_some(), "biomes du Data2D");
+            let mut column = Column::from_blocks(&vec![t.air; 256 * (MAX_Y - MIN_Y + 1) as usize], t.air, super::super::generator::Biome::Plains);
+            stored.apply(&mut column, t.air);
+            // (monde plat : terre et herbe sur le fond ; le fond de bedrock laisse place à ce qui
+            // était dessous dans la colonne, ici de l'air)
+            assert_eq!((name(column.get(7, 1, 7)), name(column.get(7, 2, 7)), name(column.get(7, 3, 7)), name(column.get(7, 4, 7))), ("minecraft:dirt".into(), "minecraft:dirt".into(), "minecraft:grass_block".into(), "minecraft:air".into()));
+        }
+        assert!(store.losses().0.is_empty() && store.losses().1 == 0);
+        // Les moutons : d'abord en liste par chunk, sans identifiant à eux
+        let before = store.actors_with_keys();
+        assert_eq!(before.len(), 4);
+        assert!(before.iter().all(|(id, a)| id.is_none() && a.str_of("identifier") == Some("minecraft:sheep")));
+        assert_eq!(store.modernize_actors().unwrap(), 4);
+        let after = store.actors_with_keys();
+        assert_eq!(after.len(), 4);
+        assert!(after.iter().all(|(id, _)| id.map(|i| i[..4] == MOVED_MARK.to_be_bytes()).unwrap_or(false)));
+        assert!(store.db().keys().iter().all(|k| parse_chunk_key(k).map(|(.., tag, _)| tag != TAG_ENTITIES).unwrap_or(true)), "plus de liste à l'ancienne");
+        // (aucun n'est encore à Basalt)
+        let (first, second) = (after[0].0.unwrap(), after[1].0.unwrap());
+        let pos = |a: &Tag| match a.get("Pos") {
+            Some(Tag::List(_, p)) => (p[0].as_f32().unwrap_or(0.0), p[2].as_f32().unwrap_or(0.0)),
+            _ => (0.0, 0.0),
+        };
+        let chunk_of = |a: &Tag| ((pos(a).0 / 16.0).floor() as i32, (pos(a).1 / 16.0).floor() as i32);
+        let (cx, cz) = chunk_of(&after[0].1);
+        assert!(!store.has_actors(cx, cz));
+        // Basalt reprend le premier : en réécrivant les entités de son chunk, il le remplace
+        store.set_replaced([first].into_iter().collect());
+        assert!(store.has_actors(cx, cz));
+        let cow = nbt::write_le(&Tag::compound(vec![("identifier", Tag::string("minecraft:sheep")), ("UniqueID", Tag::Long(actor_unique_id(9)))]));
+        store.write_actors(cx, cz, &[(9, cow)]).unwrap();
+        let ids: Vec<[u8; 8]> = store.actors_with_keys().into_iter().filter_map(|(id, _)| id).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&first) && ids.contains(&second));
+        assert!(ids.iter().any(|i| i[..4] == ACTOR_MARK.to_be_bytes()));
+        assert!(store.raw(&{
+            let mut k = b"actorprefix".to_vec();
+            k.extend_from_slice(&first);
+            k
+        })
+        .is_none());
+        // Et rien ne se mélange avec une autre dimension
+        assert!(Store::open_dimension(&dir, 1, t.clone(), false).unwrap().actors().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Les entités vont dans la dimension que nomme la liste de leur chunk.
+    #[test]
+    fn actors_belong_to_their_dimension() {
+        let Ok(data) = crate::data::GameData::load(Path::new("data")) else { return };
+        let dir = std::env::temp_dir().join(format!("basalt-mojang-dim-acteurs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let over = Store::open(&dir, data.table.clone(), false).unwrap();
+        let nether = Store::open_dimension(&dir, 1, data.table.clone(), false).unwrap();
+        let mob = |kind: &str, n: u32| nbt::write_le(&Tag::compound(vec![("identifier", Tag::string(kind)), ("UniqueID", Tag::Long(actor_unique_id(n)))]));
+        let a = over.reserve_actors(1);
+        let b = nether.reserve_actors(1);
+        assert_ne!(a, b, "numéros communs aux deux dimensions");
+        over.write_actors(0, 0, &[(a, mob("minecraft:cow", a))]).unwrap();
+        nether.write_actors(0, 0, &[(b, mob("minecraft:ghast", b))]).unwrap();
+        let kinds = |s: &Store| s.actors().iter().map(|t| t.str_of("identifier").unwrap_or("?").to_string()).collect::<Vec<_>>();
+        assert_eq!(kinds(&over), ["minecraft:cow"]);
+        assert_eq!(kinds(&nether), ["minecraft:ghast"]);
+        assert!(over.has_actors(0, 0) && nether.has_actors(0, 0));
+        nether.write_actors(0, 0, &[]).unwrap();
+        assert_eq!(kinds(&over), ["minecraft:cow"]);
+        assert!(kinds(&nether).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Les entités d'un chunk s'écrivent sous les clés du jeu et se relisent ; une nouvelle
     /// écriture remplace celles de Basalt et laisse celles d'une autre origine.
@@ -1137,13 +1532,13 @@ mod actor_tests {
         let foreign = [0u8, 0, 0, 3, 0, 0, 0, 96];
         let mut key = b"actorprefix".to_vec();
         key.extend_from_slice(&foreign);
-        store.write(vec![(key.clone(), Some(nbt::write_le(&Tag::compound(vec![("identifier", Tag::string("minecraft:sheep"))])))), (digp_key(2, -7), Some(foreign.to_vec()))]).unwrap();
+        store.write(vec![(key.clone(), Some(nbt::write_le(&Tag::compound(vec![("identifier", Tag::string("minecraft:sheep"))])))), (digp_key(2, -7, 0), Some(foreign.to_vec()))]).unwrap();
         assert!(!store.has_actors(2, -7), "celle du jeu n'est pas comptée comme une entité de Basalt");
         store.write_actors(2, -7, &[(1, cow(1)), (2, cow(2))]).unwrap();
         assert!(store.has_actors(2, -7) && !store.has_actors(2, -6));
         assert_eq!(store.next_actor(), 3);
         // La liste du chunk : l'entité du jeu, puis les deux de Basalt, chacune sur huit octets
-        let list = store.db().get(&digp_key(2, -7)).unwrap();
+        let list = store.db().get(&digp_key(2, -7, 0)).unwrap();
         assert_eq!(list.len(), 24);
         assert_eq!(&list[..8], &foreign);
         assert_eq!(&list[8..16], &[0x00, 0x42, 0x41, 0x53, 0, 0, 0, 1]);
@@ -1161,7 +1556,7 @@ mod actor_tests {
         assert_eq!(kinds(&store), ["minecraft:cow", "minecraft:sheep"]);
         store.write_actors(2, -7, &[]).unwrap();
         assert_eq!(kinds(&store), ["minecraft:sheep"]);
-        assert_eq!(store.db().get(&digp_key(2, -7)).unwrap(), foreign.to_vec());
+        assert_eq!(store.db().get(&digp_key(2, -7, 0)).unwrap(), foreign.to_vec());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
