@@ -17,6 +17,7 @@ pub mod mojang;
 pub mod relink;
 pub mod light;
 pub mod liquid;
+pub mod end;
 pub mod structures;
 pub mod templates;
 pub mod vanilla;
@@ -64,6 +65,8 @@ struct Terrain {
     limit: std::sync::atomic::AtomicUsize,
     /// Plafond imposé par la limite de mémoire du serveur (voir `World::cap_chunks`)
     ceiling: std::sync::atomic::AtomicUsize,
+    /// Cadres des structures dont l'objet a été pris (l'élytre d'un navire de l'End)
+    frames_taken: Mutex<HashSet<(i32, i32, i32)>>,
 }
 
 /// Chunks gardés en mémoire quoi qu'il arrive, même sous une limite de mémoire serrée
@@ -73,6 +76,7 @@ impl Terrain {
     fn new(generator: Generator) -> Arc<Terrain> {
         Arc::new(Terrain {
             generator,
+            frames_taken: Mutex::new(HashSet::new()),
             chunks: Mutex::new(HashMap::new()),
             clock: AtomicU64::new(0),
             pending: Mutex::new(HashSet::new()),
@@ -656,6 +660,40 @@ impl World {
         self.terrain.request((cx, cz));
     }
 
+    /// L'élytre que porte encore ce cadre d'une structure (navire de l'End) : vrai tant que
+    /// personne n'a touché au bloc.
+    pub fn structure_frame(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        if !Self::in_bounds(y) {
+            return false;
+        }
+        let key = ((x & 15) as u8, y as i16, (z & 15) as u8);
+        if self.edits.get(&(x >> 4, z >> 4)).map(|c| c.contains_key(&key)).unwrap_or(false) {
+            return false;
+        }
+        self.terrain.column((x >> 4, z >> 4)).frames.contains(&key) && !self.terrain.frames_taken.lock().map(|t| t.contains(&(x, y, z))).unwrap_or(true)
+    }
+
+    /// L'objet de ce cadre de structure a été pris : il n'est plus montré ni donné.
+    pub fn take_frame(&mut self, pos: (i32, i32, i32)) {
+        if let Ok(mut t) = self.terrain.frames_taken.lock() {
+            t.insert(pos);
+        }
+        *self.versions.entry((pos.0 >> 4, pos.2 >> 4)).or_insert(0) += 1;
+    }
+
+    /// Cadres vidés, à enregistrer (ou relus d'un enregistrement).
+    pub fn frames_taken(&self) -> Vec<(i32, i32, i32)> {
+        self.terrain.frames_taken.lock().map(|t| t.iter().copied().collect()).unwrap_or_default()
+    }
+
+    /// Générateurs de monstres posés par une structure dans ce chunk déjà généré, tant que
+    /// personne n'y a touché : position et créature.
+    pub fn structure_spawners(&self, cx: i32, cz: i32) -> Vec<((i32, i32, i32), &'static str)> {
+        let Some(column) = self.terrain.cached((cx, cz)) else { return Vec::new() };
+        let edits = self.edits.get(&(cx, cz));
+        column.spawners.iter().filter(|s| !edits.map(|e| e.contains_key(&(s.0, s.1, s.2))).unwrap_or(false)).map(|&(x, y, z, mob)| ((cx * 16 + x as i32, y as i32, cz * 16 + z as i32), mob)).collect()
+    }
+
     /// Cloches posées par une structure dans ce chunk déjà généré (le cœur d'un village).
     pub fn structure_bells(&self, cx: i32, cz: i32) -> Vec<(i32, i32, i32)> {
         self.terrain.cached((cx, cz)).map(|c| c.bells.iter().map(|&(x, y, z)| (cx * 16 + x as i32, y as i32, cz * 16 + z as i32)).collect()).unwrap_or_default()
@@ -1053,8 +1091,60 @@ fn encode_chunk(terrain: &Terrain, all_edits: &HashMap<(i32, i32), Arc<ChunkEdit
             ]);
             w.0.extend_from_slice(&crate::nbt::write_network(&tag));
         }
+        // Les cadres des navires de l'End et leur élytre
+        let taken = if column.frames.is_empty() { HashSet::new() } else { terrain.frames_taken.lock().map(|t| t.clone()).unwrap_or_default() };
+        for &(x, y, z) in &column.frames {
+            if edits.map(|e| e.contains_key(&(x, y, z))).unwrap_or(false) || taken.contains(&(cx * 16 + x as i32, y as i32, cz * 16 + z as i32)) {
+                continue;
+            }
+            let tag = item_frame_tag((cx * 16 + x as i32, y as i32, cz * 16 + z as i32), Some("minecraft:elytra"));
+            w.0.extend_from_slice(&crate::nbt::write_network(&tag));
+        }
+        // Les générateurs de monstres : la créature qui tourne dans la cage
+        for &(x, y, z, mob) in &column.spawners {
+            if edits.map(|e| e.contains_key(&(x, y, z))).unwrap_or(false) {
+                continue;
+            }
+            let tag = spawner_tag((cx * 16 + x as i32, y as i32, cz * 16 + z as i32), mob);
+            w.0.extend_from_slice(&crate::nbt::write_network(&tag));
+        }
         ((sections - span.start) as u32, w.0)
     }
+}
+
+/// Données d'un cadre (`ItemFrame`), avec l'objet qu'il montre ou vide.
+pub fn item_frame_tag((x, y, z): (i32, i32, i32), item: Option<&str>) -> crate::nbt::Tag {
+    use crate::nbt::Tag;
+    let mut fields = vec![("id", Tag::string("ItemFrame")), ("x", Tag::Int(x)), ("y", Tag::Int(y)), ("z", Tag::Int(z)), ("isMovable", Tag::Byte(1))];
+    if let Some(name) = item {
+        fields.push(("Item", Tag::compound(vec![("Name", Tag::string(name)), ("Count", Tag::Byte(1)), ("Damage", Tag::Short(0)), ("WasPickedUp", Tag::Byte(0))])));
+        fields.push(("ItemRotation", Tag::Float(0.0)));
+        fields.push(("ItemDropChance", Tag::Float(1.0)));
+    }
+    Tag::compound(fields)
+}
+
+/// Données d'un générateur de monstres (`MobSpawner`) : la créature qu'il fait naître.
+pub fn spawner_tag((x, y, z): (i32, i32, i32), mob: &str) -> crate::nbt::Tag {
+    use crate::nbt::Tag;
+    Tag::compound(vec![
+        ("id", Tag::string("MobSpawner")),
+        ("x", Tag::Int(x)),
+        ("y", Tag::Int(y)),
+        ("z", Tag::Int(z)),
+        ("EntityIdentifier", Tag::string(mob)),
+        ("Delay", Tag::Short(20)),
+        ("MinSpawnDelay", Tag::Short(200)),
+        ("MaxSpawnDelay", Tag::Short(800)),
+        ("SpawnCount", Tag::Short(4)),
+        ("MaxNearbyEntities", Tag::Short(6)),
+        ("RequiredPlayerRange", Tag::Short(16)),
+        ("SpawnRange", Tag::Short(4)),
+        ("DisplayEntityWidth", Tag::Float(0.8)),
+        ("DisplayEntityHeight", Tag::Float(0.8)),
+        ("DisplayEntityScale", Tag::Float(1.0)),
+        ("isMovable", Tag::Byte(1)),
+    ])
 }
 
 /// Biomes d'un sous-chunk, bloc par bloc (x << 8 | z << 4 | y), d'après les cases de 4×4×4
