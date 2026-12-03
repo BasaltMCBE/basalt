@@ -237,7 +237,7 @@ pub const EXTRA_BLOCKS: &[&str] = &[
     "chorus_plant", "chorus_flower", "mycelium", "red_sand", "hardened_clay", "orange_terracotta", "yellow_terracotta", "white_terracotta", "brown_terracotta",
     "red_terracotta", "light_gray_terracotta", "mud", "packed_ice", "blue_ice", "powder_snow", "calcite", "moss_block", "podzol",
     "coarse_dirt", "acacia_log", "acacia_leaves", "jungle_log", "jungle_leaves", "dark_oak_log", "dark_oak_leaves", "cherry_log",
-    "cherry_leaves", "mangrove_log", "mangrove_leaves", "mangrove_roots", "pale_oak_log", "pale_oak_leaves", "fern", "large_fern",
+    "cherry_leaves", "mangrove_log", "mangrove_leaves", "mangrove_roots", "pale_oak_log", "pale_oak_leaves", "creaking_heart[creaking_heart_state=dormant,natural=1]", "fern", "large_fern",
     "deadbush", "reeds", "sweet_berry_bush", "sweet_berry_bush[growth=3]", "pumpkin", "blue_orchid", "allium", "azure_bluet", "red_tulip", "oxeye_daisy",
     "cornflower", "lily_of_the_valley", "waterlily", "seagrass", "emerald_ore", "deepslate_emerald_ore", "brown_mushroom",
     "red_mushroom", "bamboo", "moss_carpet", "azalea", "glow_lichen", "smooth_basalt", "dripstone_block", "sculk",

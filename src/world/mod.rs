@@ -523,6 +523,50 @@ impl World {
         (MIN_Y..=MAX_Y).contains(&y)
     }
 
+    /// Blocs d'un chunk généré qui répondent à `wanted` (cœurs de grinceur, générateurs des
+    /// épreuves…). Rapide : un sous-chunk dont la palette n'en contient aucun est sauté.
+    /// Rien pour un chunk pas encore prêt (il n'est pas généré pour l'occasion).
+    pub fn find_blocks(&self, cx: i32, cz: i32, wanted: &dyn Fn(u32) -> bool) -> Vec<(i32, i32, i32)> {
+        let mut out = Vec::new();
+        if !self.terrain.ready((cx, cz)) {
+            return out;
+        }
+        let column = self.terrain.column((cx, cz));
+        let edits = self.edits.get(&(cx, cz));
+        for (i, section) in column.sections.iter().enumerate() {
+            let hit = match section {
+                generator::Section::Uniform(b) => wanted(*b),
+                generator::Section::Mixed { palette, .. } => palette.iter().any(|b| wanted(*b)),
+            };
+            if !hit {
+                continue;
+            }
+            let y0 = MIN_Y + 16 * i as i32;
+            for x in 0..16usize {
+                for z in 0..16usize {
+                    for dy in 0..16 {
+                        if wanted(section.get(x, dy, z)) {
+                            out.push((cx * 16 + x as i32, y0 + dy as i32, cz * 16 + z as i32));
+                        }
+                    }
+                }
+            }
+        }
+        // Les blocs changés depuis : posés, ou retirés
+        if let Some(e) = edits {
+            for (&(x, y, z), &b) in e.iter() {
+                let at = (cx * 16 + x as i32, y as i32, cz * 16 + z as i32);
+                let has = wanted(b);
+                if has && !out.contains(&at) {
+                    out.push(at);
+                } else if !has {
+                    out.retain(|p| *p != at);
+                }
+            }
+        }
+        out
+    }
+
     /// Bloc présent à une position.
     pub fn get(&self, x: i32, y: i32, z: i32) -> u32 {
         if !Self::in_bounds(y) {

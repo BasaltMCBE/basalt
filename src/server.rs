@@ -841,6 +841,8 @@ pub struct Server {
     fangs: Vec<(u64, i64, (f32, f32, f32), i64)>,
     /// Bruits du tick pour les wardens : (où, qui, colère qu'il suscite)
     vibrations: Vec<((f32, f32, f32), Option<mobs::Prey>, u32)>,
+    /// Générateurs des épreuves, cœurs de grinceur, raids, combat contre l'Ender Dragon
+    kin: mobs::KinWorld,
     /// Bruits en route vers un warden : (tick d'arrivée, warden, où, qui, colère)
     heard_later: Vec<(u64, i64, (f32, f32, f32), Option<mobs::Prey>, u32)>,
     /// Le temps qu'il fait
@@ -1323,6 +1325,7 @@ impl Server {
             spawn_rules: spawn_rules::SpawnRules::load(std::path::Path::new("spawn_rules"), std::path::Path::new("data")).map(std::sync::Arc::new),
             fangs: Vec::new(),
             vibrations: Vec::new(),
+            kin: mobs::KinWorld::default(),
             heard_later: Vec::new(),
             weather: weather::Weather { sky: weather::Sky::Clear, until: 12_000 },
             bolts: Vec::new(),
@@ -7569,6 +7572,9 @@ impl Server {
             return true;
         }
         // Briquet, boule de feu : un feu prend, la TNT s'amorce
+        if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
+            return true;
+        }
         if self.use_lighter(addr, pos) {
             return true;
         }
@@ -8266,8 +8272,11 @@ impl Server {
                 self.send_bed_color(at);
             }
         }
-        // Citrouille posée sur un T de blocs de fer : un golem
-        self.try_build_golem((x, y, z));
+        // Citrouille posée sur un T de blocs de fer : un golem ; sur un bloc de cuivre : un
+        // golem de cuivre ; crâne de wither squelette sur un T de sable des âmes : le Wither
+        if !self.try_build_golem((x, y, z)) && !self.try_build_copper_golem((x, y, z)) {
+            self.try_build_wither((x, y, z));
+        }
     }
 
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
@@ -10454,6 +10463,10 @@ impl Server {
         }
         // Propriété « état » du tatou : sans elle, le jeu le dessine toujours enroulé
         list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(bedrock::actor_property_armadillo())));
+        // (et celles du grinceur et du golem de cuivre)
+        for body in bedrock::actor_properties_more() {
+            list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
+        }
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
@@ -11128,6 +11141,7 @@ impl Server {
             if self.tick % 20 == 13 {
                 self.monsters_tick();
             }
+            self.kin_world_tick();
             if !self.mobs.is_empty() {
                 self.move_mobs();
             }

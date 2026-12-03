@@ -14,6 +14,8 @@ pub const ID_DEATH_INFO: u32 = 189;
 /// Événements d'une entité (ActorEvent)
 pub const EVENT_HURT: u8 = 2;
 pub const EVENT_DEATH: u8 = 3;
+/// L'agonie de l'Ender Dragon (il s'élève dans des éclats de lumière)
+pub const EVENT_ENDER_DRAGON_DEATH: u8 = 37;
 /// Objet au sol dont la pile change de taille (fusion) ; donnée : nouvelle quantité.
 pub const EVENT_ITEM_STACK_SIZE: u8 = 69;
 
