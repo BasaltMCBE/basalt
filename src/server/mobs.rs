@@ -2507,6 +2507,10 @@ impl Server {
     }
 
     pub(super) fn populate_chunks(&mut self) {
+        self.spawners_tick();
+        if self.world.generator().kind == crate::world::generator::Kind::End {
+            return self.populate_end();
+        }
         if !self.cfg.spawn_animals || self.other_dimension() {
             return;
         }
@@ -2602,6 +2606,78 @@ impl Server {
                             let id = self.add_mob(Species::Cat, (bx as f32 + 0.5, y as f32, bz as f32 + 0.5));
                             if let Some(m) = self.mobs.get_mut(&id) {
                                 m.variant = variant;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dans l'End : les shulkers des cités, posés une fois pour toutes quand un joueur
+    /// découvre leur chunk (ils ne disparaissent pas d'eux-mêmes).
+    fn populate_end(&mut self) {
+        if !self.cfg.spawn_monsters {
+            return;
+        }
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos).collect();
+        let mut budget = 12;
+        for p in players {
+            let (pcx, pcz) = ((p.0.floor() as i32) >> 4, (p.2.floor() as i32) >> 4);
+            for cx in pcx - POPULATE_RADIUS..=pcx + POPULATE_RADIUS {
+                for cz in pcz - POPULATE_RADIUS..=pcz + POPULATE_RADIUS {
+                    if !self.mob_chunks.contains(&(cx, cz)) || !self.world.is_ready(cx, cz) {
+                        continue;
+                    }
+                    let Some(region) = self.mob_store.regions.get_mut(&mob_store::region_of((cx, cz))) else { continue };
+                    if region.populated.contains(&(cx, cz)) {
+                        continue;
+                    }
+                    if budget == 0 {
+                        return;
+                    }
+                    budget -= 1;
+                    region.populated.insert((cx, cz));
+                    region.dirty = true;
+                    for (x, y, z) in self.world.generator().end_shulkers(cx, cz) {
+                        if self.mobs.len() >= MAX_MOBS {
+                            break;
+                        }
+                        self.add_mob(Species::Shulker, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Les générateurs de monstres des structures (la salle du portail d'un fort) : à moins
+    /// de 16 blocs d'un joueur, ils font naître de temps en temps jusqu'à quatre créatures
+    /// autour d'eux (une fois toutes les vingt secondes en moyenne, six au plus alentour).
+    fn spawners_tick(&mut self) {
+        if !self.cfg.spawn_monsters || self.mob_rng.below(20) != 0 {
+            return;
+        }
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)).collect();
+        let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
+        for p in players {
+            let (pcx, pcz) = ((p.0.floor() as i32) >> 4, (p.2.floor() as i32) >> 4);
+            for cx in pcx - 1..=pcx + 1 {
+                for cz in pcz - 1..=pcz + 1 {
+                    for (pos, mob) in self.world.structure_spawners(cx, cz) {
+                        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+                        let near = (centre.0 - p.0).powi(2) + (centre.1 - p.1).powi(2) + (centre.2 - p.2).powi(2) < 16.0 * 16.0;
+                        if !near || !seen.insert(pos) {
+                            continue;
+                        }
+                        let Some(species) = Species::from_id(mob) else { continue };
+                        let crowd = self.mobs.values().filter(|m| m.species == species && m.dead.is_none() && (m.pos.0 - centre.0).abs() < 9.0 && (m.pos.2 - centre.2).abs() < 9.0 && (m.pos.1 - centre.1).abs() < 5.0).count();
+                        for _ in crowd..(crowd + 4).min(6) {
+                            if self.mobs.len() >= MAX_MOBS {
+                                break;
+                            }
+                            let at = (pos.0 + self.mob_rng.below(9) as i32 - 4, pos.1, pos.2 + self.mob_rng.below(9) as i32 - 4);
+                            if let Some((x, y, z)) = self.floor_near(at, 1) {
+                                self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
                             }
                         }
                     }

@@ -1393,7 +1393,7 @@ local EVENTS = {
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },
-  PlayerPortalEvent = { fields = { { "player", "player" }, { "portal", "string" }, { "world", "string" }, { "block", "block" } } },
+  PlayerPortalEvent = { cancellable = true, fields = { { "player", "player" }, { "portal", "string" }, { "world", "string" }, { "block", "block" } } },
   PlayerBedLeaveEvent = { fields = { { "player", "player" }, { "bed", "block" } } },
   LeavesDecayEvent = { cancellable = true, fields = { { "block", "block" } } },
   BlockFallEvent = { cancellable = true, fields = { { "block", "block" } } },

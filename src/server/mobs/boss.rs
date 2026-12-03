@@ -34,13 +34,11 @@ const D_DEAD: u8 = 6;
 /// Durée de l'agonie du dragon
 const DRAGON_DYING: u32 = 200;
 /// Les piliers d'obsidienne de l'île (voir le générateur de l'End) : dix, à 42 blocs du centre
-const PILLARS: usize = 10;
-const PILLAR_RADIUS: f64 = 42.0;
+const PILLARS: usize = crate::world::end::PILLARS;
 
 /// Le sommet du pilier `i` (là où repose son cristal).
 pub(in crate::server) fn pillar_top(i: usize) -> (i32, i32, i32) {
-    let angle = i as f64 * std::f64::consts::TAU / PILLARS as f64;
-    ((PILLAR_RADIUS * angle.cos()).round() as i32, 76 + 3 * i as i32, (PILLAR_RADIUS * angle.sin()).round() as i32)
+    crate::world::end::pillar(i).0
 }
 
 /// Le combat contre l'Ender Dragon, et ce qu'on en garde.
@@ -52,6 +50,8 @@ pub(in crate::server) struct Fight {
     started: bool,
     /// Le dragon a déjà été vaincu une fois
     killed: bool,
+    /// Passerelles (gateways) déjà ouvertes autour de l'île, une par dragon vaincu (0 à 19)
+    gateways: Vec<usize>,
     /// Souffle du dragon au sol : où, jusqu'à quand
     clouds: Vec<((f32, f32, f32), u64)>,
     /// Barres de boss : boss, joueurs qui la voient
@@ -527,6 +527,7 @@ impl Server {
             let text = std::fs::read_to_string(std::path::Path::new(&self.cfg.world_dir).join("dragon.txt")).unwrap_or_default();
             self.kin.fight.started = text.lines().any(|l| l.trim() == "started");
             self.kin.fight.killed = text.lines().any(|l| l.trim() == "killed");
+            self.kin.fight.gateways = text.lines().filter_map(|l| l.trim().strip_prefix("gateway ")).filter_map(|n| n.parse().ok()).filter(|n| *n < 20).collect();
         }
         // Personne près de l'île : rien
         let watched = self.clients.values().any(|c| Self::kin_fair(c) && c.pos.0 * c.pos.0 + c.pos.2 * c.pos.2 < 150.0 * 150.0);
@@ -597,6 +598,12 @@ impl Server {
     fn dragon_defeated(&mut self) {
         let first = !self.kin.fight.killed;
         self.kin.fight.killed = true;
+        // Une passerelle de plus vers les îles lointaines (vingt au plus)
+        let order = crate::world::end::gateway_order(self.world.generator().seed);
+        if let Some(next) = order.iter().copied().find(|g| !self.kin.fight.gateways.contains(g)) {
+            self.kin.fight.gateways.push(next);
+            self.place_gateway(crate::world::end::gateway(next));
+        }
         self.save_fight();
         self.set_exit_portal(true);
         if first {
@@ -629,6 +636,9 @@ impl Server {
         }
         if self.kin.fight.killed {
             text.push_str("killed\n");
+        }
+        for g in &self.kin.fight.gateways {
+            text.push_str(&format!("gateway {}\n", g));
         }
         let path = std::path::Path::new(&self.cfg.world_dir).join("dragon.txt");
         crate::background::DISK.run(move || {

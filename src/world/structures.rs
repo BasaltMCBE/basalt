@@ -43,6 +43,12 @@ pub enum Loot {
     WoodlandMansion,
     /// Coffres des forteresses du Nether
     NetherFortress,
+    /// Forts : l'autel d'un couloir, la réserve d'un carrefour, la bibliothèque
+    StrongholdCorridor,
+    StrongholdCrossing,
+    StrongholdLibrary,
+    /// Coffres des cités et des navires de l'End
+    EndCity,
 }
 
 /// Une structure calculée : ses blocs et ses coffres, rangés par chunk.
@@ -60,9 +66,16 @@ pub struct Plan {
     no_trees: Vec<(i32, i32, i32, i32)>,
     /// Pièces rigides dont le relief épouse la base
     pads: Vec<super::vanilla::Pad>,
+    /// Générateurs de monstres (x local, y, z local, créature)
+    spawners: HashMap<(i32, i32), Vec<(u8, i16, u8, &'static str)>>,
 }
 
 impl Plan {
+    /// Générateurs de monstres de la structure dans ce chunk.
+    pub fn spawners_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8, &'static str)] {
+        self.spawners.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
     /// Pièces dont le terrain doit épouser la base.
     pub fn pads(&self) -> &[super::vanilla::Pad] {
         &self.pads
@@ -122,6 +135,8 @@ enum Kind {
     /// Squelette fossile enfoui (désert, marais) : un chunk sur 64, comme les mines
     Fossil,
     Mansion,
+    /// Fort : en anneaux autour du centre du monde, comme dans le jeu (voir `strongholds`)
+    Stronghold,
 }
 
 /// Structures placées sur une grille : (sorte, espacement, séparation, sel, portée en chunks).
@@ -151,6 +166,8 @@ pub struct PlanCache {
     /// Vrai dès qu'un chunk a été généré avec les plans officiels (sans eux, les épaves,
     /// ruines océaniques, igloos et portails en ruine n'existent pas : `/locate` le sait)
     official: std::sync::atomic::AtomicBool,
+    /// Les forts du monde (chunks), calculés une fois
+    strongholds: std::sync::OnceLock<Vec<(i32, i32)>>,
 }
 
 const CACHE_PLANS: usize = 2048;
@@ -179,6 +196,11 @@ pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Ve
                     starts.push((kind, sx, sz));
                 }
             }
+        }
+    }
+    for &(sx, sz) in strongholds(v, cache) {
+        if (sx - cx).abs() <= STRONGHOLD_REACH && (sz - cz).abs() <= STRONGHOLD_REACH {
+            starts.push((Kind::Stronghold, sx, sz));
         }
     }
     for dx in -5..=5 {
@@ -271,6 +293,11 @@ fn build(v: &Vanilla, p: &Palette, (kind, sx, sz): (Kind, i32, i32)) -> Plan {
         Kind::AncientCity => {
             if placed(v, kind, sx, sz).is_some() {
                 ancient_city(&mut b, &mut rng, x, z);
+            }
+        }
+        Kind::Stronghold => {
+            if let Some((x, y, z)) = placed(v, kind, sx, sz) {
+                stronghold(&mut b, &mut rng, x, y, z);
             }
         }
         // Sans les plans du jeu, pas de version faite à la main
@@ -1769,7 +1796,7 @@ fn loot_of(table: &str) -> Loot {
 
 /// Directions, dans le sens des aiguilles d'une montre.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum D {
+pub(crate) enum D {
     N = 0,
     E = 1,
     S = 2,
@@ -1778,15 +1805,15 @@ enum D {
 
 impl D {
     /// Direction d'après son numéro (0 nord, 1 est, 2 sud, 3 ouest).
-    fn from(n: u8) -> D {
+    pub(crate) fn from(n: u8) -> D {
         [D::N, D::E, D::S, D::W][(n & 3) as usize]
     }
     /// Tourne de quarts de tour dans le sens des aiguilles d'une montre.
-    fn turn(self, quarter: u8) -> D {
+    pub(crate) fn turn(self, quarter: u8) -> D {
         D::from(self as u8 + quarter)
     }
     /// Pas d'un bloc dans cette direction, en (x, z).
-    fn step(self) -> (i32, i32) {
+    pub(crate) fn step(self) -> (i32, i32) {
         match self {
             D::N => (0, -1),
             D::E => (1, 0),
@@ -1795,11 +1822,11 @@ impl D {
         }
     }
     /// Nom utilisé par minecraft:cardinal_direction.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         ["north", "east", "south", "west"][self as usize]
     }
     /// `weirdo_direction` d'un escalier qui monte vers cette direction
-    fn stairs(self) -> u8 {
+    pub(crate) fn stairs(self) -> u8 {
         match self {
             D::E => 0,
             D::W => 1,
@@ -1818,7 +1845,7 @@ impl D {
         }
     }
     /// `facing_direction` (échelle, distributeur) tourné vers cette direction
-    fn facing(self) -> u8 {
+    pub(crate) fn facing(self) -> u8 {
         match self {
             D::N => 2,
             D::S => 3,
@@ -1871,12 +1898,14 @@ struct Builder<'a> {
     pads: Vec<super::vanilla::Pad>,
     /// Barrières posées : reliées à leurs voisines à la fin
     fences: HashMap<(i32, i32, i32), &'static str>,
+    /// Générateurs de monstres
+    spawners: Vec<((i32, i32, i32), &'static str)>,
 }
 
 impl<'a> Builder<'a> {
     /// Nouveau chantier vide.
     fn new(v: &'a Vanilla, p: &'a Palette) -> Builder<'a> {
-        Builder { v, p, blocks: HashMap::new(), chests: Vec::new(), clear: Vec::new(), beds: Vec::new(), no_trees: Vec::new(), tops: HashMap::new(), pads: Vec::new(), fences: HashMap::new() }
+        Builder { v, p, blocks: HashMap::new(), chests: Vec::new(), clear: Vec::new(), beds: Vec::new(), no_trees: Vec::new(), tops: HashMap::new(), pads: Vec::new(), fences: HashMap::new(), spawners: Vec::new() }
     }
 
     /// État d'un bloc d'après son nom ; erreur en test si le nom est absent de block_specs().
@@ -1986,6 +2015,9 @@ impl<'a> Builder<'a> {
         for ((x, y, z), loot) in self.chests {
             plan.chests.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, loot));
         }
+        for ((x, y, z), mob) in self.spawners {
+            plan.spawners.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, mob));
+        }
         plan
     }
 
@@ -2052,6 +2084,13 @@ pub fn block_specs() -> Vec<String> {
         out.push(format!("ladder[facing_direction={}]", d.facing()));
         out.push(format!("dispenser[facing_direction={}]", d.facing()));
     }
+    for d in [D::N, D::E, D::S, D::W] {
+        for eye in 0..2 {
+            out.push(format!("end_portal_frame[minecraft:cardinal_direction={},end_portal_eye_bit={}]", d.name(), eye));
+        }
+        out.push(format!("stone_brick_stairs[weirdo_direction={},upside_down_bit=0]", d.stairs()));
+    }
+    out.extend(["iron_bars", "mob_spawner", "bookshelf", "web", "lava"].iter().map(|s| s.to_string()));
     for d in [D::N, D::E, D::S, D::W] {
         out.push(format!("vault[minecraft:cardinal_direction={}]", d.name()));
         out.push(format!("deepslate_brick_stairs[weirdo_direction={},upside_down_bit=0]", d.stairs()));
@@ -3880,6 +3919,171 @@ fn city_house(b: &mut Builder, rng: &mut Rng, x0: i32, fy: i32, z0: i32, w: i32,
     }
 }
 
+
+// --- Forts ------------------------------------------------------------------------------
+//
+// Les 128 forts du monde sont posés en huit anneaux autour du centre, comme dans le jeu :
+// trois sur le premier (entre 1 280 et 2 816 blocs), puis de plus en plus. Chacun a un
+// couloir à autel, un carrefour avec sa réserve, une bibliothèque, une prison, et la salle du
+// portail de l'End : douze cadres autour d'un bassin de lave, un générateur de poissons
+// d'argent au pied de l'escalier.
+
+/// Un fort déborde d'au plus ce nombre de chunks autour de son chunk de départ.
+const STRONGHOLD_REACH: i32 = 3;
+
+/// Les chunks des 128 forts de ce monde.
+fn strongholds<'c>(v: &Vanilla, cache: &'c PlanCache) -> &'c [(i32, i32)] {
+    cache.strongholds.get_or_init(|| stronghold_chunks(v.seed()))
+}
+
+/// Les chunks des 128 forts d'une graine, anneau par anneau.
+pub fn stronghold_chunks(seed: u64) -> Vec<(i32, i32)> {
+    let mut rng = Rng::new(mix(seed, 0, 0, 0x5354_524f));
+    let mut out = Vec::with_capacity(128);
+    let (mut ring, mut per_ring, mut placed_in_ring) = (0, 3, 0);
+    let mut angle = rng.unit() * std::f64::consts::TAU;
+    const SPREAD: f64 = 32.0;
+    while out.len() < 128 {
+        let dist = 4.0 * SPREAD + SPREAD * ring as f64 * 6.0 + (rng.unit() - 0.5) * SPREAD * 2.5;
+        out.push(((angle.cos() * dist).round() as i32, (angle.sin() * dist).round() as i32));
+        angle += std::f64::consts::TAU / per_ring as f64;
+        placed_in_ring += 1;
+        if placed_in_ring == per_ring {
+            ring += 1;
+            placed_in_ring = 0;
+            per_ring += 2 * per_ring / (ring + 1);
+            per_ring = per_ring.min(128 - out.len());
+            angle += rng.unit() * std::f64::consts::PI;
+        }
+    }
+    out
+}
+
+/// Pierre taillée, moussue ou fissurée.
+fn brick(b: &mut Builder, rng: &mut Rng, pos: (i32, i32, i32)) {
+    let n = match rng.below(10) {
+        0..=4 => "stone_bricks",
+        5..=7 => "mossy_stone_bricks",
+        _ => "cracked_stone_bricks",
+    };
+    b.set(pos, n);
+}
+
+/// Une pièce fermée de pierre taillée (bornes incluses, murs compris), vidée dedans.
+fn brick_room(b: &mut Builder, rng: &mut Rng, a: (i32, i32, i32), c: (i32, i32, i32)) {
+    for x in a.0..=c.0 {
+        for y in a.1..=c.1 {
+            for z in a.2..=c.2 {
+                if x == a.0 || x == c.0 || y == a.1 || y == c.1 || z == a.2 || z == c.2 {
+                    brick(b, rng, (x, y, z));
+                } else {
+                    b.air((x, y, z));
+                }
+            }
+        }
+    }
+}
+
+/// Le fort dont l'anneau du portail est centré en (x, y, z) (y : hauteur des cadres).
+fn stronghold(b: &mut Builder, rng: &mut Rng, rx: i32, ry: i32, rz: i32) {
+    let (x0, y0, z0) = (rx - 56, ry - 4, rz);
+    // Le couloir de l'autel, d'ouest en est
+    brick_room(b, rng, (x0, y0, z0 - 2), (x0 + 23, y0 + 4, z0 + 2));
+    b.chest((x0 + 11, y0 + 1, z0 - 1), D::S, Loot::StrongholdCorridor);
+    b.set((x0 + 11, y0 + 1, z0 - 2), "chiseled_stone_bricks");
+    b.set((x0 + 5, y0 + 1, z0 + 1), "torch[torch_facing_direction=top]");
+    b.set((x0 + 18, y0 + 1, z0 - 1), "torch[torch_facing_direction=top]");
+    // Le carrefour et sa réserve
+    let (cx, cz) = (x0 + 29, z0);
+    brick_room(b, rng, (x0 + 24, y0, z0 - 5), (x0 + 34, y0 + 7, z0 + 5));
+    for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
+        b.set((cx + dx, y0 + 1, cz + dz), "torch[torch_facing_direction=top]");
+    }
+    for y in y0 + 1..y0 + 7 {
+        b.set((cx, y, cz), "stone_bricks");
+    }
+    b.chest((x0 + 33, y0 + 1, z0 + 3), D::W, Loot::StrongholdCrossing);
+    // La bibliothèque, au nord
+    brick_room(b, rng, (x0 + 22, y0, z0 - 17), (x0 + 36, y0 + 7, z0 - 6));
+    b.fill((x0 + 23, y0, z0 - 16), (x0 + 35, y0, z0 - 7), "oak_planks");
+    for y in y0 + 1..=y0 + 5 {
+        for x in x0 + 23..=x0 + 35 {
+            b.set((x, y, z0 - 16), "bookshelf");
+            if x != cx && y <= y0 + 3 && !(cx - 1..=cx + 1).contains(&x) {
+                b.set((x, y, z0 - 12), "bookshelf");
+                b.set((x, y, z0 - 9), "bookshelf");
+            }
+        }
+        for z in z0 - 16..=z0 - 7 {
+            b.set((x0 + 23, y, z), "bookshelf");
+            b.set((x0 + 35, y, z), "bookshelf");
+        }
+    }
+    for _ in 0..6 {
+        let pos = (x0 + 24 + rng.below(11) as i32, y0 + 4 + rng.below(3) as i32, z0 - 15 + rng.below(8) as i32);
+        b.set(pos, "web");
+    }
+    b.chest((x0 + 34, y0 + 1, z0 - 14), D::W, Loot::StrongholdLibrary);
+    for y in y0 + 1..=y0 + 3 {
+        b.air((cx, y, z0 - 6));
+        b.air((cx, y, z0 - 5));
+    }
+    // La prison, au sud
+    brick_room(b, rng, (x0 + 25, y0, z0 + 6), (x0 + 33, y0 + 4, z0 + 12));
+    for y in y0 + 1..=y0 + 3 {
+        for x in x0 + 26..=x0 + 32 {
+            b.set((x, y, z0 + 9), "iron_bars");
+        }
+        for z in z0 + 9..=z0 + 11 {
+            b.set((cx, y, z), "iron_bars");
+        }
+    }
+    for y in y0 + 1..=y0 + 2 {
+        b.air((cx, y, z0 + 5));
+        b.air((cx, y, z0 + 6));
+    }
+    // Le couloir du portail, puis la salle
+    brick_room(b, rng, (x0 + 35, y0, z0 - 2), (x0 + 44, y0 + 4, z0 + 2));
+    brick_room(b, rng, (x0 + 45, y0, z0 - 6), (x0 + 62, y0 + 9, z0 + 6));
+    for y in y0 + 1..=y0 + 3 {
+        for z in z0 - 1..=z0 + 1 {
+            for x in [x0 + 23, x0 + 24, x0 + 34, x0 + 35, x0 + 44, x0 + 45] {
+                b.air((x, y, z));
+            }
+        }
+    }
+    // L'estrade : pierre jusque sous les cadres, la lave au milieu, l'escalier à l'ouest
+    b.fill((rx - 3, y0 + 1, rz - 3), (rx + 3, ry - 1, rz + 3), "stone_bricks");
+    b.fill((rx - 1, ry - 1, rz - 1), (rx + 1, ry - 1, rz + 1), "lava");
+    for (i, x) in (rx - 6..=rx - 4).enumerate() {
+        let top = y0 + 1 + i as i32;
+        for z in rz - 1..=rz + 1 {
+            if top > y0 + 1 {
+                b.fill((x, y0 + 1, z), (x, top - 1, z), "stone_bricks");
+            }
+            b.set((x, top, z), &format!("stone_brick_stairs[weirdo_direction={},upside_down_bit=0]", D::E.stairs()));
+        }
+    }
+    // Les douze cadres, tournés vers le bassin ; chacun a une chance sur dix d'avoir son œil
+    for i in -1..=1 {
+        for (pos, facing) in [((rx + i, ry, rz - 2), D::S), ((rx + i, ry, rz + 2), D::N), ((rx - 2, ry, rz + i), D::E), ((rx + 2, ry, rz + i), D::W)] {
+            let eye = u8::from(rng.below(10) == 0);
+            b.set(pos, &format!("end_portal_frame[minecraft:cardinal_direction={},end_portal_eye_bit={}]", facing.name(), eye));
+        }
+    }
+    for i in -1..=1 {
+        for j in -1..=1 {
+            b.air((rx + i, ry, rz + j));
+        }
+    }
+    // Le générateur de poissons d'argent, au pied de l'escalier
+    b.set((rx - 6, y0 + 1, rz + 3), "mob_spawner");
+    b.spawners.push(((rx - 6, y0 + 1, rz + 3), "minecraft:silverfish"));
+    for (dx, dz) in [(-8, -5), (-8, 5), (5, -5), (5, 5)] {
+        b.set((rx + dx, y0 + 1, rz + dz), "torch[torch_facing_direction=top]");
+    }
+}
+
 // --- Recherche (/locate) ----------------------------------------------------------------
 
 /// Ce que `/locate structure` sait trouver.
@@ -3900,6 +4104,7 @@ pub enum Target {
     Igloo,
     RuinedPortal,
     Mansion,
+    Stronghold,
 }
 
 impl Target {
@@ -3920,6 +4125,7 @@ impl Target {
             "igloo" => Target::Igloo,
             "ruined_portal" => Target::RuinedPortal,
             "mansion" | "woodland_mansion" => Target::Mansion,
+            "stronghold" => Target::Stronghold,
             _ => return None,
         })
     }
@@ -3949,14 +4155,13 @@ impl Target {
             Target::Igloo => "L'igloo le plus proche",
             Target::RuinedPortal => "Le portail en ruine le plus proche",
             Target::Mansion => "Le manoir le plus proche",
+            Target::Stronghold => "Le fort le plus proche",
         }
     }
 }
 
 /// Structures du jeu que la commande connaît mais que Basalt ne génère pas encore.
-pub const NOT_GENERATED: [&str; 10] = [
-    "bastion_remnant", "buried_treasure", "end_city", "fortress", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck", "stronghold",
-];
+pub const NOT_GENERATED: [&str; 8] = ["bastion_remnant", "buried_treasure", "fortress", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck"];
 
 /// Cases d'une couronne carrée de rayon `r` autour de l'origine.
 fn ring(r: i32) -> impl Iterator<Item = (i32, i32)> {
@@ -3970,6 +4175,12 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
     // Le biome d'abord (rapide), la hauteur du sol seulement s'il convient
     let biome = v.surface_biome_at(x, z);
     match kind {
+        // Le fort : sous terre, à 35 blocs sous la surface (entre -40 et 20) ; rend le centre
+        // de l'anneau de son portail
+        Kind::Stronghold => {
+            let y = (v.surface(x, z).0 - 35).clamp(-40, 20);
+            Some((x + 25, y + 4, z))
+        }
         Kind::Village => {
             if Style::for_biome(biome).is_none() {
                 return None;
@@ -4103,6 +4314,11 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
         Target::Igloo => &[Kind::Igloo],
         Target::RuinedPortal => &[Kind::RuinedPortal],
         Target::Mansion => &[Kind::Mansion],
+        Target::Stronghold => {
+            let dist = |&&(sx, sz): &&(i32, i32)| ((sx * 16 + 8 - x) as i64).pow(2) + ((sz * 16 + 8 - z) as i64).pow(2);
+            let &(sx, sz) = strongholds(v, &v.structures).iter().min_by_key(dist)?;
+            return placed(v, Kind::Stronghold, sx, sz);
+        }
     };
     // Structures qui n'existent qu'avec les plans officiels
     if matches!(what, Target::Shipwreck | Target::OceanRuin | Target::Igloo | Target::RuinedPortal | Target::Mansion) && !v.structures.official.load(std::sync::atomic::Ordering::Relaxed) {
@@ -4435,6 +4651,75 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             ],
             (2, 7),
         ),
+        Loot::StrongholdCorridor => (
+            &[
+                ("ender_pearl", 1, 1, 10),
+                ("diamond", 1, 3, 3),
+                ("iron_ingot", 1, 5, 10),
+                ("gold_ingot", 1, 3, 5),
+                ("redstone", 4, 9, 5),
+                ("bread", 1, 3, 15),
+                ("apple", 1, 3, 15),
+                ("iron_pickaxe", 1, 1, 5),
+                ("iron_sword", 1, 1, 5),
+                ("iron_chestplate", 1, 1, 5),
+                ("iron_helmet", 1, 1, 5),
+                ("iron_leggings", 1, 1, 5),
+                ("iron_boots", 1, 1, 5),
+                ("golden_apple", 1, 1, 1),
+                ("saddle", 1, 1, 1),
+                ("iron_horse_armor", 1, 1, 1),
+                ("golden_horse_armor", 1, 1, 1),
+                ("diamond_horse_armor", 1, 1, 1),
+                ("book", 1, 1, 1),
+            ],
+            (2, 3),
+        ),
+        Loot::StrongholdCrossing => (
+            &[
+                ("iron_ingot", 1, 5, 10),
+                ("gold_ingot", 1, 3, 5),
+                ("redstone", 4, 9, 5),
+                ("coal", 3, 8, 10),
+                ("bread", 1, 3, 15),
+                ("apple", 1, 3, 15),
+                ("iron_pickaxe", 1, 1, 1),
+                ("book", 1, 1, 1),
+            ],
+            (1, 4),
+        ),
+        Loot::StrongholdLibrary => (
+            &[("book", 1, 3, 20), ("paper", 2, 7, 20), ("empty_map", 1, 1, 1), ("compass", 1, 1, 1), ("bookshelf", 1, 1, 2)],
+            (2, 10),
+        ),
+        Loot::EndCity => (
+            &[
+                ("diamond", 2, 7, 5),
+                ("iron_ingot", 4, 8, 10),
+                ("gold_ingot", 2, 7, 15),
+                ("emerald", 2, 6, 2),
+                ("beetroot_seeds", 1, 10, 5),
+                ("saddle", 1, 1, 3),
+                ("iron_horse_armor", 1, 1, 1),
+                ("golden_horse_armor", 1, 1, 1),
+                ("diamond_horse_armor", 1, 1, 1),
+                ("diamond_sword", 1, 1, 3),
+                ("diamond_boots", 1, 1, 3),
+                ("diamond_chestplate", 1, 1, 3),
+                ("diamond_leggings", 1, 1, 3),
+                ("diamond_helmet", 1, 1, 3),
+                ("diamond_pickaxe", 1, 1, 3),
+                ("diamond_shovel", 1, 1, 3),
+                ("iron_sword", 1, 1, 3),
+                ("iron_boots", 1, 1, 3),
+                ("iron_chestplate", 1, 1, 3),
+                ("iron_leggings", 1, 1, 3),
+                ("iron_helmet", 1, 1, 3),
+                ("iron_pickaxe", 1, 1, 3),
+                ("iron_shovel", 1, 1, 3),
+            ],
+            (2, 6),
+        ),
         Loot::TrialSupply => (
             &[
                 ("arrow", 4, 14, 2),
@@ -4509,6 +4794,66 @@ mod tests {
         let mut slots: Vec<usize> = a.iter().map(|i| i.0).collect();
         slots.dedup();
         assert!(slots.iter().all(|s| *s < 27));
+    }
+
+    #[test]
+    fn strongholds_sit_in_rings_around_the_centre() {
+        let list = stronghold_chunks(12345);
+        assert_eq!(list.len(), 128);
+        assert_eq!(list, stronghold_chunks(12345));
+        assert_ne!(list, stronghold_chunks(54321));
+        // Les trois premiers entre 1 280 et 2 816 blocs du centre, les suivants plus loin
+        for (i, (x, z)) in list.iter().enumerate() {
+            let d = ((x * x + z * z) as f64).sqrt() * 16.0;
+            if i < 3 {
+                assert!((1280.0..=2816.0).contains(&d), "fort {} à {} blocs", i, d);
+            } else {
+                assert!(d > 1280.0 + 1024.0, "fort {} à {} blocs", i, d);
+            }
+        }
+    }
+
+    /// Un fort : les douze cadres de son portail autour d'un bassin de lave, trois coffres,
+    /// un générateur de poissons d'argent ; /locate le trouve.
+    #[test]
+    fn a_stronghold_has_its_portal_room() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let Ok(data) = crate::data::GameData::load(&dir) else { return };
+        let p = Palette::new(&|n| data.state_from_spec(n));
+        let v = Vanilla::new(12345);
+        let (sx, sz) = stronghold_chunks(12345)[0];
+        let plan = build(&v, &p, (Kind::Stronghold, sx, sz));
+        let ring = placed(&v, Kind::Stronghold, sx, sz).unwrap();
+        let mut blocks: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        for ((cx, cz), list) in &plan.blocks {
+            assert!((cx - sx).abs() <= STRONGHOLD_REACH && (cz - sz).abs() <= STRONGHOLD_REACH);
+            for (x, y, z, st) in list {
+                blocks.insert((cx * 16 + *x as i32, *y as i32, cz * 16 + *z as i32), *st);
+            }
+        }
+        let name = |pos: (i32, i32, i32)| blocks.get(&pos).and_then(|s| data.block_name(*s)).unwrap_or("").to_string();
+        let frames = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))).filter(|(dx, dz)| name((ring.0 + dx, ring.1, ring.2 + dz)) == "minecraft:end_portal_frame").count();
+        assert_eq!(frames, 12);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                assert_eq!(name((ring.0 + dx, ring.1 - 1, ring.2 + dz)), "minecraft:lava");
+                assert_eq!(name((ring.0 + dx, ring.1, ring.2 + dz)), "minecraft:air");
+            }
+        }
+        let loots: Vec<Loot> = plan.chests.values().flatten().map(|c| c.3).collect();
+        for want in [Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary] {
+            assert!(loots.contains(&want), "{:?}", want);
+        }
+        let spawners: Vec<_> = plan.spawners.values().flatten().collect();
+        assert_eq!(spawners.len(), 1);
+        assert_eq!(spawners[0].3, "minecraft:silverfish");
+        // Sous terre
+        assert!(ring.1 < v.surface(ring.0, ring.2).0);
+        // /locate le trouve, depuis le centre du monde
+        let near = locate(&v, Target::Stronghold, 0, 0).unwrap();
+        let best = stronghold_chunks(12345).iter().take(3).map(|&(x, z)| placed(&v, Kind::Stronghold, x, z).unwrap()).min_by_key(|p| (p.0 as i64).pow(2) + (p.2 as i64).pow(2)).unwrap();
+        assert_eq!(near, best);
+        assert_eq!(Target::parse("minecraft:stronghold"), Some(Target::Stronghold));
     }
 
     /// Sur la graine 12345 : un village, une pyramide, un temple et une mine connus se
@@ -4667,7 +5012,7 @@ mod tests {
     fn loot_items_exist() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress] {
+        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress, Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary, Loot::EndCity] {
             for (name, ..) in table(kind).0 {
                 assert!(data.item(&format!("minecraft:{}", name)).is_some() || data.item(name).is_some(), "objet inconnu : {}", name);
             }

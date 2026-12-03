@@ -4648,6 +4648,88 @@ server.registerEvents(Portails)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// L'End sans plugin : un joueur qui entre dans un portail de l'End arrive dans l'End du
+/// monde (`world_the_end`, créé au premier passage) sur sa plateforme d'obsidienne, en
+/// dimension 2 ; le portail de l'End pris là-bas le ramène à la surface. Un écouteur qui
+/// annule `PlayerPortalEvent` le garde où il est.
+#[test]
+fn an_end_portal_leads_to_the_end_and_back() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-end-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "garde",
+        r#"
+local Garde = {}
+function Garde:onPlayerPortal(e)
+  e:getPlayer():sendMessage("portail " .. e:getPortal() .. " dans " .. e:getWorld())
+  if e:getPlayer():getName() == "Alex" then e:cancel() end
+end
+server.registerEvents(Garde)
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\nalex\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let dimension_change = |got: &[(u32, Vec<u8>)]| got.iter().find(|(id, _)| *id == 61).map(|(_, body)| body[0]);
+    // Alex : l'écouteur annule, il reste à la surface
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut alex, "/gamemode creative");
+    command(&mut alex, "/setblock -3 -60 0 end_portal");
+    std::thread::sleep(Duration::from_millis(500));
+    alex.drain_games(Duration::from_millis(300));
+    alex.walk_to(-2.5, 0.5);
+    let got = alex.drain_games(Duration::from_millis(900));
+    assert!(got.iter().filter(|(id, _)| *id == 9).any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world")));
+    assert_eq!(dimension_change(&got), None, "annulé : pas de voyage");
+    alex.walk_to(-6.5, 0.5);
+    // Steve : il part dans l'End
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/gamemode creative");
+    command(&mut steve, "/setblock 3 -60 0 end_portal");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(300));
+    steve.walk_to(3.5, 0.5);
+    let got = steve.drain_games(Duration::from_millis(900));
+    assert_eq!(dimension_change(&got), Some(4), "vers l'End (2, en zigzag 4)");
+    assert!(dir.join("worlds").join("world_the_end").exists(), "l'End du monde est créé");
+    let mut end_chunks = 0;
+    for (_, body) in got.iter().filter(|(id, _)| *id == 58) {
+        let mut pos = 0;
+        basalt::bedrock::read_vari32(body, &mut pos);
+        basalt::bedrock::read_vari32(body, &mut pos);
+        if basalt::bedrock::read_vari32(body, &mut pos) == Some(2) {
+            end_chunks += 1;
+        }
+    }
+    assert!(end_chunks > 0, "des chunks de l'End sont envoyés");
+    // Il arrive sur la plateforme d'obsidienne, en (100,5 ; 49 ; 0,5) aux pieds
+    let moved = got.iter().skip_while(|(id, _)| *id != 61).find(|(id, _)| *id == 19).expect("le joueur est placé");
+    let mut pos = 0;
+    basalt::bedrock::read_varu32(&moved.1, &mut pos);
+    let f = |i: usize| f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap());
+    assert!((f(0) - 100.5).abs() < 0.01 && (f(1) - 50.62).abs() < 0.01 && (f(2) - 0.5).abs() < 0.01, "arrivée en {} {} {}", f(0), f(1), f(2));
+    // Le portail de retour : la surface (dimension 0)
+    command(&mut steve, "/setblock 102 49 0 end_portal");
+    std::thread::sleep(Duration::from_millis(400));
+    steve.drain_games(Duration::from_millis(300));
+    steve.move_to(102.5, 50.62, 0.5);
+    let got = steve.drain_games(Duration::from_millis(900));
+    assert!(got.iter().filter(|(id, _)| *id == 9).any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world_the_end")));
+    assert_eq!(dimension_change(&got), Some(0), "retour à la surface");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Le reste du bestiaire : un poisson nage sans quitter son bassin, une chauve-souris vole
 /// au-dessus du sol, un renard marche.
 #[test]
