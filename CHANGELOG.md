@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Outil de capture (version 22) : les serveurs officiels 1.27 et suivants, qui n'écoutent plus en RakNet, sont capturés par NetherNet (signalisation locale `/v1/join`, offre signée par la clé du login, sans chiffrement du jeu par-dessus). RakNet reste essayé d'abord pour les versions précédentes.
 - Données du jeu : tous les fichiers de `data/` (objets, composants, recettes, entités, biomes, correspondance blocs/objets, propriétés des blocs) sont maintenant tirés du serveur officiel par le dépôt bedrock-data, à chaque version, préversions comprises. L'installation et la mise à jour les téléchargent dans `data/<protocole>/` avec la palette des blocs ; ceux de la version stable la plus récente remplacent ceux livrés avec Basalt.
 - Versions du jeu : un protocole publié par bedrock-data est accepté sans nouvelle version de Basalt (`versions.max-protocol: auto`, nouvelle valeur par défaut ; un `basalt.yml` existant garde son numéro), avec son nom ; son encodage est supposé identique au dernier protocole connu, et le journal le signale au démarrage.
 - Commandes : `Type:setChoices(liste)` change en cours de route les choix d'un type d'argument. Les joueurs connectés reçoivent maintenant la nouvelle liste des commandes dès qu'un plugin en inscrit une ou en change les arguments (avant, seulement à la connexion).

@@ -78,6 +78,16 @@ fn local_ip_for(remote: SocketAddr) -> Option<IpAddr> {
     probe.local_addr().ok().map(|a| a.ip())
 }
 
+/// Présentation du serveur (`GET /v1/join`, JSON : nom, version, protocole…). Sert aussi à
+/// savoir si un serveur accepte NetherNet par signalisation locale.
+pub fn server_info(signal: SocketAddr) -> Result<String, String> {
+    let (status, body) = http(signal, "GET", "/v1/join", b"")?;
+    if status != 200 {
+        return Err(format!("HTTP {}", status));
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
+}
+
 impl NetherLink {
     /// Demande à entrer sur le serveur dont la signalisation écoute en `signal` (le port du
     /// serveur, en TCP). `id` distingue les joueurs : un nombre différent pour chacun.
@@ -89,6 +99,21 @@ impl NetherLink {
     /// Comme `connect`, avec la clé des joueurs simulés du serveur (`players.bot-key`) quand
     /// ils viennent d'une autre machine. Clé vide : demande ordinaire.
     pub fn connect_with(signal: SocketAddr, id: u64, bot_key: &str) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, bot_key, None)
+    }
+
+    /// Comme `connect`, avec une offre signée (`a=identity`) par une clé auto-signée. Le serveur
+    /// officiel (1.27 et après) l'exige même avec online-mode=false : sans elle il répond
+    /// « 37 » au lieu de la réponse SDP. L'identité porte la clé publique au format SPKI
+    /// (base64) ; au format JWK, le serveur officiel la refuse de la même façon.
+    ///
+    /// `sign` signe en ES384 (r || s) et `cpk` est la clé publique correspondante, déjà en
+    /// JSON : celle du login, que le serveur rapproche de l'offre (autre clé : raison 46).
+    pub fn connect_signed(signal: SocketAddr, id: u64, sign: &dyn Fn(&[u8]) -> Vec<u8>, cpk: &str) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, "", Some((sign, cpk)))
+    }
+
+    fn open(signal: SocketAddr, id: u64, bot_key: &str, signer: Option<(&dyn Fn(&[u8]) -> Vec<u8>, &str)>) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
         let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -102,7 +127,12 @@ impl NetherLink {
         let reliable = api.add_channel("ReliableDataChannel".to_string());
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
-        let offer_sdp = offer.to_sdp_string();
+        let mut offer_sdp = offer.to_sdp_string();
+        if let Some((sign, cpk)) = signer {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let assertion = crate::auth::build_server_assertion(sign, cpk, "basalt.local", &crate::signaling::sdp_fingerprints(&offer_sdp), now);
+            offer_sdp = crate::signaling::sdp_insert_identity(&offer_sdp, &assertion);
+        }
         let (status, body) = http(signal, "POST", &if bot_key.is_empty() { format!("/v1/join/{}", id) } else { format!("/v1/join/{}?bots={}", id, bot_key) }, offer_sdp.as_bytes())?;
         let text = String::from_utf8_lossy(&body).to_string();
         let at = match text.find("v=0") {
