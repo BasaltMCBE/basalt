@@ -3926,6 +3926,21 @@ impl Server {
                 if name.is_empty() || (mode != "structure" && mode != "biome") {
                     return usage(self);
                 }
+                // L'End : ses cités
+                if let Some(end) = self.world.generator().end() {
+                    if mode != "structure" || name.trim_start_matches("minecraft:") != "end_city" {
+                        return self.reply(sender, "§cDans l'End, seule la recherche des cités est possible : /locate structure end_city");
+                    }
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match end.locate_city(x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2)).sqrt().round();
+                            format!("La cité de l'End la plus proche se trouve en {}, {}, {} (à {} blocs)", px, py, pz, d)
+                        }
+                        None => "§cAucune cité de l'End dans un rayon de 12 000 blocs".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
                 if self.world.generator().vanilla().is_none() {
                     return self.reply(sender, "§cCe monde n'a ni structures ni biomes du jeu (terrain plat ou de plugin)");
                 }
@@ -3936,6 +3951,9 @@ impl Server {
                 let wanted = if mode == "structure" {
                     match Target::parse(&name) {
                         Some(t) => Wanted::Structure(t),
+                        None if name.trim_start_matches("minecraft:") == "end_city" => {
+                            return self.reply(sender, "§cLes cités de l'End se cherchent depuis l'End");
+                        }
                         None if st::NOT_GENERATED.contains(&name.trim_start_matches("minecraft:")) => {
                             return self.reply(sender, &format!("§cBasalt ne génère pas encore cette structure : {}", name));
                         }
@@ -5633,6 +5651,7 @@ impl Server {
             return;
         }
         let mut spawn = self.respawn_point(addr);
+        let mut placed_by_plugin = false;
         // Écouteurs : point de réapparition (aux pieds du joueur, comme dans PocketMine)
         if self.plugins.listens("PlayerRespawnEvent") {
             let feet = Json::Obj(vec![
@@ -5645,6 +5664,7 @@ impl Server {
             let coord = |k: &str| at.and_then(|p| p.get(k)).and_then(|n| n.as_f64()).filter(|n| n.abs() < 3.0e7);
             if let (Some(x), Some(y), Some(z)) = (coord("x"), coord("y"), coord("z")) {
                 spawn = (x as f32, (y as f32).clamp(-64.0, 320.0) + player_eye_height(), z as f32);
+                placed_by_plugin = true;
             }
         }
         let id = match self.clients.get_mut(addr) {
@@ -5684,6 +5704,11 @@ impl Server {
                 c.visible.remove(&id);
             }
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+        }
+        // Mort dans l'End : on revient à son lit (ou au point d'apparition) dans le monde d'où
+        // l'on était parti, comme dans le jeu
+        if !placed_by_plugin && self.world.generator().kind == crate::world::generator::Kind::End {
+            self.leave_end(addr);
         }
     }
 
@@ -6570,6 +6595,8 @@ impl Server {
         }
         // Coffre de structure jamais ouvert : son butin tombe quand on le casse
         let unopened_loot = if self.world.tiles.get((x, y, z)).is_none() { self.world.structure_chest((x, y, z)) } else { None };
+        // Cadre d'un navire de l'End qui porte encore son élytre
+        let framed_elytra = self.world.structure_frame((x, y, z));
         // Une plante aquatique (ou un corail immergé) laisse son eau derrière elle
         let after = self.world.left_behind(x, y, z);
         if !self.world.set(x, y, z, after) {
@@ -6659,6 +6686,13 @@ impl Server {
                 if let Some(id) = self.item_id(name) {
                     loot.push((id, count));
                 }
+            }
+        }
+        if framed_elytra {
+            self.world.take_frame((x, y, z));
+            self.save_frames_taken();
+            if let Some(id) = self.item_id("elytra") {
+                loot.push((id, 1));
             }
         }
         self.unpair_chest((x, y, z));
@@ -9737,6 +9771,12 @@ impl Server {
                         _ => {}
                     }
                 }
+                (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
+                    // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
+                    if let Some(pos) = bedrock::read_item_frame_drop(&body) {
+                        self.take_from_frame(&addr, pos);
+                    }
+                }
                 (Stage::InGame, bedrock::ID_RESPAWN) => {
                     // Le joueur a cliqué sur « Réapparaître »
                     if bedrock::read_respawn_state(&body) == Some(bedrock::RESPAWN_CLIENT_READY) {
@@ -11069,6 +11109,7 @@ impl Server {
         self.load_mobs();
         self.import_actors();
         self.import_dimensions();
+        self.load_frames_taken();
         self.load_boats();
         self.load_pairs();
         self.load_weather();

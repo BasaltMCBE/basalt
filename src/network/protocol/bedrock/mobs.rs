@@ -437,6 +437,17 @@ pub fn level_event(event: i32, pos: (f32, f32, f32), data: i32) -> Vec<u8> {
 /// BlockActorData : les données d'un bloc changent (ici une cloche qui se met à sonner).
 pub const ID_BLOCK_ACTOR_DATA: u32 = 56;
 
+/// ItemFrameDropItem : le joueur frappe un cadre pour en retirer l'objet.
+pub const ID_ITEM_FRAME_DROP_ITEM: u32 = 71;
+/// Position du cadre frappé.
+pub fn read_item_frame_drop(body: &[u8]) -> Option<(i32, i32, i32)> {
+    let mut at = 0;
+    let x = super::codec::read_vari32(body, &mut at)?;
+    let y = super::codec::read_varu32(body, &mut at)? as i32;
+    let z = super::codec::read_vari32(body, &mut at)?;
+    Some((x, y, z))
+}
+
 /// BlockEvent : un bloc s'anime chez le joueur. Pour un coffre : sorte 1, donnée 1 (le
 /// couvercle s'ouvre) ou 0 (il se referme).
 pub const ID_BLOCK_EVENT: u32 = 26;

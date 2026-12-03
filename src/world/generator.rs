@@ -304,6 +304,7 @@ impl Palette {
                 .iter()
                 .map(|n| n.to_string())
                 .chain(super::structures::block_specs())
+                .chain(super::end::block_specs())
                 .map(|n| {
                     let state = or(&n, n.split('[').next().unwrap_or(&n));
                     (n, state)
@@ -412,6 +413,10 @@ pub struct Column {
     pub bells: Vec<(u8, i16, u8)>,
     /// Blocs de structure posés dans l'eau (escaliers d'une épave…) : ils gardent cette eau
     pub wet: Vec<(u8, i16, u8)>,
+    /// Cadres des structures qui portent une élytre (navires de l'End), tant qu'on ne l'a pas prise
+    pub frames: Vec<(u8, i16, u8)>,
+    /// Générateurs de monstres des structures (x local, y, z local, créature du jeu)
+    pub spawners: Vec<(u8, i16, u8, &'static str)>,
 }
 
 impl Column {
@@ -497,7 +502,7 @@ impl Column {
             sections.push(if palette.len() == 1 { Section::Uniform(palette[0]) } else { Section::Mixed { palette, index } });
         }
         let _ = air;
-        Column { sections, biome, biome_ids: None, chests: Vec::new(), beds: Vec::new(), bells: Vec::new(), wet: Vec::new() }
+        Column { sections, biome, biome_ids: None, chests: Vec::new(), beds: Vec::new(), bells: Vec::new(), wet: Vec::new(), frames: Vec::new(), spawners: Vec::new() }
     }
 }
 
@@ -578,6 +583,8 @@ pub struct Generator {
     pub seed: u64,
     pub blocks: Palette,
     vanilla: Option<super::vanilla::Vanilla>,
+    /// L'End : son relief et ses cités
+    end: Option<super::end::End>,
     /// Générateur d'un plugin, et son nom (gardé même s'il n'a pas pu être chargé)
     plugin: Option<std::sync::Arc<crate::plugin::generator::LuaGenerator>>,
     plugin_name: String,
@@ -693,6 +700,16 @@ impl Generator {
         self.vanilla.as_ref()
     }
 
+    /// Le générateur de l'End, pour un monde de ce type.
+    pub fn end(&self) -> Option<&super::end::End> {
+        self.end.as_ref()
+    }
+
+    /// Shulkers des cités de l'End posés dans ce chunk (rien ailleurs que dans l'End).
+    pub fn end_shulkers(&self, cx: i32, cz: i32) -> Vec<(i32, i32, i32)> {
+        self.end.as_ref().map(|e| e.shulkers(&self.blocks, cx, cz)).unwrap_or_default()
+    }
+
     /// Générateur de cette sorte, avec une graine.
     pub fn new(kind: Kind, seed: u64, blocks: Palette) -> Generator {
         Generator {
@@ -700,6 +717,7 @@ impl Generator {
             seed,
             blocks,
             vanilla: if kind == Kind::Vanilla { Some(super::vanilla::Vanilla::new(seed)) } else { None },
+            end: (kind == Kind::End).then(|| super::end::End::new(seed)),
             plugin: None,
             plugin_name: String::new(),
         }
@@ -778,6 +796,10 @@ impl Generator {
     pub fn spawn(&self) -> (i32, i32, i32) {
         if self.kind == Kind::Plugin {
             return self.plugin.as_ref().and_then(|p| p.spawn()).unwrap_or((8, 64, 8));
+        }
+        if self.kind == Kind::End {
+            let (x, y, z) = super::end::PLATFORM;
+            return (x, y, z);
         }
         match &self.vanilla {
             Some(v) => v.spawn(),
@@ -1001,72 +1023,8 @@ impl Generator {
             column.biome_ids = Some(vec![self.nether_biome(cx * 16 + 8, cz * 16 + 8); SECTIONS * 64]);
             return column;
         }
-        if self.kind == Kind::End {
-            let (stone, obsidian) = (named("end_stone", b.stone), named("obsidian", b.stone));
-            let shape = Perlin::new(self.seed ^ 0x454e);
-            for x in 0..16 {
-                for z in 0..16 {
-                    let (bx, bz) = (cx * 16 + x as i32, cz * 16 + z as i32);
-                    let (wx, wz) = (bx as f64, bz as f64);
-                    let far = (wx * wx + wz * wz).sqrt();
-                    let bump = shape.noise2(wx / 36.0, wz / 36.0);
-                    // L'île centrale : un disque bombé, plus épais au milieu
-                    let (top, thick) = if far < 130.0 {
-                        (58.0 + bump * 3.0, (1.0 - (far / 130.0).powi(2)) * 42.0 + bump * 5.0)
-                    } else if far > 700.0 {
-                        // Les îles lointaines
-                        let n = shape.noise2(wx / 95.0 + 50.0, wz / 95.0) + 0.3 * bump;
-                        (62.0 + bump * 4.0, (n - 0.38) * 110.0)
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    if thick > 0.5 {
-                        for y in (top - thick).floor().max(1.0) as i32..=top.floor() as i32 {
-                            blocks[at(x, z, y)] = stone;
-                        }
-                    }
-                    // Sur les îles lointaines : des plantes de chorus
-                    if far > 700.0 && thick > 6.0 && mix(self.seed, bx as i64, bz as i64, 31) % 55 == 0 {
-                        let tall = 2 + (mix(self.seed, bx as i64, bz as i64, 32) % 4) as i32;
-                        let base = top.floor() as i32 + 1;
-                        for y in base..base + tall {
-                            blocks[at(x, z, y)] = named("chorus_plant", stone);
-                        }
-                        blocks[at(x, z, base + tall)] = named("chorus_flower", stone);
-                    }
-                    // Au centre : la fontaine de roche mère (le portail de retour, éteint)
-                    if far < 3.6 {
-                        let base = (58.0 + shape.noise2(0.0, 0.0) * 3.0).floor() as i32 + 1;
-                        let ring = far > 2.5;
-                        for y in (top.floor() as i32 + 1).min(base)..base {
-                            blocks[at(x, z, y)] = b.bedrock;
-                        }
-                        blocks[at(x, z, base - 1)] = b.bedrock;
-                        if ring {
-                            blocks[at(x, z, base)] = b.bedrock;
-                        }
-                        if bx == 0 && bz == 0 {
-                            for y in base..base + 4 {
-                                blocks[at(x, z, y)] = b.bedrock;
-                            }
-                        }
-                    }
-                    // Les dix piliers d'obsidienne, en cercle autour du centre
-                    for i in 0..10 {
-                        let angle = i as f64 * std::f64::consts::TAU / 10.0;
-                        let (px, pz) = ((42.0 * angle.cos()).round(), (42.0 * angle.sin()).round());
-                        let radius = 2.0 + (i % 3) as f64;
-                        if (wx - px).powi(2) + (wz - pz).powi(2) <= radius * radius + 0.5 {
-                            for y in 40..=(76 + 3 * i) {
-                                blocks[at(x, z, y)] = obsidian;
-                            }
-                        }
-                    }
-                }
-            }
-            let mut column = Column::from_blocks(&blocks, b.air, Biome::Desert);
-            column.biome_ids = Some(vec![END_BIOME; SECTIONS * 64]);
-            return column;
+        if let Some(e) = &self.end {
+            return e.column(b, cx, cz);
         }
         for x in 0..16 {
             for z in 0..16 {
