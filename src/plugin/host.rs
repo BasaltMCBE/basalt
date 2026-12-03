@@ -76,6 +76,7 @@ pub struct PluginHost {
     listening: Vec<String>,
     /// La liste ci-dessus a-t-elle déjà été reçue du fil des plugins ?
     listening_known: bool,
+    commands_changed: bool,
 }
 
 /// Ce que le serveur peut savoir des plugins sans attendre leur fil.
@@ -85,13 +86,8 @@ fn catalog_of(m: &PluginManager) -> Catalog {
         plugins: m.plugins.iter().map(|p| (p.manifest.clone(), p.sandboxed())).collect(),
         commands: m.commands(),
         permissions: m.permissions(),
-        command_permissions: m
-            .plugins
-            .iter()
-            .flat_map(|p| p.manifest.commands.iter())
-            .filter_map(|c| c.permission.clone().map(|p| (c.name.clone(), p)))
-            .collect(),
-        command_decls: m.plugins.iter().flat_map(|p| p.manifest.commands.iter()).map(|c| (c.name.clone(), c.description.clone(), c.usage.clone())).collect(),
+        command_permissions: m.command_decls().into_iter().filter_map(|c| c.permission.clone().map(|p| (c.name.clone(), p))).collect(),
+        command_decls: m.command_decls().into_iter().map(|c| (c.name, c.description, c.usage)).collect(),
     }
 }
 
@@ -104,6 +100,9 @@ fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb
     while let Ok((id, job)) = jobs.recv() {
         let mut results = Vec::new();
         let mut catalog = None;
+        // (un plugin peut inscrire une commande ou en changer les arguments à tout moment :
+        // la fiche des commandes suit, et le serveur la renvoie aux joueurs)
+        let stamp = manager.commands_stamp();
         match job {
             Job::Load(info, constants) => {
                 manager.load_all(&info, &constants);
@@ -111,6 +110,7 @@ fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb
             }
             Job::Event(event, args, info, tick) => {
                 manager.set_info(&info, tick);
+                // (un plugin inscrit souvent ses commandes à sa mise en route : la fiche suit)
                 results = manager.dispatch(&event, &args);
             }
             Job::Fire(event, state, info, tick) => {
@@ -134,6 +134,9 @@ fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb
                 catalog = Some(catalog_of(&manager));
             }
             Job::Quit => break,
+        }
+        if catalog.is_none() && manager.commands_stamp() != stamp {
+            catalog = Some(catalog_of(&manager));
         }
         manager.clear_world();
         let actions = manager.take_actions();
@@ -169,6 +172,7 @@ impl PluginHost {
             tick: 0,
             listening: Vec::new(),
             listening_known: false,
+            commands_changed: false,
         };
         host.wait_for(0, Duration::from_secs(5));
         host
@@ -179,6 +183,7 @@ impl PluginHost {
         self.pending = self.pending.saturating_sub(1);
         self.actions.extend(d.actions);
         if let Some(c) = d.catalog {
+            self.commands_changed |= c.commands != self.catalog.commands || c.command_decls != self.catalog.command_decls || c.command_permissions != self.catalog.command_permissions;
             self.catalog = c;
         }
         if d.id != 0 {
@@ -422,6 +427,12 @@ impl PluginHost {
         let info = self.job_info();
         self.call(Job::Command(name.to_string(), args, sender.map(|s| s.to_string()), info, self.tick), WAIT_ANSWER);
         true
+    }
+
+    /// Les commandes des plugins ont-elles changé depuis le dernier appel ? (le serveur
+    /// renvoie alors leur liste aux joueurs connectés)
+    pub fn take_commands_changed(&mut self) -> bool {
+        std::mem::take(&mut self.commands_changed)
     }
 
     /// Permission exigée par une commande de plugin, d'après son plugin.yml.

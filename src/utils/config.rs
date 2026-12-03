@@ -116,6 +116,9 @@ pub struct Config {
     pub plugin_update_check: bool,
     /// Plugins dispensés du bac à sable (noms séparés par des virgules)
     pub plugin_trusted: String,
+    /// Serveurs de bases de données que les plugins protégés peuvent joindre, en plus de
+    /// cette machine (« hôte » ou « hôte:port », séparés par des virgules)
+    pub plugin_database_hosts: String,
     /// Mémoire maximale d'un plugin protégé, en Mo
     pub plugin_memory_mb: usize,
     pub timeout_secs: u64,
@@ -193,6 +196,7 @@ impl Default for Config {
             commands_in_game: true,
             plugin_update_check: true,
             plugin_trusted: String::new(),
+            plugin_database_hosts: String::new(),
             plugin_memory_mb: 64,
             timeout_secs: 10,
             test_transport: false,
@@ -253,6 +257,7 @@ const LEGACY: &[(&str, &str)] = &[
     ("plugin-sandbox", "plugins.sandbox"),
     ("plugin-trusted", "plugins.trusted"),
     ("plugin-memory-mb", "plugins.memory-mb"),
+    ("plugin-database-hosts", "plugins.database-hosts"),
     ("commands-in-game", "plugins.commands-in-game"),
     ("api-port", "api.port"),
     ("api-bind", "api.bind"),
@@ -386,6 +391,9 @@ plugins:
   trusted: []
   # Mémoire maximale d'un plugin protégé, en Mo
   memory-mb: 64
+  # Serveurs de bases de données (MySQL) que les plugins protégés peuvent joindre, en plus de
+  # cette machine : [db.exemple.fr, 10.0.0.5:3306]
+  database-hosts: []
   # Annonce les commandes des plugins au jeu (autocomplétion de /commande). Si le jeu se
   # déconnecte à l'entrée, mettez false le temps du diagnostic
   commands-in-game: true
@@ -538,7 +546,7 @@ fn truth(v: &str) -> Option<bool> {
 /// Valeur écrite dans basalt.yml : nombres, booléens et `auto` tels quels, le reste entre
 /// guillemets ; une liste (`plugins.trusted`) entre crochets.
 fn yml_value(key: &str, v: &str) -> String {
-    if key == "plugins.trusted" {
+    if key == "plugins.trusted" || key == "plugins.database-hosts" {
         let parts: Vec<String> = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
         return format!("[{}]", parts.join(", "));
     }
@@ -848,6 +856,7 @@ impl Config {
         c.plugin_update_check = on("plugins.check-updates", true);
         c.plugin_sandbox = on("plugins.sandbox", true);
         c.plugin_trusted = text_of("plugins.trusted", "");
+        c.plugin_database_hosts = text_of("plugins.database-hosts", "");
         c.plugin_memory_mb = map.get("plugins.memory-mb").and_then(|v| v.parse().ok()).unwrap_or(64);
         macro_rules! num {
             ($key:literal, $field:ident) => {

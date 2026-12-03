@@ -1264,6 +1264,7 @@ impl Server {
         // Les joueurs entrent par NetherNet. Le transport de test (TCP, cette machine
         // seulement) ne s'ouvre que par programme, pour les tests de bout en bout.
         let rak = if cfg.test_transport { LocalServer::bind_local(cfg.max_players as usize + 32)? } else { LocalServer::off() };
+        crate::plugin::set_database_hosts(&cfg.plugin_database_hosts);
         let plugins = PluginHost::new(Path::new(&cfg.plugins_dir), Path::new(&cfg.plugin_data_dir), cfg.plugin_sandbox, &cfg.plugin_trusted, cfg.plugin_memory_mb);
         let (locate_tx, locate_rx) = std::sync::mpsc::channel();
         bedrock::COMPRESS.store(cfg.network_compression, std::sync::atomic::Ordering::Relaxed);
@@ -2798,7 +2799,16 @@ impl Server {
     fn apply_actions(&mut self) {
         let mut modified = false;
         let back = self.realm.clone();
-        for a in self.plugins.take_actions() {
+        let actions = self.plugins.take_actions();
+        // Un plugin a inscrit une commande ou changé ses arguments : les joueurs connectés
+        // reçoivent la nouvelle liste (sinon le jeu proposerait l'ancienne jusqu'à leur retour)
+        if self.plugins.take_commands_changed() {
+            let online: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.stage == Stage::InGame && c.joined).map(|(a, _)| *a).collect();
+            for addr in online {
+                self.send_commands(&addr);
+            }
+        }
+        for a in actions {
             // Une action sur un joueur se fait dans son monde ; les blocs et les PNJ des
             // plugins sont ceux du monde principal
             // …sauf si le plugin a visé un autre monde (`server.getWorld(nom)`)

@@ -639,7 +639,10 @@ mod tests {
         let (mut a, mut b) = (Crypt::new(key), Crypt::new(key));
         for message in [&b"premier"[..], &[0u8; 1000][..], &b"x"[..]] {
             let sealed = a.seal(message);
-            assert_ne!(&sealed[..message.len()], message);
+            // (un message d'un seul octet peut, une fois sur 256, garder sa valeur une fois chiffré)
+            if message.len() >= 4 {
+                assert_ne!(&sealed[..message.len()], message);
+            }
             assert_eq!(b.open(&sealed).unwrap(), message);
         }
         // Un message altéré ou rejoué est refusé

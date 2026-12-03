@@ -198,8 +198,6 @@ function Event:getEventName() end
 function Event:isCancelled() end
 function Event:cancel() end
 function Event:uncancel() end
----@param annule boolean
-function Event:setCancelled(annule) end
 ---@return boolean
 function Event:isCancellable() end
 ---@return Player
@@ -685,3 +683,190 @@ function Player:isOnGround() end
 ---@param sorte? string
 ---@return Creature[]
 function World:getEntities(sorte) end
+
+---@class Database
+local Database = {}
+--- Les lignes trouvées : une liste de tables, une clé par colonne.
+---@param sql string
+---@param ... string|number|boolean|nil valeurs des « ? »
+---@return table[]
+function Database:query(sql, ...) end
+--- La première ligne trouvée, ou nil.
+---@param sql string
+---@return table|nil
+function Database:queryOne(sql, ...) end
+--- INSERT, UPDATE, DELETE, CREATE… Rend les lignes changées et le dernier identifiant inséré.
+---@param sql string
+---@return integer changees, integer identifiant
+function Database:execute(sql, ...) end
+--- Plusieurs écritures d'un bloc : tout, ou rien si la fonction échoue.
+---@param travail fun(db: Database)
+function Database:transaction(travail) end
+function Database:close() end
+
+server.database = {}
+--- Ouvre (ou crée) la base SQLite plugin_data/<plugin>/<nom>.db.
+---@param nom? string
+---@return Database
+function server.database.sqlite(nom) end
+
+--- Se connecte à un serveur MySQL ou MariaDB (mêmes fonctions que SQLite).
+---@param options { host?: string, port?: integer, user: string, password?: string, database?: string }
+---@return Database
+function server.database.mysql(options) end
+
+---@class MongoCollection
+local MongoCollection = {}
+---@param filtre? table
+---@param options? { limit?: integer, skip?: integer, sort?: table, fields?: table }
+---@return table[]
+function MongoCollection:find(filtre, options) end
+---@return table|nil
+function MongoCollection:findOne(filtre, options) end
+---@param document table un document, ou une liste de documents
+---@return integer
+function MongoCollection:insert(document) end
+---@param filtre table
+---@param changement table
+---@param options? { upsert?: boolean, multi?: boolean }
+---@return integer trouves, integer modifies
+function MongoCollection:update(filtre, changement, options) end
+---@param filtre table
+---@param options? { multi?: boolean }
+---@return integer
+function MongoCollection:delete(filtre, options) end
+---@param filtre? table
+---@return integer
+function MongoCollection:count(filtre) end
+
+---@class MongoDb
+local MongoDb = {}
+---@param nom string
+---@return MongoCollection
+function MongoDb:collection(nom) end
+function MongoDb:close() end
+
+--- Se connecte à un serveur MongoDB.
+---@param options { host?: string, port?: integer, database: string, user?: string, password?: string, authSource?: string }
+---@return MongoDb
+function server.database.mongodb(options) end
+--- Valeur « null » d'un champ MongoDB.
+server.database.null = {}
+--- Identifiant d'un document, à partir de ses 24 chiffres hexadécimaux.
+---@param hex string
+function server.database.objectId(hex) end
+
+--- Lance une fonction dans une coroutine du serveur : ses requêtes à MySQL ou MongoDB
+--- n'attendent pas sur place.
+---@param fonction function
+function server.async(fonction, ...) end
+
+--- Crée une classe ; `class(Parente)` en hérite. `init` est appelée à la création
+--- (`Classe(...)`), `Classe.super` est la classe parente, `objet:is(Classe)` teste l'appartenance.
+---@param parente? table
+---@return table
+function class(parente) end
+
+---@class PluginBase
+PluginBase = {}
+function PluginBase:onLoad() end
+function PluginBase:onEnable() end
+function PluginBase:onDisable() end
+---@return string
+function PluginBase:getName() end
+---@return { getName: fun(): string, getVersion: fun(): string, getDescription: fun(): string, getAuthors: fun(): string[], getWebsite: fun(): string }
+function PluginBase:getDescription() end
+---@return { info: fun(self, texte: string), notice: fun(self, texte: string), debug: fun(self, texte: string), warning: fun(self, texte: string), error: fun(self, texte: string), critical: fun(self, texte: string) }
+function PluginBase:getLogger() end
+function PluginBase:getServer() end
+---@return { scheduleDelayedTask: fun(self, tache: function, ticks: integer), scheduleRepeatingTask: fun(self, tache: function, ticks: integer) }
+function PluginBase:getScheduler() end
+---@return string
+function PluginBase:getDataFolder() end
+---@return { get: fun(self, cle: string, defaut?: any): any, getNested: fun(self, chemin: string, defaut?: any): any, exists: fun(self, cle: string): boolean, getAll: fun(self): table }
+function PluginBase:getConfig() end
+function PluginBase:reloadConfig() end
+function PluginBase:saveDefaultConfig() end
+---@param ecouteur? table
+function PluginBase:registerEvents(ecouteur) end
+--- L'objet du plugin.
+---@return PluginBase
+function PluginBase.getInstance() end
+
+--- Classe de base des écouteurs : `local Accueil = class(Listener)`, puis des méthodes
+--- `on…(event)`, et `registerEvents(Accueil(...), plugin)`.
+---@class Listener
+Listener = {}
+
+---@class ArgSpec
+local ArgSpec = {}
+--- Rend l'argument facultatif.
+---@return ArgSpec
+function ArgSpec:optional() end
+
+Arg = {}
+---@param nom string
+---@return ArgSpec
+function Arg.string(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.int(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.float(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.player(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.text(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.block(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.item(nom) end
+---@param nom string
+---@return ArgSpec
+function Arg.biome(nom) end
+---@param nom string
+---@param choix string[]
+---@return ArgSpec
+function Arg.enum(nom, choix) end
+
+--- Classe de base des commandes : `local Soin = class(Command)`.
+---@class Command
+Command = {}
+---@param nom string
+---@param description? string
+function Command:init(nom, description) end
+---@param permission string
+---@param defaut? "op"|"true"|"false"|"notop"
+function Command:setPermission(permission, defaut) end
+--- Une forme de la commande : ses arguments dans l'ordre.
+---@param ... ArgSpec
+function Command:addOverload(...) end
+---@param sender Player|table le joueur, ou la console
+---@param args table arguments par leur nom ; `args.raw` : les mots tapés
+function Command:execute(sender, args) end
+---@return string
+function Command:getName() end
+---@return string
+function Command:getUsage() end
+--- Inscrit une commande.
+---@param commande Command
+function PluginBase:registerCommand(commande) end
+
+--- Crée un type d'argument : ce que le jeu propose, et la fonction qui transforme le mot tapé.
+---@param definition { base?: string, choices?: string[], parse?: fun(mot: any, sender: any): any }
+---@return fun(nom: string): ArgSpec
+function Arg.type(definition) end
+
+---@class ArgType
+---@overload fun(nom: string): ArgSpec
+local ArgType = {}
+--- Remplace les choix du type dans toutes les commandes qui l'emploient.
+---@param choix string[]
+function ArgType:setChoices(choix) end
+---@return string[]|nil
+function ArgType:getChoices() end
