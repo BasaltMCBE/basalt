@@ -20,6 +20,7 @@ local real_load = load
 -- `string` est la sienne (c'est aussi celle des méthodes `nom:find(...)`), et un plugin qui
 -- y mettrait un faux `find` ne doit pas tromper les contrôles ci-dessous.
 local s_find, s_match, s_gsub, s_gmatch, s_sub, s_lower = string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower
+local s_pack, s_unpack, m_type = string.pack, string.unpack, math.type
 
 -- Nom de fichier donné par le plugin -> chemin sous `base`, ou nil s'il en sort
 local function inside(base, name)
@@ -316,11 +317,18 @@ function server.entities.create(name, values)
   create_entity(name, rest)
 end
 -- Faire apparaître une créature, du jeu ou créée par un plugin
+-- Rend la créature : ses ordres (teleport, follow, rideOn, setRider, setPersistent, remove…)
+-- sont utilisables tout de suite. Ses valeurs sont celles demandées ; pour sa vie ou sa
+-- position réelles, passez par monde:getEntities() ou par un événement.
+local spawn_ticket = 0
+local spawned
 function server.entities.spawn(name, x, y, z)
   if type(name) ~= "string" or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
     error("server.entities.spawn(nom, x, y, z)", 2)
   end
-  modify("spawn-entity", name, "", x .. "\t" .. y .. "\t" .. z)
+  spawn_ticket = spawn_ticket - 1
+  modify("spawn-entity", name, string.format("%d", spawn_ticket), x .. "\t" .. y .. "\t" .. z)
+  return spawned(spawn_ticket, name, x, y, z)
 end
 -- Tirer un projectile : une entité du jeu (« minecraft:arrow ») lancée d'un point dans une direction
 function server.entities.shoot(name, x, y, z, dx, dy, dz, options)
@@ -438,7 +446,18 @@ local function labelled(item, options, usage)
   for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
     lore[#lore + 1] = clean(line)
   end
-  return item .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+  -- Enchantements : { sharpness = 3, unbreaking = 1 } (noms du jeu, niveau de 1 à 31)
+  local enchants = {}
+  if options.enchants ~= nil then
+    if type(options.enchants) ~= "table" then error(usage .. " : enchants est une table, par exemple { sharpness = 3 }", 3) end
+    for name, level in pairs(options.enchants) do
+      if type(name) == "string" and name:match("^[%l_]+$") then
+        enchants[#enchants + 1] = name .. "=" .. math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+      end
+    end
+    table.sort(enchants)
+  end
+  return item .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31") .. "\t" .. table.concat(enchants, ",")
 end
 -- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
 -- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
@@ -446,6 +465,122 @@ function Player:give(item, count, options) pdo(self.name, "give", labelled(tostr
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
+-- Particule visible de ce joueur seulement : joueur:spawnParticle("minecraft:heart_particle") à
+-- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources.
+function Player:spawnParticle(name, x, y, z)
+  if type(name) ~= "string" or name == "" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+  if x == nil then
+    local px, py, pz = self:getPosition()
+    x, y, z = px, py, pz
+  end
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+  pdo(self.name, "particle", name, x, y, z)
+end
+-- Son entendu de ce joueur seulement : joueur:playSound("random.orb"), avec au besoin le volume
+-- (1), la hauteur (1) et l'endroit (là où il est). Les noms sont ceux des packs de ressources.
+function Player:playSound(name, volume, pitch, x, y, z)
+  if type(name) ~= "string" or name == "" then error("joueur:playSound(nom, volume, hauteur, x, y, z)", 2) end
+  volume, pitch = tonumber(volume) or 1, tonumber(pitch) or 1
+  if type(x) == "number" and type(y) == "number" and type(z) == "number" then
+    pdo(self.name, "sound", name, volume, pitch, x, y, z)
+  else
+    pdo(self.name, "sound", name, volume, pitch)
+  end
+end
+-- Titre au milieu de l'écran : joueur:sendTitle("Bienvenue", "sur le serveur"), et au besoin les
+-- durées en secondes : { fadeIn = 0.5, stay = 3.5, fadeOut = 1 }
+function Player:sendTitle(title, subtitle, times)
+  if type(title) ~= "string" then error("joueur:sendTitle(titre, sous-titre, durées)", 2) end
+  times = type(times) == "table" and times or {}
+  local ticks = function(v, default) return math.floor((tonumber(v) or default) * 20 + 0.5) end
+  local text = (title:gsub("[\t\r\n]", " ")) .. "\t" .. (tostring(subtitle or ""):gsub("[\t\r\n]", " "))
+  pdo(self.name, "title", text, ticks(times.fadeIn, 0.5), ticks(times.stay, 3.5), ticks(times.fadeOut, 1))
+end
+-- Texte au-dessus de la barre d'objets : joueur:sendActionBar("+5 pièces")
+function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):gsub("[\t\r\n]", " "))) end
+-- Efface le titre affiché
+function Player:clearTitle() pdo(self.name, "cleartitle", "") end
+-- Armure portée : joueur:getArmor() rend { helmet = "minecraft:iron_helmet", chestplate = "", … }
+-- (texte vide : rien dans la case)
+local armor_slots = { helmet = 0, chestplate = 1, leggings = 2, boots = 3 }
+function Player:getArmor()
+  local raw = pget(self.name, "armor") or "\n\n\n"
+  local parts = {}
+  for piece in (raw .. "\n"):gmatch("(.-)\n") do parts[#parts + 1] = piece end
+  return { helmet = parts[1] or "", chestplate = parts[2] or "", leggings = parts[3] or "", boots = parts[4] or "" }
+end
+-- Pose une pièce d'armure : joueur:setArmor("helmet", "minecraft:golden_helmet", { name = "§6Couronne" }) ;
+-- sans objet, la case se vide. Cases : helmet, chestplate, leggings, boots. Ce qui s'y trouvait
+-- est remplacé.
+function Player:setArmor(slot, item, options)
+  local index = armor_slots[tostring(slot)]
+  if not index then error("joueur:setArmor(\"helmet\" | \"chestplate\" | \"leggings\" | \"boots\", objet, options)", 2) end
+  pdo(self.name, "armor", labelled(item and tostring(item) or "", options, "joueur:setArmor(case, objet, options)"), index)
+end
+-- Taille du joueur à l'écran : joueur:setScale(0.5) le rend deux fois plus petit, 1 le remet
+-- à sa taille (de 0,1 à 10). Sa zone de coups suit sa taille ; sa portée ne change pas.
+function Player:setScale(scale)
+  if type(scale) ~= "number" or scale <= 0 then error("joueur:setScale(nombre positif)", 2) end
+  pdo(self.name, "scale", "", scale)
+end
+-- Tableau sur le côté de l'écran : joueur:setSidebar("§6Mon serveur", { "Pièces : 12", "Rang : VIP" })
+-- (15 lignes au plus, toutes différentes) ; joueur:clearSidebar() le retire.
+function Player:setSidebar(title, lines)
+  if type(title) ~= "string" or type(lines) ~= "table" then error("joueur:setSidebar(titre, lignes)", 2) end
+  local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
+  local parts = { clean(title) }
+  for i = 1, math.min(#lines, 15) do parts[#parts + 1] = clean(lines[i]) end
+  pdo(self.name, "sidebar", table.concat(parts, "\t"))
+end
+function Player:clearSidebar() pdo(self.name, "clearsidebar", "") end
+-- Barre en haut de l'écran : joueur:setBossBar("§dÉvénement", 0.75, "purple") — remplissage de
+-- 0 à 1, couleur parmi pink, blue, red, green, yellow, purple, white. joueur:clearBossBar() la retire.
+local boss_colors = { pink = 0, blue = 1, red = 2, green = 3, yellow = 4, purple = 5, white = 6 }
+function Player:setBossBar(title, progress, color)
+  if type(title) ~= "string" then error("joueur:setBossBar(titre, remplissage, couleur)", 2) end
+  local c = boss_colors[tostring(color or "purple")]
+  if not c then error("joueur:setBossBar : couleur parmi pink, blue, red, green, yellow, purple, white", 2) end
+  pdo(self.name, "bossbar", (title:gsub("[%c]", " ")), tonumber(progress) or 1, c)
+end
+function Player:clearBossBar() pdo(self.name, "clearbossbar", "") end
+-- Apparence. Les fichiers sont dans resources/ du plugin :
+--   joueur:setSkin("roi")              resources/skins/roi.png (64 × 32, 64 × 64 ou 128 × 128)
+--   joueur:setSkin("roi", { slim = true })   bras fins
+--   une forme resources/skins/roi.geo.json à côté de l'image donne un personnage sur mesure
+--   joueur:setCape("rouge")            resources/capes/rouge.png (64 × 32)
+--   joueur:resetSkin()                 rend au joueur le skin et la cape de son jeu
+local function look_file(folder, name, usage)
+  if type(name) ~= "string" or not name:match("^[%w_%-]+$") or #name > 64 then
+    error(usage .. " : nom fait de lettres, chiffres, _ et - (le fichier, sans .png)", 3)
+  end
+  return res .. "/" .. folder .. "/" .. name
+end
+function Player:setSkin(name, options)
+  if options ~= nil and type(options) ~= "table" then error("joueur:setSkin(nom, { slim = true })", 2) end
+  pdo(self.name, "skin", look_file("skins", name, "joueur:setSkin(nom)"), (options and options.slim) and 1 or 0)
+end
+function Player:setCape(name) pdo(self.name, "cape", look_file("capes", name, "joueur:setCape(nom)")) end
+function Player:resetSkin() pdo(self.name, "resetskin", "") end
+-- Pièces ajoutées au skin du joueur, sans le remplacer : chapeau, ailes, queue…
+--   joueur:addSkinPart("ailes")      resources/parts/ailes.png et ailes.geo.json
+--   joueur:removeSkinPart("ailes")   joueur:clearSkinParts()
+-- Dans la forme de la pièce, chaque os s'accroche à un os du personnage par son champ
+-- « parent » : head, body, leftArm, rightArm, leftLeg, rightLeg. Huit pièces au plus.
+-- Le skin doit être un skin ordinaire de 64 × 64 : joueur:canWearSkinParts() le dit (faux
+-- pour un skin du créateur de personnage ou de la boutique ; donnez-lui d'abord un skin
+-- avec joueur:setSkin).
+function Player:addSkinPart(name) pdo(self.name, "part", look_file("parts", name, "joueur:addSkinPart(nom)")) end
+function Player:removeSkinPart(name) pdo(self.name, "unpart", look_file("parts", name, "joueur:removeSkinPart(nom)")) end
+function Player:clearSkinParts() pdo(self.name, "noparts", "") end
+function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true end
+-- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
+-- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
+function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- En selle sur une créature, ou dans un bateau
+function Player:isRiding() return pget(self.name, "riding") == true end
+-- En vol (créatif ou spectateur), et les pieds sur un bloc
+function Player:isFlying() return pget(self.name, "flying") == true end
+function Player:isOnGround() return pget(self.name, "on_ground") == true end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
 -- Angle vertical du regard : négatif vers le haut, positif vers le bas.
@@ -632,6 +767,355 @@ local function data_file(name, what)
   return name .. ".data"
 end
 
+-- Base de données SQLite : un fichier plugin_data/<plugin>/<nom>.db
+--   local db = server.database.sqlite("joueurs")
+--   db:execute("CREATE TABLE IF NOT EXISTS argent (pseudo TEXT PRIMARY KEY, solde INTEGER)")
+--   db:execute("INSERT OR REPLACE INTO argent VALUES (?, ?)", "Steve", 120)
+--   for _, ligne in ipairs(db:query("SELECT pseudo, solde FROM argent ORDER BY solde DESC LIMIT ?", 10)) do
+--     print(ligne.pseudo, ligne.solde)
+--   end
+-- Les valeurs passent toujours par des « ? », jamais collées dans le texte de la requête.
+-- Une erreur SQL arrête l'appel (elle s'attrape avec pcall).
+local sql_open, sql_run, sql_close, mysql_open = server._sqlopen, server._sqlrun, server._sqlclose, server._mysqlopen
+local db_submit, db_take = server._dbsubmit, server._dbtake
+server._sqlopen, server._sqlrun, server._sqlclose, server._mysqlopen, server._dbsubmit, server._dbtake = nil, nil, nil, nil, nil, nil
+-- Requêtes sans attente. Chaque écouteur, commande ou minuterie du plugin tourne dans sa
+-- propre coroutine (voir la fin de ce préambule). Une requête à MySQL ou à MongoDB y part
+-- vers le fil de la connexion, et la coroutine se met en pause : le plugin continue de
+-- traiter les autres événements, puis la coroutine reprend, à la ligne suivante, quand la
+-- réponse est là. Le code s'écrit donc comme s'il attendait, sans rien bloquer.
+-- Hors de ces coroutines (au chargement du plugin, ou dans une coroutine du plugin lui-même),
+-- la requête attend sa réponse sur place.
+local co_running, co_yield, co_yieldable = coroutine.running, coroutine.yield, coroutine.isyieldable
+local own_coroutines = setmetatable({}, { __mode = "k" })
+local db_waiters = {}
+local function pausable()
+  local co = co_running()
+  return own_coroutines[co] and co_yieldable() and co or nil
+end
+-- Reprend une coroutine en pause ; son erreur éventuelle est journalisée (définie à la fin)
+local wake
+local function db_exchange(db, a, b)
+  local co = pausable()
+  if co then
+    local ticket = db_submit(db.handle, a, b)
+    local kind = s_sub(ticket, 1, 1)
+    if kind == "T" then
+      db_waiters[ticket] = co
+      return co_yield()
+    elseif kind == "E" then
+      return ticket
+    end
+  end
+  return sql_run(db.handle, a, b)
+end
+-- Une transaction réserve la base : les requêtes des autres coroutines attendent sa fin, pour
+-- ne pas se glisser entre son début et sa validation.
+local function db_reserve(db, level)
+  local me = co_running()
+  while db.owner and db.owner ~= me do
+    local co = pausable()
+    if not co then error("cette base est occupée par une transaction en cours", level + 1) end
+    db.queue = db.queue or {}
+    db.queue[#db.queue + 1] = co
+    co_yield()
+  end
+end
+local function db_release(db)
+  db.owner = nil
+  local queue = db.queue
+  db.queue = nil
+  if queue then
+    for _, co in ipairs(queue) do wake(co) end
+  end
+end
+local Database = {}
+Database.__index = Database
+Database.__name = "Database"
+server.database = {}
+function server.database.sqlite(name)
+  if name == nil then name = "donnees" end
+  if type(name) ~= "string" or not s_match(name, "^[%w_%-]+$") or #name > 64 then
+    error("server.database.sqlite(nom) : nom fait de lettres, chiffres, _ et -", 2)
+  end
+  local r = sql_open(data .. name .. ".db")
+  if s_sub(r, 1, 1) ~= "H" then error("server.database.sqlite : " .. s_sub(r, 2), 2) end
+  return setmetatable({ handle = s_sub(r, 2), kind = "sqlite", name = name }, Database)
+end
+-- Base MySQL ou MariaDB, pour des données partagées entre plusieurs serveurs :
+--   local db = server.database.mysql({ host = "127.0.0.1", user = "basalt", password = "…", database = "jeu" })
+-- Mêmes fonctions que SQLite (query, queryOne, execute, transaction, close). L'appel attend la
+-- réponse du serveur de bases de données : gardez les requêtes courtes.
+function server.database.mysql(options)
+  if type(options) ~= "table" or type(options.user) ~= "string" then
+    error("server.database.mysql({ host = ..., port = 3306, user = ..., password = ..., database = ... })", 2)
+  end
+  local port = math.tointeger(options.port or 3306)
+  if not port or port < 1 or port > 65535 then error("server.database.mysql : port invalide", 2) end
+  local r = mysql_open(tostring(options.host or "127.0.0.1"), tostring(port), options.user, tostring(options.password or ""), tostring(options.database or ""))
+  if s_sub(r, 1, 1) ~= "H" then error("server.database.mysql : " .. s_sub(r, 2), 2) end
+  return setmetatable({ handle = s_sub(r, 2), kind = "mysql", name = tostring(options.database or "") }, Database)
+end
+local function sql_values(...)
+  local parts = {}
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    local t = type(v)
+    if v == nil then parts[i] = "n"
+    elseif t == "boolean" then parts[i] = s_pack("<c1i8", "i", v and 1 or 0)
+    elseif t == "number" and m_type(v) == "integer" then parts[i] = s_pack("<c1i8", "i", v)
+    elseif t == "number" then parts[i] = s_pack("<c1d", "d", v)
+    elseif t == "string" then parts[i] = s_pack("<c1s4", "s", v)
+    else error("valeur n° " .. i .. " : nombre, texte, booléen ou nil attendu (reçu : " .. t .. ")", 4) end
+  end
+  return table.concat(parts)
+end
+local function sql_call(self, sql, ...)
+  if getmetatable(self) ~= Database then error("appelez db:query(...) ou db:execute(...), avec deux-points", 3) end
+  if not self.handle then error("cette base est fermée", 3) end
+  if type(sql) ~= "string" then error("l'instruction SQL doit être un texte", 3) end
+  local values = sql_values(...)
+  db_reserve(self, 3)
+  local r = db_exchange(self, sql, values)
+  if s_sub(r, 1, 1) ~= "R" then error((self.kind == "mysql" and "MySQL : " or "SQLite : ") .. s_sub(r, 2), 3) end
+  local changes, rowid, columns, at = s_unpack("<i8i8I4", r, 2)
+  local names = {}
+  for c = 1, columns do names[c], at = s_unpack("<s4", r, at) end
+  local count
+  count, at = s_unpack("<I4", r, at)
+  local rows = {}
+  for n = 1, count do
+    local row = {}
+    for c = 1, columns do
+      local kind = s_sub(r, at, at)
+      at = at + 1
+      if kind == "i" then row[names[c]], at = s_unpack("<i8", r, at)
+      elseif kind == "d" then row[names[c]], at = s_unpack("<d", r, at)
+      elseif kind == "s" then row[names[c]], at = s_unpack("<s4", r, at) end
+    end
+    rows[n] = row
+  end
+  return rows, changes, rowid
+end
+-- Les lignes trouvées : une liste de tables, une clé par colonne (une valeur NULL est absente)
+function Database:query(sql, ...) return (sql_call(self, sql, ...)) end
+-- La première ligne trouvée, ou nil
+function Database:queryOne(sql, ...) return sql_call(self, sql, ...)[1] end
+-- Pour INSERT, UPDATE, DELETE, CREATE… : rend le nombre de lignes changées et l'identifiant
+-- de la dernière ligne insérée
+function Database:execute(sql, ...)
+  local _, changes, rowid = sql_call(self, sql, ...)
+  return changes, rowid
+end
+-- Plusieurs écritures d'un bloc : tout est enregistré, ou rien si la fonction échoue.
+-- Beaucoup plus rapide qu'une suite d'écritures séparées.
+function Database:transaction(work)
+  if type(work) ~= "function" then error("db:transaction(function(db) ... end)", 2) end
+  db_reserve(self, 2)
+  if self.owner then error("db:transaction : une transaction est déjà en cours ici", 2) end
+  self.owner = co_running()
+  local started, why = pcall(sql_call, self, self.kind == "mysql" and "START TRANSACTION" or "BEGIN")
+  if not started then
+    db_release(self)
+    error(why, 0)
+  end
+  local ok, err = pcall(work, self)
+  local saved, save_err = pcall(sql_call, self, ok and "COMMIT" or "ROLLBACK")
+  db_release(self)
+  if not ok then error(err, 0) end
+  if not saved then error(save_err, 0) end
+end
+function Database:close()
+  if self.handle then sql_close(self.handle) end
+  self.handle = nil
+end
+
+-- Base MongoDB : des documents (tables Lua) rangés par collections.
+--   local db = server.database.mongodb({ host = "127.0.0.1", database = "jeu", user = "basalt", password = "…" })
+--   local joueurs = db:collection("joueurs")
+--   joueurs:insert({ pseudo = "Steve", points = 3 })
+--   joueurs:update({ pseudo = "Steve" }, { ["$inc"] = { points = 1 } }, { upsert = true })
+--   for _, j in ipairs(joueurs:find({ points = { ["$gte"] = 3 } }, { sort = { points = -1 }, limit = 10 })) do … end
+-- Une table Lua dont les clés sont 1, 2, 3… devient une liste, toute autre un document ; une
+-- table vide est un document. Pour un champ à « null », donnez server.database.null.
+local mongo_open = server._mongoopen
+server._mongoopen = nil
+local s_rep, s_format, s_byte, s_char = string.rep, string.format, string.byte, string.char
+local t_concat = table.concat
+local ObjectId = {}
+ObjectId.__index = ObjectId
+ObjectId.__name = "ObjectId"
+ObjectId.__tostring = function(self) return self.hex end
+ObjectId.__eq = function(a, b) return a.hex == b.hex end
+server.database.null = setmetatable({}, { __tostring = function() return "null" end })
+-- Identifiant d'un document (son champ _id), à partir de ses 24 chiffres hexadécimaux
+function server.database.objectId(hex)
+  if type(hex) ~= "string" or not s_match(hex, "^%x+$") or #hex ~= 24 then error("server.database.objectId(texte) : 24 chiffres hexadécimaux", 2) end
+  return setmetatable({ hex = s_lower(hex) }, ObjectId)
+end
+local bson_doc
+local function bson_element(key, v, depth)
+  key = tostring(key)
+  if s_find(key, "\0", 1, true) then error("nom de champ invalide", 0) end
+  local t = type(v)
+  if t == "string" then return "\2" .. key .. "\0" .. s_pack("<i4", #v + 1) .. v .. "\0" end
+  if t == "boolean" then return "\8" .. key .. "\0" .. (v and "\1" or "\0") end
+  if t == "number" then
+    if m_type(v) == "integer" then
+      if v >= -2147483648 and v <= 2147483647 then return "\16" .. key .. "\0" .. s_pack("<i4", v) end
+      return "\18" .. key .. "\0" .. s_pack("<i8", v)
+    end
+    return "\1" .. key .. "\0" .. s_pack("<d", v)
+  end
+  if t == "table" then
+    if v == server.database.null then return "\10" .. key .. "\0" end
+    if getmetatable(v) == ObjectId then
+      return "\7" .. key .. "\0" .. (s_gsub(v.hex, "%x%x", function(pair) return s_char(tonumber(pair, 16)) end))
+    end
+    if depth > 32 then error("document trop imbriqué", 0) end
+    local n = #v
+    if n > 0 and next(v, n) == nil then
+      local parts = {}
+      for i = 1, n do parts[i] = bson_element(i - 1, v[i], depth + 1) end
+      local body = t_concat(parts)
+      return "\4" .. key .. "\0" .. s_pack("<i4", #body + 5) .. body .. "\0"
+    end
+    return "\3" .. key .. "\0" .. bson_doc(v, depth + 1)
+  end
+  error("champ « " .. key .. " » : valeur de type " .. t .. " impossible à enregistrer", 0)
+end
+bson_doc = function(doc, depth)
+  local parts = {}
+  for k, v in pairs(doc) do parts[#parts + 1] = bson_element(k, v, depth) end
+  local body = t_concat(parts)
+  return s_pack("<i4", #body + 5) .. body .. "\0"
+end
+-- Une commande : ses champs dans l'ordre donné (le serveur lit le premier comme son nom)
+local function bson_command(...)
+  local parts = {}
+  for i = 1, select("#", ...), 2 do
+    local k, v = select(i, ...)
+    if v ~= nil then parts[#parts + 1] = bson_element(k, v, 0) end
+  end
+  local body = t_concat(parts)
+  return s_pack("<i4", #body + 5) .. body .. "\0"
+end
+local function bson_read(text, at, as_list)
+  local out = {}
+  local stop = at + s_unpack("<i4", text, at) - 1
+  at = at + 4
+  while at < stop do
+    local kind = s_byte(text, at)
+    local key, after = s_unpack("z", text, at + 1)
+    at = after
+    local v
+    if kind == 1 then v, at = s_unpack("<d", text, at)
+    elseif kind == 2 or kind == 13 or kind == 14 then
+      local len = s_unpack("<i4", text, at)
+      v = s_sub(text, at + 4, at + 2 + len)
+      at = at + 4 + len
+    elseif kind == 3 or kind == 4 then
+      v = bson_read(text, at, kind == 4)
+      at = at + s_unpack("<i4", text, at)
+    elseif kind == 5 then
+      local len = s_unpack("<i4", text, at)
+      v = s_sub(text, at + 5, at + 4 + len)
+      at = at + 5 + len
+    elseif kind == 7 then
+      v = setmetatable({ hex = (s_gsub(s_sub(text, at, at + 11), ".", function(c) return s_format("%02x", s_byte(c)) end)) }, ObjectId)
+      at = at + 12
+    elseif kind == 8 then v = s_byte(text, at) ~= 0; at = at + 1
+    elseif kind == 9 or kind == 17 or kind == 18 then v, at = s_unpack("<i8", text, at)
+    elseif kind == 16 then v, at = s_unpack("<i4", text, at)
+    elseif kind == 19 then at = at + 16
+    elseif kind == 10 or kind == 6 or kind == 255 or kind == 127 then v = nil
+    else error("réponse MongoDB illisible (type " .. kind .. ")", 0) end
+    if as_list then out[#out + 1] = v else out[key] = v end
+  end
+  return out
+end
+local MongoDb, Collection = {}, {}
+MongoDb.__index, MongoDb.__name = MongoDb, "MongoDb"
+Collection.__index, Collection.__name = Collection, "Collection"
+function server.database.mongodb(options)
+  if type(options) ~= "table" or type(options.database) ~= "string" or options.database == "" then
+    error("server.database.mongodb({ host = ..., port = 27017, database = ..., user = ..., password = ... })", 2)
+  end
+  local port = math.tointeger(options.port or 27017)
+  if not port or port < 1 or port > 65535 then error("server.database.mongodb : port invalide", 2) end
+  local r = mongo_open(tostring(options.host or "127.0.0.1"), tostring(port), tostring(options.user or ""), tostring(options.password or ""), tostring(options.authSource or "admin"))
+  if s_sub(r, 1, 1) ~= "H" then error("server.database.mongodb : " .. s_sub(r, 2), 2) end
+  return setmetatable({ handle = s_sub(r, 2), kind = "mongodb", name = options.database }, MongoDb)
+end
+local function mongo_call(db, level, ...)
+  if not db.handle then error("cette base est fermée", level) end
+  local ok, command = pcall(bson_command, ...)
+  if not ok then error("MongoDB : " .. tostring(command), level) end
+  local r = db_exchange(db, command, "")
+  if s_sub(r, 1, 1) ~= "R" then error("MongoDB : " .. s_sub(r, 2), level) end
+  local reply = bson_read(r, 2, false)
+  if reply.ok ~= 1 then error("MongoDB : " .. tostring(reply.errmsg or "commande refusée"), level) end
+  if reply.writeErrors and reply.writeErrors[1] then error("MongoDB : " .. tostring(reply.writeErrors[1].errmsg), level) end
+  return reply
+end
+function MongoDb:collection(name)
+  if getmetatable(self) ~= MongoDb then error("appelez db:collection(nom), avec deux-points", 2) end
+  if type(name) ~= "string" or name == "" or #name > 120 or s_find(name, "[%z%$]") then error("db:collection(nom)", 2) end
+  return setmetatable({ db = self, name = name }, Collection)
+end
+function MongoDb:close()
+  if self.handle then sql_close(self.handle) end
+  self.handle = nil
+end
+local function a_filter(filter, usage)
+  if filter == nil then return {} end
+  if type(filter) ~= "table" then error(usage, 3) end
+  return filter
+end
+-- Les documents trouvés. Options : limit (1 000 par défaut), skip, sort = { champ = 1 ou -1 },
+-- fields = { champ = 1 } pour ne rendre que certains champs.
+function Collection:find(filter, options)
+  filter = a_filter(filter, "collection:find(filtre, options)")
+  options = options or {}
+  local limit = math.tointeger(options.limit or 1000)
+  if not limit or limit < 1 or limit > 10000 then error("collection:find : limit entre 1 et 10 000", 2) end
+  local reply = mongo_call(self.db, 3, "find", self.name, "filter", filter, "sort", options.sort, "projection", options.fields,
+    "skip", options.skip and math.tointeger(options.skip), "limit", limit, "batchSize", limit, "singleBatch", true, "$db", self.db.name)
+  return reply.cursor and reply.cursor.firstBatch or {}
+end
+function Collection:findOne(filter, options)
+  filter = a_filter(filter, "collection:findOne(filtre, options)")
+  options = options or {}
+  local reply = mongo_call(self.db, 3, "find", self.name, "filter", filter, "sort", options.sort, "projection", options.fields,
+    "limit", 1, "singleBatch", true, "$db", self.db.name)
+  return reply.cursor and reply.cursor.firstBatch and reply.cursor.firstBatch[1] or nil
+end
+-- Ajoute un document, ou une liste de documents ; rend le nombre de documents ajoutés
+function Collection:insert(documents)
+  if type(documents) ~= "table" then error("collection:insert(document)", 2) end
+  if #documents == 0 then documents = { documents } end
+  return mongo_call(self.db, 3, "insert", self.name, "documents", documents, "$db", self.db.name).n or 0
+end
+-- Modifie le premier document trouvé (tous avec { multi = true } ; créé s'il manque avec
+-- { upsert = true }). Rend le nombre de documents trouvés, puis modifiés.
+function Collection:update(filter, change, options)
+  if type(filter) ~= "table" or type(change) ~= "table" then error("collection:update(filtre, changement, options)", 2) end
+  options = options or {}
+  local reply = mongo_call(self.db, 3, "update", self.name,
+    "updates", { { q = filter, u = change, upsert = options.upsert == true, multi = options.multi == true } }, "$db", self.db.name)
+  return reply.n or 0, reply.nModified or 0
+end
+-- Supprime le premier document trouvé (tous avec { multi = true }) ; rend le nombre supprimé
+function Collection:delete(filter, options)
+  if type(filter) ~= "table" then error("collection:delete(filtre, options)", 2) end
+  local reply = mongo_call(self.db, 3, "delete", self.name,
+    "deletes", { { q = filter, limit = (options and options.multi == true) and 0 or 1 } }, "$db", self.db.name)
+  return reply.n or 0
+end
+function Collection:count(filter)
+  return mongo_call(self.db, 3, "count", self.name, "query", a_filter(filter, "collection:count(filtre)"), "$db", self.db.name).n or 0
+end
+
 -- Écrit la valeur en Lua (« return { ... } »), lisible et modifiable à la main.
 function server.saveData(name, value)
   local file = data_file(name, "server.saveData")
@@ -697,12 +1181,27 @@ function server.getConfig(defaults)
   server.saveDefaultConfig()
   local text = server.read("config.yml")
   if text then
+    -- Les lignes « clé: valeur » ; une clé sans valeur suivie de lignes en retrait ouvre une
+    -- section, rendue comme une table (prix: puis « pain: 3 » en retrait → values.prix.pain)
+    local lines = {}
     for line in text:gmatch("[^\r\n]+") do
-      local key, raw = line:match("^([%w_%-%.]+)%s*:%s*(.-)%s*$")
-      if key and not line:match("^%s*#") then
-        values[key] = yaml_value(raw)
-        order[#order + 1] = key
+      local indent, key, raw = line:match("^(%s*)([%w_%-%.]+)%s*:%s*(.-)%s*$")
+      if key and not line:match("^%s*#") then lines[#lines + 1] = { #indent, key, raw } end
+    end
+    local stack = { { -1, values } }
+    for i, line in ipairs(lines) do
+      local indent, key, raw = line[1], line[2], line[3]
+      while #stack > 1 and stack[#stack][1] >= indent do stack[#stack] = nil end
+      local parent = stack[#stack][2]
+      local next_line = lines[i + 1]
+      if raw == "" and next_line and next_line[1] > indent then
+        local section = {}
+        parent[key] = section
+        stack[#stack + 1] = { indent, section }
+      elseif #stack == 1 or indent > stack[#stack][1] then
+        parent[key] = yaml_value(raw)
       end
+      if parent == values then order[#order + 1] = key end
     end
   end
   -- Réglages manquants : ajoutés au fichier avec leur valeur par défaut
@@ -869,7 +1368,14 @@ local EVENTS = {
   PlayerLoginEvent = { cancellable = true, fields = { { "player", "player" }, { "kickMessage", "string", true } } },
   PlayerJoinEvent = { fields = { { "player", "player" }, { "joinMessage", "string", true } } },
   PlayerQuitEvent = { fields = { { "player", "player" }, { "quitMessage", "string", true }, { "quitReason", "string" } } },
-  PlayerChatEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
+  PlayerChatEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true }, { "format", "string", true } } },
+  PlayerMountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
+  PlayerDismountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
+  PlayerToggleSneakEvent = { fields = { { "player", "player" }, { "sneaking", "boolean" } } },
+  PlayerJumpEvent = { fields = { { "player", "player" } } },
+  PlayerMoveEvent = { fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
+  NpcInteractEvent = { fields = { { "player", "player" }, { "npc", "string" }, { "action", "string" } } },
+  PluginMessageEvent = { fields = { { "sender", "string" }, { "channel", "string" }, { "data", "string" } } },
   PlayerCommandPreprocessEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
   ServerCommandEvent = { cancellable = true, fields = { { "command", "string", true } } },
   BlockBreakEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "drops", "drops", true } } },
@@ -987,7 +1493,9 @@ local function use_world_guard(f, ...)
   local ok, err = pcall(f, ...)
   use_world("")
   if not ok then error(err, 3) end
+  return err
 end
+local list_entities
 local World = {}
 World.__index = World
 World.__name = "World"
@@ -1021,8 +1529,26 @@ function World:getPlayers()
   end
   return list
 end
+-- Particule ou son pour tous les joueurs de ce monde à moins de 64 blocs :
+-- monde:spawnParticle("minecraft:heart_particle", x, y, z) ; monde:playSound("random.orb", x, y, z, volume, hauteur)
+local function nearby(world, x, y, z, usage)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error(usage, 3) end
+  local list = {}
+  for _, p in ipairs(world:getPlayers()) do
+    local px, py, pz = p:getPosition()
+    if px and (px - x) ^ 2 + (py - y) ^ 2 + (pz - z) ^ 2 <= 64 * 64 then list[#list + 1] = p end
+  end
+  return list
+end
+function World:spawnParticle(name, x, y, z)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z)")) do p:spawnParticle(name, x, y, z) end
+end
+function World:playSound(name, x, y, z, volume, pitch)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:playSound(nom, x, y, z, volume, hauteur)")) do p:playSound(name, volume, pitch, x, y, z) end
+end
 -- Créature ou PNJ placé dans ce monde (voir server.entities.spawn et server.spawnNpc)
-function World:spawnEntity(name, x, y, z) use_world(self.name) use_world_guard(server.entities.spawn, name, x, y, z) end
+function World:spawnEntity(name, x, y, z) use_world(self.name) return use_world_guard(server.entities.spawn, name, x, y, z) end
+function World:getEntities(kind) return list_entities(self.name, kind) end
 function World:spawnNpc(name, x, y, z) use_world(self.name) use_world_guard(server.spawnNpc, name, x, y, z) end
 World.__tostring = function(w) return w:getName() end
 local the_world = setmetatable({ name = "" }, World)
@@ -1040,11 +1566,55 @@ function server.getWorld(name)
 end
 server._block, server._blocks, server._setblocks, server._useworld = nil, nil, nil, nil
 
+-- Un message pour les autres plugins : tous ceux qui écoutent PluginMessageEvent le reçoivent au
+-- tick suivant (event:getSender(), event:getChannel(), event:getData()). Le contenu est un texte :
+-- à vous de choisir sa forme (« pseudo;montant » par exemple).
+function server.sendPluginMessage(channel, data)
+  if type(channel) ~= "string" or channel == "" or #channel > 64 then error("server.sendPluginMessage(canal, texte) : canal de 1 à 64 caractères", 2) end
+  data = tostring(data == nil and "" or data)
+  if #data > 16384 then error("server.sendPluginMessage(canal, texte) : 16 384 caractères au plus", 2) end
+  modify("plugin-message", channel, "", data)
+end
+-- Apparence d'un PNJ : server.setNpcSkin("Garde", "roi") prend resources/skins/roi.png (et
+-- roi.geo.json s'il existe) ; server.setNpcSkin("Garde") lui rend l'apparence par défaut.
+function server.setNpcSkin(npc, name, options)
+  if type(npc) ~= "string" or npc == "" then error("server.setNpcSkin(pnj, skin)", 2) end
+  if name == nil then return modify("npc-skin", npc, "", "") end
+  modify("npc-skin", npc, (type(options) == "table" and options.slim) and "1" or "0", look_file("skins", name, "server.setNpcSkin(pnj, skin)"))
+end
+-- Lance une commande comme depuis la console : server.dispatchCommand("give Steve diamond 3")
+function server.dispatchCommand(line)
+  if type(line) ~= "string" or line == "" then error("server.dispatchCommand(commande)", 2) end
+  modify("command", (line:gsub("[%c]", " ")), "", "")
+end
+
 -- Créature (animal, villageois, créature créée par un plugin) telle qu'un événement la donne.
 -- C'est un instantané : ses valeurs sont celles du moment de l'événement.
 local Creature = {}
 Creature.__index = Creature
 Creature.__name = "Creature"
+spawned = function(ticket, name, x, y, z)
+  return setmetatable({ id = ticket, type = name, looks = name, x = x, y = y, z = z, name = "" }, Creature)
+end
+-- Créatures d'un monde : toutes, ou celles d'une sorte (« minecraft:pig », ou le nom d'une
+-- créature de plugin). C'est la photo du début du tick.
+local raw_mobs = server._mobs
+server._mobs = nil
+list_entities = function(world, kind)
+  if kind ~= nil and type(kind) ~= "string" then error("monde:getEntities(sorte)", 3) end
+  local list = {}
+  for line in raw_mobs(world):gmatch("[^\n]+") do
+    local id, sort, looks, custom, x, y, z, health, max, baby, name = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+    if id and (kind == nil or sort == kind or sort == "minecraft:" .. kind) then
+      list[#list + 1] = setmetatable({
+        id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
+        x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
+        baby = baby == "1", name = name,
+      }, Creature)
+    end
+  end
+  return list
+end
 function Creature:getId() return self.id end
 function Creature:getType() return self.type end
 function Creature:getLooks() return self.looks end
@@ -1059,6 +1629,49 @@ function Creature:kill() modify("mob-act", string.format("%d", self.id), "kill",
 function Creature:setHealth(value)
   if type(value) ~= "number" or value <= 0 then error("creature:setHealth(nombre positif)", 2) end
   modify("mob-act", string.format("%d", self.id), "health", tostring(value))
+end
+-- Déplace la créature : creature:teleport(x, y, z)
+function Creature:teleport(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("creature:teleport(x, y, z)", 2) end
+  modify("mob-act", string.format("%d", self.id), "teleport", string.format("%.3f\t%.3f\t%.3f", x, y, z))
+end
+-- Familier : la créature suit ce joueur (creature:follow(joueur)) et réapparaît près de lui si
+-- elle est distancée ; sans joueur, elle reprend sa vie. Enregistré avec la créature.
+function Creature:follow(player)
+  local name = ""
+  if player ~= nil then
+    name = type(player) == "table" and player.name or tostring(player)
+  end
+  modify("mob-act", string.format("%d", self.id), "follow", (tostring(name):gsub("[%c]", "")))
+end
+-- Monture : creature:setRider(joueur) met ce joueur en selle, creature:setRider(nil) le fait
+-- descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage.
+function Creature:setRider(player)
+  local name = ""
+  if player ~= nil then
+    name = type(player) == "table" and player.name or tostring(player)
+  end
+  modify("mob-act", string.format("%d", self.id), "ride", (tostring(name):gsub("[%c]", "")))
+end
+-- Créature de passage : creature:setPersistent(false) l'empêche d'être enregistrée dans le monde
+-- (familier, décor d'un événement). Elle disparaît à l'arrêt du serveur, ou quand plus aucun
+-- joueur n'est près d'elle : au plugin de la recréer. creature:setPersistent(true) l'annule.
+function Creature:setPersistent(keep)
+  modify("mob-act", string.format("%d", self.id), "persist", keep == false and "0" or "1")
+end
+-- Créature portée : creature:rideOn(joueur) la pose sur ce joueur (sur sa tête par défaut),
+-- creature:rideOn(nil) la repose à terre. La place se règle, comptée depuis les yeux du joueur :
+--   creature:rideOn(joueur, { x = 0.4, y = -0.2, z = 0 })   sur l'épaule
+-- Tant qu'elle est portée, elle ne bouge plus d'elle-même et ne peut pas être frappée.
+function Creature:rideOn(player, seat)
+  if player == nil then return modify("mob-act", string.format("%d", self.id), "perch", "") end
+  if seat ~= nil and type(seat) ~= "table" then error("creature:rideOn(joueur, { x = 0, y = 0.3, z = 0 })", 2) end
+  local name = type(player) == "table" and player.name or tostring(player)
+  local value = (tostring(name):gsub("[%c]", ""))
+  if seat then
+    value = string.format("%s\t%.3f\t%.3f\t%.3f", value, tonumber(seat.x) or 0, tonumber(seat.y) or 0, tonumber(seat.z) or 0)
+  end
+  modify("mob-act", string.format("%d", self.id), "perch", value)
 end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
@@ -1077,10 +1690,11 @@ function Event:cancel()
   if not self._spec.cancellable then error(self._name .. " ne peut pas être annulé", 2) end
   self._data.cancelled = true
 end
--- `setCancelled(false)` revient à `uncancel()`, toute autre valeur annule.
+-- Lève l'annulation posée par un autre écouteur.
 function Event:uncancel() self._data.cancelled = false end
-function Event:setCancelled(value)
-  if value == false then self:uncancel() else self:cancel() end
+-- (retirée : il n'y a plus que cancel et uncancel)
+function Event:setCancelled()
+  error("event:setCancelled n'existe plus : utilisez event:cancel() pour annuler, event:uncancel() pour lever l'annulation", 2)
 end
 
 -- Méthodes get/set de chaque événement, d'après la liste des champs
@@ -1111,6 +1725,8 @@ for name, spec in pairs(EVENTS) do
       end
       return v
     end
+    -- (un oui/non se lit aussi avec « is » : event:isSneaking())
+    if kind == "boolean" then class["is" .. capital(field)] = class["get" .. capital(field)] end
     if writable then
       class["set" .. capital(field)] = function(self, a, b, c)
         if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 2) end
@@ -1217,11 +1833,81 @@ end
 -- Enregistre toutes les méthodes d'un écouteur : `onPlayerJoin` (ou `PlayerJoinEvent`) reçoit
 -- PlayerJoinEvent, etc. `listener.priorities` et `listener.handleCancelled` règlent chaque
 -- méthode, comme les annotations @priority et @handleCancelled de PocketMine.
+-- Classes : local Compte = class() ; local CompteVip = class(Compte) pour hériter.
+--   function Compte:init(pseudo) self.pseudo = pseudo end     -- appelée à la création
+--   local c = Compte("Steve")
+-- Compte.super est la classe parente (CompteVip.super.init(self, …) pour appeler la sienne),
+-- objet:is(Classe) dit si l'objet est de cette classe ou d'une classe qui en hérite.
+--
+-- Une méthode héritée est cherchée une fois, puis rangée dans la classe qui l'emploie : tout
+-- appel suivant la trouve du premier coup, quelle que soit la profondeur de l'héritage.
+-- (Redéfinir une méthode d'une classe parente après son premier emploi par une classe fille
+-- ne change donc rien pour celle-ci : définissez les méthodes avant de vous en servir.)
+local class_meta = {
+  __index = function(cls, key)
+    local parent = rawget(cls, "super")
+    if parent then
+      local v = parent[key]
+      if v ~= nil then rawset(cls, key, v) end
+      return v
+    end
+  end,
+  __call = function(cls, ...)
+    local object = setmetatable({}, cls)
+    local init = cls.init
+    if init then init(object, ...) end
+    return object
+  end,
+}
+local function is_a(object, wanted)
+  local cls = getmetatable(object)
+  while cls do
+    if cls == wanted then return true end
+    cls = rawget(cls, "super")
+  end
+  return false
+end
+function class(parent)
+  if parent ~= nil and (type(parent) ~= "table" or getmetatable(parent) ~= class_meta) then
+    error("class(parente) : la classe parente doit avoir été créée par class()", 2)
+  end
+  local cls = { super = parent, is = is_a }
+  cls.__index = cls
+  -- (les objets héritent aussi de l'affichage et des opérateurs de la classe parente)
+  if parent then
+    for _, key in ipairs({ "__tostring", "__eq", "__lt", "__le", "__len", "__add", "__sub", "__mul", "__div", "__concat", "__call" }) do
+      cls[key] = rawget(parent, key)
+    end
+  end
+  return setmetatable(cls, class_meta)
+end
+-- Les méthodes d'un écouteur : les siennes, puis celles de sa classe et de ses parentes (la
+-- plus proche l'emporte). Les fonctions sont relevées une fois, ici : à chaque événement,
+-- l'appel est direct, sans recherche.
+local function methods_of(listener)
+  local found, seen, t = {}, {}, listener
+  for _ = 1, 16 do
+    if type(t) ~= "table" or seen[t] then break end
+    seen[t] = true
+    for key, fn in pairs(t) do
+      if type(key) == "string" and type(fn) == "function" and found[key] == nil then found[key] = fn end
+    end
+    local mt = getmetatable(t)
+    if mt == class_meta then
+      t = rawget(t, "super")
+    elseif type(mt) == "table" and type(rawget(mt, "__index")) == "table" then
+      t = rawget(mt, "__index")
+    else
+      break
+    end
+  end
+  return found
+end
 function server.registerEvents(listener)
-  if type(listener) ~= "table" then error("écouteur attendu (une table de méthodes)", 2) end
+  if type(listener) ~= "table" then error("écouteur attendu (une table de méthodes, ou un objet)", 2) end
   local count = 0
-  for key, fn in pairs(listener) do
-    if type(key) == "string" and type(fn) == "function" then
+  for key, fn in pairs(methods_of(listener)) do
+    if key ~= "init" and key ~= "is" and key ~= "onLoad" and key ~= "onCommand" then
       local name = key
       if key == "onEnable" then name = "PluginEnableEvent"
       elseif key == "onDisable" then name = "PluginDisableEvent"
@@ -1494,11 +2180,375 @@ coroutine.resume = function(co, ...)
   if not r[1] and limit(r[2]) then real_error(r[2], 0) end
   return unpack(r, 1, r.n)
 end
+-- Coroutines du serveur (voir « Requêtes sans attente »). `launch` est ce que le serveur
+-- appelle pour chaque écouteur, commande et minuterie : la fonction tourne dans une coroutine,
+-- et ce qu'elle rend est rendu si elle finit sans pause.
+local co_create, co_status = coroutine.create, coroutine.status
+local function launch(fn, ...)
+  local co = co_create(fn)
+  own_coroutines[co] = true
+  local r = pack(real_resume(co, ...))
+  if not r[1] then real_error(r[2], 0) end
+  if co_status(co) == "dead" then return unpack(r, 2, r.n) end
+end
+wake = function(co, ...)
+  local ok, err = real_resume(co, ...)
+  if not ok then
+    if limit(err) then real_error(err, 0) end
+    server.warn("suite d'une requête de base de données : " .. tostring(err))
+  end
+end
+-- Appelée à chaque tick tant que des réponses sont attendues
+local function resume_answered()
+  while true do
+    local r = db_take()
+    if r == "" then return end
+    local ticket = "T" .. s_format("%d", (s_unpack("<i8", r)))
+    local co = db_waiters[ticket]
+    db_waiters[ticket] = nil
+    if co then wake(co, s_sub(r, 9)) end
+  end
+end
+-- Plugin écrit comme une classe, à la façon de PocketMine : le fichier principal rend une
+-- classe héritée de PluginBase.
+--   local Main = class(PluginBase)
+--   function Main:onEnable()
+--     self:getServer():getPluginManager():registerEvents(Accueil(self), self)
+--   end
+--   return Main
+-- Le serveur en crée l'objet, appelle onLoad, puis onEnable et onDisable le moment venu.
+--
+-- Les commandes sont des objets d'une classe héritée de Command (plus bas), inscrits par
+-- self:getServer():getCommandMap():register(MaCommande(self)).
+--
+-- Les événements, eux, vont dans un écouteur : une classe héritée de Listener, dont un objet
+-- est inscrit par registerEvents. Le plugin lui-même n'en écoute aucun.
+--   local Accueil = class(Listener)
+--   function Accueil:onPlayerJoin(event) … end
+PluginBase = class()
+Listener = class()
+local function a_listener(object, level)
+  if type(object) ~= "table" or getmetatable(object) == class_meta or not is_a(object, Listener) then
+    error("registerEvents : un écouteur est attendu, c'est-à-dire un objet d'une classe héritée de Listener (local Accueil = class(Listener), puis Accueil())", level + 1)
+  end
+  return object
+end
+local main_object
+local console = setmetatable({}, { __index = {
+  getName = function() return "CONSOLE" end,
+  sendMessage = function(_, text) server.log(tostring(text)) end,
+  isPlayer = function() return false end,
+  hasPermission = function() return true end,
+} })
+local logger = {}
+for _, level in ipairs({ "info", "notice", "debug" }) do
+  logger[level] = function(_, text) server.log(tostring(text)) end
+end
+for _, level in ipairs({ "warning", "error", "critical", "alert", "emergency" }) do
+  logger[level] = function(_, text) server.warn(tostring(text)) end
+end
+local description = {
+  getName = function() return server.plugin.name end,
+  getVersion = function() return server.plugin.version end,
+  getDescription = function() return server.plugin.description end,
+  getAuthors = function() return server.plugin.authors end,
+  getWebsite = function() return server.plugin.website end,
+  getDepend = function() return server.plugin.depend end,
+}
+-- (les durées se comptent en ticks, vingt par seconde, comme dans PocketMine)
+local scheduler = {
+  scheduleDelayedTask = function(_, task, ticks) return server.afterSeconds((tonumber(ticks) or 1) / 20, task) end,
+  scheduleRepeatingTask = function(_, task, ticks) return server.everySeconds((tonumber(ticks) or 1) / 20, task) end,
+}
+-- ---------------------------------------------------------------------------------------
+-- Commandes : une classe par commande, avec les arguments du jeu.
+--
+--   local Soin = class(Command)
+--   function Soin:init(plugin)
+--     Command.init(self, "soin", "Soigne un joueur")
+--     self:setPermission("monplugin.soin")              -- aux opérateurs par défaut
+--     self:addOverload(Arg.player("joueur"), Arg.int("points"):optional())
+--     self:addOverload(Arg.enum("mode", { "tous", "moi" }))
+--   end
+--   function Soin:execute(sender, args)
+--     -- args.joueur, args.points (un nombre), ou args.mode selon la forme tapée
+--   end
+--
+-- Chaque addOverload décrit une forme de la commande : le jeu la propose et la complète
+-- pendant la frappe. À l'exécution, la forme qui correspond à ce qui a été tapé est choisie
+-- et ses arguments sont rendus par leur nom, déjà convertis (un int est un nombre). Si
+-- aucune ne correspond, l'usage est rappelé et execute n'est pas appelée.
+Arg, Command = {}, class()
+local ArgSpec = {}
+ArgSpec.__index = ArgSpec
+function ArgSpec:optional()
+  self.needed = false
+  return self
+end
+local function arg_kind(kind)
+  return function(name)
+    if type(name) ~= "string" or not s_match(name, "^[%w_]+$") then error("Arg." .. kind .. "(nom) : nom fait de lettres, chiffres et _", 2) end
+    return setmetatable({ name = name, kind = kind, needed = true }, ArgSpec)
+  end
+end
+-- Un mot ; un nombre entier ; un nombre ; un joueur ; tout le reste de la ligne ; un bloc, un
+-- objet ou un biome du jeu (proposés pendant la frappe)
+Arg.string, Arg.int, Arg.float, Arg.player = arg_kind("string"), arg_kind("int"), arg_kind("float"), arg_kind("player")
+Arg.text, Arg.block, Arg.item, Arg.biome = arg_kind("text"), arg_kind("block"), arg_kind("item"), arg_kind("biomes")
+-- Un choix parmi des mots : Arg.enum("mode", { "on", "off" })
+function Arg.enum(name, choices)
+  local spec = arg_kind("enum")(name)
+  if type(choices) ~= "table" or #choices == 0 then error("Arg.enum(nom, { choix… })", 2) end
+  spec.choices = {}
+  for i, choice in ipairs(choices) do
+    if type(choice) ~= "string" or not s_match(choice, "^[%w_%-]+$") then error("Arg.enum : choix fait de lettres, chiffres, _ et -", 2) end
+    spec.choices[i] = choice
+  end
+  return spec
+end
+-- Un type d'argument à soi : ce que le jeu propose (un type de base, ou des choix), et une
+-- fonction qui transforme le mot tapé en la valeur voulue (nil : le mot ne convient pas).
+--   local Kit = Arg.type({
+--     choices = { "guerrier", "archer" },                 -- ou base = "int", "player"…
+--     parse = function(mot, sender) return kits[mot] end,  -- execute reçoit le kit lui-même
+--   })
+--   self:addOverload(Kit("kit"), Arg.player("joueur"):optional())
+-- Un type à choix peut changer en cours de route : Kit:setChoices({ "guerrier", "mage" })
+-- remplace ses mots dans toutes les commandes qui l'emploient, et le jeu des joueurs
+-- connectés reçoit la nouvelle liste.
+local refresh_commands
+local ArgType = {}
+ArgType.__index = ArgType
+ArgType.__call = function(self, name)
+  local spec = self.make(name)
+  spec.parse, spec.owner = self.parse, self
+  if self.choices then spec.choices = self.choices end
+  return spec
+end
+function ArgType:getChoices() return self.choices end
+function ArgType:setChoices(choices)
+  if not self.choices then error("setChoices : ce type n'a pas de choix (il a été créé avec base = …)", 2) end
+  local checked = Arg.enum("essai", choices).choices
+  for i = #self.choices, 1, -1 do self.choices[i] = nil end
+  for i, choice in ipairs(checked) do self.choices[i] = choice end
+  refresh_commands(self)
+end
+function Arg.type(definition)
+  if type(definition) ~= "table" then error("Arg.type({ base = ..., choices = ..., parse = fonction })", 2) end
+  local parse = definition.parse
+  if parse ~= nil and type(parse) ~= "function" then error("Arg.type : parse doit être une fonction (mot, sender)", 2) end
+  local base = definition.base or "string"
+  local made = setmetatable({ parse = parse }, ArgType)
+  if definition.choices then
+    made.choices = Arg.enum("essai", definition.choices).choices
+    made.make = function(name) return Arg.enum(name, made.choices) end
+  else
+    made.make = Arg[base == "biomes" and "biome" or base]
+    if type(made.make) ~= "function" or base == "type" or base == "enum" then
+      error("Arg.type : base inconnue « " .. tostring(base) .. " » (string, int, float, player, text, block, item, biome)", 2)
+    end
+  end
+  return made
+end
+function Command:init(name, description)
+  if type(name) ~= "string" or not s_match(name, "^[%w_%-]+$") then error("Command.init(self, nom, description) : nom fait de lettres, chiffres, _ et -", 2) end
+  self.name = s_lower(name)
+  self.description = tostring(description or "")
+  self.overloads = {}
+end
+function Command:getName() return self.name end
+function Command:getDescription() return self.description end
+function Command:getPermission() return self.permission end
+function Command:setDescription(text) self.description = tostring(text or "") end
+-- À qui la permission est donnée quand rien d'autre n'est réglé : "op" (par défaut),
+-- "true" (tout le monde), "false" (personne), "notop"
+function Command:setPermission(node, default)
+  if type(node) ~= "string" or node == "" then error("commande:setPermission(permission, défaut)", 2) end
+  self.permission, self.permission_default = node, tostring(default == nil and "op" or default)
+end
+function Command:addOverload(...)
+  if not self.overloads then error("appelez Command.init(self, nom, description) avant addOverload", 2) end
+  local list, optional, n = { ... }, false, select("#", ...)
+  for i = 1, n do
+    local a = list[i]
+    if getmetatable(a) == ArgType then error("commande:addOverload : donnez un nom à l'argument — Kit(\"kit\"), pas Kit", 2) end
+    if getmetatable(a) ~= ArgSpec then error("commande:addOverload : des arguments attendus (Arg.int(\"nombre\"), Arg.player(\"joueur\")…)", 2) end
+    if a.kind == "text" and i < n then error("commande:addOverload : Arg.text prend tout le reste de la ligne, il doit venir en dernier", 2) end
+    if optional and a.needed then error("commande:addOverload : un argument obligatoire ne peut pas suivre un argument facultatif", 2) end
+    optional = optional or not a.needed
+  end
+  self.overloads[#self.overloads + 1] = list
+end
+-- La forme écrite comme le jeu l'attend : « /soin <joueur:player> [points:int] »
+local function overload_text(name, overload)
+  local parts = { "/" .. name }
+  for _, a in ipairs(overload) do
+    local kind = a.kind == "enum" and t_concat(a.choices, "|") or a.kind
+    local inner = a.kind == "string" and a.name or (a.name .. ":" .. kind)
+    parts[#parts + 1] = a.needed and ("<" .. inner .. ">") or ("[" .. inner .. "]")
+  end
+  return t_concat(parts, " ")
+end
+function Command:getUsage()
+  local forms = {}
+  for i, overload in ipairs(self.overloads or {}) do forms[i] = overload_text(self.name, overload) end
+  if #forms == 0 then return "/" .. tostring(self.name) end
+  return t_concat(forms, " | ")
+end
+-- Les mots tapés rangés selon une forme, ou nil s'ils n'y correspondent pas
+local function match_overload(overload, words, sender)
+  local args, at = { raw = words }, 1
+  for _, a in ipairs(overload) do
+    local word = words[at]
+    if word == nil then
+      if a.needed then return nil end
+    else
+      local value
+      if a.kind == "int" then value = math.tointeger(tonumber(word))
+      elseif a.kind == "float" then value = tonumber(word)
+      elseif a.kind == "text" then
+        value = t_concat(words, " ", at)
+        at = #words
+      elseif a.kind == "enum" then
+        for _, choice in ipairs(a.choices) do
+          if s_lower(choice) == s_lower(word) then value = choice end
+        end
+      else value = word end
+      if value ~= nil and a.parse then value = a.parse(value, sender) end
+      if value == nil then return nil end
+      args[a.name] = value
+      args[#args + 1] = value
+      at = at + 1
+    end
+  end
+  if words[at] ~= nil then return nil end
+  return args
+end
+local function run_command(command, words, player)
+  local sender = player or console
+  local overloads = command.overloads or {}
+  if #overloads == 0 then return command:execute(sender, { raw = words, table.unpack(words) }) end
+  for _, overload in ipairs(overloads) do
+    local args = match_overload(overload, words, sender)
+    if args then return command:execute(sender, args) end
+  end
+  sender:sendMessage("§cUsage : " .. s_gsub(command:getUsage(), " | ", "\n§cou : "))
+end
+local command_decl = server._cmddecl
+server._cmddecl = nil
+local registered_commands = {}
+local command_map = {
+  register = function(_, command)
+    if type(command) ~= "table" or getmetatable(command) == class_meta or not is_a(command, Command) then
+      error("getCommandMap():register : une commande est attendue, c'est-à-dire un objet d'une classe héritée de Command (local Soin = class(Command), puis Soin())", 2)
+    end
+    if type(command.name) ~= "string" then error("getCommandMap():register : la commande n'a pas de nom (appelez Command.init(self, nom, description) dans son init)", 2) end
+    if type(command.execute) ~= "function" then error("getCommandMap():register : la commande « " .. command.name .. " » n'a pas de méthode execute(sender, args)", 2) end
+    command_decl(command.name, command.description, command:getUsage(), command.permission or "", command.permission_default or "op")
+    registered_commands[command.name] = command
+    server.command(command.name, command.description, function(words, player)
+      return run_command(command, words, player)
+    end)
+    return command
+  end,
+  getCommand = function(_, name) return registered_commands[s_lower(tostring(name))] end,
+}
+function server.getCommandMap() return command_map end
+-- Refait la fiche des commandes qui emploient ce type d'argument
+refresh_commands = function(owner)
+  for _, command in pairs(registered_commands) do
+    local uses = false
+    for _, overload in ipairs(command.overloads or {}) do
+      for _, a in ipairs(overload) do uses = uses or a.owner == owner end
+    end
+    if uses then
+      command_decl(command.name, command.description, command:getUsage(), command.permission or "", command.permission_default or "op")
+    end
+  end
+end
+
+local plugin_manager = {
+  registerEvents = function(_, listener) return server.registerEvents(a_listener(listener, 2)) end,
+  getPlugin = function(_, name) return (main_object and name == server.plugin.name) and main_object or nil end,
+}
+function server.getPluginManager() return plugin_manager end
+local Config = {}
+Config.__index = Config
+function Config:get(key, default)
+  local v = self[key]
+  if v == nil then return default end
+  return v
+end
+-- « a.b.c » : une valeur dans des sections imbriquées
+function Config:getNested(path, default)
+  local v = self
+  for part in s_gmatch(tostring(path), "[^%.]+") do
+    if type(v) ~= "table" then v = nil break end
+    v = v[part]
+  end
+  -- (ou une clé écrite d'un seul tenant dans le fichier : « prix.pain: 3 »)
+  if v == nil then v = rawget(self, path) end
+  if v == nil then return default end
+  return v
+end
+function Config:exists(key) return self[key] ~= nil end
+function Config:getAll() return self end
+function PluginBase:getName() return server.plugin.name end
+function PluginBase:getDescription() return description end
+function PluginBase:getLogger() return logger end
+function PluginBase:getServer() return server end
+function PluginBase:getScheduler() return scheduler end
+function PluginBase:getDataFolder() return server.getDataFolder() end
+function PluginBase:isEnabled() return true end
+function PluginBase:registerEvents(listener) return server.registerEvents(a_listener(listener, 2)) end
+function PluginBase:registerCommand(command) return command_map:register(command) end
+function PluginBase:saveDefaultConfig() return server.saveDefaultConfig() end
+function PluginBase:saveResource(name, replace) return server.saveResource(name, replace) end
+-- Les réglages de config.yml (lus une fois ; reloadConfig les relit)
+function PluginBase:getConfig()
+  local config = rawget(self, "_config")
+  if not config then
+    config = setmetatable(server.getConfig(), Config)
+    rawset(self, "_config", config)
+  end
+  return config
+end
+function PluginBase:reloadConfig() rawset(self, "_config", nil) end
+-- L'objet du plugin, depuis n'importe quel fichier : Main.getInstance()
+function PluginBase.getInstance() return main_object end
+local function adopt(returned)
+  if type(returned) ~= "table" or getmetatable(returned) ~= class_meta or returned == PluginBase then return end
+  local base = returned
+  while base and base ~= PluginBase do base = rawget(base, "super") end
+  if not base then return end
+  main_object = returned()
+  -- Un événement écrit dans le plugin ne serait jamais appelé : mieux vaut le dire
+  for key in pairs(methods_of(main_object)) do
+    if key == "onCommand" then
+      server.warn("« onCommand » n'existe plus : une commande est un objet d'une classe héritée de Command, inscrit par self:getServer():getCommandMap():register(MaCommande(self)). Cette méthode ne sera pas appelée.")
+    elseif s_match(key, "^on%u") and key ~= "onLoad" and key ~= "onEnable" and key ~= "onDisable" then
+      server.warn("« " .. key .. " » est écrit dans la classe du plugin : les événements vont dans un écouteur (une classe héritée de Listener, inscrite par registerEvents). Cette méthode ne sera pas appelée.")
+    end
+  end
+  if main_object.onLoad then main_object:onLoad() end
+  server.registerEvents({
+    onEnable = main_object.onEnable and function() return main_object:onEnable() end or nil,
+    onDisable = main_object.onDisable and function() return main_object:onDisable() end or nil,
+  })
+end
+server._hooks(launch, resume_answered, adopt)
+server._hooks = nil
+-- Lance une fonction dans une coroutine du serveur, tout de suite : utile au chargement du
+-- plugin, pour que ses requêtes à MySQL ou MongoDB n'attendent pas sur place.
+function server.async(fn, ...)
+  if type(fn) ~= "function" then error("server.async(fonction)", 2) end
+  return launch(fn, ...)
+end
 string.dump = nil
 
 -- Liste blanche : tout ce qui n'est pas ici est retiré
 local keep = {
-  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true,
+  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true, class = true, PluginBase = true, Listener = true, Command = true, Arg = true,
   pairs = true, ipairs = true, next = true, select = true, type = true,
   tostring = true, tonumber = true, error = true, assert = true,
   setmetatable = true, getmetatable = true,

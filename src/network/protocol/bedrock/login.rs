@@ -31,11 +31,27 @@ pub fn disconnect(message: &str) -> Vec<u8> {
     b
 }
 
+/// Lit un identifiant universel écrit « xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx ».
+fn parse_uuid(text: &str) -> Option<[u8; 16]> {
+    let hex: Vec<u8> = text.bytes().filter(|b| *b != b'-').collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(out)
+}
+
 #[derive(Debug, Clone)]
 pub struct Login {
     pub protocol: i32,
     pub name: String,
     pub xuid: String,
+    /// Identifiant universel que le jeu se donne : celui qu'il annonce (connexion hors
+    /// ligne) ou, à défaut, celui qui se déduit de son numéro Xbox
+    pub uuid: Option<[u8; 16]>,
     pub game_version: String,
     /// Langue du jeu (« LanguageCode » : `fr_FR`, `en_US`…), vide si absente
     pub language: String,
@@ -93,7 +109,7 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
         jwts.push(tok.clone());
     }
 
-    let (mut name, mut xuid) = (None, None);
+    let (mut name, mut xuid, mut stated) = (None, None, None);
     for jwt in &jwts {
         if let Some(p) = json::jwt_payload(jwt) {
             let extra = p.get("extraData");
@@ -103,6 +119,7 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
             xuid = xuid
                 .or_else(|| text(extra.and_then(|e| e.get("XUID"))))
                 .or_else(|| text(p.get("xid")));
+            stated = stated.or_else(|| text(extra.and_then(|e| e.get("identity")))).or_else(|| text(p.get("leguuid")));
         }
     }
 
@@ -122,6 +139,7 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
     Ok(Login {
         protocol,
         name,
+        uuid: stated.as_deref().and_then(parse_uuid).or_else(|| xuid.as_deref().filter(|x| !x.is_empty()).map(crate::crypto::player_uuid)),
         xuid: crate::log::clean(&xuid.unwrap_or_default(), 32),
         game_version: crate::log::clean(&game_version, 24),
         language,

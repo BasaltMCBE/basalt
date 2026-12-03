@@ -104,7 +104,7 @@ impl Player {
     /// Remet chaque valeur dans ses bornes (fichier modifié à la main, plugin maladroit…).
     pub fn sanitize(&mut self) {
         self.human.sanitize();
-        self.display_name = clean_text(&self.display_name, 32);
+        self.display_name = clean_text(&self.display_name, 64);
         if self.display_name.is_empty() {
             self.display_name = self.name.clone();
         }

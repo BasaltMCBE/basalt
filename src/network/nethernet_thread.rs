@@ -43,7 +43,7 @@ enum Command {
 type Slow = Arc<Mutex<HashMap<SocketAddr, usize>>>;
 
 /// File d'envoi à partir de laquelle une session est signalée en retard à la boucle du jeu.
-const SLOW_FLOOR: usize = 96 * 1024;
+const SLOW_FLOOR: usize = 256 * 1024;
 
 /// Expéditeur d'un datagramme -> fil qui tient sa session (plusieurs fils seulement).
 type Routes = Arc<Mutex<HashMap<SocketAddr, usize>>>;

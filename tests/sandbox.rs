@@ -86,7 +86,7 @@ server.setMotd(table.concat(out, ";"))
         "io=nil", "os=nil", "debug=nil", "package=nil", "load=nil", "loadfile=nil", "dofile=nil", "collectgarbage=nil",
         "dump=nil", "time=number", "server.every n'existe plus : utilisez server.everySeconds(secondes, fonction)", "server.on n'existe plus : utilisez les événements", "outside=nil", "parent=nil", "drive=false", "require=false",
         "written=true", "appended=true", "inside=bonjour", "module=42",
-        "globals=EntityDamageEvent,EventPriority,GameMode,PlayerInteractEvent,TextFormat,_G,_VERSION,assert,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
+        "globals=Arg,Command,EntityDamageEvent,EventPriority,GameMode,Listener,PlayerInteractEvent,PluginBase,TextFormat,_G,_VERSION,assert,class,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
     ] {
         assert!(text.contains(expected), "attendu « {} » dans : {}", expected, text);
     }
@@ -844,6 +844,370 @@ end)
     m.run_command_as("remplir", &[], Some("Enzo"));
     let sets: Vec<String> = m.take_actions().into_iter().filter_map(|a| if let Action::Modify(_, k, _, op, s) = a { (k == "menu" && op == "set").then_some(s) } else { None }).collect();
     assert_eq!(sets, vec!["1\tminecraft:diamond\t3\t§bDiamant\t§7Prix : 10\u{1f}Clic : acheter", "2\tminecraft:apple\t1\tPomme\t", "3\tminecraft:stone\t1"]);
+}
+
+#[test]
+fn plugins_keep_data_in_sqlite() {
+    if !basalt::plugin::sqlite::available() {
+        return; // pas de SQLite sur cette machine
+    }
+    let code = r#"
+local out = {}
+local function say(k, v) out[#out + 1] = k .. "=" .. tostring(v) end
+local db = server.database.sqlite("joueurs")
+db:execute("CREATE TABLE argent (pseudo TEXT PRIMARY KEY, solde INTEGER, taux REAL, note TEXT)")
+local changes, id = db:execute("INSERT INTO argent VALUES (?, ?, ?, ?)", "Steve", 120, 1.5, nil)
+say("insert", changes .. "/" .. id)
+db:transaction(function(d)
+  d:execute("INSERT INTO argent VALUES (?, ?, ?, ?)", "Alex", 7, 0.25, "a'b\0c")
+  d:execute("UPDATE argent SET solde = solde + ? WHERE pseudo = ?", 30, "Steve")
+end)
+say("rollback", pcall(db.transaction, db, function(d)
+  d:execute("DELETE FROM argent")
+  error("stop")
+end))
+local rows = db:query("SELECT * FROM argent ORDER BY solde DESC")
+say("rows", #rows)
+say("first", rows[1].pseudo .. ":" .. rows[1].solde .. ":" .. math.type(rows[1].solde) .. ":" .. rows[1].taux .. ":" .. tostring(rows[1].note))
+say("blob", #rows[2].note)
+say("one", db:queryOne("SELECT solde FROM argent WHERE pseudo = ?", "Alex").solde)
+say("none", db:queryOne("SELECT solde FROM argent WHERE pseudo = ?", "Personne"))
+say("error", select(2, pcall(db.query, db, "SELECT * FROM absente")))
+say("injection", #db:query("SELECT * FROM argent WHERE pseudo = ?", "x' OR '1'='1"))
+say("attach", pcall(db.execute, db, "ATTACH DATABASE 'autre.db' AS autre"))
+say("outside", pcall(server.database.sqlite, "../ailleurs"))
+db:close()
+say("closed", pcall(db.query, db, "SELECT 1"))
+say("hidden", server._sqlrun)
+local again = server.database.sqlite("joueurs")
+say("kept", again:queryOne("SELECT COUNT(*) AS n FROM argent").n)
+server.setMotd(table.concat(out, "\n"))
+"#;
+    let Some((said, _m, d)) = run("sqlite", code, true) else { return };
+    let text = said.join("\n");
+    for wanted in [
+        "insert=1/1",
+        "rollback=false",
+        "rows=2",
+        "first=Steve:150:integer:1.5:nil",
+        "blob=5",
+        "one=7",
+        "none=nil",
+        "injection=0",
+        "attach=false",
+        "outside=false",
+        "closed=false",
+        "hidden=nil",
+        "kept=2",
+    ] {
+        assert!(text.contains(wanted), "attendu « {wanted} » dans :\n{text}");
+    }
+    assert!(text.contains("error=") && text.contains("absente"), "l'erreur SQL n'est pas rendue :\n{text}");
+    assert!(data_of(&d).join("essai").join("joueurs.db").exists(), "la base n'est pas dans le dossier des données du plugin");
+}
+
+/// Un faux serveur MongoDB, écrit d'après la spécification des messages : il lit les
+/// commandes que le plugin envoie et lui répond des documents.
+#[test]
+fn plugins_talk_to_mongodb() {
+    use std::io::{Read, Write};
+    fn element(kind: u8, key: &str, value: &[u8]) -> Vec<u8> {
+        let mut e = vec![kind];
+        e.extend_from_slice(key.as_bytes());
+        e.push(0);
+        e.extend_from_slice(value);
+        e
+    }
+    fn doc(elements: &[Vec<u8>]) -> Vec<u8> {
+        let body: Vec<u8> = elements.concat();
+        let mut d = (body.len() as i32 + 5).to_le_bytes().to_vec();
+        d.extend_from_slice(&body);
+        d.push(0);
+        d
+    }
+    fn text(v: &str) -> Vec<u8> {
+        let mut t = (v.len() as i32 + 1).to_le_bytes().to_vec();
+        t.extend_from_slice(v.as_bytes());
+        t.push(0);
+        t
+    }
+    let ok = || element(0x01, "ok", &1f64.to_le_bytes());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let found = doc(&[
+            element(0x07, "_id", &[0x65, 0x4f, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xab]),
+            element(0x02, "pseudo", &text("Steve")),
+            element(0x10, "points", &3i32.to_le_bytes()),
+            element(0x12, "vu", &1_700_000_000_000i64.to_le_bytes()),
+            element(0x01, "ratio", &0.5f64.to_le_bytes()),
+            element(0x08, "vip", &[1]),
+            element(0x0a, "clan", &[]),
+            element(0x04, "amis", &doc(&[element(0x02, "0", &text("Alex")), element(0x02, "1", &text("Zoé"))])),
+        ]);
+        let replies: Vec<Vec<u8>> = vec![
+            doc(&[ok()]),
+            doc(&[element(0x10, "n", &2i32.to_le_bytes()), ok()]),
+            doc(&[element(0x03, "cursor", &doc(&[element(0x04, "firstBatch", &doc(&[element(0x03, "0", &found)])), element(0x12, "id", &0i64.to_le_bytes())])), ok()]),
+            doc(&[element(0x10, "n", &1i32.to_le_bytes()), element(0x10, "nModified", &1i32.to_le_bytes()), ok()]),
+            doc(&[element(0x10, "n", &4i32.to_le_bytes()), ok()]),
+            doc(&[element(0x01, "ok", &0f64.to_le_bytes()), element(0x02, "errmsg", &text("ns introuvable"))]),
+        ];
+        for reply in replies {
+            let mut head = [0u8; 16];
+            s.read_exact(&mut head).unwrap();
+            let mut body = vec![0u8; i32::from_le_bytes(head[..4].try_into().unwrap()) as usize - 16];
+            s.read_exact(&mut body).unwrap();
+            assert_eq!((i32::from_le_bytes(head[12..16].try_into().unwrap()), &body[..5]), (2013, &[0u8, 0, 0, 0, 0][..]));
+            seen.push(body[5..].to_vec());
+            let mut out = (reply.len() as i32 + 21).to_le_bytes().to_vec();
+            out.extend_from_slice(&1i32.to_le_bytes());
+            out.extend_from_slice(&head[4..8]);
+            out.extend_from_slice(&2013i32.to_le_bytes());
+            out.extend_from_slice(&[0, 0, 0, 0, 0]);
+            out.extend_from_slice(&reply);
+            s.write_all(&out).unwrap();
+        }
+        seen
+    });
+    let code = format!(
+        r#"
+local out = {{}}
+local function say(k, v) out[#out + 1] = k .. "=" .. tostring(v) end
+local db = server.database.mongodb({{ host = "127.0.0.1", port = {port}, database = "jeu" }})
+local joueurs = db:collection("joueurs")
+say("insert", joueurs:insert({{ {{ pseudo = "Steve" }}, {{ pseudo = "Alex" }} }}))
+local liste = joueurs:find({{ points = {{ ["$gte"] = 3 }} }}, {{ limit = 5 }})
+local j = liste[1]
+say("found", #liste .. ":" .. j.pseudo .. ":" .. j.points .. ":" .. math.type(j.points) .. ":" .. j.vu .. ":" .. j.ratio .. ":" .. tostring(j.vip) .. ":" .. tostring(j.clan) .. ":" .. #j.amis .. ":" .. j.amis[2])
+say("id", tostring(j._id) .. ":" .. tostring(j._id == server.database.objectId("654F0102030405060708 09AB" == nil and "" or "654f010203040506070809ab")))
+say("update", table.concat({{ joueurs:update({{ _id = j._id }}, {{ ["$set"] = {{ clan = server.database.null, gros = 5000000000 }} }}, {{ upsert = true }}) }}, "/"))
+say("count", joueurs:count())
+say("error", select(2, pcall(joueurs.delete, joueurs, {{ pseudo = "Personne" }})))
+say("sql", pcall(function() return db.query end))
+say("hidden", server._mongocmd)
+db:close()
+say("closed", pcall(joueurs.count, joueurs))
+server.setMotd(table.concat(out, "\n"))
+"#
+    );
+    let Some((said, _m, _d)) = run("mongo", &code, true) else { return };
+    let text_out = said.join("\n");
+    for wanted in ["insert=2", "found=1:Steve:3:integer:1700000000000:0.5:true:nil:2:Zoé", "id=654f010203040506070809ab:true", "update=1/1", "count=4", "ns introuvable", "hidden=nil", "closed=false"] {
+        assert!(text_out.contains(wanted), "attendu « {wanted} » dans :\n{text_out}");
+    }
+    let seen = server.join().unwrap();
+    let has = |d: &[u8], t: &[u8]| d.windows(t.len()).any(|w| w == t);
+    // Chaque commande commence par son nom, porte sa base, et ses documents sont bien formés
+    assert!(seen[0].starts_with(&[seen[0].len() as u8, 0, 0, 0, 0x10]) && has(&seen[0], b"hello\0") && has(&seen[0], b"$db\0\x06\0\0\0admin\0"));
+    assert!(has(&seen[1], b"\x02insert\0\x08\0\0\0joueurs\0\x04documents\0") && has(&seen[1], b"\x030\0") && has(&seen[1], b"\x031\0") && has(&seen[1], b"\x02$db\0\x04\0\0\0jeu\0"));
+    assert!(has(&seen[2], b"\x02find\0\x08\0\0\0joueurs\0\x03filter\0") && has(&seen[2], b"\x10$gte\0\x03\0\0\0") && has(&seen[2], b"\x10limit\0\x05\0\0\0") && has(&seen[2], b"\x08singleBatch\0\x01"));
+    assert!(has(&seen[3], b"\x02update\0") && has(&seen[3], b"\x07_id\0\x65\x4f\x01\x02") && has(&seen[3], b"\x0aclan\0") && has(&seen[3], b"\x12gros\0\x00\xf2\x05\x2a\x01\0\0\0") && has(&seen[3], b"\x08upsert\0\x01") && has(&seen[3], b"\x08multi\0\x00"));
+    assert!(has(&seen[4], b"\x02count\0") && has(&seen[4], b"\x03query\0\x05\0\0\0\0"));
+    assert!(has(&seen[5], b"\x02delete\0") && has(&seen[5], b"\x10limit\0\x01\0\0\0"));
+    for d in &seen {
+        assert_eq!(i32::from_le_bytes(d[..4].try_into().unwrap()) as usize, d.len());
+    }
+}
+
+/// Une requête à un serveur de bases de données ne bloque pas le plugin : la minuterie qui
+/// la lance se met en pause, les autres continuent, et elle reprend quand la réponse arrive.
+#[test]
+fn a_slow_database_does_not_hold_the_plugin() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        // « ok: 1 » puis, lentement, « n: 4, ok: 1 »
+        let replies: [(u64, &[u8]); 2] = [(0, b"\x11\0\0\0\x01ok\0\0\0\0\0\0\0\xf0\x3f\0"), (400, b"\x18\0\0\0\x10n\0\x04\0\0\0\x01ok\0\0\0\0\0\0\0\xf0\x3f\0")];
+        for (wait, reply) in replies {
+            let mut head = [0u8; 16];
+            s.read_exact(&mut head).unwrap();
+            let mut body = vec![0u8; i32::from_le_bytes(head[..4].try_into().unwrap()) as usize - 16];
+            s.read_exact(&mut body).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let mut out = (reply.len() as i32 + 21).to_le_bytes().to_vec();
+            out.extend_from_slice(&1i32.to_le_bytes());
+            out.extend_from_slice(&head[4..8]);
+            out.extend_from_slice(&2013i32.to_le_bytes());
+            out.extend_from_slice(&[0, 0, 0, 0, 0]);
+            out.extend_from_slice(reply);
+            s.write_all(&out).unwrap();
+        }
+    });
+    let code = format!(
+        r#"
+local db = server.database.mongodb({{ host = "127.0.0.1", port = {port}, database = "jeu" }})
+local joueurs = db:collection("joueurs")
+local trace = {{}}
+server.afterSeconds(0.05, function()
+  trace[#trace + 1] = "avant"
+  local n = joueurs:count()
+  trace[#trace + 1] = "apres " .. n
+  server.setMotd(table.concat(trace, ","))
+end)
+server.afterSeconds(0.05, function()
+  trace[#trace + 1] = "autre"
+  server.setMotd(table.concat(trace, ","))
+end)
+"#
+    );
+    let Some((_, mut m, _d)) = run("lente", &code, true) else { return };
+    let motd = |m: &mut PluginManager| m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).last();
+    let started = std::time::Instant::now();
+    m.run_timers(1);
+    assert!(started.elapsed() < std::time::Duration::from_millis(250), "le plugin a attendu la base : {:?}", started.elapsed());
+    assert_eq!(motd(&mut m).as_deref(), Some("avant,autre"), "l'autre minuterie n'a pas tourné pendant l'attente");
+    m.run_timers(2);
+    assert_eq!(motd(&mut m), None, "la réponse n'est pas encore là");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    m.run_timers(3);
+    assert_eq!(motd(&mut m).as_deref(), Some("avant,autre,apres 4"), "la minuterie n'a pas repris après la réponse");
+    server.join().unwrap();
+}
+
+/// Classes, héritage, et un objet donné comme écouteur : ses méthodes, celles de sa classe et
+/// de ses parentes sont branchées, et reçoivent bien l'objet.
+#[test]
+fn classes_inherit_and_listen() {
+    let code = r#"
+local out = {}
+local function say(k, v) out[#out + 1] = k .. "=" .. tostring(v) end
+local Module = class()
+function Module:init(nom) self.nom = nom; self.vus = 0 end
+function Module:onEnable() say("enable", self.nom) end
+function Module:decrire() return "module " .. self.nom end
+Module.__tostring = function(self) return "<" .. self.nom .. ">" end
+local Accueil = class(Module)
+function Accueil:init(nom, message)
+  Accueil.super.init(self, nom)
+  self.message = message
+end
+function Accueil:decrire() return Module.decrire(self) .. " (" .. self.message .. ")" end
+function Accueil:onPlayerJoin(event) self.vus = self.vus + 1 end
+local Fin = class(Accueil)
+local a, f = Accueil("accueil", "salut"), Fin("fin", "au revoir")
+say("decrire", a:decrire())
+say("herite", f:decrire())
+say("range", rawget(Fin, "decrire") == Accueil.decrire)
+say("is", tostring(f:is(Module)) .. tostring(f:is(Accueil)) .. tostring(a:is(Fin)) .. tostring(Module("m"):is(Accueil)))
+say("tostring", tostring(f))
+say("independants", a.nom .. "/" .. f.nom)
+say("branchees", server.registerEvents(f))
+say("simple", server.registerEvents({ onPlayerChat = function() end, autre = function() end }))
+say("mauvaise", pcall(class, {}))
+local t0 = server.millis()
+local n = 0
+for i = 1, 200000 do n = n + #f:decrire() end
+say("rapide", server.millis() - t0 < 2000)
+server.setMotd(table.concat(out, "\n"))
+"#;
+    let Some((said, _m, _d)) = run("classes", code, true) else { return };
+    let text = said.join("\n");
+    for wanted in ["decrire=module accueil (salut)", "herite=module fin (au revoir)", "range=true", "is=truetruefalsefalse", "tostring=<fin>", "independants=accueil/fin", "branchees=2", "simple=1", "mauvaise=false", "rapide=true"] {
+        assert!(text.contains(wanted), "attendu « {wanted} » dans :\n{text}");
+    }
+}
+
+/// Un plugin écrit à la façon de PocketMine : son fichier principal rend une classe héritée
+/// de PluginBase ; le serveur en crée l'objet, appelle onLoad et branche ses méthodes.
+#[test]
+fn a_plugin_can_be_a_class_extending_plugin_base() {
+    let d = dir("base");
+    let root = d.join("Boutique");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("resources")).unwrap();
+    std::fs::write(root.join("plugin.yml"), "name: Boutique\nversion: 2.1.0\nmain: Main.lua\napi: 1\n").unwrap();
+    std::fs::write(root.join("resources").join("config.yml"), "devise: or\nprix:\n  pain: 3\n").unwrap();
+    std::fs::write(
+        root.join("src").join("Main.lua"),
+        r#"
+local Main = class(PluginBase)
+local out = {}
+local function say(k, v) out[#out + 1] = k .. "=" .. tostring(v); server.setMotd(table.concat(out, "\n")) end
+
+local Accueil = class(Listener)
+function Accueil:init(plugin) self.plugin = plugin end
+function Accueil:onPlayerJoin(event) end
+
+-- Une commande : deux formes, des arguments typés
+local Kit
+local Vente = class(Command)
+function Vente:init(plugin)
+  Command.init(self, "boutique", "Ouvre la boutique")
+  self.plugin = plugin
+  self:setPermission("boutique.vendre", "true")
+  self:addOverload(Arg.item("objet"), Arg.int("nombre"):optional())
+  self:addOverload(Arg.enum("action", { "ouvrir", "fermer" }), Arg.text("raison"):optional())
+  -- Un type à soi : le mot tapé devient la fiche du kit ; un prix pair seulement
+  local kits = { guerrier = { prix = 30 } }
+  Kit = Kit or Arg.type({ choices = { "guerrier", "archer" }, parse = function(mot) return kits[mot] end })
+  local Pair = Arg.type({ base = "int", parse = function(n, sender) return n % 2 == 0 and (sender:getName() .. n) or nil end })
+  self:addOverload(Arg.enum("mot", { "kit" }), Kit("kit"), Pair("prix"))
+  say("base inconnue", pcall(Arg.type, { base = "licorne" }))
+end
+function Vente:execute(sender, args)
+  self.plugin.ventes = self.plugin.ventes + 1
+  if args.kit then say("kit", args.kit.prix .. ":" .. tostring(args.prix)) end
+  say("commande" .. self.plugin.ventes, sender:getName() .. ":" .. tostring(args.objet) .. ":" .. tostring(args.nombre) .. ":" .. math.type(args.nombre or 0) .. ":" .. tostring(args.action) .. ":" .. tostring(args.raison) .. ":" .. #args.raw)
+end
+
+function Main:onLoad()
+  self.ventes = 0
+  self:getServer():getCommandMap():register(Vente(self))
+  say("usage", Vente(self):getUsage())
+  say("pas une commande", pcall(function() self:getServer():getCommandMap():register({ name = "x" }) end))
+  self:getServer():getPluginManager():registerEvents(Accueil(self), self)
+  say("pas un ecouteur", pcall(function() self:getServer():getPluginManager():registerEvents(self, self) end))
+  say("pas un objet", pcall(function() self:registerEvents({ onPlayerChat = function() end }) end))
+  say("load", self:getName() .. " " .. self:getDescription():getVersion())
+  say("config", self:getConfig():get("devise") .. "/" .. self:getConfig():getNested("prix.pain") .. "/" .. self:getConfig():get("absent", "defaut"))
+  say("instance", Main.getInstance() == self)
+  say("serveur", self:getServer() == server)
+  self:getScheduler():scheduleDelayedTask(function()
+    say("tache", self.ventes)
+    -- Les choix du type changent en cours de route : la fiche de la commande suit
+    Kit:setChoices({ "guerrier", "mage" })
+  end, 1)
+end
+function Main:onEnable() say("enable", self.ventes) end
+function Main:onPlayerQuit(event) end
+function Main:onCommand(sender, command, label, args) return true end
+return Main
+"#,
+    )
+    .unwrap();
+    let mut m = PluginManager::new(&d);
+    if !m.available() {
+        return;
+    }
+    m.set_sandbox(true, "", 16);
+    m.load_all(&Info::default(), &[]);
+    // (un événement écrit dans la classe du plugin n'est pas écouté : il faut un écouteur)
+    assert!(!m.listening().iter().any(|e| e.starts_with("PlayerQuitEvent")), "le plugin lui-même écoute un événement : {:?}", m.listening());
+    assert!(m.listening().iter().any(|e| e.starts_with("PlayerJoinEvent")), "onPlayerJoin de l'objet du plugin n'est pas branché : {:?}", m.listening());
+    assert!(m.run_command("boutique", &["bread", "3"]), "la commande inscrite n'est pas trouvée");
+    assert!(m.run_command("boutique", &["fermer", "plus", "de", "pain"]));
+    // (ni un objet suivi d'un nombre, ni une action connue : l'usage est rappelé, rien n'est exécuté)
+    assert!(m.run_command("boutique", &["bread", "beaucoup"]));
+    // (kit connu et prix pair : exécutée ; kit sans fiche, ou prix impair : usage rappelé)
+    assert!(m.run_command("boutique", &["kit", "guerrier", "4"]));
+    assert!(m.run_command("boutique", &["kit", "archer", "4"]));
+    assert!(m.run_command("boutique", &["kit", "guerrier", "5"]));
+    assert_eq!(m.command_permission("boutique").as_deref(), Some("boutique.vendre"));
+    assert!(m.permissions().iter().any(|(n, d)| n == "boutique.vendre" && *d == basalt::permission::PermDefault::Everyone));
+    let decl = m.command_decls().into_iter().find(|c| c.name == "boutique").unwrap();
+    assert_eq!(decl.usage, "/boutique <objet:item> [nombre:int] | /boutique <action:ouvrir|fermer> [raison:text] | /boutique <mot:kit> <kit:guerrier|archer> <prix:int>");
+    m.run_timers(5);
+    let said = m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).last().unwrap_or_default();
+    let decl = m.command_decls().into_iter().find(|c| c.name == "boutique").unwrap();
+    assert!(decl.usage.ends_with("<kit:guerrier|mage> <prix:int>"), "les nouveaux choix ne sont pas dans la fiche : {}", decl.usage);
+    for wanted in ["load=Boutique 2.1.0", "config=or/3/defaut", "instance=true", "serveur=true", "pas un ecouteur=false", "pas un objet=false", "usage=/boutique <objet:item> [nombre:int] | /boutique <action:ouvrir|fermer> [raison:text] | /boutique <mot:kit> <kit:guerrier|archer> <prix:int>", "base inconnue=false", "kit=30:CONSOLE4", "pas une commande=false", "commande1=CONSOLE:bread:3:integer:nil:nil:2", "commande2=CONSOLE:nil:nil:integer:fermer:plus de pain:4", "tache=3"] {
+        assert!(said.contains(wanted), "attendu « {wanted} » dans :\n{said}");
+    }
 }
 
 #[test]

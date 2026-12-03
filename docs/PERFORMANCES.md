@@ -97,6 +97,14 @@ perdu, mais **environ 110 Mbit/s envoyés**. Dans une foule, c'est la bande pass
 qui limite, pas le processeur ; `max-visible` et `view-distance` (section `players` de `basalt.yml`)
 permettent de la réduire.
 
+Les positions des autres joueurs suivent un budget, `position-budget` (900 par seconde et par
+joueur) : elles vont d'abord aux joueurs proches (`close-range`, 24 blocs), suivis 20 fois par
+seconde, puis à ceux du milieu (jusqu'à 2,7 fois ce rayon) et aux lointains, qui ralentissent
+quand la foule grossit. Tant que le budget suffit, tout le monde est suivi 20 fois par seconde.
+Pour du combat entre joueurs en masse, montez le budget (2500, ou 0 pour aucune limite) et le
+rayon (32 ou 48) : comptez une vingtaine d'octets par position, soit 50 Ko/s par joueur à 2500.
+`/timings report` donne, dans « Ce que le serveur envoie », ce que cela coûte vraiment.
+
 Par défaut (`max-visible: 0`), il n'y a pas de plafond : chacun voit tous les joueurs
 à portée de vue (`view-distance` de la section `players`). Le trafic croît alors avec le carré du nombre de
 joueurs réunis ; pour un hub très fréquenté, un plafond (`max-visible: 48` par

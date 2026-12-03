@@ -60,6 +60,61 @@ fn pad(data: &[u8], block: usize) -> Vec<u8> {
     m
 }
 
+/// MD5. Sert uniquement à retrouver l'identifiant universel qu'un jeu se donne à partir de
+/// son numéro Xbox (voir `player_uuid`) ; jamais à protéger quoi que ce soit.
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10,
+        15, 21, 6, 10, 15, 21,
+    ];
+    let k: Vec<u32> = (0..64).map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32).collect();
+    let mut m = data.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
+    }
+    m.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
+    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    for chunk in m.chunks(64) {
+        let w: Vec<u32> = chunk.chunks(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let f = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(w[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f.rotate_left(S[i]));
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    for (i, v) in [a0, b0, c0, d0].iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// Identifiant universel qu'un jeu connecté par Xbox se donne à lui-même : dérivé de son
+/// numéro Xbox (même calcul que le jeu ; version 3). C'est sous cet identifiant qu'il
+/// reconnaît les paquets qui parlent de lui.
+pub fn player_uuid(xuid: &str) -> [u8; 16] {
+    let mut seed = b"pocket-auth-1-xuid:".to_vec();
+    seed.extend_from_slice(xuid.as_bytes());
+    let mut id = md5(&seed);
+    id[6] = (id[6] & 0x0f) | 0x30;
+    id[8] = (id[8] & 0x3f) | 0x80;
+    id
+}
+
 /// SHA-256 (somme de contrôle des paquets chiffrés, UUID des joueurs).
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h = H256;
@@ -128,6 +183,263 @@ pub fn sha384(data: &[u8]) -> [u8; 48] {
         out[8 * i..8 * i + 8].copy_from_slice(&h[i].to_be_bytes());
     }
     out
+}
+
+// ------------------------------------- Bases de données des plugins ----
+// Ce qu'exigent les connexions à MySQL et à MongoDB : SHA-1, HMAC, PBKDF2, et le
+// chiffrement RSA-OAEP du mot de passe que MySQL 8 demande hors connexion chiffrée.
+
+/// SHA-1. Exigé par les protocoles de MySQL et de MongoDB ; jamais employé ailleurs.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut m = data.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
+    }
+    m.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
+    for chunk in m.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, word) in w.iter().enumerate() {
+            let (f, k) = match i / 20 {
+                0 => ((b & c) | (!b & d), 0x5A827999u32),
+                1 => (b ^ c ^ d, 0x6ED9EBA1),
+                2 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (v, add) in h.iter_mut().zip([a, b, c, d, e]) {
+            *v = v.wrapping_add(add);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, v) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    out
+}
+
+/// HMAC avec la fonction de hachage donnée (blocs de 64 octets : SHA-1, SHA-256).
+pub fn hmac(hash: &dyn Fn(&[u8]) -> Vec<u8>, key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        let short = hash(key);
+        block[..short.len()].copy_from_slice(&short);
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
+    inner.extend_from_slice(message);
+    let mut outer: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
+    outer.extend_from_slice(&hash(&inner));
+    hash(&outer)
+}
+
+/// PBKDF2 (une seule tranche : la longueur rendue est celle du hachage).
+pub fn pbkdf2(hash: &dyn Fn(&[u8]) -> Vec<u8>, password: &[u8], salt: &[u8], rounds: u32) -> Vec<u8> {
+    let mut first = salt.to_vec();
+    first.extend_from_slice(&1u32.to_be_bytes());
+    let mut u = hmac(hash, password, &first);
+    let mut out = u.clone();
+    for _ in 1..rounds {
+        u = hmac(hash, password, &u);
+        for (o, v) in out.iter_mut().zip(&u) {
+            *o ^= v;
+        }
+    }
+    out
+}
+
+/// Grands entiers pour RSA : des mots de 32 bits, le moins significatif d'abord.
+mod big {
+    pub fn from_be(bytes: &[u8]) -> Vec<u32> {
+        let mut out = Vec::with_capacity(bytes.len() / 4 + 1);
+        for chunk in bytes.rchunks(4) {
+            out.push(chunk.iter().fold(0u32, |acc, b| (acc << 8) | *b as u32));
+        }
+        trim(out)
+    }
+    pub fn to_be(n: &[u32], len: usize) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        for (i, word) in n.iter().enumerate() {
+            for b in 0..4 {
+                if let Some(at) = len.checked_sub(i * 4 + b + 1) {
+                    out[at] = (word >> (8 * b)) as u8;
+                }
+            }
+        }
+        out
+    }
+    fn trim(mut n: Vec<u32>) -> Vec<u32> {
+        while n.last() == Some(&0) {
+            n.pop();
+        }
+        n
+    }
+    fn at_least(a: &[u32], b: &[u32]) -> bool {
+        if a.len() != b.len() {
+            return a.len() > b.len();
+        }
+        for i in (0..a.len()).rev() {
+            if a[i] != b[i] {
+                return a[i] > b[i];
+            }
+        }
+        true
+    }
+    fn subtract(a: &mut Vec<u32>, b: &[u32]) {
+        let mut borrow = 0i64;
+        for i in 0..a.len() {
+            let v = a[i] as i64 - *b.get(i).unwrap_or(&0) as i64 - borrow;
+            borrow = (v < 0) as i64;
+            a[i] = (v + (borrow << 32)) as u32;
+        }
+        while a.last() == Some(&0) {
+            a.pop();
+        }
+    }
+    /// a × b modulo n : le produit, puis une division posée bit à bit.
+    pub fn mul_mod(a: &[u32], b: &[u32], n: &[u32]) -> Vec<u32> {
+        let mut product = vec![0u32; a.len() + b.len() + 1];
+        for (i, x) in a.iter().enumerate() {
+            let mut carry = 0u64;
+            for (j, y) in b.iter().enumerate() {
+                let v = product[i + j] as u64 + (*x as u64) * (*y as u64) + carry;
+                product[i + j] = v as u32;
+                carry = v >> 32;
+            }
+            let mut k = i + b.len();
+            while carry > 0 {
+                let v = product[k] as u64 + carry;
+                product[k] = v as u32;
+                carry = v >> 32;
+                k += 1;
+            }
+        }
+        let mut rest: Vec<u32> = Vec::with_capacity(n.len() + 1);
+        for bit in (0..product.len() * 32).rev() {
+            let mut carry = (product[bit / 32] >> (bit % 32)) & 1;
+            for word in rest.iter_mut() {
+                let next = *word >> 31;
+                *word = (*word << 1) | carry;
+                carry = next;
+            }
+            if carry > 0 {
+                rest.push(carry);
+            }
+            if at_least(&rest, n) {
+                subtract(&mut rest, n);
+            }
+        }
+        rest
+    }
+    pub fn pow_mod(base: &[u32], exponent: &[u32], n: &[u32]) -> Vec<u32> {
+        let mut result = vec![1u32];
+        for bit in (0..exponent.len() * 32).rev() {
+            result = mul_mod(&result, &result, n);
+            if (exponent[bit / 32] >> (bit % 32)) & 1 == 1 {
+                result = mul_mod(&result, base, n);
+            }
+        }
+        result
+    }
+}
+
+/// Lit un élément ASN.1 (type, contenu) à partir de `pos`.
+fn der<'a>(data: &'a [u8], pos: &mut usize) -> Option<(u8, &'a [u8])> {
+    let tag = *data.get(*pos)?;
+    let first = *data.get(*pos + 1)? as usize;
+    *pos += 2;
+    let len = if first < 0x80 {
+        first
+    } else {
+        let count = first & 0x7f;
+        if count == 0 || count > 4 {
+            return None;
+        }
+        let mut len = 0usize;
+        for _ in 0..count {
+            len = (len << 8) | *data.get(*pos)? as usize;
+            *pos += 1;
+        }
+        len
+    };
+    let body = data.get(*pos..pos.checked_add(len)?)?;
+    *pos += len;
+    Some((tag, body))
+}
+
+/// Clé publique RSA d'un texte PEM (« BEGIN PUBLIC KEY ») : le module et l'exposant.
+fn rsa_public_key(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).flat_map(|l| l.trim().chars()).collect();
+    let data = crate::json::base64_decode(&body)?;
+    let (_, outer) = der(&data, &mut 0)?;
+    let mut pos = 0;
+    der(outer, &mut pos)?; // l'algorithme
+    let (tag, bits) = der(outer, &mut pos)?;
+    if tag != 0x03 {
+        return None;
+    }
+    let (_, key) = der(bits.get(1..)?, &mut 0)?;
+    let mut pos = 0;
+    let (_, n) = der(key, &mut pos)?;
+    let (_, e) = der(key, &mut pos)?;
+    let strip = |v: &[u8]| v.iter().skip_while(|b| **b == 0).copied().collect::<Vec<u8>>();
+    Some((strip(n), strip(e)))
+}
+
+/// Chiffre `message` pour la clé publique `pem`, en RSA-OAEP avec SHA-1 (ce que MySQL attend
+/// pour un mot de passe). None si la clé est illisible, le message trop long ou l'aléa absent.
+pub fn rsa_oaep_sha1(pem: &str, message: &[u8]) -> Option<Vec<u8>> {
+    let (n, e) = rsa_public_key(pem)?;
+    let k = n.len();
+    if k < 128 || k > 1024 || message.len() + 42 > k {
+        return None;
+    }
+    let mask = |seed: &[u8], len: usize| {
+        let mut out = Vec::with_capacity(len + 20);
+        let mut counter = 0u32;
+        while out.len() < len {
+            let mut block = seed.to_vec();
+            block.extend_from_slice(&counter.to_be_bytes());
+            out.extend_from_slice(&sha1(&block));
+            counter += 1;
+        }
+        out.truncate(len);
+        out
+    };
+    let mut db = sha1(b"").to_vec();
+    db.resize(k - 21 - message.len() - 1, 0);
+    db.push(1);
+    db.extend_from_slice(message);
+    let mut seed = [0u8; 20];
+    if !os_random(&mut seed) {
+        return None;
+    }
+    for (b, m) in db.iter_mut().zip(mask(&seed, k - 21)) {
+        *b ^= m;
+    }
+    for (s, m) in seed.iter_mut().zip(mask(&db, 20)) {
+        *s ^= m;
+    }
+    let mut block = vec![0u8];
+    block.extend_from_slice(&seed);
+    block.extend_from_slice(&db);
+    let n = big::from_be(&n);
+    Some(big::to_be(&big::pow_mod(&big::from_be(&block), &big::from_be(&e), &n), k))
 }
 
 // ------------------------------------------------------- Aléa du système ----
@@ -867,6 +1179,57 @@ impl Crypt {
 
 #[cfg(test)]
 mod capture_crypto_tests {
+    #[test]
+    fn sha1_hmac_and_pbkdf2_match_the_reference_values() {
+        let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(&super::sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(hex(&super::sha1(&[b'a'; 200])), {
+            // (deux blocs et plus : valeur de référence calculée à part)
+            "e61cfffe0d9195a525fc6cf06ca2d77119c24a40"
+        });
+        let s256 = |d: &[u8]| super::sha256(d).to_vec();
+        let s1 = |d: &[u8]| super::sha1(d).to_vec();
+        // RFC 4231, cas 2, et RFC 2202, cas 2
+        assert_eq!(hex(&super::hmac(&s256, b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(hex(&super::hmac(&s1, b"Jefe", b"what do ya want for nothing?")), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
+        // RFC 6070 (SHA-1, 4096 tours) et RFC 7914 §11 (SHA-256, 1 tour, 32 premiers octets)
+        assert_eq!(hex(&super::pbkdf2(&s1, b"password", b"salt", 4096)), "4b007901b765489abead49d926f721d065a429c1");
+        assert_eq!(hex(&super::pbkdf2(&s256, b"passwd", b"salt", 1)), "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+    }
+
+    /// Le mot de passe chiffré pour une clé publique se déchiffre avec la clé privée :
+    /// vérifié avec la commande `openssl` quand la machine l'a.
+    #[test]
+    fn rsa_oaep_is_readable_by_openssl() {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("basalt-rsa-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let at = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let made = Command::new("openssl").args(["genrsa", "-out", &at("cle.pem"), "2048"]).output();
+        if !made.map(|o| o.status.success()).unwrap_or(false) {
+            return; // pas d'openssl sur cette machine
+        }
+        assert!(Command::new("openssl").args(["rsa", "-in", &at("cle.pem"), "-pubout", "-out", &at("pub.pem")]).output().unwrap().status.success());
+        let pem = std::fs::read_to_string(at("pub.pem")).unwrap();
+        let secret = b"mot de passe \x00\x01\xff";
+        std::fs::write(at("chiffre.bin"), super::rsa_oaep_sha1(&pem, secret).unwrap()).unwrap();
+        let out = Command::new("openssl").args(["pkeyutl", "-decrypt", "-inkey", &at("cle.pem"), "-in", &at("chiffre.bin"), "-pkeyopt", "rsa_padding_mode:oaep"]).output().unwrap();
+        assert!(out.status.success(), "openssl ne déchiffre pas : {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout, secret);
+        assert!(super::rsa_oaep_sha1("pas une clé", secret).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn md5_matches_the_reference_values() {
+        let hex = |d: [u8; 16]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(super::md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex(super::md5(b"The quick brown fox jumps over the lazy dog")), "9e107d9d372bb6826bd81d3542a419d6");
+        assert_eq!(hex(super::md5(&[b'a'; 100])), "36a92cc94a9e0fa21f625f8bfb007adf");
+        let id = super::player_uuid("42");
+        assert_eq!((id[6] >> 4, id[8] >> 6), (3, 2));
+    }
+
     use super::*;
 
     #[test]

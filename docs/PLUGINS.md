@@ -260,7 +260,7 @@ plugin passe après un écouteur `LOW` d'un autre, et voit ce qu'il a changé. U
 annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent `handleCancelled`.
 
 **Méthodes communes.** `event:getEventName()`, `event:isCancelled()`, `event:cancel()`,
-`event:uncancel()`, `event:setCancelled(vrai ou faux)`, `event:isCancellable()`.
+`event:uncancel()` (lève l'annulation posée par un autre écouteur), `event:isCancellable()`.
 
 ### Liste des événements
 
@@ -314,7 +314,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
 continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement
-(`PlayerMoveEvent`) n'existe pas encore, il serait trop fréquent pour ce mécanisme.
+(`PlayerMoveEvent`) ne part qu'au changement de bloc, pour rester supportable.
 
 ### Dégâts et messages de mort
 
@@ -408,6 +408,314 @@ Regard et main : `joueur:getItemInHand()` (nom de l'objet tenu, vide si la main 
 vide s'il n'en a pas), `joueur:getItemInHandLore()` (ses lignes de description, dans une table),
 `joueur:getYaw()`, `joueur:getPitch()`, et `joueur:getDirection()` qui renvoie le décalage
 `dx, dy, dz` de la direction regardée parmi les six.
+
+### Particules, sons, titres et armure
+
+De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièces d'armure.
+
+| | | |
+|---|---|---|
+| Particule | `joueur:spawnParticle(nom, x, y, z)` | visible de ce joueur seulement ; sans position, à ses pieds |
+| | `monde:spawnParticle(nom, x, y, z)` | pour tous les joueurs du monde à moins de 64 blocs |
+| Son | `joueur:playSound(nom, volume, hauteur, x, y, z)` | entendu de ce joueur seulement ; volume et hauteur valent 1, la position est la sienne |
+| | `monde:playSound(nom, x, y, z, volume, hauteur)` | pour tous les joueurs du monde à moins de 64 blocs |
+| Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
+| | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
+| | `joueur:clearTitle()` | efface le titre affiché |
+| Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
+| | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
+| Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
+
+Les noms de particules et de sons sont ceux des packs de ressources du jeu
+(`minecraft:heart_particle`, `minecraft:villager_happy`, `random.orb`, `random.levelup`,
+`note.pling`…) ou des vôtres. Un nom inconnu ne fait rien.
+
+```lua
+-- Une traînée de cœurs derrière chaque joueur, deux fois par seconde
+server.everySeconds(0.5, function()
+  for _, joueur in ipairs(server.getOnlinePlayers()) do
+    local x, y, z = joueur:getPosition()
+    server.getWorld(joueur:getWorld()):spawnParticle("minecraft:heart_particle", x, y + 0.2, z)
+  end
+end)
+```
+
+`setArmor` remplace ce que le joueur portait, sans le lui rendre : gardez la pièce d'origine
+(lue avec `getArmor`) si vous voulez la remettre. Pour conserver des données par joueur d'un
+pseudo à l'autre, rangez-les sous `getXuid()` plutôt que sous `getName()`.
+
+### Objets enchantés, taille, tableau latéral
+
+`give`, `setItemInHand` et `setArmor` acceptent une option `enchants` : des noms d'enchantements
+du jeu et leur niveau. L'objet brille et l'enchantement agit vraiment.
+
+```lua
+joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharpness = 3, unbreaking = 1 } })
+```
+
+| | |
+|---|---|
+| `joueur:setScale(n)` | taille du joueur (1 : normale, de 0,1 à 10) ; sa zone de coups suit sa taille |
+| `joueur:setSidebar(titre, lignes)` | tableau sur le côté de l'écran, 15 lignes au plus, toutes différentes |
+| `joueur:clearSidebar()` | le retire |
+| `joueur:setBossBar(titre, remplissage, couleur)` | barre en haut de l'écran ; remplissage de 0 à 1 ; couleur parmi `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `white` |
+| `joueur:clearBossBar()` | la retire |
+| `joueur:setSkin(nom, { slim = true })` | donne au joueur le skin `resources/skins/<nom>.png` du plugin ; `slim` : bras fins |
+| `joueur:setCape(nom)` | lui donne la cape `resources/capes/<nom>.png` (64 × 32) |
+| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu |
+| `server.setNpcSkin(pnj, nom)` | donne un skin du plugin à un PNJ ; sans nom, l'apparence par défaut |
+
+| `joueur:addSkinPart(nom)` | ajoute au skin du joueur la pièce `resources/parts/<nom>.png` et `<nom>.geo.json` (chapeau, ailes, queue…), sans remplacer son skin ; huit pièces au plus |
+| `joueur:removeSkinPart(nom)`, `joueur:clearSkinParts()` | retire une pièce, ou toutes |
+| `joueur:canWearSkinParts()` | faux si son skin n'accepte pas de pièces (skin du créateur de personnage ou de la boutique, image autre que 64 × 64) |
+
+**Pièces de skin.** Une pièce est une petite forme (export Blockbench « Bedrock Entity ») et son
+image. Chaque os s'accroche à un os du personnage par son champ `parent` : `head`, `body`,
+`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (retourné d'un demi-tour ; il se
+soulève quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
+cube (le squelette que Blockbench exporte avec la pièce) sert seulement de repère. L'image de
+la pièce doit avoir la taille annoncée par sa forme (256 × 256 au plus).
+
+Le jeu ne montre qu'une image et une forme par joueur : Basalt agrandit l'image du skin, range
+celles des pièces en dessous et envoie le personnage entier suivi des os des pièces. Il faut
+donc un skin ordinaire de 64 × 64 points. Pour un joueur dont le skin n'en accepte pas,
+donnez-lui d'abord un skin avec `joueur:setSkin`, puis les pièces.
+
+**Skins, capes et formes.** Rangez les images dans le dossier `resources/` du plugin :
+
+```
+plugins/MonPlugin/resources/skins/roi.png        64 × 32, 64 × 64 ou 128 × 128 points
+plugins/MonPlugin/resources/skins/ange.png       image d'une forme sur mesure (512 × 512 au plus)
+plugins/MonPlugin/resources/skins/ange.geo.json  la forme, au format du jeu (Blockbench l'exporte)
+plugins/MonPlugin/resources/capes/rouge.png      64 × 32 points
+```
+
+Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage sur mesure
+(ailes, chapeau, queue…) : c'est la forme qui est employée, avec l'image comme texture.
+
+À savoir :
+
+- Le joueur voit son propre changement, comme les autres joueurs, sans que rien ne clignote.
+  Seule exception : un jeu connecté sans compte Xbox et sans identité annoncée ne voit pas le sien.
+- Un PNJ, ou un joueur dont le jeu n'avait donné aucun skin, réapparaît pour changer d'apparence.
+- Si le jeu refuse un de ces skins, le serveur les retire tous et le signale dans le journal.
+
+### Sauter, s'accroupir, parler
+
+| Événement | Écouteur | Ce qu'il donne |
+|---|---|---|
+| `PlayerMountEvent` | `onPlayerMount` | `getPlayer()`, `getEntity()` : le joueur monte sur une créature |
+| `PlayerDismountEvent` | `onPlayerDismount` | `getPlayer()`, `getEntity()` (`nil` pour un bateau) : le joueur descend, quelle qu'en soit la raison (bouton du jeu, accroupi, mort, ordre d'un plugin) |
+| `PlayerToggleSneakEvent` | `onPlayerToggleSneak` | `getPlayer()`, `isSneaking()` : le joueur s'accroupit ou se relève |
+| `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
+| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
+
+| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc |
+
+**Un plugin comme une classe (à la façon de PocketMine).** Le fichier principal peut rendre
+une classe héritée de `PluginBase` ; Basalt en crée l'objet et appelle `onLoad`, puis
+`onEnable` et `onDisable` le moment venu. Les événements vont dans un **écouteur** : une classe
+héritée de `Listener`, dont le plugin inscrit un objet.
+
+```lua
+-- plugins/Boutique/src/main.lua
+local Accueil = require("Accueil")
+local Vente = require("Vente")
+local Main = class(PluginBase)
+
+function Main:onLoad()
+  self.ventes = 0
+end
+
+function Main:onEnable()
+  self:saveDefaultConfig()
+  self.devise = self:getConfig():get("devise", "or")
+  self:getLogger():info("Boutique prête")
+  self:getServer():getPluginManager():registerEvents(Accueil(self), self)
+  self:getServer():getCommandMap():register(Vente(self))
+end
+
+return Main
+```
+
+```lua
+-- plugins/Boutique/src/Accueil.lua
+local Accueil = class(Listener)
+
+function Accueil:init(plugin) self.plugin = plugin end
+
+function Accueil:onPlayerJoin(event)
+  event:getPlayer():sendMessage("Bienvenue à la boutique")
+end
+
+return Accueil
+```
+
+```lua
+-- plugins/Boutique/src/Vente.lua
+local Vente = class(Command)
+
+function Vente:init(plugin)
+  Command.init(self, "vendre", "Vend un objet")       -- nom, description
+  self.plugin = plugin
+  self:setPermission("boutique.vendre", "true")       -- "op" par défaut ; "true" : tout le monde
+  self:addOverload(Arg.item("objet"), Arg.int("nombre"):optional())
+  self:addOverload(Arg.enum("action", { "ouvrir", "fermer" }), Arg.text("raison"):optional())
+end
+
+function Vente:execute(sender, args)
+  if args.action then
+    sender:sendMessage("Boutique : " .. args.action)
+  else
+    sender:sendMessage("Vendu : " .. (args.nombre or 1) .. " × " .. args.objet)
+  end
+end
+
+return Vente
+```
+
+**Commandes.** Une commande est un objet d'une classe héritée de `Command`, inscrit par
+`getCommandMap():register(...)`. Elle n'a pas à figurer dans `plugin.yml`. Chaque
+`addOverload` décrit une forme de la commande avec les arguments du jeu, que le joueur voit
+proposés et complétés pendant la frappe :
+
+| Argument | Ce que le jeu accepte | Valeur reçue |
+|---|---|---|
+| `Arg.string(nom)` | un mot | texte |
+| `Arg.int(nom)`, `Arg.float(nom)` | un nombre | nombre |
+| `Arg.player(nom)` | un joueur (nom ou sélecteur) | texte |
+| `Arg.text(nom)` | tout le reste de la ligne (en dernier) | texte |
+| `Arg.block(nom)`, `Arg.item(nom)`, `Arg.biome(nom)` | un bloc, un objet, un biome du jeu | texte |
+| `Arg.enum(nom, { "a", "b" })` | un choix parmi ces mots | le mot choisi |
+
+| `Arg.type({ ... })(nom)` | un type à soi (voir ci-dessous) | ce que rend sa fonction |
+
+Pour créer son propre type d'argument, `Arg.type` prend ce que le jeu doit proposer (`base` :
+un des types ci-dessus, ou `choices` : une liste de mots) et une fonction `parse(mot, sender)`
+qui transforme le mot tapé en la valeur voulue ; si elle rend `nil`, le mot ne convient pas et
+la forme n'est pas retenue :
+
+```lua
+local Kit = Arg.type({
+  choices = { "guerrier", "archer" },
+  parse = function(mot, sender) return kits[mot] end,     -- execute reçoit le kit lui-même
+})
+local JoueurEnLigne = Arg.type({
+  base = "player",
+  parse = function(nom) return server.getPlayer(nom) end,  -- un joueur connecté, sinon refus
+})
+
+self:addOverload(Kit("kit"), JoueurEnLigne("cible"):optional())
+```
+
+Les choix d'un type peuvent changer en cours de route : `Kit:setChoices({ "guerrier", "mage" })`
+les remplace dans toutes les commandes qui emploient ce type, et le jeu des joueurs connectés
+reçoit aussitôt la nouvelle liste (`Kit:getChoices()` rend la liste en cours).
+
+`:optional()` rend un argument facultatif (les facultatifs viennent après les obligatoires).
+À l'exécution, Basalt choisit la forme qui correspond à ce qui a été tapé et appelle
+`execute(sender, args)` : `args.nom` donne chaque argument par son nom, déjà converti, et
+`args.raw` les mots tels que tapés. Si aucune forme ne correspond, l'usage est rappelé et
+`execute` n'est pas appelée. `sender` est le joueur, ou la console (`sender:getName()` rend
+`CONSOLE`). La permission est vérifiée par le serveur avant l'appel, et la commande n'est
+proposée qu'aux joueurs qui l'ont.
+
+Le plugin lui-même n'écoute aucun événement : une méthode `onPlayerJoin` écrite dans `Main`
+n'est pas appelée, et Basalt le signale au chargement (de même pour `onCommand`, qui
+n'existe pas). `registerEvents` refuse tout ce qui n'est pas un objet d'une classe héritée
+de `Listener`.
+
+| Méthode | Rôle |
+|---|---|
+| `onLoad()`, `onEnable()`, `onDisable()` | chargement, mise en route, arrêt |
+| `self:getName()`, `self:getDescription()` | le nom, et la fiche (`getVersion()`, `getAuthors()`…) |
+| `self:getLogger()` | journal : `info`, `notice`, `debug`, `warning`, `error`, `critical` |
+| `self:getServer()` | `server` ; `getPluginManager():registerEvents(écouteur, self)` inscrit un écouteur, `getCommandMap():register(commande)` une commande (`self:registerEvents(…)` et `self:registerCommand(…)` en plus court) |
+| `self:getConfig()` | réglages de `config.yml` : `get(clé, défaut)`, `getNested("prix.pain", défaut)`, `exists(clé)`, `getAll()` ; `reloadConfig()` les relit |
+| `self:saveDefaultConfig()`, `self:saveResource(nom)` | copie un fichier de `resources/` vers les données du plugin |
+| `self:getDataFolder()` | dossier des données du plugin |
+| `self:getScheduler()` | `scheduleDelayedTask(fonction, ticks)`, `scheduleRepeatingTask(fonction, ticks)` (vingt ticks par seconde) |
+| `Main.getInstance()` | l'objet du plugin, depuis un autre fichier |
+
+Ce style est facultatif : un plugin écrit avec `server.registerEvents({ ... })` et
+`server.command(...)` marche comme avant. Différences avec PocketMine : les méthodes d'un
+écouteur s'appellent `on` suivi du nom de l'événement (pas de type à déclarer sur le
+paramètre), et les fichiers se chargent avec `require("Nom")` plutôt que par espaces de noms.
+
+`config.yml` accepte maintenant des sections : une clé sans valeur suivie de lignes en retrait
+est rendue comme une table (`prix:` puis `  pain: 3` donne `config.prix.pain`).
+
+**Classes.** `class()` crée une classe, `class(Parente)` une classe qui en hérite :
+
+```lua
+local Module = class()
+function Module:init(nom) self.nom = nom end          -- appelée à la création
+function Module:onEnable() server.log(self.nom .. " prêt") end
+
+local Accueil = class(Module)                          -- hérite de onEnable
+function Accueil:init(nom, message)
+  Accueil.super.init(self, nom)                        -- la méthode de la classe parente
+  self.message = message
+end
+function Accueil:onPlayerJoin(event)
+  event:getPlayer():sendMessage(self.message)
+end
+
+server.registerEvents(Accueil("Accueil", "Bienvenue !"))   -- un objet comme écouteur
+```
+
+`server.registerEvents` branche les méthodes `on…` de l'objet, de sa classe et de ses classes
+parentes ; chacune reçoit l'objet dans `self`. `objet:is(Classe)` dit si un objet est de cette
+classe ou d'une classe qui en hérite. Côté vitesse, rien à craindre : une méthode héritée est
+cherchée une seule fois puis rangée dans la classe, et les écouteurs sont relevés une fois à
+l'inscription, si bien que chaque événement appelle directement la fonction. Seule règle :
+définissez les méthodes d'une classe avant de créer et d'utiliser ses objets.
+
+`PlayerMoveEvent` ne part que lorsque le joueur change de bloc, jamais à chaque mouvement :
+c'est quelques fois par seconde pour un joueur qui marche. N'y faites rien de lourd, il est
+appelé pour tous les joueurs en mouvement.
+
+### PNJ, familiers et montures
+
+| | |
+|---|---|
+| `server.lookNpc(nom, direction, inclinaison)` | tourne le regard d'un PNJ, en degrés |
+| `NpcInteractEvent` (`onNpcInteract`) | un joueur clique ou frappe un PNJ : `getPlayer()`, `getNpc()` (son nom), `getAction()` (`"interact"` ou `"attack"`) |
+| `creature:teleport(x, y, z)` | déplace une créature |
+| `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
+| `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
+| `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
+| `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
+| `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
+| `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
+| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur) ; les pieds sur un bloc |
+| `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
+
+Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que
+vous venez de faire apparaître pour lui donner des ordres ensuite.
+
+### Parler aux autres plugins, lancer une commande
+
+`server.sendPluginMessage(canal, texte)` envoie un message à tous les plugins : ceux qui
+écoutent `PluginMessageEvent` (`onPluginMessage`) le reçoivent juste après, avec
+`getSender()` (le plugin qui l'envoie), `getChannel()` et `getData()`. Le contenu est un
+texte, à vous d'en choisir la forme. C'est ce qui permet à une boutique de demander un retrait
+à un plugin d'économie :
+
+```lua
+-- Boutique
+server.sendPluginMessage("economie:retirer", joueur:getName() .. ";50")
+
+-- Économie
+function Eco:onPluginMessage(event)
+  if event:getChannel() == "economie:retirer" then
+    local pseudo, montant = event:getData():match("^(.-);(%d+)$")
+    -- …
+  end
+end
+```
+
+`server.dispatchCommand("give Steve diamond 3")` lance une commande comme depuis la console.
 
 ### Commandes tapées en jeu
 
@@ -1446,6 +1754,7 @@ Tout passe par la table globale `server`.
 | `server.getPlayer(pseudo)` | le joueur en jeu (majuscules indifférentes), ou `nil` |
 | `server.getOnlinePlayers()` | la liste des joueurs en jeu (objets joueur) |
 | `server.afterSeconds(s, f)`, `server.everySeconds(s, f)` | minuteries en secondes (voir [Minuteries](#minuteries)) |
+| `server.database.sqlite(nom)`, `server.database.mysql(options)`, `server.database.mongodb(options)` | bases de données (voir [Fichiers et configuration](#fichiers-et-configuration)) |
 | `server.saveData(nom, valeur)`, `server.loadData(nom, défaut)` | données enregistrées (voir [Fichiers et configuration](#fichiers-et-configuration)) |
 | `server.getConfig(défauts)` | réglages de `plugin_data/<nom>/config.yml` |
 | `server.getDataFolder()`, `server.getResource(nom)`, `server.saveResource(nom)`, `server.saveDefaultConfig()` | dossiers et fichiers fournis (voir [Fichiers et configuration](#fichiers-et-configuration)) |
@@ -1575,6 +1884,124 @@ local scores = server.loadData("scores", {})
 scores.Steve = (scores.Steve or 0) + 1
 server.saveData("scores", scores)
 ```
+
+**Base de données SQLite.** Pour des données qu'on interroge (classements, comptes, historiques),
+`server.database.sqlite(nom)` ouvre la base `plugin_data/<plugin>/<nom>.db`, créée au besoin :
+
+```lua
+local db = server.database.sqlite("economie")
+db:execute("CREATE TABLE IF NOT EXISTS argent (pseudo TEXT PRIMARY KEY, solde INTEGER)")
+db:execute("INSERT OR REPLACE INTO argent VALUES (?, ?)", "Steve", 120)
+
+for _, ligne in ipairs(db:query("SELECT pseudo, solde FROM argent ORDER BY solde DESC LIMIT ?", 10)) do
+  print(ligne.pseudo, ligne.solde)
+end
+```
+
+| Fonction | Rôle |
+|---|---|
+| `db:query(sql, ...)` | les lignes trouvées : une liste de tables, une clé par colonne (une valeur `NULL` est absente) |
+| `db:queryOne(sql, ...)` | la première ligne, ou `nil` |
+| `db:execute(sql, ...)` | pour `INSERT`, `UPDATE`, `DELETE`, `CREATE`… ; rend le nombre de lignes changées et l'identifiant de la dernière ligne insérée |
+| `db:transaction(function(db) ... end)` | plusieurs écritures d'un bloc : tout est enregistré, ou rien si la fonction échoue. Bien plus rapide qu'une suite d'écritures séparées |
+| `db:close()` | ferme la base (elle l'est de toute façon à l'arrêt du plugin) |
+
+- Les valeurs passent toujours par des `?` (nombre, texte, booléen ou `nil`), jamais collées dans
+  le texte de la requête : c'est ce qui protège d'un pseudo ou d'un message piégé.
+- Une erreur SQL arrête l'appel ; elle s'attrape avec `pcall`.
+- Une instruction par appel, 10 000 lignes au plus par réponse (ajoutez `LIMIT`), 256 Mo par
+  base, quatre bases ouvertes à la fois par plugin. Une base ne sort pas de son fichier
+  (`ATTACH` et `VACUUM INTO` sont refusés).
+- Basalt charge la bibliothèque SQLite de la machine : elle est déjà là sur macOS, sur
+  Windows 10 et 11, et sur la plupart des Linux (sinon `apt install libsqlite3-0`).
+
+**Base MySQL ou MariaDB.** Pour partager des données entre plusieurs serveurs Basalt (un lobby
+et des serveurs de jeu) :
+
+```lua
+local db = server.database.mysql({
+  host = "127.0.0.1", port = 3306,
+  user = "basalt", password = "…", database = "jeu",
+})
+db:execute("CREATE TABLE IF NOT EXISTS argent (pseudo VARCHAR(32) PRIMARY KEY, solde BIGINT)")
+db:execute("INSERT INTO argent VALUES (?, ?) ON DUPLICATE KEY UPDATE solde = ?", "Steve", 120, 120)
+```
+
+Mêmes fonctions que SQLite : `query`, `queryOne`, `execute`, `transaction`, `close`, avec les
+valeurs passées par des `?`. À savoir :
+
+- **Les requêtes ne bloquent rien** (voir « Requêtes sans attente » plus bas).
+- Identification `mysql_native_password` (MariaDB, MySQL 5.7) et `caching_sha2_password`
+  (MySQL 8). Une connexion coupée est rouverte au prochain appel, sauf au milieu d'une
+  transaction.
+- **Pas de connexion chiffrée (TLS)** : la base doit être sur la même machine ou sur un réseau
+  privé. Une base hébergée ailleurs qui exige TLS n'est pas joignable.
+- Un plugin protégé ne joint que la machine elle-même (`127.0.0.1`, `localhost`). Pour un
+  autre serveur, l'administrateur le liste dans `basalt.yml` :
+  `plugins.database-hosts: [10.0.0.5:3306]`.
+- Les dates et les textes reviennent en texte, les entiers et les nombres à virgule en nombres.
+
+**Base MongoDB.** Des documents (tables Lua) rangés par collections :
+
+```lua
+local db = server.database.mongodb({
+  host = "127.0.0.1", port = 27017, database = "jeu",
+  user = "basalt", password = "…",        -- facultatifs ; authSource = "admin" par défaut
+})
+local joueurs = db:collection("joueurs")
+joueurs:insert({ pseudo = "Steve", points = 3 })
+joueurs:update({ pseudo = "Steve" }, { ["$inc"] = { points = 1 } }, { upsert = true })
+for _, j in ipairs(joueurs:find({ points = { ["$gte"] = 3 } }, { sort = { points = -1 }, limit = 10 })) do
+  print(j.pseudo, j.points)
+end
+```
+
+| Fonction | Rôle |
+|---|---|
+| `collection:find(filtre, options)` | les documents trouvés ; options `limit` (1 000 par défaut, 10 000 au plus), `skip`, `sort = { champ = 1 ou -1 }`, `fields = { champ = 1 }` |
+| `collection:findOne(filtre, options)` | le premier, ou `nil` |
+| `collection:insert(document)` | ajoute un document, ou une liste de documents ; rend le nombre ajouté |
+| `collection:update(filtre, changement, options)` | modifie le premier trouvé ; `{ multi = true }` pour tous, `{ upsert = true }` pour le créer s'il manque. Rend le nombre trouvé, puis modifié |
+| `collection:delete(filtre, options)` | supprime le premier trouvé (`{ multi = true }` : tous) ; rend le nombre supprimé |
+| `collection:count(filtre)` | nombre de documents |
+| `db:close()` | ferme la connexion |
+
+- Une table dont les clés sont 1, 2, 3… devient une liste, toute autre un document ; une table
+  vide est un document. Pour mettre un champ à « null », donnez `server.database.null`.
+- Le champ `_id` revient sous la forme d'un identifiant : `tostring(doc._id)` donne ses 24
+  chiffres, `server.database.objectId(texte)` le refait pour un filtre.
+- Identification SCRAM-SHA-256 (ou SCRAM-SHA-1 sur un vieux serveur), MongoDB 3.6 au moins.
+- **Pas de connexion chiffrée (TLS) ni d'adresse `mongodb+srv`** : MongoDB Atlas n'est pas
+  joignable. Mêmes règles que MySQL pour les adresses permises et pour l'attente des réponses.
+
+**Requêtes sans attente.** Une requête à MySQL ou à MongoDB ne bloque ni le serveur ni le
+plugin, et il n'y a rien à écrire pour ça. Chaque écouteur, commande et minuterie tourne dans
+sa propre coroutine ; quand il lance une requête, elle part vers le fil de la connexion et la
+coroutine se met en pause. Le plugin continue de traiter les autres événements, puis le code
+reprend à la ligne suivante quand la réponse est là (au tick suivant au plus tôt) :
+
+```lua
+function Ecouteur:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  local ligne = db:queryOne("SELECT solde FROM argent WHERE pseudo = ?", joueur:getName())
+  -- (le serveur a continué pendant la requête ; on reprend ici avec la réponse)
+  joueur:sendMessage("Solde : " .. (ligne and ligne.solde or 0))
+end
+```
+
+À savoir :
+
+- **Annulez un événement avant la première requête.** Dès que l'écouteur se met en pause, le
+  serveur considère l'événement comme traité : un `event:cancel()` écrit après une
+  requête n'a plus d'effet. Pour décider d'après la base (un bannissement), gardez la réponse
+  en mémoire à la connexion et décidez d'après elle.
+- Après une requête, le monde a pu changer : le joueur a pu se déconnecter. Vérifiez-le
+  (`joueur:isOnline()`) avant de lui écrire.
+- `db:transaction(...)` réserve la base : les requêtes des autres écouteurs attendent sa fin.
+- Au chargement du plugin (hors de tout écouteur), une requête attend sa réponse sur place :
+  c'est le bon moment pour créer les tables. `server.async(function() ... end)` lance une
+  fonction qui n'attend pas.
+- SQLite répond tout de suite (un fichier local) : il n'y a pas de pause.
 
 **Réglages (`config.yml`).** Livrez les réglages par défaut, commentés, dans
 `resources/config.yml` :
@@ -1865,12 +2292,9 @@ prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : pré
 L'API suit l'avancement du serveur. Ne sont pas encore accessibles aux plugins :
 
 - pour les créatures : attaques à distance, vol, et apparition naturelle des monstres ;
-- un événement de déplacement (`PlayerMoveEvent`), trop fréquent pour le fil des plugins ;
 - le contenu des inventaires (seuls `joueur:give` et `joueur:getItemInHand` existent) ;
-- les entités autres que les joueurs et les PNJ (animaux, monstres) ;
 - les coffres remplis par un générateur (ses structures peuvent poser des coffres, vides) ;
-- l'annulation d'une minuterie ;
-- la communication directe entre plugins (en dehors des événements qu'ils écoutent tous).
+- l'annulation d'une minuterie.
 
 Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.

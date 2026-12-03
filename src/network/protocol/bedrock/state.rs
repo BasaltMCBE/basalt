@@ -220,7 +220,16 @@ pub const ID_AVAILABLE_ACTOR_IDENTIFIERS: u32 = 119;
 pub const ID_UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 
 /// Paquets d'état du joueur dont le format reste à confirmer avec le vrai jeu.
-pub const EXTRA_IDS: [u32; 21] = [
+pub const EXTRA_IDS: [u32; 28] = [
+    93, // changement de skin par un plugin
+    // Paquets des plugins écrits d'après la disposition publique du protocole 2225, sans
+    // relevé auprès du serveur officiel : son, titre, tableau latéral (trois paquets), barre de boss
+    86,
+    88,
+    106,
+    107,
+    108,
+    74,
     ID_INVENTORY_SLOT, // souris vidée
     165, // SyncActorProperty (état du tatou)
     80, // UpdateTrade (écran d'échange)

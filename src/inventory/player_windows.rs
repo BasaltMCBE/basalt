@@ -167,6 +167,21 @@ impl PlayerWindows {
         self.restore_kind(slot, ItemStack::new(id, count, 0));
     }
 
+    /// Pose une pièce d'armure (0 casque, 1 plastron, 2 jambières, 3 bottes) ; objet 0 : la
+    /// case se vide. Rend ce qui s'y trouvait.
+    pub fn set_armor(&mut self, slot: usize, id: i16, label: u32) -> ItemStack {
+        let slot = slot.min(3);
+        let old = self.armor.slots[slot];
+        let stack = if id == 0 {
+            ItemStack::EMPTY
+        } else {
+            let net_id = self.fresh_net_id();
+            ItemStack { count: 1, net_id, label, ..ItemStack::new(id, 0, 0) }
+        };
+        self.armor.set_item(slot, stack);
+        old
+    }
+
     /// Remplace l'objet tenu en main (la case choisie de la barre) ; quantité 0 : main vide.
     pub fn set_held(&mut self, id: i16, count: u8) {
         let slot = (self.selected as usize).min(8);

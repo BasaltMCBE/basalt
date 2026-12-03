@@ -117,7 +117,7 @@ pub(crate) const T_TABLE: c_int = 5;
 pub(crate) const T_FUNCTION: c_int = 6;
 
 #[cfg(unix)]
-mod dl {
+pub(crate) mod dl {
     use std::os::raw::{c_char, c_int, c_void};
     #[cfg_attr(target_os = "linux", link(name = "dl"))]
     extern "C" {
@@ -163,7 +163,7 @@ mod dl {
 }
 
 #[cfg(windows)]
-mod dl {
+pub(crate) mod dl {
     use std::os::raw::{c_char, c_void};
     #[link(name = "kernel32")]
     extern "system" {
@@ -368,6 +368,11 @@ pub enum Action {
     PlayerMessage(String, String),
     PlayerTeleport(String, f32, f32, f32),
     PlayerSave(String),
+    /// Effet chez un joueur : (pseudo, genre, texte, nombres). Genres : `particle` (nom ; x, y,
+    /// z), `sound` (nom ; volume, hauteur, puis x, y, z s'ils sont donnés), `title` (titre et
+    /// sous-titre séparés par une tabulation ; apparition, maintien, disparition en ticks),
+    /// `actionbar` (texte), `cleartitle`, `armor` (objet et son nom ; case de 0 à 3)
+    PlayerFx(String, String, String, Vec<f64>),
     /// Donne des objets à un joueur : (pseudo, nom de l'objet, quantité)
     PlayerGive(String, String, u16),
     /// joueur:setItemInHand : objet (vide : main vide), quantité
@@ -391,6 +396,8 @@ pub enum NpcOrder {
     /// Marche en continu : vitesse en blocs par seconde sur x et z (0, 0 : s'arrête)
     Walk(String, f32, f32),
     Teleport(String, f32, f32, f32),
+    /// Tourne le regard : direction (yaw) et inclinaison (pitch), en degrés
+    Look(String, f32, f32),
     Remove(String),
     /// Retire tous les PNJ du plugin
     RemoveAll,
@@ -416,6 +423,17 @@ pub struct PlayerSnap {
     pub held: String,
     /// Nom propre et description de cet objet (renommé à l'enclume, nommé par un plugin)
     pub held_label: (String, Vec<String>),
+    /// Armure portée : casque, plastron, jambières, bottes (vide : rien)
+    pub armor: [String; 4],
+    /// Identifiant Xbox du joueur (vide s'il n'est pas vérifié)
+    pub xuid: String,
+    /// En selle ou dans un bateau
+    pub riding: bool,
+    /// En vol (créatif, spectateur), et les pieds sur un bloc
+    pub flying: bool,
+    pub on_ground: bool,
+    /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
+    pub parts_ok: bool,
     /// Opérateur du serveur
     pub op: bool,
     /// Mode de jeu : 0 survie, 1 créatif, 2 aventure, 3 spectateur
@@ -429,6 +447,21 @@ pub struct PlayerSnap {
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
 /// cet état est recopié à chaque événement, pour chaque plugin, et le recopier pour de bon
 /// coûtait plus d'une milliseconde par événement avec quelques centaines de joueurs.
+/// Une créature, telle qu'un plugin la voit dans la liste d'un monde.
+#[derive(Debug, Clone, Default)]
+pub struct MobSnap {
+    pub id: i64,
+    /// Créature du jeu dont elle a l'apparence
+    pub looks: &'static str,
+    /// Nom de sa fiche, pour une créature créée par un plugin
+    pub custom: Option<String>,
+    pub pos: (f32, f32, f32),
+    pub health: f32,
+    pub max_health: f32,
+    pub baby: bool,
+    pub name: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Info {
     pub motd: String,
@@ -447,6 +480,8 @@ pub struct Info {
     pub others: Vec<(String, crate::world::WorldView)>,
     /// Noms des blocs et de leurs états
     pub blocks: Option<std::sync::Arc<crate::data::BlockNames>>,
+    /// Créatures de chaque monde ouvert (photo du début du tick)
+    pub mobs: std::sync::Arc<Vec<(String, Vec<MobSnap>)>>,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -476,6 +511,135 @@ struct Ctx {
     declared: Vec<CommandDecl>,
     /// Monde visé par le prochain appel (`server.getWorld(nom)`) ; vide : le monde principal
     target: String,
+    /// Bases de données ouvertes par le plugin ; fermées avec lui
+    dbs: Vec<Db>,
+    /// Réponses des requêtes parties sans attendre (numéro, réponse), déposées par les fils
+    /// des connexions ; et le nombre de requêtes dont la réponse n'a pas encore été reprise
+    db_done: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(u64, Vec<u8>)>>>,
+    db_waiting: usize,
+    db_ticket: u64,
+    /// Fonctions du préambule : celle qui lance un écouteur dans sa coroutine, et celle qui
+    /// reprend les coroutines dont la requête a reçu sa réponse (0 : pas encore données)
+    run_ref: c_int,
+    poll_ref: c_int,
+    /// Fonction du préambule qui reçoit ce que rend le fichier principal du plugin : une
+    /// classe héritée de PluginBase y devient l'objet du plugin
+    adopt_ref: c_int,
+    /// Permissions annoncées par le code du plugin (celles des commandes écrites en classe)
+    code_perms: Vec<(String, PermDefault)>,
+    /// Compte les changements apportés aux commandes du plugin (inscription, nouvelle fiche)
+    cmd_stamp: u64,
+    /// Plugin protégé par le bac à sable (il ne joint que les bases permises)
+    protected: bool,
+}
+
+/// Une base de données ouverte par un plugin.
+enum Db {
+    Closed,
+    /// Un fichier local : les appels sont immédiats
+    Sqlite(usize),
+    /// Un serveur (MySQL, MongoDB) : sa connexion vit sur son propre fil, qui reçoit les
+    /// requêtes dans l'ordre et y répond ; le plugin n'attend pas le réseau
+    Remote(std::sync::mpsc::Sender<DbRequest>),
+}
+
+/// Une requête pour le fil d'une connexion : ses deux textes (instruction et valeurs, ou
+/// commande), et où porter la réponse — à celui qui attend, ou dans la file du plugin.
+struct DbRequest {
+    a: Vec<u8>,
+    b: Vec<u8>,
+    reply: DbReply,
+}
+
+enum DbReply {
+    Wait(std::sync::mpsc::Sender<Vec<u8>>),
+    Later(u64),
+}
+
+type DbDone = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(u64, Vec<u8>)>>>;
+
+/// Ce qu'une connexion à un serveur de bases de données sait faire.
+trait Backend: Send {
+    /// Rend « R » et la réponse, ou l'erreur.
+    fn run(&mut self, a: &[u8], b: &[u8]) -> Result<Vec<u8>, String>;
+    fn close(&mut self);
+}
+
+impl Backend for super::mysql::Conn {
+    fn run(&mut self, sql: &[u8], params: &[u8]) -> Result<Vec<u8>, String> {
+        super::mysql::Conn::run(self, sql, params)
+    }
+    fn close(&mut self) {
+        super::mysql::Conn::close(self)
+    }
+}
+
+impl Backend for super::mongo::Conn {
+    fn run(&mut self, command: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = vec![b'R'];
+        out.extend_from_slice(&self.command(command)?);
+        Ok(out)
+    }
+    fn close(&mut self) {
+        super::mongo::Conn::close(self)
+    }
+}
+
+/// Lance le fil d'une connexion. Il s'arrête, et ferme la connexion, quand le plugin la lâche.
+fn remote_db(mut conn: Box<dyn Backend>, done: DbDone) -> Result<Db, String> {
+    let (tx, rx) = std::sync::mpsc::channel::<DbRequest>();
+    std::thread::Builder::new()
+        .name("plugin-db".into())
+        .spawn(move || {
+            for request in rx {
+                let reply = match conn.run(&request.a, &request.b) {
+                    Ok(reply) => reply,
+                    Err(why) => format!("E{why}").into_bytes(),
+                };
+                match request.reply {
+                    DbReply::Wait(to) => {
+                        let _ = to.send(reply);
+                    }
+                    DbReply::Later(ticket) => {
+                        if let Ok(mut queue) = done.lock() {
+                            queue.push_back((ticket, reply));
+                        }
+                    }
+                }
+            }
+            conn.close();
+        })
+        .map_err(|e| format!("fil de la connexion impossible à lancer : {e}"))?;
+    Ok(Db::Remote(tx))
+}
+
+impl Db {
+    fn close(&mut self) {
+        match std::mem::replace(self, Db::Closed) {
+            Db::Sqlite(handle) => super::sqlite::close(handle),
+            // (lâcher l'émetteur arrête le fil, qui ferme la connexion après ses requêtes en cours)
+            Db::Remote(_) | Db::Closed => {}
+        }
+    }
+
+    /// Exécute et attend la réponse (« R… » ou « E… »).
+    fn run_now(&mut self, a: &[u8], b: &[u8]) -> Vec<u8> {
+        let done = match self {
+            Db::Sqlite(handle) => super::sqlite::run(*handle, a, b, false),
+            Db::Remote(tx) => {
+                let (to, from) = std::sync::mpsc::channel();
+                match tx.send(DbRequest { a: a.to_vec(), b: b.to_vec(), reply: DbReply::Wait(to) }) {
+                    Ok(()) => return from.recv().unwrap_or_else(|_| "Econnexion fermée".as_bytes().to_vec()),
+                    Err(_) => Err("connexion fermée".to_string()),
+                }
+            }
+            Db::Closed => Err("cette base est fermée".to_string()),
+        };
+        match done {
+            Ok(reply) => reply,
+            Err(why) => format!("E{why}").into_bytes(),
+        }
+    }
 }
 
 impl Ctx {
@@ -562,6 +726,7 @@ unsafe extern "C" fn l_on(l: L) -> c_int {
 /// server.command(nom, [description,] fonction)
 unsafe extern "C" fn l_command(l: L) -> c_int {
     let c = ctx(l);
+    c.cmd_stamp += 1;
     // Forme courte : server.command(nom, fonction), la description vient de plugin.yml
     if (c.api.type_)(l, 2) == T_FUNCTION {
         if let (Some(name), Some(f)) = (arg_str(c, l, 1), arg_fn(c, l, 2)) {
@@ -578,6 +743,35 @@ unsafe extern "C" fn l_command(l: L) -> c_int {
         }
         _ => bad_call(c, "server.command(nom, description, fonction)"),
     }
+}
+
+/// server._cmddecl(nom, description, usage, permission, défaut) : la fiche d'une commande
+/// écrite dans le code (une classe Command) — ce qu'un plugin.yml dirait sous `commands:`.
+/// Elle remplace celle du plugin.yml si la commande y figure aussi.
+unsafe extern "C" fn l_command_decl(l: L) -> c_int {
+    let c = ctx(l);
+    let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
+    let name = text(1).trim_start_matches('/').to_lowercase();
+    if name.is_empty() || name.len() > 32 || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+        return bad_call(c, "commande : nom fait de lettres, chiffres, _ et -");
+    }
+    let (description, usage, permission, default) = (text(2), text(3), text(4), text(5));
+    if !permission.is_empty() && !c.code_perms.iter().any(|(n, _)| *n == permission) {
+        let default = match default.as_str() {
+            "true" | "all" | "everyone" => PermDefault::Everyone,
+            "false" | "none" | "nobody" => PermDefault::Nobody,
+            "notop" => PermDefault::NotOp,
+            _ => PermDefault::Op,
+        };
+        c.code_perms.push((permission.clone(), default));
+    }
+    c.cmd_stamp += 1;
+    let decl = CommandDecl { name: name.clone(), description, usage, permission: (!permission.is_empty()).then_some(permission) };
+    match c.declared.iter_mut().find(|d| d.name == name) {
+        Some(existing) => *existing = decl,
+        None => c.declared.push(decl),
+    }
+    0
 }
 
 /// Minuteries en ticks, utilisées par afterSeconds / everySeconds.
@@ -695,6 +889,26 @@ unsafe extern "C" fn l_set_wrap(l: L) -> c_int {
 }
 
 /// `server._pget(pseudo, donnée)` : lit une donnée d'un joueur en jeu.
+/// server._mobs(monde) : les créatures d'un monde (vide : le principal), une par ligne, champs
+/// séparés par des tabulations — identifiant, sorte, apparence, fiche de plugin (0 ou 1),
+/// x, y, z, vie, vie maximale, petit (0 ou 1), nom. Le préambule en fait des objets Creature.
+unsafe extern "C" fn l_mobs(l: L) -> c_int {
+    let c = ctx(l);
+    let world = arg_str(c, l, 1).unwrap_or_default();
+    let main = c.info.worlds.first().cloned().unwrap_or_default();
+    let wanted = if world.is_empty() { main } else { world };
+    let mut out = String::new();
+    if let Some((_, mobs)) = c.info.mobs.iter().find(|(n, _)| n.eq_ignore_ascii_case(&wanted)) {
+        for m in mobs {
+            use std::fmt::Write;
+            let name: String = m.name.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
+            let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", m.id, m.custom.as_deref().unwrap_or(m.looks), m.looks, m.custom.is_some() as u8, m.pos.0, m.pos.1, m.pos.2, m.health, m.max_health, m.baby as u8, name);
+        }
+    }
+    (c.api.pushlstring)(l, out.as_ptr() as *const c_char, out.len());
+    1
+}
+
 unsafe extern "C" fn l_pget(l: L) -> c_int {
     let c = ctx(l);
     let (name, key) = match (arg_str(c, l, 1), arg_str(c, l, 2)) {
@@ -745,6 +959,18 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "yaw" => num(p.yaw as f64),
         "pitch" => num(p.pitch as f64),
         "held" => text(&p.held),
+        "armor" => text(&p.armor.join("\n")),
+        "xuid" => text(&p.xuid),
+        "riding" | "flying" | "on_ground" | "parts_ok" => {
+            let v = match key.as_str() {
+                "riding" => p.riding,
+                "flying" => p.flying,
+                "on_ground" => p.on_ground,
+                _ => p.parts_ok,
+            };
+            (c.api.pushboolean)(l, v as c_int);
+            1
+        }
         "held_name" => text(&p.held_label.0),
         // (les lignes, séparées par un retour à la ligne : découpées côté Lua)
         "held_lore" => text(&p.held_label.1.join("\n")),
@@ -945,6 +1171,170 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
     }
 }
 
+/// Octets bruts d'un argument texte (vide s'il n'en est pas un).
+unsafe fn arg_bytes<'a>(c: &Ctx, l: L, i: c_int) -> &'a [u8] {
+    if (c.api.type_)(l, i) != T_STRING {
+        return &[];
+    }
+    let mut len = 0usize;
+    let p = (c.api.tolstring)(l, i, &mut len);
+    if p.is_null() {
+        return &[];
+    }
+    std::slice::from_raw_parts(p as *const u8, len)
+}
+
+unsafe fn push_bytes(c: &Ctx, l: L, data: &[u8]) -> c_int {
+    (c.api.pushlstring)(l, data.as_ptr() as *const c_char, data.len());
+    1
+}
+
+/// Range une base ouverte ; rend « H » et son numéro.
+unsafe fn keep_db(c: &mut Ctx, l: L, db: Db) -> c_int {
+    let slot = match c.dbs.iter().position(|d| matches!(d, Db::Closed)) {
+        Some(i) => {
+            c.dbs[i] = db;
+            i
+        }
+        None => {
+            c.dbs.push(db);
+            c.dbs.len() - 1
+        }
+    };
+    push_bytes(c, l, format!("H{}", slot + 1).as_bytes())
+}
+
+unsafe fn too_many_dbs(c: &Ctx, l: L) -> Option<c_int> {
+    (c.dbs.iter().filter(|d| !matches!(d, Db::Closed)).count() >= super::sqlite::MAX_OPEN)
+        .then(|| push_bytes(c, l, format!("E{} bases ouvertes au plus par plugin : fermez-en une (db:close())", super::sqlite::MAX_OPEN).as_bytes()))
+}
+
+/// server._sqlopen(chemin) : ouvre une base SQLite. Rend « H » et son numéro, ou « E » et
+/// la raison du refus.
+unsafe extern "C" fn l_sql_open(l: L) -> c_int {
+    let c = ctx(l);
+    let path = String::from_utf8_lossy(arg_bytes(c, l, 1)).into_owned();
+    if let Some(refusal) = too_many_dbs(c, l) {
+        return refusal;
+    }
+    match super::sqlite::open(&path) {
+        Ok(db) => keep_db(c, l, Db::Sqlite(db)),
+        Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
+    }
+}
+
+/// server._mysqlopen(hôte, port, utilisateur, mot de passe, base) : se connecte à un serveur
+/// MySQL ou MariaDB. Même réponse que `_sqlopen`.
+unsafe extern "C" fn l_mysql_open(l: L) -> c_int {
+    let c = ctx(l);
+    let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
+    let cfg = super::mysql::Config { host: text(1), port: text(2).parse().unwrap_or(3306), user: text(3), password: text(4), database: text(5) };
+    if let Some(refusal) = too_many_dbs(c, l) {
+        return refusal;
+    }
+    if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
+        return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
+    }
+    match super::mysql::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+        Ok(db) => keep_db(c, l, db),
+        Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
+    }
+}
+
+/// server._mongoopen(hôte, port, utilisateur, mot de passe, base de l'utilisateur) : se
+/// connecte à un serveur MongoDB. Même réponse que `_sqlopen`.
+unsafe extern "C" fn l_mongo_open(l: L) -> c_int {
+    let c = ctx(l);
+    let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
+    let cfg = super::mongo::Config { host: text(1), port: text(2).parse().unwrap_or(27017), user: text(3), password: text(4), auth_source: text(5) };
+    if let Some(refusal) = too_many_dbs(c, l) {
+        return refusal;
+    }
+    if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
+        return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
+    }
+    match super::mongo::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+        Ok(db) => keep_db(c, l, db),
+        Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
+    }
+}
+
+/// server._sqlrun(numéro, a, b) : exécute et attend. Pour SQLite et MySQL, `a` est
+/// l'instruction et `b` ses valeurs (voir `sqlite::run` pour la réponse) ; pour MongoDB, `a` est
+/// le document de commande et la réponse le document rendu. « E » et la raison en cas d'erreur.
+unsafe extern "C" fn l_sql_run(l: L) -> c_int {
+    let c = ctx(l);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let (a, b) = (arg_bytes(c, l, 2), arg_bytes(c, l, 3));
+    let reply = match slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
+        Some(db) => db.run_now(a, b),
+        None => "Ecette base est fermée".as_bytes().to_vec(),
+    };
+    push_bytes(c, l, &reply)
+}
+
+/// server._dbsubmit(numéro, a, b) : envoie la requête à un serveur de bases de données sans
+/// attendre. Rend « T » et le numéro sous lequel la réponse reviendra par `_dbtake`, ou « E »
+/// et la raison. Une base locale (SQLite) n'a pas de fil : rend « S », à exécuter sur place.
+unsafe extern "C" fn l_db_submit(l: L) -> c_int {
+    let c = ctx(l);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let (a, b) = (arg_bytes(c, l, 2).to_vec(), arg_bytes(c, l, 3).to_vec());
+    let ticket = c.db_ticket + 1;
+    let sent = match slot.checked_sub(1).and_then(|s| c.dbs.get(s)) {
+        Some(Db::Remote(tx)) => tx.send(DbRequest { a, b, reply: DbReply::Later(ticket) }).map_err(|_| "Econnexion fermée"),
+        Some(Db::Sqlite(_)) => Err("S"),
+        _ => Err("Ecette base est fermée"),
+    };
+    match sent {
+        Ok(()) => {
+            c.db_ticket = ticket;
+            c.db_waiting += 1;
+            push_bytes(c, l, format!("T{ticket}").as_bytes())
+        }
+        Err(why) => push_bytes(c, l, why.as_bytes()),
+    }
+}
+
+/// server._dbtake() : la prochaine réponse arrivée — son numéro sur huit octets, puis la
+/// réponse — ou un texte vide s'il n'y en a pas.
+unsafe extern "C" fn l_db_take(l: L) -> c_int {
+    let c = ctx(l);
+    let next = c.db_done.lock().ok().and_then(|mut q| q.pop_front());
+    match next {
+        Some((ticket, reply)) => {
+            c.db_waiting = c.db_waiting.saturating_sub(1);
+            let mut out = ticket.to_le_bytes().to_vec();
+            out.extend_from_slice(&reply);
+            push_bytes(c, l, &out)
+        }
+        None => push_bytes(c, l, b""),
+    }
+}
+
+/// server._hooks(lancer, reprendre) : le préambule confie au serveur la fonction qui lance
+/// chaque écouteur dans sa coroutine, et celle qui reprend les coroutines en attente.
+unsafe extern "C" fn l_hooks(l: L) -> c_int {
+    let c = ctx(l);
+    if c.run_ref == 0 {
+        if let (Some(run), Some(poll), Some(adopt)) = (arg_fn(c, l, 1), arg_fn(c, l, 2), arg_fn(c, l, 3)) {
+            c.run_ref = run;
+            c.poll_ref = poll;
+            c.adopt_ref = adopt;
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn l_sql_close(l: L) -> c_int {
+    let c = ctx(l);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    if let Some(db) = slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
+        db.close();
+    }
+    0
+}
+
 /// `server.millis()` : une horloge murale en millisecondes (seul l'écart entre deux valeurs
 /// compte), pour mesurer une durée ou découper un long travail en tranches.
 unsafe extern "C" fn l_millis(l: L) -> c_int {
@@ -999,6 +1389,11 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             _ => return bad_call(c, "joueur:teleport(x, y, z)"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
+        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
+            let text: String = arg_str(c, l, 3).unwrap_or_default().chars().filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control()).take(1024).collect();
+            let numbers: Vec<f64> = (4..=8).map_while(|i| arg_num(c, l, i)).filter(|n| n.is_finite()).collect();
+            c.actions.push(Action::PlayerFx(name, verb, text, numbers))
+        }
         "give" => match arg_str(c, l, 3) {
             Some(item) => {
                 let count = arg_num(c, l, 4).unwrap_or(1.0).clamp(1.0, 2304.0) as u16;
@@ -1051,6 +1446,10 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             (Some(x), Some(y), Some(z)) => NpcOrder::Teleport(name, x, y, z),
             _ => return bad_call(c, "server.teleportNpc(nom, x, y, z)"),
         },
+        ("look", Some(name)) => match (n(2), n(3)) {
+            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(name, yaw, pitch.filter(|p| p.is_finite()).unwrap_or(0.0).clamp(-90.0, 90.0)),
+            _ => return bad_call(c, "server.lookNpc(nom, direction, inclinaison)"),
+        },
         ("remove", Some(name)) => NpcOrder::Remove(name),
         ("remove_all", _) => NpcOrder::RemoveAll,
         _ => return bad_call(c, "server.removeNpc(nom)"),
@@ -1063,6 +1462,9 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
 /// Fonctions des PNJ, toutes traitées par npc_order.
 unsafe extern "C" fn l_npc_spawn(l: L) -> c_int {
     npc_order(l, "spawn")
+}
+unsafe extern "C" fn l_npc_look(l: L) -> c_int {
+    npc_order(l, "look")
 }
 unsafe extern "C" fn l_npc_walk(l: L) -> c_int {
     npc_order(l, "walk")
@@ -1187,12 +1589,18 @@ impl Plugin {
         unsafe {
             let a = self.api;
             let base = (a.gettop)(self.state);
+            // L'écouteur tourne dans sa propre coroutine (lancée par le préambule) : une
+            // requête à une base de données peut alors le mettre en pause sans rien bloquer
+            let run = (*self.ctx).run_ref;
+            if run != 0 {
+                (a.rawgeti)(self.state, REGISTRY, run as i64);
+            }
             (a.rawgeti)(self.state, REGISTRY, func as i64);
             for v in args {
                 self.push(v);
             }
             self.arm(CALL_BUDGET_MS);
-            let status = (a.pcallk)(self.state, args.len() as c_int, 1, 0, 0, std::ptr::null());
+            let status = (a.pcallk)(self.state, args.len() as c_int + (run != 0) as c_int, 1, 0, 0, std::ptr::null());
             self.disarm();
             let res = if status != 0 {
                 let text = self.error_text();
@@ -1229,6 +1637,9 @@ impl Drop for Plugin {
             self.arm(CALL_BUDGET_MS); // les finaliseurs du plugin sont limités eux aussi
             (self.api.close)(self.state);
             self.disarm();
+            for mut db in std::mem::take(&mut (*self.ctx).dbs) {
+                db.close();
+            }
             drop(Box::from_raw(self.ctx));
             if !self.mem.is_null() {
                 drop(Box::from_raw(self.mem));
@@ -1464,17 +1875,28 @@ impl PluginManager {
                 tick: 0,
                 info: info.clone(),
                 target: String::new(),
+                dbs: Vec::new(),
+                db_done: Default::default(),
+                db_waiting: 0,
+                db_ticket: 0,
+                run_ref: 0,
+                poll_ref: 0,
+                adopt_ref: 0,
+                code_perms: Vec::new(),
+                cmd_stamp: 0,
+                protected: true,
                 wrap: 0,
                 declared: found.manifest.commands.clone(),
             }));
             let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 29] = [
+            let funcs: [(&str, CFn); 40] = [
                 ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
                 ("teleportNpc\0", l_npc_teleport),
+                ("lookNpc\0", l_npc_look),
                 ("removeNpc\0", l_npc_remove),
                 ("removeNpcs\0", l_npc_remove_all),
                 ("_block\0", l_block),
@@ -1484,6 +1906,16 @@ impl PluginManager {
                 ("blockName\0", l_block_name),
                 ("_wrap\0", l_set_wrap),
                 ("_pget\0", l_pget),
+                ("_mobs\0", l_mobs),
+                ("_sqlopen\0", l_sql_open),
+                ("_mysqlopen\0", l_mysql_open),
+                ("_mongoopen\0", l_mongo_open),
+                ("_dbsubmit\0", l_db_submit),
+                ("_dbtake\0", l_db_take),
+                ("_hooks\0", l_hooks),
+                ("_cmddecl\0", l_command_decl),
+                ("_sqlrun\0", l_sql_run),
+                ("_sqlclose\0", l_sql_close),
                 ("_pset\0", l_pset),
                 ("_pdo\0", l_pdo),
                 ("_modify\0", l_modify),
@@ -1520,6 +1952,7 @@ impl PluginManager {
                 ("website", LVal::Str(m.website.clone())),
                 ("authors", LVal::List(m.authors.iter().map(|a| LVal::Str(a.clone())).collect())),
                 ("depend", LVal::List(m.depend.iter().map(|a| LVal::Str(a.clone())).collect())),
+                ("commands", LVal::List(m.commands.iter().map(|c| LVal::Str(c.name.clone())).collect())),
             ]));
             (api.setfield)(state, -2, "plugin\0".as_ptr() as *const c_char);
             (api.setglobal)(state, "server\0".as_ptr() as *const c_char);
@@ -1541,6 +1974,7 @@ impl PluginManager {
                     (api.pushlstring)(state, text.as_ptr() as *const c_char, text.len());
                     (api.setglobal)(state, global.as_ptr() as *const c_char);
                 }
+                (*plugin.ctx).protected = protected;
                 (api.pushboolean)(state, protected as c_int);
                 (api.setglobal)(state, "__basalt_protected\0".as_ptr() as *const c_char);
                 plugin.arm(LOAD_BUDGET_MS);
@@ -1562,11 +1996,20 @@ impl PluginManager {
                 return Err(plugin.error_text());
             }
             plugin.arm(LOAD_BUDGET_MS);
-            let status = (api.pcallk)(state, 0, 0, 0, 0, std::ptr::null());
+            let mut status = (api.pcallk)(state, 0, 1, 0, 0, std::ptr::null());
+            // Ce que le fichier rend (une classe héritée de PluginBase, à la façon de
+            // PocketMine) est confié au préambule, qui en fait l'objet du plugin
+            let adopt = (*plugin.ctx).adopt_ref;
+            if status == 0 && adopt != 0 {
+                (api.rawgeti)(state, REGISTRY, adopt as i64);
+                (api.pushvalue)(state, -2);
+                status = (api.pcallk)(state, 1, 0, 0, 0, std::ptr::null());
+            }
             plugin.disarm();
             if status != 0 {
                 return Err(plugin.error_text());
             }
+            (api.settop)(state, 0);
             Ok(plugin)
         }
     }
@@ -1656,6 +2099,12 @@ impl PluginManager {
     /// Exécute les minuteries arrivées à échéance.
     pub fn run_timers(&mut self, tick: u64) {
         for p in &self.plugins {
+            // Les réponses des bases de données arrivées depuis le dernier tick : leurs
+            // coroutines reprennent
+            let (waiting, poll) = unsafe { ((*p.ctx).db_waiting, (*p.ctx).poll_ref) };
+            if waiting > 0 && poll != 0 {
+                p.call(poll, &[]);
+            }
             let timers = unsafe { std::mem::take(&mut (*p.ctx).timers) };
             let mut keep = Vec::new();
             for t in timers {
@@ -1706,7 +2155,8 @@ impl PluginManager {
         false
     }
 
-    /// Permissions déclarées par les plugins chargés.
+    /// Permissions déclarées par les plugins chargés : celles de leur plugin.yml, puis celles
+    /// que leur code annonce avec ses commandes.
     pub fn permissions(&self) -> Vec<(String, PermDefault)> {
         let mut out: Vec<(String, PermDefault)> = Vec::new();
         for p in &self.plugins {
@@ -1716,12 +2166,29 @@ impl PluginManager {
                 }
             }
         }
+        for p in &self.plugins {
+            for (name, default) in unsafe { (*p.ctx).code_perms.iter() } {
+                if !out.iter().any(|(n, _)| n == name) {
+                    out.push((name.clone(), *default));
+                }
+            }
+        }
         out
     }
 
-    /// Permission exigée par une commande de plugin, d'après plugin.yml.
+    /// Change chaque fois qu'un plugin inscrit une commande ou en refait la fiche.
+    pub fn commands_stamp(&self) -> u64 {
+        self.plugins.iter().map(|p| unsafe { (*p.ctx).cmd_stamp }).sum()
+    }
+
+    /// Fiches des commandes des plugins : celles des plugin.yml et celles écrites dans le code.
+    pub fn command_decls(&self) -> Vec<CommandDecl> {
+        self.plugins.iter().flat_map(|p| unsafe { (*p.ctx).declared.iter().cloned() }).collect()
+    }
+
+    /// Permission exigée par une commande de plugin.
     pub fn command_permission(&self, command: &str) -> Option<String> {
-        self.plugins.iter().flat_map(|p| p.manifest.commands.iter()).find(|c| c.name == command).and_then(|c| c.permission.clone())
+        self.command_decls().into_iter().find(|c| c.name == command).and_then(|c| c.permission)
     }
 
     /// Récupère les actions demandées par les plugins depuis le dernier appel.

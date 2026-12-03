@@ -3654,6 +3654,478 @@ server.registerEvents(Arc)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un plugin de cosmétiques : particule, son, titre, barre d'action et casque arrivent chez le
+/// joueur, et le plugin relit ce qu'il porte.
+#[test]
+fn a_plugin_shows_particles_sounds_titles_and_armor() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-cosmetiques-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Effets = {}
+function Effets:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:spawnParticle("minecraft:heart_particle")
+  joueur:playSound("random.orb", 0.8, 1.2)
+  joueur:sendTitle("Bienvenue", "sur le serveur", { stay = 2 })
+  joueur:sendActionBar("+5 pieces")
+  joueur:setArmor("helmet", "minecraft:iron_helmet", { name = "Couronne" })
+end
+server.registerEvents(Effets)
+server.command("tenue", "Ce que je porte", function(args, joueur)
+  local a = joueur:getArmor()
+  joueur:sendMessage("casque=" .. a.helmet .. " bottes=[" .. a.boots .. "] xuid=[" .. joueur:getXuid() .. "]")
+  server.getWorld():spawnParticle("minecraft:heart_particle", 0, -60, 0)
+end)
+"#;
+    write_plugin(&dir, "cosmetiques", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let (mut particle, mut sound, mut title, mut subtitle, mut bar, mut times) = (false, false, false, false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(particle && sound && title && subtitle && bar && times) {
+        let (id, body) = c.recv_game(true);
+        particle |= id == 118 && has(&body, b"minecraft:heart_particle");
+        // (le nom, la position en huitièmes de bloc, puis volume 0,8 et hauteur 1,2)
+        sound |= id == 86 && body.starts_with(b"\x0arandom.orb") && body.ends_with(&[0xcd, 0xcc, 0x4c, 0x3f, 0x9a, 0x99, 0x99, 0x3f, 0, 0, 0, 0]);
+        if id == 88 {
+            title |= body[0] == 4 && has(&body, b"Bienvenue");
+            subtitle |= body[0] == 6 && has(&body, b"sur le serveur");
+            bar |= body[0] == 8 && has(&body, b"+5 pieces");
+            // (durées : 10, 40 et 20 ticks, en zigzag)
+            times |= body[..] == [10, 0, 20, 80, 40, 0, 0, 0];
+        }
+    }
+    assert!(particle, "pas de particule");
+    assert!(sound, "pas de son");
+    assert!(title && subtitle && times, "titre incomplet : {} {} {}", title, subtitle, times);
+    assert!(bar, "pas de barre d'action");
+    // Le plugin relit l'armure posée et l'identifiant Xbox (42 : celui du joueur de test)
+    let text = "/tenue";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let (mut worn, mut again) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(worn && again) {
+        let (id, body) = c.recv_game(true);
+        worn |= id == 9 && has(&body, b"casque=minecraft:iron_helmet bottes=[] xuid=[42]");
+        again |= id == 118 && has(&body, b"minecraft:heart_particle");
+    }
+    assert!(worn, "le plugin ne relit pas l'armure");
+    assert!(again, "pas de particule du monde");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le reste de l'API des cosmétiques : format du chat, message entre plugins, commande lancée
+/// par un plugin, tableau latéral, taille du joueur.
+/// `spawn` rend la créature (ses ordres marchent tout de suite), `getEntities` liste celles du
+/// monde, et une pièce ajoutée au skin arrive aux autres joueurs dans une forme complète.
+#[test]
+fn a_plugin_finds_its_creatures_and_adds_skin_parts() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local fois = 0
+function Tout:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  fois = fois + 1
+  if fois == 1 then
+    local x, y, z = joueur:getPosition()
+    local cochon = server.getWorld():spawnEntity("minecraft:pig", x + 1, y, z)
+    cochon:setNameTag("Par ticket")
+    cochon:setPersistent(false)
+    joueur:addSkinPart("chapeau")
+  else
+    local liste = server.getWorld():getEntities("minecraft:pig")
+    local nomme = 0
+    for _, c in ipairs(liste) do
+      if c:getNameTag() == "Par ticket" then nomme = nomme + 1 end
+    end
+    server.broadcast("cochons nommes " .. nomme .. " sol " .. tostring(joueur:isOnGround()) .. " vol " .. tostring(joueur:isFlying()) .. " pieces " .. tostring(joueur:canWearSkinParts()))
+    joueur:clearSkinParts()
+  end
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let parts = dir.join("tout").join("resources").join("parts");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join("chapeau.png"), basalt::utils::image::to_png(&basalt::utils::image::Image { w: 32, h: 16, rgba: vec![0x44; 32 * 16 * 4] })).unwrap();
+    std::fs::write(
+        parts.join("chapeau.geo.json"),
+        br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.chapeau","texture_width":32,"texture_height":16},"bones":[{"name":"bord","parent":"head","pivot":[0,32,0],"cubes":[{"origin":[-5,32,-5],"size":[10,1,10],"uv":[0,0]}]}]}]}"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut other = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+        other.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "un");
+    let (mut hat, mut own) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(hat && own) {
+        let (id, body) = other.recv_game(true);
+        hat |= id == 63 && has(&body, b"Steve") && has(&body, b"geometry.basalt.parts") && has(&body, b"p0_bord") && has(&body, br#""name":"head""#);
+        let (id, body) = c.recv_game(true);
+        own |= id == 93 && has(&body, b"p0_bord");
+    }
+    assert!(hat, "la pièce de skin n'arrive pas à l'autre joueur");
+    assert!(own, "le joueur ne reçoit pas son skin avec la pièce");
+    std::thread::sleep(Duration::from_millis(300));
+    say(&mut c, "deux");
+    let (mut found, mut cleared) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(found && cleared) {
+        let (id, body) = c.recv_game(true);
+        found |= id == 9 && has(&body, b"cochons nommes 1 sol true vol false pieces true");
+        // (sans skin de son jeu ni pièce, il reprend l'apparence par défaut : retiré de la liste)
+        let (id, body) = other.recv_game(true);
+        cleared |= id == 63 && body.len() == 19 && body[..3] == [1, 0, 1];
+    }
+    assert!(found, "la créature rendue par spawn n'est pas retrouvée par getEntities");
+    assert!(cleared, "les pièces ne sont pas retirées");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Monter et descendre préviennent les plugins, même quand le joueur descend par le bouton du
+/// jeu ; `joueur:isRiding()` dit s'il est en selle.
+#[test]
+fn plugins_learn_of_mounting_and_dismounting() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-selle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local attendue = false
+function Tout:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  attendue = true
+  server.entities.spawn("minecraft:pig", x + 1, y, z)
+end
+function Tout:onCreatureSpawn(event)
+  if attendue and event:getEntity():getType() == "minecraft:pig" then
+    attendue = false
+    event:getEntity():setRider("Steve")
+  end
+end
+function Tout:onPlayerMount(event)
+  local joueur = event:getPlayer()
+  server.afterSeconds(0.2, function()
+    server.broadcast("monte sur " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
+  end)
+end
+function Tout:onPlayerDismount(event)
+  local joueur = event:getPlayer()
+  server.afterSeconds(0.2, function()
+    server.broadcast("descend de " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
+  end)
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve\x02un");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let mut up = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !up {
+        let (id, body) = c.recv_game(true);
+        up |= id == 9 && has(&body, b"monte sur minecraft:pig true");
+    }
+    assert!(up, "le plugin n'apprend pas que le joueur est en selle");
+    // Le bouton « descendre » du jeu
+    c.game(33, &[3, 0], Some(0xff));
+    let mut down = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !down {
+        let (id, body) = c.recv_game(true);
+        down |= id == 9 && has(&body, b"descend de minecraft:pig false");
+    }
+    assert!(down, "le plugin n'apprend pas que le joueur est descendu par le bouton du jeu");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin pose une créature sur un joueur, puis la repose à terre : le jeu reçoit le lien
+/// de passager (le joueur porte, la créature est portée), la place, puis la fin du lien.
+#[test]
+fn a_plugin_puts_a_creature_on_a_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-portee-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local portee, attendue = nil, false
+function Tout:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  if not portee then
+    local x, y, z = joueur:getPosition()
+    attendue = true
+    server.entities.spawn("minecraft:parrot", x + 1, y, z)
+  else
+    portee:rideOn(nil)
+  end
+end
+function Tout:onCreatureSpawn(event)
+  local creature = event:getEntity()
+  if attendue and creature:getType() == "minecraft:parrot" then
+    attendue = false
+    portee = creature
+    creature:rideOn("Steve", { x = 0.4, y = -0.2, z = 0 })
+  end
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "un");
+    let (mut linked, mut seated) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(linked && seated) {
+        let (id, body) = c.recv_game(true);
+        // (passagère, tout de suite)
+        linked |= id == 41 && body.ends_with(&[2, 1, 1, 0, 0, 0, 0]);
+        // (la place : 0,4 de côté, 0,2 sous les yeux)
+        let mut seat = Vec::new();
+        for v in [0.4f32, -0.2, 0.0] {
+            seat.extend_from_slice(&v.to_le_bytes());
+        }
+        seated |= id == 39 && has(&body, &seat);
+    }
+    assert!(linked, "pas de lien entre le joueur et la créature");
+    assert!(seated, "la place de la créature n'est pas envoyée");
+    say(&mut c, "deux");
+    let mut freed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !freed {
+        let (id, body) = c.recv_game(true);
+        freed |= id == 41 && body.ends_with(&[0, 1, 1, 0, 0, 0, 0]);
+    }
+    assert!(freed, "la créature n'est pas détachée");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin change le skin et la cape d'un joueur, et le skin d'un PNJ : les autres joueurs
+/// reçoivent la nouvelle apparence par la liste des joueurs, puis le personnage réapparaît.
+#[test]
+fn a_plugin_changes_skins_and_capes() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-skins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+local fois = 0
+function Tout:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  fois = fois + 1
+  if fois == 1 then
+    local x, y, z = joueur:getPosition()
+    server.spawnNpc("Garde", x + 1, y, z)
+    joueur:setSkin("roi", { slim = true })
+    joueur:setCape("rouge")
+  elseif fois == 2 then
+    server.setNpcSkin("Garde", "roi")
+    joueur:setSkin("absent")
+  elseif fois == 3 then
+    joueur:setSkin("roi")
+  else
+    joueur:resetSkin()
+  end
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let png = |w: usize, h: usize, v: u8| basalt::utils::image::to_png(&basalt::utils::image::Image { w, h, rgba: vec![v; w * h * 4] });
+    std::fs::create_dir_all(dir.join("tout").join("resources").join("skins")).unwrap();
+    std::fs::create_dir_all(dir.join("tout").join("resources").join("capes")).unwrap();
+    std::fs::write(dir.join("tout").join("resources").join("skins").join("roi.png"), png(64, 64, 0x5a)).unwrap();
+    std::fs::write(dir.join("tout").join("resources").join("capes").join("rouge.png"), png(64, 32, 0x21)).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut other = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+        other.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // 1. Skin à bras fins et cape : l'autre joueur les reçoit, puis revoit Steve apparaître
+    say(&mut c, "un");
+    let (mut listed, mut caped, mut back) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(listed && caped && back) {
+        let (id, body) = other.recv_game(true);
+        let mine = id == 63 && has(&body, b"Steve") && has(&body, b"basalt.") && has(&body, b"geometry.humanoid.customSlim");
+        listed |= mine && has(&body, &[0x5a; 64]);
+        caped |= mine && has(&body, b"basalt.cape.") && has(&body, &[0x21; 64]);
+        back |= caped && id == 12 && has(&body, b"Steve");
+        c.recv_game(true);
+    }
+    assert!(listed, "le skin du plugin n'arrive pas à l'autre joueur");
+    assert!(caped, "la cape du plugin n'arrive pas à l'autre joueur");
+    assert!(back, "le joueur ne réapparaît pas avec sa nouvelle apparence");
+    // 2. Le PNJ prend le skin ; un fichier absent ne change rien et ne casse rien
+    say(&mut c, "deux");
+    let mut guard = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !guard {
+        let (id, body) = other.recv_game(true);
+        guard |= id == 63 && has(&body, b"Garde") && has(&body, &[0x5a; 64]);
+        c.recv_game(true);
+    }
+    assert!(guard, "le skin du PNJ n'arrive pas");
+    // 3. Nouveau changement : l'autre joueur, qui l'a dans sa liste, et le joueur lui-même
+    //    reçoivent le paquet de skin, sans réapparition
+    say(&mut c, "trois");
+    let (mut seen, mut own) = (false, false);
+    let wide = b"geometry.humanoid.custom\"";
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(seen && own) {
+        let (id, body) = other.recv_game(true);
+        seen |= id == 93 && has(&body, wide) && has(&body, b"basalt.cape.") && body.ends_with(b"\x04true\x00\x00\x00");
+        let (id, body) = c.recv_game(true);
+        own |= id == 93 && has(&body, wide) && body.ends_with(b"\x04true\x00\x00\x00");
+    }
+    assert!(seen, "l'autre joueur ne reçoit pas le paquet de skin");
+    assert!(own, "le joueur ne reçoit pas son propre changement de skin");
+    // 4. Retour à l'apparence du jeu : l'entrée du joueur est retirée de la liste
+    say(&mut c, "quatre");
+    let mut removed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !removed {
+        let (id, body) = other.recv_game(true);
+        removed |= id == 63 && body.len() == 19 && body[..3] == [1, 0, 1];
+        c.recv_game(true);
+    }
+    assert!(removed, "l'ancienne apparence n'est pas retirée");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plugin_formats_chat_talks_to_others_and_shows_a_sidebar() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-cosmetiques2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Tout = {}
+function Tout:onPlayerChat(event)
+  event:setFormat("[VIP] {name}: {message}")
+  local joueur = event:getPlayer()
+  server.sendPluginMessage("eco", "5")
+  server.dispatchCommand("say depuis le plugin")
+  joueur:setSidebar("Mon serveur", { "Pieces : 12", "Rang : VIP" })
+  joueur:setScale(0.5)
+  joueur:setBossBar("Evenement", 0.75, "green")
+  joueur:give("minecraft:diamond_sword", 1, { name = "Lame", enchants = { sharpness = 3 } })
+end
+function Tout:onPluginMessage(event)
+  server.broadcast("recu " .. event:getChannel() .. "=" .. event:getData() .. " de " .. event:getSender())
+end
+server.registerEvents(Tout)
+"#;
+    write_plugin(&dir, "tout", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let (mut chat, mut message, mut said, mut board, mut lines, mut scale, mut boss) = (false, false, false, false, false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(chat && message && said && board && lines && scale && boss) {
+        let (id, body) = c.recv_game(true);
+        chat |= id == 9 && has(&body, b"[VIP] Steve: salut");
+        message |= id == 9 && has(&body, b"recu eco=5 de tout");
+        said |= id == 9 && has(&body, b"depuis le plugin");
+        board |= id == 107 && has(&body, b"sidebar") && has(&body, b"Mon serveur") && has(&body, b"dummy");
+        lines |= id == 108 && body.starts_with(b"\x02\x03\x10changefakeplayer\x02\x06basalt") && has(&body, b"Pieces : 12") && has(&body, b"Rang : VIP");
+        // (donnée 38, un nombre à virgule : 0,5)
+        scale |= id == 39 && has(&body, &[38, 3, 3, 0, 0, 0, 0x3f]);
+        // (afficher, le titre deux fois, 0,75, vert, barre pleine)
+        boss |= id == 74 && body.ends_with(b"\x00\x09Evenement\x09Evenement\x00\x00\x40\x3f\x03\x00");
+    }
+    assert!(chat, "le format du chat n'est pas appliqué");
+    assert!(message, "le message entre plugins n'arrive pas");
+    assert!(said, "la commande du plugin n'est pas lancée");
+    assert!(board && lines, "pas de tableau latéral : {} {}", board, lines);
+    assert!(scale, "la taille du joueur n'est pas envoyée");
+    assert!(boss, "pas de barre de boss");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Une perle de l'Ender lancée part comme dans le jeu, voile l'objet une seconde, puis amène
 /// son lanceur là où elle tombe, avec le bruit de la téléportation.
 #[test]
