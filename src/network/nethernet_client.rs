@@ -99,6 +99,18 @@ impl NetherLink {
     /// Comme `connect`, avec la clé des joueurs simulés du serveur (`players.bot-key`) quand
     /// ils viennent d'une autre machine. Clé vide : demande ordinaire.
     pub fn connect_with(signal: SocketAddr, id: u64, bot_key: &str) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, bot_key, false)
+    }
+
+    /// Comme `connect`, avec une offre signée par une clé jetable (`a=identity`). Le serveur
+    /// officiel (1.27 et après) l'exige même avec online-mode=false : sans elle il répond
+    /// « 37 » au lieu de la réponse SDP. L'identité porte la clé publique au format SPKI
+    /// (base64) ; au format JWK, le serveur officiel la refuse de la même façon.
+    pub fn connect_signed(signal: SocketAddr, id: u64) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, "", true)
+    }
+
+    fn open(signal: SocketAddr, id: u64, bot_key: &str, signed: bool) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
         let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -112,7 +124,13 @@ impl NetherLink {
         let reliable = api.add_channel("ReliableDataChannel".to_string());
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
-        let offer_sdp = offer.to_sdp_string();
+        let mut offer_sdp = offer.to_sdp_string();
+        if signed {
+            let identity = crate::security::identity::ServerIdentity::ephemeral("basalt.local", false)?;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let assertion = identity.assertion(&crate::signaling::sdp_fingerprints(&offer_sdp), now);
+            offer_sdp = crate::signaling::sdp_insert_identity(&offer_sdp, &assertion);
+        }
         let (status, body) = http(signal, "POST", &if bot_key.is_empty() { format!("/v1/join/{}", id) } else { format!("/v1/join/{}?bots={}", id, bot_key) }, offer_sdp.as_bytes())?;
         let text = String::from_utf8_lossy(&body).to_string();
         let at = match text.find("v=0") {

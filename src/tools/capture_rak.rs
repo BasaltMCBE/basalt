@@ -34,7 +34,7 @@ mod nethernet_absent {
         Err(WHY.into())
     }
     impl NetherLink {
-        pub fn connect(_: SocketAddr, _: u64) -> Result<NetherLink, String> {
+        pub fn connect_signed(_: SocketAddr, _: u64) -> Result<NetherLink, String> {
             Err(WHY.into())
         }
         pub fn is_open(&self) -> bool {
@@ -613,7 +613,7 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
             info!("Serveur officiel trouvé : version {} (protocole {}, NetherNet)", json_text(&about, "version").unwrap_or_else(|| "?".into()), protocol);
             // 2. Liaison NetherNet : un identifiant propre à chaque joueur
             let id = (guid_of(&sock) as u64) | 1;
-            let link = NetherLink::connect(server, id)?;
+            let link = NetherLink::connect_signed(server, id)?;
             (protocol, Link::Net(link, VecDeque::new(), Instant::now()))
         }
     };
