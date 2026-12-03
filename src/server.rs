@@ -10300,8 +10300,8 @@ impl Server {
                 // Même contenu que /version en jeu, puis le détail des protocoles
                 self.run_vanilla(None, "version", &[]);
                 info!("Version annoncée aux jeux : Bedrock {}", self.cfg.game_version);
-                for (p, n) in crate::versions::KNOWN {
-                    if *p >= self.cfg.min_protocol && *p <= self.cfg.max_protocol {
+                for (p, n) in crate::versions::all() {
+                    if p >= self.cfg.min_protocol && p <= self.cfg.max_protocol {
                         info!("  {} = Bedrock {}", p, n);
                     }
                 }
@@ -11336,6 +11336,9 @@ impl Server {
         match GameData::load(std::path::Path::new("data")) {
             Ok(d) => {
                 info!("Données du jeu chargées : {} objets, {} blocs ({} états)", d.items.len(), d.block_count(), d.state_count());
+                if let Some((proto, _)) = crate::data::newest_published(std::path::Path::new("data")) {
+                    info!("Données du jeu : celles du protocole {} (Bedrock {}), téléchargées depuis bedrock-data", proto, crate::versions::name(proto));
+                }
                 self.blocks = Some(d.block_registry());
                 self.plugin_blocks = Some(Arc::new(d.block_names_for_plugins()));
                 crate::item::set_limits(d.items.iter().map(|i| (i.id, i.name.as_str())));

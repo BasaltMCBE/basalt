@@ -16,15 +16,22 @@ peuvent être connectés en même temps.
 Les préversions intermédiaires (protocoles entre ces numéros) sont aussi acceptées.
 Dans `basalt.yml`, section `versions` :
 
-- `min-protocol` et `max-protocol` bornent les versions acceptées ;
+- `min-protocol` et `max-protocol` bornent les versions acceptées (`max-protocol: auto`, par
+  défaut : la plus récente connue, y compris celles publiées depuis par
+  [bedrock-data](https://github.com/BasaltMCBE/bedrock-data/blob/main/VERSIONS.md) et
+  téléchargées par la mise à jour) ;
 - `game-version` et `protocol` indiquent la version annoncée dans la liste des serveurs.
 
 Les versions antérieures à 1.26.60 sont refusées : le jeu affiche qu'il doit être mis à
 jour. La 1.26.60 a changé l'écriture des objets, des données d'entité et de plusieurs
 paquets, et seuls les formats 1.26.60 et plus ont été relevés. Un `min-protocol` plus
-bas est relevé à 2225 au démarrage. Pour en ajouter
-une, il faut décrire ses différences dans `src/network/protocol/versions.rs` et les appliquer dans
-`src/network/protocol/bedrock/`. À chaque nouvelle version du jeu, la même opération est nécessaire.
+bas est relevé à 2225 au démarrage.
+
+Une nouvelle version du jeu est acceptée sans toucher au code dès que bedrock-data l'a
+publiée et que `./update.sh` a téléchargé ses données : son nom vient de bedrock-data, et son
+encodage est supposé identique au dernier protocole du tableau (le journal du serveur le
+signale au démarrage). Si l'encodage a changé, il faut décrire ses différences dans
+`src/network/protocol/versions.rs` et les appliquer dans `src/network/protocol/bedrock/`.
 
 ## Transport : NetherNet
 
