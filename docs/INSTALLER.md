@@ -332,7 +332,7 @@ décalés de deux espaces. Les plus utiles :
 | | `threads` | fils pour les liaisons des joueurs (`auto`, ou de 1 à 16) | `auto` |
 | | `compression` | `false` : moins de calcul, plus de bande passante | `true` |
 | | `max-connections-per-ip` | connexions simultanées depuis une même adresse | `5` |
-| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `2259` |
+| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `auto` |
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |

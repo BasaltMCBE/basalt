@@ -600,8 +600,10 @@ function Get-Package {
 }
 function Install-Data {
     # Donnees du jeu a jour (depot BasaltMCBE/bedrock-data, produit automatiquement a chaque
-    # version du serveur officiel) : pour chaque protocole, les paquets releves aupres du
-    # serveur officiel, ranges dans data\<protocole>\packets. BASALT_NO_DATA_UPDATE pour s'en passer.
+    # version du serveur officiel, stable ou preversion) : pour chaque protocole, les paquets
+    # releves aupres du serveur officiel (data\<protocole>\packets) et les fichiers de donnees
+    # tires de ces paquets (data\<protocole> : objets, recettes, palette des blocs...), qui
+    # remplacent ceux livres avec Basalt. BASALT_NO_DATA_UPDATE pour s'en passer.
     if ($env:BASALT_NO_DATA_UPDATE) { return }
     $dataDir = Join-Path $InstallDir 'data'
     if (-not (Test-Path $dataDir)) { return }
@@ -613,22 +615,28 @@ function Install-Data {
         return
     }
     Say "Données du jeu : dernière version sur bedrock-data, Minecraft $($index.latest)."
+    $previews = @()
+    if ($index.previews) { $previews = @($index.previews | ForEach-Object { [string]$_ }) }
     foreach ($p in $index.protocols.PSObject.Properties) {
         $proto = $p.Name; $bds = [string]$p.Value
         if ($proto -notmatch '^[0-9]+$' -or $bds -notmatch '^[0-9.]+$') { continue }
         $stamp = Join-Path $dataDir "$proto\bedrock-data.txt"
-        if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $bds)) {
+        $filesStamp = Join-Path $dataDir "$proto\bedrock-data-files.txt"
+        if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $bds) -and (Test-Path $filesStamp) -and ((Get-Content $filesStamp -Raw).Trim() -eq $bds)) {
             Say "Données du protocole $proto déjà à jour (Minecraft $bds)."
             continue
         }
         $files = @('actor_identifiers.bin', 'biome_definitions.bin', 'crafting_data.bin', 'creative_content.bin', 'item_registry.bin', 'trim_data.bin')
+        $dataFiles = @()
         try {
             $manifest = Invoke-RestMethod -Uri "$base/versions/$bds/manifest.json" -UseBasicParsing
             if ($manifest.files) { $files = @($manifest.files) }
+            if ($manifest.data_files) { $dataFiles = @($manifest.data_files) + @('block_palette.nbt') }
         } catch { }
         $tmp = Join-Path $env:TEMP "basalt-packets-$proto"
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+        $tmpData = Join-Path $env:TEMP "basalt-files-$proto"
+        Remove-Item $tmp, $tmpData -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $tmp, $tmpData | Out-Null
         $got = 0
         foreach ($f in $files) {
             if ($f -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') { continue }
@@ -642,11 +650,30 @@ function Install-Data {
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item (Join-Path $tmp '*') $dest -Force
             Set-Content -Path $stamp -Value $bds -NoNewline
+            # Preversion : ses donnees ne remplacent pas celles des versions stables
+            $marker = Join-Path $dataDir "$proto\preview"
+            if ($previews -contains $proto) { Set-Content -Path $marker -Value '' -NoNewline } else { Remove-Item $marker -Force -ErrorAction SilentlyContinue }
+            # Fichiers de donnees : tous ou aucun (palette des blocs et objets vont ensemble)
+            $dGot = 0; $dWant = 0
+            foreach ($f in $dataFiles) {
+                if ($f -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') { continue }
+                $dWant++
+                $url = if ($f -eq 'block_palette.nbt') { "$base/versions/$bds/$f" } else { "$base/versions/$bds/data/$f" }
+                try {
+                    Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmpData $f) -UseBasicParsing
+                    $dGot++
+                } catch { }
+            }
+            if ($dWant -gt 0 -and $dGot -eq $dWant) {
+                Copy-Item (Join-Path $tmpData '*') (Join-Path $dataDir $proto) -Force
+                $got += $dGot
+            }
+            if ($dWant -eq 0 -or $dGot -eq $dWant) { Set-Content -Path $filesStamp -Value $bds -NoNewline }
             Say "Données du jeu pour le protocole $proto (Minecraft $bds) : $got fichiers."
         } else {
             Warn "Données du protocole $proto incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées."
         }
-        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $tmp, $tmpData -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

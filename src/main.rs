@@ -216,6 +216,21 @@ fn main() {
         info!("Langues lues dans lang/ : {}", extra.join(", "));
     }
     basalt::lang::set_default(&cfg.language);
+    // Versions plus récentes publiées par bedrock-data (téléchargées par la mise à jour) : leurs
+    // données sont celles du serveur officiel, mais Basalt n'a pas encore été vérifié avec elles
+    for p in basalt::versions::newer_than_known() {
+        if p.protocol > cfg.max_protocol {
+            info!("Bedrock {} (protocole {}) publié par bedrock-data, mais refusé par versions.max-protocol ({}) : « auto » pour l'accepter", p.name, p.protocol, cfg.max_protocol);
+        } else {
+            warn!(
+                "Bedrock {} (protocole {}) : accepté d'après les données de bedrock-data, mais pas encore vérifié avec Basalt (encodage supposé identique au protocole {}). versions.max-protocol: {} dans basalt.yml pour le refuser.",
+                p.name,
+                p.protocol,
+                basalt::versions::MAX_PROTOCOL,
+                basalt::versions::MAX_PROTOCOL
+            );
+        }
+    }
     info!(
         "Versions acceptées : Bedrock {} à {} (protocoles {} à {})",
         basalt::versions::name(cfg.min_protocol),

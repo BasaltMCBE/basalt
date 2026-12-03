@@ -207,7 +207,7 @@ Le cœur de Basalt n'utilise que la bibliothèque standard de Rust. Il s'appuie 
 | [str0m](https://github.com/algesten/str0m) | liaison WebRTC du transport NetherNet | MIT ou Apache-2.0 |
 | [p384](https://github.com/RustCrypto/elliptic-curves) (RustCrypto) | signatures de la clé du serveur | MIT ou Apache-2.0 |
 | [Lua 5.4](https://www.lua.org/) (PUC-Rio) | langage des plugins, chargé au démarrage | MIT |
-| [BedrockData](https://github.com/pmmp/BedrockData) (PMMP) | données du jeu : objets, blocs, recettes | CC0 |
+| [BedrockData](https://github.com/pmmp/BedrockData) (PMMP) | format des fichiers de `data/` (les données elles-mêmes sont tirées du serveur officiel par [bedrock-data](https://github.com/BasaltMCBE/bedrock-data)) | CC0 |
 
 Ces bibliothèques ont leurs propres dépendances, toutes en Rust pur : la liste exacte est
 dans [`Cargo.lock`](Cargo.lock).

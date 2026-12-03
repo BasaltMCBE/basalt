@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Données du jeu : tous les fichiers de `data/` (objets, composants, recettes, entités, biomes, correspondance blocs/objets, propriétés des blocs) sont maintenant tirés du serveur officiel par le dépôt bedrock-data, à chaque version, préversions comprises. L'installation et la mise à jour les téléchargent dans `data/<protocole>/` avec la palette des blocs ; ceux de la version stable la plus récente remplacent ceux livrés avec Basalt.
+- Versions du jeu : un protocole publié par bedrock-data est accepté sans nouvelle version de Basalt (`versions.max-protocol: auto`, nouvelle valeur par défaut ; un `basalt.yml` existant garde son numéro), avec son nom ; son encodage est supposé identique au dernier protocole connu, et le journal le signale au démarrage.
 - Commandes : `Type:setChoices(liste)` change en cours de route les choix d'un type d'argument. Les joueurs connectés reçoivent maintenant la nouvelle liste des commandes dès qu'un plugin en inscrit une ou en change les arguments (avant, seulement à la connexion).
 - Commandes en classe : `Arg.type({ base ou choices, parse })` crée un type d'argument à soi, dont la fonction transforme le mot tapé en la valeur reçue par `execute`.
 - Plugins en classe : les commandes sont des objets d'une classe héritée de `Command`, avec les arguments du jeu (`addOverload(Arg.block("bloc"), Arg.int("rayon"):optional())`), inscrits par `getCommandMap():register(...)` ; `execute(sender, args)` reçoit les arguments par leur nom, déjà convertis. `onCommand` est retiré de `PluginBase`. EasyEdit est passé à ce système : ses commandes ne sont plus dans son `plugin.yml`.
