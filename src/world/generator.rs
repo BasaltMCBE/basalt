@@ -615,16 +615,26 @@ impl Generator {
         self.nether.as_ref().map(|n| n.fortress_at(&self.blocks, x, y, z).is_some()).unwrap_or(false)
     }
 
+    /// Un endroit où faire naître une créature propre à une structure de la surface proche de
+    /// (x, z) (gardien, sorcière, pillard), et laquelle.
+    pub fn structure_spawn(&self, x: i32, z: i32, pick: u32) -> Option<((i32, i32, i32), &'static str)> {
+        self.vanilla.as_ref().and_then(|v| super::structures::spawn_near(&v.structures, x, z, pick))
+    }
+
     /// Un sol de forteresse du Nether près de (x, z) où faire naître une de ses créatures.
     pub fn fortress_floor(&self, x: i32, z: i32, pick: u32) -> Option<(i32, i32, i32)> {
         self.nether.as_ref().and_then(|n| n.fortress_floor(&self.blocks, x, z, pick))
     }
 
     /// Créatures des structures posées dans ce chunk quand un joueur le découvre : shulkers
-    /// des cités de l'End, piglins, brutes et hoglins des bastions.
+    /// des cités de l'End, piglins, brutes et hoglins des bastions, grands gardiens des
+    /// monuments, sorcière et chat noir des cabanes, illageois des manoirs…
     pub fn structure_mobs(&self, cx: i32, cz: i32) -> Vec<((i32, i32, i32), &'static str)> {
         if let Some(n) = &self.nether {
             return n.mobs(&self.blocks, cx, cz);
+        }
+        if let Some(v) = &self.vanilla {
+            return super::structures::mobs(v, &self.blocks, &v.structures, cx, cz);
         }
         self.end_shulkers(cx, cz).into_iter().map(|p| (p, "minecraft:shulker")).collect()
     }

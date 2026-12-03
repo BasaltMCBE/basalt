@@ -2510,6 +2510,7 @@ impl Server {
 
     pub(super) fn populate_chunks(&mut self) {
         self.spawners_tick();
+        self.structure_spawns_tick();
         if self.other_dimension() {
             return self.populate_structures();
         }
@@ -2540,6 +2541,16 @@ impl Server {
                     region.dirty = true;
                     if self.mobs.len() < MAX_MOBS && self.mob_rng.below(10) == 0 {
                         self.spawn_herd(cx, cz, p.1 as i32);
+                    }
+                    // Les habitants des structures : grands gardiens, sorcière et son chat,
+                    // illageois des manoirs, prisonniers des igloos
+                    if self.cfg.spawn_monsters {
+                        for (pos, id) in self.world.generator().structure_mobs(cx, cz) {
+                            if self.mobs.len() >= MAX_MOBS {
+                                break;
+                            }
+                            self.add_structure_mob(id, pos);
+                        }
                     }
                     // Village : ses habitants, près de leurs lits (un pour deux blocs de lit,
                     // quatre par chunk au plus), au costume du biome
@@ -2646,10 +2657,63 @@ impl Server {
                         if self.mobs.len() >= MAX_MOBS {
                             break;
                         }
-                        let Some(species) = Species::from_id(id) else { continue };
-                        self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                        self.add_structure_mob(id, (x, y, z));
                     }
                 }
+            }
+        }
+    }
+
+    /// Pose l'habitant d'une structure (`minecraft:cat#black` : un chat noir).
+    fn add_structure_mob(&mut self, id: &str, (x, y, z): (i32, i32, i32)) {
+        let (name, mark) = id.split_once('#').unwrap_or((id, ""));
+        let Some(species) = Species::from_id(name) else { return };
+        let mob = self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+        if mark == "black" {
+            if let Some(m) = self.mobs.get_mut(&mob) {
+                m.variant = 9;
+            }
+        }
+    }
+
+    /// Les créatures propres aux structures de la surface : gardiens dans l'eau des
+    /// monuments, sorcières dans les cabanes (la nuit), pillards autour des avant-postes.
+    /// Une tentative par joueur et par seconde ; six gardiens, deux sorcières et quatre
+    /// pillards au plus autour de chaque joueur.
+    pub(super) fn structure_spawns_tick(&mut self) {
+        if !self.cfg.spawn_monsters || self.other_dimension() || self.world.generator().vanilla().is_none() {
+            return;
+        }
+        let night = (13_000..23_000).contains(&self.world_time().rem_euclid(24_000));
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)).collect();
+        for p in players {
+            if self.mobs.len() >= MAX_MOBS {
+                return;
+            }
+            let pick = self.mob_rng.next() as u32;
+            let Some(((x, y, z), id)) = self.world.generator().structure_spawn(p.0.floor() as i32, p.2.floor() as i32, pick) else { continue };
+            let Some(species) = Species::from_id(id) else { continue };
+            let d2 = (x as f32 - p.0).powi(2) + (y as f32 - p.1).powi(2) + (z as f32 - p.2).powi(2);
+            if !(16.0 * 16.0..=64.0 * 64.0).contains(&d2) {
+                continue;
+            }
+            let ok = match species {
+                Species::Guardian => self.is_water(self.mob_get(x, y, z)),
+                Species::Witch => night && self.mob_free(x, y, z) && self.mob_free(x, y + 1, z),
+                _ => self.mob_free(x, y, z) && self.mob_free(x, y + 1, z) && !self.mob_free(x, y - 1, z),
+            };
+            let cap = match species {
+                Species::Guardian => 6,
+                Species::Witch => 2,
+                _ => 4,
+            };
+            let near = self.mobs.values().filter(|m| m.species == species && m.dead.is_none() && (m.pos.0 - x as f32).abs() < 48.0 && (m.pos.2 - z as f32).abs() < 48.0).count();
+            if !ok || near >= cap {
+                continue;
+            }
+            let mob = self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+            if let Some(m) = self.mobs.get_mut(&mob) {
+                m.natural = true;
             }
         }
     }

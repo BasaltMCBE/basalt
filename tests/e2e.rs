@@ -2155,8 +2155,10 @@ fn locate_answers_in_the_chat() {
     expect(&mut steve, "Le biome desert le plus proche");
     command(&mut steve, "/locate structure trial_chambers");
     expect(&mut steve, "Les chambres des épreuves les plus proches se trouvent en");
-    command(&mut steve, "/locate structure stronghold");
-    expect(&mut steve, "ne génère pas encore");
+    command(&mut steve, "/locate structure monument");
+    expect(&mut steve, "Le monument océanique le plus proche se trouve en");
+    command(&mut steve, "/locate structure fortress");
+    expect(&mut steve, "se cherchent depuis le Nether");
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
