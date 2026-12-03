@@ -71,6 +71,8 @@ pub(in crate::server) struct Ext {
     pub captain: bool,
     /// Créature qu'il attaque (pillard contre villageois, golem de fer contre monstre)
     pub foe: Option<i64>,
+    /// En fuite devant ce qu'elle craint : sens de la fuite, ticks avant de regarder à nouveau
+    pub flee: Option<(f32, f32)>,
     /// Boss : phase (voir `boss.rs`), point visé, ticks dans la phase
     pub phase: u8,
     pub aim_at: Option<(f32, f32, f32)>,
@@ -85,6 +87,8 @@ pub(in crate::server) struct KinWorld {
     /// Cœurs de grinceur vus près des joueurs (et le grinceur qu'ils ont fait naître)
     pub hearts: HashMap<(i32, i32, i32), Option<i64>>,
     pub raids: Vec<super::Raid>,
+    /// Zombies villageois guéris, à changer en villageois
+    pub cured: Vec<i64>,
     pub omens: super::raids::Omens,
     pub next_raid: u32,
     pub fight: super::boss::Fight,
@@ -190,6 +194,17 @@ impl Server {
                 false
             }
             Species::CamelHusk => self.steer_for_riders(m),
+            // Zombie villageois : sa faiblesse passe, sa guérison avance
+            Species::ZombieVillager => {
+                m.ext.timer = m.ext.timer.saturating_sub(1);
+                if m.ext.charge > 0 {
+                    m.ext.charge -= 1;
+                    if m.ext.charge == 0 {
+                        self.kin.cured.push(m.id);
+                    }
+                }
+                false
+            }
             Species::Wither | Species::EnderDragon => {
                 self.boss_tick(m, players);
                 true
@@ -508,6 +523,37 @@ impl Server {
                 v.natural = m.natural;
                 v.ext.raid = m.ext.raid;
             }
+        }
+        true
+    }
+
+    // --- Œufs d'apparition -----------------------------------------------------------------
+
+    /// Clic sur un bloc avec un œuf d'apparition : la créature naît dessus (sur le bloc visé,
+    /// ou dans l'eau visée). Vrai si l'objet tenu en était un.
+    pub(in crate::server) fn use_spawn_egg(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
+        let Some(c) = self.clients.get(addr) else { return false };
+        let held = self.held_name(c);
+        let Some(species) = Species::from_egg(&held) else { return false };
+        let survival = c.mode.takes_damage();
+        if self.mobs.len() >= MAX_MOBS {
+            return true;
+        }
+        // (au-dessus du bloc visé, sauf si c'est de l'eau : dedans)
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let y = if self.is_water(state) { pos.1 } else { pos.1 + 1 };
+        let at = (pos.0 as f32 + 0.5, y as f32, pos.2 as f32 + 0.5);
+        let id = self.add_mob(species, at);
+        if let Some(m) = self.mobs.get_mut(&id) {
+            m.natural = false;
+        }
+        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("spawn", at, species.id(), false, -1));
+        if survival {
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.inv.consume_held();
+                c.inv_touched = true;
+            }
+            self.send_inventory(addr);
         }
         true
     }
@@ -831,6 +877,16 @@ impl Server {
             }
         };
         match m.species {
+            // Zombie villageois affaibli (potion de faiblesse) : une pomme d'or le guérit, en
+            // trois à cinq minutes
+            Species::ZombieVillager if held == "golden_apple" && m.ext.timer > 0 && m.ext.charge == 0 => {
+                if let Some(z) = self.mobs.get_mut(&id) {
+                    z.ext.charge = 3600 + self.mob_rng.below(2400);
+                }
+                use_held(self);
+                self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("remedy", m.pos, m.species.id(), m.baby(), -1));
+                Some(true)
+            }
             Species::Shulker => {
                 let variant = shulker_variant(held)?;
                 if let Some(s) = self.mobs.get_mut(&id) {
@@ -1002,6 +1058,21 @@ impl Server {
             _ => {}
         }
         let _ = from;
+        // Villageois tué par un zombie : une fois sur deux (difficulté normale), il se relève
+        // en zombie villageois, avec son métier
+        if let (true, Species::Villager, Attacker::Mob(o)) = (dead, species, by) {
+            let zombie = self.mobs.get(&o).map(|z| matches!(z.species, Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager)).unwrap_or(false);
+            if zombie && self.mob_rng.below(2) == 0 {
+                let (job, baby) = self.mobs.get(&id).map(|v| (v.variant, v.baby())).unwrap_or((0, false));
+                let z = self.add_mob(Species::ZombieVillager, pos);
+                if let Some(zm) = self.mobs.get_mut(&z) {
+                    zm.variant = job;
+                    if baby {
+                        zm.age = -GROW_TICKS;
+                    }
+                }
+            }
+        }
         // Capitaine de patrouille ou de raid : sa fiole sinistre
         if dead {
             if let Some(m) = self.mobs.get(&id).cloned() {
@@ -1043,6 +1114,19 @@ impl Server {
             self.trials_tick(&chunks);
         }
         self.raids_tick();
+        // Les zombies villageois guéris redeviennent villageois, avec leur métier
+        for id in std::mem::take(&mut self.kin.cured) {
+            let Some((pos, job, age, yaw)) = self.mobs.get(&id).filter(|z| z.dead.is_none()).map(|z| (z.pos, z.variant, z.age, z.yaw)) else { continue };
+            self.remove_mob(id);
+            let v = self.add_mob(Species::Villager, pos);
+            if let Some(vm) = self.mobs.get_mut(&v) {
+                vm.variant = job;
+                vm.age = age.min(0);
+                vm.yaw = yaw;
+                vm.natural = false;
+            }
+            self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("unfect", pos, "minecraft:villager_v2", false, -1));
+        }
         if self.tick % 20 == 5 {
             self.fight_tick();
         }

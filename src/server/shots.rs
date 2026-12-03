@@ -554,6 +554,15 @@ impl Server {
         }
         // Les créatures : soin, dégâts, poison, flétrissement, régénération
         self.potion_on_mobs(at, 4.0, variant, share, owner);
+        // Faiblesse sur un zombie villageois : une pomme d'or peut alors le guérir
+        if let Some((_, _, ticks)) = doses.iter().find(|d| d.0 == super::effects::WEAKNESS) {
+            let ticks = (*ticks as f32 * share) as u32;
+            for m in self.mobs.values_mut() {
+                if m.species == mobs::Species::ZombieVillager && m.dead.is_none() && (m.pos.0 - at.0).powi(2) + (m.pos.1 - at.1).powi(2) + (m.pos.2 - at.2).powi(2) < 16.0 {
+                    m.ext.timer = m.ext.timer.max(ticks);
+                }
+            }
+        }
         // Potion persistante : elle laisse un nuage pendant trente secondes
         if share <= 0.25 && self.clouds.len() < 64 {
             self.clouds.push((at, variant, self.tick + 600, owner));

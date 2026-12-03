@@ -578,6 +578,17 @@ impl Species {
             Species::Warden => "minecraft:warden",
         }
     }
+    /// L'espèce que fait naître cet œuf d'apparition (« cow_spawn_egg »).
+    pub(super) fn from_egg(item: &str) -> Option<Species> {
+        let base = item.trim_start_matches("minecraft:").strip_suffix("_spawn_egg")?;
+        let id = match base {
+            "evoker" => "evocation_illager",
+            "tropical_fish" => "tropicalfish",
+            "end_crystal" => "ender_crystal",
+            other => other,
+        };
+        Species::from_id(&format!("minecraft:{}", id))
+    }
     fn from_id(s: &str) -> Option<Species> {
         if s == "minecraft:villager" {
             return Some(Species::Villager);
@@ -1089,6 +1100,17 @@ impl Species {
     pub(super) fn ambient(self) -> bool {
         (self.swims().is_some() && !matches!(self, Species::Guardian | Species::ElderGuardian | Species::ZombieNautilus)) || self == Species::Bat
     }
+    /// Ce qu'elle fuit, et à quelle distance (« avoid_mob_type » des fiches du jeu).
+    pub(super) fn avoids(self) -> (&'static [Species], f32) {
+        match self {
+            Species::Spider | Species::CaveSpider => (&[Species::Armadillo], 6.0),
+            Species::Creeper => (&[Species::Cat, Species::Ocelot], 6.0),
+            Species::Skeleton | Species::Stray | Species::Bogged | Species::Parched => (&[Species::Wolf], 6.0),
+            Species::Villager | Species::WanderingTrader => (&[Species::Zombie, Species::Husk, Species::Drowned, Species::ZombieVillager, Species::Vindicator, Species::Pillager, Species::Evoker, Species::Vex, Species::Ravager, Species::Zoglin], 8.0),
+            Species::Rabbit => (&[Species::Wolf, Species::Fox], 10.0),
+            _ => (&[], 0.0),
+        }
+    }
     /// Cube qui saute et se divise à sa mort : le slime et le cube de magma.
     pub(super) fn cube(self) -> bool {
         matches!(self, Species::Slime | Species::MagmaCube)
@@ -1240,6 +1262,13 @@ pub(super) struct TradeDeal {
 
 /// Expérience demandée pour chaque niveau (novice, apprenti, compagnon, expert, maître)
 const TIER_XP: [i32; 5] = [0, 10, 70, 150, 250];
+
+/// Prix d'un villageois pour un héros du village de ce niveau (1 à 5) : 30 % de moins, et
+/// 6,25 % de plus par niveau au-delà du premier, jamais moins d'un objet.
+pub(super) fn hero_price(price: u8, level: i32) -> u8 {
+    let off = ((0.3 + 0.0625 * (level - 1).max(0) as f32) * price as f32).floor() as u8;
+    price.saturating_sub(off).max(1)
+}
 
 /// Niveau d'un villageois d'après son expérience : 0 novice … 4 maître.
 fn trade_tier(xp: i32) -> i32 {
@@ -4141,26 +4170,34 @@ impl Server {
             m.vel.2 *= 0.7;
             return;
         }
-        // Araignée : elle fuit un tatou déroulé à six blocs, un peu plus vite qu'elle ne marche
-        // (« avoid_mob_type » de sa fiche), et en oublie sa proie
-        if matches!(m.species, Species::Spider | Species::CaveSpider) {
+        // Ce qu'elle fuit (« avoid_mob_type » des fiches du jeu) : l'araignée un tatou déroulé,
+        // le creeper les chats, le squelette les loups, le villageois les zombies et les
+        // illageois ; un peu plus vite qu'elle ne marche, et elle en oublie sa proie
+        let (scares, range) = m.species.avoids();
+        // (regardé un tick sur cinq : entre deux, elle garde son cap)
+        if !scares.is_empty() && m.asleep.is_none() && !m.tamed && (self.tick + m.id as u64) % 5 == 0 {
             let near = self
                 .mobs
                 .values()
-                .filter(|o| o.species == Species::Armadillo && o.roll == 0 && o.dead.is_none())
+                .filter(|o| scares.contains(&o.species) && o.dead.is_none() && (o.species != Species::Armadillo || o.roll == 0))
+                // (un loup apprivoisé assis n'effraie pas ; un chat sauvage oui)
+                .filter(|o| !(o.species == Species::Wolf && o.sitting))
                 .map(|o| (o.pos.0 - m.pos.0, o.pos.2 - m.pos.2, (o.pos.1 - m.pos.1).abs()))
-                .filter(|(dx, dz, dy)| dx * dx + dz * dz <= 36.0 && *dy <= 4.0)
+                .filter(|(dx, dz, dy)| dx * dx + dz * dz <= range * range && *dy <= 4.0)
                 .min_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
-            if let Some((dx, dz, _)) = near {
+            m.ext.flee = near.map(|(dx, dz, _)| {
                 let d = (dx * dx + dz * dz).sqrt().max(0.01);
-                let speed = ground_speed(m.movement() * 1.2);
-                m.vel.0 = -dx / d * speed;
-                m.vel.2 = -dz / d * speed;
-                m.yaw = (dx).atan2(-dz).to_degrees().rem_euclid(360.0);
-                m.target = None;
-                m.attack = None;
-                return;
-            }
+                (-dx / d, -dz / d)
+            });
+        }
+        if let Some((fx, fz)) = m.ext.flee.filter(|_| !scares.is_empty()) {
+            let speed = ground_speed(m.movement() * 1.2);
+            m.vel.0 = fx * speed;
+            m.vel.2 = fz * speed;
+            m.yaw = (-fx).atan2(fz).to_degrees().rem_euclid(360.0);
+            m.target = None;
+            m.attack = None;
+            return;
         }
         // Tatou enroulé : il ne bouge pas
         if m.roll != 0 {
@@ -7081,7 +7118,20 @@ impl Server {
     /// n'a pas encore), avec leur usure et l'expérience que chacune
     /// lui rapporte. Tirées une fois pour toutes d'après sa maison et son métier : les mêmes
     /// à chaque ouverture, et après un redémarrage.
-    fn villager_offers(&self, id: i64) -> Vec<(bedrock::TradeOffer, i32)> {
+    fn villager_offers(&self, id: i64, addr: &SocketAddr) -> Vec<(bedrock::TradeOffer, i32)> {
+        let mut offers = self.base_offers(id);
+        // Héros du village : les villageois font un prix (30 %, plus 6,25 % par niveau en plus,
+        // un objet au moins), pas le marchand ambulant
+        let hero = self.effect_level(addr, super::effects::VILLAGE_HERO);
+        if hero > 0 && self.mobs.get(&id).map(|m| m.species == Species::Villager).unwrap_or(false) {
+            for (o, _) in offers.iter_mut() {
+                o.buy_a.1 = hero_price(o.buy_a.1, hero);
+            }
+        }
+        offers
+    }
+
+    fn base_offers(&self, id: i64) -> Vec<(bedrock::TradeOffer, i32)> {
         let Some(m) = self.mobs.get(&id) else { return Vec::new() };
         // (le marchand ambulant n'a pas de maison : ses offres tiennent à lui seul)
         if m.species == Species::WanderingTrader {
@@ -7143,7 +7193,7 @@ impl Server {
             }
             m.trade_restock = restocks;
         }
-        let offers: Vec<bedrock::TradeOffer> = self.villager_offers(id).into_iter().map(|(o, _)| o).collect();
+        let offers: Vec<bedrock::TradeOffer> = self.villager_offers(id, addr).into_iter().map(|(o, _)| o).collect();
         if offers.is_empty() {
             return false;
         }
@@ -7187,7 +7237,7 @@ impl Server {
             _ => None,
         })?;
         let index = usize::try_from(recipe - TRADE_NET_BASE as i64).ok()?;
-        let offers = self.villager_offers(mob);
+        let offers = self.villager_offers(mob, addr);
         let (o, xp) = offers.get(index)?;
         // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus
         let tier = self.mobs.get(&mob).map(|m| trade_tier(m.trade_xp))?;
@@ -9742,6 +9792,26 @@ mod tests {
         for s in Species::ALL {
             assert!(Species::ALL.iter().filter(|o| o.id() == s.id()).count() == 1, "{:?}", s);
         }
+    }
+
+    /// Réglages vanilla des créatures existantes : œufs, fuites, cibles, prix du héros.
+    #[test]
+    fn creatures_keep_vanilla_habits() {
+        assert_eq!(Species::from_egg("minecraft:cow_spawn_egg"), Some(Species::Cow));
+        assert_eq!(Species::from_egg("evoker_spawn_egg"), Some(Species::Evoker));
+        assert_eq!(Species::from_egg("villager_spawn_egg"), Some(Species::Villager));
+        assert_eq!(Species::from_egg("tropical_fish_spawn_egg"), Some(Species::TropicalFish));
+        assert_eq!(Species::from_egg("diamond"), None);
+        assert!(Species::Creeper.avoids().0.contains(&Species::Cat));
+        assert!(Species::Skeleton.avoids().0.contains(&Species::Wolf));
+        assert!(Species::Villager.avoids().0.contains(&Species::Zombie));
+        assert!(raids::mob_foes(Species::Zombie, false).contains(&Species::Villager));
+        assert!(raids::mob_foes(Species::Skeleton, false).contains(&Species::IronGolem));
+        assert!(raids::mob_foes(Species::Creeper, false).is_empty());
+        // (héros du village : 30 % de moins au premier niveau, un objet au moins)
+        assert_eq!(hero_price(10, 1), 7);
+        assert_eq!(hero_price(1, 5), 1);
+        assert_eq!(hero_price(32, 5), 15);
     }
 
     /// Comportements du jeu : qui est neutre, qui respire sous l'eau, qui se divise, qui se

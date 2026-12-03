@@ -32,6 +32,20 @@ const HERO_TICKS: u64 = 48_000;
 /// Un raid sans fin s'arrête au bout d'une heure et demie
 const RAID_LIMIT: u64 = 108_000;
 
+/// Les créatures qu'un monstre attaque de lui-même quand aucun joueur n'est là (les cibles
+/// des fiches du jeu) : les zombies s'en prennent aux villageois, aux marchands et aux golems,
+/// les squelettes aux golems, les illageois aux villageois, aux marchands et aux golems.
+pub(in crate::server) fn mob_foes(s: Species, raiding: bool) -> &'static [Species] {
+    const VILLAGE: &[Species] = &[Species::Villager, Species::WanderingTrader, Species::IronGolem];
+    match s {
+        _ if raiding => VILLAGE,
+        Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager => VILLAGE,
+        Species::Vindicator | Species::Pillager | Species::Evoker | Species::Ravager => VILLAGE,
+        Species::Skeleton | Species::Stray | Species::Bogged | Species::WitherSkeleton | Species::Parched => &[Species::IronGolem],
+        _ => &[],
+    }
+}
+
 /// Créatures de chaque vague (index : numéro de la vague, la 7ᵉ sert aux vagues bonus), d'après
 /// les tables du jeu.
 const WAVES: [(Species, [u8; 8]); 5] = [
@@ -360,18 +374,19 @@ impl Server {
     pub(super) fn raider_think(&mut self, m: &mut Mob) -> Option<(f32, f32)> {
         // (hors raid : seulement la créature qui l'a frappé, un golem de fer par exemple)
         let centre = m.ext.raid.and_then(|raid| self.kin.raids.iter().find(|r| r.id == raid)).map(|r| r.centre);
-        if centre.is_none() && m.ext.foe.is_none() {
+        let foes = mob_foes(m.species, centre.is_some());
+        if centre.is_none() && m.ext.foe.is_none() && foes.is_empty() {
             return None;
         }
         let flat2 = |p: (f32, f32, f32)| (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2);
         let foe = m.ext.foe.and_then(|f| self.mobs.get(&f)).filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0).map(|f| (f.id, f.pos, f.size()));
         let foe = foe.or_else(|| {
-            if centre.is_none() || self.mob_rng.below(10) != 0 {
+            if foes.is_empty() || self.mob_rng.below(10) != 0 {
                 return None;
             }
             self.mobs
                 .values()
-                .filter(|f| matches!(f.species, Species::Villager | Species::IronGolem | Species::WanderingTrader) && f.dead.is_none())
+                .filter(|f| foes.contains(&f.species) && f.dead.is_none() && f.id != m.id)
                 .filter(|f| flat2(f.pos) < 16.0 * 16.0 && (f.pos.1 - m.pos.1).abs() < 6.0)
                 .min_by(|a, b| flat2(a.pos).total_cmp(&flat2(b.pos)))
                 .map(|f| (f.id, f.pos, f.size()))

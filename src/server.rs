@@ -7572,7 +7572,7 @@ impl Server {
             return true;
         }
         // Briquet, boule de feu : un feu prend, la TNT s'amorce
-        if self.place_end_crystal(addr, pos) {
+        if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
             return true;
         }
         if self.use_lighter(addr, pos) {
