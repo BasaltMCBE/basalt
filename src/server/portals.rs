@@ -1,10 +1,15 @@
-//! Portails du Nether et de l'End.
+//! Portails du Nether et de l'End, et passerelles de l'End.
 //!
 //! Le serveur allume et éteint les portails, et prévient les plugins quand un joueur en
-//! franchit un (`PlayerPortalEvent`). Il ne téléporte personne : c'est au plugin de décider
-//! où mène le portail (`joueur:setWorld(...)`).
+//! franchit un (`PlayerPortalEvent`, annulable). Le portail de l'End mène, comme dans le jeu,
+//! à l'End du monde (`<monde>_the_end`, créé au premier passage) sur sa plateforme
+//! d'obsidienne ; le portail de retour ramène au lit, ou au point d'apparition. Les
+//! passerelles (gateways) relient l'île centrale aux îles lointaines. Où mène le portail du
+//! Nether reste l'affaire des plugins (`joueur:setWorld(...)`), comme celle de tout portail
+//! dont un écouteur a déplacé le joueur ou annulé l'événement.
 
 use super::*;
+use crate::world::generator::Kind;
 
 /// Plus grand côté intérieur d'un portail du Nether (comme dans le jeu).
 const MAX_SIDE: i32 = 21;
@@ -26,6 +31,7 @@ impl Server {
         match self.portal_name(state) {
             Some("minecraft:portal") => Some("nether"),
             Some("minecraft:end_portal") => Some("end"),
+            Some("minecraft:end_gateway") => Some("gateway"),
             _ => None,
         }
     }
@@ -166,13 +172,13 @@ impl Server {
             .map(|(a, c)| (*a, (c.pos.0.floor() as i32, (c.pos.1 - player_eye_height() + 0.1).floor() as i32, c.pos.2.floor() as i32), c.mode.takes_damage(), c.in_portal))
             .collect();
         for (addr, feet, survival, mut time) in standing {
-            let kind = [feet, (feet.0, feet.1 + 1, feet.2)].iter().find_map(|q| self.portal_kind(self.world.get(q.0, q.1, q.2)));
+            let kind = [feet, (feet.0, feet.1 + 1, feet.2)].iter().find_map(|q| self.portal_kind(self.world.get(q.0, q.1, q.2))).or_else(|| self.gateway_touched(&addr).map(|_| "gateway"));
             match kind {
                 None => time = 0,
                 Some(_) if time == CROSSED => {}
                 Some(kind) => {
                     time += 1;
-                    if kind == "end" || !survival || time >= WARMUP {
+                    if kind != "nether" || !survival || time >= WARMUP {
                         time = CROSSED;
                         crossed.push((addr, kind, feet));
                     }
@@ -182,10 +188,251 @@ impl Server {
                 c.in_portal = time;
             }
         }
+        let here = self.realm.clone();
         for (addr, kind, feet) in crossed {
+            self.enter(&here);
+            if !self.clients.contains_key(&addr) {
+                continue;
+            }
+            let mut stopped = false;
             if self.plugins.listens("PlayerPortalEvent") {
                 let block = self.block_json(self.world.get(feet.0, feet.1, feet.2), feet);
-                self.fire("PlayerPortalEvent", vec![("player", self.name_json(&addr)), ("portal", Json::Str(kind.to_string())), ("world", Json::Str(self.realm.clone())), ("block", block)]);
+                let out = self.fire("PlayerPortalEvent", vec![("player", self.name_json(&addr)), ("portal", Json::Str(kind.to_string())), ("world", Json::Str(self.realm.clone())), ("block", block)]);
+                stopped = cancelled(&out);
+            }
+            // (un écouteur a pu l'emmener ailleurs : c'est alors lui qui décide)
+            self.enter(&here);
+            if stopped || !self.clients.contains_key(&addr) {
+                continue;
+            }
+            match kind {
+                "end" if self.world.generator().kind == Kind::End => self.leave_end(&addr),
+                "end" => self.go_to_end(&addr),
+                "gateway" => {
+                    let is_gate = |s: &Self, q: &(i32, i32, i32)| s.portal_name(s.world.get(q.0, q.1, q.2)) == Some("minecraft:end_gateway");
+                    let inside = [feet, (feet.0, feet.1 + 1, feet.2)].into_iter().find(|q| is_gate(self, q));
+                    if let Some(gate) = inside.or_else(|| self.gateway_touched(&addr)) {
+                        self.through_gateway(&addr, gate);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.enter(&here);
+    }
+
+    /// La passerelle que touche ce joueur (sur le côté, la tête ou les pieds), s'il y en a une.
+    fn gateway_touched(&self, addr: &SocketAddr) -> Option<(i32, i32, i32)> {
+        if self.world.generator().kind != Kind::End {
+            return None;
+        }
+        let c = self.clients.get(addr)?;
+        let feet = c.pos.1 - player_eye_height();
+        for dx in [-0.45f32, 0.0, 0.45] {
+            for dz in [-0.45f32, 0.0, 0.45] {
+                for dy in [0.1f32, 1.0, 1.7] {
+                    let q = ((c.pos.0 + dx).floor() as i32, (feet + dy).floor() as i32, (c.pos.2 + dz).floor() as i32);
+                    if self.portal_name(self.world.get(q.0, q.1, q.2)) == Some("minecraft:end_gateway") {
+                        return Some(q);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Le monde de l'End de ce monde : `<monde>_the_end`.
+    fn end_of(&self, realm: &str) -> String {
+        format!("{}_the_end", realm)
+    }
+
+    /// Le monde d'où l'on vient quand on est dans cet End : `<monde>` pour `<monde>_the_end`
+    /// s'il est ouvert, le monde principal sinon.
+    pub(super) fn home_of_end(&self, realm: &str) -> String {
+        realm.strip_suffix("_the_end").filter(|home| self.world_names().iter().any(|n| n == home)).map(|h| h.to_string()).unwrap_or_else(|| self.main_realm.clone())
+    }
+
+    /// Un joueur franchit le portail de l'End depuis la surface : il arrive sur la plateforme
+    /// d'obsidienne de l'End du monde (créé au premier passage, avec la même graine).
+    fn go_to_end(&mut self, addr: &SocketAddr) {
+        let back = self.realm.clone();
+        let target = self.world_names().into_iter().find(|n| n.eq_ignore_ascii_case(&self.end_of(&back)));
+        let target = match target {
+            Some(t) => t,
+            None => {
+                let name = self.end_of(&back);
+                let seed = (self.world.generator().seed as i64).to_string();
+                if let Err(e) = self.load_realm(&name, Some("end"), Some(&seed)) {
+                    warn!("L'End du monde « {} » n'a pas pu être ouvert : {}", back, e);
+                    return;
+                }
+                info!("L'End du monde « {} » est ouvert : {}", back, name);
+                name
+            }
+        };
+        self.enter(&target);
+        let arrival = self.end_platform();
+        self.enter(&back);
+        self.move_player(addr, &target, Some(arrival));
+        self.enter(&back);
+    }
+
+    /// La plateforme d'obsidienne de l'End (5 × 5, trois blocs d'air au-dessus), reposée à
+    /// chaque arrivée comme dans le jeu. Rend où se tient celui qui arrive (hauteur des yeux).
+    pub(super) fn end_platform(&mut self) -> (f32, f32, f32) {
+        let (x0, y0, z0) = crate::world::end::PLATFORM;
+        let obsidian = self.data.as_ref().and_then(|d| d.default_state("minecraft:obsidian")).unwrap_or(self.world.generator().blocks.stone);
+        let air = self.world.air;
+        for x in x0 - 2..=x0 + 2 {
+            for z in z0 - 2..=z0 + 2 {
+                for y in y0 - 1..=y0 + 3 {
+                    let want = if y == y0 - 1 || y == y0 { obsidian } else { air };
+                    if self.world.get(x, y, z) != want {
+                        self.change_block((x, y, z), want);
+                    }
+                }
+            }
+        }
+        (x0 as f32 + 0.5, (y0 + 1) as f32 + player_eye_height(), z0 as f32 + 0.5)
+    }
+
+    /// Un joueur quitte l'End (portail de retour, ou réapparition après sa mort) : il revient
+    /// à son lit dans le monde d'où vient cet End, ou au point d'apparition de ce monde.
+    pub(super) fn leave_end(&mut self, addr: &SocketAddr) {
+        let back = self.realm.clone();
+        let home = self.home_of_end(&back);
+        if home == back {
+            return;
+        }
+        let main = self.main_realm.clone();
+        let bed = self.clients.get(addr).and_then(|c| c.data.as_ref()).filter(|d| if d.spawn_world.is_empty() { home == main } else { d.spawn_world == home }).and_then(|d| d.spawn);
+        if !self.enter(&home) {
+            return;
+        }
+        let at = bed
+            .filter(|(x, y, z)| self.portal_name(self.world.get(*x, *y, *z)) == Some("minecraft:bed"))
+            .map(|(x, y, z)| (x as f32 + 0.5, y as f32 + 0.5625 + player_eye_height(), z as f32 + 0.5))
+            .unwrap_or_else(|| self.spawn_point());
+        self.enter(&back);
+        self.move_player(addr, &home, Some(at));
+        self.enter(&back);
+    }
+
+    /// La passerelle de l'End (`gateway`) en `pos` : une passerelle et ses blocs de roche mère
+    /// (une croix au-dessus et au-dessous, une pointe plus loin), comme dans le jeu.
+    pub(super) fn place_gateway(&mut self, pos: (i32, i32, i32)) {
+        let Some(gate) = self.data.as_ref().and_then(|d| d.default_state("minecraft:end_gateway")) else { return };
+        let (bedrock, air) = (self.world.generator().blocks.bedrock, self.world.air);
+        for dx in -1i32..=1 {
+            for dy in -2i32..=2 {
+                for dz in -1i32..=1 {
+                    let (same_x, same_z, middle, tip) = (dx == 0, dz == 0, dy == 0, dy.abs() == 2);
+                    let state = if same_x && same_z && middle {
+                        gate
+                    } else if middle {
+                        air
+                    } else if tip && same_x && same_z {
+                        bedrock
+                    } else if (same_x || same_z) && !tip {
+                        bedrock
+                    } else {
+                        continue;
+                    };
+                    self.change_block((pos.0 + dx, pos.1 + dy, pos.2 + dz), state);
+                }
+            }
+        }
+    }
+
+    /// Un joueur (ou sa perle) traverse la passerelle en `gate`. Depuis l'île centrale, elle
+    /// mène à plus de 1 024 blocs, sur une île lointaine (une petite île est créée s'il n'y a
+    /// rien), et y ouvre la passerelle du retour ; depuis là-bas, elle ramène près de la
+    /// passerelle de l'île centrale tournée vers elle.
+    pub(super) fn through_gateway(&mut self, addr: &SocketAddr, gate: (i32, i32, i32)) {
+        let Some(old) = self.clients.get(addr).map(|c| c.pos) else { return };
+        let far = (gate.0 as f64).hypot(gate.2 as f64);
+        let arrival = if far < 400.0 {
+            let Some((exit, bare)) = self.world.generator().end().map(|e| e.gateway_exit((gate.0 as f64 + 0.5, gate.2 as f64 + 0.5))) else { return };
+            let (x, y, z) = exit;
+            if bare {
+                // Rien de ce côté : une petite île de pierre de l'End
+                let stone = self.data.as_ref().and_then(|d| d.default_state("minecraft:end_stone")).unwrap_or(self.world.generator().blocks.stone);
+                for dx in -4i32..=4 {
+                    for dz in -4i32..=4 {
+                        let r = dx * dx + dz * dz;
+                        for depth in 1..=3 {
+                            if r <= 16 - 4 * (depth - 1) && self.world.get(x + dx, y - depth, z + dz) != stone {
+                                self.change_block((x + dx, y - depth, z + dz), stone);
+                            }
+                        }
+                    }
+                }
+            }
+            let back_gate = (x, y + 9, z);
+            if self.portal_name(self.world.get(back_gate.0, back_gate.1, back_gate.2)) != Some("minecraft:end_gateway") {
+                self.place_gateway(back_gate);
+            }
+            (x as f32 + 0.5, y as f32 + player_eye_height(), z as f32 + 0.5)
+        } else {
+            // Le retour : la passerelle de l'île centrale la plus proche de cette direction
+            let (ux, uz) = (gate.0 as f64 / far, gate.2 as f64 / far);
+            let i = (0..20).max_by(|a, b| {
+                let dot = |i: usize| {
+                    let (gx, _, gz) = crate::world::end::gateway(i);
+                    gx as f64 * ux + gz as f64 * uz
+                };
+                dot(*a).total_cmp(&dot(*b))
+            });
+            let (gx, gy, gz) = crate::world::end::gateway(i.unwrap_or(0));
+            let shrink = 1.0 - 4.0 / crate::world::end::GATEWAY_RADIUS;
+            let (tx, tz) = ((gx as f64 * shrink).floor() as i32, (gz as f64 * shrink).floor() as i32);
+            let ground = self.world.highest(tx, tz, &|st| self.blocks_movement(st));
+            let y = if ground < 0 || ground > gy - 3 { gy - 2 } else { ground + 1 };
+            (tx as f32 + 0.5, y as f32 + player_eye_height(), tz as f32 + 0.5)
+        };
+        self.send_near(old, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", old, "", false, -1));
+        self.teleport(addr, arrival);
+        self.send_near(arrival, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", arrival, "", false, -1));
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.in_portal = CROSSED;
+            c.fall_peak = None;
+        }
+    }
+
+    /// Un joueur frappe le cadre en `pos` : s'il porte encore l'élytre d'un navire de l'End,
+    /// elle tombe à ses pieds et le cadre reste vide (pour de bon : c'est enregistré).
+    pub(super) fn take_from_frame(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) {
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        if (c.pos.0 - centre.0).powi(2) + (c.pos.1 - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) > 8.0 * 8.0 || !self.world.structure_frame(pos) || self.portal_name(self.world.get(pos.0, pos.1, pos.2)) != Some("minecraft:frame") {
+            return;
+        }
+        self.world.take_frame(pos);
+        self.save_frames_taken();
+        self.broadcast(bedrock::ID_BLOCK_ACTOR_DATA, &bedrock::block_actor_data(pos, &crate::world::item_frame_tag(pos, None)), None);
+        if let Some(id) = self.item_id("elytra") {
+            self.drop_item(centre, (0.0, 0.1, 0.0), id, 1, 10);
+        }
+    }
+
+    /// Enregistre les cadres vidés de ce monde (`cadres-vides.txt`).
+    pub(super) fn save_frames_taken(&self) {
+        let text: String = self.world.frames_taken().iter().map(|(x, y, z)| format!("{} {} {}\n", x, y, z)).collect();
+        let path = std::path::Path::new(&self.cfg.world_dir).join("cadres-vides.txt");
+        crate::background::DISK.run(move || {
+            if let Err(e) = std::fs::write(&path, text) {
+                warn!("Cadres vidés non enregistrés : {}", e);
+            }
+        });
+    }
+
+    /// Relit les cadres vidés de ce monde.
+    pub(super) fn load_frames_taken(&mut self) {
+        let text = std::fs::read_to_string(std::path::Path::new(&self.cfg.world_dir).join("cadres-vides.txt")).unwrap_or_default();
+        for line in text.lines() {
+            let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if let [x, y, z] = n[..] {
+                self.world.take_frame((x, y, z));
             }
         }
     }

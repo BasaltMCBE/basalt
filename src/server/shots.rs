@@ -38,7 +38,24 @@ pub(super) struct Shot {
     pub homing: Option<SocketAddr>,
     /// Flèche à effet (desséché) : (effet, niveau, ticks) donné à qui elle touche
     pub tipped: Option<(i32, i32, u64)>,
+    /// Œil de l'Ender lancé : le point vers lequel il vole (vers le fort le plus proche)
+    pub eye: Option<(f32, f32, f32)>,
     age: u32,
+}
+
+/// Durée de vol d'un œil de l'Ender lancé (quatre secondes), et sa vitesse.
+const EYE_FLIGHT: u32 = 80;
+const EYE_SPEED: f32 = 0.3;
+
+/// Où vise un œil de l'Ender lancé de `from` vers un fort en `goal` : au plus douze blocs
+/// plus loin, huit blocs plus haut ; droit sur le fort quand il est tout proche.
+pub(super) fn eye_goal(from: (f32, f32, f32), goal: (f32, f32, f32)) -> (f32, f32, f32) {
+    let (dx, dz) = (goal.0 - from.0, goal.2 - from.2);
+    let d = (dx * dx + dz * dz).sqrt();
+    if d <= 12.0 {
+        return (goal.0, from.1 + if d < 1.5 { -1.0 } else { 3.0 }, goal.2);
+    }
+    (from.0 + dx / d * 12.0, from.1 + 8.0, from.2 + dz / d * 12.0)
 }
 
 /// Nombre de projectiles en vol à la fois
@@ -69,7 +86,7 @@ impl Server {
         let (yaw, _) = heading(vel);
         let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 0);
         self.send_near(from, bedrock::ID_ADD_ACTOR, &bedrock::add_actor(id, &kind, from, vel, yaw, (1.0, 1.0), None, None, &meta));
-        self.shots.insert(id, Shot { kind, pos: from, vel, gravity, damage, power, owner, archer: None, potion: None, flame: false, punch: 0.0, trident: None, cause, homing: None, tipped: None, age: 0 });
+        self.shots.insert(id, Shot { kind, pos: from, vel, gravity, damage, power, owner, archer: None, potion: None, flame: false, punch: 0.0, trident: None, cause, homing: None, tipped: None, eye: None, age: 0 });
         Some(id)
     }
 
@@ -430,6 +447,9 @@ impl Server {
     /// Clic avec une fiole d'expérience ou une charge de vent en main : elle part. Vrai si
     /// l'objet tenu en est une.
     pub(super) fn throw_item(&mut self, addr: &SocketAddr) -> bool {
+        if self.throw_ender_eye(addr) {
+            return true;
+        }
         let tick = self.tick;
         let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
         // (entité du jeu, vitesse en blocs par tick, chute par tick, dégâts au contact, ticks entre deux lancers)
@@ -479,6 +499,66 @@ impl Server {
             self.show_held(addr);
         }
         true
+    }
+
+    /// Clic dans le vide avec un œil de l'Ender : dans le monde normal, il s'envole vers le
+    /// fort le plus proche, puis retombe (quatre fois sur cinq) ou se brise. Vrai si l'objet
+    /// tenu en était un.
+    fn throw_ender_eye(&mut self, addr: &SocketAddr) -> bool {
+        let tick = self.tick;
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        if self.held_name(c) != "ender_eye" {
+            return false;
+        }
+        if tick.saturating_sub(c.threw_at) < 5 {
+            return true;
+        }
+        let (eye, survival) = (c.pos, c.mode.takes_damage());
+        let Some(v) = self.world.generator().vanilla() else { return true };
+        let Some((x, y, z)) = crate::world::structures::locate(v, crate::world::structures::Target::Stronghold, eye.0.floor() as i32, eye.2.floor() as i32) else { return true };
+        let from = (eye.0, eye.1 - 0.2, eye.2);
+        let Some(id) = self.shoot("minecraft:eye_of_ender_signal", from, (0.0, 0.0, 0.0), 0.0, 0.0, 0.0, None, "un œil de l'Ender") else { return true };
+        if let Some(s) = self.shots.get_mut(&id) {
+            s.eye = Some(eye_goal(from, (x as f32 + 0.5, y as f32, z as f32 + 0.5)));
+            s.archer = Some(*addr);
+        }
+        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.threw_at = tick;
+            if survival {
+                c.inv.consume_held();
+                c.inv_touched = true;
+            }
+        }
+        if survival {
+            self.send_inventory(addr);
+            self.show_held(addr);
+        }
+        true
+    }
+
+    /// Un tick de vol d'un œil de l'Ender : il file vers son but, puis tombe ou se brise.
+    fn eye_flies(&mut self, id: i64) {
+        let Some(s) = self.shots.get_mut(&id) else { return };
+        let (Some(goal), pos, age) = (s.eye, s.pos, s.age) else { return };
+        if age >= EYE_FLIGHT {
+            self.end_shot(id);
+            if self.mob_rng.below(5) == 0 {
+                self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("glass", pos, "", false, -1));
+                self.send_near(pos, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, pos, 0x20_80_60));
+            } else if let Some(item) = self.item_id("ender_eye") {
+                self.drop_item(pos, (0.0, 0.0, 0.0), item, 1, 0);
+            }
+            return;
+        }
+        let (dx, dy, dz) = (goal.0 - pos.0, goal.1 - pos.1, goal.2 - pos.2);
+        let flat = (dx * dx + dz * dz).sqrt();
+        let step = if flat > EYE_SPEED { EYE_SPEED / flat } else { 1.0 };
+        let next = (pos.0 + dx * step, pos.1 + dy.clamp(-0.12, 0.12), pos.2 + dz * step);
+        s.pos = next;
+        s.vel = (dx * step, dy.clamp(-0.12, 0.12), dz * step);
+        let packet = bedrock::move_actor_absolute(id, next, 0.0, 0.0, 0.0, false);
+        self.send_near(next, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
     }
 
     /// La rafale d'une charge de vent : les joueurs à moins de 2,5 blocs sont repoussés (vers
@@ -699,6 +779,10 @@ impl Server {
         for id in ids {
             let Some(s) = self.shots.get_mut(&id) else { continue };
             s.age += 1;
+            if s.eye.is_some() {
+                self.eye_flies(id);
+                continue;
+            }
             let (from, vel, owner, archer, age) = (s.pos, s.vel, s.owner, s.archer, s.age);
             if age > SHOT_LIFE || !self.world.is_ready((from.0.floor() as i32) >> 4, (from.2.floor() as i32) >> 4) {
                 // (un trident qui se perd revient à son lanceur plutôt que de disparaître)
@@ -979,6 +1063,12 @@ impl Server {
         let Some(addr) = archer else { return };
         let Some(old) = self.clients.get(&addr).filter(|c| c.joined && c.dead.is_none()).map(|c| c.pos) else { return };
         let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2).sqrt().max(0.01);
+        // Une perle lancée dans une passerelle de l'End emmène son lanceur de l'autre côté
+        let cell = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
+        if self.data.as_ref().and_then(|d| d.block_name(self.world.get(cell.0, cell.1, cell.2))) == Some("minecraft:end_gateway") {
+            self.through_gateway(&addr, cell);
+            return;
+        }
         let mut feet = (at.0 - vel.0 / speed * 0.3, at.1 - vel.1 / speed * 0.3, at.2 - vel.2 / speed * 0.3);
         // (jamais les pieds dans un bloc plein : on monte d'un cran, deux au plus)
         for _ in 0..2 {
@@ -1207,6 +1297,19 @@ mod tests {
         assert!((blast_damage(3.0, 0.0) - 43.0).abs() < 0.01);
         assert!(blast_damage(3.0, 3.0) > 15.0 && blast_damage(3.0, 3.0) < 20.0);
         assert_eq!(blast_damage(3.0, 6.0), 0.0);
+    }
+
+    #[test]
+    fn an_ender_eye_leads_towards_the_stronghold() {
+        // Loin : douze blocs dans sa direction, huit plus haut
+        let g = eye_goal((0.0, 70.0, 0.0), (1000.0, 20.0, 0.0));
+        assert!((g.0 - 12.0).abs() < 0.01 && (g.1 - 78.0).abs() < 0.01 && g.2.abs() < 0.01);
+        let g = eye_goal((5.0, 70.0, 5.0), (5.0, 20.0, -995.0));
+        assert!((g.0 - 5.0).abs() < 0.01 && (g.2 + 7.0).abs() < 0.01);
+        // Tout près : droit sur lui ; juste au-dessus : il plonge
+        let g = eye_goal((0.0, 70.0, 0.0), (6.0, 20.0, 8.0));
+        assert!((g.0 - 6.0).abs() < 0.01 && (g.2 - 8.0).abs() < 0.01);
+        assert!(eye_goal((0.0, 70.0, 0.0), (0.5, 20.0, 0.5)).1 < 70.0);
     }
 
     #[test]

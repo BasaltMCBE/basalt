@@ -295,7 +295,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |
 | `PlayerBedEnterEvent` | oui (le joueur ne se couche pas) | `getPlayer()`, `getBed()` | — |
 | `PlayerBedLeaveEvent` | non | `getPlayer()`, `getBed()` | — |
-| `PlayerPortalEvent` | non | `getPlayer()`, `getPortal()` (`"nether"` ou `"end"`), `getWorld()` (nom du monde), `getBlock()` — le serveur ne téléporte pas : à vous d'appeler `joueur:setWorld(...)` | — |
+| `PlayerPortalEvent` | oui (le joueur reste où il est) | `getPlayer()`, `getPortal()` (`"nether"`, `"end"` ou `"gateway"`), `getWorld()` (nom du monde), `getBlock()` — le portail de l'End mène à l'End du monde (`<monde>_the_end`, créé au premier passage) et en revient, une passerelle de l'End mène aux îles lointaines ; le portail du Nether ne mène nulle part tout seul : à vous d'appeler `joueur:setWorld(...)`. Un écouteur qui annule l'événement ou envoie le joueur ailleurs remplace le voyage du jeu | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
