@@ -78,6 +78,16 @@ fn local_ip_for(remote: SocketAddr) -> Option<IpAddr> {
     probe.local_addr().ok().map(|a| a.ip())
 }
 
+/// Présentation du serveur (`GET /v1/join`, JSON : nom, version, protocole…). Sert aussi à
+/// savoir si un serveur accepte NetherNet par signalisation locale.
+pub fn server_info(signal: SocketAddr) -> Result<String, String> {
+    let (status, body) = http(signal, "GET", "/v1/join", b"")?;
+    if status != 200 {
+        return Err(format!("HTTP {}", status));
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
+}
+
 impl NetherLink {
     /// Demande à entrer sur le serveur dont la signalisation écoute en `signal` (le port du
     /// serveur, en TCP). `id` distingue les joueurs : un nombre différent pour chacun.

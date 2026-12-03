@@ -19,6 +19,38 @@ pub use crate::crypto::Crypt;
 use crate::crypto::{sha256, EcKey, EcSecret};
 use crate::json::{base64_decode, base64_encode};
 use crate::tools::capture::{build_login_as, Capture, Stage};
+#[cfg(feature = "nethernet")]
+use crate::network::nethernet_client::{server_info, NetherLink};
+#[cfg(not(feature = "nethernet"))]
+use nethernet_absent::{server_info, NetherLink};
+
+/// Compilé sans NetherNet : seul RakNet reste possible.
+#[cfg(not(feature = "nethernet"))]
+mod nethernet_absent {
+    use std::net::SocketAddr;
+    const WHY: &str = "Basalt compilé sans NetherNet";
+    pub struct NetherLink;
+    pub fn server_info(_: SocketAddr) -> Result<String, String> {
+        Err(WHY.into())
+    }
+    impl NetherLink {
+        pub fn connect(_: SocketAddr, _: u64) -> Result<NetherLink, String> {
+            Err(WHY.into())
+        }
+        pub fn is_open(&self) -> bool {
+            false
+        }
+        pub fn is_closed(&self) -> bool {
+            true
+        }
+        pub fn send(&mut self, _: &[u8]) -> Result<(), String> {
+            Err(WHY.into())
+        }
+        pub fn poll(&mut self) -> Result<Vec<Vec<u8>>, String> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 /// Marque des messages RakNet hors session.
 const MAGIC: [u8; 16] = [0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78];
@@ -425,6 +457,97 @@ impl RakClient {
     }
 }
 
+/// Le transport vers le serveur officiel : RakNet, ou NetherNet (1.27 et après). Les
+/// messages y ont la forme de RakNet : lot de jeu précédé de 0xfe ; 0x15 : fin de session.
+enum Link {
+    Rak(RakClient),
+    /// Liaison, messages reçus pas encore rendus, heure d'ouverture demandée
+    Net(NetherLink, VecDeque<Vec<u8>>, Instant),
+}
+
+impl Link {
+    fn send(&mut self, payload: &[u8]) {
+        match self {
+            Link::Rak(rak) => rak.send(payload),
+            Link::Net(link, _, _) => {
+                // NetherNet transporte les lots sans leur octet 0xfe de tête
+                if payload.first() == Some(&0xfe) {
+                    if let Err(e) = link.send(&payload[1..]) {
+                        warn!("NetherNet : envoi impossible ({})", e);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next(&mut self, wait: Duration) -> Option<Vec<u8>> {
+        match self {
+            Link::Rak(rak) => rak.next(wait),
+            Link::Net(link, inbox, opened) => {
+                let until = Instant::now() + wait;
+                loop {
+                    if let Some(m) = inbox.pop_front() {
+                        return Some(m);
+                    }
+                    let was_open = link.is_open();
+                    match link.poll() {
+                        Ok(messages) => inbox.extend(messages.into_iter().map(|m| {
+                            let mut p = Vec::with_capacity(m.len() + 1);
+                            p.push(0xfe);
+                            p.extend_from_slice(&m);
+                            p
+                        })),
+                        Err(e) => warn!("NetherNet : liaison perdue ({})", e),
+                    }
+                    if !was_open && link.is_open() {
+                        info!("Liaison NetherNet ouverte ({} ms)", opened.elapsed().as_millis());
+                    }
+                    if inbox.is_empty() && link.is_closed() {
+                        return Some(vec![0x15]);
+                    }
+                    if !link.is_open() && opened.elapsed() > Duration::from_secs(20) {
+                        warn!("NetherNet : la liaison WebRTC ne s'ouvre pas");
+                        return Some(vec![0x15]);
+                    }
+                    if !inbox.is_empty() {
+                        continue;
+                    }
+                    if Instant::now() >= until {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    fn leave(&mut self) {
+        match self {
+            Link::Rak(rak) => {
+                rak.send(&[0x15]);
+                rak.pump(Duration::from_millis(100));
+            }
+            // (la fermeture part quand la liaison est abandonnée)
+            Link::Net(_, _, _) => {}
+        }
+    }
+}
+
+/// Valeur numérique d'une clé d'un petit objet JSON plat.
+fn json_number(json: &str, key: &str) -> Option<i64> {
+    let at = json.find(&format!("\"{}\"", key))? + key.len() + 2;
+    let rest = json[at..].trim_start().strip_prefix(':')?.trim_start();
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// Texte d'une clé d'un petit objet JSON plat.
+fn json_text(json: &str, key: &str) -> Option<String> {
+    let at = json.find(&format!("\"{}\"", key))? + key.len() + 2;
+    let rest = json[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
 /// Calcule la clé de chiffrement à partir du jeton envoyé par le serveur.
 pub fn session_key(jwt: &str, secret: &EcSecret) -> Result<[u8; 32], String> {
     let mut parts = jwt.split('.');
@@ -467,20 +590,33 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let sock = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
     sock.connect(server).map_err(|e| e.to_string())?;
 
-    // 1. Le serveur officiel se présente
-    let motd = RakClient::ping(&sock).ok_or_else(|| {
-        format!(
-            "aucune réponse RakNet de {}. Dans le server.properties du serveur officiel, mettez transport=raknet (et online-mode=false), relancez-le, puis relancez la capture. Il affichera une erreur « TRANSPORT TYPE » : c'est attendu, elle concerne les vrais joueurs.",
-            server
-        )
-    })?;
-    let fields: Vec<&str> = motd.split(';').collect();
-    let protocol: i32 = fields.get(2).and_then(|p| p.parse().ok()).unwrap_or(2225);
-    info!("Serveur officiel trouvé : version {} (protocole {})", fields.get(3).unwrap_or(&"?"), protocol);
-
-    // 2. Session RakNet
-    let mut rak = RakClient::connect(sock, server)?;
-    info!("Session RakNet ouverte (datagrammes de {} octets)", rak.mtu);
+    // 1. Le serveur officiel se présente : en RakNet (jusqu'à la 1.26), sinon par la
+    // signalisation locale de NetherNet (1.27 et après : `GET /v1/join` sur le port TCP)
+    let (protocol, mut rak) = match RakClient::ping(&sock) {
+        Some(motd) => {
+            let fields: Vec<&str> = motd.split(';').collect();
+            let protocol: i32 = fields.get(2).and_then(|p| p.parse().ok()).unwrap_or(2225);
+            info!("Serveur officiel trouvé : version {} (protocole {}, RakNet)", fields.get(3).unwrap_or(&"?"), protocol);
+            // 2. Session RakNet
+            let rak = RakClient::connect(sock, server)?;
+            info!("Session RakNet ouverte (datagrammes de {} octets)", rak.mtu);
+            (protocol, Link::Rak(rak))
+        }
+        None => {
+            let about = server_info(server).map_err(|e| {
+                format!(
+                    "ni RakNet ni NetherNet ne répondent en {} ({}). Vérifiez que le serveur officiel tourne, avec online-mode=false.",
+                    server, e
+                )
+            })?;
+            let protocol = json_number(&about, "protocol").ok_or_else(|| format!("présentation NetherNet sans protocole : {}", about.chars().take(160).collect::<String>()))? as i32;
+            info!("Serveur officiel trouvé : version {} (protocole {}, NetherNet)", json_text(&about, "version").unwrap_or_else(|| "?".into()), protocol);
+            // 2. Liaison NetherNet : un identifiant propre à chaque joueur
+            let id = (guid_of(&sock) as u64) | 1;
+            let link = NetherLink::connect(server, id)?;
+            (protocol, Link::Net(link, VecDeque::new(), Instant::now()))
+        }
+    };
 
     // 3. Dialogue du jeu
     let secret = EcSecret::generate().ok_or("aucune source d'aléa disponible sur ce système")?;
@@ -508,7 +644,7 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let mut capture = Capture::new(protocol, login);
     let mut crypt: Option<Crypt> = None;
 
-    let send = |rak: &mut RakClient, crypt: &mut Option<Crypt>, message: &[u8]| {
+    let send = |rak: &mut Link, crypt: &mut Option<Crypt>, message: &[u8]| {
         let mut p = vec![0xfe];
         match crypt {
             Some(c) => p.extend_from_slice(&c.seal(message)),
@@ -591,8 +727,7 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         }
     }
     // Départ propre, puis on laisse le temps aux derniers acquittements
-    rak.send(&[0x15]);
-    rak.pump(Duration::from_millis(100));
+    rak.leave();
 
     if let Some(why) = &capture.refusal {
         return Err(why.clone());
@@ -621,6 +756,15 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_nethernet_presentation() {
+        let about = r#"{"name":"Dedicated Server","protocol":2269,"version":"1.27.0","level":"Bedrock level","players":0}"#;
+        assert_eq!(json_number(about, "protocol"), Some(2269));
+        assert_eq!(json_number(about, "players"), Some(0));
+        assert_eq!(json_text(about, "version").as_deref(), Some("1.27.0"));
+        assert_eq!(json_number(about, "absent"), None);
+    }
 
     #[test]
     fn both_sides_derive_the_same_key_and_understand_each_other() {

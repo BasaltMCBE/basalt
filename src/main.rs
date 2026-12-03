@@ -308,7 +308,7 @@ fn capture(args: &[String]) {
         }
         None => Path::new("logs/client-data.b64"),
     };
-    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 21, RakNet, avec témoin, perle de l'Ender, coup critique, tatou, terrain et dimensions)", host, port);
+    info!("Capture des données du jeu auprès du serveur officiel {}:{} (outil version 22, RakNet ou NetherNet, avec témoin, perle de l'Ender, coup critique, tatou, terrain et dimensions)", host, port);
     // Le témoin repart avant le joueur de la capture (20 s contre 35 s en jeu) : celui-ci reçoit
     // alors aussi le paquet qui retire un joueur de la liste.
     // Un second faux joueur, le « témoin », entre d'abord et reste en jeu : le serveur officiel
