@@ -256,6 +256,30 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
     data.with_props(default, &changes).unwrap_or(default)
 }
 
+/// Piston, observateur, distributeur, dropper : tournés vers le joueur, y compris vers le
+/// haut ou le bas selon l'inclinaison de son regard (`pitch` en degrés, positif vers le bas).
+/// None pour les autres blocs.
+pub fn facing_player(data: &GameData, state: u32, looks: u8, pitch: f32) -> Option<u32> {
+    let name = data.block_name(state)?.trim_start_matches("minecraft:");
+    if !matches!(name, "piston" | "sticky_piston" | "observer" | "dispenser" | "dropper") {
+        return None;
+    }
+    let toward = if pitch > 50.0 {
+        UP
+    } else if pitch < -50.0 {
+        DOWN
+    } else {
+        opposite(looks)
+    };
+    if name == "observer" {
+        // L'observateur regarde dans le sens du joueur : sa sortie est tournée vers lui
+        // (supposé d'après Java, à vérifier en jeu)
+        let away = opposite(toward);
+        return data.with_props(state, &[("minecraft:facing_direction", Prop::Str(word(away).to_string()))]);
+    }
+    data.with_props(state, &[("facing_direction", Prop::Int(toward as i32))])
+}
+
 /// Nature du changement produit par un clic.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Toggle {
@@ -274,6 +298,15 @@ pub fn toggled(data: &GameData, state: u32) -> Option<(u32, Toggle)> {
     }
     if let Some(Prop::Int(open)) = data.prop(state, "open_bit") {
         let next = data.with_props(state, &[("open_bit", Prop::Int((open == 0) as i32))])?;
+        return Some((next, Toggle::Stay));
+    }
+    // Répéteur : un cran de délai de plus (1 à 4) ; comparateur : comparer ou soustraire
+    if let Some(Prop::Int(delay)) = data.prop(state, "repeater_delay") {
+        let next = data.with_props(state, &[("repeater_delay", Prop::Int((delay + 1) % 4))])?;
+        return Some((next, Toggle::Stay));
+    }
+    if let Some(Prop::Int(sub)) = data.prop(state, "output_subtract_bit") {
+        let next = data.with_props(state, &[("output_subtract_bit", Prop::Int((sub == 0) as i32))])?;
         return Some((next, Toggle::Stay));
     }
     if let Some(Prop::Int(0)) = data.prop(state, "button_pressed_bit") {

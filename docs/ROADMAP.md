@@ -75,12 +75,15 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Herbes marines et algues : elles gardent leur eau, qui s'écoule comme une autre
 - [x] Explosions (creeper, boule de feu du ghast)
 - [x] Feu qui se propage, lave qui brûle, TNT
-- [ ] Redstone, pistons, entonnoirs
+- [x] Redstone : poudre, torches, répéteurs, comparateurs, leviers, boutons, plaques de pression, observateurs, lampes, portes, TNT, rails alimentés
+- [x] Pistons et pistons collants (sans animation, sans blocs de slime ni de miel, ils ne poussent pas les blocs à données)
+- [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil, rail détecteur, accord des blocs musicaux
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
-- [ ] Entonnoirs, distributeurs, droppers : ils s'ouvrent et gardent leurs objets, mais ne font rien (pas de redstone)
+- [x] Entonnoirs (transfert, ramassage, verrou), droppers, distributeurs (objets, TNT, seaux)
+- [ ] Distributeurs : flèches, boules de feu, poudre d'os, armures, bateaux et autres usages particuliers
 - [ ] Crafter : écran pas encore géré
 - [x] Bannières (au sol et au mur, couleur gardée) et têtes (sorte, orientation au sol)
 - [x] Motifs des bannières (métier à tisser), copie de bannière

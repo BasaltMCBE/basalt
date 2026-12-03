@@ -1,0 +1,372 @@
+//! La redstone branchée au serveur : le moteur (`world::redstone`) calcule les signaux, le
+//! serveur montre les blocs changés aux joueurs et fait ce que le moteur ne sait pas faire
+//! seul : amorcer une TNT, lancer l'objet d'un distributeur ou d'un dropper, jouer la note
+//! d'un bloc musical, montrer un piston sorti. Les entonnoirs passent aussi par ici : ils
+//! font descendre les objets d'un conteneur à l'autre et ramassent ce qui tombe dessus.
+
+use super::*;
+use crate::world::redstone::{self, Action};
+
+type Pos = (i32, i32, i32);
+
+/// Un entonnoir déplace un objet toutes les 8 ticks, comme dans le jeu.
+const HOPPER_EVERY: u64 = 8;
+/// Entonnoirs traités au plus par passage.
+const MAX_HOPPERS: usize = 4096;
+/// Pistons sortis suivis au plus (pour les montrer aux joueurs qui arrivent).
+const MAX_PISTONS: usize = 8192;
+
+impl Server {
+    /// Un bloc a changé : la redstone autour sera revue.
+    pub(super) fn redstone_changed(&mut self, pos: Pos) {
+        if let Some(r) = self.redstone.as_mut() {
+            r.block_changed(pos);
+        }
+    }
+
+    /// Chaque tick : plaques de pression, signaux, et ce qu'ils déclenchent.
+    pub(super) fn redstone_tick(&mut self) {
+        if !self.cfg.vanilla.redstone {
+            return;
+        }
+        let Some(data) = self.data.clone() else { return };
+        let Some(mut engine) = self.redstone.take() else { return };
+        let feet = self.feet_on_blocks();
+        engine.step_on(&mut self.world, &data, self.tick, &feet);
+        let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
+        self.redstone = Some(engine);
+        let air = self.world.air;
+        for (x, y, z, state) in changed {
+            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+            if let Some(l) = self.liquids.as_mut() {
+                l.block_changed(&self.world, self.tick, (x, y, z));
+            }
+            if state == air {
+                // (un piston qui rentre : ce qui reposait sur sa tête tombe)
+                self.support_check((x, y, z));
+            }
+        }
+        for action in actions {
+            match action {
+                Action::Prime(p) => {
+                    self.prime_tnt(p, 80);
+                }
+                Action::Toggled(p, state) => self.toggled_sound(p, state),
+                Action::Note(p) => self.play_note(p),
+                Action::Dispense { pos, face, dropper } => self.dispense(pos, face, dropper),
+                Action::Piston { pos, face, sticky, extended } => self.show_piston(pos, face, sticky, extended),
+            }
+        }
+        if self.tick % HOPPER_EVERY == 5 {
+            self.hoppers_tick();
+        }
+    }
+
+    /// Blocs où se trouvent les pieds des joueurs, des créatures et des objets au sol (vrai
+    /// pour un joueur ou une créature).
+    fn feet_on_blocks(&self) -> Vec<(Pos, bool)> {
+        let cell = |p: (f32, f32, f32)| (p.0.floor() as i32, (p.1 + 0.01).floor() as i32, p.2.floor() as i32);
+        let mut out = Vec::new();
+        for c in self.clients.values() {
+            if c.joined && c.stage == Stage::InGame && c.mode != GameMode::Spectator && c.dead.is_none() {
+                out.push((cell((c.pos.0, c.pos.1 - EYE, c.pos.2)), true));
+            }
+        }
+        for m in self.mobs.values() {
+            out.push((cell(m.pos), true));
+        }
+        for g in self.ground.values() {
+            out.push((cell(g.body.pos), false));
+        }
+        out
+    }
+
+    /// Un bloc musical joue sa note (la première, à la harpe : le serveur ne retient pas
+    /// encore l'accord du bloc).
+    fn play_note(&mut self, pos: Pos) {
+        // Pas de note si un bloc couvre le dessus
+        let above = self.world.get(pos.0, pos.1 + 1, pos.2);
+        if above != self.world.air {
+            return;
+        }
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        self.send_near(centre, bedrock::ID_BLOCK_EVENT, &bedrock::block_event(pos, 0, 0));
+        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with("note", centre, 0, "", false, -1));
+    }
+
+    /// Données du piston pour le jeu (« PistonArm ») : sans elles, il ne dessine pas la tige.
+    fn piston_tag(pos: Pos, sticky: bool, extended: bool) -> crate::nbt::Tag {
+        use crate::nbt::Tag;
+        let (progress, state) = if extended { (1.0, 2) } else { (0.0, 0) };
+        Tag::compound(vec![
+            ("id", Tag::string("PistonArm")),
+            ("x", Tag::Int(pos.0)),
+            ("y", Tag::Int(pos.1)),
+            ("z", Tag::Int(pos.2)),
+            ("isMovable", Tag::Byte(1)),
+            ("Progress", Tag::Float(progress)),
+            ("LastProgress", Tag::Float(progress)),
+            ("State", Tag::Byte(state)),
+            ("NewState", Tag::Byte(state)),
+            ("Sticky", Tag::Byte(sticky as i8)),
+            ("AttachedBlocks", Tag::List(3, Vec::new())),
+            ("BreakBlocks", Tag::List(3, Vec::new())),
+        ])
+    }
+
+    /// Un piston vient de sortir ou de rentrer : ses données et son bruit, pour tous.
+    fn show_piston(&mut self, pos: Pos, _face: usize, sticky: bool, extended: bool) {
+        if extended {
+            if self.pistons.len() < MAX_PISTONS {
+                self.pistons.insert(pos, sticky);
+            }
+        } else {
+            self.pistons.remove(&pos);
+        }
+        let tag = Self::piston_tag(pos, sticky, extended);
+        self.broadcast(bedrock::ID_BLOCK_ACTOR_DATA, &bedrock::block_actor_data(pos, &tag), None);
+        for c in self.clients.values_mut() {
+            c.pistons_seen.insert(pos);
+        }
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        let sound = if extended { "piston.out" } else { "piston.in" };
+        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, centre, "", false, -1));
+    }
+
+    /// Montre les pistons sortis des chunks qu'un joueur vient de recevoir (comme les têtes
+    /// et les bannières, voir `sync_decor`).
+    pub(super) fn sync_pistons(&mut self) {
+        if self.pistons.is_empty() {
+            return;
+        }
+        // Un piston qui n'est plus là est oublié
+        let Some(data) = self.data.clone() else { return };
+        let gone: Vec<Pos> = self
+            .pistons
+            .keys()
+            .copied()
+            .filter(|p| !data.block_name(self.world.get(p.0, p.1, p.2)).map(|n| n.ends_with("piston")).unwrap_or(false))
+            .collect();
+        for p in gone {
+            self.pistons.remove(&p);
+        }
+        let mut out: Vec<(SocketAddr, Vec<u8>)> = Vec::new();
+        for (addr, c) in self.clients.iter_mut() {
+            if !(c.joined && c.stage == Stage::InGame) {
+                continue;
+            }
+            let delivered = &c.delivered;
+            c.pistons_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            for (pos, sticky) in &self.pistons {
+                if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && c.pistons_seen.insert(*pos) {
+                    out.push((*addr, bedrock::block_actor_data(*pos, &Self::piston_tag(*pos, *sticky, true))));
+                }
+            }
+        }
+        for (addr, packet) in out {
+            self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// Distributeur ou dropper alimenté : un objet pris au hasard part devant lui. Le dropper
+    /// le glisse dans le conteneur qu'il touche, s'il y en a un. Le distributeur pose en plus
+    /// la TNT (amorcée) et vide les seaux d'eau et de lave ; le reste tombe au sol.
+    fn dispense(&mut self, pos: Pos, face: usize, dropper: bool) {
+        let filled: Vec<usize> = match self.world.tiles.get(pos).and_then(|t| t.inventory()) {
+            Some(inv) => inv.slots().iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, _)| i).collect(),
+            None => return,
+        };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        if filled.is_empty() {
+            // Vide : un simple clic
+            self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click.fail", centre, "", false, -1));
+            return;
+        }
+        let slot = filled[self.mob_rng.below(filled.len() as u32) as usize];
+        let Some(stack) = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(slot)) else { return };
+        let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face.min(5)];
+        let front = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+        let name = self.data.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+        let air = self.world.air;
+        let mut used = false;
+        if dropper {
+            if self.insert_one(front, stack, redstone::opposite_face(face)) {
+                used = true;
+            }
+        } else if self.world.get(front.0, front.1, front.2) == air {
+            match name.as_str() {
+                "tnt" => {
+                    if let Some(tnt) = self.data.as_ref().and_then(|d| d.default_state("minecraft:tnt")) {
+                        self.change_block(front, tnt);
+                        used = self.prime_tnt(front, 80);
+                    }
+                }
+                "water_bucket" | "lava_bucket" => {
+                    let fluid = if name == "water_bucket" { crate::world::liquid::Fluid::Water } else { crate::world::liquid::Fluid::Lava };
+                    if let Some(source) = self.liquids.as_ref().map(|l| l.source(fluid)) {
+                        self.change_block(front, source);
+                        let bucket = self.data.as_ref().and_then(|d| d.item("minecraft:bucket")).map(|i| i.id);
+                        if let (Some(bucket), Some(t)) = (bucket, self.world.tiles.get_mut(pos)) {
+                            if let Some(inv) = t.inventory_mut() {
+                                let mut empty = stack;
+                                empty.id = bucket;
+                                empty.meta = 0;
+                                inv.set_item(slot, empty);
+                            }
+                        }
+                        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click", centre, "", false, -1));
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !used {
+            // Au sol, lancé devant le bloc
+            let mut one = stack;
+            one.count = 1;
+            let at = (front.0 as f32 + 0.5, front.1 as f32 + 0.2, front.2 as f32 + 0.5);
+            let vel = (off.0 as f32 * 0.3, off.1 as f32 * 0.3 + 0.1, off.2 as f32 * 0.3);
+            if !self.drop_stack(at, vel, one, 10) {
+                return;
+            }
+        }
+        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+            let mut left = stack;
+            left.count -= 1;
+            inv.set_item(slot, if left.count == 0 { inventory::ItemStack::EMPTY } else { left });
+        }
+        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click", centre, "", false, -1));
+        self.redstone_changed(pos);
+    }
+
+    /// Glisse un objet de `stack` dans le conteneur en `to`, entré par sa face `side` (vue
+    /// du conteneur). Four : par le haut dans la cuisson, par le côté dans le combustible.
+    fn insert_one(&mut self, to: Pos, stack: inventory::ItemStack, side: usize) -> bool {
+        // (même numérotation que les objets des fours et des coffres, voir `ItemCatalog`)
+        self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
+        let net = self.tile_net_id;
+        let Some(tile) = self.world.tiles.get_mut(to) else { return false };
+        let furnace = matches!(tile.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+        let Some(inv) = tile.inventory_mut() else { return false };
+        let slots: Vec<usize> = if furnace {
+            vec![if side == redstone::UP { 0 } else { 1 }]
+        } else {
+            (0..inv.size()).collect()
+        };
+        let max = inv.max_stack().min(crate::item::max_stack_of(stack.id));
+        let mut one = stack;
+        one.count = 1;
+        // D'abord une pile du même objet, puis une case vide
+        for &i in &slots {
+            if let Some(s) = inv.get_item(i) {
+                if !s.is_empty() && s.same_kind(&stack) && s.count < max {
+                    let mut more = s;
+                    more.count += 1;
+                    if inv.set_item(i, more) {
+                        return true;
+                    }
+                }
+            }
+        }
+        for &i in &slots {
+            if inv.get_item(i).map(|s| s.is_empty()).unwrap_or(false) {
+                one.net_id = net;
+                if inv.set_item(i, one) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Les entonnoirs : chacun pousse un objet vers le conteneur qu'il vise, en tire un du
+    /// conteneur au-dessus, et avale les objets tombés sur lui. Un entonnoir alimenté est
+    /// verrouillé.
+    fn hoppers_tick(&mut self) {
+        let Some(data) = self.data.clone() else { return };
+        let hoppers: Vec<Pos> = self
+            .world
+            .tiles
+            .positions()
+            .into_iter()
+            .filter(|p| self.world.tiles.get(*p).map(|t| t.tile_type() == crate::block::TileType::Hopper).unwrap_or(false))
+            .take(MAX_HOPPERS)
+            .collect();
+        for pos in hoppers {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            if data.block_name(state) != Some("minecraft:hopper") || data.prop(state, "toggle_bit") == Some(Prop::Int(1)) {
+                continue;
+            }
+            let mut moved = false;
+            // Pousser
+            let face = match data.prop(state, "facing_direction") {
+                Some(Prop::Int(f)) if (0..6).contains(&f) && f != 1 => f as usize,
+                _ => redstone::DOWN,
+            };
+            let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
+            let target = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+            if self.world.tiles.get(target).and_then(|t| t.inventory()).is_some() {
+                let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
+                if let Some((slot, stack)) = first {
+                    if self.insert_one(target, stack, redstone::opposite_face(face)) {
+                        self.take_one(pos, slot);
+                        self.redstone_changed(target);
+                        moved = true;
+                    }
+                }
+            }
+            // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit)
+            let above = (pos.0, pos.1 + 1, pos.2);
+            let source = self.world.tiles.get(above).and_then(|t| {
+                let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+                let inv = t.inventory()?;
+                inv.contents().into_iter().find(|(i, _)| !furnace || *i == 2)
+            });
+            if let Some((slot, stack)) = source {
+                if self.insert_one(pos, stack, redstone::UP) {
+                    self.take_one(above, slot);
+                    self.redstone_changed(above);
+                    moved = true;
+                }
+            } else if self.world.get(above.0, above.1, above.2) == self.world.air || self.world.tiles.get(above).is_none() {
+                // Objets tombés sur l'entonnoir
+                let lying: Vec<i64> = self
+                    .ground
+                    .iter()
+                    .filter(|(_, g)| g.body.pos.0.floor() as i32 == pos.0 && g.body.pos.2.floor() as i32 == pos.2 && (g.body.pos.1 - (pos.1 + 1) as f32).abs() < 0.8)
+                    .map(|(id, _)| *id)
+                    .take(1)
+                    .collect();
+                for id in lying {
+                    let Some(g) = self.ground.get(&id) else { continue };
+                    let mut stack = inventory::ItemStack::new(g.item, 1, 0);
+                    (stack.meta, stack.damage, stack.ench, stack.label) = (g.meta, g.damage, g.ench, g.label);
+                    if self.insert_one(pos, stack, redstone::UP) {
+                        moved = true;
+                        let left = self.ground.get_mut(&id).map(|g| {
+                            g.count -= 1;
+                            g.count
+                        });
+                        if left == Some(0) {
+                            self.remove_ground_item(id, None);
+                        }
+                    }
+                }
+            }
+            if moved {
+                self.redstone_changed(pos);
+            }
+        }
+    }
+
+    /// Retire un objet d'une case d'un conteneur.
+    fn take_one(&mut self, pos: Pos, slot: usize) {
+        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+            if let Some(mut s) = inv.get_item(slot) {
+                s.count = s.count.saturating_sub(1);
+                inv.set_item(slot, if s.count == 0 { inventory::ItemStack::EMPTY } else { s });
+            }
+        }
+    }
+}

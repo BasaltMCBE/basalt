@@ -17,6 +17,7 @@ pub mod mojang;
 pub mod relink;
 pub mod light;
 pub mod liquid;
+pub mod redstone;
 pub mod structures;
 pub mod templates;
 pub mod vanilla;
