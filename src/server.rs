@@ -7275,6 +7275,7 @@ impl Server {
             c.inv.block.slots.clear();
             c.inv.block_is_furnace = false;
             c.inv.block_is_brewing = false;
+            c.inv.block_is_crafter = false;
             c.station = None;
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;
@@ -7738,6 +7739,7 @@ impl Server {
                 let stack = work.get((*target, *slot)).unwrap_or(inventory::ItemStack::EMPTY);
                 let (name, shown) = match (*target, work.block_is_furnace) {
                     // alambic : ingrédient, trois flacons, poudre de blaze
+                    (Target::Block, false) if work.block_is_crafter => (62, *slot),
                     (Target::Block, false) if work.block_is_brewing => ([9u8, 10, 10, 10, 11][(*slot).min(4)], *slot),
                     // four : ingrédient, combustible, résultat
                     (Target::Block, true) => ([25u8, 24, 26][(*slot).min(2)], *slot),
@@ -7908,6 +7910,7 @@ impl Server {
             C::Grindstone => (Some(26), false),
             C::Loom => (Some(24), false),
             C::Beacon => (Some(13), false),
+            C::Crafter => (Some(36), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
@@ -7973,6 +7976,7 @@ impl Server {
             c.inv.open_window = WINDOW;
             c.inv.block_is_furnace = furnace;
             c.inv.block_is_brewing = container == C::BrewingStand;
+            c.inv.block_is_crafter = container == C::Crafter;
             c.station = station.then_some((container, pos));
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;

@@ -330,6 +330,30 @@ impl Recipes {
 
     /// Vérifie une fabrication. `grid` : les 13 cases de la grille du jeu (28 à 40) avec le nom
     /// et la quantité de leur objet. `output` et `count` : ce que le jeu annonce avoir créé.
+    /// La recette que dessine une grille de 3×3 (cases 0 à 8, ligne par ligne), quelle qu'elle
+    /// soit : (objet créé, quantité, cases utilisées). Pour le crafter.
+    pub fn find(&self, grid: &[Option<(String, u8)>; 9]) -> Option<(String, u16, Vec<usize>)> {
+        let cells: Vec<(usize, Option<&(String, u8)>)> = (0..9).map(|i| (i, grid[i].as_ref())).collect();
+        if cells.iter().all(|(_, c)| c.is_none()) {
+            return None;
+        }
+        // (ordre fixe : le même résultat d'une fois sur l'autre)
+        let mut outputs: Vec<&String> = self.by_output.keys().collect();
+        outputs.sort();
+        for output in outputs {
+            for recipe in &self.by_output[output] {
+                let used = match &recipe.shape {
+                    Shape::Shaped { width, height, cells: pattern } => match_shaped(3, &cells, *width, *height, pattern),
+                    Shape::Shapeless(items) => match_shapeless(&cells, items),
+                };
+                if let Some(used) = used {
+                    return Some((output.clone(), recipe.count, used));
+                }
+            }
+        }
+        None
+    }
+
     pub fn check(&self, grid: &[Option<(String, u8)>; 13], output: &str, count: u16) -> Option<Craft> {
         let output = if output.contains(':') { output.to_string() } else { format!("minecraft:{}", output) };
         let recipes = self.by_output.get(&output)?;

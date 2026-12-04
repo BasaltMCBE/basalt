@@ -46,6 +46,8 @@ pub struct PlayerWindows {
     pub block_is_furnace: bool,
     /// Le bloc ouvert est un alambic (ingrédient, trois flacons, poudre de blaze)
     pub block_is_brewing: bool,
+    /// Le bloc ouvert est un crafter (le jeu nomme sa grille à part)
+    pub block_is_crafter: bool,
     /// Inventaire créé par un plugin, ouvert à la place de celui d'un bloc
     pub menu: Option<String>,
     /// Les faux coffres montrés au joueur pour afficher cet inventaire
@@ -83,6 +85,7 @@ impl PlayerWindows {
             trade_mob: None,
             block_is_furnace: false,
             block_is_brewing: false,
+            block_is_crafter: false,
             menu: None,
             menu_blocks: Vec::new(),
             menu_due: None,

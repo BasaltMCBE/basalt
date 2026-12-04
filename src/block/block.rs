@@ -119,6 +119,8 @@ pub enum TileType {
     Hopper,
     Dispenser,
     Dropper,
+    /// Crafter : sa grille de 3×3
+    Crafter,
     BrewingStand,
     Sign,
     /// Lit : sa couleur
