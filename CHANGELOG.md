@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Redstone : la poudre s'éteint maintenant quand sa source disparaît sans être cassée directement (levier, torche ou bloc de redstone qui tombe faute d'appui, explosion, eau…). Le monde note chaque bloc changé, par n'importe quel chemin, et la redstone les relit tous.
 - Crafter : son écran s'ouvre (grille de 3×3) ; à chaque impulsion de redstone, il fabrique ce que dessine sa grille, en prend un objet par case, et pousse le résultat devant lui, dans un conteneur ou au sol.
 - Balise : son écran s'ouvre ; payée d'un lingot ou d'une gemme, elle donne les effets que sa pyramide permet (vitesse et célérité au niveau 1, résistance et saut au 2, force au 3, régénération ou effet renforcé au 4), aux joueurs à 10 + 10 × niveaux blocs, si son faisceau voit le ciel. Gardée dans `beacons.txt`.
 - Livre et plume : les pages écrites sont gardées (jusqu'à 50 pages de 256 caractères), avec l'objet, dans l'inventaire, les coffres et les créatures ; signé, il devient un livre écrit au nom du joueur. Posé sur un lutrin, le livre montre ses pages. Les livres des mondes du jeu gardent leurs pages.
