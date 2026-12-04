@@ -753,6 +753,10 @@ impl Server {
             if name == "minecraft:turtle_egg" {
                 return self.turtle_egg_tick(d, state, (x, y, z));
             }
+            if name.contains("copper") || name.ends_with("lightning_rod") {
+                let short = name.trim_start_matches("minecraft:").to_string();
+                return self.copper_ageing(d, state, (x, y, z), &short);
+            }
             if name.ends_with("_sapling") && !name.contains("bamboo") {
                 return self.sapling_tick(name.trim_start_matches("minecraft:").trim_end_matches("_sapling").to_string(), (x, y, z), false);
             }

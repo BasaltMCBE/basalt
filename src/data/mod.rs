@@ -411,6 +411,19 @@ impl GameData {
         self.block_states.get(name)?.iter().copied().find(|s| self.state_props.get(s) == Some(&wanted))
     }
 
+    /// L'état d'un autre bloc (`minecraft:stripped_oak_log`…) qui garde les propriétés que
+    /// les deux blocs partagent (axe d'une bûche, moitié d'une dalle, sens d'un escalier…).
+    /// None si ce bloc n'existe pas.
+    pub fn renamed(&self, state: u32, block: &str) -> Option<u32> {
+        let mut out = self.default_state(block)?;
+        for (key, value) in self.state_props.get(&state).cloned().unwrap_or_default() {
+            if let Some(next) = self.with_props(out, &[(key.as_str(), value)]) {
+                out = next;
+            }
+        }
+        Some(out)
+    }
+
     /// État d'un bloc décrit par un texte : `minecraft:pink_petals[growth=3,direction=north]`
     /// (sans crochets : l'état par défaut). Une propriété inconnue donne `None`.
     pub fn state_from_spec(&self, spec: &str) -> Option<u32> {

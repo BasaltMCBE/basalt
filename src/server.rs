@@ -12,6 +12,7 @@ mod menus;
 mod forms;
 mod fire;
 mod fishing;
+mod handwork;
 mod weather;
 mod map;
 mod mobs;
@@ -7695,6 +7696,10 @@ impl Server {
         }
         // Houe : la terre est labourée
         if self.till(addr, pos) {
+            return true;
+        }
+        // Hache, pelle, rayon de miel : bûche écorcée, cuivre gratté ou ciré, chemin
+        if self.tool_on_block(addr, pos) {
             return true;
         }
         // Accroupi avec un objet en main : le bloc cliqué n'est pas utilisé (ni ouvert, ni
