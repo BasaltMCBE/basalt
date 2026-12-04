@@ -23,6 +23,8 @@ use super::templates::{pick as pick_plan, Layout, Rules, Templates};
 use super::vanilla::{Vanilla, B};
 use super::{MAX_Y, MIN_Y};
 
+mod handmade;
+
 /// Ce que contient un coffre de structure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loot {
@@ -54,6 +56,10 @@ pub enum Loot {
     StrongholdLibrary,
     /// Coffres des cités et des navires de l'End
     EndCity,
+    /// Trésor enfoui sous une plage (le cœur de la mer toujours)
+    BuriedTreasure,
+    /// Coffres des donjons
+    Dungeon,
 }
 
 /// Une structure calculée : ses blocs et ses coffres, rangés par chunk.
@@ -73,6 +79,11 @@ pub struct Plan {
     pads: Vec<super::vanilla::Pad>,
     /// Générateurs de monstres (x local, y, z local, créature)
     spawners: HashMap<(i32, i32), Vec<(u8, i16, u8, &'static str)>>,
+    /// Habitants posés une fois pour toutes (grands gardiens, sorcière, illageois…)
+    mobs: HashMap<(i32, i32), Vec<((i32, i32, i32), &'static str)>>,
+    /// Endroits où naissent les créatures propres à la structure (gardiens, sorcières,
+    /// pillards), et lesquelles
+    spawns: Vec<((i32, i32, i32), &'static str)>,
 }
 
 impl Plan {
@@ -115,6 +126,16 @@ impl Plan {
         self.chests.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
+    /// Habitants de la structure posés dans ce chunk.
+    pub fn mobs_in(&self, cx: i32, cz: i32) -> &[((i32, i32, i32), &'static str)] {
+        self.mobs.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Endroits où naissent les créatures propres à la structure.
+    pub fn spawns(&self) -> &[((i32, i32, i32), &'static str)] {
+        &self.spawns
+    }
+
     /// Plan vide : rien à construire ici (biome ou terrain refusé).
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
@@ -142,10 +163,22 @@ enum Kind {
     Mansion,
     /// Fort : en anneaux autour du centre du monde, comme dans le jeu (voir `strongholds`)
     Stronghold,
+    /// Monument océanique : océans profonds
+    Monument,
+    /// Cabane de sorcière : marais
+    SwampHut,
+    /// Trésor enfoui : un chunk de plage sur cent
+    BuriedTreasure,
+    /// Puits du désert : un chunk de désert sur mille
+    DesertWell,
+    /// Donjon : une salle sous terre, un chunk sur huit
+    Dungeon,
 }
 
 /// Structures placées sur une grille : (sorte, espacement, séparation, sel, portée en chunks).
-const GRID: [(Kind, i32, i32, u64, i32); 12] = [
+const GRID: [(Kind, i32, i32, u64, i32); 14] = [
+    (Kind::Monument, 32, 5, 10_387_313, 4),
+    (Kind::SwampHut, 32, 8, 14_357_620, 1),
     (Kind::Village, 34, 8, 10_387_312, 6),
     (Kind::DesertPyramid, 32, 8, 14_357_617, 2),
     (Kind::JungleTemple, 32, 8, 14_357_619, 2),
@@ -208,6 +241,12 @@ pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Ve
             starts.push((Kind::Stronghold, sx, sz));
         }
     }
+    // Trésors, puits et donjons : chacun tient dans son chunk
+    for (kind, salt, odds) in [(Kind::BuriedTreasure, 77_003, 100), (Kind::DesertWell, 77_004, 1000), (Kind::Dungeon, 77_005, 8)] {
+        if mix(seed, cx as i64, cz as i64, salt) % odds == 0 {
+            starts.push((kind, cx, cz));
+        }
+    }
     for dx in -5..=5 {
         for dz in -5..=5 {
             if mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_001) % 1000 < 4 {
@@ -259,6 +298,7 @@ fn build(v: &Vanilla, p: &Palette, (kind, sx, sz): (Kind, i32, i32)) -> Plan {
     // ruines de piste assemblés comme dans le jeu
     if let Some(t) = p.templates.clone() {
         if official(&mut b, &t, &mut rng, kind, sx, sz) {
+            outpost_spawns(&mut b, kind, x, z);
             return b.finish();
         }
     }
@@ -306,9 +346,95 @@ fn build(v: &Vanilla, p: &Palette, (kind, sx, sz): (Kind, i32, i32)) -> Plan {
             }
         }
         // Sans les plans du jeu, pas de version faite à la main
-        Kind::Shipwreck | Kind::OceanRuin | Kind::Igloo | Kind::RuinedPortal | Kind::Fossil | Kind::Mansion => {}
+        // Sans les plans du jeu : les versions faites à la main
+        Kind::Shipwreck => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::shipwreck(&mut b, &mut rng, at);
+            }
+        }
+        Kind::OceanRuin => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::ocean_ruin(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Igloo => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::igloo(&mut b, &mut rng, at);
+            }
+        }
+        Kind::RuinedPortal => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::ruined_portal(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Fossil => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::fossil(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Mansion => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::mansion(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Monument => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::monument(&mut b, &mut rng, x, z);
+            }
+        }
+        Kind::SwampHut => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::swamp_hut(&mut b, &mut rng, x, z);
+            }
+        }
+        Kind::BuriedTreasure => {
+            if let Some((tx, _, tz)) = placed(v, kind, sx, sz) {
+                handmade::buried_treasure(&mut b, tx, tz);
+            }
+        }
+        Kind::DesertWell => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::desert_well(&mut b, x, z);
+            }
+        }
+        Kind::Dungeon => {
+            if let Some((dx, dy, dz)) = placed(v, kind, sx, sz) {
+                handmade::dungeon(&mut b, &mut rng, dx, dy, dz);
+            }
+        }
     }
+    outpost_spawns(&mut b, kind, x, z);
     b.finish()
+}
+
+/// Les pillards naissent autour de leur avant-poste (sur le sol, à moins de 20 blocs).
+fn outpost_spawns(b: &mut Builder, kind: Kind, x: i32, z: i32) {
+    if kind != Kind::PillagerOutpost || b.blocks.is_empty() {
+        return;
+    }
+    for i in 0..12 {
+        let angle = i as f64 * std::f64::consts::TAU / 12.0;
+        let r = if i % 2 == 0 { 9.0 } else { 16.0 };
+        let (px, pz) = (x + (angle.cos() * r).round() as i32, z + (angle.sin() * r).round() as i32);
+        let top = b.top(px, pz);
+        b.spawns.push(((px, top + 1, pz), "minecraft:pillager"));
+    }
+}
+
+/// Habitants des structures posés dans ce chunk (le serveur les fait apparaître quand un
+/// joueur découvre le chunk).
+pub fn mobs(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Vec<((i32, i32, i32), &'static str)> {
+    near(v, p, cache, cx, cz).iter().flat_map(|plan| plan.mobs_in(cx, cz).to_vec()).collect()
+}
+
+/// Un endroit où faire naître une créature propre à une structure proche de (x, z) — gardien
+/// d'un monument, sorcière d'une cabane, pillard d'un avant-poste — et laquelle (`pick`
+/// choisit l'endroit). Seulement dans les structures déjà calculées : rien n'est bâti pour
+/// répondre.
+pub fn spawn_near(cache: &PlanCache, x: i32, z: i32, pick: u32) -> Option<((i32, i32, i32), &'static str)> {
+    let plans = cache.plans.lock().ok()?;
+    let close: Vec<((i32, i32, i32), &'static str)> = plans.0.values().chain(plans.1.values()).flat_map(|p| p.spawns.iter()).filter(|(s, _)| (s.0 - x).abs() <= 48 && (s.2 - z).abs() <= 48).copied().collect();
+    (!close.is_empty()).then(|| close[pick as usize % close.len()])
 }
 
 // --- Manoir des bois --------------------------------------------------------------------
@@ -1905,12 +2031,15 @@ struct Builder<'a> {
     fences: HashMap<(i32, i32, i32), &'static str>,
     /// Générateurs de monstres
     spawners: Vec<((i32, i32, i32), &'static str)>,
+    /// Habitants posés une fois pour toutes, et endroits où naissent les créatures propres
+    mobs: Vec<((i32, i32, i32), &'static str)>,
+    spawns: Vec<((i32, i32, i32), &'static str)>,
 }
 
 impl<'a> Builder<'a> {
     /// Nouveau chantier vide.
     fn new(v: &'a Vanilla, p: &'a Palette) -> Builder<'a> {
-        Builder { v, p, blocks: HashMap::new(), chests: Vec::new(), clear: Vec::new(), beds: Vec::new(), no_trees: Vec::new(), tops: HashMap::new(), pads: Vec::new(), fences: HashMap::new(), spawners: Vec::new() }
+        Builder { v, p, blocks: HashMap::new(), chests: Vec::new(), clear: Vec::new(), beds: Vec::new(), no_trees: Vec::new(), tops: HashMap::new(), pads: Vec::new(), fences: HashMap::new(), spawners: Vec::new(), mobs: Vec::new(), spawns: Vec::new() }
     }
 
     /// État d'un bloc d'après son nom ; erreur en test si le nom est absent de block_specs().
@@ -1943,6 +2072,13 @@ impl<'a> Builder<'a> {
                 self.fences.remove(&pos);
             }
         }
+    }
+
+    /// Remplit une case d'eau.
+    fn water(&mut self, pos: (i32, i32, i32)) {
+        let w = self.p.water;
+        self.put(pos, w);
+        self.fences.remove(&pos);
     }
 
     /// Vide une case (l'air remplace le terrain).
@@ -2023,6 +2159,10 @@ impl<'a> Builder<'a> {
         for ((x, y, z), mob) in self.spawners {
             plan.spawners.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, mob));
         }
+        for (pos, mob) in self.mobs {
+            plan.mobs.entry((pos.0 >> 4, pos.2 >> 4)).or_default().push((pos, mob));
+        }
+        plan.spawns = self.spawns;
         plan
     }
 
@@ -2067,6 +2207,7 @@ const PLAIN: [&str; 42] = [
 /// palette (`nom[propriété=valeur,…]`).
 pub fn block_specs() -> Vec<String> {
     let mut out: Vec<String> = PLAIN.iter().map(|s| s.to_string()).collect();
+    out.extend(handmade::block_specs());
     // Portails en ruine (plans officiels)
     out.extend(["obsidian", "crying_obsidian", "netherrack", "magma"].iter().map(|s| s.to_string()));
     for m in STAIRS {
@@ -4110,6 +4251,9 @@ pub enum Target {
     RuinedPortal,
     Mansion,
     Stronghold,
+    Monument,
+    SwampHut,
+    BuriedTreasure,
 }
 
 impl Target {
@@ -4130,6 +4274,9 @@ impl Target {
             "igloo" => Target::Igloo,
             "ruined_portal" => Target::RuinedPortal,
             "mansion" | "woodland_mansion" => Target::Mansion,
+            "monument" | "ocean_monument" => Target::Monument,
+            "swamp_hut" | "witch_hut" => Target::SwampHut,
+            "buried_treasure" => Target::BuriedTreasure,
             "stronghold" => Target::Stronghold,
             _ => return None,
         })
@@ -4160,13 +4307,16 @@ impl Target {
             Target::Igloo => "L'igloo le plus proche",
             Target::RuinedPortal => "Le portail en ruine le plus proche",
             Target::Mansion => "Le manoir le plus proche",
+            Target::Monument => "Le monument océanique le plus proche",
+            Target::SwampHut => "La cabane de sorcière la plus proche",
+            Target::BuriedTreasure => "Le trésor enfoui le plus proche",
             Target::Stronghold => "Le fort le plus proche",
         }
     }
 }
 
 /// Structures du jeu que la commande connaît mais que Basalt ne génère pas encore.
-pub const NOT_GENERATED: [&str; 6] = ["buried_treasure", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck"];
+pub const NOT_GENERATED: [&str; 0] = [];
 
 /// Cases d'une couronne carrée de rayon `r` autour de l'origine.
 fn ring(r: i32) -> impl Iterator<Item = (i32, i32)> {
@@ -4298,6 +4448,45 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
             let top = v.surface(x, z).0;
             (top > SEA_LEVEL).then_some((x, top - 15, z))
         }
+        // Monument : au milieu d'un océan profond, entouré d'océan sur 29 blocs
+        Kind::Monument => {
+            if !matches!(biome, B::DeepOcean | B::DeepColdOcean | B::DeepLukewarmOcean | B::DeepFrozenOcean) {
+                return None;
+            }
+            let wet = [(-29, -29), (29, -29), (-29, 29), (29, 29), (0, -29), (0, 29), (-29, 0), (29, 0)].iter().all(|(dx, dz)| v.surface_biome_at(x + dx, z + dz).ocean());
+            let top = v.surface(x, z).0;
+            (wet && top < SEA_LEVEL - 20).then_some((x, SEA_LEVEL - 23, z))
+        }
+        Kind::SwampHut => {
+            if biome != B::Swamp {
+                return None;
+            }
+            let top = v.surface(x, z).0;
+            Some((x, top.max(SEA_LEVEL) + 3, z))
+        }
+        // Le trésor : au point (9, 9) du chunk, sous le sable d'une plage
+        Kind::BuriedTreasure => {
+            let (tx, tz) = (sx * 16 + 9, sz * 16 + 9);
+            if !matches!(v.surface_biome_at(tx, tz), B::Beach | B::SnowyBeach) {
+                return None;
+            }
+            let top = v.surface(tx, tz).0;
+            Some((tx, top - 2, tz))
+        }
+        Kind::DesertWell => {
+            if biome != B::Desert {
+                return None;
+            }
+            let top = v.surface(x, z).0;
+            (top > SEA_LEVEL).then_some((x, top, z))
+        }
+        // Donjon : sous terre, à une hauteur tirée au hasard, loin sous la surface
+        Kind::Dungeon => {
+            let top = v.surface(x, z).0;
+            let mut rng = Rng::new(mix(v.seed(), sx as i64, sz as i64, 77_006));
+            let y = -56 + rng.below(110) as i32;
+            (y < top - 12).then_some((x - 2 + rng.below(5) as i32, y, z - 2 + rng.below(5) as i32))
+        }
     }
 }
 
@@ -4319,16 +4508,15 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
         Target::Igloo => &[Kind::Igloo],
         Target::RuinedPortal => &[Kind::RuinedPortal],
         Target::Mansion => &[Kind::Mansion],
+        Target::Monument => &[Kind::Monument],
+        Target::SwampHut => &[Kind::SwampHut],
+        Target::BuriedTreasure => &[Kind::BuriedTreasure],
         Target::Stronghold => {
             let dist = |&&(sx, sz): &&(i32, i32)| ((sx * 16 + 8 - x) as i64).pow(2) + ((sz * 16 + 8 - z) as i64).pow(2);
             let &(sx, sz) = strongholds(v, &v.structures).iter().min_by_key(dist)?;
             return placed(v, Kind::Stronghold, sx, sz);
         }
     };
-    // Structures qui n'existent qu'avec les plans officiels
-    if matches!(what, Target::Shipwreck | Target::OceanRuin | Target::Igloo | Target::RuinedPortal | Target::Mansion) && !v.structures.official.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
     let dist = |p: &(i32, i32, i32)| ((p.0 - x) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
     let mut best: Option<(i32, i32, i32)> = None;
     for kind in kinds {
@@ -4346,6 +4534,11 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
                 let (rx, rz) = (rx0 + dx, rz0 + dz);
                 let (sx, sz) = if *kind == Kind::Mineshaft {
                     if mix(v.seed(), rx as i64, rz as i64, 77_001) % 1000 >= 4 {
+                        continue;
+                    }
+                    (rx, rz)
+                } else if *kind == Kind::BuriedTreasure {
+                    if mix(v.seed(), rx as i64, rz as i64, 77_003) % 100 != 0 {
                         continue;
                     }
                     (rx, rz)
@@ -4629,6 +4822,51 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             ],
             (2, 4),
         ),
+        Loot::BuriedTreasure => (
+            &[
+                ("iron_ingot", 1, 4, 20),
+                ("gold_ingot", 1, 4, 10),
+                ("tnt", 1, 2, 5),
+                ("emerald", 4, 8, 5),
+                ("diamond", 1, 2, 5),
+                ("prismarine_crystals", 1, 5, 5),
+                ("cooked_cod", 2, 4, 10),
+                ("cooked_salmon", 2, 4, 10),
+                ("leather_chestplate", 1, 1, 1),
+                ("iron_sword", 1, 1, 1),
+            ],
+            (5, 10),
+        ),
+        Loot::Dungeon => (
+            &[
+                ("saddle", 1, 1, 20),
+                ("golden_apple", 1, 1, 15),
+                ("enchanted_golden_apple", 1, 1, 2),
+                ("music_disc_otherside", 1, 1, 2),
+                ("music_disc_13", 1, 1, 15),
+                ("music_disc_cat", 1, 1, 15),
+                ("name_tag", 1, 1, 20),
+                ("golden_horse_armor", 1, 1, 10),
+                ("iron_horse_armor", 1, 1, 15),
+                ("diamond_horse_armor", 1, 1, 5),
+                ("book", 1, 1, 10),
+                ("iron_ingot", 1, 4, 10),
+                ("gold_ingot", 1, 4, 5),
+                ("bread", 1, 1, 20),
+                ("wheat", 1, 4, 20),
+                ("bucket", 1, 1, 10),
+                ("redstone", 1, 4, 15),
+                ("coal", 1, 4, 15),
+                ("melon_seeds", 2, 4, 10),
+                ("pumpkin_seeds", 2, 4, 10),
+                ("beetroot_seeds", 2, 4, 10),
+                ("bone", 1, 8, 10),
+                ("gunpowder", 1, 8, 10),
+                ("rotten_flesh", 1, 8, 10),
+                ("string", 1, 8, 10),
+            ],
+            (3, 8),
+        ),
         // Vestiges de bastion (tables du jeu, réduites à un seul tirage pondéré)
         Loot::BastionOther => (
             &[
@@ -4888,6 +5126,12 @@ pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static
         used[slot] = true;
         out.push((slot, *name, count));
     }
+    // Le trésor enfoui garde toujours le cœur de la mer
+    if kind == Loot::BuriedTreasure {
+        let slot = (0..27).find(|s| !used[(s + 13) % 27]).map(|s| (s + 13) % 27).unwrap_or(13);
+        out.retain(|i| i.0 != slot);
+        out.push((slot, "heart_of_the_sea", 1));
+    }
     out
 }
 
@@ -5132,7 +5376,7 @@ mod tests {
     fn loot_items_exist() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress, Loot::BastionOther, Loot::BastionBridge, Loot::BastionHoglinStable, Loot::BastionTreasure, Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary, Loot::EndCity] {
+        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress, Loot::BastionOther, Loot::BastionBridge, Loot::BastionHoglinStable, Loot::BastionTreasure, Loot::BuriedTreasure, Loot::Dungeon, Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary, Loot::EndCity] {
             for (name, ..) in table(kind).0 {
                 assert!(data.item(&format!("minecraft:{}", name)).is_some() || data.item(name).is_some(), "objet inconnu : {}", name);
             }

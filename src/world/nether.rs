@@ -445,7 +445,7 @@ impl Nether {
 
 /// Un fossile de la vallée des âmes, au milieu d'un chunk (x, z locaux) posé sur le sol en
 /// `floor` : une échine et ses côtes, ou un crâne, d'os blanchis en partie enfouis.
-fn fossil(rng: &mut Rng, floor: i32) -> Vec<((i32, i32, i32), &'static str)> {
+pub(crate) fn fossil(rng: &mut Rng, floor: i32) -> Vec<((i32, i32, i32), &'static str)> {
     let mut out = Vec::new();
     let sink = rng.below(3) as i32;
     let along_x = rng.below(2) == 0;

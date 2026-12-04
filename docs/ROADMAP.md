@@ -62,7 +62,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
 - [x] Forts (stronghold), cités et navires de l'End
 - [x] Forteresses du Nether et vestiges de bastion (/locate), fossiles du Nether
-- [ ] Monuments océaniques, trésors enfouis
+- [x] Monuments océaniques, cabanes de sorcière, trésors enfouis, puits du désert, donjons
+- [x] Épaves, ruines océaniques, igloos, portails en ruine, fossiles et manoirs même sans les plans officiels
 - [ ] Lacs, aquifères, filons géants de fer et de cuivre
 - [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 
