@@ -73,6 +73,10 @@ pub(in crate::server) struct Ext {
     pub foe: Option<i64>,
     /// En fuite devant ce qu'elle craint : sens de la fuite, ticks avant de regarder à nouveau
     pub flee: Option<(f32, f32)>,
+    /// Indicateurs d'entité des manies (0 à 63, puis 64 à 127), bloc porté (enderman)
+    pub flags: u64,
+    pub flags2: u64,
+    pub carried: u32,
     /// Boss : phase (voir `boss.rs`), point visé, ticks dans la phase
     pub phase: u8,
     pub aim_at: Option<(f32, f32, f32)>,
@@ -89,6 +93,8 @@ pub(in crate::server) struct KinWorld {
     pub raids: Vec<super::Raid>,
     /// Créatures à changer d'espèce (zombie villageois guéri, zombie noyé…)
     pub converts: Vec<(i64, Species)>,
+    /// Créatures qui disparaissent sans mourir (poisson d'argent caché dans la pierre)
+    pub vanish: Vec<i64>,
     pub omens: super::raids::Omens,
     pub next_raid: u32,
     pub fight: super::boss::Fight,
@@ -203,7 +209,7 @@ impl Server {
                         self.kin.converts.push((m.id, Species::Villager));
                     }
                 }
-                false
+                self.habits_tick(m)
             }
             // Zombie (ou zombie momifié) la tête sous l'eau : au bout de trente secondes il
             // commence à se noyer, et quinze secondes plus tard il devient noyé (zombie)
@@ -217,7 +223,7 @@ impl Server {
                 } else if m.ext.timer < 600 {
                     m.ext.timer = 0;
                 }
-                false
+                self.habits_tick(m)
             }
             Species::Wither | Species::EnderDragon => {
                 self.boss_tick(m, players);
@@ -228,7 +234,7 @@ impl Server {
                 m.vel = (0.0, 0.0, 0.0);
                 true
             }
-            _ => false,
+            _ => self.habits_tick(m),
         }
     }
 
@@ -257,7 +263,7 @@ impl Server {
                 m.ext.state = m.variant.clamp(0, 3) as u8;
                 m.ext.waxed = m.mark != 0;
             }
-            _ => {}
+            _ => self.habits_prepare(m),
         }
     }
 
@@ -1128,6 +1134,9 @@ impl Server {
             self.trials_tick(&chunks);
         }
         self.raids_tick();
+        for id in std::mem::take(&mut self.kin.vanish) {
+            self.remove_mob(id);
+        }
         // Changements d'espèce : le zombie villageois guéri redevient villageois (avec son
         // métier), le zombie noyé devient noyé, le zombie momifié zombie
         for (id, into) in std::mem::take(&mut self.kin.converts) {

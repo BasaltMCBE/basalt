@@ -13,6 +13,7 @@ use super::*;
 
 mod bees;
 mod boss;
+mod habits;
 mod kin;
 mod raids;
 pub(super) use kin::{Ext, KinWorld};
@@ -446,7 +447,7 @@ impl Species {
 
     /// Neutre : il ne s'en prend qu'au joueur qui l'a frappé (l'enderman).
     fn neutral(self) -> bool {
-        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin | Species::Nautilus)
+        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin | Species::Nautilus | Species::Panda)
     }
 
     /// Points d'armure naturels (ceux du jeu) : chaque point retire 4 % des dégâts reçus.
@@ -1809,7 +1810,8 @@ impl Mob {
             WardenAct::SonicBoom => 1 << (107 - 64),
             WardenAct::Sniffing => 1 << (105 - 64),
         };
-        f
+        // (les manies : couché, endormi, fait le mort… voir `habits.rs`)
+        f | self.ext.flags2 as i64
     }
     fn flags(&self) -> i64 {
         let mut f = bedrock::MOB_FLAGS;
@@ -1876,7 +1878,7 @@ impl Mob {
                 f |= bedrock::FLAG_WASD_CONTROLLED | bedrock::FLAG_CAN_POWER_JUMP;
             }
         }
-        f
+        f | self.ext.flags as i64
     }
     /// Taille de l'inventaire d'une monture : selle et armure, plus le coffre (15 cases pour
     /// l'âne et la mule, 3 par point de force pour le lama)
@@ -2508,8 +2510,8 @@ impl Server {
 
     pub(super) fn populate_chunks(&mut self) {
         self.spawners_tick();
-        if self.world.generator().kind == crate::world::generator::Kind::End {
-            return self.populate_end();
+        if self.other_dimension() {
+            return self.populate_structures();
         }
         if !self.cfg.spawn_animals || self.other_dimension() {
             return;
@@ -2614,9 +2616,10 @@ impl Server {
         }
     }
 
-    /// Dans l'End : les shulkers des cités, posés une fois pour toutes quand un joueur
-    /// découvre leur chunk (ils ne disparaissent pas d'eux-mêmes).
-    fn populate_end(&mut self) {
+    /// Dans l'End et au Nether : les habitants des structures (shulkers des cités, piglins,
+    /// brutes et hoglins des bastions), posés une fois pour toutes quand un joueur découvre
+    /// leur chunk (ils ne disparaissent pas d'eux-mêmes).
+    fn populate_structures(&mut self) {
         if !self.cfg.spawn_monsters {
             return;
         }
@@ -2639,11 +2642,12 @@ impl Server {
                     budget -= 1;
                     region.populated.insert((cx, cz));
                     region.dirty = true;
-                    for (x, y, z) in self.world.generator().end_shulkers(cx, cz) {
+                    for ((x, y, z), id) in self.world.generator().structure_mobs(cx, cz) {
                         if self.mobs.len() >= MAX_MOBS {
                             break;
                         }
-                        self.add_mob(Species::Shulker, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                        let Some(species) = Species::from_id(id) else { continue };
+                        self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
                     }
                 }
             }
@@ -3459,8 +3463,8 @@ impl Server {
                 cell.1 = v;
             }
         }
-        // Wither : invulnérabilité de sa naissance, cibles de ses têtes
-        for (k, v) in Self::wither_meta(m) {
+        // Wither : invulnérabilité de sa naissance, cibles de ses têtes ; bloc de l'enderman
+        for (k, v) in Self::wither_meta(m).into_iter().chain(Self::habits_meta(m)) {
             match meta.iter_mut().find(|(key, _)| *key == k) {
                 Some(cell) => cell.1 = v,
                 None => meta.push((k, v)),
@@ -5138,16 +5142,14 @@ impl Server {
                 let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
                 let far = 24.0 + self.mob_rng.unit() as f32 * 24.0;
                 let (x, z) = ((px + angle.cos() * far).floor() as i32, (pz + angle.sin() * far).floor() as i32);
-                // (près d'une forteresse du Nether : un essai sur ses ponts, où vivent blazes et
-                // wither squelettes)
-                let bridge = if elsewhere && attempt == 0 { self.world.generator().fortress_near(px.floor() as i32, pz.floor() as i32) } else { None };
-                if let Some((fx, fz)) = bridge {
-                    use crate::world::generator::{FORTRESS_ARM, FORTRESS_Y};
-                    let along = self.mob_rng.below(2 * FORTRESS_ARM as u32 + 1) as i32 - FORTRESS_ARM;
-                    let (bx, bz) = if self.mob_rng.below(2) == 0 { (fx + along, fz) } else { (fx, fz + along) };
-                    let d2 = nearest2((bx as f32, FORTRESS_Y as f32, bz as f32));
-                    if d2 >= 20.0 * 20.0 && d2 <= 72.0 * 72.0 && self.mob_free(bx, FORTRESS_Y + 1, bz) && self.mob_free(bx, FORTRESS_Y + 2, bz) && !self.mob_free(bx, FORTRESS_Y, bz) {
-                        spot = Some((bx, FORTRESS_Y + 1, bz));
+                // (près d'une forteresse du Nether : un essai sur ses ponts et dans ses salles,
+                // où vivent blazes et wither squelettes)
+                let pick = self.mob_rng.next() as u32;
+                let floor = if elsewhere && attempt == 0 { self.world.generator().fortress_floor(px.floor() as i32, pz.floor() as i32, pick) } else { None };
+                if let Some((bx, by, bz)) = floor {
+                    let d2 = nearest2((bx as f32, by as f32, bz as f32));
+                    if d2 >= 20.0 * 20.0 && d2 <= 72.0 * 72.0 && self.mob_free(bx, by, bz) && self.mob_free(bx, by + 1, bz) && !self.mob_free(bx, by - 1, bz) {
+                        spot = Some((bx, by, bz));
                         break;
                     }
                 }
@@ -6504,6 +6506,12 @@ impl Server {
                 // écloront plus tard ; pas de sable, pas de ponte
                 if kind == Species::Turtle {
                     self.lay_turtle_eggs(at);
+                    self.send_to_viewers(a.0, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(a.0, bedrock::EVENT_LOVE_PARTICLES, 0));
+                    continue;
+                }
+                // Grenouilles : la mère pond du frai à la surface de l'eau voisine, qui éclora
+                // plus tard (sans eau, les têtards naissent tout de suite)
+                if kind == Species::Tadpole && self.lay_frogspawn(at) {
                     self.send_to_viewers(a.0, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(a.0, bedrock::EVENT_LOVE_PARTICLES, 0));
                     continue;
                 }

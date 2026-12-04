@@ -43,7 +43,7 @@ impl Server {
         self.block_is(state, &["fire", "soul_fire"])
     }
 
-    fn is_lava(&self, state: u32) -> bool {
+    pub(super) fn is_lava(&self, state: u32) -> bool {
         self.block_is(state, &["lava", "flowing_lava"])
     }
 

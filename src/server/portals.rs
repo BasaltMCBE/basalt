@@ -4,9 +4,11 @@
 //! franchit un (`PlayerPortalEvent`, annulable). Le portail de l'End mène, comme dans le jeu,
 //! à l'End du monde (`<monde>_the_end`, créé au premier passage) sur sa plateforme
 //! d'obsidienne ; le portail de retour ramène au lit, ou au point d'apparition. Les
-//! passerelles (gateways) relient l'île centrale aux îles lointaines. Où mène le portail du
-//! Nether reste l'affaire des plugins (`joueur:setWorld(...)`), comme celle de tout portail
-//! dont un écouteur a déplacé le joueur ou annulé l'événement.
+//! passerelles (gateways) relient l'île centrale aux îles lointaines. Le portail du Nether
+//! mène au Nether du monde (`<monde>_nether`, créé au premier passage), huit fois plus près du
+//! centre, et en revient huit fois plus loin ; on ressort par le portail le plus proche du
+//! point d'arrivée, ou par un portail ouvert pour l'occasion. Un écouteur qui annule
+//! l'événement, ou qui déplace le joueur (MultiWorld par exemple), remplace le voyage du jeu.
 
 use super::*;
 use crate::world::generator::Kind;
@@ -75,6 +77,8 @@ impl Server {
                     }
                 }
             }
+            self.world.portals.insert(at(0, y0));
+            self.save_portals();
             return true;
         }
         false
@@ -206,6 +210,7 @@ impl Server {
                 continue;
             }
             match kind {
+                "nether" => self.through_nether_portal(&addr),
                 "end" if self.world.generator().kind == Kind::End => self.leave_end(&addr),
                 "end" => self.go_to_end(&addr),
                 "gateway" => {
@@ -246,10 +251,10 @@ impl Server {
         format!("{}_the_end", realm)
     }
 
-    /// Le monde d'où l'on vient quand on est dans cet End : `<monde>` pour `<monde>_the_end`
-    /// s'il est ouvert, le monde principal sinon.
+    /// Le monde d'où l'on vient quand on est dans cet End ou ce Nether : `<monde>` pour
+    /// `<monde>_the_end` ou `<monde>_nether` s'il est ouvert, le monde principal sinon.
     pub(super) fn home_of_end(&self, realm: &str) -> String {
-        realm.strip_suffix("_the_end").filter(|home| self.world_names().iter().any(|n| n == home)).map(|h| h.to_string()).unwrap_or_else(|| self.main_realm.clone())
+        realm.strip_suffix("_the_end").or_else(|| realm.strip_suffix("_nether")).filter(|home| self.world_names().iter().any(|n| n == home)).map(|h| h.to_string()).unwrap_or_else(|| self.main_realm.clone())
     }
 
     /// Un joueur franchit le portail de l'End depuis la surface : il arrive sur la plateforme
@@ -296,8 +301,9 @@ impl Server {
         (x0 as f32 + 0.5, (y0 + 1) as f32 + player_eye_height(), z0 as f32 + 0.5)
     }
 
-    /// Un joueur quitte l'End (portail de retour, ou réapparition après sa mort) : il revient
-    /// à son lit dans le monde d'où vient cet End, ou au point d'apparition de ce monde.
+    /// Un joueur quitte l'End (portail de retour, ou réapparition après sa mort), ou réapparaît
+    /// après sa mort au Nether : il revient à son lit dans le monde d'où vient cet End ou ce
+    /// Nether, ou au point d'apparition de ce monde.
     pub(super) fn leave_end(&mut self, addr: &SocketAddr) {
         let back = self.realm.clone();
         let home = self.home_of_end(&back);
@@ -433,6 +439,178 @@ impl Server {
             let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
             if let [x, y, z] = n[..] {
                 self.world.take_frame((x, y, z));
+            }
+        }
+    }
+
+    /// Un joueur franchit un portail du Nether. De la surface, il arrive au Nether du monde
+    /// (`<monde>_nether`, créé au premier passage avec la même graine) à un huitième de sa
+    /// distance au centre ; du Nether, il revient au monde d'où vient ce Nether, huit fois
+    /// plus loin. Il ressort par le portail le plus proche de ce point, ou par un portail
+    /// neuf (voir `portal_exit`).
+    fn through_nether_portal(&mut self, addr: &SocketAddr) {
+        let back = self.realm.clone();
+        let Some(pos) = self.clients.get(addr).map(|c| c.pos) else { return };
+        let from_nether = self.world.generator().kind == Kind::Nether;
+        let target = if from_nether {
+            let home = self.home_of_end(&back);
+            if home == back {
+                return;
+            }
+            home
+        } else {
+            let wanted = format!("{}_nether", back);
+            match self.world_names().into_iter().find(|n| n.eq_ignore_ascii_case(&wanted)) {
+                Some(t) => t,
+                None => {
+                    let seed = (self.world.generator().seed as i64).to_string();
+                    if let Err(e) = self.load_realm(&wanted, Some("nether"), Some(&seed)) {
+                        warn!("Le Nether du monde « {} » n'a pas pu être ouvert : {}", back, e);
+                        return;
+                    }
+                    info!("Le Nether du monde « {} » est ouvert : {}", back, wanted);
+                    wanted
+                }
+            }
+        };
+        let scale = if from_nether { 8.0 } else { 0.125 };
+        let limit = 29_999_000.0;
+        let (tx, tz) = ((pos.0 as f64 * scale).clamp(-limit, limit).floor() as i32, (pos.2 as f64 * scale).clamp(-limit, limit).floor() as i32);
+        let ty = (pos.1 - player_eye_height()).floor() as i32;
+        if !self.enter(&target) {
+            self.enter(&back);
+            return;
+        }
+        let arrival = self.portal_exit((tx, ty, tz));
+        self.enter(&back);
+        self.move_player(addr, &target, Some(arrival));
+        self.enter(&back);
+    }
+
+    /// Le portail du Nether par lequel ressortir près de `want`, dans le monde où se trouve le
+    /// serveur : le plus proche à moins de 128 blocs (16 au Nether) parmi ceux qui sont connus
+    /// ou dans les chunks en mémoire ; sinon un portail neuf, posé sur un sol dégagé à moins de
+    /// 16 blocs, ou à défaut sur une plateforme d'obsidienne creusée dans la roche (comme dans
+    /// le jeu). Rend où se tient celui qui arrive (hauteur des yeux).
+    pub(super) fn portal_exit(&mut self, want: (i32, i32, i32)) -> (f32, f32, f32) {
+        let (x, y, z) = want;
+        let nether = self.world.generator().kind == Kind::Nether;
+        let reach = if nether { 16 } else { 128 };
+        let is_portal = |s: &Self, q: (i32, i32, i32)| s.portal_name(s.world.get(q.0, q.1, q.2)) == Some("minecraft:portal");
+        // 1. Un portail existant
+        let mut seen: Vec<(i32, i32, i32)> = self.world.portals.iter().copied().filter(|p| (p.0 - x).abs() <= reach && (p.2 - z).abs() <= reach).collect();
+        for cx in (x - reach) >> 4..=(x + reach) >> 4 {
+            for cz in (z - reach) >> 4..=(z + reach) >> 4 {
+                let found = self.world.find_blocks(cx, cz, &|st| self.portal_name(st) == Some("minecraft:portal"));
+                seen.extend(found.into_iter().filter(|p| (p.0 - x).abs() <= reach && (p.2 - z).abs() <= reach));
+            }
+        }
+        let mut stale = false;
+        let mut best: Option<((i32, i32, i32), i64)> = None;
+        for p in seen {
+            if !is_portal(self, p) {
+                stale |= self.world.portals.remove(&p);
+                continue;
+            }
+            let d = ((p.0 - x) as i64).pow(2) + ((p.1 - y) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
+            if best.map(|b| d < b.1).unwrap_or(true) {
+                best = Some((p, d));
+            }
+        }
+        if let Some(((px, mut py, pz), _)) = best {
+            while is_portal(self, (px, py - 1, pz)) {
+                py -= 1;
+            }
+            if self.world.portals.insert((px, py, pz)) || stale {
+                self.save_portals();
+            }
+            return (px as f32 + 0.5, py as f32 + player_eye_height(), pz as f32 + 0.5);
+        }
+        // 2. Un sol dégagé : quatre blocs de large (le cadre), cinq de haut, un pas de libre
+        // devant et derrière
+        let air = self.world.air;
+        let open = |s: &Self, q: (i32, i32, i32)| {
+            let st = s.world.get(q.0, q.1, q.2);
+            st == air || (!s.blocks_movement(st) && !s.is_water(st) && !s.is_lava(st) && !s.is_fire(st))
+        };
+        let fits = |s: &Self, bx: i32, by: i32, bz: i32| (-1..=2).all(|i| s.blocks_movement(s.world.get(bx + i, by - 1, bz)) && !s.is_lava(s.world.get(bx + i, by - 1, bz)) && (0..=3).all(|h| open(s, (bx + i, by + h, bz))) && (0..=2).all(|h| open(s, (bx + i, by + h, bz - 1)) && open(s, (bx + i, by + h, bz + 1))));
+        let (lo, hi) = if nether { (32, 120) } else { (crate::world::MIN_Y + 1, crate::world::MAX_Y - 5) };
+        let mut spot = None;
+        'search: for r in (0i32..=16).step_by(2) {
+            for dx in (-r..=r).step_by(2) {
+                for dz in (-r..=r).step_by(2) {
+                    if dx.abs().max(dz.abs()) != r {
+                        continue;
+                    }
+                    let (bx, bz) = (x + dx, z + dz);
+                    if nether {
+                        // (au plus près de la hauteur voulue)
+                        for dy in 0..=(hi - lo) {
+                            for by in [y - dy, y + dy] {
+                                if (lo..=hi).contains(&by) && fits(self, bx, by, bz) {
+                                    spot = Some((bx, by, bz));
+                                    break 'search;
+                                }
+                            }
+                        }
+                    } else {
+                        let top = self.world.highest(bx, bz, &|st| self.blocks_movement(st));
+                        if (lo..=hi).contains(&(top + 1)) && fits(self, bx, top + 1, bz) {
+                            spot = Some((bx, top + 1, bz));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        let (bx, by, bz) = spot.unwrap_or_else(|| {
+            // 3. Rien : une plateforme d'obsidienne de part et d'autre, à une hauteur raisonnable
+            let by = if nether { y.clamp(70, 110) } else { y.clamp(70, crate::world::MAX_Y - 10) };
+            (x, by, z)
+        });
+        let Some(d) = self.data.clone() else { return (bx as f32 + 1.0, by as f32 + player_eye_height(), bz as f32 + 0.5) };
+        let (Some(obsidian), Some(portal)) = (d.default_state("minecraft:obsidian"), d.state_from_spec("minecraft:portal[portal_axis=x]")) else {
+            return (bx as f32 + 1.0, by as f32 + player_eye_height(), bz as f32 + 0.5);
+        };
+        if spot.is_none() {
+            for i in -1..=2 {
+                for side in [-1, 1] {
+                    self.change_block((bx + i, by - 1, bz + side), obsidian);
+                    for h in 0..=2 {
+                        self.change_block((bx + i, by + h, bz + side), air);
+                    }
+                }
+            }
+        }
+        for i in -1..=2 {
+            for h in -1..=3 {
+                let frame = i == -1 || i == 2 || h == -1 || h == 3;
+                self.change_block((bx + i, by + h, bz), if frame { obsidian } else { portal });
+            }
+        }
+        self.world.portals.insert((bx, by, bz));
+        self.save_portals();
+        (bx as f32 + 1.0, by as f32 + player_eye_height(), bz as f32 + 0.5)
+    }
+
+    /// Enregistre les portails du Nether connus de ce monde (`portails.txt`).
+    pub(super) fn save_portals(&self) {
+        let text: String = self.world.portals.iter().map(|(x, y, z)| format!("{} {} {}\n", x, y, z)).collect();
+        let path = std::path::Path::new(&self.cfg.world_dir).join("portails.txt");
+        crate::background::DISK.run(move || {
+            if let Err(e) = std::fs::write(&path, text) {
+                warn!("Portails non enregistrés : {}", e);
+            }
+        });
+    }
+
+    /// Relit les portails du Nether connus de ce monde.
+    pub(super) fn load_portals(&mut self) {
+        let text = std::fs::read_to_string(std::path::Path::new(&self.cfg.world_dir).join("portails.txt")).unwrap_or_default();
+        for line in text.lines() {
+            let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if let [x, y, z] = n[..] {
+                self.world.portals.insert((x, y, z));
             }
         }
     }

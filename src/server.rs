@@ -3953,6 +3953,31 @@ impl Server {
                     };
                     return self.reply(sender, &answer);
                 }
+                // Le Nether : ses forteresses et ses bastions
+                let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+                let nether_kind = match short.as_str() {
+                    "fortress" | "nether_fortress" => Some(true),
+                    "bastion_remnant" | "bastion" => Some(false),
+                    _ => None,
+                };
+                if let Some(nether) = self.world.generator().nether() {
+                    let Some(fortress) = nether_kind.filter(|_| mode == "structure") else {
+                        return self.reply(sender, "§cAu Nether, seules les forteresses et les bastions se cherchent : /locate structure fortress | bastion_remnant");
+                    };
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match nether.locate(fortress, x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2)).sqrt().round();
+                            let what = if fortress { "La forteresse la plus proche se trouve" } else { "Le vestige de bastion le plus proche se trouve" };
+                            format!("{} en {}, {}, {} (à {} blocs)", what, px, py, pz, d)
+                        }
+                        None => "§cAucune structure de ce type dans un rayon de 10 000 blocs".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
+                if nether_kind.is_some() && mode == "structure" {
+                    return self.reply(sender, "§cLes forteresses et les bastions se cherchent depuis le Nether");
+                }
                 if self.world.generator().vanilla().is_none() {
                     return self.reply(sender, "§cCe monde n'a ni structures ni biomes du jeu (terrain plat ou de plugin)");
                 }
@@ -5709,9 +5734,9 @@ impl Server {
             }
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
-        // Mort dans l'End : on revient à son lit (ou au point d'apparition) dans le monde d'où
-        // l'on était parti, comme dans le jeu
-        if !placed_by_plugin && self.world.generator().kind == crate::world::generator::Kind::End {
+        // Mort dans l'End ou au Nether : on revient à son lit (ou au point d'apparition) dans
+        // le monde d'où l'on était parti, comme dans le jeu
+        if !placed_by_plugin && matches!(self.world.generator().kind, crate::world::generator::Kind::End | crate::world::generator::Kind::Nether) {
             self.leave_end(addr);
         }
     }
@@ -6622,6 +6647,10 @@ impl Server {
                 let xp = self.xp_between(lo, hi);
                 self.drop_xp((x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), xp);
             }
+        }
+        // Bloc infesté : le poisson d'argent caché dedans en sort
+        if let Some(name) = self.data.as_ref().and_then(|d| d.block_name(old)).map(|n| n.to_string()) {
+            self.infested_broken((x, y, z), &name);
         }
         // Ce qui s'appuyait sur ce bloc se décroche, ce qui pesait dessus tombe
         self.support_check((x, y, z));
@@ -11112,6 +11141,7 @@ impl Server {
         self.import_actors();
         self.import_dimensions();
         self.load_frames_taken();
+        self.load_portals();
         self.load_boats();
         self.load_pairs();
         self.load_weather();
