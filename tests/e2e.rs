@@ -6266,3 +6266,78 @@ fn redstone_dust_lights_a_lamp() {
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Clic droit sur des blocs qui servent sans écran : la hache écorce une bûche, un seau
+/// remplit un chaudron, une part de gâteau se mange, une plante se pose dans un pot.
+#[test]
+fn blocks_answer_a_right_click() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-clics-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "clics",
+        r#"
+server.command("pose", "pose un bloc", function(args, joueur)
+  server.getWorld():setBlock(1, -59, 1, args[1])
+end)
+server.command("est", "dit si le bloc est celui-ci", function(args, joueur)
+  local s = server.getWorld():getBlock(1, -59, 1).state
+  if s == server.blockState(args[1]) then joueur:sendMessage("oui " .. args[1]) else joueur:sendMessage("non " .. tostring(server.blockName(s))) end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ({:?})", needle, seen);
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
+        // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
+        std::thread::sleep(Duration::from_millis(5200));
+        command(steve, "/gamemode creative");
+        command(steve, "/clear");
+        if !give.is_empty() {
+            command(steve, &format!("/give @s {}", give));
+        }
+        command(steve, &format!("/pose {}", block));
+        std::thread::sleep(Duration::from_millis(500));
+        steve.drain_games(Duration::from_millis(200));
+        steve.game(30, &click, Some(0xff));
+        std::thread::sleep(Duration::from_millis(300));
+        command(steve, &format!("/est {}", expected));
+        expect_text(steve, &format!("oui {}", expected));
+    };
+    step(&mut steve, "iron_axe", "minecraft:oak_log", "minecraft:stripped_oak_log");
+    step(&mut steve, "water_bucket", "minecraft:cauldron", "minecraft:cauldron[fill_level=6,cauldron_liquid=water]");
+    step(&mut steve, "", "minecraft:cake", "minecraft:cake[bite_counter=1]");
+    step(&mut steve, "honeycomb", "minecraft:copper_block", "minecraft:waxed_copper");
+    step(&mut steve, "poppy", "minecraft:flower_pot", "minecraft:flower_pot[update_bit=1]");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
