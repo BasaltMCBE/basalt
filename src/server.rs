@@ -13,6 +13,7 @@ mod menus;
 mod forms;
 mod fire;
 mod fishing;
+mod growth;
 mod flight;
 mod handwork;
 mod weather;
@@ -7521,6 +7522,20 @@ impl Server {
                 }
             }
         }
+        // Flèches à potion : huit flèches autour d'une potion persistante donnent huit
+        // flèches de la variante de la potion plus un (recette spéciale du jeu, hors liste)
+        if output == "minecraft:arrow" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            let arrow = data.item("minecraft:arrow").map(|i| i.id);
+            let lingering = data.item("minecraft:lingering_potion").map(|i| i.id);
+            let potions: Vec<&(usize, inventory::ItemStack)> = filled.iter().filter(|(_, s)| Some(s.id) == lingering).collect();
+            let arrows = filled.iter().filter(|(_, s)| Some(s.id) == arrow && s.meta == 0).count();
+            if filled.len() == 9 && potions.len() == 1 && arrows == 8 && request.created_count == 8 && Self::craft_times(request) == 1 {
+                let meta = potions[0].1.meta + 1;
+                let result = inventory::ItemStack { id: arrow?, count: 8, net_id: 0, meta, damage: 0, ench: Default::default(), label: 0 };
+                return Some(crate::data::Craft { times: 1, consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(), result: Some(result) });
+            }
+        }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
         data.recipes.check(&grid, output, request.created_count.saturating_mul(Self::craft_times(request)))
     }
@@ -8391,6 +8406,10 @@ impl Server {
         self.settle_stairs((x, y, z));
         self.settle_links((x, y, z));
         self.placed_may_fall((x, y, z), block);
+        // (une éponge posée boit l'eau autour d'elle)
+        if self.data.as_ref().and_then(|d| d.block_name(block)) == Some("minecraft:sponge") {
+            self.sponge_absorb((x, y, z));
+        }
         // Bruit de la matière posée
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
         self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_PLACE, centre, block as i32, "", false, -1));
