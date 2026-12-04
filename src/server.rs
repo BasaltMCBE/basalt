@@ -5793,6 +5793,25 @@ impl Server {
         }
     }
 
+    /// Dégâts ajoutés par une masse tenue en main (voir `on_attack`).
+    fn mace_bonus(&mut self, addr: &SocketAddr, eye: (f32, f32, f32)) -> f32 {
+        let Some(c) = self.clients.get(addr) else { return 0.0 };
+        if self.held_name(c) != "mace" {
+            return 0.0;
+        }
+        let fall = c.fall_peak.map(|p| p - (eye.1 - player_eye_height())).unwrap_or(0.0).max(0.0);
+        let mut bonus = 5.0; // (6 au lieu du coup de poing)
+        if fall > 1.5 {
+            bonus += 4.0 * fall.min(3.0) + 2.0 * (fall - 3.0).clamp(0.0, 5.0) + (fall - 8.0).max(0.0);
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.fall_peak = None;
+            }
+            let at = (eye.0, eye.1 - player_eye_height(), eye.2);
+            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(if fall > 5.0 { "mace.heavy_smash_ground" } else { "mace.smash_ground" }, at, "", false, -1));
+        }
+        bonus
+    }
+
     /// Les étoiles d'un coup critique, autour de l'entité frappée, pour ceux qui la voient.
     fn critical_stars(&mut self, id: i64) {
         if self.refused_extras.contains(&bedrock::ID_ANIMATE) {
@@ -5847,6 +5866,9 @@ impl Server {
         // Force : 3 points de plus par niveau ; faiblesse : 4 de moins
         let damage = (damage + 3.0 * self.effect_level(addr, effects::STRENGTH) as f32 - 4.0 * self.effect_level(addr, effects::WEAKNESS) as f32).max(0.0);
         let damage = if critical { damage * 1.5 } else { damage };
+        // Masse : 6 de base, et le coup écrasé en retombant (4 par bloc de chute pour les
+        // trois premiers, 2 pour les cinq suivants, 1 au-delà) ; la chute est alors amortie
+        let damage = damage + self.mace_bonus(addr, eye);
         if self.clients.get(addr).map(|c| c.mode.is_spectator()).unwrap_or(true) {
             return;
         }

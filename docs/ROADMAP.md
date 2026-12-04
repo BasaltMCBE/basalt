@@ -85,6 +85,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil, rail détecteur, accord des blocs musicaux
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
+- [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
+- [ ] Stalactites qui poussent et gouttent, colonnes de bulles
 - [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
 - [x] Entonnoirs (transfert, ramassage, verrou), droppers, distributeurs (objets, TNT, seaux)
@@ -126,7 +128,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Enclume (réparer, renommer, combiner, livre enchanté, usure), meule
 - [x] Objets nommés et décrits (`/itemname`, `/lore`)
 - [x] Élytres (vol plané, usure) et fusées qui poussent en vol ; totem d'immortalité ; étiquette sur les créatures
-- [ ] Fusées tirées depuis le sol, étoiles et couleurs des fusées, cartes, sac, masse (coup écrasé)
+- [x] Masse (coup écrasé), flèches à potion, cadres
+- [ ] Fusées tirées depuis le sol, cartes, sac, teinture des armures de cuir, wagonnets, porte-armure, tableaux
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
