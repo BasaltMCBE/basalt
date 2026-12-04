@@ -77,6 +77,29 @@ pub fn with_book(id: u32, b: &Book) -> u32 {
 /// (« \u{E000}color RRGGBB ») ; le jeu reçoit « customColor » à la place.
 const COLOR_MARK: &str = "\u{E000}color ";
 
+/// Numéro de carte d'une carte remplie : une ligne « \u{E000}map N » ; le jeu reçoit
+/// « map_uuid » à la place.
+const MAP_MARK: &str = "\u{E000}map ";
+
+/// Le numéro de carte rangé dans ces lignes de description.
+pub fn read_map(lore: &[String]) -> Option<i64> {
+    lore.iter().find_map(|l| l.strip_prefix(MAP_MARK)).and_then(|n| n.parse().ok())
+}
+
+/// L'étiquette d'une carte remplie qui porte ce numéro.
+pub fn with_map(id: u32, map: i64) -> u32 {
+    let (name, lore) = get(id).unwrap_or_default();
+    let mut lore = shown_lore(&lore);
+    lore.truncate(LORE_MAX - 1);
+    lore.push(format!("{}{}", MAP_MARK, map));
+    intern(&name, &lore)
+}
+
+/// Le numéro de la carte qui porte cette étiquette.
+pub fn map(id: u32) -> Option<i64> {
+    get(id).and_then(|(_, lore)| read_map(&lore))
+}
+
 /// La couleur (0xRRGGBB) rangée dans ces lignes de description.
 pub fn read_color(lore: &[String]) -> Option<u32> {
     lore.iter().find_map(|l| l.strip_prefix(COLOR_MARK)).and_then(|h| u32::from_str_radix(h, 16).ok()).map(|c| c & 0xffffff)
@@ -84,7 +107,7 @@ pub fn read_color(lore: &[String]) -> Option<u32> {
 
 /// Les lignes de description sans celles que seul Basalt lit.
 pub fn shown_lore(lore: &[String]) -> Vec<String> {
-    lore.iter().filter(|l| !l.starts_with(COLOR_MARK)).cloned().collect()
+    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK)).cloned().collect()
 }
 
 /// La couleur de l'objet qui porte cette étiquette.
