@@ -12,6 +12,7 @@ mod menus;
 mod forms;
 mod fire;
 mod fishing;
+mod flight;
 mod handwork;
 mod weather;
 mod map;
@@ -600,6 +601,10 @@ struct Client {
     using_until: u64,
     /// Dernier appel de corne de chèvre
     horn_at: u64,
+    /// Plane en élytres ; fusée qui le pousse jusqu'à ce tick ; dernier déplacement (blocs par tick)
+    gliding: bool,
+    rocket_until: u64,
+    vel: (f32, f32, f32),
     /// Le jeu de ce joueur a reçu sa vitesse du serveur : il l'attend désormais à chaque changement d'allure
     speed_managed: bool,
     /// Tick du dernier message « objet désactivé » qu'il a reçu
@@ -1928,6 +1933,14 @@ impl Server {
         let mut fall_amount = 0.0;
         // (la rapidité repousse d'autant la vitesse acceptée)
         let max_speed = self.max_speed(self.clients.get(addr).map(|c| c.mode.may_fly()).unwrap_or(false)) * self.clients.get(addr).map(|c| Self::speed_factor(c).max(1.0)).unwrap_or(1.0);
+        // En élytres : le jeu plane et pique bien plus vite qu'il ne court ; au sol ou dans
+        // l'eau, le vol cesse
+        let gliding = self.clients.get(addr).map(|c| c.gliding).unwrap_or(false);
+        if gliding && matches!(footing, Footing::Liquid | Footing::Solid) {
+            self.stop_gliding(addr);
+        }
+        let gliding = gliding && !matches!(footing, Footing::Liquid | Footing::Solid);
+        let max_speed = if gliding { max_speed.max(flight::SPEED_GLIDING) } else { max_speed };
         // En selle : la vitesse est celle de la monture, et pas de chute
         let riding = self.clients.get(addr).map(|c| c.riding.is_some()).unwrap_or(false);
         let check = self.cfg.movement_check && !riding;
@@ -1960,6 +1973,10 @@ impl Server {
                 let pos = input.pos;
                 let (dx, dy, dz) = (pos.0 - c.pos.0, pos.1 - c.pos.1, pos.2 - c.pos.2);
                 let horizontal = (dx * dx + dz * dz).sqrt();
+                c.vel = (dx, dy, dz);
+                if gliding {
+                    c.fall_peak = None;
+                }
                 if check && c.chunks_sent {
                     // La distance autorisée se recharge à la vitesse maximale, jusqu'à 2 secondes
                     // d'avance, au rythme des mouvements du jeu (un par tick, 1/20 s) et non de
@@ -2010,7 +2027,7 @@ impl Server {
                         fall = Some(Cause::Void);
                     } else if footing == Footing::Unknown {
                         // (terrain pas encore là : la chute en cours reste en suspens)
-                    } else if !c.mode.takes_damage() || footing == Footing::Liquid || riding {
+                    } else if !c.mode.takes_damage() || footing == Footing::Liquid || riding || gliding {
                         c.fall_peak = None;
                     } else if footing == Footing::Air {
                         // Départ d'un saut : il fatigue (davantage en courant)
@@ -2035,7 +2052,7 @@ impl Server {
                     c.grounded = footing != Footing::Air;
                     c.falling = footing == Footing::Air && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
                     if fly_check {
-                        if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || tick <= c.fly_free_until || !c.chunks_sent {
+                        if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || gliding || tick <= c.fly_free_until || !c.chunks_sent {
                             c.fly_score = 0.0;
                         } else if open_air {
                             // Une vraie chute efface peu à peu les soupçons ; rester à la même
@@ -8483,8 +8500,8 @@ impl Server {
         // (4 : il se sert d'un objet — il mange, boit ou bande son arc ; sans lui, manger sous
         // l'eau était interrompu à chaque mise à jour de l'air)
         // (… ou regarde dans sa longue-vue, souffle dans une corne, passe le pinceau)
-        let using = Self::using_flag(c) != 0;
-        (if c.sneaking { bedrock::FLAG_SNEAKING } else { 0 }) | (if c.sprinting { bedrock::FLAG_SPRINTING } else { 0 }) | (if c.swimming { bedrock::FLAG_SWIMMING } else { 0 }) | (if using { 1 << 4 } else { 0 })
+        let using = Self::using_flag(c) & (1 << 4) != 0;
+        (Self::using_flag(c) & flight::FLAG_GLIDING) | (if c.sneaking { bedrock::FLAG_SNEAKING } else { 0 }) | (if c.sprinting { bedrock::FLAG_SPRINTING } else { 0 }) | (if c.swimming { bedrock::FLAG_SWIMMING } else { 0 }) | (if using { 1 << 4 } else { 0 })
     }
 
     /// Indicateurs qu'un joueur reçoit pour lui-même : les siens, sa posture, et « respire »
@@ -9585,6 +9602,8 @@ impl Server {
                             c.flying = moves.contains(&42);
                         }
                     }
+                    // (32 et 33 : le jeu commence à planer en élytres, cesse de planer)
+                    self.glide_input(&addr, &moves);
                     let mut changed_posture = None;
                     // (31 : le jeu annonce le début d'un saut)
                     let jumped = moves.contains(&31) && self.clients.get(&addr).map(|c| c.stage == Stage::InGame).unwrap_or(false);
@@ -9857,6 +9876,8 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) || self.throw_item(&addr) {
                                 // (la potion, la fiole d'expérience ou la charge de vent est partie)
+                            } else if self.use_rocket(&addr) {
+                                // (fusée en plein vol plané : le joueur est poussé)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
                             } else if self.draw_bow(&addr) {
@@ -10110,6 +10131,9 @@ impl Server {
                         enchant_next: 0,
                         using_until: 0,
                         horn_at: 0,
+                        gliding: false,
+                        rocket_until: 0,
+                        vel: (0.0, 0.0, 0.0),
                         speed_managed: false,
                         told_off_at: 0,
                         rested_at: self.world_time(),
@@ -11294,6 +11318,7 @@ impl Server {
         {
             let _t = timings::scope("Tick — effets des joueurs");
             self.effects_tick();
+            self.flight_tick();
             if self.tick % 20 == 9 {
                 self.fire_tick();
             }
