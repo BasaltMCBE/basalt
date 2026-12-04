@@ -91,7 +91,9 @@ impl Server {
         }
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
         self.send_near(centre, bedrock::ID_BLOCK_EVENT, &bedrock::block_event(pos, 0, 0));
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with("note", centre, 0, "", false, -1));
+        // (la note réglée d'un clic, l'instrument du bloc posé dessous : voir `block_use.rs`)
+        let note = self.note_of(pos);
+        self.note_sound(pos, note);
     }
 
     /// Données du piston pour le jeu (« PistonArm ») : sans elles, il ne dessine pas la tige.
@@ -247,6 +249,10 @@ impl Server {
         self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
         let net = self.tile_net_id;
         let Some(tile) = self.world.tiles.get_mut(to) else { return false };
+        // (juke-box, feu de camp, pot de fleurs, lutrin : pas des conteneurs)
+        if crate::tile::holds_display(tile.tile_type()) {
+            return false;
+        }
         let furnace = matches!(tile.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
         let Some(inv) = tile.inventory_mut() else { return false };
         let slots: Vec<usize> = if furnace {
@@ -318,7 +324,7 @@ impl Server {
             }
             // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit)
             let above = (pos.0, pos.1 + 1, pos.2);
-            let source = self.world.tiles.get(above).and_then(|t| {
+            let source = self.world.tiles.get(above).filter(|t| !crate::tile::holds_display(t.tile_type())).and_then(|t| {
                 let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
                 let inv = t.inventory()?;
                 inv.contents().into_iter().find(|(i, _)| !furnace || *i == 2)

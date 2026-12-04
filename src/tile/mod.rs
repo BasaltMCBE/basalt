@@ -8,12 +8,14 @@
 
 mod brewing;
 mod furnace;
+mod holder;
 mod tile;
 mod tile_map;
 
 pub use self::brewing::{BrewingTile, BREW_TIME, FUEL_USES};
 pub use self::furnace::{fuel_time, smelt_result, smelt_xp, FurnaceTile};
 pub use self::tile::{create, skull_kind, BannerTile, BeehiveTile, ContainerTile, GenericTile, SignTile, SkullTile, Tile, TileContext, HIVE_ROOM};
+pub use self::holder::{holds_display, HolderTile, CAMPFIRE_COOK};
 pub use self::tile_map::TileMap;
 
 #[cfg(test)]

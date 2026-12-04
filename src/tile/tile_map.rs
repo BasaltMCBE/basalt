@@ -23,6 +23,9 @@ pub struct TileMap {
     /// Alambics dont l'apparence a changé pendant le dernier tick : (position, flacons posés,
     /// préparation finie). Le serveur les montre aux joueurs, puis vide la liste.
     pub looks: Vec<(Pos, u8, bool)>,
+    /// Feux de camp : aliments qui ont fini de cuire pendant le dernier tick (position,
+    /// aliment cru). Le serveur les fait sauter du feu, cuits, puis vide la liste.
+    pub cooked: Vec<(Pos, crate::item::ItemStack)>,
 }
 
 impl TileMap {
@@ -98,6 +101,9 @@ impl TileMap {
         for (pos, tile) in self.tiles.iter_mut() {
             let before = tile.lit();
             changed |= tile.tick(ctx);
+            for raw in tile.take_cooked() {
+                self.cooked.push((*pos, raw));
+            }
             if let Some((bottles, brewed)) = tile.look_change() {
                 self.looks.push((*pos, bottles, brewed));
             }

@@ -94,7 +94,9 @@ impl Server {
                 ("grass_path".to_string(), "item.use.on", true, false)
             } else if (short == "campfire" || short == "soul_campfire") && d.prop(state, "extinguished") == Some(Prop::Int(0)) {
                 let Some(out) = d.with_props(state, &[("extinguished", Prop::Int(1))]) else { return false };
-                return self.finish_handwork(addr, (x, y, z), out, "extinguish.fire", true, false, survival);
+                let done = self.finish_handwork(addr, (x, y, z), out, "extinguish.fire", true, false, survival);
+                self.campfire_lit((x, y, z), false);
+                return done;
             } else {
                 return false;
             }

@@ -880,10 +880,13 @@ impl Server {
             if self.data.as_ref().and_then(|d| d.block_name(state)) == Some("minecraft:bed") {
                 return (x as f32 + 0.5, y as f32 + 0.5625 + player_eye_height(), z as f32 + 0.5);
             }
+            if let Some(at) = self.respawn_at_anchor((x, y, z)) {
+                return at;
+            }
             if let Some(d) = self.clients.get_mut(addr).and_then(|c| c.data.as_mut()) {
                 d.spawn = None;
             }
-            self.reply(Some(*addr), "§7Votre lit a disparu ou est inaccessible");
+            self.reply(Some(*addr), "§7Votre lit ou votre ancre a disparu, ou est déchargée");
         }
         self.spawn_point()
     }

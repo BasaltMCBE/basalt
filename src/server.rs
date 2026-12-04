@@ -5,6 +5,7 @@ mod actors;
 mod api;
 mod effects;
 mod boats;
+mod block_use;
 mod chests;
 mod contact;
 mod spawn_rules;
@@ -932,6 +933,8 @@ pub struct Server {
     pistons: HashMap<(i32, i32, i32), bool>,
     /// Prochain numéro de pile pour les objets créés par les blocs (fours)
     tile_net_id: i32,
+    /// Composteurs pleins qui mûrissent : (position, tick où ils sont prêts)
+    composters: Vec<((i32, i32, i32), u64)>,
     /// Gros paquets déjà compressés, par (identifiant, taille, empreinte du contenu)
     packet_cache: HashMap<(u32, usize, u64), Arc<Vec<u8>>>,
     /// Paquets en attente pour chaque joueur, déjà mis en forme (et sa compression) : envoyés
@@ -1398,6 +1401,7 @@ impl Server {
             redstone: None,
             pistons: HashMap::new(),
             tile_net_id: 1_000_000_000,
+            composters: Vec::new(),
             packet_cache: HashMap::new(),
             outbox: HashMap::new(),
             cell_kinds: std::cell::RefCell::new(HashMap::new()),
@@ -5713,6 +5717,8 @@ impl Server {
         if self.clients.get(addr).map(|c| c.dead.is_none()).unwrap_or(true) {
             return;
         }
+        // (ancre de réapparition chargée dans ce monde, au Nether : on y revient, sans quitter le Nether)
+        let anchored = self.anchored_here(addr);
         let mut spawn = self.respawn_point(addr);
         let mut placed_by_plugin = false;
         // Écouteurs : point de réapparition (aux pieds du joueur, comme dans PocketMine)
@@ -5770,7 +5776,7 @@ impl Server {
         }
         // Mort dans l'End ou au Nether : on revient à son lit (ou au point d'apparition) dans
         // le monde d'où l'on était parti, comme dans le jeu
-        if !placed_by_plugin && matches!(self.world.generator().kind, crate::world::generator::Kind::End | crate::world::generator::Kind::Nether) {
+        if !placed_by_plugin && !anchored && matches!(self.world.generator().kind, crate::world::generator::Kind::End | crate::world::generator::Kind::Nether) {
             self.leave_end(addr);
         }
     }
@@ -7688,7 +7694,8 @@ impl Server {
         if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
             return true;
         }
-        if self.use_lighter(addr, pos) {
+        // (bougies et feux de camp éteints s'allument au briquet, au lieu d'un feu à côté)
+        if self.light_block(addr, pos) || self.use_lighter(addr, pos) {
             return true;
         }
         // Œil de l'Ender sur un cadre de portail de l'End
@@ -7737,6 +7744,11 @@ impl Server {
         // Cloche : elle sonne
         if self.data.as_ref().and_then(|d| d.block_name(state)) == Some("minecraft:bell") {
             self.ring_bell(addr, pos);
+            return true;
+        }
+        // Chaudron, composteur, juke-box, pot de fleurs, gâteau, feu de camp, bloc musical,
+        // ancre de réapparition
+        if self.use_special_block(addr, pos) {
             return true;
         }
         let (name, action, kind) = match self.block_at_state(state) {
@@ -11319,6 +11331,8 @@ impl Server {
             let _t = timings::scope("Tick — effets des joueurs");
             self.effects_tick();
             self.flight_tick();
+            self.composters_tick();
+            self.campfires_tick();
             if self.tick % 20 == 9 {
                 self.fire_tick();
             }
