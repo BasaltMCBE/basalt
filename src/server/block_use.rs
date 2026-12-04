@@ -164,6 +164,7 @@ impl Server {
             "campfire" | "soul_campfire" => self.cook_on_campfire(addr, pos, stack, survival),
             "noteblock" => self.tune_note_block(pos),
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
+            "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
             _ => false,
         }
     }
@@ -560,6 +561,53 @@ impl Server {
         let below = self.world.get(pos.0, pos.1 - 1, pos.2);
         let instrument = self.data.as_ref().and_then(|d| d.block_name(below)).map(instrument).unwrap_or(0);
         self.sound_at(pos, "note", (instrument << 8) | note.clamp(0, 24));
+    }
+
+    // --- Lutrin ------------------------------------------------------------------------------
+
+    /// Un livre et plume ou un livre écrit se pose, ouvert, sur un lutrin vide. Lutrin garni :
+    /// rien ici, le jeu ouvre lui-même le livre posé.
+    fn put_book_on_lectern(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), held: &str, stack: inventory::ItemStack, survival: bool) -> bool {
+        let has_book = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).map(|s| !s.is_empty()).unwrap_or(false);
+        if has_book {
+            return true;
+        }
+        if held != "writable_book" && held != "written_book" {
+            return false;
+        }
+        let mut one = stack;
+        one.count = 1;
+        let tag = self.item_tag(&one);
+        if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
+            t.inventory_mut().map(|i| i.set_item(0, one));
+            t.number = 0;
+            t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(1)), ("totalPages".to_string(), crate::nbt::Tag::Int(1))];
+            if let Some(tag) = tag {
+                t.shown.push(("book".to_string(), tag));
+            }
+        }
+        self.refresh_decor(pos);
+        self.use_one_held(addr, survival);
+        self.sound_at(pos, "item.book.put", -1);
+        self.redstone_changed(pos);
+        true
+    }
+
+    /// LecternUpdate : le joueur tourne une page du livre posé sur un lutrin. Disposition
+    /// d'après les serveurs existants (page, nombre de pages, position), pas relevée.
+    pub(super) fn on_lectern_update(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let mut p = 2usize;
+        let (Some(&page), Some(x), Some(y), Some(z)) = (body.first(), bedrock::read_vari32(body, &mut p), bedrock::read_varu32(body, &mut p), bedrock::read_vari32(body, &mut p)) else { return };
+        let pos = (x, y as i32, z);
+        let near = self.clients.get(addr).map(|c| (c.pos.0 - x as f32).abs() < 8.0 && (c.pos.1 - y as f32).abs() < 8.0 && (c.pos.2 - z as f32).abs() < 8.0).unwrap_or(false);
+        if !near || self.world.tiles.get(pos).map(|t| t.tile_type() != crate::block::TileType::Lectern).unwrap_or(true) {
+            return;
+        }
+        if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
+            t.number = page.min(50) as i32;
+        }
+        self.refresh_decor(pos);
+        self.redstone_changed(pos);
     }
 
     // --- Ancre de réapparition -------------------------------------------------------------

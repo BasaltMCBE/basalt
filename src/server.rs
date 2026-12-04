@@ -9779,6 +9779,8 @@ impl Server {
                     }
                 }
                 (Stage::InGame, bedrock::ID_TEXT) => self.on_chat(&addr, &body),
+                // LecternUpdate : une page tournée sur un lutrin
+                (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
