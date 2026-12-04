@@ -229,6 +229,12 @@ impl Redstone {
     /// Fait avancer la redstone d'un tick. Renvoie les blocs changés (à montrer aux joueurs)
     /// et les actions à mener.
     pub fn tick(&mut self, world: &mut World, data: &GameData, now: u64) -> (Vec<(i32, i32, i32, u32)>, Vec<Action>) {
+        // Tout bloc changé par le serveur, par n'importe quel chemin (bloc qui perd son appui,
+        // explosion, eau qui coule…), est relu ici
+        world.track_changes = true;
+        for pos in world.take_changes() {
+            self.block_changed(pos);
+        }
         for pos in std::mem::take(&mut self.external) {
             self.solved.clear();
             self.notify(world, data, now, pos);
@@ -594,7 +600,11 @@ impl Redstone {
     /// Change un bloc et prévient ce qui l'entoure.
     fn set(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, state: u32) {
         let before = w.get(p.0, p.1, p.2);
-        if before == state || !w.set(p.0, p.1, p.2, state) {
+        // (ses propres changements, la redstone les traite tout de suite : pas de relève)
+        let tracking = std::mem::replace(&mut w.track_changes, false);
+        let done = before != state && w.set(p.0, p.1, p.2, state);
+        w.track_changes = tracking;
+        if !done {
             return;
         }
         self.changed.push((p.0, p.1, p.2, state));
@@ -1269,6 +1279,28 @@ mod tests {
         // Levier baissé : tout s'éteint
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=0]");
         for x in 1..=17 {
+            assert_eq!(sig(&w, &d, (x, Y, 0)), 0, "x = {}", x);
+        }
+    }
+
+    /// Une source retirée sans prévenir la redstone (un levier qui perd son appui, une
+    /// explosion…) : la poudre s'éteint quand même. Bug vu en jeu : elle restait allumée.
+    #[test]
+    fn dust_goes_dark_when_its_source_vanishes_by_any_path() {
+        let Some((mut w, mut r, d)) = setup() else { return };
+        let mut t = 0;
+        for x in 1..=3 {
+            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:redstone_wire");
+        }
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone");
+        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 15, "le bloc sous le levier alimente la poudre");
+        // Le bloc cassé, le levier tombe : deux changements faits directement dans le monde
+        let air = w.air;
+        w.set(0, Y + 1, 0, air);
+        w.set(0, Y, 0, air);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        for x in 1..=3 {
             assert_eq!(sig(&w, &d, (x, Y, 0)), 0, "x = {}", x);
         }
     }
