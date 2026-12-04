@@ -4934,6 +4934,16 @@ fn a_nether_portal_leads_to_the_nether_and_back() {
     std::thread::sleep(Duration::from_millis(300));
     let known = std::fs::read_to_string(dir.join("worlds").join("world_nether").join("portails.txt")).unwrap_or_default();
     assert_eq!(known.lines().count(), 1, "{}", known);
+    // Au Nether, /locate trouve les portails en ruine
+    command(&mut steve, "/locate structure ruined_portal");
+    let mut answer = String::new();
+    for _ in 0..40 {
+        answer = String::from_utf8_lossy(&steve.wait_for(9)).to_string();
+        if answer.contains("portail en ruine") {
+            break;
+        }
+    }
+    assert!(answer.contains("Le portail en ruine le plus proche se trouve en"), "{}", answer);
     // Il sort du portail, puis y revient : retour à la surface, par le portail de départ
     steve.move_to(x, y, z + 1.0);
     steve.drain_games(Duration::from_millis(400));

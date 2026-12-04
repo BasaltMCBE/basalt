@@ -61,7 +61,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] Mondes du jeu d'avant 2018 (blocs par numéros) ; joueurs du monde d'origine (inventaire, position)
 - [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
 - [x] Forts (stronghold), cités et navires de l'End
-- [x] Forteresses du Nether et vestiges de bastion (/locate), fossiles du Nether
+- [x] Forteresses du Nether, vestiges de bastion et portails en ruine du Nether (/locate), fossiles du Nether
 - [x] Monuments océaniques, cabanes de sorcière, trésors enfouis, puits du désert, donjons
 - [x] Épaves, ruines océaniques, igloos, portails en ruine, fossiles et manoirs même sans les plans officiels
 - [ ] Lacs, aquifères, filons géants de fer et de cuivre

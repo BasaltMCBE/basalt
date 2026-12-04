@@ -3982,9 +3982,20 @@ impl Server {
                     "bastion_remnant" | "bastion" => Some(false),
                     _ => None,
                 };
+                if let Some(nether) = self.world.generator().nether().filter(|_| mode == "structure" && matches!(short.as_str(), "ruined_portal" | "ruined_portal_nether")) {
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match nether.locate_portal(x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2)).sqrt().round();
+                            format!("Le portail en ruine le plus proche se trouve en {}, {}, {} (à {} blocs)", px, py, pz, d)
+                        }
+                        None => "§cAucun portail en ruine à proximité".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
                 if let Some(nether) = self.world.generator().nether() {
                     let Some(fortress) = nether_kind.filter(|_| mode == "structure") else {
-                        return self.reply(sender, "§cAu Nether, seules les forteresses et les bastions se cherchent : /locate structure fortress | bastion_remnant");
+                        return self.reply(sender, "§cAu Nether, seuls les forteresses, les bastions et les portails en ruine se cherchent : /locate structure fortress | bastion_remnant | ruined_portal");
                     };
                     let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
                     let answer = match nether.locate(fortress, x, z) {
