@@ -16,11 +16,13 @@ const HORN_SLACK: u64 = 20;
 impl Server {
     /// L'indicateur « se sert d'un objet » de ce joueur, pour ceux qui le voient.
     pub(super) fn using_flag(c: &Client) -> i64 {
-        if c.using_until > 0 || c.eating.is_some() || c.drawing.map(|t| t != u64::MAX).unwrap_or(false) {
-            FLAG_USING
-        } else {
-            0
-        }
+        let gliding = if c.gliding { super::flight::FLAG_GLIDING } else { 0 };
+        gliding
+            | if c.using_until > 0 || c.eating.is_some() || c.drawing.map(|t| t != u64::MAX).unwrap_or(false) {
+                FLAG_USING
+            } else {
+                0
+            }
     }
 
     /// Clic dans le vide avec une longue-vue ou une corne de chèvre en main : le geste
@@ -119,7 +121,7 @@ impl Server {
     }
 
     /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
-    fn show_using(&mut self, addr: &SocketAddr) {
+    pub(super) fn show_using(&mut self, addr: &SocketAddr) {
         let Some(c) = self.clients.get(addr) else { return };
         let id = c.id;
         let extra = ((c.burn_until > 0) as i64) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 };

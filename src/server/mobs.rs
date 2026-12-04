@@ -7024,6 +7024,36 @@ impl Server {
         Ok(())
     }
 
+    /// Étiquette en main sur une créature : elle prend le nom donné à l'étiquette (à
+    /// l'enclume), montré quand on la regarde ; l'étiquette est consommée hors créatif. Faux
+    /// si l'étiquette n'a pas de nom (rien ne se passe, comme dans le jeu).
+    fn name_mob(&mut self, addr: &SocketAddr, id: i64, creative: bool) -> bool {
+        let Some(label) = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| h.label != 0).and_then(|h| crate::item::label::get(h.label)).map(|(n, _)| n).filter(|n| !n.trim().is_empty()) else { return false };
+        let label: String = label.chars().filter(|c| !c.is_control()).take(64).collect();
+        match self.mobs.get_mut(&id) {
+            Some(m) if !matches!(m.species, Species::EnderDragon) => {
+                if m.label == label {
+                    return true;
+                }
+                m.label = label.clone();
+                m.label_always = false;
+            }
+            _ => return false,
+        }
+        let packet = bedrock::set_actor_data(id, &[(4u32, bedrock::Meta::Text(label)), (81, bedrock::Meta::Byte(0))]);
+        self.send_to_viewers(id, bedrock::ID_SET_ACTOR_DATA, &packet);
+        self.mobs_dirty = true;
+        if !creative {
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.inv.consume_held();
+                c.inv_touched = true;
+            }
+            self.send_inventory(addr);
+            self.show_held(addr);
+        }
+        true
+    }
+
     /// Dit à ceux qui voient la créature et son porteur (et au porteur lui-même) qu'elle est
     /// posée sur lui, et à quelle place.
     fn send_perch(&mut self, id: i64, host: i64, seat: (f32, f32, f32)) {
@@ -7490,6 +7520,10 @@ impl Server {
             return true;
         }
         if !near {
+            return true;
+        }
+        // Étiquette renommée (enclume) : la créature prend ce nom, et ne disparaît plus
+        if held == "name_tag" && self.name_mob(addr, id, creative) {
             return true;
         }
         // Gardiens, shulker, golem de cuivre, happy ghast, nautiles : voir `kin.rs`

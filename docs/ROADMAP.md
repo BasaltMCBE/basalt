@@ -92,7 +92,10 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] Crafter : écran pas encore géré
 - [x] Bannières (au sol et au mur, couleur gardée) et têtes (sorte, orientation au sol)
 - [x] Motifs des bannières (métier à tisser), copie de bannière
-- [ ] Livres écrits (livre et plume), puis lutrin
+- [x] Hache (écorcer, gratter et décirer le cuivre), pelle (chemin, feu de camp éteint), rayon de miel (cire), cuivre qui s'oxyde
+- [x] Chaudron, composteur, juke-box, pot de fleurs, gâteau et bougies, feu de camp (cuisson, allumage), accord du bloc musical, ancre de réapparition
+- [ ] Livres écrits (livre et plume) ; lutrin : le livre s'y pose, mais ne se reprend qu'en cassant le lutrin
+- [ ] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter ; aimant (magnétite)
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
 ## 5. Joueur
@@ -122,6 +125,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Table d'enchantement (bibliothèques, lapis, niveaux), livres enchantés à la table
 - [x] Enclume (réparer, renommer, combiner, livre enchanté, usure), meule
 - [x] Objets nommés et décrits (`/itemname`, `/lore`)
+- [x] Élytres (vol plané, usure) et fusées qui poussent en vol ; totem d'immortalité ; étiquette sur les créatures
+- [ ] Fusées tirées depuis le sol, étoiles et couleurs des fusées, cartes, sac, masse (coup écrasé)
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main

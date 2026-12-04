@@ -129,6 +129,16 @@ pub enum TileType {
     Skull,
     /// Bannière : sa couleur (et ses motifs, pour celles venues d'un monde du jeu)
     Banner,
+    /// Juke-box : le disque posé dedans
+    Jukebox,
+    /// Feu de camp : les quatre aliments qui cuisent dessus
+    Campfire,
+    /// Pot de fleurs : la plante qu'il porte
+    FlowerPot,
+    /// Lutrin : le livre posé dessus, et la page ouverte
+    Lectern,
+    /// Bloc musical : sa note (0 à 24)
+    Noteblock,
     /// Bloc qui a des données propres que le serveur ne gère pas encore en détail
     /// (lit, bannière, tête, pot de fleurs, balise, générateur…)
     Other,

@@ -143,7 +143,7 @@ fn container_for(short: &str) -> Option<(ContainerType, Option<TileType>)> {
         "stonecutter_block" | "stonecutter" => (ContainerType::Stonecutter, None),
         "cartography_table" => (ContainerType::CartographyTable, None),
         "beacon" => (ContainerType::Beacon, Some(TileType::Other)),
-        "lectern" => (ContainerType::Lectern, Some(TileType::Other)),
+        "lectern" => (ContainerType::Lectern, Some(TileType::Lectern)),
         "crafter" => (ContainerType::Crafter, Some(TileType::Other)),
         _ if plain.ends_with("shulker_box") => (ContainerType::ShulkerBox, Some(TileType::ShulkerBox)),
         // (coffres en cuivre, ceux que vide le golem de cuivre : un coffre comme un autre)
@@ -391,6 +391,17 @@ impl VanillaBlocks {
         }
         if short == "beehive" || short == "bee_nest" {
             return Box::new(WithTile { base, tile: TileType::Beehive, item: renamed });
+        }
+        // Juke-box, feu de camp, pot de fleurs, bloc musical : ce qu'ils portent est gardé
+        let holder = match short {
+            "jukebox" => Some(TileType::Jukebox),
+            "campfire" | "soul_campfire" => Some(TileType::Campfire),
+            "flower_pot" => Some(TileType::FlowerPot),
+            "noteblock" => Some(TileType::Noteblock),
+            _ => None,
+        };
+        if let Some(tile) = holder {
+            return Box::new(WithTile { base, tile, item: renamed });
         }
         if has_other_tile(short) {
             return Box::new(WithTile { base, tile: TileType::Other, item: renamed });
