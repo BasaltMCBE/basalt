@@ -54,6 +54,7 @@ impl Server {
                 Action::Toggled(p, state) => self.toggled_sound(p, state),
                 Action::Note(p) => self.play_note(p),
                 Action::Dispense { pos, face, dropper } => self.dispense(pos, face, dropper),
+                Action::Craft(pos) => self.crafter_craft(pos),
                 Action::Piston { pos, face, sticky, extended } => self.show_piston(pos, face, sticky, extended),
             }
         }
@@ -168,6 +169,59 @@ impl Server {
         for (addr, packet) in out {
             self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
         }
+    }
+
+    /// Crafter alimenté : il fabrique ce que dessine sa grille, en prend un objet par case
+    /// utilisée, et pousse le résultat devant lui (dans un conteneur, ou au sol).
+    fn crafter_craft(&mut self, pos: Pos) {
+        let Some(d) = self.data.clone() else { return };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        let Some(slots) = self.world.tiles.get(pos).and_then(|t| t.inventory()).map(|i| i.slots().to_vec()) else { return };
+        let mut grid: [Option<(String, u8)>; 9] = Default::default();
+        for (i, s) in slots.iter().enumerate().take(9) {
+            if !s.is_empty() {
+                grid[i] = d.item_by_id(s.id).map(|it| (it.name.clone(), s.count));
+            }
+        }
+        let made = d.recipes.find(&grid).and_then(|(out, count, used)| d.item(&out).map(|it| (it.id, count, used)));
+        let Some((id, count, used)) = made else {
+            self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("crafter.fail", centre, "", false, -1));
+            return;
+        };
+        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+            for slot in used {
+                if let Some(mut s) = inv.get_item(slot) {
+                    s.count = s.count.saturating_sub(1);
+                    inv.set_item(slot, if s.count == 0 { inventory::ItemStack::EMPTY } else { s });
+                }
+            }
+        }
+        // Devant lui : le premier mot de son « orientation » (« north_up »…)
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let face = match d.prop(state, "orientation") {
+            Some(crate::data::Prop::Str(o)) => match o.split('_').next().unwrap_or("") {
+                "down" => 0,
+                "up" => 1,
+                "north" => 2,
+                "south" => 3,
+                "west" => 4,
+                _ => 5,
+            },
+            _ => 2,
+        };
+        let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
+        let front = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+        let mut left = count.min(64) as u8;
+        while left > 0 && self.insert_one(front, inventory::ItemStack::new(id, 1, 0), redstone::opposite_face(face)) {
+            left -= 1;
+        }
+        if left > 0 {
+            let at = (front.0 as f32 + 0.5, front.1 as f32 + 0.2, front.2 as f32 + 0.5);
+            let vel = (off.0 as f32 * 0.1, off.1 as f32 * 0.1, off.2 as f32 * 0.1);
+            self.drop_stack(at, vel, inventory::ItemStack::new(id, left, 0), 10);
+        }
+        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("crafter.craft", centre, "", false, -1));
+        self.redstone_changed(pos);
     }
 
     /// Distributeur ou dropper alimenté : un objet pris au hasard part devant lui. Le dropper

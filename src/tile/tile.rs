@@ -127,6 +127,7 @@ impl ContainerTile {
             TileType::Hopper => ("entonnoir", 5),
             TileType::Dispenser => ("distributeur", 9),
             TileType::Dropper => ("dropper", 9),
+            TileType::Crafter => ("crafter", 9),
             TileType::BrewingStand => ("alambic", 5),
             TileType::Barrel => ("tonneau", 27),
             TileType::ShulkerBox => ("boîte de Shulker", 27),
@@ -146,6 +147,7 @@ impl Tile for ContainerTile {
             TileType::Hopper => "Hopper",
             TileType::Dispenser => "Dispenser",
             TileType::Dropper => "Dropper",
+            TileType::Crafter => "Crafter",
             TileType::BrewingStand => "BrewingStand",
             TileType::Barrel => "Barrel",
             TileType::ShulkerBox => "ShulkerBox",
@@ -465,7 +467,7 @@ impl Tile for GenericTile {
 /// n'a rien à retenir.
 pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
     Some(match kind {
-        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper => Box::new(ContainerTile::new(kind)),
+        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper | TileType::Crafter => Box::new(ContainerTile::new(kind)),
         TileType::BrewingStand => Box::new(super::brewing::BrewingTile::new()),
         TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => Box::new(super::furnace::FurnaceTile::new(kind)),
         TileType::Sign => Box::new(SignTile::new()),
@@ -492,6 +494,7 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::Hopper => "Hopper",
         TileType::Dispenser => "Dispenser",
         TileType::Dropper => "Dropper",
+        TileType::Crafter => "Crafter",
         TileType::BrewingStand => "BrewingStand",
         TileType::Sign => "Sign",
         TileType::Bed => "Bed",
@@ -510,7 +513,8 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 22] = [
+    const ALL: [TileType; 23] = [
+        TileType::Crafter,
         TileType::ItemFrame,
         TileType::Noteblock,
         TileType::Jukebox,
