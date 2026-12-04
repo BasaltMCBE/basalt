@@ -64,13 +64,13 @@ pub(super) fn record_sound(disc: &str) -> Option<String> {
 
 impl Server {
     /// L'objet tenu par ce joueur : (nom court, pile, survie). None s'il ne peut rien faire.
-    fn holding(&self, addr: &SocketAddr) -> Option<(String, inventory::ItemStack, bool)> {
+    pub(super) fn holding(&self, addr: &SocketAddr) -> Option<(String, inventory::ItemStack, bool)> {
         let c = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())?;
         Some((self.held_name(c), c.inv.held(), c.mode.takes_damage()))
     }
 
     /// Un exemplaire de l'objet tenu est utilisé (hors créatif).
-    fn use_one_held(&mut self, addr: &SocketAddr, survival: bool) {
+    pub(super) fn use_one_held(&mut self, addr: &SocketAddr, survival: bool) {
         if !survival {
             return;
         }
@@ -97,7 +97,7 @@ impl Server {
     }
 
     /// Donne une pile au joueur, ou la fait tomber à ses pieds si son sac est plein.
-    fn give_or_drop(&mut self, addr: &SocketAddr, stack: inventory::ItemStack) {
+    pub(super) fn give_or_drop(&mut self, addr: &SocketAddr, stack: inventory::ItemStack) {
         let (left, at) = match self.clients.get_mut(addr) {
             Some(c) => (c.inv.add_kind(stack, stack.count as u32), c.pos),
             None => return,
@@ -114,7 +114,7 @@ impl Server {
     }
 
     /// Un bruit au centre d'un bloc, pour ceux qui sont autour.
-    fn sound_at(&mut self, (x, y, z): (i32, i32, i32), sound: &str, data: i32) {
+    pub(super) fn sound_at(&mut self, (x, y, z): (i32, i32, i32), sound: &str, data: i32) {
         let at = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
         self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(sound, at, data, "", false, -1));
     }

@@ -6347,6 +6347,22 @@ end)
     step(&mut steve, "", "minecraft:cake", "minecraft:cake[bite_counter=1]");
     step(&mut steve, "honeycomb", "minecraft:copper_block", "minecraft:waxed_copper");
     step(&mut steve, "poppy", "minecraft:flower_pot", "minecraft:flower_pot[update_bit=1]");
+    // Un porte-armure posé sur le bloc cliqué : le jeu le voit apparaître
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/clear");
+    command(&mut steve, "/give @s armor_stand");
+    command(&mut steve, "/pose minecraft:stone");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    let mut stood = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&steve.wait_for(13)).contains("minecraft:armor_stand") {
+            stood = true;
+            break;
+        }
+    }
+    assert!(stood, "porte-armure jamais montré");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

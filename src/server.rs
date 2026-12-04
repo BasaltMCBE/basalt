@@ -25,6 +25,7 @@ mod realms;
 mod nature;
 mod scan;
 mod shots;
+mod stands;
 mod stations;
 mod survival;
 mod textures;
@@ -863,6 +864,10 @@ pub struct Server {
     /// Les bateaux du monde
     boats: HashMap<i64, boats::Boat>,
     boats_dirty: bool,
+    /// Porte-armures et tableaux (voir `stands`)
+    stands: HashMap<i64, stands::Stand>,
+    paintings: HashMap<i64, stands::Painting>,
+    fixtures_dirty: bool,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
     /// Le bouchon de chaque pêcheur
@@ -1348,6 +1353,9 @@ impl Server {
             bolts: Vec::new(),
             boats: HashMap::new(),
             boats_dirty: false,
+            stands: HashMap::new(),
+            paintings: HashMap::new(),
+            fixtures_dirty: false,
             lids: HashSet::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -5838,6 +5846,10 @@ impl Server {
         if self.hit_boat(addr, target as i64) {
             return;
         }
+        // Un porte-armure ou un tableau frappé
+        if self.hit_fixture(addr, target as i64) {
+            return;
+        }
         let prey = self.mobs.get(&(target as i64)).map(|m| m.species);
         let (from, eye, name, damage, weapon) = match self.clients.get(addr) {
             Some(c) if c.joined && c.dead.is_none() => {
@@ -9891,7 +9903,7 @@ impl Server {
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) {
+                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
                                 self.interact_mob(&addr, target as i64);
                             }
                         }
@@ -10020,6 +10032,8 @@ impl Server {
                                         self.send_inventory(&addr);
                                     }
                                 }
+                            } else if self.place_stand(&addr, u.pos, u.face) || self.hang_painting(&addr, u.pos, u.face) {
+                                // Porte-armure ou tableau : une entité, pas un bloc
                             } else if let Some(target) = target {
                                 // Le jeu répète le clic à chaque tick tant que le bouton est tenu.
                                 // Juste après avoir ouvert une porte, le clic suivant traverse
@@ -11065,6 +11079,7 @@ impl Server {
             let _t = timings::scope("Sauvegarde — créatures et entités");
             self.save_mobs(last);
             self.save_boats();
+            self.save_fixtures();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11265,6 +11280,7 @@ impl Server {
         self.load_frames_taken();
         self.load_portals();
         self.load_boats();
+        self.load_fixtures();
         self.load_pairs();
         self.load_weather();
     }
@@ -11420,6 +11436,7 @@ impl Server {
             self.trader_tick();
         }
         self.boats_tick();
+        self.fixtures_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
