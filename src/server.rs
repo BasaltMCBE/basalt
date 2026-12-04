@@ -5308,6 +5308,10 @@ impl Server {
         self.actor_event_around(addr, id, bedrock::EVENT_HURT);
         self.sync_attributes(addr);
         if dead {
+            // (le totem ne sauve ni du vide ni d'une commande)
+            if !unstoppable && self.totem_saves(addr) {
+                return;
+            }
             self.die(addr, cause);
         }
     }

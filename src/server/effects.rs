@@ -56,6 +56,7 @@ pub(super) const INSTANT_HEALTH: i32 = 6;
 pub(super) const INSTANT_DAMAGE: i32 = 7;
 pub(super) const REGENERATION: i32 = 10;
 pub(super) const RESISTANCE: i32 = 11;
+pub(super) const ABSORPTION: i32 = 22;
 pub(super) const FIRE_RESISTANCE: i32 = 12;
 pub(super) const BLINDNESS: i32 = 15;
 pub(super) const HUNGER: i32 = 17;
@@ -180,6 +181,44 @@ impl Server {
             self.sync_speed(addr);
         }
         gone.len()
+    }
+
+    /// Totem d'immortalité tenu en main ou en seconde main au moment de mourir : il est
+    /// consommé, le joueur garde un demi-cœur, perd ses effets et reçoit régénération II
+    /// (45 s), absorption II (5 s) et résistance au feu (40 s), comme dans le jeu. Vrai s'il
+    /// l'a sauvé.
+    pub(super) fn totem_saves(&mut self, addr: &SocketAddr) -> bool {
+        let Some(d) = self.data.clone() else { return false };
+        let totem = d.item("minecraft:totem_of_undying").map(|i| i.id);
+        let Some(totem) = totem else { return false };
+        let id = match self.clients.get_mut(addr) {
+            Some(c) if c.joined && c.dead.is_none() => {
+                let slot = (c.inv.selected as usize).min(8);
+                if !c.inv.main.slots[slot].is_empty() && c.inv.main.slots[slot].id == totem {
+                    c.inv.main.slots[slot] = crate::inventory::ItemStack::EMPTY;
+                } else if !c.inv.offhand.slots[0].is_empty() && c.inv.offhand.slots[0].id == totem {
+                    c.inv.offhand.slots[0] = crate::inventory::ItemStack::EMPTY;
+                } else {
+                    return false;
+                }
+                c.inv_touched = true;
+                if let Some(data) = c.data.as_mut() {
+                    data.health = 1.0;
+                }
+                c.id
+            }
+            _ => return false,
+        };
+        self.clear_effects(addr, None);
+        self.give_effect(addr, REGENERATION, 1, 900, true);
+        self.give_effect(addr, ABSORPTION, 1, 100, true);
+        self.give_effect(addr, FIRE_RESISTANCE, 0, 800, true);
+        self.sync_attributes(addr);
+        self.send_inventory(addr);
+        self.show_held(addr);
+        // L'animation du totem et son bruit, chez lui et chez ceux qui le voient
+        self.actor_event_around(addr, id, bedrock::EVENT_CONSUME_TOTEM);
+        true
     }
 
     /// Rend de la vie à un joueur, sans dépasser son maximum.

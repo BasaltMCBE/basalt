@@ -14,6 +14,8 @@ pub const ID_DEATH_INFO: u32 = 189;
 /// Événements d'une entité (ActorEvent)
 pub const EVENT_HURT: u8 = 2;
 pub const EVENT_DEATH: u8 = 3;
+/// Totem d'immortalité consommé : son animation et son bruit
+pub const EVENT_CONSUME_TOTEM: u8 = 65;
 /// L'agonie de l'Ender Dragon (il s'élève dans des éclats de lumière)
 pub const EVENT_ENDER_DRAGON_DEATH: u8 = 37;
 /// Le golem de fer tend un coquelicot, puis le reprend
