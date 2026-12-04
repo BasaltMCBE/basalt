@@ -6607,6 +6607,10 @@ impl Server {
                 self.drop_xp((x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), xp);
             }
         }
+        // Bloc infesté : le poisson d'argent caché dedans en sort
+        if let Some(name) = self.data.as_ref().and_then(|d| d.block_name(old)).map(|n| n.to_string()) {
+            self.infested_broken((x, y, z), &name);
+        }
         // Ce qui s'appuyait sur ce bloc se décroche, ce qui pesait dessus tombe
         self.support_check((x, y, z));
         self.portal_broken((x, y, z));
