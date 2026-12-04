@@ -9524,26 +9524,35 @@ impl Server {
         self.mob_store.regions.retain(|r, region| region.dirty || used.contains(r));
     }
 
-    /// Prépare l'enregistrement des créatures du monde ouvert ; convertit l'ancien fichier
-    /// unique (`mobs.json`) en régions.
     /// Monde venu du jeu, ouvert pour la première fois : ses créatures sont reprises (espèce,
     /// position, bébé, apprivoisée, variante des chevaux et des lamas, couleur des moutons).
-    /// Celles que Basalt ne connaît pas sont laissées de côté ; la base du jeu n'est pas modifiée.
+    /// Celles que Basalt ne connaît pas restent dans la base telles quelles. Les créatures
+    /// reprises sont notées (`entities/reprises.bin`) : quand Basalt réécrit les entités d'un
+    /// chunk dans la base du jeu, il les remplace par ce qu'elles sont devenues.
     pub(super) fn import_actors(&mut self) {
         let Some(store) = self.world.db_store().cloned().filter(|s| !s.native) else { return };
         let dir = std::path::PathBuf::from(&self.cfg.world_dir).join("entities");
         let mark = dir.join("importe.txt");
+        let ids_file = dir.join("reprises.bin");
         if mark.exists() {
+            // (import fait par une version de Basalt qui ne réécrivait pas les créatures dans la
+            // base du jeu : sans la liste, elles y resteraient en double, la base n'est pas touchée)
+            if let Ok(bytes) = std::fs::read(&ids_file) {
+                store.set_replaced(bytes.chunks_exact(8).map(|c| c.try_into().unwrap_or([0; 8])).collect());
+            }
             return;
         }
-        let (mut taken, mut unknown, mut elsewhere) = (0usize, std::collections::BTreeMap::<String, usize>::new(), 0usize);
-        for actor in store.actors() {
+        match store.modernize_actors() {
+            Ok(0) => {}
+            Ok(n) => info!("Entités d'un ancien format du jeu rangées comme aujourd'hui dans la base : {}", n),
+            Err(e) => warn!("Entités d'un ancien format du jeu non rangées ({}) : celles-là ne seront pas reprises", e),
+        }
+        let (mut taken, mut unknown) = (0usize, std::collections::BTreeMap::<String, usize>::new());
+        let mut ids: Vec<u8> = Vec::new();
+        for (key, actor) in store.actors_with_keys() {
+            // (une entité sans identifiant à elle ne pourrait pas être remplacée : elle reste au jeu)
+            let Some(key) = key else { continue };
             let Some(kind) = actor.str_of("identifier") else { continue };
-            // (objets au sol, flèches, cadres… et tout ce qui n'est pas dans le monde normal)
-            if matches!(actor.get("LastDimensionId"), Some(crate::nbt::Tag::Int(d)) if *d != 0) {
-                elsewhere += 1;
-                continue;
-            }
             let pos = match actor.get("Pos") {
                 Some(crate::nbt::Tag::List(_, p)) => match (p.first(), p.get(1), p.get(2)) {
                     (Some(crate::nbt::Tag::Float(x)), Some(crate::nbt::Tag::Float(y)), Some(crate::nbt::Tag::Float(z))) => (*x, *y, *z),
@@ -9551,6 +9560,7 @@ impl Server {
                 },
                 _ => continue,
             };
+            // (objets au sol, flèches, cadres… restent au jeu)
             let Some(species) = Species::from_id(kind) else {
                 *unknown.entry(kind.trim_start_matches("minecraft:").to_string()).or_default() += 1;
                 continue;
@@ -9576,17 +9586,24 @@ impl Server {
                     }
                 }
                 taken += 1;
+                ids.extend_from_slice(&key);
             }
         }
         self.mobs_dirty = true;
         let _ = std::fs::create_dir_all(&dir);
+        match std::fs::write(&ids_file, &ids) {
+            Ok(()) => store.set_replaced(ids.chunks_exact(8).map(|c| c.try_into().unwrap_or([0; 8])).collect()),
+            Err(e) => warn!("Liste des créatures reprises non écrite ({}) : elles ne seront pas réécrites dans la base du jeu", e),
+        }
         let _ = std::fs::write(&mark, "Les créatures du monde d'origine ont été reprises une fois.\n");
-        if taken + unknown.len() + elsewhere > 0 {
+        if taken + unknown.len() > 0 {
             let missed: Vec<String> = unknown.iter().map(|(k, n)| format!("{} × {}", n, k)).collect();
-            info!("Créatures du monde d'origine reprises : {} (non reprises : {}{})", taken, if missed.is_empty() { "aucune".to_string() } else { missed.join(", ") }, if elsewhere > 0 { format!(", et {} du Nether ou de l'End", elsewhere) } else { String::new() });
+            info!("Créatures du monde d'origine reprises : {} (laissées telles quelles dans la base : {})", taken, if missed.is_empty() { "aucune".to_string() } else { missed.join(", ") });
         }
     }
 
+    /// Prépare l'enregistrement des créatures du monde ouvert ; convertit l'ancien fichier
+    /// unique (`mobs.json`) en régions.
     pub(super) fn load_mobs(&mut self) {
         let dir = std::path::PathBuf::from(&self.cfg.world_dir);
         self.mob_store = mob_store::MobStore::new(dir.join("entities"));

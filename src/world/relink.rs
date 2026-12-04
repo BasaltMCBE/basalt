@@ -27,10 +27,7 @@ pub fn relink(data: &GameData, column: &mut Column, air: u32, neighbor: &dyn Fn(
     // Blocs à revoir : ceux qui se relient et n'ont aucune liaison
     let mut todo: Vec<(usize, i32, usize)> = Vec::new();
     for (s, section) in column.sections.iter().enumerate() {
-        let states: Vec<u32> = match section {
-            super::generator::Section::Uniform(b) => vec![*b],
-            super::generator::Section::Mixed { palette, .. } => palette.clone(),
-        };
+        let states: Vec<u32> = section.palette().to_vec();
         let wanted: Vec<u32> = states.into_iter().filter(|st| link_of(data, *st).map(|l| unlinked(data, *st, l)).unwrap_or(false)).collect();
         if wanted.is_empty() {
             continue;
@@ -148,7 +145,7 @@ mod tests {
             (dx == 1 && dz == 0).then(|| {
                 let mut n = empty(air);
                 n.set(0, 70, 3, wall);
-                Stored { sections: n.sections.into_iter().map(Some).collect::<Vec<Option<Section>>>(), wet: Vec::new(), biome_ids: None }
+                Stored { sections: n.sections.into_iter().map(Some).collect::<Vec<Option<Section>>>(), wet: Vec::new(), biome_ids: None, old_height: false, bedrock: None }
             })
         };
         assert_eq!(relink(&d, &mut c, air, &next), 1);

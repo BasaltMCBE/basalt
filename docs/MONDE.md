@@ -158,8 +158,8 @@ L'heure et la météo sont propres à chaque monde. `/gamerule dodaylightcycle f
 l'heure du monde où l'on se trouve, `/gamerule doweathercycle false` y fige la météo ; les
 deux règles sont enregistrées avec le monde, et celles d'un monde venu du jeu sont respectées.
 
-Ce qui n'est pas encore au format du jeu, et reste dans des fichiers de Basalt à côté : les
-créatures (`entities/`), les objets au sol et les bateaux. Les joueurs, eux, appartiennent au
+Les créatures, les objets au sol et les bateaux sont aussi écrits dans `db/` au format du jeu
+(clés `actorprefix` et `digp`), en copie de ce que Basalt garde dans `entities/`. Les joueurs, eux, appartiennent au
 serveur et non à un monde (`players/`), pour pouvoir passer d'un monde à l'autre.
 
 ### Ouvrir un monde du jeu
@@ -175,17 +175,36 @@ Ses chunks enregistrés sont servis tels quels ; au-delà, le terrain est géné
 
 - sont repris : les **blocs**, le contenu des
   coffres, tonneaux, fours et autres conteneurs, le texte des panneaux, la couleur des lits,
-  l'heure, la météo et les règles du monde, ainsi que les **créatures** du monde normal
-  (celles que Basalt connaît), à la première ouverture ; les autres blocs à données
-  (bannières, têtes, générateurs…) sont gardés tels quels dans la base, sans que Basalt
-  s'en serve ;
-- le **Nether** et l'**End** du monde d'origine deviennent deux mondes à part,
+  l'heure, la météo et les règles du monde, ainsi que les **créatures** (celles que Basalt
+  connaît), à la première ouverture ; les autres blocs à données (bannières, têtes,
+  générateurs…) et les autres entités (cadres, supports d'armure…) sont gardés tels quels
+  dans la base, sans que Basalt s'en serve ;
+- ce qui change est **enregistré dans la base du monde**, au format du jeu : les chunks
+  modifiés, les blocs à données, et les créatures reprises (remplacées par ce qu'elles sont
+  devenues : déplacées, tuées, nées depuis). Le monde rendu au jeu garde donc ce qui s'est
+  passé sur le serveur ;
+- le **Nether** et l'**End** du monde d'origine deviennent deux mondes de Basalt,
   `<nom>_nether` et `<nom>_the_end`, créés à la première ouverture (ouverts au démarrage
-  suivant, ou par `/world load`) ; la base d'origine n'est pas modifiée ;
-- les mondes enregistrés avant la 1.2.13 du jeu (blocs par numéros) ne sont pas lus ;
+  suivant, ou par `/world load`). Ils n'ont pas de base à eux : leur `level.dat` renvoie au
+  monde d'origine (`BasaltLinkedWorld`, `BasaltDimension`), et leurs chunks et créatures
+  sont lus et écrits dans sa base, sous les clés de leur dimension. Les deux dossiers
+  doivent rester côte à côte dans `worlds/` ;
+- les mondes d'avant la 1.18 (de 0 à 255 en hauteur) gardent leurs biomes, et sous y = 0,
+  comme dans le jeu, le sous-sol d'aujourd'hui (grottes, ardoise des profondeurs) remplace
+  le vide ; l'ancien fond de bedrock laisse place au terrain généré. Un chunk réécrit par
+  Basalt passe au format d'aujourd'hui ;
+- les sous-chunks de plus de 256 blocs différents sont lus sans perte ;
+- les mondes enregistrés avant la 1.2.13 du jeu (2018, blocs par numéros) ne sont pas
+  lus : ouvrez-les une fois dans le jeu, qui les convertit ;
 - les blocs renommés depuis (laine, béton, planches par couleur ou par bois…) sont
   reconnus ; ceux que cette version ne connaît pas deviennent de l'air, et la console les
-  nomme.
+  nomme ;
+- les joueurs du monde d'origine (inventaire, position) ne sont pas repris : sur Basalt, les
+  joueurs appartiennent au serveur.
+
+Un monde du jeu ouvert par une version précédente de Basalt garde l'ancien comportement :
+ses créatures ne sont pas réécrites dans la base (elles y seraient en double), et son Nether
+et son End restent les copies faites alors.
 
 Dans l'autre sens, un monde de Basalt se copie dans le dossier des mondes du jeu : on y
 retrouve les chunks construits, et le jeu génère le reste à sa façon. **Ce sens-là n'a pas

@@ -5516,16 +5516,28 @@ impl Server {
         // Le monde est rangé comme le fait le jeu : level.dat, et les chunks dans db/. Un monde
         // venu du jeu (sans la marque de Basalt dans level.dat) est servi tel qu'il est.
         let level = crate::world::mojang::read_level(&dir).ok().flatten();
-        let native = level.as_ref().map(|l| l.get("BasaltGenerator").is_some()).unwrap_or(true);
+        // Nether ou End d'un monde du jeu : ce monde-ci lit et écrit sa dimension directement
+        // dans la base du monde d'origine (voir `import_dimensions`)
+        let linked = level.as_ref().and_then(|l| Some((l.str_of("BasaltLinkedWorld")?.to_string(), l.get("BasaltDimension")?.as_int()?))).filter(|(name, d)| realms::valid_name(name) && (1..=2).contains(d));
+        let native = linked.is_none() && level.as_ref().map(|l| l.get("BasaltGenerator").is_some()).unwrap_or(true);
         if let Some(data) = self.data.clone() {
             self.world.attach_game_data(data.clone());
-            match crate::world::mojang::Store::open(&dir, data.table.clone(), native) {
+            let opened = match &linked {
+                Some((name, dimension)) => match dir.parent().map(|p| p.join(name)).filter(|source| source.join("db").is_dir()) {
+                    Some(source) => crate::world::mojang::Store::open_dimension(&source, *dimension, data.table.clone(), false),
+                    None => Err(format!("le monde d'origine « {} » est introuvable à côté de ce dossier", name)),
+                },
+                None => crate::world::mojang::Store::open(&dir, data.table.clone(), native),
+            };
+            match opened {
                 Ok(store) => self.world.attach_store(store),
                 Err(e) => error!("Base du monde illisible dans {} ({}) : le monde repart du terrain généré, sans ce qui y était enregistré", dir.join("db").display(), e),
             }
         }
-        if !native {
-            info!("Monde venu du jeu : ses chunks enregistrés sont repris tels quels (blocs, coffres, fours, panneaux, heure, météo et créatures du monde normal)");
+        if let Some((name, dimension)) = &linked {
+            info!("{} du monde du jeu « {} » : ses chunks sont lus et enregistrés dans la base de ce monde", if *dimension == 1 { "Nether" } else { "End" }, name);
+        } else if !native {
+            info!("Monde venu du jeu : ses chunks enregistrés sont repris tels quels (blocs, coffres, fours, panneaux, heure, météo et créatures), et les changements y sont enregistrés au format du jeu");
         }
         match self.world.load(&dir) {
             Ok(0) => {}
@@ -11007,7 +11019,7 @@ impl Server {
                 warn!("Monde « {} » : blocs inconnus de cette version, remplacés par de l'air : {}", self.realm, names.join(", "));
             }
             if overflow > 0 {
-                warn!("Monde « {} » : {} sous-chunks comptent plus de 256 blocs différents, quelques blocs y sont confondus", self.realm, overflow);
+                warn!("Monde « {} » : {} sous-chunks illisibles (format d'avant la 1.2.13 du jeu, ou abîmés), remplacés par de l'air ; ouvrir le monde une fois dans le jeu les convertit", self.realm, overflow);
             }
         }
     }
@@ -11047,17 +11059,21 @@ impl Server {
     }
 
     /// Monde venu du jeu, ouvert pour la première fois : son Nether et son End, rangés dans la
-    /// même base, deviennent deux mondes à part (`<nom>_nether`, `<nom>_the_end`), ouverts au
-    /// prochain démarrage ou par `/world load`. La base d'origine n'est pas modifiée.
+    /// même base, deviennent deux mondes de Basalt (`<nom>_nether`, `<nom>_the_end`), ouverts
+    /// au prochain démarrage ou par `/world load`. Ces mondes n'ont pas de base à eux : ils
+    /// lisent et écrivent leur dimension dans celle du monde d'origine, si bien que le monde
+    /// rendu au jeu garde ce qui a changé dans son Nether et son End.
     fn import_dimensions(&mut self) {
-        if self.world.db_store().map(|s| s.native).unwrap_or(true) {
-            return;
-        }
+        let Some(store) = self.world.db_store().cloned().filter(|s| !s.native && s.dimension == 0) else { return };
         let dir = std::path::PathBuf::from(&self.cfg.world_dir);
         let mark = dir.join("dimensions-reprises.txt");
         if mark.exists() {
             return;
         }
+        let Some(own) = dir.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| realms::valid_name(n)) else {
+            warn!("Nether et End de ce monde non repris : le nom de son dossier doit se composer de lettres, de chiffres, de « - » et de « _ »");
+            return;
+        };
         let seed = self.world.generator().seed;
         for (dimension, suffix, kind) in [(1, "_nether", "nether"), (2, "_the_end", "end")] {
             let name = format!("{}{}", self.realm, suffix);
@@ -11065,26 +11081,30 @@ impl Server {
             if !realms::valid_name(&name) || target.exists() {
                 continue;
             }
-            match crate::world::mojang::split_dimension(&dir, dimension, &target) {
-                Ok((0, _)) | Ok((_, None)) => {}
-                Ok((chunks, Some((cx, cz)))) => {
-                    let info = crate::world::mojang::LevelInfo {
-                        name: name.clone(),
-                        generator: kind.to_string(),
-                        seed,
-                        spawn: (cx * 16 + 8, 64, cz * 16 + 8),
-                        daylight_cycle: true,
-                        weather_cycle: false,
-                        protocol: self.cfg.protocol,
-                        game_version: self.cfg.game_version.clone(),
-                        ..Default::default()
-                    };
-                    match crate::world::mojang::write_level(&target, &info) {
-                        Ok(()) => info!("Monde venu du jeu : {} chunks de sa dimension « {} » repris dans le monde « {} » (ouvert au prochain démarrage, ou par /world load {})", chunks, kind, name, name),
-                        Err(e) => warn!("Monde « {} » non créé : {}", name, e),
-                    }
+            let chunks = match crate::world::mojang::Store::open_dimension(&dir, dimension, store.table.clone(), false) {
+                Ok(s) => s.chunks(),
+                Err(e) => {
+                    warn!("Dimension « {} » de ce monde non reprise : {}", kind, e);
+                    continue;
                 }
-                Err(e) => warn!("Dimension « {} » de ce monde non reprise : {}", kind, e),
+            };
+            // (le point d'arrivée : le chunk enregistré le plus proche de l'origine)
+            let Some((cx, cz)) = chunks.iter().copied().min_by_key(|(x, z)| (*x as i64).pow(2) + (*z as i64).pow(2)) else { continue };
+            let info = crate::world::mojang::LevelInfo {
+                name: name.clone(),
+                generator: kind.to_string(),
+                seed,
+                spawn: (cx * 16 + 8, 64, cz * 16 + 8),
+                daylight_cycle: true,
+                weather_cycle: false,
+                protocol: self.cfg.protocol,
+                game_version: self.cfg.game_version.clone(),
+                linked: Some((own.clone(), dimension)),
+                ..Default::default()
+            };
+            match crate::world::mojang::write_level(&target, &info) {
+                Ok(()) => info!("Monde venu du jeu : sa dimension « {} » ({} chunks) devient le monde « {} », enregistré dans la base d'origine (ouvert au prochain démarrage, ou par /world load {})", kind, chunks.len(), name, name),
+                Err(e) => warn!("Monde « {} » non créé : {}", name, e),
             }
         }
         let _ = std::fs::write(&mark, "Le Nether et l'End du monde d'origine ont été repris une fois.\n");

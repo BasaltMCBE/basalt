@@ -92,11 +92,7 @@ impl Server {
     /// Tient à jour, dans la base du monde, la copie au format du jeu des entités des régions
     /// en mémoire. Un chunk n'est réécrit que si ses entités ont changé.
     pub(super) fn export_actors(&mut self, live: &HashMap<(i32, i32), Vec<MobRecord>>) {
-        let Some(store) = self.world.db_store().cloned().filter(|s| s.native) else { return };
-        let mut next = match self.mob_store.next_actor {
-            Some(n) => n,
-            None => store.next_actor(),
-        };
+        let Some(store) = self.world.db_store().cloned().filter(|s| s.exports_actors()) else { return };
         // Tout ce qui se trouve dans chaque chunk : (description pour comparer, de quoi l'écrire)
         enum What {
             Mob(MobRecord),
@@ -151,8 +147,8 @@ impl Server {
             let actors: Vec<(u32, Vec<u8>)> = list
                 .iter()
                 .map(|(_, what)| {
-                    let number = next;
-                    next = next.wrapping_add(1).max(1);
+                    // (numéros communs à toutes les dimensions de la base)
+                    let number = store.reserve_actors(1);
                     let tag = match what {
                         What::Mob(r) => mob_nbt(r, number),
                         What::Item(name, count, damage, pos) => item_nbt(name, *count, *damage, *pos, number),
@@ -169,7 +165,6 @@ impl Server {
             }
             writes.push((chunk, actors));
         }
-        self.mob_store.next_actor = Some(next);
         if writes.is_empty() && stale_regions.is_empty() {
             return;
         }

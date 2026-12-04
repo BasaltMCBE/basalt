@@ -2785,12 +2785,7 @@ mod decorations {
             for cz in -40..40 {
                 let col = v.generate(&p, cx * 4, cz * 4);
                 for s in &col.sections {
-                    match s {
-                        super::super::generator::Section::Uniform(b) => {
-                            seen.insert(*b);
-                        }
-                        super::super::generator::Section::Mixed { palette, .. } => seen.extend(palette.iter().copied()),
-                    }
+                    seen.extend(s.palette().iter().copied());
                 }
             }
         }
