@@ -868,7 +868,8 @@ impl Server {
                     }
                 }
             }
-            _ => {}
+            // Bambou, varech, lianes, cacao, chorus, champignons, améthyste, coraux, éponge
+            _ => self.plant_tick(d, &name, state, (x, y, z)),
         }
     }
 

@@ -474,7 +474,7 @@ pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
         TileType::Skull => Box::new(SkullTile::default()),
         TileType::Banner => Box::new(BannerTile::default()),
         TileType::EnderChest => Box::new(GenericTile { kind }),
-        TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock => Box::new(super::holder::HolderTile::new(kind)),
+        TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock | TileType::ItemFrame => Box::new(super::holder::HolderTile::new(kind)),
         TileType::Other => return None,
     })
 }
@@ -503,13 +503,15 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::FlowerPot => "FlowerPot",
         TileType::Lectern => "Lectern",
         TileType::Noteblock => "Music",
+        TileType::ItemFrame => "ItemFrame",
         TileType::Other => "Other",
     }
 }
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 21] = [
+    const ALL: [TileType; 22] = [
+        TileType::ItemFrame,
         TileType::Noteblock,
         TileType::Jukebox,
         TileType::Campfire,

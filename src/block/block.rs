@@ -139,6 +139,8 @@ pub enum TileType {
     Lectern,
     /// Bloc musical : sa note (0 à 24)
     Noteblock,
+    /// Cadre (ou cadre lumineux) : l'objet qu'il montre et sa rotation
+    ItemFrame,
     /// Bloc qui a des données propres que le serveur ne gère pas encore en détail
     /// (lit, bannière, tête, pot de fleurs, balise, générateur…)
     Other,

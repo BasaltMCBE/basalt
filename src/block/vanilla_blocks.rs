@@ -398,6 +398,7 @@ impl VanillaBlocks {
             "campfire" | "soul_campfire" => Some(TileType::Campfire),
             "flower_pot" => Some(TileType::FlowerPot),
             "noteblock" => Some(TileType::Noteblock),
+            "frame" | "glow_frame" => Some(TileType::ItemFrame),
             _ => None,
         };
         if let Some(tile) = holder {

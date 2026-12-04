@@ -187,10 +187,12 @@ impl Server {
             return true; // à peine tendu : rien ne part
         }
         // Une flèche de moins (la seconde main d'abord), sauf en créatif
+        // (flèche à potion : sa variante est celle de la potion, plus un)
+        let tip = c.inv.offhand.slots.iter().chain(c.inv.main.slots.iter()).find(|s| !s.is_empty() && Some(s.id) == arrow).map(|s| s.meta).unwrap_or(0);
         if survival {
             let slot = c.inv.offhand.slots.iter_mut().chain(c.inv.main.slots.iter_mut()).find(|s| !s.is_empty() && Some(s.id) == arrow);
             match slot {
-                Some(_) if endless => {}
+                Some(_) if endless && tip == 0 => {}
                 Some(s) => {
                     s.count -= 1;
                     if s.count == 0 {
@@ -210,6 +212,10 @@ impl Server {
                 s.flame = bow.level(crate::item::enchant::FLAME) > 0;
                 s.punch = 0.6 * bow.level(crate::item::enchant::PUNCH) as f32;
                 s.archer = Some(*addr);
+                // (l'effet de la potion, pour un huitième de sa durée, comme dans le jeu)
+                if tip > 0 {
+                    s.tipped = crate::item::potion::potion_effects(tip - 1).first().map(|d| (d.0, d.1, (d.2 as u64 / 8).max(1)));
+                }
             }
         }
         self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("bow", eye, "", false, -1));

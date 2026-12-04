@@ -9,6 +9,11 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Plantes qui poussent d'elles-mêmes : bambou (jusqu'à 16 de haut, feuilles et tige épaissie), pousse de bambou, varech, lianes, cacao, fleur de chorus, lianes des grottes (avec baies lumineuses), lianes torses et pleureuses du Nether ; les champignons gagnent les coins sombres ; l'améthyste bourgeonnante fait naître et grandir ses bourgeons jusqu'à l'amas. Se coupe par `gameplay.crop-growth` (sauf champignons et améthyste).
+- Les coraux (blocs, plantes, éventails) meurent sans eau autour d'eux. Une éponge posée boit l'eau alentour (65 blocs, 6 de rayon) et devient mouillée.
+- Flèches à potion : huit flèches et une potion persistante à l'établi ; tirées à l'arc, elles donnent l'effet de la potion pour un huitième de sa durée.
+- Cadres et cadres lumineux : un objet s'y pose d'un clic droit, tourne d'un huitième de tour à chaque clic, et tombe d'un coup ; il est rendu quand on casse le cadre.
+- Masse : 6 de dégâts, et le coup écrasé en retombant (4 par bloc de chute pour les trois premiers, 2 pour les cinq suivants, 1 au-delà), qui amortit la chute.
 - Outils sur les blocs : la hache écorce les bûches, bois, tiges, hyphes et blocs de bambou ; sur le cuivre, elle ôte la cire ou gratte un stade d'oxydation. La pelle trace un chemin (herbe, terre, mycélium, podzol) et éteint un feu de camp. Le rayon de miel cire le cuivre. Le cuivre (blocs, dalles, escaliers, portes, trappes, grilles, ampoules, coffres, lanternes, paratonnerres…) s'oxyde de lui-même, plus lentement près d'un cuivre plus jeune, comme dans le jeu.
 - Élytres : le vol plané est accepté (contrôle des déplacements et du vol, pas de dégâts de chute en vol), montré aux autres joueurs, et use les élytres d'un point par seconde ; usées, elles cessent de porter. Une fusée utilisée en vol pousse le joueur dans le sens du regard pendant sa combustion.
 - Totem d'immortalité : tenu en main ou en seconde main, il sauve d'une mort (sauf le vide et `/kill`), avec un demi-cœur, régénération II, absorption II et résistance au feu.
