@@ -349,6 +349,8 @@ pub enum Section {
     Uniform(u32),
     /// Palette (256 blocs au plus) et indices (x << 8 | z << 4 | y)
     Mixed { palette: Vec<u32>, index: Box<[u8; 4096]> },
+    /// Plus de 256 blocs différents (rare : un sous-chunk de monde du jeu très chargé)
+    Wide { palette: Vec<u32>, index: Box<[u16; 4096]> },
 }
 
 impl Section {
@@ -357,6 +359,41 @@ impl Section {
         match self {
             Section::Uniform(b) => *b,
             Section::Mixed { palette, index } => palette[index[(x << 8) | (z << 4) | y] as usize],
+            Section::Wide { palette, index } => palette.get(index[(x << 8) | (z << 4) | y] as usize).copied().unwrap_or(0),
+        }
+    }
+
+    /// Les blocs différents de la section.
+    pub fn palette(&self) -> &[u32] {
+        match self {
+            Section::Uniform(b) => std::slice::from_ref(b),
+            Section::Mixed { palette, .. } | Section::Wide { palette, .. } => palette,
+        }
+    }
+
+    /// Section à partir de ses 4096 blocs (x << 8 | z << 4 | y), avec la palette la plus
+    /// petite qui les contient tous.
+    pub fn from_cells(blocks: &[u32]) -> Section {
+        let mut palette: Vec<u32> = Vec::new();
+        let mut slots: std::collections::HashMap<u32, u16> = std::collections::HashMap::new();
+        let mut wide = Box::new([0u16; 4096]);
+        for (i, b) in blocks.iter().enumerate().take(4096) {
+            wide[i] = *slots.entry(*b).or_insert_with(|| {
+                palette.push(*b);
+                (palette.len() - 1) as u16
+            });
+        }
+        match palette.len() {
+            0 => Section::Uniform(0),
+            1 => Section::Uniform(palette[0]),
+            n if n <= 256 => {
+                let mut index = Box::new([0u8; 4096]);
+                for (slot, w) in index.iter_mut().zip(wide.iter()) {
+                    *slot = *w as u8;
+                }
+                Section::Mixed { palette, index }
+            }
+            _ => Section::Wide { palette, index: wide },
         }
     }
 }
@@ -408,16 +445,36 @@ impl Column {
             }
             *section = Section::Mixed { palette: vec![b], index: Box::new([0u8; 4096]) };
         }
-        let Section::Mixed { palette, index } = section else { return false };
-        let i = match palette.iter().position(|p| *p == state) {
-            Some(i) => i,
-            None if palette.len() < 256 => {
-                palette.push(state);
-                palette.len() - 1
+        // Palette pleine : la section passe aux indices sur deux octets
+        if let Section::Mixed { palette, index } = section {
+            if palette.len() >= 256 && !palette.contains(&state) {
+                let mut wide = Box::new([0u16; 4096]);
+                for (w, i) in wide.iter_mut().zip(index.iter()) {
+                    *w = *i as u16;
+                }
+                *section = Section::Wide { palette: std::mem::take(palette), index: wide };
             }
-            None => return false,
-        };
-        index[cell] = i as u8;
+        }
+        match section {
+            Section::Mixed { palette, index } => {
+                let i = palette.iter().position(|p| *p == state).unwrap_or_else(|| {
+                    palette.push(state);
+                    palette.len() - 1
+                });
+                index[cell] = i as u8;
+            }
+            Section::Wide { palette, index } => {
+                let i = palette.iter().position(|p| *p == state).unwrap_or_else(|| {
+                    palette.push(state);
+                    palette.len() - 1
+                });
+                if i > u16::MAX as usize {
+                    return false;
+                }
+                index[cell] = i as u16;
+            }
+            Section::Uniform(_) => return false,
+        }
         true
     }
 
