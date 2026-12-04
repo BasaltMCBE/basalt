@@ -2510,8 +2510,8 @@ impl Server {
 
     pub(super) fn populate_chunks(&mut self) {
         self.spawners_tick();
-        if self.world.generator().kind == crate::world::generator::Kind::End {
-            return self.populate_end();
+        if self.other_dimension() {
+            return self.populate_structures();
         }
         if !self.cfg.spawn_animals || self.other_dimension() {
             return;
@@ -2616,9 +2616,10 @@ impl Server {
         }
     }
 
-    /// Dans l'End : les shulkers des cités, posés une fois pour toutes quand un joueur
-    /// découvre leur chunk (ils ne disparaissent pas d'eux-mêmes).
-    fn populate_end(&mut self) {
+    /// Dans l'End et au Nether : les habitants des structures (shulkers des cités, piglins,
+    /// brutes et hoglins des bastions), posés une fois pour toutes quand un joueur découvre
+    /// leur chunk (ils ne disparaissent pas d'eux-mêmes).
+    fn populate_structures(&mut self) {
         if !self.cfg.spawn_monsters {
             return;
         }
@@ -2641,11 +2642,12 @@ impl Server {
                     budget -= 1;
                     region.populated.insert((cx, cz));
                     region.dirty = true;
-                    for (x, y, z) in self.world.generator().end_shulkers(cx, cz) {
+                    for ((x, y, z), id) in self.world.generator().structure_mobs(cx, cz) {
                         if self.mobs.len() >= MAX_MOBS {
                             break;
                         }
-                        self.add_mob(Species::Shulker, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                        let Some(species) = Species::from_id(id) else { continue };
+                        self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
                     }
                 }
             }
@@ -5140,16 +5142,14 @@ impl Server {
                 let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
                 let far = 24.0 + self.mob_rng.unit() as f32 * 24.0;
                 let (x, z) = ((px + angle.cos() * far).floor() as i32, (pz + angle.sin() * far).floor() as i32);
-                // (près d'une forteresse du Nether : un essai sur ses ponts, où vivent blazes et
-                // wither squelettes)
-                let bridge = if elsewhere && attempt == 0 { self.world.generator().fortress_near(px.floor() as i32, pz.floor() as i32) } else { None };
-                if let Some((fx, fz)) = bridge {
-                    use crate::world::generator::{FORTRESS_ARM, FORTRESS_Y};
-                    let along = self.mob_rng.below(2 * FORTRESS_ARM as u32 + 1) as i32 - FORTRESS_ARM;
-                    let (bx, bz) = if self.mob_rng.below(2) == 0 { (fx + along, fz) } else { (fx, fz + along) };
-                    let d2 = nearest2((bx as f32, FORTRESS_Y as f32, bz as f32));
-                    if d2 >= 20.0 * 20.0 && d2 <= 72.0 * 72.0 && self.mob_free(bx, FORTRESS_Y + 1, bz) && self.mob_free(bx, FORTRESS_Y + 2, bz) && !self.mob_free(bx, FORTRESS_Y, bz) {
-                        spot = Some((bx, FORTRESS_Y + 1, bz));
+                // (près d'une forteresse du Nether : un essai sur ses ponts et dans ses salles,
+                // où vivent blazes et wither squelettes)
+                let pick = self.mob_rng.next() as u32;
+                let floor = if elsewhere && attempt == 0 { self.world.generator().fortress_floor(px.floor() as i32, pz.floor() as i32, pick) } else { None };
+                if let Some((bx, by, bz)) = floor {
+                    let d2 = nearest2((bx as f32, by as f32, bz as f32));
+                    if d2 >= 20.0 * 20.0 && d2 <= 72.0 * 72.0 && self.mob_free(bx, by, bz) && self.mob_free(bx, by + 1, bz) && !self.mob_free(bx, by - 1, bz) {
+                        spot = Some((bx, by, bz));
                         break;
                     }
                 }

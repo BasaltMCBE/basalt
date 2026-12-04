@@ -18,6 +18,7 @@ pub mod relink;
 pub mod light;
 pub mod liquid;
 pub mod end;
+pub mod nether;
 pub mod structures;
 pub mod templates;
 pub mod vanilla;
@@ -409,6 +410,9 @@ pub struct World {
     foreign_tiles: HashMap<(i32, i32), Vec<u8>>,
     /// Données attachées aux blocs : contenu des coffres, état des fours, texte des panneaux
     pub tiles: crate::tile::TileMap,
+    /// Portails du Nether connus de ce monde (un bloc de chacun) : allumés par un joueur, ou
+    /// ouverts par le serveur à l'arrivée d'un voyageur. Enregistrés dans `portails.txt`.
+    pub portals: HashSet<(i32, i32, i32)>,
     pub air: u32,
     #[cfg(test)]
     stone: u32,
@@ -443,6 +447,7 @@ impl World {
             tile_chunks: HashMap::new(),
             foreign_tiles: HashMap::new(),
             tiles: crate::tile::TileMap::new(),
+            portals: HashSet::new(),
             air,
             #[cfg(test)]
             stone: block_hash("minecraft:stone"),
