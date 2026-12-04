@@ -1362,6 +1362,7 @@ impl Vanilla {
         let mut chests = Vec::new();
         let mut beds = Vec::new();
         let mut bells = Vec::new();
+        let mut spawners = Vec::new();
         let plans = super::structures::near(self, p, &self.structures, cx, cz);
         // Arbres du terrain qui poussent dans une structure : abattus avant de la poser
         if plans.iter().any(|plan| !plan.clear_in(cx, cz).is_empty()) {
@@ -1394,6 +1395,7 @@ impl Vanilla {
             chests.extend_from_slice(plan.chests_in(cx, cz));
             beds.extend_from_slice(plan.beds_in(cx, cz));
             bells.extend_from_slice(plan.bells_in(cx, cz));
+            spawners.extend_from_slice(plan.spawners_in(cx, cz));
         }
 
         // Blocs de structure sous l'eau qui n'ont pas pris la place de l'eau (enfoncés dans
@@ -1515,6 +1517,7 @@ impl Vanilla {
         column.chests = chests;
         column.beds = beds;
         column.bells = bells;
+        column.spawners = spawners;
         column.wet = wet;
         column
     }
@@ -2205,6 +2208,12 @@ impl Plant {
                     for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         put(x + dx, y, z + dz, log, true);
                     }
+                }
+                // Un chêne pâle sur douze cache un cœur de grinceur dans son tronc, entre deux
+                // bûches (choisi d'après sa place : le reste de la forêt ne change pas)
+                let h = (x as i64).wrapping_mul(73_856_093) ^ (z as i64).wrapping_mul(19_349_663);
+                if self.kind == Tree::PaleOak && h.rem_euclid(12) == 0 {
+                    put(x, base + 2, z, named("creaking_heart[creaking_heart_state=dormant,natural=1]"), true);
                 }
                 // Sur une pente, les colonnes du tronc plus basses descendent jusqu'au sol
                 for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {

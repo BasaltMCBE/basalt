@@ -292,6 +292,8 @@ pub const FLAG_CAN_POWER_JUMP: i64 = 1 << 45;
 pub const FLAG_RIDING: i64 = 1 << 2;
 /// Données d'entité du cavalier : position du siège sur la monture
 pub const META_SEAT_POSITION: u32 = 56;
+/// Ouverture de la coquille du shulker (0 fermé à 100 grand ouvert)
+pub const META_PEEK: u32 = 64;
 
 /// Événements d'entité propres aux animaux (ActorEvent)
 pub const EVENT_EAT_GRASS: u8 = 10;
@@ -435,6 +437,17 @@ pub fn level_event(event: i32, pos: (f32, f32, f32), data: i32) -> Vec<u8> {
 /// BlockActorData : les données d'un bloc changent (ici une cloche qui se met à sonner).
 pub const ID_BLOCK_ACTOR_DATA: u32 = 56;
 
+/// ItemFrameDropItem : le joueur frappe un cadre pour en retirer l'objet.
+pub const ID_ITEM_FRAME_DROP_ITEM: u32 = 71;
+/// Position du cadre frappé.
+pub fn read_item_frame_drop(body: &[u8]) -> Option<(i32, i32, i32)> {
+    let mut at = 0;
+    let x = super::codec::read_vari32(body, &mut at)?;
+    let y = super::codec::read_varu32(body, &mut at)? as i32;
+    let z = super::codec::read_vari32(body, &mut at)?;
+    Some((x, y, z))
+}
+
 /// BlockEvent : un bloc s'anime chez le joueur. Pour un coffre : sorte 1, donnée 1 (le
 /// couvercle s'ouvre) ou 0 (il se referme).
 pub const ID_BLOCK_EVENT: u32 = 26;
@@ -520,6 +533,8 @@ pub const LEVEL_EVENT_SOUND_GHAST_FIREBALL: i32 = 1008;
 pub const LEVEL_EVENT_SOUND_ORB: i32 = 1051;
 /// Le bruit d'une enclume qui vient de servir.
 pub const LEVEL_EVENT_SOUND_ANVIL_USED: i32 = 1021;
+/// Le spectre du grand gardien devant les yeux du joueur maudit (son cri compris)
+pub const LEVEL_EVENT_GUARDIAN_CURSE: i32 = 2006;
 /// Le bruit d'une enclume qui casse.
 pub const LEVEL_EVENT_SOUND_ANVIL_BROKEN: i32 = 1020;
 /// Valeur d'une orbe d'expérience (donnée d'entité, entier)
@@ -561,6 +576,25 @@ pub const ID_SYNC_ACTOR_PROPERTY: u32 = 165;
 /// SyncActorProperty : annonce au jeu, à l'entrée, la propriété « état » du tatou (déroulé,
 /// enroulé…). Disposition relevée auprès du serveur officiel 1.26.65 (étiquettes NBT du réseau).
 pub fn actor_property_armadillo() -> Vec<u8> {
+    actor_property_enums("minecraft:armadillo", &[("minecraft:armadillo_state", &["unrolled", "rolled_up", "rolled_up_peeking", "rolled_up_relaxing", "rolled_up_unrolling"])])
+}
+
+/// Les autres entités dont l'état passe par des propriétés énumérées, dans l'ordre de leurs
+/// numéros (ceux que donnent `add_actor_with` et `set_actor_property`) : le grinceur (son état),
+/// le golem de cuivre (son oxydation, ce qu'il fait au coffre). Valeurs des fiches du jeu.
+pub fn actor_properties_more() -> Vec<Vec<u8>> {
+    vec![
+        actor_property_enums("minecraft:creaking", &[("minecraft:creaking_state", &["neutral", "hostile_observed", "hostile_unobserved", "twitching", "crumbling"])]),
+        actor_property_enums(
+            "minecraft:copper_golem",
+            &[("minecraft:oxidation_level", &["unoxidized", "exposed", "weathered", "oxidized"]), ("minecraft:chest_interaction", &["none", "take", "take_fail", "put", "put_fail"])],
+        ),
+    ]
+}
+
+/// SyncActorProperty pour une entité dont les propriétés sont des énumérations (même
+/// disposition que celle du tatou, relevée auprès du serveur officiel).
+pub fn actor_property_enums(entity: &str, properties: &[(&str, &[&str])]) -> Vec<u8> {
     let mut w = W::default();
     let named = |w: &mut W, tag: u8, name: &str| {
         w.u8(tag);
@@ -569,21 +603,22 @@ pub fn actor_property_armadillo() -> Vec<u8> {
     named(&mut w, 10, "");
     named(&mut w, 9, "properties");
     w.u8(10);
-    w.vari32(1);
-    named(&mut w, 9, "enum");
-    w.u8(8);
-    let states = ["unrolled", "rolled_up", "rolled_up_peeking", "rolled_up_relaxing", "rolled_up_unrolling"];
-    w.vari32(states.len() as i32);
-    for state in states {
-        w.string(state);
+    w.vari32(properties.len() as i32);
+    for (name, states) in properties {
+        named(&mut w, 9, "enum");
+        w.u8(8);
+        w.vari32(states.len() as i32);
+        for state in states.iter() {
+            w.string(state);
+        }
+        named(&mut w, 8, "name");
+        w.string(name);
+        named(&mut w, 3, "type");
+        w.vari32(3); // une énumération
+        w.u8(0);
     }
-    named(&mut w, 8, "name");
-    w.string("minecraft:armadillo_state");
-    named(&mut w, 3, "type");
-    w.vari32(3); // une énumération
-    w.u8(0);
     named(&mut w, 8, "type");
-    w.string("minecraft:armadillo");
+    w.string(entity);
     w.u8(0);
     w.0
 }

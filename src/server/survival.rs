@@ -220,6 +220,32 @@ impl Server {
         Some((name, food))
     }
 
+    /// Fruit de chorus mangé : le joueur est emporté au hasard jusqu'à huit blocs alentour,
+    /// sur un sol libre (seize essais, comme dans le jeu ; il reste sur place si aucun ne va).
+    pub(super) fn chorus_teleport(&mut self, addr: &SocketAddr) {
+        let Some(from) = self.clients.get(addr).map(|c| c.pos) else { return };
+        let feet = (from.0, from.1 - player_eye_height(), from.2);
+        for _ in 0..16 {
+            let x = (feet.0 + self.mob_rng.below(17) as f32 - 8.0).floor() as i32;
+            let z = (feet.2 + self.mob_rng.below(17) as f32 - 8.0).floor() as i32;
+            let top = (feet.1 + 8.0).floor() as i32;
+            // Le premier sol en descendant, avec deux blocs libres au-dessus
+            let landing = (((feet.1 - 8.0).floor() as i32).max(crate::world::MIN_Y)..=top).rev().find(|&y| {
+                let free = |y: i32| !self.blocks_movement(self.world.get(x, y, z));
+                self.blocks_movement(self.world.get(x, y - 1, z)) && free(y) && free(y + 1)
+            });
+            let Some(y) = landing else { continue };
+            let to = (x as f32 + 0.5, y as f32 + player_eye_height(), z as f32 + 0.5);
+            self.send_near(from, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", from, "", false, -1));
+            self.teleport(addr, to);
+            self.send_near(to, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", to, "", false, -1));
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.fall_peak = None;
+            }
+            return;
+        }
+    }
+
     /// Bouton relâché, ou autre objet pris en main : le repas en cours est abandonné.
     pub(super) fn stop_eating(&mut self, addr: &SocketAddr) {
         let tick = self.tick;
@@ -292,6 +318,12 @@ impl Server {
         self.send_inventory(addr);
         self.show_held(addr);
         self.burp(addr);
+        if short == "ominous_bottle" {
+            self.drink_ominous(addr, variant);
+        }
+        if short == "chorus_fruit" {
+            self.chorus_teleport(addr);
+        }
         for (effect, level, ticks) in doses {
             self.give_effect(addr, effect, level, ticks as u64, true);
         }

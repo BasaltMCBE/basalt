@@ -12,6 +12,11 @@
 use super::*;
 
 mod bees;
+mod boss;
+mod kin;
+mod raids;
+pub(super) use kin::{Ext, KinWorld};
+pub(super) use raids::Raid;
 use crate::world::generator::Rng;
 use crate::world::vanilla::B;
 use super::spawn_rules::Place;
@@ -122,6 +127,25 @@ pub(super) enum Species {
     Evoker,
     Bogged,
     Warden,
+    /// Arrivées plus tard dans le jeu (voir `mobs/kin.rs` et les modules voisins)
+    Guardian,
+    ElderGuardian,
+    Shulker,
+    Breeze,
+    Vex,
+    Creaking,
+    CopperGolem,
+    HappyGhast,
+    Nautilus,
+    ZombieNautilus,
+    CamelHusk,
+    Parched,
+    SulfurCube,
+    /// Les deux boss (voir `mobs/boss.rs`)
+    Wither,
+    EnderDragon,
+    /// Cristal de l'End (pas une créature : une entité immobile qui soigne le dragon)
+    EndCrystal,
 }
 
 /// Basalt sait-il faire vivre cette créature du jeu (`minecraft:cow`) ?
@@ -196,11 +220,13 @@ const BEE_GROW: [(&str, f32); 28] = {
     out
 };
 /// Vie d'un loup sauvage, puis apprivoisé (celles du jeu)
+/// Ce qui attire le nautile (« behavior.tempt » de sa fiche : poissons et seaux de poisson)
+const NAUTILUS_FOOD: [&str; 8] = ["pufferfish", "cod", "salmon", "tropical_fish", "cooked_cod", "cooked_salmon", "pufferfish_bucket", "cod_bucket"];
 const WOLF_WILD_HEALTH: f32 = 8.0;
 const WOLF_TAMED_HEALTH: f32 = 40.0;
 
 impl Species {
-    const ALL: [Species; 73] = [
+    const ALL: [Species; 89] = [
         Species::Cow,
         Species::Pig,
         Species::Sheep,
@@ -274,6 +300,22 @@ impl Species {
         Species::Evoker,
         Species::Bogged,
         Species::Warden,
+        Species::Guardian,
+        Species::ElderGuardian,
+        Species::Shulker,
+        Species::Breeze,
+        Species::Vex,
+        Species::Creaking,
+        Species::CopperGolem,
+        Species::HappyGhast,
+        Species::Nautilus,
+        Species::ZombieNautilus,
+        Species::CamelHusk,
+        Species::Parched,
+        Species::SulfurCube,
+        Species::Wither,
+        Species::EnderDragon,
+        Species::EndCrystal,
     ];
 
     /// Monstre : (dégâts d'un coup, distance à laquelle il repère un joueur, son nom dans le
@@ -311,6 +353,18 @@ impl Species {
             Species::Evoker => Some((0.0, 16.0, "un évocateur")),
             Species::Bogged => Some((2.0, 16.0, "un squelette des marais")),
             Species::Warden => Some((30.0, 24.0, "un warden")),
+            // (le rayon du gardien : voir `guardian_think` ; ses dégâts au contact sont ceux de ses piquants)
+            Species::Guardian => Some((6.0, 16.0, "un gardien")),
+            Species::ElderGuardian => Some((8.0, 16.0, "un grand gardien")),
+            Species::Shulker => Some((4.0, 16.0, "un shulker")),
+            Species::Breeze => Some((1.0, 16.0, "un breeze")),
+            Species::Vex => Some((3.0, 16.0, "un vex")),
+            Species::Creaking => Some((3.0, 24.0, "un grinceur")),
+            Species::ZombieNautilus => Some((3.0, 16.0, "un nautile zombie")),
+            Species::Parched => Some((2.0, 16.0, "un desséché")),
+            Species::Wither => Some((5.0, 64.0, "le Wither")),
+            Species::EnderDragon => Some((10.0, 150.0, "l'Ender Dragon")),
+            Species::Nautilus => Some((3.0, 16.0, "un nautile")),
             // Neutres : ils ne répondent qu'aux coups (voir `neutral`)
             Species::PolarBear => Some((6.0, 16.0, "un ours polaire")),
             Species::Bee => Some((2.0, 16.0, "une abeille")),
@@ -321,13 +375,17 @@ impl Species {
 
     /// Prend feu au soleil, comme le zombie et le squelette du jeu.
     fn burns(self) -> bool {
-        matches!(self, Species::Zombie | Species::Skeleton | Species::Stray | Species::Drowned | Species::ZombieVillager | Species::Phantom | Species::Bogged)
+        matches!(self, Species::Zombie | Species::Skeleton | Species::Stray | Species::Drowned | Species::ZombieVillager | Species::Phantom | Species::Bogged | Species::ZombieNautilus)
     }
 
     /// Tireur : (projectile, dégâts, ticks entre deux tirs, portée en blocs).
     fn ranged(self) -> Option<(&'static str, f32, u32, f32)> {
         match self {
             Species::Skeleton | Species::Stray | Species::Bogged => Some(("minecraft:arrow", 3.0, 60, 15.0)),
+            // (le desséché tire des flèches de faiblesse : voir `Shot::tipped`)
+            Species::Parched => Some(("minecraft:arrow", 3.0, 60, 15.0)),
+            // (la charge de vent du breeze : un coup léger et une rafale qui repousse)
+            Species::Breeze => Some(("minecraft:breeze_wind_charge_projectile", 1.0, 40, 16.0)),
             Species::Pillager => Some(("minecraft:arrow", 4.0, 50, 8.0)),
             Species::Witch => Some(("minecraft:splash_potion", 0.0, 60, 10.0)),
             Species::Blaze => Some(("minecraft:small_fireball", 5.0, 30, 48.0)),
@@ -358,6 +416,9 @@ impl Species {
             Species::Bee => Some(0.15),
             Species::Parrot => Some(0.12),
             Species::Allay => Some(0.1),
+            // (« flying_speed » des fiches du jeu ; le vex traverse les murs, voir `fly_physics`)
+            Species::Vex => Some(0.2),
+            Species::HappyGhast => Some(0.09),
             _ => None,
         }
     }
@@ -374,13 +435,18 @@ impl Species {
             Species::Dolphin => Some(0.2),
             Species::Axolotl => Some(0.06),
             Species::Tadpole => Some(0.05),
+            // (« underwater_movement » des fiches du jeu)
+            Species::Guardian => Some(0.12),
+            Species::ElderGuardian => Some(0.1),
+            Species::Nautilus => Some(0.12),
+            Species::ZombieNautilus => Some(0.1),
             _ => None,
         }
     }
 
     /// Neutre : il ne s'en prend qu'au joueur qui l'a frappé (l'enderman).
     fn neutral(self) -> bool {
-        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin)
+        matches!(self, Species::Enderman | Species::ZombifiedPiglin | Species::PolarBear | Species::Bee | Species::Dolphin | Species::Nautilus)
     }
 
     /// Points d'armure naturels (ceux du jeu) : chaque point retire 4 % des dégâts reçus.
@@ -388,6 +454,7 @@ impl Species {
         match self {
             Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager => 2,
             Species::WitherSkeleton => 4,
+            Species::Wither => 4,
             _ => 0,
         }
     }
@@ -411,7 +478,8 @@ impl Species {
             Species::Pillager => Some("minecraft:crossbow"),
             Species::Piglin | Species::ZombifiedPiglin => Some("minecraft:golden_sword"),
             Species::PiglinBrute => Some("minecraft:golden_axe"),
-            Species::Bogged => Some("minecraft:bow"),
+            Species::Bogged | Species::Parched => Some("minecraft:bow"),
+            Species::Vex => Some("minecraft:iron_sword"),
             _ => None,
         }
     }
@@ -486,6 +554,22 @@ impl Species {
             Species::ZombifiedPiglin => "minecraft:zombie_pigman",
             Species::Hoglin => "minecraft:hoglin",
             Species::Zoglin => "minecraft:zoglin",
+            Species::Guardian => "minecraft:guardian",
+            Species::ElderGuardian => "minecraft:elder_guardian",
+            Species::Shulker => "minecraft:shulker",
+            Species::Breeze => "minecraft:breeze",
+            Species::Vex => "minecraft:vex",
+            Species::Creaking => "minecraft:creaking",
+            Species::CopperGolem => "minecraft:copper_golem",
+            Species::HappyGhast => "minecraft:happy_ghast",
+            Species::Nautilus => "minecraft:nautilus",
+            Species::ZombieNautilus => "minecraft:zombie_nautilus",
+            Species::CamelHusk => "minecraft:camel_husk",
+            Species::Parched => "minecraft:parched",
+            Species::SulfurCube => "minecraft:sulfur_cube",
+            Species::Wither => "minecraft:wither",
+            Species::EnderDragon => "minecraft:ender_dragon",
+            Species::EndCrystal => "minecraft:ender_crystal",
             Species::MagmaCube => "minecraft:magma_cube",
             Species::Endermite => "minecraft:endermite",
             Species::Ravager => "minecraft:ravager",
@@ -493,6 +577,17 @@ impl Species {
             Species::Bogged => "minecraft:bogged",
             Species::Warden => "minecraft:warden",
         }
+    }
+    /// L'espèce que fait naître cet œuf d'apparition (« cow_spawn_egg »).
+    pub(super) fn from_egg(item: &str) -> Option<Species> {
+        let base = item.trim_start_matches("minecraft:").strip_suffix("_spawn_egg")?;
+        let id = match base {
+            "evoker" => "evocation_illager",
+            "tropical_fish" => "tropicalfish",
+            "end_crystal" => "ender_crystal",
+            other => other,
+        };
+        Species::from_id(&format!("minecraft:{}", id))
     }
     fn from_id(s: &str) -> Option<Species> {
         if s == "minecraft:villager" {
@@ -509,7 +604,7 @@ impl Species {
     }
     /// Monture apprivoisée d'emblée (« is_tamed » des fiches du jeu) : il suffit de la seller
     fn born_tame(self) -> bool {
-        matches!(self, Species::Camel | Species::SkeletonHorse | Species::ZombieHorse)
+        matches!(self, Species::Camel | Species::SkeletonHorse | Species::ZombieHorse | Species::CamelHusk)
     }
     /// S'apprivoise avant de se reproduire (montures, loup)
     fn tameable(self) -> bool {
@@ -530,7 +625,7 @@ impl Species {
     }
     /// Se dirige au clavier une fois apprivoisée et sellée (pas le lama)
     fn steerable(self) -> bool {
-        matches!(self, Species::Horse | Species::Donkey | Species::Mule | Species::Camel | Species::SkeletonHorse | Species::ZombieHorse)
+        matches!(self, Species::Horse | Species::Donkey | Species::Mule | Species::Camel | Species::SkeletonHorse | Species::ZombieHorse | Species::CamelHusk | Species::Nautilus | Species::ZombieNautilus | Species::HappyGhast)
     }
     /// Patience maximale au dressage (« max_temper » du jeu)
     fn max_temper(self) -> u32 {
@@ -558,7 +653,10 @@ impl Species {
             Species::Pig => (0.0, 1.83, 0.0),
             // (sièges du jeu : 1,7 pour l'arpenteur, 1,905 et un peu en avant pour le dromadaire)
             Species::Strider => (0.0, 2.9, -0.2),
-            Species::Camel => (0.0, 3.1, 0.5),
+            Species::Camel | Species::CamelHusk => (0.0, 3.1, 0.5),
+            // (sièges du jeu : 0,925 pour le nautile, 3,8 et en avant pour le happy ghast)
+            Species::Nautilus | Species::ZombieNautilus => (0.0, 2.125, 0.0),
+            Species::HappyGhast => (0.0, 5.0, 1.7),
             _ => (0.0, 2.3, -0.2),
         }
     }
@@ -604,6 +702,23 @@ impl Species {
             Species::Evoker => 24.0,
             Species::Bogged => 16.0,
             Species::Warden => 500.0,
+            Species::Guardian => 30.0,
+            Species::ElderGuardian => 80.0,
+            Species::Shulker => 30.0,
+            Species::Breeze => 30.0,
+            Species::Vex => 14.0,
+            // (le grinceur né d'un cœur ne craint pas les coups : voir `creaking_hit`)
+            Species::Creaking => 1.0,
+            Species::CopperGolem => 12.0,
+            Species::HappyGhast => 20.0,
+            Species::Nautilus | Species::ZombieNautilus => 15.0,
+            Species::CamelHusk => 32.0,
+            Species::Parched => 16.0,
+            // (adulte ; le petit en a 4)
+            Species::SulfurCube => 8.0,
+            Species::Wither => 600.0,
+            Species::EnderDragon => 200.0,
+            Species::EndCrystal => 1.0,
             Species::Cow | Species::Pig | Species::Mooshroom | Species::Goat | Species::Cat => 10.0,
             Species::Sheep => 8.0,
             Species::Chicken => 4.0,
@@ -667,6 +782,21 @@ impl Species {
             Species::Evoker => (0.6, 1.9),
             Species::Bogged => (0.6, 1.9),
             Species::Warden => (0.9, 2.9),
+            Species::Guardian => (0.85, 0.85),
+            Species::ElderGuardian => (1.99, 1.99),
+            Species::Shulker => (1.0, 1.0),
+            Species::Breeze => (0.6, 1.77),
+            Species::Vex => (0.4, 0.8),
+            Species::Creaking => (0.9, 2.7),
+            Species::CopperGolem => (0.6, 0.98),
+            Species::HappyGhast => (4.0, 4.0),
+            Species::Nautilus | Species::ZombieNautilus => (0.875, 0.95),
+            Species::CamelHusk => (1.7, 2.375),
+            Species::Parched => (0.6, 1.9),
+            Species::SulfurCube => (0.98, 0.98),
+            Species::Wither => (1.0, 3.0),
+            Species::EnderDragon => (13.0, 4.0),
+            Species::EndCrystal => (2.0, 2.0),
             Species::Cow | Species::Mooshroom | Species::Goat => (0.9, 1.3),
             Species::Pig => (0.9, 0.9),
             Species::Sheep => (0.9, 1.3),
@@ -712,6 +842,9 @@ impl Species {
             (Species::Pufferfish, false) => 1.2,
             (Species::TropicalFish, false) => 1.3,
             (Species::WitherSkeleton, false) => 1.2,
+            // (le petit du happy ghast, le « ghastling », est un modèle réduit à 0,2375)
+            (Species::HappyGhast, true) => 0.2375,
+            (Species::CamelHusk, true) => 0.45,
             (_, true) => 0.5,
             (_, false) => 1.0,
         }
@@ -745,6 +878,15 @@ impl Species {
             Species::Evoker => 0.3,
             Species::Bogged => 0.25,
             Species::Warden => 0.3,
+            Species::Guardian => 0.12,
+            Species::ElderGuardian => 0.3,
+            Species::Shulker => 0.0,
+            Species::Breeze => 0.3,
+            Species::Creaking => 0.4,
+            Species::CopperGolem => 0.2,
+            Species::Nautilus | Species::ZombieNautilus => 0.15,
+            Species::CamelHusk => 0.09,
+            Species::SulfurCube => 0.35,
             Species::Rabbit | Species::Wolf | Species::Cat | Species::Spider | Species::CaveSpider | Species::Enderman => 0.3,
             Species::Vindicator | Species::Pillager => 0.35,
             Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager => 0.23,
@@ -772,6 +914,8 @@ impl Species {
             Species::Hoglin => (0.4, 1.0, 1.0, 1.0),
             Species::Piglin => (0.6, 1.1, 1.0, 1.0),
             Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Bee | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Axolotl | Species::SnowGolem | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => (0.8, 1.25, 1.0, 1.0),
+            Species::CamelHusk => (2.0, 4.0, 2.5, 1.1),
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::HappyGhast | Species::Nautilus | Species::ZombieNautilus | Species::Parched | Species::SulfurCube | Species::Wither | Species::EnderDragon | Species::EndCrystal => (0.8, 1.25, 1.25, 1.0),
             Species::Cow | Species::Mooshroom | Species::Sheep => (0.8, 1.25, 1.25, 1.1),
             Species::Pig => (1.0, 1.25, 1.2, 1.1),
             Species::Chicken => (1.0, 1.5, 1.0, 1.1),
@@ -800,6 +944,11 @@ impl Species {
             Species::ZombieHorse => &["red_mushroom"],
             Species::Axolotl => &["tropical_fish_bucket"],
             Species::Bee => &BEE_FLOWERS,
+            Species::HappyGhast => &["snowball"],
+            Species::Nautilus | Species::ZombieNautilus => &NAUTILUS_FOOD,
+            Species::CamelHusk => &["rabbit_foot"],
+            Species::SulfurCube => &["slime_ball"],
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Parched | Species::Wither | Species::EnderDragon | Species::EndCrystal => &[],
             Species::PolarBear | Species::SnowGolem | Species::SkeletonHorse | Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Piglin | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Hoglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => &[],
             Species::Cow | Species::Sheep | Species::Mooshroom | Species::Goat => &["wheat"],
             Species::Pig => &["carrot", "potato", "beetroot"],
@@ -825,6 +974,9 @@ impl Species {
             Species::Strider => &["warped_fungus"],
             Species::Hoglin => &["crimson_fungus"],
             Species::Tadpole | Species::ZombieHorse => &[],
+            // (le happy ghast et le cube de soufre grandissent, ils ne se reproduisent pas)
+            Species::HappyGhast | Species::SulfurCube | Species::ZombieNautilus | Species::CamelHusk => &[],
+            Species::Nautilus => &["pufferfish", "cod", "salmon", "tropical_fish"],
             other => other.tempt(),
         }
     }
@@ -844,6 +996,10 @@ impl Species {
             Species::Hoglin => &[("crimson_fungus", 0.1)],
             Species::Axolotl => &[("tropical_fish_bucket", 0.1)],
             Species::Bee => &BEE_GROW,
+            Species::HappyGhast => &[("snowball", 0.1)],
+            Species::Nautilus => &[("pufferfish", 0.1), ("cod", 0.1), ("salmon", 0.1), ("tropical_fish", 0.1)],
+            Species::SulfurCube => &[("slime_ball", 0.1)],
+            Species::Guardian | Species::ElderGuardian | Species::Shulker | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::ZombieNautilus | Species::CamelHusk | Species::Parched | Species::Wither | Species::EnderDragon | Species::EndCrystal => &[],
             Species::PolarBear | Species::SnowGolem | Species::SkeletonHorse | Species::ZombieHorse | Species::TraderLlama | Species::WanderingTrader | Species::Bat | Species::Parrot | Species::Allay | Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Dolphin | Species::Piglin | Species::PiglinBrute | Species::ZombifiedPiglin | Species::Zoglin | Species::MagmaCube | Species::Endermite | Species::Ravager | Species::Evoker | Species::Bogged | Species::Warden => &[],
             Species::Horse | Species::Donkey | Species::Mule => &EQUINE,
             Species::Llama => &[("wheat", 0.1), ("hay_block", 0.9)],
@@ -876,13 +1032,13 @@ impl Species {
     /// Ne se noie pas : les morts-vivants respirent sous l'eau, le blaze et le golem de fer
     /// ne respirent pas (d'après les fiches du jeu, composant « breathable »).
     pub(super) fn breathes_water(self) -> bool {
-        self.undead() || matches!(self, Species::Blaze | Species::IronGolem | Species::Turtle | Species::Frog | Species::Axolotl)
+        self.undead() || matches!(self, Species::Blaze | Species::IronGolem | Species::Turtle | Species::Frog | Species::Axolotl | Species::Guardian | Species::ElderGuardian | Species::Nautilus | Species::HappyGhast | Species::Breeze | Species::Vex | Species::Creaking | Species::CopperGolem | Species::Shulker | Species::EnderDragon | Species::EndCrystal)
     }
     /// Coule dans l'eau au lieu d'y flotter : les morts-vivants qui marchent, noyé compris (il
     /// vit au fond ; le phantom vole).
     fn sinks(self) -> bool {
         // (la tortue et la grenouille nagent sous l'eau et marchent au fond, comme dans le jeu)
-        (self.undead() && self != Species::Phantom) || matches!(self, Species::Turtle | Species::Frog)
+        (self.undead() && !matches!(self, Species::Phantom | Species::Wither)) || matches!(self, Species::Turtle | Species::Frog)
     }
     /// Défonce les portes en bois qui le séparent de sa proie (zombies et leurs cousins).
     fn breaks_doors(self) -> bool {
@@ -890,7 +1046,7 @@ impl Species {
     }
     /// Mort-vivant : le châtiment le blesse davantage.
     pub(super) fn undead(self) -> bool {
-        matches!(self, Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager | Species::Skeleton | Species::Stray | Species::WitherSkeleton | Species::Phantom | Species::Bogged | Species::SkeletonHorse | Species::ZombieHorse | Species::ZombifiedPiglin | Species::Zoglin)
+        matches!(self, Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager | Species::Skeleton | Species::Stray | Species::WitherSkeleton | Species::Phantom | Species::Bogged | Species::SkeletonHorse | Species::ZombieHorse | Species::ZombifiedPiglin | Species::Zoglin | Species::Parched | Species::CamelHusk | Species::ZombieNautilus | Species::Wither)
     }
     /// Arthropode : le fléau des arthropodes le blesse davantage.
     pub(super) fn arthropod(self) -> bool {
@@ -899,7 +1055,8 @@ impl Species {
     /// Résistance au recul (« minecraft:knockback_resistance » des fiches du jeu).
     pub(super) fn knockback_resistance(self) -> f32 {
         match self {
-            Species::IronGolem | Species::Warden => 1.0,
+            Species::IronGolem | Species::Warden | Species::Shulker | Species::Wither | Species::EnderDragon | Species::EndCrystal => 1.0,
+            Species::Nautilus | Species::ZombieNautilus => 0.3,
             Species::Ravager => 0.75,
             Species::Hoglin | Species::Zoglin => 0.6,
             _ => 0.0,
@@ -908,7 +1065,7 @@ impl Species {
     /// Ne vit que dans l'eau : hors de l'eau il s'étouffe (« breathes_air: false » des fiches
     /// du jeu : poissons, calamars, têtard).
     pub(super) fn gills(self) -> bool {
-        matches!(self, Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Tadpole)
+        matches!(self, Species::Cod | Species::Salmon | Species::TropicalFish | Species::Pufferfish | Species::Squid | Species::GlowSquid | Species::Tadpole | Species::Nautilus)
     }
     /// Secondes d'air (« total_supply ») : le dauphin tient quatre minutes sous l'eau.
     pub(super) fn air_supply(self) -> u8 {
@@ -941,7 +1098,18 @@ impl Species {
     /// Créature « ambiante » (aquatique, chauve-souris) : elle apparaît et disparaît autour des
     /// joueurs comme les monstres, sans compter parmi eux.
     pub(super) fn ambient(self) -> bool {
-        self.swims().is_some() || self == Species::Bat
+        (self.swims().is_some() && !matches!(self, Species::Guardian | Species::ElderGuardian | Species::ZombieNautilus)) || self == Species::Bat
+    }
+    /// Ce qu'elle fuit, et à quelle distance (« avoid_mob_type » des fiches du jeu).
+    pub(super) fn avoids(self) -> (&'static [Species], f32) {
+        match self {
+            Species::Spider | Species::CaveSpider => (&[Species::Armadillo], 6.0),
+            Species::Creeper => (&[Species::Cat, Species::Ocelot], 6.0),
+            Species::Skeleton | Species::Stray | Species::Bogged | Species::Parched => (&[Species::Wolf], 6.0),
+            Species::Villager | Species::WanderingTrader => (&[Species::Zombie, Species::Husk, Species::Drowned, Species::ZombieVillager, Species::Vindicator, Species::Pillager, Species::Evoker, Species::Vex, Species::Ravager, Species::Zoglin], 8.0),
+            Species::Rabbit => (&[Species::Wolf, Species::Fox], 10.0),
+            _ => (&[], 0.0),
+        }
     }
     /// Cube qui saute et se divise à sa mort : le slime et le cube de magma.
     pub(super) fn cube(self) -> bool {
@@ -1035,6 +1203,38 @@ impl Species {
             Species::Cat => &[("minecraft:string", 0, 2)],
             Species::Villager => &[],
             Species::IronGolem => &[("minecraft:iron_ingot", 3, 5), ("minecraft:poppy", 0, 2)],
+            // (tables de butin des fiches du jeu)
+            Species::Guardian => &[("minecraft:prismarine_shard", 0, 2), ("minecraft:prismarine_crystals", 0, 1), ("minecraft:cod", 0, 1)],
+            Species::ElderGuardian => &[("minecraft:prismarine_shard", 0, 2), ("minecraft:prismarine_crystals", 0, 1), ("minecraft:cod", 0, 1), ("minecraft:wet_sponge", 1, 1)],
+            Species::Shulker => &[("minecraft:shulker_shell", 0, 1)],
+            Species::Breeze => &[("minecraft:breeze_rod", 1, 2)],
+            Species::Vex | Species::Creaking | Species::HappyGhast | Species::Nautilus | Species::SulfurCube | Species::EnderDragon | Species::EndCrystal => &[],
+            Species::CopperGolem => &[("minecraft:copper_ingot", 1, 3)],
+            Species::ZombieNautilus => &[("minecraft:rotten_flesh", 0, 3)],
+            Species::CamelHusk => &[("minecraft:rotten_flesh", 2, 3)],
+            Species::Parched => &[("minecraft:bone", 0, 2), ("minecraft:arrow", 0, 2)],
+            Species::Wither => &[("minecraft:nether_star", 1, 1)],
+        }
+    }
+    /// Butin rare : (objet, chance sur mille, chance en plus par niveau de butin)
+    fn rare_drops(self) -> &'static [(&'static str, u32, u32)] {
+        match self {
+            Species::ElderGuardian => &[("minecraft:tide_armor_trim_smithing_template", 200, 0)],
+            Species::Nautilus => &[("minecraft:nautilus_shell", 50, 10)],
+            _ => &[],
+        }
+    }
+    /// Expérience laissée quand un joueur la tue : (au moins, au plus) — « experience_reward »
+    /// des fiches du jeu. None : celle de toujours (1 à 3).
+    fn xp(self) -> Option<(u32, u32)> {
+        match self {
+            Species::Guardian | Species::ElderGuardian | Species::Breeze => Some((10, 10)),
+            Species::Shulker | Species::Vex | Species::Parched => Some((5, 5)),
+            Species::Wither => Some((50, 50)),
+            // (12 000 la première fois, 500 ensuite : lâchée pendant son agonie, voir `boss.rs`)
+            Species::EnderDragon | Species::EndCrystal => Some((0, 0)),
+            Species::Creaking => Some((0, 0)),
+            _ => None,
         }
     }
 }
@@ -1062,6 +1262,13 @@ pub(super) struct TradeDeal {
 
 /// Expérience demandée pour chaque niveau (novice, apprenti, compagnon, expert, maître)
 const TIER_XP: [i32; 5] = [0, 10, 70, 150, 250];
+
+/// Prix d'un villageois pour un héros du village de ce niveau (1 à 5) : 30 % de moins, et
+/// 6,25 % de plus par niveau au-delà du premier, jamais moins d'un objet.
+pub(super) fn hero_price(price: u8, level: i32) -> u8 {
+    let off = ((0.3 + 0.0625 * (level - 1).max(0) as f32) * price as f32).floor() as u8;
+    price.saturating_sub(off).max(1)
+}
 
 /// Niveau d'un villageois d'après son expérience : 0 novice … 4 maître.
 fn trade_tier(xp: i32) -> i32 {
@@ -1572,6 +1779,8 @@ pub(super) struct Mob {
     path_wait: u64,
     /// Ticks passés à viser le même point du chemin (au-delà de trois secondes : bloqué)
     path_ticks: u32,
+    /// État des créatures arrivées plus tard (gardien, shulker, vex, boss…) : voir `kin.rs`
+    pub ext: Ext,
 }
 
 impl Mob {
@@ -1615,6 +1824,10 @@ impl Mob {
         // Abeille chargée de nectar : pollen sur le corps et gouttes (`query.is_powered` dans les
         // fichiers du jeu : drapeau « powered », bit 9)
         if self.species == Species::Bee && self.nectar {
+            f |= 1 << 9;
+        }
+        // Creeper chargé par la foudre : son aura bleue (même drapeau « powered »)
+        if self.species == Species::Creeper && self.mark == 1 {
             f |= 1 << 9;
         }
         if self.fuse > 0 {
@@ -1723,7 +1936,7 @@ impl Mob {
     }
     /// Insensible au feu et à la lave, comme dans le jeu.
     pub(super) fn fireproof(&self) -> bool {
-        matches!(self.species, Species::Blaze | Species::Ghast | Species::WitherSkeleton | Species::Strider | Species::MagmaCube | Species::ZombifiedPiglin | Species::Warden)
+        matches!(self.species, Species::Blaze | Species::Ghast | Species::WitherSkeleton | Species::Strider | Species::MagmaCube | Species::ZombifiedPiglin | Species::Warden | Species::Shulker | Species::Vex | Species::Creaking | Species::Wither | Species::EnderDragon | Species::EndCrystal)
     }
 
     /// L'identifiant de l'espèce (`minecraft:blaze`) : le jeu choisit ses bruits d'après lui.
@@ -1809,7 +2022,9 @@ impl Mob {
     }
     /// Explose au contact : la puissance, d'après sa fiche ou son espèce.
     fn explodes(&self) -> Option<f32> {
-        self.custom_explode.or(self.species.explodes())
+        // (le creeper chargé explose deux fois plus fort)
+        let charged = if self.species == Species::Creeper && self.mark == 1 { 2.0 } else { 1.0 };
+        self.custom_explode.or(self.species.explodes().map(|p| p * charged))
     }
     fn hitbox(&self) -> (f32, f32) {
         let adult = self.species.scale(false);
@@ -2213,8 +2428,17 @@ impl Server {
                     if ocean && !frozen {
                         table.push((S::Dolphin, 7));
                     }
+                    // Nautiles : entre 38 et 58 de hauteur, plus rares dans les mers froides ; la
+                    // nuit, le nautile zombie, un noyé sur le dos
+                    if ocean && (38..=58).contains(&y) {
+                        table.push((S::Nautilus, if frozen || matches!(biome, Some(B::ColdOcean | B::DeepColdOcean)) { 10 } else { 25 }));
+                        let night = (13_000..23_000).contains(&self.world_time().rem_euclid(24_000));
+                        if night && self.cfg.spawn_monsters && self.light_at(x, y, z).block == 0 {
+                            table.push((S::ZombieNautilus, 5));
+                        }
+                    }
                     // (règles du jeu lues dans `spawn_rules`, s'il y en a)
-                    const WATER: [Species; 6] = [S::Cod, S::Salmon, S::TropicalFish, S::Pufferfish, S::Squid, S::Dolphin];
+                    const WATER: [Species; 7] = [S::Cod, S::Salmon, S::TropicalFish, S::Pufferfish, S::Squid, S::Dolphin, S::Nautilus];
                     self.ruled_table(&mut table, &WATER, biome, Place::Water, y);
                     let Some(species) = pick_weighted(&mut self.mob_rng, &table) else { continue };
                     // Densité (« density_limit ») : au plus tant de cette espèce autour du joueur
@@ -2225,6 +2449,8 @@ impl Server {
                         S::Pufferfish => 3,
                         S::Squid => 4,
                         S::Dolphin => 5,
+                        S::Nautilus => 5,
+                        S::ZombieNautilus => 2,
                         _ => 10,
                     });
                     let same = self.mobs.values().filter(|m| m.natural && m.species == species && m.dead.is_none() && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0).count();
@@ -2234,6 +2460,7 @@ impl Server {
                     let (lo, hi) = self.ruled_herd(species, biome, Place::Water, y).unwrap_or(match species {
                         S::Cod => (4, 7),
                         S::Squid => (2, 4),
+                        S::Nautilus | S::ZombieNautilus => (1, 1),
                         _ => (3, 5),
                     });
                     (species, lo + self.mob_rng.below(hi - lo + 1))
@@ -2256,6 +2483,14 @@ impl Server {
                     m.natural = true;
                     m.variant = variant;
                 }
+                // (le nautile zombie arrive avec son noyé)
+                if species == Species::ZombieNautilus {
+                    let rider = self.add_mob(Species::Drowned, spot);
+                    if let Some(r) = self.mobs.get_mut(&rider) {
+                        r.natural = true;
+                    }
+                    self.mount_on(rider, id);
+                }
                 if self.plugins.listens("CreatureSpawnEvent") {
                     let out = self.fire("CreatureSpawnEvent", vec![("entity", self.mob_json(id))]);
                     if super::cancelled(&out) {
@@ -2272,6 +2507,10 @@ impl Server {
     }
 
     pub(super) fn populate_chunks(&mut self) {
+        self.spawners_tick();
+        if self.world.generator().kind == crate::world::generator::Kind::End {
+            return self.populate_end();
+        }
         if !self.cfg.spawn_animals || self.other_dimension() {
             return;
         }
@@ -2367,6 +2606,78 @@ impl Server {
                             let id = self.add_mob(Species::Cat, (bx as f32 + 0.5, y as f32, bz as f32 + 0.5));
                             if let Some(m) = self.mobs.get_mut(&id) {
                                 m.variant = variant;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dans l'End : les shulkers des cités, posés une fois pour toutes quand un joueur
+    /// découvre leur chunk (ils ne disparaissent pas d'eux-mêmes).
+    fn populate_end(&mut self) {
+        if !self.cfg.spawn_monsters {
+            return;
+        }
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos).collect();
+        let mut budget = 12;
+        for p in players {
+            let (pcx, pcz) = ((p.0.floor() as i32) >> 4, (p.2.floor() as i32) >> 4);
+            for cx in pcx - POPULATE_RADIUS..=pcx + POPULATE_RADIUS {
+                for cz in pcz - POPULATE_RADIUS..=pcz + POPULATE_RADIUS {
+                    if !self.mob_chunks.contains(&(cx, cz)) || !self.world.is_ready(cx, cz) {
+                        continue;
+                    }
+                    let Some(region) = self.mob_store.regions.get_mut(&mob_store::region_of((cx, cz))) else { continue };
+                    if region.populated.contains(&(cx, cz)) {
+                        continue;
+                    }
+                    if budget == 0 {
+                        return;
+                    }
+                    budget -= 1;
+                    region.populated.insert((cx, cz));
+                    region.dirty = true;
+                    for (x, y, z) in self.world.generator().end_shulkers(cx, cz) {
+                        if self.mobs.len() >= MAX_MOBS {
+                            break;
+                        }
+                        self.add_mob(Species::Shulker, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Les générateurs de monstres des structures (la salle du portail d'un fort) : à moins
+    /// de 16 blocs d'un joueur, ils font naître de temps en temps jusqu'à quatre créatures
+    /// autour d'eux (une fois toutes les vingt secondes en moyenne, six au plus alentour).
+    fn spawners_tick(&mut self) {
+        if !self.cfg.spawn_monsters || self.mob_rng.below(20) != 0 {
+            return;
+        }
+        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)).collect();
+        let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
+        for p in players {
+            let (pcx, pcz) = ((p.0.floor() as i32) >> 4, (p.2.floor() as i32) >> 4);
+            for cx in pcx - 1..=pcx + 1 {
+                for cz in pcz - 1..=pcz + 1 {
+                    for (pos, mob) in self.world.structure_spawners(cx, cz) {
+                        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+                        let near = (centre.0 - p.0).powi(2) + (centre.1 - p.1).powi(2) + (centre.2 - p.2).powi(2) < 16.0 * 16.0;
+                        if !near || !seen.insert(pos) {
+                            continue;
+                        }
+                        let Some(species) = Species::from_id(mob) else { continue };
+                        let crowd = self.mobs.values().filter(|m| m.species == species && m.dead.is_none() && (m.pos.0 - centre.0).abs() < 9.0 && (m.pos.2 - centre.2).abs() < 9.0 && (m.pos.1 - centre.1).abs() < 5.0).count();
+                        for _ in crowd..(crowd + 4).min(6) {
+                            if self.mobs.len() >= MAX_MOBS {
+                                break;
+                            }
+                            let at = (pos.0 + self.mob_rng.below(9) as i32 - 4, pos.1, pos.2 + self.mob_rng.below(9) as i32 - 4);
+                            if let Some((x, y, z)) = self.floor_near(at, 1) {
+                                self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
                             }
                         }
                     }
@@ -3107,6 +3418,7 @@ impl Server {
             door: 0,
             path_wait: 0,
             path_ticks: 0,
+            ext: Ext::default(),
         };
         self.mobs.insert(id, mob);
         self.mobs_dirty = true;
@@ -3147,6 +3459,13 @@ impl Server {
                 cell.1 = v;
             }
         }
+        // Wither : invulnérabilité de sa naissance, cibles de ses têtes
+        for (k, v) in Self::wither_meta(m) {
+            match meta.iter_mut().find(|(key, _)| *key == k) {
+                Some(cell) => cell.1 = v,
+                None => meta.push((k, v)),
+            }
+        }
         // Villageois : son niveau (l'insigne à sa ceinture), le niveau le plus haut, son expérience
         if m.species == Species::Villager {
             for (k, v) in Self::trade_meta(m) {
@@ -3185,8 +3504,16 @@ impl Server {
 
     /// Paquet d'apparition d'une créature.
     fn mob_packet(m: &Mob, rider: Option<i64>, holder: i64) -> Vec<u8> {
-        let state: &[(u32, i32)] = &[(0, m.roll as i32)];
-        let properties = if m.species == Species::Armadillo && m.ident.is_none() { state } else { &[] };
+        // Propriétés d'entité annoncées à l'entrée (voir `bedrock::actor_properties`) : l'état du
+        // tatou, du grinceur, l'oxydation du golem de cuivre et ce qu'il fait au coffre
+        let state: Vec<(u32, i32)> = match m.species {
+            _ if m.ident.is_some() => Vec::new(),
+            Species::Armadillo => vec![(0, m.roll as i32)],
+            Species::Creaking => vec![(0, m.ext.state as i32)],
+            Species::CopperGolem => vec![(0, m.ext.state as i32), (1, m.ext.chest as i32)],
+            _ => Vec::new(),
+        };
+        let properties = &state[..];
         bedrock::add_actor_with(m.id, m.ident.as_deref().unwrap_or(m.species.id()), m.pos, m.vel, m.yaw, (m.health.max(0.5), m.max_health), m.species.mount().then_some((m.move_speed, m.jump)), rider, &Self::mob_meta(m, holder), properties)
     }
 
@@ -3333,9 +3660,13 @@ impl Server {
                         if let Some(held) = (if m.trident { Some("minecraft:trident") } else { m.species.held() }).and_then(|n| held_ids.get(n)) {
                             out.push((*addr, bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment(m.id, (*held, 1, 0), 0)));
                         }
-                        // Armure du cheval, tapis du lama
+                        // Armure du cheval, tapis du lama, harnais du happy ghast
                         if let Some(body) = m.body_item().and_then(|n| item_ids.get(n)) {
                             out.push((*addr, bedrock::ID_MOB_ARMOR_EQUIPMENT, bedrock::mob_armor(m.id, Some((*body, 1)))));
+                        }
+                        // Ce que porte le golem de cuivre
+                        if let Some(stack) = m.ext.carry {
+                            out.push((*addr, bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment(m.id, (stack.id, 1, 0), 0)));
                         }
                     }
                 } else if (far > (VIEW + 16.0) * (VIEW + 16.0) || !has_chunk) && c.mobs_seen.remove(&m.id) {
@@ -3429,6 +3760,42 @@ impl Server {
         for v in viewers {
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
+    }
+
+    /// La foudre tombe sur une créature : certaines changent (le cochon devient piglin zombifié,
+    /// le villageois sorcière, le creeper se charge, la meuh-meuh change de couleur). Vrai si
+    /// elle a été remplacée.
+    pub(super) fn struck_mob(&mut self, id: i64) -> bool {
+        let Some(m) = self.mobs.get(&id).filter(|m| m.dead.is_none()) else { return false };
+        let (species, pos, yaw) = (m.species, m.pos, m.yaw);
+        let into = match species {
+            Species::Pig => Species::ZombifiedPiglin,
+            Species::Villager => Species::Witch,
+            Species::Creeper => {
+                if let Some(c) = self.mobs.get_mut(&id) {
+                    c.mark = 1;
+                    c.refresh = true;
+                }
+                self.mob_changed(id);
+                return false;
+            }
+            Species::Mooshroom => {
+                if let Some(c) = self.mobs.get_mut(&id) {
+                    c.variant = 1 - c.variant.clamp(0, 1);
+                    c.refresh = true;
+                }
+                self.mob_changed(id);
+                return true;
+            }
+            _ => return false,
+        };
+        self.remove_mob(id);
+        let new = self.add_mob(into, pos);
+        if let Some(n) = self.mobs.get_mut(&new) {
+            n.yaw = yaw;
+            n.natural = false;
+        }
+        true
     }
 
     /// Envoie un paquet aux joueurs qui voient cette créature.
@@ -3643,7 +4010,9 @@ impl Server {
             let had_love = m.love > 0;
             let grew = self.mob_age(&mut m);
             let before = m.pos;
-            if let Some(speed) = m.species.flies().or(m.species.swims()) {
+            if self.kin_tick(&mut m, &players) {
+                // (déplacée par son propre code : shulker, boss, cavalier d'une autre créature…)
+            } else if let Some(speed) = m.species.flies().or(m.species.swims()) {
                 // Créature volante : elle se déplace dans les trois dimensions, sans pesanteur
                 self.fly_think(&mut m, speed, &players);
                 self.fly_physics(&mut m);
@@ -3919,26 +4288,34 @@ impl Server {
             m.vel.2 *= 0.7;
             return;
         }
-        // Araignée : elle fuit un tatou déroulé à six blocs, un peu plus vite qu'elle ne marche
-        // (« avoid_mob_type » de sa fiche), et en oublie sa proie
-        if matches!(m.species, Species::Spider | Species::CaveSpider) {
+        // Ce qu'elle fuit (« avoid_mob_type » des fiches du jeu) : l'araignée un tatou déroulé,
+        // le creeper les chats, le squelette les loups, le villageois les zombies et les
+        // illageois ; un peu plus vite qu'elle ne marche, et elle en oublie sa proie
+        let (scares, range) = m.species.avoids();
+        // (regardé un tick sur cinq : entre deux, elle garde son cap)
+        if !scares.is_empty() && m.asleep.is_none() && !m.tamed && (self.tick + m.id as u64) % 5 == 0 {
             let near = self
                 .mobs
                 .values()
-                .filter(|o| o.species == Species::Armadillo && o.roll == 0 && o.dead.is_none())
+                .filter(|o| scares.contains(&o.species) && o.dead.is_none() && (o.species != Species::Armadillo || o.roll == 0))
+                // (un loup apprivoisé assis n'effraie pas ; un chat sauvage oui)
+                .filter(|o| !(o.species == Species::Wolf && o.sitting))
                 .map(|o| (o.pos.0 - m.pos.0, o.pos.2 - m.pos.2, (o.pos.1 - m.pos.1).abs()))
-                .filter(|(dx, dz, dy)| dx * dx + dz * dz <= 36.0 && *dy <= 4.0)
+                .filter(|(dx, dz, dy)| dx * dx + dz * dz <= range * range && *dy <= 4.0)
                 .min_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
-            if let Some((dx, dz, _)) = near {
+            m.ext.flee = near.map(|(dx, dz, _)| {
                 let d = (dx * dx + dz * dz).sqrt().max(0.01);
-                let speed = ground_speed(m.movement() * 1.2);
-                m.vel.0 = -dx / d * speed;
-                m.vel.2 = -dz / d * speed;
-                m.yaw = (dx).atan2(-dz).to_degrees().rem_euclid(360.0);
-                m.target = None;
-                m.attack = None;
-                return;
-            }
+                (-dx / d, -dz / d)
+            });
+        }
+        if let Some((fx, fz)) = m.ext.flee.filter(|_| !scares.is_empty()) {
+            let speed = ground_speed(m.movement() * 1.2);
+            m.vel.0 = fx * speed;
+            m.vel.2 = fz * speed;
+            m.yaw = (-fx).atan2(fz).to_degrees().rem_euclid(360.0);
+            m.target = None;
+            m.attack = None;
+            return;
         }
         // Tatou enroulé : il ne bouge pas
         if m.roll != 0 {
@@ -3993,7 +4370,8 @@ impl Server {
         let wolf = if m.species == Species::Warden {
             self.warden_think(m)
         } else if let Some((damage, sight, name)) = m.hostile() {
-            self.hostile_think(m, damage, sight, name)
+            // (pillard d'un raid sans joueur à attaquer : villageois, golems, ou le village)
+            self.hostile_think(m, damage, sight, name).or_else(|| self.raider_think(m))
         } else if m.species.pet() || !m.species.hunts().0.is_empty() {
             self.wolf_think(m)
         } else if m.species == Species::IronGolem {
@@ -4215,7 +4593,9 @@ impl Server {
         let time = self.world_time().rem_euclid(24_000);
         let attr = m.movement();
         let flat2 = |p: (f32, f32)| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.2).powi(2);
-        if time >= 12_000 {
+        // Un raid sur le village : il court s'enfermer chez lui, comme la nuit (sans dormir)
+        let raided = self.raid_at(m.pos).is_some();
+        if time >= 12_000 || raided {
             m.meet = None;
             // La nuit : chez lui, près de son lit
             if flat2((home.0, home.2)) < 1.5 * 1.5 && (home.1 - m.pos.1).abs() < 2.0 {
@@ -4223,7 +4603,7 @@ impl Server {
                 m.errand = None;
                 m.late = 0;
                 // Un lit libre tout près : il s'y couche
-                if time >= 12_500 && self.mob_rng.below(20) == 0 {
+                if time >= 12_500 && !raided && self.mob_rng.below(20) == 0 {
                     if let Some((bed, yaw)) = self.free_bed(home, m.id) {
                         m.asleep = Some(bed);
                         m.pos = bed;
@@ -4818,8 +5198,14 @@ impl Server {
                 table.push(if frozen { (S::Stray, 120) } else { (S::Skeleton, 80) });
                 if biome == Some(B::Desert) {
                     table.push((S::Husk, 240));
+                    // (fiches du jeu : le desséché, 40 ; le chameau momifié et ses deux cavaliers,
+                    // 25, à ciel ouvert)
+                    table.push((S::Parched, 40));
+                    if open_sky {
+                        table.push((S::CamelHusk, 25));
+                    }
                 }
-                const MONSTERS: [Species; 9] = [S::Zombie, S::ZombieVillager, S::Creeper, S::Spider, S::Enderman, S::Witch, S::Skeleton, S::Stray, S::Husk];
+                const MONSTERS: [Species; 11] = [S::Zombie, S::ZombieVillager, S::Creeper, S::Spider, S::Enderman, S::Witch, S::Skeleton, S::Stray, S::Husk, S::Parched, S::CamelHusk];
                 self.ruled_table(&mut table, &MONSTERS, rule_biome, place, y);
                 let Some(picked) = pick_weighted(&mut self.mob_rng, &table) else { continue };
                 let picked = self.ruled_permute(picked, rule_biome, place, y);
@@ -4834,7 +5220,7 @@ impl Server {
             // sombre autour du premier, sans dépasser la limite de monstres par joueur
             let (lo, hi) = self.ruled_herd(species, rule_biome, place, y).unwrap_or(match species {
                 Species::Zombie | Species::Husk => (2, 4),
-                Species::Skeleton | Species::Stray | Species::Enderman => (1, 2),
+                Species::Skeleton | Species::Stray | Species::Enderman | Species::Parched => (1, 2),
                 _ => (1, 1),
             });
             let group = ((lo + self.mob_rng.below(hi - lo + 1)) as usize).min(MONSTERS_PER_PLAYER - around);
@@ -4860,6 +5246,17 @@ impl Server {
                         m.variant = size;
                         m.max_health = (size * size) as f32;
                         m.health = m.max_health;
+                    }
+                }
+                // Le chameau momifié porte un zombie momifié et un desséché
+                if species == Species::CamelHusk {
+                    let at = (x as f32 + 0.5, y as f32, z as f32 + 0.5);
+                    for kind in [Species::Husk, Species::Parched] {
+                        let rider = self.add_mob(kind, at);
+                        if let Some(r) = self.mobs.get_mut(&rider) {
+                            r.natural = true;
+                        }
+                        self.mount_on(rider, id);
                     }
                 }
                 // (un zombie sur vingt est un bébé, et le reste : il ne grandit pas)
@@ -4943,7 +5340,14 @@ impl Server {
         // une ligne de crocs vers sa proie
         if m.species == Species::Evoker {
             m.barter = m.barter.saturating_sub(1);
-            if m.barter == 0 && far2 < 14.0 * 14.0 {
+            m.ext.summon = m.ext.summon.saturating_sub(1);
+            // (et toutes les dix-sept secondes, il appelle trois vex)
+            if m.ext.summon == 0 && far2 < 16.0 * 16.0 {
+                m.ext.summon = 340;
+                if self.summon_vexes(m) {
+                    m.barter = m.barter.max(40);
+                }
+            } else if m.barter == 0 && far2 < 14.0 * 14.0 {
                 m.barter = 100;
                 self.cast_fangs(m, p);
             }
@@ -5080,6 +5484,10 @@ impl Server {
             m.knock -= 1;
             m.vel = (m.vel.0 * 0.8, m.vel.1 * 0.8, m.vel.2 * 0.8);
             return;
+        }
+        // Gardiens : leur rayon (voir `kin.rs`)
+        if matches!(m.species, Species::Guardian | Species::ElderGuardian) {
+            return self.guardian_think(m, speed, players);
         }
         // Abeille qui a piqué : elle a perdu son dard, et meurt peu après
         if m.species == Species::Bee && m.barter > 0 {
@@ -5361,6 +5769,12 @@ impl Server {
     /// Déplacement d'une créature volante : pas de pesanteur, et chaque axe s'arrête
     /// devant un bloc plein (elle glisse le long des murs et des plafonds).
     fn fly_physics(&mut self, m: &mut Mob) {
+        // Le vex passe à travers les murs (« has_collision: false » de sa fiche)
+        if m.species == Species::Vex {
+            m.pos = (m.pos.0 + m.vel.0, (m.pos.1 + m.vel.1).clamp(crate::world::MIN_Y as f32, crate::world::MAX_Y as f32), m.pos.2 + m.vel.2);
+            m.on_ground = false;
+            return;
+        }
         let (w, h) = m.size();
         let half = w / 2.0;
         let free = |s: &Self, p: (f32, f32, f32)| -> bool {
@@ -5442,9 +5856,16 @@ impl Server {
         }
         let potion = if kind.contains("potion") { m.potion(roll).or(Some(0)) } else { None };
         let at = if potion.is_some() { (at.0, at.1 - 1.0, at.2) } else { at };
-        if let (Some(id), Some(variant)) = (self.mob_shoots(m, kind, at, damage, name), potion) {
+        let shot = self.mob_shoots(m, kind, at, damage, name);
+        if let (Some(id), Some(variant)) = (shot, potion) {
             if let Some(s) = self.shots.get_mut(&id) {
                 s.potion = Some((variant, 0.75));
+            }
+        }
+        // Les flèches du desséché affaiblissent trente secondes (flèche de faiblesse longue)
+        if let (Some(id), Species::Parched) = (shot, m.species) {
+            if let Some(s) = self.shots.get_mut(&id) {
+                s.tipped = Some((super::effects::WEAKNESS, 0, 600));
             }
         }
     }
@@ -5548,6 +5969,32 @@ impl Server {
                 }
             }
             return Some((ground_speed(attr * 1.3), 1.6));
+        }
+        // Les monstres des environs (sauf le creeper) : il les attaque, pillards d'un raid
+        // compris (« nearest_attackable_target » de sa fiche du jeu)
+        let foe = m.ext.foe.and_then(|f| self.mobs.get(&f)).filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0).map(|f| (f.id, f.pos));
+        let foe = foe.or_else(|| {
+            (self.mob_rng.below(10) == 0)
+                .then(|| {
+                    self.mobs
+                        .values()
+                        .filter(|f| f.dead.is_none() && f.species.hostile().is_some() && !f.species.neutral() && f.species != Species::Creeper && f.id != m.id)
+                        .filter(|f| flat2(f.pos) < 16.0 * 16.0 && (f.pos.1 - m.pos.1).abs() < 4.0 && f.species.swims().is_none() && f.species.flies().is_none())
+                        .min_by(|a, b| flat2(a.pos).total_cmp(&flat2(b.pos)))
+                        .map(|f| (f.id, f.pos))
+                })
+                .flatten()
+        });
+        m.ext.foe = foe.map(|f| f.0);
+        if let Some((fid, p)) = foe {
+            m.target = Some((p.0, p.2));
+            if flat2(p) < 2.4 * 2.4 && (p.1 - m.pos.1).abs() < 3.0 && m.bite_in == 0 {
+                m.bite_in = 20;
+                let damage = 7.5 + self.mob_rng.unit() as f32 * 14.0;
+                self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
+                self.hit_mob(fid, m.pos, damage, Attacker::Mob(m.id));
+            }
+            return Some((ground_speed(attr * 1.0), 1.6));
         }
         if let Some(h) = m.home {
             // Coincé sur un puits ou perché sur un toit (là où d'anciennes versions le
@@ -6554,6 +7001,11 @@ impl Server {
                 }
             }
         }
+        // Shulker fermé, grinceur lié à son cœur, boss : voir `kin_damage`
+        let damage = match self.kin_damage(id, damage, by) {
+            Some(d) => d,
+            None => return true,
+        };
         // Enderman : une fois sur deux, le coup le fait se téléporter à quelques blocs
         let mut blink = None;
         if self.mobs.get(&id).map(|m| m.species == Species::Enderman).unwrap_or(false) && self.mob_rng.below(2) == 0 {
@@ -6718,6 +7170,7 @@ impl Server {
                 }
             }
         }
+        self.kin_hurt(id, from, by, dead);
         self.mobs_dirty = true;
         self.send_to_viewers(id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, bedrock::EVENT_HURT, 0));
         if dead {
@@ -6759,7 +7212,7 @@ impl Server {
             if let Attacker::Player(a) = by {
                 if !self.mobs.get(&id).map(|m| m.baby()).unwrap_or(true) {
                     // (celle de sa fiche pour une créature créée par un plugin)
-                    let (lo, hi) = self.mobs.get(&id).and_then(|m| m.custom).and_then(crate::entity::custom::get).and_then(|def| def.xp).unwrap_or((1, 3));
+                    let (lo, hi) = self.mobs.get(&id).and_then(|m| m.custom.and_then(crate::entity::custom::get).and_then(|def| def.xp).or(m.species.xp())).unwrap_or((1, 3));
                     let xp = self.xp_between(lo, hi);
                     let _ = a;
                     if let Some(at) = self.mobs.get(&id).map(|m| m.pos) {
@@ -6783,7 +7236,20 @@ impl Server {
     /// n'a pas encore), avec leur usure et l'expérience que chacune
     /// lui rapporte. Tirées une fois pour toutes d'après sa maison et son métier : les mêmes
     /// à chaque ouverture, et après un redémarrage.
-    fn villager_offers(&self, id: i64) -> Vec<(bedrock::TradeOffer, i32)> {
+    fn villager_offers(&self, id: i64, addr: &SocketAddr) -> Vec<(bedrock::TradeOffer, i32)> {
+        let mut offers = self.base_offers(id);
+        // Héros du village : les villageois font un prix (30 %, plus 6,25 % par niveau en plus,
+        // un objet au moins), pas le marchand ambulant
+        let hero = self.effect_level(addr, super::effects::VILLAGE_HERO);
+        if hero > 0 && self.mobs.get(&id).map(|m| m.species == Species::Villager).unwrap_or(false) {
+            for (o, _) in offers.iter_mut() {
+                o.buy_a.1 = hero_price(o.buy_a.1, hero);
+            }
+        }
+        offers
+    }
+
+    fn base_offers(&self, id: i64) -> Vec<(bedrock::TradeOffer, i32)> {
         let Some(m) = self.mobs.get(&id) else { return Vec::new() };
         // (le marchand ambulant n'a pas de maison : ses offres tiennent à lui seul)
         if m.species == Species::WanderingTrader {
@@ -6845,7 +7311,7 @@ impl Server {
             }
             m.trade_restock = restocks;
         }
-        let offers: Vec<bedrock::TradeOffer> = self.villager_offers(id).into_iter().map(|(o, _)| o).collect();
+        let offers: Vec<bedrock::TradeOffer> = self.villager_offers(id, addr).into_iter().map(|(o, _)| o).collect();
         if offers.is_empty() {
             return false;
         }
@@ -6889,7 +7355,7 @@ impl Server {
             _ => None,
         })?;
         let index = usize::try_from(recipe - TRADE_NET_BASE as i64).ok()?;
-        let offers = self.villager_offers(mob);
+        let offers = self.villager_offers(mob, addr);
         let (o, xp) = offers.get(index)?;
         // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus
         let tier = self.mobs.get(&mob).map(|m| trade_tier(m.trade_xp))?;
@@ -6953,6 +7419,10 @@ impl Server {
         }
         if !near {
             return true;
+        }
+        // Gardiens, shulker, golem de cuivre, happy ghast, nautiles : voir `kin.rs`
+        if let Some(done) = self.kin_interact(addr, &m, &held, creative, sneaking) {
+            return done;
         }
         // Villageois qui a un métier : l'écran d'échange
         if matches!(m.species, Species::Villager | Species::WanderingTrader) && !riding {
@@ -8621,7 +9091,7 @@ impl Server {
         // Ce qu'elle portait : selle, armure ou tapis, coffre et son contenu
         // (chaque objet tombe comme il était : usé, enchanté, nommé)
         let mut worn: Vec<(String, u8, Option<ItemKind>)> = m.items.iter().enumerate().filter_map(|(i, it)| it.as_ref().map(|(n, c)| (n.clone(), *c, m.kind_at(i)))).collect();
-        if m.saddled && !m.species.mount() {
+        if m.saddled && !m.species.mount() && m.species != Species::HappyGhast {
             worn.push(("saddle".into(), 1, None));
         }
         if m.chested {
@@ -8655,6 +9125,13 @@ impl Server {
         if m.trident && self.mob_rng.below(1000) < 85 + 10 * m.looting as u32 {
             if let Some(item) = self.item_id("trident") {
                 self.drop_item((m.pos.0, m.pos.1 + 0.5, m.pos.2), (0.0, 0.2, 0.0), item, 1, 10);
+            }
+        }
+        for &(name, chance, bonus) in m.species.rare_drops() {
+            if self.mob_rng.below(1000) < chance + bonus * m.looting as u32 {
+                if let Some(item) = self.item_id(name) {
+                    self.drop_item((m.pos.0, m.pos.1 + 0.5, m.pos.2), (0.0, 0.2, 0.0), item, 1, 10);
+                }
             }
         }
         for &(name, lo, hi) in m.species.drops() {
@@ -9325,7 +9802,7 @@ mod tests {
     #[test]
     fn every_species_is_complete() {
         let data = crate::data::GameData::load(std::path::Path::new("data")).unwrap();
-        assert_eq!(Species::ALL.len(), 73);
+        assert_eq!(Species::ALL.len(), 89);
         for s in Species::ALL {
             assert!(s.health() > 0.0 && s.size().0 > 0.0 && s.size().1 > 0.0, "{:?}", s);
             assert!(s.id().starts_with("minecraft:"), "{:?}", s);
@@ -9415,6 +9892,44 @@ mod tests {
         assert_ne!(egg, four);
         assert_eq!(data.prop(cracked, "turtle_egg_count"), Some(crate::data::Prop::Str("four_egg".into())));
         assert!(data.default_state("minecraft:snow_layer").is_some());
+    }
+
+    /// Les créatures ajoutées suivent leurs fiches du jeu : butin, expérience, nage, vol.
+    #[test]
+    fn newer_creatures_follow_the_game() {
+        assert_eq!(Species::Wither.drops(), &[("minecraft:nether_star", 1, 1)]);
+        assert_eq!(Species::Wither.xp(), Some((50, 50)));
+        assert_eq!(Species::Guardian.xp(), Some((10, 10)));
+        assert!(Species::ElderGuardian.rare_drops().iter().any(|d| d.0.contains("tide")));
+        assert!(Species::Guardian.swims().is_some() && !Species::Guardian.ambient());
+        assert!(Species::Nautilus.ambient() && Species::Nautilus.steerable());
+        assert!(Species::Vex.flies().is_some() && Species::HappyGhast.flies().is_some());
+        assert!(Species::Parched.undead() && Species::ZombieNautilus.undead() && Species::Wither.undead());
+        assert!(Species::Breeze.hostile().is_some() && Species::Shulker.hostile().is_some());
+        assert!(Species::HappyGhast.breed_items().is_empty() && !Species::HappyGhast.grow_items().is_empty());
+        for s in Species::ALL {
+            assert!(Species::ALL.iter().filter(|o| o.id() == s.id()).count() == 1, "{:?}", s);
+        }
+    }
+
+    /// Réglages vanilla des créatures existantes : œufs, fuites, cibles, prix du héros.
+    #[test]
+    fn creatures_keep_vanilla_habits() {
+        assert_eq!(Species::from_egg("minecraft:cow_spawn_egg"), Some(Species::Cow));
+        assert_eq!(Species::from_egg("evoker_spawn_egg"), Some(Species::Evoker));
+        assert_eq!(Species::from_egg("villager_spawn_egg"), Some(Species::Villager));
+        assert_eq!(Species::from_egg("tropical_fish_spawn_egg"), Some(Species::TropicalFish));
+        assert_eq!(Species::from_egg("diamond"), None);
+        assert!(Species::Creeper.avoids().0.contains(&Species::Cat));
+        assert!(Species::Skeleton.avoids().0.contains(&Species::Wolf));
+        assert!(Species::Villager.avoids().0.contains(&Species::Zombie));
+        assert!(raids::mob_foes(Species::Zombie, false).contains(&Species::Villager));
+        assert!(raids::mob_foes(Species::Skeleton, false).contains(&Species::IronGolem));
+        assert!(raids::mob_foes(Species::Creeper, false).is_empty());
+        // (héros du village : 30 % de moins au premier niveau, un objet au moins)
+        assert_eq!(hero_price(10, 1), 7);
+        assert_eq!(hero_price(1, 5), 1);
+        assert_eq!(hero_price(32, 5), 15);
     }
 
     /// Comportements du jeu : qui est neutre, qui respire sous l'eau, qui se divise, qui se

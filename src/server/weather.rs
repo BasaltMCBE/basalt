@@ -334,6 +334,9 @@ impl Server {
         let mobs: Vec<i64> = self.mobs.iter().filter(|(_, m)| (m.pos.0 - at.0).hypot(m.pos.2 - at.2) < BOLT_REACH && (m.pos.1 - at.1).abs() < BOLT_REACH + 1.0).map(|(id, _)| *id).collect();
         let until = self.tick + 160;
         for m in mobs {
+            if self.struck_mob(m) {
+                continue;
+            }
             self.hit_mob(m, at, BOLT_DAMAGE, mobs::Attacker::Mob(m));
             self.set_mob_fire(m, until);
         }

@@ -70,6 +70,8 @@ vanilla! {
     sleeping, "sleeping", "Dormir dans un lit fait passer la nuit.";
     bone_meal, "bone-meal", "La poudre d'os fait pousser cultures, pousses et herbe.";
     village_animals, "village-animals", "Les enclos et les étables des villages sont peuplés d'animaux.";
+    patrols, "patrols", "Des patrouilles de pillards apparaissent à partir du cinquième jour.";
+    raids, "raids", "Un joueur au mauvais présage qui entre dans un village déclenche un raid.";
 }
 
 /// Les autres réglages de la section `gameplay` de basalt.yml, rangés à part dans la

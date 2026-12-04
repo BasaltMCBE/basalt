@@ -1,8 +1,11 @@
 //! Données du jeu : tous les objets, tous les blocs et leurs états.
 //!
-//! Elles viennent du dossier `data/`, placé à côté du serveur. Ce sont les fichiers
-//! du projet BedrockData (licence CC0), extraits du jeu officiel : ils changent à
-//! chaque version de Minecraft et se remplacent sans toucher au code.
+//! Elles viennent du dossier `data/`, placé à côté du serveur. Elles sont tirées du serveur
+//! officiel par le dépôt BasaltMCBE/bedrock-data (paquets relevés, palette des blocs) : elles
+//! changent à chaque version de Minecraft et se remplacent sans toucher au code. La mise à jour
+//! (`get.sh`, `basalt-setup.ps1`) range celles de chaque nouvelle version dans
+//! `data/<protocole>/` ; la version stable la plus récente ainsi rangée l'emporte sur les
+//! fichiers livrés avec Basalt (`data/item_palette.json`…), fichier par fichier.
 //!
 //! Sans ce dossier, le serveur fonctionne avec une poignée de blocs connus par cœur.
 
@@ -132,9 +135,28 @@ pub fn gunzip(data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
     inflate(body, limit)
 }
 
+/// Dossier des données téléchargées depuis bedrock-data qui l'emporte : celui du protocole le
+/// plus récent (hors préversions, qui ont leur fichier `preview`) qui a une liste d'objets.
+pub fn newest_published(dir: &Path) -> Option<(i32, std::path::PathBuf)> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_string_lossy().parse::<i32>().ok()?, e.path())))
+        .filter(|(_, p)| p.join("item_palette.json").is_file() && !p.join("preview").exists())
+        .max_by_key(|(proto, _)| *proto)
+}
+
+/// Chemin d'un fichier de données : celui de `newest_published`, sinon celui de `dir`.
+pub fn data_file(dir: &Path, name: &str) -> std::path::PathBuf {
+    match newest_published(dir) {
+        Some((_, p)) if p.join(name).is_file() => p.join(name),
+        _ => dir.join(name),
+    }
+}
+
 /// Lecture des fichiers de data/, avec le nom du fichier dans le message d'erreur.
 fn read_file(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(dir.join(name)).map_err(|e| format!("{} : {}", name, e))
+    std::fs::read(data_file(dir, name)).map_err(|e| format!("{} : {}", name, e))
 }
 
 fn read_json(dir: &Path, name: &str) -> Result<Value, String> {
@@ -570,6 +592,28 @@ mod tests {
         // un objet qui n'est pas un bloc ne pose rien
         assert_eq!(d.block_for_item(d.item("stick").unwrap().id), None);
         assert!(d.hardness(stone).unwrap() > 1.0);
+    }
+
+    /// Les données d'une version téléchargée (data/<protocole>/) l'emportent, fichier par
+    /// fichier ; pas celles d'une préversion.
+    #[test]
+    fn published_data_overrides_shipped_files() {
+        let dir = std::env::temp_dir().join(format!("basalt-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["2225", "2290", "2301", "autre"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(dir.join("item_palette.json"), "livré").unwrap();
+        std::fs::write(dir.join("recipes.json"), "livré").unwrap();
+        std::fs::write(dir.join("2225").join("item_palette.json"), "2225").unwrap();
+        std::fs::write(dir.join("2290").join("item_palette.json"), "2290").unwrap();
+        std::fs::write(dir.join("2301").join("item_palette.json"), "2301").unwrap();
+        std::fs::write(dir.join("2301").join("preview"), "").unwrap();
+        assert_eq!(newest_published(&dir).map(|p| p.0), Some(2290));
+        assert_eq!(read_file(&dir, "item_palette.json").unwrap(), b"2290");
+        assert_eq!(read_file(&dir, "recipes.json").unwrap(), b"livr\xc3\xa9");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(newest_published(&dir), None);
     }
 
     #[test]

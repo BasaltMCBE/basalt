@@ -332,7 +332,7 @@ décalés de deux espaces. Les plus utiles :
 | | `threads` | fils pour les liaisons des joueurs (`auto`, ou de 1 à 16) | `auto` |
 | | `compression` | `false` : moins de calcul, plus de bande passante | `true` |
 | | `max-connections-per-ip` | connexions simultanées depuis une même adresse | `5` |
-| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `2259` |
+| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `auto` |
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |
@@ -383,6 +383,7 @@ cultures.
 | `mob-drops`, `block-drops`, `experience`, `durability` | le butin des créatures et des blocs, l'expérience, l'usure des objets |
 | `enchant-rules` | les refus de `/enchant` (objet inadapté, enchantements qui s'excluent) |
 | `village-animals` | les animaux dans les enclos des villages |
+| `patrols`, `raids` | les patrouilles de pillards, les raids sur les villages |
 
 Les coups entre joueurs se règlent avec `pvp` dans `server.properties`. Pour une règle au cas
 par cas (pas de chute dans une zone, un message de mort maison), un plugin fait mieux : voir

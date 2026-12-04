@@ -125,7 +125,7 @@ impl SpawnRules {
             warn!("Règles d'apparition : aucune règle lisible dans {} ; valeurs de Basalt gardées", dir.display());
             return None;
         }
-        let tags = biome_tags(&data.join("biome_definitions.nbt")).unwrap_or_default();
+        let tags = biome_tags(&crate::data::data_file(data, "biome_definitions.nbt")).unwrap_or_default();
         if tags.is_empty() {
             warn!("Règles d'apparition : étiquettes des biomes introuvables (data/biome_definitions.nbt) ; valeurs de Basalt gardées");
             return None;

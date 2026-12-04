@@ -744,6 +744,9 @@ impl Server {
             if name == "minecraft:grass_block" {
                 return self.grass_tick((x, y, z));
             }
+            if name == "minecraft:dried_ghast" {
+                return self.dried_ghast_tick(d, state, (x, y, z));
+            }
             if name == "minecraft:turtle_egg" {
                 return self.turtle_egg_tick(d, state, (x, y, z));
             }

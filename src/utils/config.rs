@@ -143,7 +143,7 @@ impl Default for Config {
             game_version: "1.26.65".into(),
             protocol: 2225,
             min_protocol: crate::versions::MIN_PROTOCOL,
-            max_protocol: crate::versions::MAX_PROTOCOL,
+            max_protocol: crate::versions::max_protocol(),
             gamemode: "survival".into(),
             world_name: "Monde".into(),
             view_distance: 6,
@@ -336,8 +336,10 @@ versions:
   protocol: 2225
   # Versions acceptées, par numéro de protocole :
   #   2225 = 1.26.60 à 1.26.66    2259 = préversion 1.26.70
+  # max-protocol: auto accepte aussi les versions publiées depuis par bedrock-data (données
+  # téléchargées par ./update.sh) ; un numéro fixe la limite
   min-protocol: 2225
-  max-protocol: 2259
+  max-protocol: auto
 
 world:
   # Nom du monde affiché en jeu
@@ -882,7 +884,10 @@ impl Config {
         num!("server.max-players", max_players);
         num!("versions.protocol", protocol);
         num!("versions.min-protocol", min_protocol);
-        num!("versions.max-protocol", max_protocol);
+        // « auto » : la plus récente connue, y compris celles publiées depuis par bedrock-data
+        if !map.get("versions.max-protocol").map(|v| v.trim().eq_ignore_ascii_case("auto")).unwrap_or(false) {
+            num!("versions.max-protocol", max_protocol);
+        }
         if c.min_protocol < crate::versions::MIN_PROTOCOL {
             warn!(
                 "basalt.yml : versions.min-protocol={} n'est plus pris en charge, {} ({}) est utilisé",

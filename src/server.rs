@@ -844,6 +844,8 @@ pub struct Server {
     fangs: Vec<(u64, i64, (f32, f32, f32), i64)>,
     /// Bruits du tick pour les wardens : (où, qui, colère qu'il suscite)
     vibrations: Vec<((f32, f32, f32), Option<mobs::Prey>, u32)>,
+    /// Générateurs des épreuves, cœurs de grinceur, raids, combat contre l'Ender Dragon
+    kin: mobs::KinWorld,
     /// Bruits en route vers un warden : (tick d'arrivée, warden, où, qui, colère)
     heard_later: Vec<(u64, i64, (f32, f32, f32), Option<mobs::Prey>, u32)>,
     /// Le temps qu'il fait
@@ -1330,6 +1332,7 @@ impl Server {
             spawn_rules: spawn_rules::SpawnRules::load(std::path::Path::new("spawn_rules"), std::path::Path::new("data")).map(std::sync::Arc::new),
             fangs: Vec::new(),
             vibrations: Vec::new(),
+            kin: mobs::KinWorld::default(),
             heard_later: Vec::new(),
             weather: weather::Weather { sky: weather::Sky::Clear, until: 12_000 },
             bolts: Vec::new(),
@@ -3935,6 +3938,21 @@ impl Server {
                 if name.is_empty() || (mode != "structure" && mode != "biome") {
                     return usage(self);
                 }
+                // L'End : ses cités
+                if let Some(end) = self.world.generator().end() {
+                    if mode != "structure" || name.trim_start_matches("minecraft:") != "end_city" {
+                        return self.reply(sender, "§cDans l'End, seule la recherche des cités est possible : /locate structure end_city");
+                    }
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match end.locate_city(x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2)).sqrt().round();
+                            format!("La cité de l'End la plus proche se trouve en {}, {}, {} (à {} blocs)", px, py, pz, d)
+                        }
+                        None => "§cAucune cité de l'End dans un rayon de 12 000 blocs".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
                 if self.world.generator().vanilla().is_none() {
                     return self.reply(sender, "§cCe monde n'a ni structures ni biomes du jeu (terrain plat ou de plugin)");
                 }
@@ -3945,6 +3963,9 @@ impl Server {
                 let wanted = if mode == "structure" {
                     match Target::parse(&name) {
                         Some(t) => Wanted::Structure(t),
+                        None if name.trim_start_matches("minecraft:") == "end_city" => {
+                            return self.reply(sender, "§cLes cités de l'End se cherchent depuis l'End");
+                        }
                         None if st::NOT_GENERATED.contains(&name.trim_start_matches("minecraft:")) => {
                             return self.reply(sender, &format!("§cBasalt ne génère pas encore cette structure : {}", name));
                         }
@@ -5634,6 +5655,7 @@ impl Server {
             return;
         }
         let mut spawn = self.respawn_point(addr);
+        let mut placed_by_plugin = false;
         // Écouteurs : point de réapparition (aux pieds du joueur, comme dans PocketMine)
         if self.plugins.listens("PlayerRespawnEvent") {
             let feet = Json::Obj(vec![
@@ -5646,6 +5668,7 @@ impl Server {
             let coord = |k: &str| at.and_then(|p| p.get(k)).and_then(|n| n.as_f64()).filter(|n| n.abs() < 3.0e7);
             if let (Some(x), Some(y), Some(z)) = (coord("x"), coord("y"), coord("z")) {
                 spawn = (x as f32, (y as f32).clamp(-64.0, 320.0) + player_eye_height(), z as f32);
+                placed_by_plugin = true;
             }
         }
         let id = match self.clients.get_mut(addr) {
@@ -5685,6 +5708,11 @@ impl Server {
                 c.visible.remove(&id);
             }
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+        }
+        // Mort dans l'End : on revient à son lit (ou au point d'apparition) dans le monde d'où
+        // l'on était parti, comme dans le jeu
+        if !placed_by_plugin && self.world.generator().kind == crate::world::generator::Kind::End {
+            self.leave_end(addr);
         }
     }
 
@@ -6571,6 +6599,8 @@ impl Server {
         }
         // Coffre de structure jamais ouvert : son butin tombe quand on le casse
         let unopened_loot = if self.world.tiles.get((x, y, z)).is_none() { self.world.structure_chest((x, y, z)) } else { None };
+        // Cadre d'un navire de l'End qui porte encore son élytre
+        let framed_elytra = self.world.structure_frame((x, y, z));
         // Une plante aquatique (ou un corail immergé) laisse son eau derrière elle
         let after = self.world.left_behind(x, y, z);
         if !self.world.set(x, y, z, after) {
@@ -6660,6 +6690,13 @@ impl Server {
                 if let Some(id) = self.item_id(name) {
                     loot.push((id, count));
                 }
+            }
+        }
+        if framed_elytra {
+            self.world.take_frame((x, y, z));
+            self.save_frames_taken();
+            if let Some(id) = self.item_id("elytra") {
+                loot.push((id, 1));
             }
         }
         self.unpair_chest((x, y, z));
@@ -7585,6 +7622,9 @@ impl Server {
             return true;
         }
         // Briquet, boule de feu : un feu prend, la TNT s'amorce
+        if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
+            return true;
+        }
         if self.use_lighter(addr, pos) {
             return true;
         }
@@ -8287,8 +8327,11 @@ impl Server {
                 self.send_bed_color(at);
             }
         }
-        // Citrouille posée sur un T de blocs de fer : un golem
-        self.try_build_golem((x, y, z));
+        // Citrouille posée sur un T de blocs de fer : un golem ; sur un bloc de cuivre : un
+        // golem de cuivre ; crâne de wither squelette sur un T de sable des âmes : le Wither
+        if !self.try_build_golem((x, y, z)) && !self.try_build_copper_golem((x, y, z)) {
+            self.try_build_wither((x, y, z));
+        }
     }
 
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
@@ -9737,6 +9780,12 @@ impl Server {
                         _ => {}
                     }
                 }
+                (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
+                    // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
+                    if let Some(pos) = bedrock::read_item_frame_drop(&body) {
+                        self.take_from_frame(&addr, pos);
+                    }
+                }
                 (Stage::InGame, bedrock::ID_RESPAWN) => {
                     // Le joueur a cliqué sur « Réapparaître »
                     if bedrock::read_respawn_state(&body) == Some(bedrock::RESPAWN_CLIENT_READY) {
@@ -10322,8 +10371,8 @@ impl Server {
                 // Même contenu que /version en jeu, puis le détail des protocoles
                 self.run_vanilla(None, "version", &[]);
                 info!("Version annoncée aux jeux : Bedrock {}", self.cfg.game_version);
-                for (p, n) in crate::versions::KNOWN {
-                    if *p >= self.cfg.min_protocol && *p <= self.cfg.max_protocol {
+                for (p, n) in crate::versions::all() {
+                    if p >= self.cfg.min_protocol && p <= self.cfg.max_protocol {
                         info!("  {} = Bedrock {}", p, n);
                     }
                 }
@@ -10476,6 +10525,10 @@ impl Server {
         }
         // Propriété « état » du tatou : sans elle, le jeu le dessine toujours enroulé
         list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(bedrock::actor_property_armadillo())));
+        // (et celles du grinceur et du golem de cuivre)
+        for body in bedrock::actor_properties_more() {
+            list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
+        }
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
@@ -11058,6 +11111,7 @@ impl Server {
         self.load_mobs();
         self.import_actors();
         self.import_dimensions();
+        self.load_frames_taken();
         self.load_boats();
         self.load_pairs();
         self.load_weather();
@@ -11155,6 +11209,7 @@ impl Server {
             if self.tick % 20 == 13 {
                 self.monsters_tick();
             }
+            self.kin_world_tick();
             if !self.mobs.is_empty() {
                 self.move_mobs();
             }
@@ -11363,6 +11418,9 @@ impl Server {
         match GameData::load(std::path::Path::new("data")) {
             Ok(d) => {
                 info!("Données du jeu chargées : {} objets, {} blocs ({} états)", d.items.len(), d.block_count(), d.state_count());
+                if let Some((proto, _)) = crate::data::newest_published(std::path::Path::new("data")) {
+                    info!("Données du jeu : celles du protocole {} (Bedrock {}), téléchargées depuis bedrock-data", proto, crate::versions::name(proto));
+                }
                 self.blocks = Some(d.block_registry());
                 self.plugin_blocks = Some(Arc::new(d.block_names_for_plugins()));
                 crate::item::set_limits(d.items.iter().map(|i| (i.id, i.name.as_str())));
