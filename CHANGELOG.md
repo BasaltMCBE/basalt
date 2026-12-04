@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Balise : son écran s'ouvre ; payée d'un lingot ou d'une gemme, elle donne les effets que sa pyramide permet (vitesse et célérité au niveau 1, résistance et saut au 2, force au 3, régénération ou effet renforcé au 4), aux joueurs à 10 + 10 × niveaux blocs, si son faisceau voit le ciel. Gardée dans `beacons.txt`.
 - Livre et plume : les pages écrites sont gardées (jusqu'à 50 pages de 256 caractères), avec l'objet, dans l'inventaire, les coffres et les créatures ; signé, il devient un livre écrit au nom du joueur. Posé sur un lutrin, le livre montre ses pages. Les livres des mondes du jeu gardent leurs pages.
 - Fusées tirées du sol : un clic sur un bloc lance la fusée, qui monte en accélérant puis éclate.
 - Wagonnets : posés sur un rail, ils roulent (virages, pentes où ils prennent de la vitesse, 0,4 bloc par tick au plus) ; le rail de propulsion alimenté les pousse et éteint les freine, le rail déclencheur alimenté fait descendre le passager. Un clic droit y fait monter, un joueur à pied les pousse, trois coups les cassent. Gardés dans `carts.txt`. Les rails posés se raccordent à leurs voisins (droits, montants, virages pour le rail simple).

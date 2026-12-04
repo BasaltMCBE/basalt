@@ -4,6 +4,7 @@ mod mob_store;
 mod actors;
 mod api;
 mod effects;
+mod beacon;
 mod boats;
 mod books;
 mod carts;
@@ -873,6 +874,9 @@ pub struct Server {
     /// Wagonnets (voir `carts`)
     carts: HashMap<i64, carts::Cart>,
     carts_dirty: bool,
+    /// Balises réglées : position -> (effet principal, second effet)
+    beacons: HashMap<(i32, i32, i32), (i32, i32)>,
+    beacons_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
@@ -1365,6 +1369,8 @@ impl Server {
             fixtures_dirty: false,
             carts: HashMap::new(),
             carts_dirty: false,
+            beacons: HashMap::new(),
+            beacons_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
@@ -7367,7 +7373,7 @@ impl Server {
             }
             // Fabrication : le résultat annoncé doit venir d'une vraie recette qui correspond à la
             // grille ; le serveur en déduit ce que chaque case doit perdre
-            let crafting = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftRecipe { .. }));
+            let crafting = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftRecipe { .. } | bedrock::StackAction::Beacon { .. }));
             // (devant un villageois, c'est un échange : l'offre qui porte ce numéro)
             let trade = if crafting { self.check_trade(addr, &request) } else { None };
             let created = trade.as_ref().map(|t| t.sell.0).or(created);
@@ -7410,6 +7416,13 @@ impl Server {
             }
             if let (Some(_), Some(made)) = (&outcome, &station) {
                 self.station_done(addr, made);
+                // (balise payée : ses effets sont choisis)
+                if let Some((primary, secondary)) = request.actions.iter().find_map(|a| match a {
+                    bedrock::StackAction::Beacon { primary, secondary } => Some((*primary, *secondary)),
+                    _ => None,
+                }) {
+                    self.beacon_paid(addr, primary, secondary);
+                }
             }
             if outcome.is_some() {
                 self.store_block_view(addr);
@@ -7669,7 +7682,7 @@ impl Server {
                     work.create(created?, total);
                     continue;
                 }
-                bedrock::StackAction::Results => continue,
+                bedrock::StackAction::Results | bedrock::StackAction::Beacon { .. } => continue,
                 bedrock::StackAction::Unsupported(_) => return None,
             };
             for slot in work.apply(step)? {
@@ -7894,10 +7907,11 @@ impl Server {
             C::Anvil => (Some(5), false),
             C::Grindstone => (Some(26), false),
             C::Loom => (Some(24), false),
+            C::Beacon => (Some(13), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom);
+        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon);
         let screen = match screen {
             Some(s) => s,
             None => {
@@ -11100,6 +11114,7 @@ impl Server {
             self.save_boats();
             self.save_fixtures();
             self.save_carts();
+            self.save_beacons();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11302,6 +11317,7 @@ impl Server {
         self.load_boats();
         self.load_fixtures();
         self.load_carts();
+        self.load_beacons();
         self.load_pairs();
         self.load_weather();
     }
@@ -11459,6 +11475,7 @@ impl Server {
         self.boats_tick();
         self.fixtures_tick();
         self.carts_tick();
+        self.beacons_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
