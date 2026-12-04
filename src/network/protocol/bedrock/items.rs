@@ -1408,6 +1408,38 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
             out.extend_from_slice(&(b.len() as u16).to_le_bytes());
             out.extend_from_slice(b);
         };
+        // Un livre : ses pages (« pages », chacune avec « text » et « photoname »), et s'il
+        // est signé son titre, son auteur, sa génération
+        let book = crate::item::label::read_book(lore);
+        if let Some(b) = &book {
+            out.push(0x09);
+            text(&mut out, "pages");
+            out.push(0x0a);
+            out.extend_from_slice(&(b.pages.len() as i32).to_le_bytes());
+            for page in &b.pages {
+                out.push(0x08);
+                text(&mut out, "text");
+                text(&mut out, page);
+                out.push(0x08);
+                text(&mut out, "photoname");
+                text(&mut out, "");
+                out.push(0x00);
+            }
+            if b.signed {
+                for (key, value) in [("title", &b.title), ("author", &b.author)] {
+                    out.push(0x08);
+                    text(&mut out, key);
+                    text(&mut out, value);
+                }
+                out.push(0x03);
+                text(&mut out, "generation");
+                out.extend_from_slice(&0i32.to_le_bytes());
+                out.push(0x08);
+                text(&mut out, "xuid");
+                text(&mut out, "");
+            }
+        }
+        let lore: &[String] = if book.is_some() { &[] } else { lore };
         out.push(0x0a); // document « display »
         text(&mut out, "display");
         if !name.is_empty() {

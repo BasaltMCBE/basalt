@@ -139,13 +139,21 @@ impl Server {
 
     /// Une pile vue par le jeu, comme dans les données d'un bloc (`Item1`, `RecordItem`…).
     fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
+        use crate::nbt::Tag;
         let name = self.data.as_ref()?.item_by_id(stack.id)?.name.clone();
-        Some(crate::nbt::Tag::compound(vec![
-            ("Name", crate::nbt::Tag::string(&name)),
-            ("Count", crate::nbt::Tag::Byte(stack.count.max(1) as i8)),
-            ("Damage", crate::nbt::Tag::Short(stack.meta as i16)),
-            ("WasPickedUp", crate::nbt::Tag::Byte(0)),
-        ]))
+        let mut fields = vec![("Name", Tag::string(&name)), ("Count", Tag::Byte(stack.count.max(1) as i8)), ("Damage", Tag::Short(stack.meta as i16)), ("WasPickedUp", Tag::Byte(0))];
+        // (un livre : ses pages, que le lutrin montre)
+        if let Some(b) = crate::item::label::book(stack.label) {
+            let pages: Vec<Tag> = b.pages.iter().map(|p| Tag::compound(vec![("text", Tag::string(p)), ("photoname", Tag::string(""))])).collect();
+            let mut tag = vec![("pages", if pages.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(pages) })];
+            if b.signed {
+                tag.push(("title", Tag::string(&b.title)));
+                tag.push(("author", Tag::string(&b.author)));
+                tag.push(("generation", Tag::Int(0)));
+            }
+            fields.push(("tag", Tag::compound(tag)));
+        }
+        Some(Tag::compound(fields))
     }
 
     /// Clic droit sur un bloc qui sert sans écran. Vrai si le clic a été pris ici.
@@ -582,7 +590,7 @@ impl Server {
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
             t.inventory_mut().map(|i| i.set_item(0, one));
             t.number = 0;
-            t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(1)), ("totalPages".to_string(), crate::nbt::Tag::Int(1))];
+            t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(1)), ("totalPages".to_string(), crate::nbt::Tag::Int(crate::item::label::book(one.label).map(|b| b.pages.len().max(1) as i32).unwrap_or(1)))];
             if let Some(tag) = tag {
                 t.shown.push(("book".to_string(), tag));
             }

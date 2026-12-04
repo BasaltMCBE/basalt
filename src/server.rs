@@ -5,6 +5,7 @@ mod actors;
 mod api;
 mod effects;
 mod boats;
+mod books;
 mod carts;
 mod block_use;
 mod chests;
@@ -872,6 +873,8 @@ pub struct Server {
     /// Wagonnets (voir `carts`)
     carts: HashMap<i64, carts::Cart>,
     carts_dirty: bool,
+    /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
+    rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
     /// Le bouchon de chaque pêcheur
@@ -1362,6 +1365,7 @@ impl Server {
             fixtures_dirty: false,
             carts: HashMap::new(),
             carts_dirty: false,
+            rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -9859,6 +9863,7 @@ impl Server {
                 (Stage::InGame, bedrock::ID_TEXT) => self.on_chat(&addr, &body),
                 // LecternUpdate : une page tournée sur un lutrin
                 (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
+                (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
@@ -10046,7 +10051,7 @@ impl Server {
                                         self.send_inventory(&addr);
                                     }
                                 }
-                            } else if self.place_stand(&addr, u.pos, u.face) || self.hang_painting(&addr, u.pos, u.face) {
+                            } else if self.place_stand(&addr, u.pos, u.face) || self.hang_painting(&addr, u.pos, u.face) || self.launch_rocket(&addr, u.pos, u.face) {
                                 // Porte-armure ou tableau : une entité, pas un bloc
                             } else if let Some(target) = target {
                                 // Le jeu répète le clic à chaque tick tant que le bouton est tenu.

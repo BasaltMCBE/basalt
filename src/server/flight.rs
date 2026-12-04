@@ -93,9 +93,71 @@ impl Server {
         true
     }
 
+    /// Clic sur un bloc avec une fusée en main (sans planer) : elle part du sol, monte en
+    /// accélérant puis éclate. Vrai si l'objet tenu était une fusée.
+    pub(super) fn launch_rocket(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), face: u8) -> bool {
+        let tick = self.tick;
+        let Some(c) = self.clients.get(addr) else { return false };
+        if self.held_name(c) != "firework_rocket" || c.gliding {
+            return false;
+        }
+        let survival = c.mode.takes_damage();
+        let Some((x, y, z)) = bedrock::place_target(pos, face) else { return true };
+        if self.rockets.len() >= 256 {
+            return true;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let at = (x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5);
+        // (vol 1 : 10 × 2 ticks, plus un peu de hasard, comme dans le jeu)
+        let burn = 20 + self.mob_rng.below(6) as u64 + self.mob_rng.below(7) as u64;
+        let drift = ((self.mob_rng.below(100) as f32 - 50.0) * 0.00002, (self.mob_rng.below(100) as f32 - 50.0) * 0.00002);
+        self.rockets.push((id, at, (drift.0, 0.05, drift.1), tick + burn));
+        self.use_one_held(addr, survival);
+        let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 1 << 49);
+        self.send_near(at, bedrock::ID_ADD_ACTOR, &bedrock::add_actor(id, "minecraft:fireworks_rocket", at, (drift.0, 0.05, drift.1), 0.0, (1.0, 1.0), None, None, &meta));
+        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("launch", at, "", false, -1));
+        true
+    }
+
+    /// Chaque tick : les fusées lancées du sol montent (×1,15 par tick, +0,04 vers le haut,
+    /// comme dans le jeu), et éclatent à la fin de leur combustion.
+    fn rockets_tick(&mut self) {
+        if self.rockets.is_empty() {
+            return;
+        }
+        let tick = self.tick;
+        let mut done = Vec::new();
+        for r in self.rockets.iter_mut() {
+            let (_, pos, vel, until) = r;
+            vel.0 *= 1.15;
+            vel.2 *= 1.15;
+            vel.1 += 0.04;
+            pos.0 += vel.0;
+            pos.1 += vel.1;
+            pos.2 += vel.2;
+            if tick >= *until {
+                done.push(r.0);
+            }
+        }
+        let moves: Vec<(i64, (f32, f32, f32))> = self.rockets.iter().map(|r| (r.0, r.1)).collect();
+        for (id, at) in moves {
+            self.send_near(at, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false));
+        }
+        for id in done {
+            let Some(i) = self.rockets.iter().position(|r| r.0 == id) else { continue };
+            let (_, at, _, _) = self.rockets.remove(i);
+            // ActorEvent 25 : la fusée éclate
+            self.send_near(at, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, 25, 0));
+            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("blast", at, "", false, -1));
+            self.send_near(at, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+        }
+    }
+
     /// Chaque tick : usure des élytres, poussée des fusées.
     pub(super) fn flight_tick(&mut self) {
         let tick = self.tick;
+        self.rockets_tick();
         let gliders: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.gliding).map(|(a, _)| *a).collect();
         for addr in gliders {
             let Some(c) = self.clients.get(&addr) else { continue };
