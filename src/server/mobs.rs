@@ -8917,7 +8917,7 @@ impl Server {
 
     /// Siège d'une monture (pour montrer son cavalier aux autres joueurs).
     pub(super) fn mob_seat(&self, id: i64) -> Option<((f32, f32, f32), (f32, f32, f32))> {
-        self.mobs.get(&id).map(|m| (m.species.seat(), m.pos)).or_else(|| self.boat_seat(id))
+        self.mobs.get(&id).map(|m| (m.species.seat(), m.pos)).or_else(|| self.boat_seat(id)).or_else(|| self.cart_seat(id))
     }
 
     /// Le cavalier descend (de lui-même, jeté par une monture sauvage, mort ou parti).
@@ -8929,7 +8929,7 @@ impl Server {
         let tick = self.tick + 1;
         // Il descend debout à la place de sa monture : la position que donnait son jeu en selle
         // est sous elle, dans le sol (enregistrée telle quelle, il reviendrait ailleurs)
-        let stand = self.clients.get(addr).and_then(|c| c.riding).and_then(|id| self.mobs.get(&id).map(|m| m.pos).or_else(|| self.boat_seat(id).map(|(_, p)| p))).map(|p| (p.0, p.1 + crate::player::EYE_HEIGHT, p.2));
+        let stand = self.clients.get(addr).and_then(|c| c.riding).and_then(|id| self.mobs.get(&id).map(|m| m.pos).or_else(|| self.boat_seat(id).or_else(|| self.cart_seat(id)).map(|(_, p)| p))).map(|p| (p.0, p.1 + crate::player::EYE_HEIGHT, p.2));
         let (mob, player) = match self.clients.get_mut(addr) {
             Some(c) => match c.riding.take() {
                 // Sa position est de nouveau envoyée aux autres
@@ -8959,6 +8959,9 @@ impl Server {
 
     /// La monture n'a plus de cavalier (lien retiré chez tous ceux qui la voient).
     pub(super) fn release_mount(&mut self, mob: i64, player: i64) {
+        if self.release_cart(mob, player) {
+            return;
+        }
         if self.release_boat(mob, player) {
             let link = bedrock::set_actor_link(mob, player, bedrock::LINK_REMOVE, false);
             let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&player)).map(|(a, _)| *a).collect();
@@ -9056,6 +9059,10 @@ impl Server {
         if riding != Some(runtime as i64) {
             return;
         }
+        // (un wagonnet : c'est le serveur qui le fait rouler)
+        if self.carts.contains_key(&(runtime as i64)) {
+            return;
+        }
         // (un bateau : seul celui qui rame le dirige)
         if self.boat_seat(runtime as i64).is_some() {
             if self.rows(addr, runtime as i64) {
@@ -9133,7 +9140,7 @@ impl Server {
     pub(super) fn follow_rider(&mut self, addr: &SocketAddr) {
         let Some((Some(id), pos, yaw)) = self.clients.get(addr).map(|c| (c.riding, c.pos, c.yaw)) else { return };
         let tick = self.tick;
-        if self.boat_follows(addr, id, pos, yaw) {
+        if self.boat_follows(addr, id, pos, yaw) || self.carts.contains_key(&id) {
             return;
         }
         let Some(m) = self.mobs.get(&id) else { return };

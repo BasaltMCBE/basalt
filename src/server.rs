@@ -5,6 +5,7 @@ mod actors;
 mod api;
 mod effects;
 mod boats;
+mod carts;
 mod block_use;
 mod chests;
 mod contact;
@@ -868,6 +869,9 @@ pub struct Server {
     stands: HashMap<i64, stands::Stand>,
     paintings: HashMap<i64, stands::Painting>,
     fixtures_dirty: bool,
+    /// Wagonnets (voir `carts`)
+    carts: HashMap<i64, carts::Cart>,
+    carts_dirty: bool,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
     /// Le bouchon de chaque pêcheur
@@ -1356,6 +1360,8 @@ impl Server {
             stands: HashMap::new(),
             paintings: HashMap::new(),
             fixtures_dirty: false,
+            carts: HashMap::new(),
+            carts_dirty: false,
             lids: HashSet::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -5847,7 +5853,7 @@ impl Server {
             return;
         }
         // Un porte-armure ou un tableau frappé
-        if self.hit_fixture(addr, target as i64) {
+        if self.hit_fixture(addr, target as i64) || self.hit_cart(addr, target as i64) {
             return;
         }
         let prey = self.mobs.get(&(target as i64)).map(|m| m.species);
@@ -7778,6 +7784,10 @@ impl Server {
         if self.place_boat(addr, pos) {
             return true;
         }
+        // Wagonnet en main, sur un rail : il y est posé
+        if self.place_cart(addr, pos) {
+            return true;
+        }
         // Poudre d'os : la culture, la pousse ou l'herbe grandit
         if self.use_bone_meal(addr, pos) {
             return true;
@@ -8443,6 +8453,10 @@ impl Server {
         // (une éponge posée boit l'eau autour d'elle)
         if self.data.as_ref().and_then(|d| d.block_name(block)) == Some("minecraft:sponge") {
             self.sponge_absorb((x, y, z));
+        }
+        // (un rail se raccorde à ses voisins)
+        if self.data.as_ref().and_then(|d| d.block_name(block)).map(|n| n.ends_with("rail")).unwrap_or(false) {
+            self.shape_rails((x, y, z));
         }
         // Bruit de la matière posée
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
@@ -9903,7 +9917,7 @@ impl Server {
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
+                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.mount_cart(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
                                 self.interact_mob(&addr, target as i64);
                             }
                         }
@@ -11080,6 +11094,7 @@ impl Server {
             self.save_mobs(last);
             self.save_boats();
             self.save_fixtures();
+            self.save_carts();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11281,6 +11296,7 @@ impl Server {
         self.load_portals();
         self.load_boats();
         self.load_fixtures();
+        self.load_carts();
         self.load_pairs();
         self.load_weather();
     }
@@ -11437,6 +11453,7 @@ impl Server {
         }
         self.boats_tick();
         self.fixtures_tick();
+        self.carts_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
