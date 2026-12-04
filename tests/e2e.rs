@@ -6053,3 +6053,62 @@ fn a_player_cannot_walk_into_a_full_block() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Redstone : un bloc de redstone posé au bout d'une poudre allume la lampe à l'autre bout,
+/// et la poudre porte son signal ; le bloc retiré, la lampe s'éteint.
+#[test]
+fn redstone_dust_lights_a_lamp() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-redstone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Changements de blocs reçus : position -> états successifs
+    fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = *b.get(*at)?;
+            *at += 1;
+            v |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    let zig = |v: u64| ((v >> 1) as i64 ^ -((v & 1) as i64)) as i32;
+    let mut states: std::collections::HashMap<(i32, i32, i32), Vec<u64>> = std::collections::HashMap::new();
+    let listen = |c: &mut Client, ms: u64, states: &mut std::collections::HashMap<(i32, i32, i32), Vec<u64>>| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            if let Some((21, body)) = c.poll_game(Duration::from_millis(50)) {
+                let mut at = 0;
+                let (Some(x), Some(y), Some(z), Some(s)) = (varint(&body, &mut at), varint(&body, &mut at), varint(&body, &mut at), varint(&body, &mut at)) else { continue };
+                states.entry((zig(x), zig(y), zig(z))).or_default().push(s);
+            }
+        }
+    };
+    command(&mut steve, "/setblock 10 -60 10 redstone_lamp");
+    command(&mut steve, "/fill 11 -60 10 13 -60 10 redstone_wire");
+    listen(&mut steve, 800, &mut states);
+    let lamp_off = *states.get(&(10, -60, 10)).and_then(|s| s.last()).expect("lampe posée");
+    command(&mut steve, "/setblock 14 -60 10 redstone_block");
+    listen(&mut steve, 1000, &mut states);
+    let lamp = states.get(&(10, -60, 10)).cloned().unwrap_or_default();
+    assert!(lamp.last() != Some(&lamp_off), "la lampe s'allume : {:?}", lamp);
+    assert!(states.get(&(11, -60, 10)).map(|s| s.len() >= 2).unwrap_or(false), "la poudre change d'état");
+    command(&mut steve, "/setblock 14 -60 10 air");
+    listen(&mut steve, 1000, &mut states);
+    assert_eq!(states.get(&(10, -60, 10)).and_then(|s| s.last()), Some(&lamp_off), "la lampe s'éteint");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}

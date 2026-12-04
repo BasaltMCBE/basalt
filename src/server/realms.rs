@@ -50,6 +50,8 @@ pub(super) struct Realm {
     world: crate::world::World,
     spawn: (i32, i32, i32),
     liquids: Option<crate::world::liquid::Liquids>,
+    redstone: Option<crate::world::redstone::Redstone>,
+    pistons: HashMap<(i32, i32, i32), bool>,
     losses_told: usize,
     time_frozen: Option<i64>,
     do_weather: bool,
@@ -92,6 +94,8 @@ impl Realm {
             world: crate::world::World::new(),
             spawn: (0, 64, 0),
             liquids: None,
+            redstone: None,
+            pistons: HashMap::new(),
             losses_told: 0,
             time_frozen: None,
             do_weather: true,
@@ -114,7 +118,7 @@ impl Server {
         }
         each!(
             clients, npcs, mobs, mob_store, mob_chunks, knots, spits, mobs_dirty, ground, time_base, bed_colors, falling, fires, tnt, shots, booms, decaying, orbs, thorned, weather, bolts, boats, boats_dirty,
-            lids, hooks, pairs, frost, releases, open_doors, world, spawn, liquids, losses_told, time_frozen, do_weather
+            lids, hooks, pairs, frost, releases, open_doors, world, spawn, liquids, redstone, pistons, losses_told, time_frozen, do_weather
         );
     }
 

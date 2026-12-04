@@ -16,6 +16,7 @@ mod weather;
 mod map;
 mod mobs;
 mod portals;
+mod redstone;
 mod realms;
 mod nature;
 mod scan;
@@ -664,6 +665,8 @@ struct Client {
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données
     decor_seen: HashSet<(i32, i32, i32)>,
+    /// Pistons sortis déjà montrés à ce joueur
+    pistons_seen: HashSet<(i32, i32, i32)>,
     /// Coffres doubles déjà annoncés à ce joueur, et coffres dont l'union vient de changer
     pairs_seen: HashSet<(i32, i32, i32)>,
     pairs_stale: HashSet<(i32, i32, i32)>,
@@ -917,6 +920,10 @@ pub struct Server {
     blocks: Option<BlockRegistry>,
     /// Eau et lave qui s'écoulent (absent sans les données du jeu)
     liquids: Option<crate::world::liquid::Liquids>,
+    /// La redstone du monde (absente sans les données du jeu)
+    redstone: Option<crate::world::redstone::Redstone>,
+    /// Pistons sortis : position -> collant (pour les montrer aux joueurs qui arrivent)
+    pistons: HashMap<(i32, i32, i32), bool>,
     /// Prochain numéro de pile pour les objets créés par les blocs (fours)
     tile_net_id: i32,
     /// Gros paquets déjà compressés, par (identifiant, taille, empreinte du contenu)
@@ -1382,6 +1389,8 @@ impl Server {
             data: None,
             blocks: None,
             liquids: None,
+            redstone: None,
+            pistons: HashMap::new(),
             tile_net_id: 1_000_000_000,
             packet_cache: HashMap::new(),
             outbox: HashMap::new(),
@@ -3270,6 +3279,9 @@ impl Server {
         if !outcome.blocks.is_empty() {
             for ((x, y, z), block) in &outcome.blocks {
                 self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(*x, *y, *z, *block), None);
+                // (`/setblock`, `/fill` et les plugins font aussi réagir la redstone ; pas une
+                // grosse édition, envoyée par chunks entiers)
+                self.redstone_changed((*x, *y, *z));
             }
         } else {
             for c in self.clients.values_mut() {
@@ -5589,6 +5601,8 @@ impl Server {
             }
         }
         self.liquids = self.data.as_deref().and_then(crate::world::liquid::Liquids::new);
+        self.redstone = self.data.as_ref().map(|_| crate::world::redstone::Redstone::new(self.world.air));
+        self.pistons.clear();
     }
 
     /// Un bloc a changé : l'eau et la lave voisines seront recalculées.
@@ -5596,6 +5610,8 @@ impl Server {
         if let Some(l) = self.liquids.as_mut() {
             l.block_changed(&self.world, self.tick, pos);
         }
+        // (la redstone est prévenue au même moment : tous les changements de blocs passent ici)
+        self.redstone_changed(pos);
     }
 
     /// Fait couler l'eau et la lave dont la mise à jour est arrivée à échéance.
@@ -8096,6 +8112,11 @@ impl Server {
         let (block, upper) = match (&self.data, self.items_level) {
             (Some(d), 2) => {
                 let mut placed = placement::placed_state(d, default, placement::Placement { face, click, looks });
+                // Piston, observateur, distributeur : tournés vers le joueur, même en hauteur
+                let pitch = self.clients.get(addr).map(|c| c.pitch).unwrap_or(0.0);
+                if let Some(p) = placement::facing_player(d, placed, looks, pitch) {
+                    placed = p;
+                }
                 // Bloc créé par un plugin : son orientation, d'après la face cliquée et le regard
                 if let Some((custom, _)) = crate::block::custom::variant_of(default) {
                     placed = custom.placed_state(face, looks);
@@ -10096,6 +10117,7 @@ impl Server {
                         eating: None,
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),
+                        pistons_seen: HashSet::new(),
                         pairs_seen: HashSet::new(),
                         pairs_stale: HashSet::new(),
                         sleeping: None,
@@ -11185,6 +11207,7 @@ impl Server {
             let _t = timings::scope("Tick — lits et décor montrés aux joueurs");
             self.sync_beds();
             self.sync_decor();
+            self.sync_pistons();
         }
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");
@@ -11193,6 +11216,10 @@ impl Server {
         {
             let _t = timings::scope("Tick — eau et lave");
             self.flow_liquids();
+        }
+        {
+            let _t = timings::scope("Tick — redstone");
+            self.redstone_tick();
         }
         if !self.npcs.is_empty() {
             let _t = timings::scope("Tick — PNJ des plugins");

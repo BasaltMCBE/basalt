@@ -56,6 +56,7 @@ vanilla! {
     grass_spread, "grass-spread", "L'herbe gagne la terre voisine.";
     leaf_decay, "leaf-decay", "Les feuilles d'un arbre abattu disparaissent.";
     liquid_flow, "liquid-flow", "L'eau et la lave coulent.";
+    redstone, "redstone", "La redstone : poudre, torches, répéteurs, comparateurs, pistons, lampes, entonnoirs…";
     tnt, "tnt", "La TNT s'amorce et explose.";
     fishing, "fishing", "La canne à pêche lance son bouchon.";
     boats, "boats", "Les bateaux se posent.";
