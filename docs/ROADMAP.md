@@ -55,13 +55,14 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Terrain du Nether et de l'End (générateurs `nether` et `end`)
 - [x] Portails du Nether et de l'End qui s'allument et s'éteignent ; le plugin décide où ils mènent (`PlayerPortalEvent`)
 - [x] End jouable de lui-même : forts et œil de l'Ender, portail aller-retour, plateforme d'obsidienne, passerelles vers les îles lointaines, cités et navires de l'End
-- [ ] Nether jouable de lui-même : passage par le portail sans plugin, retour, position correspondante
+- [x] Nether jouable de lui-même : passage par le portail sans plugin, retour, position correspondante, portail ouvert à l'arrivée
 - [x] Mondes multiples (ouverts à la fois, `/world`, API des plugins)
 - [x] Mondes au format du jeu (LevelDB) : enregistrement, ouverture d'un monde du jeu ou d'un `.mcworld` (blocs, coffres, fours, panneaux et créatures ; bannières, têtes et autres blocs à données gardés tels quels sans être gérés), Nether et End lus et écrits dans la même base, créatures réécrites dans la base, mondes d'avant la 1.18
 - [ ] Mondes du jeu d'avant 2018 (blocs par numéros) ; joueurs du monde d'origine (inventaire, position)
 - [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
 - [x] Forts (stronghold), cités et navires de l'End
-- [ ] Monuments océaniques, forteresses du Nether (/locate), bastions, trésors enfouis
+- [x] Forteresses du Nether et vestiges de bastion (/locate), fossiles du Nether
+- [ ] Monuments océaniques, trésors enfouis
 - [ ] Lacs, aquifères, filons géants de fer et de cuivre
 - [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 

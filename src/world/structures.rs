@@ -43,6 +43,11 @@ pub enum Loot {
     WoodlandMansion,
     /// Coffres des forteresses du Nether
     NetherFortress,
+    /// Vestiges de bastion : logements (et coffres ordinaires), pont, écuries, trésor
+    BastionOther,
+    BastionBridge,
+    BastionHoglinStable,
+    BastionTreasure,
     /// Forts : l'autel d'un couloir, la réserve d'un carrefour, la bibliothèque
     StrongholdCorridor,
     StrongholdCrossing,
@@ -4161,7 +4166,7 @@ impl Target {
 }
 
 /// Structures du jeu que la commande connaît mais que Basalt ne génère pas encore.
-pub const NOT_GENERATED: [&str; 8] = ["bastion_remnant", "buried_treasure", "fortress", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck"];
+pub const NOT_GENERATED: [&str; 6] = ["buried_treasure", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck"];
 
 /// Cases d'une couronne carrée de rayon `r` autour de l'origine.
 fn ring(r: i32) -> impl Iterator<Item = (i32, i32)> {
@@ -4624,6 +4629,121 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             ],
             (2, 4),
         ),
+        // Vestiges de bastion (tables du jeu, réduites à un seul tirage pondéré)
+        Loot::BastionOther => (
+            &[
+                ("diamond_pickaxe", 1, 1, 6),
+                ("diamond_shovel", 1, 1, 6),
+                ("crossbow", 1, 1, 6),
+                ("ancient_debris", 1, 1, 12),
+                ("netherite_scrap", 1, 1, 4),
+                ("arrow", 10, 22, 10),
+                ("piglin_banner_pattern", 1, 1, 9),
+                ("music_disc_pigstep", 1, 1, 5),
+                ("golden_carrot", 6, 17, 12),
+                ("golden_apple", 1, 1, 9),
+                ("book", 1, 1, 10),
+                ("iron_sword", 1, 1, 2),
+                ("iron_block", 1, 1, 2),
+                ("golden_boots", 1, 1, 1),
+                ("golden_axe", 1, 1, 1),
+                ("gold_block", 1, 1, 2),
+                ("crying_obsidian", 1, 5, 2),
+                ("gold_ingot", 2, 6, 2),
+                ("iron_ingot", 1, 6, 2),
+                ("golden_sword", 1, 1, 2),
+                ("golden_chestplate", 1, 1, 2),
+                ("golden_helmet", 1, 1, 2),
+                ("golden_leggings", 1, 1, 2),
+                ("string", 4, 6, 4),
+                ("leather", 1, 3, 4),
+                ("arrow", 5, 17, 4),
+                ("iron_nugget", 2, 6, 4),
+                ("gold_nugget", 2, 6, 4),
+                ("cooked_porkchop", 2, 5, 4),
+                ("magma_cream", 2, 6, 4),
+                ("obsidian", 4, 6, 4),
+                ("gilded_blackstone", 1, 5, 2),
+            ],
+            (2, 6),
+        ),
+        Loot::BastionBridge => (
+            &[
+                ("lodestone", 1, 1, 6),
+                ("crossbow", 1, 1, 6),
+                ("arrow", 10, 28, 6),
+                ("gilded_blackstone", 8, 12, 6),
+                ("crying_obsidian", 3, 8, 6),
+                ("gold_block", 1, 1, 6),
+                ("gold_ingot", 4, 9, 6),
+                ("iron_ingot", 4, 9, 6),
+                ("golden_sword", 1, 1, 6),
+                ("golden_chestplate", 1, 1, 6),
+                ("golden_helmet", 1, 1, 6),
+                ("golden_leggings", 1, 1, 6),
+                ("golden_boots", 1, 1, 6),
+                ("golden_axe", 1, 1, 6),
+                ("string", 1, 6, 6),
+                ("leather", 1, 3, 6),
+                ("arrow", 5, 17, 6),
+                ("iron_nugget", 2, 6, 6),
+                ("gold_nugget", 2, 6, 6),
+            ],
+            (3, 7),
+        ),
+        Loot::BastionHoglinStable => (
+            &[
+                ("diamond_shovel", 1, 1, 15),
+                ("diamond_pickaxe", 1, 1, 12),
+                ("netherite_scrap", 1, 1, 8),
+                ("ancient_debris", 1, 1, 12),
+                ("ancient_debris", 2, 2, 5),
+                ("saddle", 1, 1, 12),
+                ("gold_block", 2, 4, 16),
+                ("golden_carrot", 8, 17, 10),
+                ("golden_apple", 1, 1, 10),
+                ("golden_axe", 1, 1, 6),
+                ("crying_obsidian", 1, 5, 6),
+                ("glowstone", 3, 6, 6),
+                ("gilded_blackstone", 2, 5, 6),
+                ("soul_sand", 2, 7, 6),
+                ("crimson_nylium", 2, 7, 6),
+                ("gold_nugget", 2, 8, 6),
+                ("leather", 1, 3, 6),
+                ("arrow", 5, 17, 6),
+                ("string", 3, 8, 6),
+                ("porkchop", 2, 5, 6),
+                ("cooked_porkchop", 2, 5, 6),
+                ("crimson_fungus", 2, 7, 6),
+                ("crimson_roots", 2, 7, 6),
+            ],
+            (3, 7),
+        ),
+        Loot::BastionTreasure => (
+            &[
+                ("netherite_ingot", 1, 1, 15),
+                ("ancient_debris", 1, 1, 10),
+                ("netherite_scrap", 1, 1, 8),
+                ("ancient_debris", 2, 2, 4),
+                ("diamond_sword", 1, 1, 6),
+                ("diamond_chestplate", 1, 1, 6),
+                ("diamond_helmet", 1, 1, 6),
+                ("diamond_leggings", 1, 1, 6),
+                ("diamond_boots", 1, 1, 6),
+                ("diamond", 2, 6, 5),
+                ("enchanted_golden_apple", 1, 1, 2),
+                ("arrow", 12, 25, 12),
+                ("gold_block", 2, 5, 12),
+                ("iron_block", 2, 5, 12),
+                ("gold_ingot", 3, 9, 12),
+                ("iron_ingot", 3, 9, 12),
+                ("crying_obsidian", 3, 5, 12),
+                ("quartz", 8, 23, 12),
+                ("gilded_blackstone", 5, 15, 12),
+                ("magma_cream", 3, 8, 12),
+            ],
+            (4, 8),
+        ),
         Loot::WoodlandMansion => (
             &[
                 ("lead", 1, 1, 20),
@@ -5012,7 +5132,7 @@ mod tests {
     fn loot_items_exist() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress, Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary, Loot::EndCity] {
+        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress, Loot::BastionOther, Loot::BastionBridge, Loot::BastionHoglinStable, Loot::BastionTreasure, Loot::StrongholdCorridor, Loot::StrongholdCrossing, Loot::StrongholdLibrary, Loot::EndCity] {
             for (name, ..) in table(kind).0 {
                 assert!(data.item(&format!("minecraft:{}", name)).is_some() || data.item(name).is_some(), "objet inconnu : {}", name);
             }

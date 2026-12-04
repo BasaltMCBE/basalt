@@ -2132,7 +2132,7 @@ fn a_game_world_keeps_its_nether_and_its_animals() {
     use basalt::nbt::Tag;
     use basalt::world::generator::{Biome, Column};
     use basalt::world::mojang::{Batch, Store};
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-nether-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-monde-du-jeu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let data = basalt::data::GameData::load(std::path::Path::new("data")).unwrap();
     let state = |name: &str| data.default_state(name).unwrap();
@@ -2204,6 +2204,7 @@ server.command("enfer", "lit et change le Nether", function(args, joueur)
   joueur:sendMessage("nether " .. n:getBlock(3, 30, 3):getName() .. " " .. n:getBlock(3, 31, 3):getName())
   n:setBlock(4, 31, 4, "minecraft:glowstone")
 end)
+server.command("aller", "va dans le monde du jeu", function(args, joueur) joueur:setWorld("jeu") end)
 "#,
     )
     .unwrap();
@@ -2237,7 +2238,11 @@ end)
     let mut steve = Client::join(addr, "Steve");
     command(&mut steve, "/enfer");
     expect_text(&mut steve, "nether minecraft:netherrack minecraft:air");
-    std::thread::sleep(Duration::from_millis(300));
+    // Steve va voir le mouton : ses environs sont chargés, Basalt réécrit leurs entités en
+    // partant (sans joueur autour, la région peut avoir été rangée avant, et la base du jeu
+    // garderait l'original jusqu'à la prochaine visite)
+    command(&mut steve, "/aller");
+    std::thread::sleep(Duration::from_millis(800));
     drop(steve);
     std::thread::sleep(Duration::from_millis(300));
     stop.store(true, Ordering::Relaxed);
@@ -4872,6 +4877,69 @@ server.registerEvents(Garde)
     let got = steve.drain_games(Duration::from_millis(900));
     assert!(got.iter().filter(|(id, _)| *id == 9).any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world_the_end")));
     assert_eq!(dimension_change(&got), Some(0), "retour à la surface");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le Nether sans plugin : un joueur qui entre dans un portail du Nether arrive dans le Nether
+/// du monde (`world_nether`, créé au premier passage), huit fois plus près du centre, dans un
+/// portail ouvert pour l'occasion ; en reprenant ce portail, il revient à la surface par le
+/// portail d'où il était parti.
+#[test]
+fn a_nether_portal_leads_to_the_nether_and_back() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-nether-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let dimension_change = |got: &[(u32, Vec<u8>)]| got.iter().find(|(id, _)| *id == 61).map(|(_, body)| body[0]);
+    let placed = |got: &[(u32, Vec<u8>)]| {
+        let moved = got.iter().skip_while(|(id, _)| *id != 61).find(|(id, _)| *id == 19).expect("le joueur est placé");
+        let mut pos = 0;
+        basalt::bedrock::read_varu32(&moved.1, &mut pos);
+        let f = |i: usize| f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap());
+        (f(0), f(1), f(2))
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/gamemode creative");
+    command(&mut steve, "/setblock 4 -60 0 portal");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(300));
+    steve.walk_to(4.5, 0.5);
+    // (le Nether s'ouvre au premier passage : cela peut prendre un moment)
+    let mut got = Vec::new();
+    for _ in 0..10 {
+        got.extend(steve.drain_games(Duration::from_millis(900)));
+        if dimension_change(&got).is_some() {
+            got.extend(steve.drain_games(Duration::from_millis(900)));
+            break;
+        }
+    }
+    assert_eq!(dimension_change(&got), Some(2), "vers le Nether (1, en zigzag 2)");
+    assert!(dir.join("worlds").join("world_nether").exists(), "le Nether du monde est créé");
+    // Il arrive à un huitième de sa distance au centre (x = 0), à 16 blocs au plus près
+    let (x, y, z) = placed(&got);
+    assert!(x.abs() <= 17.5 && z.abs() <= 17.5 && (1.0..128.0).contains(&y), "arrivée au Nether en {} {} {}", x, y, z);
+    // (le portail ouvert pour lui est enregistré)
+    std::thread::sleep(Duration::from_millis(300));
+    let known = std::fs::read_to_string(dir.join("worlds").join("world_nether").join("portails.txt")).unwrap_or_default();
+    assert_eq!(known.lines().count(), 1, "{}", known);
+    // Il sort du portail, puis y revient : retour à la surface, par le portail de départ
+    steve.move_to(x, y, z + 1.0);
+    steve.drain_games(Duration::from_millis(400));
+    steve.move_to(x, y, z);
+    let got = steve.drain_games(Duration::from_millis(900));
+    assert_eq!(dimension_change(&got), Some(0), "retour à la surface");
+    let (bx, _, bz) = placed(&got);
+    assert!((bx - 4.5).abs() < 0.01 && (bz - 0.5).abs() < 0.01, "retour en {} {}", bx, bz);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
