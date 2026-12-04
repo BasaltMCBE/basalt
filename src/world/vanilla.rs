@@ -16,13 +16,19 @@
 //!   mycélium, boue, gravier, pierre sur les pentes raides…) ;
 //! - **arbres** de chaque biome (chêne, bouleau, sapin, sapin géant, chêne noir, acacia,
 //!   jungle, cerisier, palétuvier), fleurs, herbes, fougères, cactus, cannes à sucre,
-//!   nénuphars, pics de glace, et minerais (dont l'émeraude dans les montagnes).
+//!   nénuphars, pics de glace ;
+//! - **sous-sol** (voir `underground`) : aquifères, filons, minerais répartis comme dans le
+//!   jeu, géodes d'améthyste, ravins, et décor des grottes luxuriantes, des grottes de
+//!   concrétions et du deep dark.
 //!
 //! Les constantes ne sont pas celles du jeu : le terrain a la même allure, mais une graine
 //! ne redonne pas le même monde que dans Minecraft.
 
 use super::generator::{lerp, mix, Column, Palette, Perlin, Rng, SEA_LEVEL, SECTIONS};
 use super::{MAX_Y, MIN_Y};
+
+mod underground;
+pub use underground::block_specs as underground_block_specs;
 
 // --- Bruits ----------------------------------------------------------------------------
 
@@ -580,6 +586,8 @@ pub struct Vanilla {
     surface: Normal,
     badlands_bands: Normal,
     patches: Normal,
+    /// Bruits du sous-sol (aquifères, filons, géodes, décor des grottes)
+    under: underground::Underground,
     /// Villages, temples et mines déjà calculés
     pub(super) structures: super::structures::PlanCache,
 }
@@ -632,6 +640,10 @@ pub fn beard(near: &[(f64, i32)], y: i32) -> f64 {
 /// (0,37 dans le jeu ; un peu moins ici, où il n'y a ni ravins ni aquifères pour ouvrir le
 /// sous-sol autrement : 1 % de la surface environ)
 const ENTRANCE_BIAS: f64 = 0.345;
+/// Seuils des biomes souterrains (ceux du jeu, 0,7 et 0,8, ramenés à l'étendue de nos
+/// bruits, plus étroite : environ un dixième du sous-sol chacun, comme dans le jeu)
+const LUSH_HUMIDITY: f64 = 0.28;
+const DRIPSTONE_CONTINENTALNESS: f64 = 0.42;
 const CELL_W: i32 = 4;
 const CELL_H: i32 = 8;
 const GRID_Y: usize = ((MAX_Y - MIN_Y + 1) / CELL_H) as usize + 1;
@@ -686,6 +698,7 @@ impl Vanilla {
             surface: Normal::new(seed, 17, -6, &[1.0, 1.0, 1.0]),
             badlands_bands: Normal::new(seed, 18, -9, &[1.0]),
             patches: Normal::new(seed, 19, -5, &[1.0, 1.0]),
+            under: underground::Underground::new(seed),
             structures: Default::default(),
         }
     }
@@ -706,7 +719,7 @@ impl Vanilla {
     /// le relief) ? Même règle que `biome_at`.
     pub fn lush_caves_at(&self, x: i32, z: i32) -> bool {
         let c = self.blended_climate(x, z);
-        c.humidity > 0.6 && c.continentalness <= 0.7
+        c.humidity > LUSH_HUMIDITY && c.continentalness <= DRIPSTONE_CONTINENTALNESS
     }
 
     /// Biome de surface d'une colonne, comme la génération le calcule.
@@ -866,10 +879,10 @@ impl Vanilla {
             if c.erosion < -0.225 && y < -16 && c.continentalness > 0.0 {
                 return B::DeepDark;
             }
-            if c.continentalness > 0.7 {
+            if c.continentalness > DRIPSTONE_CONTINENTALNESS {
                 return B::DripstoneCaves;
             }
-            if c.humidity > 0.6 {
+            if c.humidity > LUSH_HUMIDITY {
                 return B::LushCaves;
             }
         }
@@ -1056,6 +1069,10 @@ impl Vanilla {
         ];
         let mut biomes = [[B::Plains; 16]; 16];
         let mut rng = Rng::new(mix(self.seed, cx as i64, cz as i64, 500));
+        let mut aquifer = underground::Aquifer::new(self);
+        let veins = underground::Veins::new(self, bx, bz);
+        // Liquides des nappes, pour vérifier ensuite qu'aucun ne touche le vide
+        let mut pooled: Vec<(usize, i32, usize)> = Vec::new();
         for x in 0..16usize {
             for z in 0..16usize {
                 let c = climate_at(x, z);
@@ -1080,20 +1097,34 @@ impl Vanilla {
                     let solid = along(&terrain_col, y) + beard(&shaped, y) > 0.0;
                     let shallow = y > top - 8;
                     let cave = along(&caves_col, y) < 0.0 && !(under_sea && y > top - 5) && (!shallow || (may_breach && y > SEA_LEVEL + 1));
+                    let rock = |rng: &mut Rng| if y < 0 || (y < 8 && (rng.below(8) as i32) > y) { p.deepslate } else { p.stone };
                     let block = if y == MIN_Y || (y < MIN_Y + 5 && (rng.below(5) as i32) >= y - MIN_Y) {
                         p.bedrock
                     } else if !solid || cave {
-                        if y < -54 {
+                        if y < underground::LAVA_LEVEL {
                             p.lava
                         } else if !solid && y <= SEA_LEVEL && !cave {
                             p.water
+                        } else if cave && y <= SEA_LEVEL.max(top - 12) {
+                            // Grottes : nappes d'eau ou de lave, ou parois entre deux nappes
+                            match aquifer.fill(bx + x as i32, y, bz + z as i32) {
+                                underground::Fill::Air => p.air,
+                                underground::Fill::Water => {
+                                    pooled.push((x, y, z));
+                                    p.water
+                                }
+                                underground::Fill::Lava => {
+                                    pooled.push((x, y, z));
+                                    p.lava
+                                }
+                                underground::Fill::Barrier => rock(&mut rng),
+                            }
                         } else {
                             p.air
                         }
-                    } else if y < 0 || (y < 8 && (rng.below(8) as i32) > y) {
-                        p.deepslate
                     } else {
-                        p.stone
+                        let base = rock(&mut rng);
+                        veins.block(self, p, x, y, z, bx + x as i32, bz + z as i32).unwrap_or(base)
                     };
                     blocks[at(x, z, y)] = block;
                 }
@@ -1109,6 +1140,35 @@ impl Vanilla {
                     }
                 }
                 tops[x][z] = top;
+            }
+        }
+
+        // Nappe qui touche une grotte sèche (au-dessous, ou à côté) : le liquide coulerait ;
+        // il devient de la roche, comme les parois que le jeu laisse entre deux nappes
+        for _ in 0..2 {
+            let mut changed = false;
+            for &(x, y, z) in &pooled {
+                let i = at(x, z, y);
+                if blocks[i] != p.water && blocks[i] != p.lava {
+                    continue;
+                }
+                // (la lave contre l'eau ferait de l'obsidienne : séparées aussi)
+                let other = if blocks[i] == p.lava { p.water } else { p.lava };
+                let open = blocks[at(x, z, y - 1)] == p.air
+                    || [(0i32, -1i32, 0i32), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().any(|(dx, dy, dz)| {
+                        let (nx, ny, nz) = (x as i32 + dx, y + dy, z as i32 + dz);
+                        (0..16).contains(&nx) && (0..16).contains(&nz) && ny <= MAX_Y && {
+                            let b = blocks[at(nx as usize, nz as usize, ny)];
+                            (b == p.air && *dy == 0) || b == other
+                        }
+                    });
+                if open {
+                    blocks[i] = if y < 0 { p.deepslate } else { p.stone };
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
 
@@ -1181,36 +1241,30 @@ impl Vanilla {
             }
         }
 
-        // 5. Roches, minerais
-        for (block, count, low, high) in [(p.granite, 2, 0, 80), (p.diorite, 2, 0, 80), (p.andesite, 2, 0, 80), (p.tuff, 2, -60, 0), (p.gravel, 2, -40, 60), (p.dirt, 2, 0, 160)] {
-            for _ in 0..count {
-                let (x, y, z) = (rng.below(16) as i32, low + rng.below((high - low) as u32) as i32, rng.below(16) as i32);
-                blob(&mut blocks, at, (x, y, z), 2.5 + rng.unit() * 1.5, &[p.stone, p.deepslate], block);
-            }
-        }
-        let mountains = matches!(biomes[8][8], B::WindsweptHills | B::WindsweptGravellyHills | B::WindsweptForest | B::JaggedPeaks | B::FrozenPeaks | B::StonyPeaks | B::Meadow | B::Grove | B::SnowySlopes | B::CherryGrove);
-        let emerald = (named("emerald_ore"), named("deepslate_emerald_ore"));
-        let ores = [
-            (p.coal, 20, 0, 192, 1.6),
-            (p.iron, 12, -24, 56, 1.3),
-            (p.iron, if mountains { 10 } else { 2 }, 80, 256, 1.3),
-            (p.copper, 10, -16, 112, 1.5),
-            (p.gold, 4, -64, 32, 1.1),
-            (p.redstone, 6, -64, 15, 1.2),
-            (p.lapis, 2, -64, 64, 1.1),
-            (p.diamond, 2, -64, 16, 1.0),
-            (emerald, if mountains { 6 } else { 0 }, -16, 256, 0.6),
-        ];
-        let rocks = [p.stone, p.deepslate, p.granite, p.diorite, p.andesite, p.tuff];
-        for (ore, tries, low, high, size) in ores {
-            for _ in 0..tries {
-                let (x, y, z) = (rng.below(16) as i32, low + rng.below((high - low) as u32) as i32, rng.below(16) as i32);
-                if y > tops[x as usize][z as usize] - 3 {
-                    continue;
+        // 5. Ravins, puis roches et minerais, géodes et décor des grottes (comme le jeu :
+        // les creusements avant les gisements)
+        let ravines = self.ravines(cx, cz);
+        if self.carve_ravines(p, &mut blocks, &at, cx, cz, &mut aquifer, &ravines) {
+            // Sol entaillé par un ravin : le nouveau sol de la colonne est son fond
+            for x in 0..16usize {
+                for z in 0..16usize {
+                    let top = tops[x][z];
+                    if blocks[at(x, z, top)] != p.air && blocks[at(x, z, top)] != p.water {
+                        continue;
+                    }
+                    if top + 1 <= MAX_Y && blocks[at(x, z, top + 1)] == p.snow_layer {
+                        blocks[at(x, z, top + 1)] = p.air;
+                    }
+                    if let Some(floor) = (MIN_Y..top).rev().find(|y| blocks[at(x, z, *y)] != p.air && blocks[at(x, z, *y)] != p.water) {
+                        tops[x][z] = floor;
+                    }
                 }
-                blob(&mut blocks, at, (x, y, z), size + rng.unit(), &rocks, if y < 0 { ore.1 } else { ore.0 });
             }
         }
+        let highest = tops.iter().flatten().copied().max().unwrap_or(MIN_Y);
+        self.deposit_ores(p, &mut blocks, &at, cx, cz, highest);
+        self.place_geodes(p, &mut blocks, &at, cx, cz);
+        self.decorate_caves(p, &mut blocks, &at, cx, cz, &tops, &climates);
 
         // 6. Arbres et végétation : ceux des chunks voisins qui débordent ici aussi
         for ncx in (cx - 1)..=(cx + 1) {
@@ -1810,6 +1864,7 @@ impl Vanilla {
             _ => 0,
         };
         let mut out: Vec<Plant> = Vec::new();
+        let mut ravines: Option<underground::Ravines> = None;
         // Forêts sombres et jardins pâles : troncs de 2 × 2 sur une grille de cases de 4,
         // décalés d'au plus 1 bloc dans leur case, pour qu'il reste toujours un passage entre
         // deux troncs (comme dans le jeu, où la forêt est dense mais traversable)
@@ -1849,6 +1904,10 @@ impl Vanilla {
             // Pas d'arbre au-dessus d'une entrée de grotte : il flotterait dans le vide. Le
             // calcul ne dépend que de la position, pour que le chunk et ses voisins soient d'accord.
             if self.opens_at(x, z, self.column_top_with(x, z, pads)) {
+                continue;
+            }
+            // … ni dans un ravin
+            if ravines.get_or_insert_with(|| self.ravines(cx, cz)).cuts_ground(x, self.column_top_with(x, z, pads), z) {
                 continue;
             }
             let kind = match biome {
@@ -2370,28 +2429,6 @@ impl Plant {
                 blob(&mut put, x, top - 2, z, 3, 3, leaves, &mut rng);
                 for y in (base - 1)..top {
                     put(x, y, z, if y < start { roots } else { log }, true);
-                }
-            }
-        }
-    }
-}
-
-/// Boule irrégulière d'un bloc, qui ne remplace que les blocs de `into`, sans sortir du chunk.
-fn blob(blocks: &mut [u32], at: impl Fn(usize, usize, i32) -> usize, center: (i32, i32, i32), radius: f64, into: &[u32], block: u32) {
-    let r = radius.ceil() as i32;
-    for dx in -r..=r {
-        for dy in -r..=r {
-            for dz in -r..=r {
-                let (x, y, z) = (center.0 + dx, center.1 + dy, center.2 + dz);
-                if !(0..16).contains(&x) || !(0..16).contains(&z) || y <= MIN_Y || y > MAX_Y {
-                    continue;
-                }
-                if ((dx * dx + dy * dy + dz * dz) as f64) > radius * radius {
-                    continue;
-                }
-                let i = at(x as usize, z as usize, y);
-                if into.contains(&blocks[i]) {
-                    blocks[i] = block;
                 }
             }
         }

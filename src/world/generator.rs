@@ -306,6 +306,7 @@ impl Palette {
                 .chain(super::structures::block_specs())
                 .chain(super::end::block_specs())
                 .chain(super::nether::block_specs())
+                .chain(super::vanilla::underground_block_specs())
                 .map(|n| {
                     let state = or(&n, n.split('[').next().unwrap_or(&n));
                     (n, state)
