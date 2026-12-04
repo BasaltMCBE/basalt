@@ -27,6 +27,10 @@ const SEPARATION: i32 = 4;
 const SALT: u64 = 30_084_232;
 /// Une structure déborde d'au plus ce nombre de chunks autour de son chunk de départ.
 const REACH: i32 = 6;
+/// Grille des portails en ruine, en chunks (la même qu'à la surface dans le jeu Java).
+const PORTAL_SPACING: i32 = 40;
+const PORTAL_SEPARATION: i32 = 15;
+const PORTAL_SALT: u64 = 34_222_645;
 /// Plans gardés en mémoire, au plus.
 const CACHE: usize = 256;
 /// Pas entre deux carrefours d'une forteresse, en blocs.
@@ -39,6 +43,8 @@ const CELLS: i32 = 3;
 pub enum Site {
     Fortress,
     Bastion(Bastion),
+    /// Portail en ruine : un cadre d'obsidienne brisé sur un socle de pierre noire
+    RuinedPortal,
 }
 
 /// Les quatre vestiges de bastion du jeu.
@@ -83,7 +89,7 @@ pub struct Nether {
     shape: Perlin,
     patch: Perlin,
     climate: Perlin,
-    plans: Mutex<HashMap<(i32, i32), Arc<Complex>>>,
+    plans: Mutex<HashMap<(bool, i32, i32), Arc<Complex>>>,
 }
 
 impl Nether {
@@ -337,31 +343,65 @@ impl Nether {
                 if (sx - cx).abs() > REACH || (sz - cz).abs() > REACH {
                     continue;
                 }
-                let known = self.plans.lock().ok().and_then(|m| m.get(&(sx, sz)).cloned());
-                let plan = match known {
-                    Some(c) => c,
-                    None => {
-                        let c = Arc::new(self.build(p, sx, sz));
-                        if let Ok(mut m) = self.plans.lock() {
-                            if m.len() >= CACHE {
-                                m.clear();
-                            }
-                            m.insert((sx, sz), c.clone());
-                        }
-                        c
-                    }
-                };
+                let plan = self.plan(p, false, sx, sz);
                 if plan.site.is_some() {
                     out.push(plan);
+                }
+            }
+        }
+        // (un portail en ruine tient dans les chunks voisins du sien)
+        let (rx0, rz0) = (cx.div_euclid(PORTAL_SPACING), cz.div_euclid(PORTAL_SPACING));
+        for rx in rx0 - 1..=rx0 + 1 {
+            for rz in rz0 - 1..=rz0 + 1 {
+                let (sx, sz) = self.portal_start(rx, rz);
+                if (sx - cx).abs() <= 1 && (sz - cz).abs() <= 1 {
+                    out.push(self.plan(p, true, sx, sz));
                 }
             }
         }
         out
     }
 
+    /// Le plan qui part de ce chunk, sur la grille des portails ou sur l'autre.
+    fn plan(&self, p: &Palette, portal: bool, sx: i32, sz: i32) -> Arc<Complex> {
+        if let Some(c) = self.plans.lock().ok().and_then(|m| m.get(&(portal, sx, sz)).cloned()) {
+            return c;
+        }
+        let c = Arc::new(if portal { self.build_at(p, sx, sz, Site::RuinedPortal, self.portal_site(sx, sz)) } else { self.build(p, sx, sz) });
+        if let Ok(mut m) = self.plans.lock() {
+            if m.len() >= CACHE {
+                m.clear();
+            }
+            m.insert((portal, sx, sz), c.clone());
+        }
+        c
+    }
+
+    /// Chunk de départ du portail en ruine dans cette case de sa grille.
+    fn portal_start(&self, rx: i32, rz: i32) -> (i32, i32) {
+        let mut r = Rng::new(mix(self.seed, rx as i64, rz as i64, PORTAL_SALT));
+        let range = (PORTAL_SPACING - PORTAL_SEPARATION) as u32;
+        (rx * PORTAL_SPACING + r.below(range) as i32, rz * PORTAL_SPACING + r.below(range) as i32)
+    }
+
+    /// Où se pose le portail en ruine qui part de ce chunk : comme dans le jeu, à une hauteur
+    /// tirée entre 32 et 100, puis descendu jusqu'au premier sol ; sur la lave s'il n'y en a pas.
+    pub fn portal_site(&self, sx: i32, sz: i32) -> (i32, i32, i32) {
+        let mut r = Rng::new(mix(self.seed, sx as i64, sz as i64, PORTAL_SALT + 1));
+        let (x, z) = (sx * 16 + 4 + r.below(8) as i32, sz * 16 + 4 + r.below(8) as i32);
+        let from = 32 + r.below(69) as i32;
+        let y = (32..=from).rev().find(|y| self.solid(x, *y, z) && !self.solid(x, y + 1, z)).map(|y| y + 1).unwrap_or(32);
+        (x, y, z)
+    }
+
     /// Le plan de la structure qui part de ce chunk (vide s'il n'y a rien).
     pub fn build(&self, p: &Palette, sx: i32, sz: i32) -> Complex {
         let Some((site, at)) = self.site(sx, sz) else { return Complex::default() };
+        self.build_at(p, sx, sz, site, at)
+    }
+
+    /// Bâtit cette structure en `at` (le chunk de départ fixe le tirage).
+    fn build_at(&self, p: &Palette, sx: i32, sz: i32, site: Site, at: (i32, i32, i32)) -> Complex {
         let mut b = Builder { p, n: self, blocks: HashMap::new(), chests: Vec::new(), spawners: Vec::new(), mobs: Vec::new(), boxes: Vec::new(), floors: Vec::new() };
         let mut rng = Rng::new(mix(self.seed, sx as i64, sz as i64, 0x6e65_7468));
         match site {
@@ -370,6 +410,7 @@ impl Nether {
             Site::Bastion(Bastion::Stables) => stables(&mut b, &mut rng, at),
             Site::Bastion(Bastion::Treasure) => treasure(&mut b, &mut rng, at),
             Site::Bastion(Bastion::Bridge) => bridge(&mut b, &mut rng, at),
+            Site::RuinedPortal => ruined_portal(&mut b, &mut rng, at),
         }
         let mut out = Complex { site: Some((site, at)), boxes: b.boxes, floors: b.floors, ..Complex::default() };
         let key = |x: i32, y: i32, z: i32| ((x >> 4, z >> 4), ((x & 15) as u8, y as i16, (z & 15) as u8));
@@ -441,6 +482,97 @@ impl Nether {
         }
         best
     }
+}
+
+impl Nether {
+    /// Le portail en ruine le plus proche de (x, z) (cherché dans les 25 cases de 640 blocs autour).
+    pub fn locate_portal(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        let (rx0, rz0) = ((x >> 4).div_euclid(PORTAL_SPACING), (z >> 4).div_euclid(PORTAL_SPACING));
+        let dist = |p: &(i32, i32, i32)| ((p.0 - x) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
+        (-2..=2i32)
+            .flat_map(|dx| (-2..=2i32).map(move |dz| (dx, dz)))
+            .map(|(dx, dz)| {
+                let (sx, sz) = self.portal_start(rx0 + dx, rz0 + dz);
+                self.portal_site(sx, sz)
+            })
+            .min_by_key(dist)
+    }
+}
+
+/// Portail en ruine du Nether : un cadre d'obsidienne (et d'obsidienne pleureuse) à moitié
+/// écroulé, debout ou couché, parfois géant, sur un socle troué de pierre noire, de briques,
+/// de magma et de lave, avec un bloc d'or et un coffre.
+fn ruined_portal(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) {
+    let giant = rng.below(20) == 0;
+    let (w, h) = if giant { (6 + rng.below(3) as i32, 8 + rng.below(3) as i32) } else { (4, 5) };
+    let along_x = rng.below(2) == 0;
+    let lying = !giant && rng.below(8) == 0;
+    let reach = if giant { 40 } else { 20 };
+    // Le socle, et de l'air au-dessus pour que le portail se voie dans la roche
+    for dx in -6i32..=6 {
+        for dz in -6i32..=6 {
+            let d = dx * dx + dz * dz;
+            if d > reach {
+                continue;
+            }
+            let (px, pz) = (x + dx, z + dz);
+            if d <= 8 {
+                b.pillar(px, y - 2, pz, "blackstone");
+            }
+            if rng.below(5) != 0 {
+                let floor = match rng.below(10) {
+                    0..=3 => "blackstone",
+                    4 | 5 => "polished_blackstone_bricks",
+                    6 => "cracked_polished_blackstone_bricks",
+                    7 => "magma",
+                    _ => "netherrack",
+                };
+                b.set((px, y - 1, pz), floor);
+            }
+            if d < reach {
+                for dy in 0..=h {
+                    if b.n.solid(px, y + dy, pz) {
+                        b.set((px, y + dy, pz), "air");
+                    }
+                }
+            }
+        }
+    }
+    // Quelques flaques de lave dans le socle
+    for _ in 0..2 + rng.below(3) {
+        let (dx, dz) = (rng.below(9) as i32 - 4, rng.below(9) as i32 - 4);
+        if dx * dx + dz * dz <= reach && (dx.abs() > 1 || dz.abs() > 1) {
+            b.set((x + dx, y - 1, z + dz), "lava");
+        }
+    }
+    // Le cadre : un quart des blocs manquent, tombés au pied du portail
+    for i in 0..w {
+        for j in 0..h {
+            if i != 0 && i != w - 1 && j != 0 && j != h - 1 {
+                continue;
+            }
+            let (a, c) = (i - w / 2, j);
+            let pos = match (lying, along_x) {
+                (false, true) => (x + a, y + c, z),
+                (false, false) => (x, y + c, z + a),
+                (true, true) => (x + a, y, z + c - h / 2),
+                (true, false) => (x + c - h / 2, y, z + a),
+            };
+            if rng.below(100) < 25 {
+                if rng.below(2) == 0 {
+                    let (dx, dz) = (rng.below(7) as i32 - 3, rng.below(7) as i32 - 3);
+                    b.set((x + dx, y, z + dz), "obsidian");
+                }
+                continue;
+            }
+            b.set(pos, if rng.below(100) < 12 { "crying_obsidian" } else { "obsidian" });
+        }
+    }
+    // Le bloc d'or et le coffre, posés sur un socle intact
+    b.set((x - 3, y - 1, z - 3), "blackstone");
+    b.set((x - 3, y, z - 3), "gold_block");
+    b.set((x + 3, y - 1, z + 3), "blackstone");
+    b.chest((x + 3, y, z + 3), DIRS[rng.below(4) as usize], Loot::RuinedPortal);
 }
 
 /// Un fossile de la vallée des âmes, au milieu d'un chunk (x, z locaux) posé sur le sol en
@@ -1156,6 +1288,10 @@ pub fn block_specs() -> Vec<String> {
         "bone_block",
         "bone_block[pillar_axis=x]",
         "bone_block[pillar_axis=z]",
+        "obsidian",
+        "crying_obsidian",
+        "magma",
+        "netherrack",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -1213,6 +1349,7 @@ mod tests {
                         kinds.insert(k as u8);
                         assert_ne!(n.biome(x, z), NETHER_DELTAS);
                     }
+                    Some((Site::RuinedPortal, _)) => panic!("pas de portail sur cette grille"),
                     None => none += 1,
                 }
             }
@@ -1313,6 +1450,45 @@ mod tests {
         let Some((_, at)) = n.site(bx, bz) else { panic!() };
         let near = n.locate(false, at.0, at.2).unwrap();
         assert_eq!(near, at);
+    }
+
+    #[test]
+    fn ruined_portals_stand_in_the_nether_with_their_chest() {
+        let p = palette();
+        let (obsidian, crying, gold) = (p.named["obsidian"], p.named["crying_obsidian"], p.named["gold_block"]);
+        for seed in [1u64, 42, 777] {
+            let n = Nether::new(seed);
+            let (sx, sz) = n.portal_start(0, 0);
+            let (x, y, z) = n.portal_site(sx, sz);
+            assert!((32..=101).contains(&y), "hauteur {}", y);
+            let plan = n.plan(&p, true, sx, sz);
+            assert_eq!(plan.site, Some((Site::RuinedPortal, (x, y, z))));
+            // le cadre et l'or dans les chunks, le coffre au bon butin
+            let mut frame = 0;
+            let mut found_gold = false;
+            let mut loot = Vec::new();
+            for cx in sx - 1..=sx + 1 {
+                for cz in sz - 1..=sz + 1 {
+                    let column = n.column(&p, cx, cz);
+                    for lx in 0..16 {
+                        for lz in 0..16 {
+                            for ly in y - 1..y + 12 {
+                                let s = column.get(lx, ly, lz);
+                                frame += (s == obsidian || s == crying) as usize;
+                                found_gold |= s == gold && (cx * 16 + lx as i32, ly, cz * 16 + lz as i32) == (x - 3, y, z - 3);
+                            }
+                        }
+                    }
+                    loot.extend(column.chests.iter().map(|c| c.3));
+                }
+            }
+            assert!(frame >= 6, "graine {} : {} blocs d'obsidienne", seed, frame);
+            assert!(found_gold, "graine {} : pas d'or", seed);
+            assert!(loot.contains(&Loot::RuinedPortal), "graine {} : pas de coffre", seed);
+            // /locate le retrouve, de près comme de loin
+            assert_eq!(n.locate_portal(x + 30, z - 20), Some((x, y, z)));
+            assert!(n.locate_portal(x + 3000, z + 3000).is_some());
+        }
     }
 
     #[test]
