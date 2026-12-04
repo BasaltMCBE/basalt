@@ -20,11 +20,68 @@ const LIMIT: usize = 1_000_000;
 pub const NAME_MAX: usize = 50;
 pub const LORE_MAX: usize = 16;
 
+/// Un livre (livre et plume, ou livre écrit et signé). Il voyage dans les lignes de
+/// description de l'objet, sous une forme que seul Basalt lit (`book_lore`) : ainsi toutes les
+/// sauvegardes qui gardent le nom et la description d'un objet gardent aussi ses pages, et le
+/// jeu ne voit que les pages (voir `bedrock::item_extra_with`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Book {
+    pub signed: bool,
+    pub title: String,
+    pub author: String,
+    pub pages: Vec<String>,
+}
+
+/// Première ligne d'un livre rangé dans la description (caractères à usage privé : jamais
+/// tapés ni montrés).
+const BOOK_MARK: &str = "\u{E000}book";
+const SIGNED_MARK: &str = "\u{E000}signed";
+/// Saut de ligne dans une page (la description n'en garde pas).
+const NEWLINE: char = '\u{E001}';
+/// Pages et longueur d'une page, au plus (comme le jeu Bedrock) ; titre.
+pub const PAGES_MAX: usize = 50;
+pub const PAGE_MAX: usize = 256;
+pub const TITLE_MAX: usize = 32;
+
+/// Les lignes de description qui portent ce livre.
+pub fn book_lore(b: &Book) -> Vec<String> {
+    let clip = |s: &str, n: usize| s.chars().filter(|c| *c == '\n' || !c.is_control()).take(n).map(|c| if c == '\n' { NEWLINE } else { c }).collect::<String>();
+    let mut lore = vec![(if b.signed { SIGNED_MARK } else { BOOK_MARK }).to_string(), clip(&b.title, TITLE_MAX), clip(&b.author, NAME_MAX)];
+    lore.extend(b.pages.iter().take(PAGES_MAX).map(|p| clip(p, PAGE_MAX)));
+    lore
+}
+
+/// Le livre que portent ces lignes de description, s'il y en a un.
+pub fn read_book(lore: &[String]) -> Option<Book> {
+    let signed = match lore.first().map(|l| l.as_str()) {
+        Some(BOOK_MARK) => false,
+        Some(SIGNED_MARK) => true,
+        _ => return None,
+    };
+    let line = |i: usize| lore.get(i).cloned().unwrap_or_default();
+    Some(Book { signed, title: line(1), author: line(2), pages: lore.iter().skip(3).take(PAGES_MAX).map(|p| p.replace(NEWLINE, "\n")).collect() })
+}
+
+/// Le livre de l'objet qui porte cette étiquette.
+pub fn book(id: u32) -> Option<Book> {
+    get(id).and_then(|(_, lore)| read_book(&lore))
+}
+
+/// L'étiquette d'un objet qui garde son nom et porte désormais ce livre.
+pub fn with_book(id: u32, b: &Book) -> u32 {
+    let name = get(id).map(|l| l.0).unwrap_or_default();
+    intern(&name, &book_lore(b))
+}
+
 /// Le numéro de cette étiquette (0 : ni nom ni description).
 pub fn intern(name: &str, lore: &[String]) -> u32 {
     let clip = |s: &str| s.chars().filter(|c| !c.is_control()).take(NAME_MAX).collect::<String>();
     let name = clip(name.trim());
-    let lore: Vec<String> = lore.iter().take(LORE_MAX).map(|l| clip(l)).collect();
+    // (un livre garde toutes ses pages)
+    let lore: Vec<String> = match read_book(lore) {
+        Some(b) => book_lore(&b),
+        None => lore.iter().take(LORE_MAX).map(|l| clip(l)).collect(),
+    };
     if name.is_empty() && lore.is_empty() {
         return 0;
     }
@@ -65,6 +122,14 @@ mod tests {
         assert_eq!(super::intern("", &[]), 0);
         assert_eq!(super::get(0), None);
         // (un nom trop long est coupé)
+        // Un livre : toutes ses pages, et ses sauts de ligne
+        let mut pages: Vec<String> = (0..30).map(|i| format!("page {}", i)).collect();
+        pages[0] = "ligne 1\nligne 2".into();
+        let b = super::Book { signed: true, title: "Titre".into(), author: "Steve".into(), pages };
+        let id = super::intern("", &super::book_lore(&b));
+        assert_eq!(super::book(id), Some(b.clone()));
+        assert_eq!(super::read_book(&super::get(id).unwrap().1), Some(b));
+        assert_eq!(super::book(a), None);
         let long = super::intern(&"x".repeat(200), &[]);
         assert_eq!(super::get(long).unwrap().0.chars().count(), super::NAME_MAX);
     }

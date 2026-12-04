@@ -267,7 +267,18 @@ impl TileMap {
                     // Nom et description : dans `tag.display` (format du jeu), ou à plat (tiles.nbt)
                     let display = tag.and_then(|t| t.get("display"));
                     let lines = display.and_then(|d| d.get("Lore")).or_else(|| item.get("BasaltLore"));
-                    let lore: Vec<String> = lines.and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+                    let mut lore: Vec<String> = lines.and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+                    // Livre d'un monde du jeu : ses pages (« pages », « title », « author »)
+                    if let Some(pages) = tag.and_then(|t| t.get("pages")).and_then(|t| t.as_list()) {
+                        let title = tag.and_then(|t| t.str_of("title"));
+                        let book = crate::item::label::Book {
+                            signed: title.is_some(),
+                            title: title.unwrap_or("").to_string(),
+                            author: tag.and_then(|t| t.str_of("author")).unwrap_or("").to_string(),
+                            pages: pages.iter().map(|p| p.str_of("text").unwrap_or("").to_string()).collect(),
+                        };
+                        lore = crate::item::label::book_lore(&book);
+                    }
                     let custom = display.and_then(|d| d.str_of("Name")).or_else(|| item.str_of("BasaltName")).unwrap_or("");
                     let label = crate::item::label::intern(custom, &lore);
                     let stack = ItemStack { meta: extra("Damage").clamp(0, 32767) as u16, damage: wear.clamp(0, 65535) as u16, ench, label, ..ItemStack::new(id, (count as u8).min(max), ctx.next_net_id()) };
