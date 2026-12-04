@@ -1447,7 +1447,14 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
                 text(&mut out, "");
             }
         }
-        let lore: &[String] = if book.is_some() { &[] } else { lore };
+        // Une armure de cuir teinte : « customColor » (ARGB), et pas la ligne qui la porte
+        if let Some(rgb) = crate::item::label::read_color(lore) {
+            out.push(0x03);
+            text(&mut out, "customColor");
+            out.extend_from_slice(&((0xff00_0000u32 | rgb) as i32).to_le_bytes());
+        }
+        let visible = crate::item::label::shown_lore(lore);
+        let lore: &[String] = if book.is_some() { &[] } else { &visible };
         out.push(0x0a); // document « display »
         text(&mut out, "display");
         if !name.is_empty() {

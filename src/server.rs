@@ -7589,6 +7589,20 @@ impl Server {
                 return Some(crate::data::Craft { times: 1, consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(), result: Some(result) });
             }
         }
+        // Armure de cuir teinte : une pièce et des teintures (recette spéciale du jeu, hors
+        // liste). Couleur mélangée comme le fait le jeu.
+        if crate::item::dye::leather(output.trim_start_matches("minecraft:")) {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            let name = |s: &inventory::ItemStack| data.item_by_id(s.id).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+            let pieces: Vec<&(usize, inventory::ItemStack)> = filled.iter().filter(|(_, s)| crate::item::dye::leather(&name(s))).collect();
+            let dyes: Vec<u32> = filled.iter().filter_map(|(_, s)| crate::item::dye::rgb(&name(s))).collect();
+            if pieces.len() == 1 && !dyes.is_empty() && dyes.len() + 1 == filled.len() && request.created_count == 1 && Self::craft_times(request) == 1 && name(&pieces[0].1) == output.trim_start_matches("minecraft:") {
+                let piece = pieces[0].1;
+                let rgb = crate::item::dye::mix(crate::item::label::color(piece.label), &dyes);
+                let result = inventory::ItemStack { count: 1, net_id: 0, label: crate::item::label::with_color(piece.label, rgb), ..piece };
+                return Some(crate::data::Craft { times: 1, consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(), result: Some(result) });
+            }
+        }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
         data.recipes.check(&grid, output, request.created_count.saturating_mul(Self::craft_times(request)))
     }
