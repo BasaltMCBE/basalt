@@ -378,6 +378,8 @@ pub enum StackAction {
     CraftRecipe { recipe: u32, times: u8 },
     /// Résultat annoncé par le jeu pour la création précédente (voir `StackRequest::created`)
     Results,
+    /// Paiement d'une balise : les effets choisis (0 : aucun)
+    Beacon { primary: i32, secondary: i32 },
     /// Action que le serveur ne gère pas encore (fabrication, etc.)
     Unsupported(u8),
 }
@@ -481,6 +483,12 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     pos += 1;
                     let from = read_slot_ref(body, &mut pos)?;
                     StackAction::Destroy { count, from }
+                }
+                10 => {
+                    // Balise (BedrockProtocol, BeaconPaymentStackRequestAction) : deux effets
+                    let primary = read_vari32(body, &mut pos)?;
+                    let secondary = read_vari32(body, &mut pos)?;
+                    StackAction::Beacon { primary, secondary }
                 }
                 12 => {
                     let recipe = read_varu32(body, &mut pos)?;

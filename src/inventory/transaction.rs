@@ -56,6 +56,8 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         41 if slot == 9 => Some((Target::Craft, 9)),
         42 if slot == 10 => Some((Target::Craft, 10)),
         43 if slot == 11 => Some((Target::Craft, 11)),
+        // Balise : la case du paiement
+        8 if slot == 27 => Some((Target::Craft, 27)),
         // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
         9 if slot == 0 => Some((Target::Block, 0)),
         10 if (1..=3).contains(&slot) => Some((Target::Block, slot)),
@@ -89,6 +91,7 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Craft if slot == 9 => 41,
         Target::Craft if slot == 10 => 42,
         Target::Craft if slot == 11 => 43,
+        Target::Craft if slot == 27 => 8,
         Target::Craft => 13,
     }
 }

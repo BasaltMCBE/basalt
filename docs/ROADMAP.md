@@ -130,7 +130,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Élytres (vol plané, usure) et fusées qui poussent en vol ; totem d'immortalité ; étiquette sur les créatures
 - [x] Masse (coup écrasé), flèches à potion, cadres
 - [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
-- [x] Livre et plume, fusées tirées du sol
+- [x] Livre et plume, fusées tirées du sol, balise
 - [ ] Cartes, sac, teinture des armures de cuir, wagonnets à coffre, à entonnoir, à TNT ; rail détecteur
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)

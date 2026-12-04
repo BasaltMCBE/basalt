@@ -25,7 +25,7 @@ pub(super) struct StationCraft {
 }
 
 /// Les cases des ateliers dans la grille du joueur (numéros de l'écran du jeu)
-pub(super) const STATION_SLOTS: [usize; 13] = [1, 2, 3, 9, 10, 11, 14, 15, 16, 17, 51, 52, 53];
+pub(super) const STATION_SLOTS: [usize; 14] = [1, 2, 3, 9, 10, 11, 14, 15, 16, 17, 27, 51, 52, 53];
 
 impl Server {
     /// La demande de fabrication d'un joueur devant un atelier : ce qu'elle crée, ou None si
@@ -34,6 +34,24 @@ impl Server {
         let data = self.data.as_ref()?;
         let c = self.clients.get(addr)?;
         let (kind, _) = c.station?;
+        // Balise : le paiement (un lingot ou une gemme) pour des effets que sa pyramide permet
+        if kind == ContainerType::Beacon {
+            let (primary, secondary) = request.actions.iter().find_map(|a| match a {
+                bedrock::StackAction::Beacon { primary, secondary } => Some((*primary, *secondary)),
+                _ => None,
+            })?;
+            let (_, pos) = c.station?;
+            let pay = c.inv.craft.slots.get(27).copied().unwrap_or(inventory::ItemStack::EMPTY);
+            let short = data.item_by_id(pay.id).map(|i| i.name.trim_start_matches("minecraft:").to_string())?;
+            if pay.is_empty() || !super::beacon::PAYMENTS.contains(&short.as_str()) {
+                return None;
+            }
+            let levels = self.beacon_levels(pos);
+            if !super::beacon::allowed(primary, secondary, levels) {
+                return None;
+            }
+            return Some(StationCraft { result: inventory::ItemStack::EMPTY, consumed: vec![(27, 1, 1)], levels: 0, enchanted: false, xp: 0 });
+        }
         let (recipe, times) = request.actions.iter().find_map(|a| match a {
             bedrock::StackAction::CraftRecipe { recipe, times } => Some((*recipe, (*times).max(1))),
             _ => None,
