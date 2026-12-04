@@ -21,6 +21,7 @@ mod item;
 mod stack;
 pub mod enchant;
 pub mod trim;
+pub mod dye;
 pub mod label;
 pub mod banner;
 pub mod work;

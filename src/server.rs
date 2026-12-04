@@ -4,6 +4,7 @@ mod mob_store;
 mod actors;
 mod api;
 mod effects;
+mod beacon;
 mod boats;
 mod books;
 mod carts;
@@ -873,6 +874,9 @@ pub struct Server {
     /// Wagonnets (voir `carts`)
     carts: HashMap<i64, carts::Cart>,
     carts_dirty: bool,
+    /// Balises réglées : position -> (effet principal, second effet)
+    beacons: HashMap<(i32, i32, i32), (i32, i32)>,
+    beacons_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
@@ -1365,6 +1369,8 @@ impl Server {
             fixtures_dirty: false,
             carts: HashMap::new(),
             carts_dirty: false,
+            beacons: HashMap::new(),
+            beacons_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
@@ -7269,6 +7275,7 @@ impl Server {
             c.inv.block.slots.clear();
             c.inv.block_is_furnace = false;
             c.inv.block_is_brewing = false;
+            c.inv.block_is_crafter = false;
             c.station = None;
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;
@@ -7367,7 +7374,7 @@ impl Server {
             }
             // Fabrication : le résultat annoncé doit venir d'une vraie recette qui correspond à la
             // grille ; le serveur en déduit ce que chaque case doit perdre
-            let crafting = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftRecipe { .. }));
+            let crafting = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftRecipe { .. } | bedrock::StackAction::Beacon { .. }));
             // (devant un villageois, c'est un échange : l'offre qui porte ce numéro)
             let trade = if crafting { self.check_trade(addr, &request) } else { None };
             let created = trade.as_ref().map(|t| t.sell.0).or(created);
@@ -7410,6 +7417,13 @@ impl Server {
             }
             if let (Some(_), Some(made)) = (&outcome, &station) {
                 self.station_done(addr, made);
+                // (balise payée : ses effets sont choisis)
+                if let Some((primary, secondary)) = request.actions.iter().find_map(|a| match a {
+                    bedrock::StackAction::Beacon { primary, secondary } => Some((*primary, *secondary)),
+                    _ => None,
+                }) {
+                    self.beacon_paid(addr, primary, secondary);
+                }
             }
             if outcome.is_some() {
                 self.store_block_view(addr);
@@ -7580,6 +7594,20 @@ impl Server {
                 return Some(crate::data::Craft { times: 1, consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(), result: Some(result) });
             }
         }
+        // Armure de cuir teinte : une pièce et des teintures (recette spéciale du jeu, hors
+        // liste). Couleur mélangée comme le fait le jeu.
+        if crate::item::dye::leather(output.trim_start_matches("minecraft:")) {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            let name = |s: &inventory::ItemStack| data.item_by_id(s.id).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+            let pieces: Vec<&(usize, inventory::ItemStack)> = filled.iter().filter(|(_, s)| crate::item::dye::leather(&name(s))).collect();
+            let dyes: Vec<u32> = filled.iter().filter_map(|(_, s)| crate::item::dye::rgb(&name(s))).collect();
+            if pieces.len() == 1 && !dyes.is_empty() && dyes.len() + 1 == filled.len() && request.created_count == 1 && Self::craft_times(request) == 1 && name(&pieces[0].1) == output.trim_start_matches("minecraft:") {
+                let piece = pieces[0].1;
+                let rgb = crate::item::dye::mix(crate::item::label::color(piece.label), &dyes);
+                let result = inventory::ItemStack { count: 1, net_id: 0, label: crate::item::label::with_color(piece.label, rgb), ..piece };
+                return Some(crate::data::Craft { times: 1, consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(), result: Some(result) });
+            }
+        }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
         data.recipes.check(&grid, output, request.created_count.saturating_mul(Self::craft_times(request)))
     }
@@ -7669,7 +7697,7 @@ impl Server {
                     work.create(created?, total);
                     continue;
                 }
-                bedrock::StackAction::Results => continue,
+                bedrock::StackAction::Results | bedrock::StackAction::Beacon { .. } => continue,
                 bedrock::StackAction::Unsupported(_) => return None,
             };
             for slot in work.apply(step)? {
@@ -7725,6 +7753,7 @@ impl Server {
                 let stack = work.get((*target, *slot)).unwrap_or(inventory::ItemStack::EMPTY);
                 let (name, shown) = match (*target, work.block_is_furnace) {
                     // alambic : ingrédient, trois flacons, poudre de blaze
+                    (Target::Block, false) if work.block_is_crafter => (62, *slot),
                     (Target::Block, false) if work.block_is_brewing => ([9u8, 10, 10, 10, 11][(*slot).min(4)], *slot),
                     // four : ingrédient, combustible, résultat
                     (Target::Block, true) => ([25u8, 24, 26][(*slot).min(2)], *slot),
@@ -7894,10 +7923,12 @@ impl Server {
             C::Anvil => (Some(5), false),
             C::Grindstone => (Some(26), false),
             C::Loom => (Some(24), false),
+            C::Beacon => (Some(13), false),
+            C::Crafter => (Some(36), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom);
+        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon);
         let screen = match screen {
             Some(s) => s,
             None => {
@@ -7959,6 +7990,7 @@ impl Server {
             c.inv.open_window = WINDOW;
             c.inv.block_is_furnace = furnace;
             c.inv.block_is_brewing = container == C::BrewingStand;
+            c.inv.block_is_crafter = container == C::Crafter;
             c.station = station.then_some((container, pos));
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;
@@ -11100,6 +11132,7 @@ impl Server {
             self.save_boats();
             self.save_fixtures();
             self.save_carts();
+            self.save_beacons();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11302,6 +11335,7 @@ impl Server {
         self.load_boats();
         self.load_fixtures();
         self.load_carts();
+        self.load_beacons();
         self.load_pairs();
         self.load_weather();
     }
@@ -11459,6 +11493,7 @@ impl Server {
         self.boats_tick();
         self.fixtures_tick();
         self.carts_tick();
+        self.beacons_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {

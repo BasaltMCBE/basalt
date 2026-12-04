@@ -118,6 +118,8 @@ enum Kind {
     Head,
     Dropper,
     Dispenser,
+    /// Crafter : fabrique d'une impulsion
+    Crafter,
     Hopper,
     Note,
     Observer,
@@ -146,6 +148,8 @@ pub enum Action {
     Prime(Pos),
     /// Un distributeur (`dropper` faux) ou un dropper lance un objet vers `face`
     Dispense { pos: Pos, face: usize, dropper: bool },
+    /// Un crafter alimenté fabrique ce que dessine sa grille
+    Craft(Pos),
     /// Un bloc musical joue sa note
     Note(Pos),
     /// Une porte, une trappe ou un portillon s'est ouvert ou fermé : son bruit
@@ -698,7 +702,7 @@ impl Redstone {
                     }
                 }
             }
-            Kind::Dropper | Kind::Dispenser => {
+            Kind::Dropper | Kind::Dispenser | Kind::Crafter => {
                 let on = self.receives(w, data, p, None);
                 let triggered = data.prop(s, "triggered_bit") == Some(Prop::Int(1));
                 if on && !triggered {
@@ -803,6 +807,7 @@ impl Redstone {
                 }
                 // (le bloc derrière l'observateur est à deux pas de ce qu'il alimente)
             }
+            Kind::Crafter => self.actions.push(Action::Craft(p)),
             Kind::Dropper | Kind::Dispenser => {
                 if let Some(face) = facing(data, s) {
                     let dropper = self.info(data, s).kind == Kind::Dropper;
@@ -1043,6 +1048,7 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         "sticky_piston" => Kind::Piston(true),
         "piston_arm_collision" | "sticky_piston_arm_collision" => Kind::Head,
         "dropper" => Kind::Dropper,
+        "crafter" => Kind::Crafter,
         "dispenser" => Kind::Dispenser,
         "hopper" => Kind::Hopper,
         "noteblock" | "note_block" => Kind::Note,
@@ -1057,7 +1063,7 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         _ => Kind::None,
     };
     let conductor = match kind {
-        Kind::None | Kind::Lamp | Kind::Tnt | Kind::Note | Kind::Dropper | Kind::Dispenser => conducts(data, state, n),
+        Kind::None | Kind::Lamp | Kind::Tnt | Kind::Note | Kind::Dropper | Kind::Dispenser | Kind::Crafter => conducts(data, state, n),
         _ => false,
     };
     Info { kind, conductor }
@@ -1502,6 +1508,24 @@ mod tests {
         let actions = run(&mut w, &mut r, &d, &mut t, 6);
         assert_eq!(actions, vec![Action::Dispense { pos: (0, Y, 0), face: UP, dropper: true }]);
         assert!(run(&mut w, &mut r, &d, &mut t, 20).is_empty(), "rien tant que le signal reste");
+    }
+
+    #[test]
+    fn a_crafter_crafts_once_per_pulse() {
+        let Some((mut w, mut r, d)) = setup() else { return };
+        let mut t = 0;
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:crafter");
+        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_block");
+        let actions = run(&mut w, &mut r, &d, &mut t, 6);
+        assert_eq!(actions, vec![Action::Craft((0, Y, 0))]);
+        assert!(run(&mut w, &mut r, &d, &mut t, 20).is_empty());
+        // La grille d'un crafter : quatre planches font un établi
+        let mut grid: [Option<(String, u8)>; 9] = Default::default();
+        for i in [0, 1, 3, 4] {
+            grid[i] = Some(("minecraft:oak_planks".to_string(), 1));
+        }
+        let (out, count, used) = d.recipes.find(&grid).expect("une recette");
+        assert_eq!((out.as_str(), count, used.len()), ("minecraft:crafting_table", 1, 4));
     }
 
     #[test]

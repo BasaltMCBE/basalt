@@ -29,6 +29,8 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         6 if slot < 4 => Some((Target::Armor, slot)),
         34 => Some((Target::Offhand, 0)),
         7 | 30 | 58 => Some((Target::Block, slot)),
+        // Crafter : sa grille
+        62 if slot < 9 => Some((Target::Block, slot)),
         // Selle et armure (ou tapis) d'une monture : mêmes numéros que son inventaire
         27 if slot < 2 => Some((Target::Block, slot)),
         // four : ingrédient, combustible, résultat
@@ -56,6 +58,8 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         41 if slot == 9 => Some((Target::Craft, 9)),
         42 if slot == 10 => Some((Target::Craft, 10)),
         43 if slot == 11 => Some((Target::Craft, 11)),
+        // Balise : la case du paiement
+        8 if slot == 27 => Some((Target::Craft, 27)),
         // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
         9 if slot == 0 => Some((Target::Block, 0)),
         10 if (1..=3).contains(&slot) => Some((Target::Block, slot)),
@@ -89,6 +93,7 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Craft if slot == 9 => 41,
         Target::Craft if slot == 10 => 42,
         Target::Craft if slot == 11 => 43,
+        Target::Craft if slot == 27 => 8,
         Target::Craft => 13,
     }
 }
