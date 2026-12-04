@@ -28,19 +28,21 @@ pub struct HolderTile {
     pub shown: Vec<(String, Tag)>,
     /// Feu de camp : aliments cuits, à faire sauter du bloc
     cooked: Vec<ItemStack>,
+    /// Cadre lumineux (et non un cadre ordinaire)
+    pub glow: bool,
 }
 
 impl HolderTile {
     pub fn new(kind: TileType) -> HolderTile {
         let size = if kind == TileType::Campfire { 4 } else if kind == TileType::Noteblock { 0 } else { 1 };
-        HolderTile { kind, inventory: BaseInventory::new("objet posé", size), times: [0; 4], lit: true, number: 0, shown: Vec::new(), cooked: Vec::new() }
+        HolderTile { kind, inventory: BaseInventory::new("objet posé", size), times: [0; 4], lit: true, number: 0, shown: Vec::new(), cooked: Vec::new(), glow: false }
     }
 }
 
 /// Ces données sont-elles celles d'un bloc qui porte des objets à montrer (et non un
 /// conteneur où les entonnoirs puisent) ?
 pub fn holds_display(kind: TileType) -> bool {
-    matches!(kind, TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock)
+    matches!(kind, TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock | TileType::ItemFrame)
 }
 
 impl Tile for HolderTile {
@@ -53,6 +55,8 @@ impl Tile for HolderTile {
             TileType::Campfire => "Campfire",
             TileType::FlowerPot => "FlowerPot",
             TileType::Lectern => "Lectern",
+            TileType::ItemFrame if self.glow => "GlowItemFrame",
+            TileType::ItemFrame => "ItemFrame",
             _ => "Music",
         }
     }
@@ -94,7 +98,7 @@ impl Tile for HolderTile {
         std::mem::take(&mut self.cooked)
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        let mut out = vec![("BasaltNumber", Tag::Int(self.number)), ("BasaltLit", Tag::Byte(self.lit as i8))];
+        let mut out = vec![("BasaltNumber", Tag::Int(self.number)), ("BasaltLit", Tag::Byte(self.lit as i8)), ("BasaltGlow", Tag::Byte(self.glow as i8))];
         if self.kind == TileType::Campfire {
             out.push(("BasaltTimes", Tag::list_of(self.times.iter().map(|t| Tag::Int(*t as i32)).collect())));
         }
@@ -107,6 +111,7 @@ impl Tile for HolderTile {
         match key {
             "BasaltNumber" => self.number = value.as_i64().unwrap_or(0).clamp(0, 10_000) as i32,
             "BasaltLit" => self.lit = value.as_i64().unwrap_or(1) != 0,
+            "BasaltGlow" => self.glow = value.as_i64().unwrap_or(0) != 0,
             "BasaltTimes" => {
                 if let Some(list) = value.as_list() {
                     for (i, t) in list.iter().take(4).enumerate() {
@@ -138,6 +143,10 @@ impl Tile for HolderTile {
                 }
             }
             TileType::Lectern => fields.push(("page".into(), Tag::Int(self.number))),
+            TileType::ItemFrame if !self.shown.is_empty() => {
+                fields.push(("ItemRotation".into(), Tag::Float(self.number as f32 * 45.0)));
+                fields.push(("ItemDropChance".into(), Tag::Float(1.0)));
+            }
             _ => {}
         }
         fields.extend(self.shown.iter().cloned());

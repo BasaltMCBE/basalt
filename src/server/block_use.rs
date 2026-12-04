@@ -165,6 +165,7 @@ impl Server {
             "noteblock" => self.tune_note_block(pos),
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
             "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
+            "frame" | "glow_frame" if !self.world.structure_frame(pos) => self.use_item_frame(addr, pos, short == "glow_frame", stack, survival),
             _ => false,
         }
     }
@@ -608,6 +609,63 @@ impl Server {
         }
         self.refresh_decor(pos);
         self.redstone_changed(pos);
+    }
+
+    // --- Cadres ------------------------------------------------------------------------------
+
+    /// Un objet se pose dans un cadre vide ; un cadre garni tourne son objet d'un huitième de tour.
+    fn use_item_frame(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), glow: bool, stack: inventory::ItemStack, survival: bool) -> bool {
+        let filled = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).map(|s| !s.is_empty()).unwrap_or(false);
+        if filled {
+            if let Some(t) = self.holder_at(pos, crate::block::TileType::ItemFrame) {
+                t.number = (t.number + 1) % 8;
+            }
+            self.refresh_decor(pos);
+            self.sound_at(pos, "block.itemframe.rotate_item", -1);
+            self.redstone_changed(pos);
+            return true;
+        }
+        if stack.is_empty() {
+            return false;
+        }
+        let mut one = stack;
+        one.count = 1;
+        let tag = self.item_tag(&one);
+        if let Some(t) = self.holder_at(pos, crate::block::TileType::ItemFrame) {
+            t.glow = glow;
+            t.number = 0;
+            t.inventory_mut().map(|i| i.set_item(0, one));
+            t.shown = tag.map(|tag| vec![("Item".to_string(), tag)]).unwrap_or_default();
+        }
+        self.refresh_decor(pos);
+        self.use_one_held(addr, survival);
+        self.sound_at(pos, "block.itemframe.add_item", -1);
+        self.redstone_changed(pos);
+        true
+    }
+
+    /// Un joueur frappe un cadre garni : l'objet en tombe. Vrai si c'était un tel cadre.
+    pub(super) fn knock_item_frame(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        if (c.pos.0 - centre.0).powi(2) + (c.pos.1 - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) > 8.0 * 8.0 {
+            return false;
+        }
+        let inside = match self.world.tiles.get(pos) {
+            Some(t) if t.tile_type() == crate::block::TileType::ItemFrame => t.inventory().and_then(|i| i.get_item(0)).filter(|s| !s.is_empty()),
+            _ => return false,
+        };
+        let Some(item) = inside else { return true };
+        if let Some(t) = self.holder_at(pos, crate::block::TileType::ItemFrame) {
+            t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+            t.shown.clear();
+            t.number = 0;
+        }
+        self.refresh_decor(pos);
+        self.sound_at(pos, "block.itemframe.remove_item", -1);
+        self.drop_stack(centre, (0.0, 0.1, 0.0), item, 10);
+        self.redstone_changed(pos);
+        true
     }
 
     // --- Ancre de réapparition -------------------------------------------------------------

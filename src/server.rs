@@ -9896,7 +9896,10 @@ impl Server {
                 (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
                     // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
                     if let Some(pos) = bedrock::read_item_frame_drop(&body) {
-                        self.take_from_frame(&addr, pos);
+                        // (un cadre garni par un joueur, sinon celui d'un navire de l'End)
+                        if !self.knock_item_frame(&addr, pos) {
+                            self.take_from_frame(&addr, pos);
+                        }
                     }
                 }
                 (Stage::InGame, bedrock::ID_RESPAWN) => {
