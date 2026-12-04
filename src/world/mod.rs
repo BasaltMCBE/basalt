@@ -392,6 +392,10 @@ impl SavePlan {
 }
 
 /// Le monde (comme `World` dans PocketMine).
+/// Blocs changés retenus au plus entre deux relèves (au-delà, une grosse édition n'est pas
+/// relue par la redstone).
+const MAX_TRACKED: usize = 65_536;
+
 pub struct World {
     /// (chunk x, chunk z) -> (x local, y, z local) -> identifiant réseau du bloc
     edits: Arc<HashMap<(i32, i32), Arc<ChunkEdits>>>,
@@ -414,6 +418,10 @@ pub struct World {
     /// Blocs à données du jeu que Basalt ne gère pas (bannières, têtes, générateurs…) : gardés
     /// tels quels, pour être réécrits avec les autres
     foreign_tiles: HashMap<(i32, i32), Vec<u8>>,
+    /// Blocs changés depuis la dernière relève (`take_changes`), quand `track_changes` est
+    /// vrai : la redstone les relit tous, quel que soit le code qui a changé le bloc
+    changes: Vec<(i32, i32, i32)>,
+    pub track_changes: bool,
     /// Données attachées aux blocs : contenu des coffres, état des fours, texte des panneaux
     pub tiles: crate::tile::TileMap,
     /// Portails du Nether connus de ce monde (un bloc de chacun) : allumés par un joueur, ou
@@ -452,6 +460,8 @@ impl World {
             legacy: false,
             tile_chunks: HashMap::new(),
             foreign_tiles: HashMap::new(),
+            changes: Vec::new(),
+            track_changes: false,
             tiles: crate::tile::TileMap::new(),
             portals: HashSet::new(),
             air,
@@ -607,6 +617,9 @@ impl World {
         if !Self::in_bounds(y) {
             return false;
         }
+        if self.track_changes && self.changes.len() < MAX_TRACKED && self.get(x, y, z) != block {
+            self.changes.push((x, y, z));
+        }
         if block == self.air || block == self.terrain.generator.blocks.water {
             self.set_wet(x, y, z, false);
         }
@@ -632,6 +645,11 @@ impl World {
             return true;
         }
         self.store(chunk, key, block)
+    }
+
+    /// Les blocs changés depuis le dernier appel (voir `track_changes`).
+    pub fn take_changes(&mut self) -> Vec<(i32, i32, i32)> {
+        std::mem::take(&mut self.changes)
     }
 
     /// Garde une modification telle quelle (sans la comparer au terrain).

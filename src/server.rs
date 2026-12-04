@@ -3332,9 +3332,6 @@ impl Server {
         if !outcome.blocks.is_empty() {
             for ((x, y, z), block) in &outcome.blocks {
                 self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(*x, *y, *z, *block), None);
-                // (`/setblock`, `/fill` et les plugins font aussi réagir la redstone ; pas une
-                // grosse édition, envoyée par chunks entiers)
-                self.redstone_changed((*x, *y, *z));
             }
         } else {
             for c in self.clients.values_mut() {
@@ -5690,8 +5687,6 @@ impl Server {
         if let Some(l) = self.liquids.as_mut() {
             l.block_changed(&self.world, self.tick, pos);
         }
-        // (la redstone est prévenue au même moment : tous les changements de blocs passent ici)
-        self.redstone_changed(pos);
     }
 
     /// Fait couler l'eau et la lave dont la mise à jour est arrivée à échéance.
