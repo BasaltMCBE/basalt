@@ -1453,6 +1453,12 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
             text(&mut out, "customColor");
             out.extend_from_slice(&((0xff00_0000u32 | rgb) as i32).to_le_bytes());
         }
+        // Une carte remplie : son numéro (« map_uuid »)
+        if let Some(map) = crate::item::label::read_map(lore) {
+            out.push(0x04);
+            text(&mut out, "map_uuid");
+            out.extend_from_slice(&map.to_le_bytes());
+        }
         let visible = crate::item::label::shown_lore(lore);
         let lore: &[String] = if book.is_some() { &[] } else { &visible };
         out.push(0x0a); // document « display »
