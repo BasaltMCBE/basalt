@@ -21,6 +21,7 @@ mod flight;
 mod handwork;
 mod weather;
 mod map;
+mod maps;
 mod mobs;
 mod portals;
 mod redstone;
@@ -877,6 +878,9 @@ pub struct Server {
     /// Balises réglées : position -> (effet principal, second effet)
     beacons: HashMap<(i32, i32, i32), (i32, i32)>,
     beacons_dirty: bool,
+    /// Cartes remplies : numéro -> centre
+    maps: HashMap<i64, (i32, i32)>,
+    maps_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
@@ -1371,6 +1375,8 @@ impl Server {
             carts_dirty: false,
             beacons: HashMap::new(),
             beacons_dirty: false,
+            maps: HashMap::new(),
+            maps_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
@@ -9896,6 +9902,7 @@ impl Server {
                 // LecternUpdate : une page tournée sur un lutrin
                 (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
                 (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
+                (Stage::InGame, maps::ID_MAP_REQUEST) => self.on_map_request(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
@@ -10008,7 +10015,7 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) || self.throw_item(&addr) {
                                 // (la potion, la fiole d'expérience ou la charge de vent est partie)
-                            } else if self.use_rocket(&addr) {
+                            } else if self.use_rocket(&addr) || self.use_empty_map(&addr) {
                                 // (fusée en plein vol plané : le joueur est poussé)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
@@ -11133,6 +11140,7 @@ impl Server {
             self.save_fixtures();
             self.save_carts();
             self.save_beacons();
+            self.save_maps();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11336,6 +11344,7 @@ impl Server {
         self.load_fixtures();
         self.load_carts();
         self.load_beacons();
+        self.load_maps();
         self.load_pairs();
         self.load_weather();
     }
@@ -11494,6 +11503,7 @@ impl Server {
         self.fixtures_tick();
         self.carts_tick();
         self.beacons_tick();
+        self.maps_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
