@@ -351,7 +351,7 @@ impl VanillaBlocks {
         if let Some((screen, tile)) = container_for(short) {
             return Box::new(Interactive { base, action: Interaction::Open(screen), tile, item: renamed, count });
         }
-        if short.ends_with("_door") || short.ends_with("trapdoor") || short.ends_with("fence_gate") || short.ends_with("_button") || short == "lever" {
+        if short.ends_with("_door") || short.ends_with("trapdoor") || short.ends_with("fence_gate") || short.ends_with("_button") || short == "lever" || short.ends_with("_repeater") || short.ends_with("_comparator") {
             return Box::new(Interactive { base, action: Interaction::Toggle, tile: None, item: renamed, count });
         }
         // Butins particuliers
