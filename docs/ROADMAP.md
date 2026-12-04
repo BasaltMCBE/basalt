@@ -129,7 +129,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Objets nommés et décrits (`/itemname`, `/lore`)
 - [x] Élytres (vol plané, usure) et fusées qui poussent en vol ; totem d'immortalité ; étiquette sur les créatures
 - [x] Masse (coup écrasé), flèches à potion, cadres
-- [ ] Fusées tirées depuis le sol, cartes, sac, teinture des armures de cuir, wagonnets, porte-armure, tableaux
+- [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
+- [ ] Fusées tirées depuis le sol, cartes, sac, teinture des armures de cuir, wagonnets à coffre, à entonnoir, à TNT ; rail détecteur
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
@@ -188,7 +189,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
 - [x] Inventaires créés par les plugins (`server.inventory`)
 - [x] Formulaires (`server.form`, `server.modal`, `server.customForm`) et menus redessinés en JSON UI
-- [ ] Bateaux à coffre, créatures en bateau, wagonnets
+- [ ] Bateaux à coffre, créatures en bateau, wagonnets spéciaux
 
 ## 8. Combat
 

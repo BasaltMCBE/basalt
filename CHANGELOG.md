@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Wagonnets : posés sur un rail, ils roulent (virages, pentes où ils prennent de la vitesse, 0,4 bloc par tick au plus) ; le rail de propulsion alimenté les pousse et éteint les freine, le rail déclencheur alimenté fait descendre le passager. Un clic droit y fait monter, un joueur à pied les pousse, trois coups les cassent. Gardés dans `carts.txt`. Les rails posés se raccordent à leurs voisins (droits, montants, virages pour le rail simple).
+- Porte-armures : posés tournés vers le joueur, ils portent l'armure et tiennent l'objet qu'on leur donne d'un clic droit ; la main vide les reprend, accroupi elle change leur pose. Tableaux : accrochés sur le flanc d'un bloc, au hasard parmi les plus grands qui tiennent ; ils tombent d'un coup ou quand leur mur disparaît. Les deux sont gardés dans `fixtures.txt`.
 - Plantes qui poussent d'elles-mêmes : bambou (jusqu'à 16 de haut, feuilles et tige épaissie), pousse de bambou, varech, lianes, cacao, fleur de chorus, lianes des grottes (avec baies lumineuses), lianes torses et pleureuses du Nether ; les champignons gagnent les coins sombres ; l'améthyste bourgeonnante fait naître et grandir ses bourgeons jusqu'à l'amas. Se coupe par `gameplay.crop-growth` (sauf champignons et améthyste).
 - Les coraux (blocs, plantes, éventails) meurent sans eau autour d'eux. Une éponge posée boit l'eau alentour (65 blocs, 6 de rayon) et devient mouillée.
 - Flèches à potion : huit flèches et une potion persistante à l'établi ; tirées à l'arc, elles donnent l'effet de la potion pour un huitième de sa durée.

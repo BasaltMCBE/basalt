@@ -6292,6 +6292,13 @@ fn blocks_answer_a_right_click() {
 server.command("pose", "pose un bloc", function(args, joueur)
   server.getWorld():setBlock(1, -59, 1, args[1])
 end)
+server.command("voie", "pose une voie de x = 1 à 12", function(args, joueur)
+  local w = server.getWorld()
+  w:setBlock(0, -59, 1, "minecraft:stone")
+  w:setBlock(1, -60, 1, "minecraft:redstone_block")
+  w:setBlock(1, -59, 1, "minecraft:golden_rail[rail_direction=1,rail_data_bit=1]")
+  for x = 2, 12 do w:setBlock(x, -59, 1, "minecraft:rail[rail_direction=1]") end
+end)
 server.command("est", "dit si le bloc est celui-ci", function(args, joueur)
   local s = server.getWorld():getBlock(1, -59, 1).state
   if s == server.blockState(args[1]) then joueur:sendMessage("oui " .. args[1]) else joueur:sendMessage("non " .. tostring(server.blockName(s))) end
@@ -6347,6 +6354,69 @@ end)
     step(&mut steve, "", "minecraft:cake", "minecraft:cake[bite_counter=1]");
     step(&mut steve, "honeycomb", "minecraft:copper_block", "minecraft:waxed_copper");
     step(&mut steve, "poppy", "minecraft:flower_pot", "minecraft:flower_pot[update_bit=1]");
+    // Un porte-armure posé sur le bloc cliqué : le jeu le voit apparaître
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/clear");
+    command(&mut steve, "/give @s armor_stand");
+    command(&mut steve, "/pose minecraft:stone");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    let mut stood = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&steve.wait_for(13)).contains("minecraft:armor_stand") {
+            stood = true;
+            break;
+        }
+    }
+    assert!(stood, "porte-armure jamais montré");
+    // Un wagonnet posé sur un rail de propulsion alimenté, contre un mur : il part et roule
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/clear");
+    command(&mut steve, "/give @s minecart");
+    command(&mut steve, "/voie");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    fn varint(b: &[u8], at: &mut usize) -> u64 {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = b.get(*at).copied().unwrap_or(0);
+            *at += 1;
+            v |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        v
+    }
+    let mut cart = None;
+    for _ in 0..40 {
+        let body = steve.wait_for(13);
+        if String::from_utf8_lossy(&body).contains("minecraft:minecart") {
+            let mut p = 0;
+            let _ = varint(&body, &mut p);
+            cart = Some(varint(&body, &mut p));
+            break;
+        }
+    }
+    let cart = cart.expect("wagonnet jamais montré");
+    // MoveActorAbsolute : identifiant, drapeaux, x (f32)
+    let mut farthest = 0.0f32;
+    for _ in 0..400 {
+        let body = steve.wait_for(18);
+        let mut p = 0;
+        if varint(&body, &mut p) != cart {
+            continue;
+        }
+        p += 1;
+        let x = f32::from_le_bytes(body[p..p + 4].try_into().unwrap());
+        farthest = farthest.max(x);
+        if farthest > 4.0 {
+            break;
+        }
+    }
+    assert!(farthest > 4.0, "le wagonnet n'a pas roulé (x = {})", farthest);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
