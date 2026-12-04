@@ -31,7 +31,9 @@ impl Server {
         }
         let Some(data) = self.data.clone() else { return };
         let Some(mut engine) = self.redstone.take() else { return };
-        let feet = self.feet_on_blocks();
+        let mut feet = self.feet_on_blocks();
+        // (les wagonnets enfoncent les rails détecteurs)
+        feet.extend(self.carts.values().map(|k| ((k.pos.0.floor() as i32, k.pos.1.floor() as i32, k.pos.2.floor() as i32), false)));
         engine.step_on(&mut self.world, &data, self.tick, &feet);
         let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
         self.redstone = Some(engine);
@@ -168,6 +170,50 @@ impl Server {
         }
         for (addr, packet) in out {
             self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// PlayerToggleCrafterSlotRequest (BedrockProtocol) : le joueur désactive ou réactive une
+    /// case de la grille d'un crafter.
+    pub(super) fn on_crafter_slot(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let int = |at: usize| body.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let (Some(x), Some(y), Some(z), Some(&slot), Some(&off)) = (int(0), int(4), int(8), body.get(12), body.get(13)) else { return };
+        let pos = (x, y, z);
+        // (seulement le crafter que ce joueur a ouvert, et une case vide)
+        if slot > 8 || self.clients.get(addr).and_then(|c| c.inv.block_pos) != Some(pos) {
+            return;
+        }
+        let bits = self.crafter_off.entry(pos).or_insert(0);
+        if off != 0 {
+            *bits |= 1 << slot;
+        } else {
+            *bits &= !(1 << slot);
+        }
+        if *bits == 0 {
+            self.crafter_off.remove(&pos);
+        }
+        self.crafters_dirty = true;
+    }
+
+    /// `crafters.txt` : « x y z cases » (bits des cases désactivées) par crafter.
+    pub(super) fn save_crafters(&mut self) {
+        if !std::mem::take(&mut self.crafters_dirty) {
+            return;
+        }
+        let text: String = self.crafter_off.iter().map(|(p, b)| format!("{} {} {} {}\n", p.0, p.1, p.2, b)).collect();
+        let path = std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt");
+        if let Err(e) = std::fs::write(&path, text) {
+            warn!("{} : {}", path.display(), e);
+        }
+    }
+
+    pub(super) fn load_crafters(&mut self) {
+        let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt")) else { return };
+        for line in text.lines().take(100_000) {
+            let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if let [x, y, z, b] = n[..] {
+                self.crafter_off.insert((x, y, z), (b & 0x1ff) as u16);
+            }
         }
     }
 
@@ -308,9 +354,30 @@ impl Server {
             return false;
         }
         let furnace = matches!(tile.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+        let crafter = tile.tile_type() == crate::block::TileType::Crafter;
+        let off = self.crafter_off.get(&to).copied().unwrap_or(0);
         let Some(inv) = tile.inventory_mut() else { return false };
         let slots: Vec<usize> = if furnace {
             vec![if side == redstone::UP { 0 } else { 1 }]
+        } else if crafter {
+            // Crafter : jamais dans une case désactivée ; d'abord la case la moins remplie
+            // (cases vides comprises), comme le jeu remplit sa grille
+            let mut open: Vec<usize> = (0..inv.size()).filter(|i| off & (1 << i) == 0).filter(|i| inv.get_item(*i).map(|s| s.is_empty() || s.same_kind(&stack)).unwrap_or(false)).collect();
+            open.sort_by_key(|i| (inv.get_item(*i).map(|s| s.count).unwrap_or(0), *i));
+            let max = inv.max_stack().min(crate::item::max_stack_of(stack.id));
+            let mut one = stack;
+            one.count = 1;
+            for i in open {
+                let Some(s) = inv.get_item(i) else { continue };
+                if s.is_empty() {
+                    one.net_id = net;
+                    return inv.set_item(i, one);
+                }
+                if s.count < max {
+                    return inv.set_item(i, inventory::ItemStack { count: s.count + 1, ..s });
+                }
+            }
+            return false;
         } else {
             (0..inv.size()).collect()
         };

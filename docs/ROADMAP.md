@@ -131,7 +131,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Masse (coup écrasé), flèches à potion, cadres
 - [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
 - [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
-- [ ] Table de cartographie (agrandir, copier, verrouiller), sac, wagonnets à coffre, à entonnoir, à TNT ; rail détecteur
+- [ ] Table de cartographie (agrandir, copier, verrouiller), sac, wagonnets à coffre, à entonnoir, à TNT
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main

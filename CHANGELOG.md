@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Rail détecteur : alimenté tant qu'un wagonnet est dessus (et une seconde après). Crafter : ses cases désactivées sont gardées (`crafters.txt`), les entonnoirs et droppers n'y mettent rien, et remplissent d'abord la case la moins pleine.
 - Cartes : une carte vierge utilisée devient une carte des 128 × 128 blocs alentour (grille du jeu), dessinée d'après le monde avec les couleurs de la carte du tableau de bord et redessinée toutes les 5 secondes quand on la tient. Gardées dans `maps.txt`.
 - Armures de cuir teintes : une pièce et des teintures à l'établi, couleurs mélangées comme dans le jeu ; la couleur reste avec l'objet dans toutes les sauvegardes.
 - Crafter : son écran s'ouvre (grille de 3×3) ; à chaque impulsion de redstone, il fabrique ce que dessine sa grille, en prend un objet par case, et pousse le résultat devant lui, dans un conteneur ou au sol.
