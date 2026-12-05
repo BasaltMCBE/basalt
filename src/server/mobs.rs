@@ -7080,9 +7080,12 @@ impl Server {
     }
 
     pub(super) fn hit_mob(&mut self, id: i64, from: (f32, f32, f32), damage: f32, by: Attacker) -> bool {
-        // Posée sur un joueur : hors d'atteinte (elle est devant le visage de son porteur)
-        if self.mobs.get(&id).map(|m| m.perched.is_some()).unwrap_or(false) {
-            return false;
+        // Pas une créature (un joueur, par exemple) : le coup n'est pas pour elle. Sans cette
+        // vérification, `kin_damage` répondait « coup absorbé » et un joueur frappé ne
+        // perdait jamais de vie. Posée sur un joueur : hors d'atteinte (devant son visage).
+        match self.mobs.get(&id) {
+            Some(m) if m.perched.is_none() => {}
+            _ => return false,
         }
         let tick = self.tick;
         // Écouteurs : le coup peut être annulé, ou ses dégâts changés
