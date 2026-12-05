@@ -3,12 +3,124 @@
 -- (sumneko.lua). Ce fichier ne s'exécute pas : il décrit les fonctions, pour que l'éditeur
 -- propose les noms, affiche l'aide et signale les fautes. Voir docs/PLUGINS.md, qui fait foi.
 
----@class Timer
-local Timer = {}
---- Arrête la minuterie.
-function Timer:stop() end
+---@class TaskHandler
+local TaskHandler = {}
+--- Annule la tâche : elle ne tournera plus, et sa méthode onCancel est appelée.
+function TaskHandler:cancel() end
 ---@return boolean
-function Timer:isRunning() end
+function TaskHandler:isCancelled() end
+---@return Task
+function TaskHandler:getTask() end
+---@return integer
+function TaskHandler:getTaskId() end
+---@return integer délai avant le premier passage, en ticks
+function TaskHandler:getDelay() end
+---@return integer période en ticks (0 : tâche à un coup)
+function TaskHandler:getPeriod() end
+---@return boolean
+function TaskHandler:isDelayed() end
+---@return boolean
+function TaskHandler:isRepeating() end
+---@return string
+function TaskHandler:getOwnerName() end
+---@return string
+function TaskHandler:getTaskName() end
+
+--- Tâche planifiée : `local MaTache = class(Task)`, puis `function MaTache:onRun() … end`.
+---@class Task
+Task = {}
+--- Le travail de la tâche (à redéfinir).
+function Task:onRun() end
+--- Appelée quand la tâche est annulée.
+function Task:onCancel() end
+---@return TaskHandler?
+function Task:getHandler() end
+---@return integer numéro de la tâche, -1 si elle n'est pas planifiée
+function Task:getTaskId() end
+---@return string
+function Task:getName() end
+
+--- Tâche faite d'une fonction, qui reçoit son TaskHandler.
+---@class ClosureTask : Task
+---@overload fun(fonction: fun(handler: TaskHandler)): ClosureTask
+ClosureTask = {}
+
+---@alias Tache Task|fun(handler: TaskHandler)
+
+--- Planificateur, en ticks (20 par seconde), comme dans PocketMine.
+---@class TaskScheduler
+local TaskScheduler = {}
+--- Au tick suivant.
+---@param tache Tache
+---@return TaskHandler
+function TaskScheduler:scheduleTask(tache) end
+--- Une fois, dans `delai` ticks.
+---@param tache Tache
+---@param delai integer
+---@return TaskHandler
+function TaskScheduler:scheduleDelayedTask(tache, delai) end
+--- Tous les `periode` ticks, dès le tick suivant.
+---@param tache Tache
+---@param periode integer
+---@return TaskHandler
+function TaskScheduler:scheduleRepeatingTask(tache, periode) end
+--- Dans `delai` ticks, puis tous les `periode` ticks.
+---@param tache Tache
+---@param delai integer
+---@param periode integer
+---@return TaskHandler
+function TaskScheduler:scheduleDelayedRepeatingTask(tache, delai, periode) end
+--- Annule toutes les tâches du plugin.
+function TaskScheduler:cancelAllTasks() end
+---@param tache Task
+---@return boolean
+function TaskScheduler:isQueued(tache) end
+
+--- Tâche lancée sur un autre fil : `local MaTache = class(AsyncTask)`, dans son propre
+--- fichier de src/ qui la rend (`return MaTache`).
+---@class AsyncTask
+AsyncTask = {}
+--- Sur le fil de travail : ni `server`, ni joueurs, ni monde (à redéfinir).
+function AsyncTask:onRun() end
+--- Sur le fil du plugin, quand onRun est fini (à redéfinir).
+function AsyncTask:onCompletion() end
+--- Sur le fil du plugin, pour chaque publishProgress (à redéfinir).
+---@param progression any
+function AsyncTask:onProgressUpdate(progression) end
+--- Sur le fil du plugin, si onRun a échoué (à redéfinir).
+function AsyncTask:onError() end
+--- Dans onRun : envoie une nouvelle au plugin.
+---@param progression any
+function AsyncTask:publishProgress(progression) end
+---@param valeur any
+function AsyncTask:setResult(valeur) end
+---@return any
+function AsyncTask:getResult() end
+---@return boolean
+function AsyncTask:hasResult() end
+---@return boolean
+function AsyncTask:isFinished() end
+---@return boolean
+function AsyncTask:isCrashed() end
+---@return integer
+function AsyncTask:getTaskId() end
+--- Garde une valeur sur le fil du plugin (joueur, fonction…).
+---@param cle any
+---@param valeur any
+function AsyncTask:storeLocal(cle, valeur) end
+---@param cle any
+---@return any
+function AsyncTask:fetchLocal(cle) end
+
+---@class AsyncPool
+local AsyncPool = {}
+---@param tache AsyncTask
+---@return integer numéro de la tâche
+function AsyncPool:submitTask(tache) end
+---@return integer nombre de fils de travail
+function AsyncPool:getSize() end
+---@return integer tâches du plugin pas encore finies
+function AsyncPool:getTaskCount() end
 
 ---@class Block
 local Block = {}
@@ -568,14 +680,12 @@ function server.blockState(nom) end
 ---@param etat integer
 ---@return string
 function server.blockName(etat) end
----@param secondes number
----@param fonction fun()
----@return Timer
-function server.afterSeconds(secondes, fonction) end
----@param secondes number
----@param fonction fun(minuterie: Timer)
----@return Timer
-function server.everySeconds(secondes, fonction) end
+--- Le planificateur du plugin (le même que self:getScheduler()).
+---@return TaskScheduler
+function server.getScheduler() end
+--- Le groupe de travail des AsyncTask.
+---@return AsyncPool
+function server.getAsyncPool() end
 --- Dossier des données du plugin : `plugin_data/<nom>/` (le seul où il écrit).
 ---@return string
 function server.getDataFolder() end
@@ -779,7 +889,7 @@ function PluginBase:getDescription() end
 ---@return { info: fun(self, texte: string), notice: fun(self, texte: string), debug: fun(self, texte: string), warning: fun(self, texte: string), error: fun(self, texte: string), critical: fun(self, texte: string) }
 function PluginBase:getLogger() end
 function PluginBase:getServer() end
----@return { scheduleDelayedTask: fun(self, tache: function, ticks: integer), scheduleRepeatingTask: fun(self, tache: function, ticks: integer) }
+---@return TaskScheduler
 function PluginBase:getScheduler() end
 ---@return string
 function PluginBase:getDataFolder() end

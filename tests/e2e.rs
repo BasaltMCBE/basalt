@@ -24,7 +24,7 @@ function Test:onPlayerLogin(event)
 end
 function Test:onPlayerJoin(event) server.setMotd("Bienvenue " .. event:getPlayer()) end
 server.registerEvents(Test)
-server.afterSeconds(0.05, function() server.setMotd("Motd Lua") end)
+server.getScheduler():scheduleDelayedTask(function() server.setMotd("Motd Lua") end, 1)
 "#;
 
 fn b64(data: &[u8]) -> String {
@@ -1324,7 +1324,7 @@ end)
 server.command("frappe", "blesse le joueur", function(args, joueur)
   if joueur then
     joueur:damage(5)
-    server.afterSeconds(0.3, function() joueur:sendMessage("vie " .. joueur:getHealth()) end)
+    server.getScheduler():scheduleDelayedTask(function() joueur:sendMessage("vie " .. joueur:getHealth()) end, 6)
   end
 end)
 "#,
@@ -4769,15 +4769,15 @@ function Tout:onCreatureSpawn(event)
 end
 function Tout:onPlayerMount(event)
   local joueur = event:getPlayer()
-  server.afterSeconds(0.2, function()
+  server.getScheduler():scheduleDelayedTask(function()
     server.broadcast("monte sur " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
-  end)
+  end, 4)
 end
 function Tout:onPlayerDismount(event)
   local joueur = event:getPlayer()
-  server.afterSeconds(0.2, function()
+  server.getScheduler():scheduleDelayedTask(function()
     server.broadcast("descend de " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
-  end)
+  end, 4)
 end
 server.registerEvents(Tout)
 "#;
@@ -6712,21 +6712,21 @@ fn a_plugin_puts_an_item_in_hand() {
 local T = {}
 function T:onPlayerJoin(e)
   local nom = e:getPlayer():getName()
-  server.afterSeconds(0.5, function()
+  server.getScheduler():scheduleDelayedTask(function()
     local j = server.getPlayer(nom)
     j:give("minecraft:stone", 3)
     j:setItemInHand("minecraft:tnt", 8, { name = "Bombe", lore = { "ligne 1", "ligne 2" } })
-    server.afterSeconds(0.5, function()
+    server.getScheduler():scheduleDelayedTask(function()
       local j2 = server.getPlayer(nom)
       j2:sendMessage("main " .. j2:getItemInHand())
       j2:sendMessage("nom [" .. j2:getItemInHandName() .. "] lignes " .. #j2:getItemInHandLore() .. " [" .. j2:getItemInHandLore()[2] .. "]")
       j2:setItemInHand()
-      server.afterSeconds(0.5, function()
+      server.getScheduler():scheduleDelayedTask(function()
         local j3 = server.getPlayer(nom)
         j3:sendMessage("vide [" .. j3:getItemInHand() .. "]")
-      end)
-    end)
-  end)
+      end, 10)
+    end, 10)
+  end, 10)
 end
 server.registerEvents(T)
 "#,
@@ -6773,7 +6773,7 @@ jeux:button("SKYWARS")
 jeux:onSubmit(function(joueur, bouton) joueur:sendMessage("choix " .. bouton) end)
 server.registerEvent("PlayerJoinEvent", function(event)
   local nom = event:getPlayer():getName()
-  server.afterSeconds(0.3, function() jeux:send(nom) end)
+  server.getScheduler():scheduleDelayedTask(function() jeux:send(nom) end, 6)
 end)
 "#,
     )
@@ -7024,8 +7024,8 @@ server.command("piege", "pose un piège", function(args, joueur)
     pose(w, ox, oy, oz, "minecraft:sweet_berry_bush[growth=3]")
     joueur:teleport(ox + 0.3, oy, oz + 0.5)
     -- (il faut bouger dans le buisson pour s'y piquer : deux pas)
-    server.afterSeconds(0.6, function() joueur:teleport(ox + 0.6, oy, oz + 0.5) end)
-    server.afterSeconds(1.2, function() joueur:teleport(ox + 0.35, oy, oz + 0.5) end)
+    server.getScheduler():scheduleDelayedTask(function() joueur:teleport(ox + 0.6, oy, oz + 0.5) end, 12)
+    server.getScheduler():scheduleDelayedTask(function() joueur:teleport(ox + 0.35, oy, oz + 0.5) end, 24)
   elseif kind == "cactus" then
     pose(w, ox + 1, oy - 1, oz, "minecraft:sand")
     pose(w, ox + 1, oy, oz, "minecraft:cactus")

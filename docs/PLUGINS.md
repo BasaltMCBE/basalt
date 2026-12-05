@@ -4,7 +4,7 @@ Les plugins de Basalt sont des scripts **Lua 5.4**. Ce guide décrit tout ce qu'
 plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 
 > **Vous débutez ?** Commencez par [Créer un plugin sans savoir programmer](DEBUTER.md) :
-> les bases du Lua, les outils simples (messages, couleurs, minuteries en secondes, données
+> les bases du Lua, les outils simples (messages, couleurs, tâches planifiées, données
 > enregistrées, `config.yml`) et des plugins prêts à l'emploi dans [`exemples`](exemples).
 
 - [Premier plugin](#premier-plugin)
@@ -15,7 +15,7 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 - [Écouteurs d'événements (comme PocketMine)](#écouteurs-dévénements-comme-pocketmine)
 - [L'objet joueur](#lobjet-joueur), puis [le monde : lire et poser des blocs](#le-monde--lire-et-poser-des-blocs)
 - [Commandes](#commandes)
-- [Minuteries](#minuteries)
+- [Tâches planifiées](#tâches-planifiées) et [tâches asynchrones](#tâches-asynchrones-asynctask)
 - [Formulaires](#formulaires)
 - [Personnages non joueurs (PNJ)](#personnages-non-joueurs-pnj)
 - [Référence de l'API](#référence-de-lapi)
@@ -114,11 +114,11 @@ plugin_data/
 ## Cycle de vie
 
 1. **Chargement.** `src/main.lua` est exécuté de haut en bas. C'est là que le plugin
-   enregistre ses écouteurs d'événements, ses commandes et ses minuteries.
+   enregistre ses écouteurs d'événements, ses commandes et ses tâches planifiées.
 2. **`PluginEnableEvent`** (méthode `onEnable` d'un écouteur). Émis une fois que tous les
    plugins sont chargés.
 3. **Fonctionnement.** Le serveur appelle vos écouteurs quand un événement survient, vos
-   commandes quand elles sont tapées, vos minuteries quand elles arrivent à échéance.
+   commandes quand elles sont tapées, vos tâches quand elles arrivent à échéance.
 4. **`PluginDisableEvent`** (méthode `onDisable`). Émis à l'arrêt du serveur et avant un
    `reload` : le moment d'enregistrer ce qui doit l'être.
 
@@ -431,13 +431,13 @@ Les noms de particules et de sons sont ceux des packs de ressources du jeu
 `note.pling`…) ou des vôtres. Un nom inconnu ne fait rien.
 
 ```lua
--- Une traînée de cœurs derrière chaque joueur, deux fois par seconde
-server.everySeconds(0.5, function()
+-- Une traînée de cœurs derrière chaque joueur, deux fois par seconde (tous les 10 ticks)
+server.getScheduler():scheduleRepeatingTask(function()
   for _, joueur in ipairs(server.getOnlinePlayers()) do
     local x, y, z = joueur:getPosition()
     server.getWorld(joueur:getWorld()):spawnParticle("minecraft:heart_particle", x, y + 0.2, z)
   end
-end)
+end, 10)
 ```
 
 `setArmor` remplace ce que le joueur portait, sans le lui rendre : gardez la pièce d'origine
@@ -634,7 +634,7 @@ de `Listener`.
 | `self:getConfig()` | réglages de `config.yml` : `get(clé, défaut)`, `getNested("prix.pain", défaut)`, `exists(clé)`, `getAll()` ; `reloadConfig()` les relit |
 | `self:saveDefaultConfig()`, `self:saveResource(nom)` | copie un fichier de `resources/` vers les données du plugin |
 | `self:getDataFolder()` | dossier des données du plugin |
-| `self:getScheduler()` | `scheduleDelayedTask(fonction, ticks)`, `scheduleRepeatingTask(fonction, ticks)` (vingt ticks par seconde) |
+| `self:getScheduler()` | le planificateur, en ticks (voir [Tâches planifiées](#tâches-planifiées)) |
 | `Main.getInstance()` | l'objet du plugin, depuis un autre fichier |
 
 Ce style est facultatif : un plugin écrit avec `server.registerEvents({ ... })` et
@@ -766,8 +766,8 @@ sinon par chunks entiers) et visibles dès l'appel suivant.
 
 Un appel qui dure plus d'un quart de seconde est interrompu (voir
 [Un plugin ne peut pas bloquer le serveur](#un-plugin-ne-peut-pas-bloquer-le-serveur)). Pour
-un très grand nombre de blocs, travaillez par tranches : une minuterie à chaque tick
-(`server.everySeconds(0.05, …)`) qui traite des blocs tant que `server.millis()` n'a pas
+un très grand nombre de blocs, travaillez par tranches : une tâche à chaque tick
+(`server.getScheduler():scheduleRepeatingTask(fonction, 1)`) qui traite des blocs tant que `server.millis()` n'a pas
 avancé de quelques millièmes de seconde, puis reprend au tick suivant. C'est ce que fait le
 plugin d'exemple EasyEdit (`examples/plugins/EasyEdit`, fichier `src/editor.lua`) : un `/set` de
 plusieurs millions de blocs avance sans jamais bloquer le serveur ni être interrompu.
@@ -808,30 +808,163 @@ end)
 - Si deux plugins déclarent le même nom, celui chargé en premier est utilisé.
 - Les commandes des plugins se tapent en jeu (`/nom`) comme dans la console.
 
-## Minuteries
+## Tâches planifiées
+
+Comme dans PocketMine, un plugin planifie ses tâches avec le **planificateur** :
+`self:getScheduler()` dans un plugin écrit en classe, `server.getScheduler()` partout
+ailleurs (c'est le même). Les durées se comptent en **ticks** : le serveur en fait 20 par
+seconde, donc 20 ticks font une seconde et 1 200 une minute.
 
 | Fonction | Effet |
 |---|---|
-| `server.afterSeconds(secondes, fonction)` | appelle `fonction` une fois, dans tant de secondes (décimales permises) |
-| `server.everySeconds(secondes, fonction)` | appelle `fonction` toutes les tant de secondes |
+| `scheduleTask(tâche)` | lance la tâche au tick suivant |
+| `scheduleDelayedTask(tâche, délai)` | une fois, dans `délai` ticks |
+| `scheduleRepeatingTask(tâche, période)` | tous les `période` ticks, dès le tick suivant |
+| `scheduleDelayedRepeatingTask(tâche, délai, période)` | dans `délai` ticks, puis tous les `période` ticks |
+| `cancelAllTasks()` | annule toutes les tâches du plugin |
+| `isQueued(tâche)` | vrai si la tâche attend de tourner |
 
-Le serveur tourne à 20 ticks par seconde : une durée est arrondie au tick (0,05 s) le plus
-proche, et vaut au moins un tick.
-
-Chacune renvoie une minuterie : `minuterie:stop()` l'arrête, `minuterie:isRunning()` dit si
-elle tourne encore. Une minuterie répétée reçoit aussi elle-même en argument.
+Une tâche est un objet d'une classe héritée de `Task`, dont la méthode `onRun` fait le travail :
 
 ```lua
-local compte = server.everySeconds(60, function()
-  server.log(#server.getOnlinePlayers() .. " joueur(s) connecté(s)")
-end)
--- plus tard : compte:stop()
+local Annonce = class(Task)
 
-server.everySeconds(1, function(minuterie)
+function Annonce:init(texte) self.texte = texte end
+
+function Annonce:onRun()
+  server.broadcast(self.texte)
+end
+
+-- facultatif : appelée quand la tâche est annulée
+function Annonce:onCancel()
+  server.log("Annonces arrêtées")
+end
+
+-- Toutes les 10 minutes
+local handler = server.getScheduler():scheduleRepeatingTask(Annonce("Pensez à voter !"), 10 * 60 * 20)
+-- plus tard : handler:cancel()
+```
+
+Pour une tâche courte, `ClosureTask(fonction)` en fait une tâche, et une simple fonction est
+acceptée aussi. La fonction reçoit le `TaskHandler` de sa tâche, pour s'arrêter d'elle-même :
+
+```lua
+local s = server.getScheduler()
+s:scheduleDelayedTask(ClosureTask(function() server.broadcast("Dans 5 secondes…") end), 100)
+
+s:scheduleRepeatingTask(function(handler)
   -- s'arrête d'elle-même quand le serveur est vide
-  if #server.getOnlinePlayers() == 0 then minuterie:stop() end
+  if #server.getOnlinePlayers() == 0 then handler:cancel() end
+end, 20)
+```
+
+Chaque fonction du planificateur rend un **`TaskHandler`** :
+
+| Méthode | Rôle |
+|---|---|
+| `cancel()` | annule la tâche : elle ne tournera plus, et sa méthode `onCancel` est appelée |
+| `isCancelled()` | vrai si elle est annulée, ou si une tâche à un coup a déjà tourné |
+| `getTask()`, `getTaskId()`, `getTaskName()` | la tâche, son numéro, le nom de sa classe |
+| `getDelay()`, `getPeriod()` | délai et période en ticks (0 : pas de répétition) |
+| `isDelayed()`, `isRepeating()` | a-t-elle un délai, se répète-t-elle |
+| `getOwnerName()` | le nom du plugin |
+
+Dans la tâche, `self:getHandler()` rend son `TaskHandler` (`self:getHandler():cancel()` pour
+s'arrêter) et `self:getTaskId()` son numéro. Une tâche déjà planifiée ne peut pas l'être une
+seconde fois tant qu'elle n'est pas annulée ou finie. `reload` arrête toutes les tâches.
+
+`server.afterSeconds` et `server.everySeconds`, les anciennes minuteries en secondes,
+n'existent plus : un plugin qui les appelle reçoit une erreur qui renvoie ici.
+
+## Tâches asynchrones (AsyncTask)
+
+Pour un long calcul (générer une carte, trier des milliers de scores, compresser des données),
+une **AsyncTask** tourne sur un autre fil, comme dans PocketMine : le plugin continue de
+répondre aux événements pendant ce temps.
+
+La tâche vit dans **son propre fichier de `src/`**, qui rend sa classe : l'autre fil relit ce
+fichier pour la recréer.
+
+```lua
+-- src/taches/premiers.lua
+local Premiers = class(AsyncTask)
+
+-- Sur le fil du plugin, à la création
+function Premiers:init(max, joueur)
+  self.max = max                       -- part sur l'autre fil
+  self:storeLocal("joueur", joueur)    -- reste ici
+end
+
+-- Sur l'autre fil
+function Premiers:onRun()
+  local n = 0
+  for i = 2, self.max do
+    local premier = true
+    for d = 2, math.floor(math.sqrt(i)) do
+      if i % d == 0 then premier = false break end
+    end
+    if premier then n = n + 1 end
+    if i % 100000 == 0 then self:publishProgress(i) end
+  end
+  self:setResult(n)
+end
+
+-- De retour sur le fil du plugin
+function Premiers:onProgressUpdate(i)
+  self:fetchLocal("joueur"):sendActionBar(i .. " / " .. self.max)
+end
+
+function Premiers:onCompletion()
+  local joueur = self:fetchLocal("joueur")
+  if joueur:isOnline() then
+    joueur:sendMessage(self:getResult() .. " nombres premiers jusqu'à " .. self.max)
+  end
+end
+
+return Premiers
+```
+
+```lua
+-- src/main.lua
+local Premiers = require("taches.premiers")
+
+server.command("premiers", "compte les nombres premiers", function(args, joueur)
+  if joueur then server.getAsyncPool():submitTask(Premiers(5000000, joueur)) end
 end)
 ```
+
+| Méthode | Où elle tourne | Rôle |
+|---|---|---|
+| `onRun()` | autre fil | le travail (à redéfinir) |
+| `setResult(valeur)`, `getResult()`, `hasResult()` | les deux | le résultat, rendu au plugin à la fin |
+| `publishProgress(valeur)` | autre fil | envoie une nouvelle, reçue par `onProgressUpdate(valeur)` |
+| `onProgressUpdate(valeur)` | fil du plugin | à redéfinir |
+| `onCompletion()` | fil du plugin | appelée quand `onRun` est fini (à redéfinir) |
+| `onError()` | fil du plugin | appelée si `onRun` a échoué ; l'erreur est déjà écrite au journal |
+| `storeLocal(clé, valeur)`, `fetchLocal(clé)` | fil du plugin | garde ici ce qui ne peut pas partir sur l'autre fil |
+| `isFinished()`, `isCrashed()`, `getTaskId()` | fil du plugin | où en est la tâche |
+
+`server.getAsyncPool()` (ou `self:getServer():getAsyncPool()`) rend le groupe de travail :
+`submitTask(tâche)` envoie la tâche et rend son numéro, `getSize()` donne le nombre de fils
+(la moitié des cœurs de la machine, de 1 à 4), `getTaskCount()` les tâches du plugin pas
+encore finies.
+
+À savoir :
+
+- **L'autre fil ne voit que la tâche.** Pas de `server`, ni joueurs, ni monde, ni fichiers de
+  données : seulement les champs de la tâche, le langage Lua et les fichiers de `src/` que le
+  fichier de la tâche charge avec `require`. Le fichier de la tâche ne doit donc rien faire
+  d'autre, à son chargement, que définir sa classe.
+- **Ce qui part sur l'autre fil** : les champs de la tâche (`self.max`) et le résultat ou les
+  nouvelles qui en reviennent, s'ils sont faits de textes, de nombres, de vrai/faux et de
+  tables de ces valeurs. Un joueur, une fonction ou un objet se garde avec `storeLocal` ;
+  `submitTask` refuse la tâche et nomme le champ fautif sinon.
+- Les champs modifiés dans `onRun` ne reviennent pas : seul le résultat revient.
+- Une tâche dispose de cinq minutes et de la même mémoire que son plugin (`memory-mb`). Une
+  erreur dans `onRun` est écrite au journal et appelle `onError`.
+- `onCompletion` arrive au tick suivant la fin de `onRun`, au plus tôt. Après un `reload`, les
+  tâches encore en cours finissent, mais leur résultat est oublié.
+- Une tâche ne se soumet qu'une fois ; 1 024 tâches au plus en cours par plugin.
 
 ## Inventaires
 
@@ -1753,7 +1886,8 @@ Tout passe par la table globale `server`.
 | `server.form(titre, texte)`, `server.modal(…)`, `server.customForm(titre)` | formulaires du jeu (voir [FORMULAIRES.md](FORMULAIRES.md)) |
 | `server.getPlayer(pseudo)` | le joueur en jeu (majuscules indifférentes), ou `nil` |
 | `server.getOnlinePlayers()` | la liste des joueurs en jeu (objets joueur) |
-| `server.afterSeconds(s, f)`, `server.everySeconds(s, f)` | minuteries en secondes (voir [Minuteries](#minuteries)) |
+| `server.getScheduler()` | le planificateur, en ticks (voir [Tâches planifiées](#tâches-planifiées)) ; le même que `self:getScheduler()` |
+| `server.getAsyncPool()` | les tâches sur un autre fil (voir [Tâches asynchrones](#tâches-asynchrones-asynctask)) |
 | `server.database.sqlite(nom)`, `server.database.mysql(options)`, `server.database.mongodb(options)` | bases de données (voir [Fichiers et configuration](#fichiers-et-configuration)) |
 | `server.saveData(nom, valeur)`, `server.loadData(nom, défaut)` | données enregistrées (voir [Fichiers et configuration](#fichiers-et-configuration)) |
 | `server.getConfig(défauts)` | réglages de `plugin_data/<nom>/config.yml` |
@@ -1792,7 +1926,7 @@ Précisions :
 
 Par défaut (`sandbox: true`, section `plugins` de `basalt.yml`), un plugin ne voit que :
 
-- l'objet `server` : événements, commandes, minuteries, joueurs, fichiers du plugin (ses
+- l'objet `server` : événements, commandes, tâches planifiées, joueurs, fichiers du plugin (ses
   données dans `plugin_data/<nom>/`, ses `resources/` en lecture), heure ;
 - le langage Lua de base : `string`, `table`, `math`, `utf8`, `coroutine`, et les fonctions
   `pairs`, `ipairs`, `next`, `select`, `type`, `tostring`, `tonumber`, `error`, `assert`,
@@ -1975,7 +2109,7 @@ end
   joignable. Mêmes règles que MySQL pour les adresses permises et pour l'attente des réponses.
 
 **Requêtes sans attente.** Une requête à MySQL ou à MongoDB ne bloque ni le serveur ni le
-plugin, et il n'y a rien à écrire pour ça. Chaque écouteur, commande et minuterie tourne dans
+plugin, et il n'y a rien à écrire pour ça. Chaque écouteur, commande et tâche tourne dans
 sa propre coroutine ; quand il lance une requête, elle part vers le fil de la connexion et la
 coroutine se met en pause. Le plugin continue de traiter les autres événements, puis le code
 reprend à la ligne suivante quand la réponse est là (au tick suivant au plus tôt) :
@@ -2293,8 +2427,7 @@ L'API suit l'avancement du serveur. Ne sont pas encore accessibles aux plugins :
 
 - pour les créatures : attaques à distance, vol, et apparition naturelle des monstres ;
 - le contenu des inventaires (seuls `joueur:give` et `joueur:getItemInHand` existent) ;
-- les coffres remplis par un générateur (ses structures peuvent poser des coffres, vides) ;
-- l'annulation d'une minuterie.
+- les coffres remplis par un générateur (ses structures peuvent poser des coffres, vides).
 
 Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.

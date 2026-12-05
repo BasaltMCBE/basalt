@@ -153,7 +153,7 @@ end
 
 -- Lance le travail par tranches, à chaque tick.
 function editor.start()
-  server.everySeconds(0.05, tick)
+  server.getScheduler():scheduleRepeatingTask(tick, 1)
 end
 
 return editor
