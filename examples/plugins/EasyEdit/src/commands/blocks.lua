@@ -63,7 +63,7 @@ command("count", "/count [bloc]", function(player, args)
   -- Compté couche par couche, quelques millièmes de seconde par tick : une très grande
   -- sélection ne bloque pas le serveur
   local who, y, count, names = player:getName(), r.y1, 0, {}
-  server.everySeconds(0.05, function(timer)
+  server.getScheduler():scheduleRepeatingTask(function(timer)
     local start = server.millis()
     while y <= r.y2 and server.millis() - start < 15 do
       for _, s in ipairs(world:getBlocks(r.x1, y, r.z1, r.x2, y, r.z2)) do
@@ -81,9 +81,9 @@ command("count", "/count [bloc]", function(player, args)
       y = y + 1
     end
     if y > r.y2 then
-      timer:stop()
+      timer:cancel()
       local p = server.getPlayer(who)
       if p then p:sendMessage("§a" .. count .. " blocs.") end
     end
-  end)
+  end, 1)
 end)

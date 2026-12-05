@@ -39,3 +39,4 @@ pub mod generator;
 pub mod host;
 pub mod manifest;
 pub mod updates;
+pub mod worker;
