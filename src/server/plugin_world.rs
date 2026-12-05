@@ -764,3 +764,120 @@ impl Server {
         }
     }
 }
+
+// ---- Butin des coffres de structure --------------------------------------------------------
+
+impl Server {
+    /// LootGenerateEvent : le butin d'un coffre de structure, ouvert pour la première fois.
+    pub(super) fn loot_event(
+        &mut self,
+        loot: crate::world::structures::Loot,
+        pos: (i32, i32, i32),
+        items: Vec<(usize, inventory::ItemStack)>,
+    ) -> Vec<(usize, inventory::ItemStack)> {
+        // « DesertPyramid » → « desert_pyramid »
+        let mut table = String::new();
+        for (i, ch) in format!("{:?}", loot).chars().enumerate() {
+            if ch.is_ascii_uppercase() && i > 0 {
+                table.push('_');
+            }
+            table.push(ch.to_ascii_lowercase());
+        }
+        let list = items
+            .iter()
+            .map(|(slot, s)| {
+                let snap = self.item_snap(s);
+                Json::Obj(vec![
+                    ("slot".into(), Json::Num(*slot as f64)),
+                    ("name".into(), Json::Str(snap.name)),
+                    ("count".into(), Json::Num(snap.count as f64)),
+                ])
+            })
+            .collect();
+        let out = self.fire(
+            "LootGenerateEvent",
+            vec![
+                ("lootTable", Json::Str(table)),
+                ("x", Json::Num(pos.0 as f64)),
+                ("y", Json::Num(pos.1 as f64)),
+                ("z", Json::Num(pos.2 as f64)),
+                ("items", Json::Arr(list)),
+                ("world", Json::Str(self.realm.clone())),
+            ],
+        );
+        if cancelled(&out) {
+            return Vec::new();
+        }
+        let Some(changed) = out
+            .as_ref()
+            .and_then(|v| v.get("loot"))
+            .and_then(|b| b.as_arr())
+        else {
+            return items;
+        };
+        let mut result = Vec::new();
+        for e in changed.iter().take(256) {
+            let (Some(slot), Some(sheet)) = (
+                e.get("slot").and_then(|v| v.as_f64()),
+                e.get("sheet").and_then(|v| v.as_str()),
+            ) else {
+                continue;
+            };
+            let count = e.get("count").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            if let Some(stack) = self.plugin_stack(sheet, count.clamp(1.0, 64.0) as u8) {
+                if !stack.is_empty() && slot >= 0.0 {
+                    result.push((slot as usize, stack));
+                }
+            }
+        }
+        result
+    }
+}
+
+// ---- Échanges des villageois ----------------------------------------------------------------
+
+impl Server {
+    /// `server.trades` : `op` « add » (champs : objet demandé, quantité, second objet,
+    /// quantité, objet vendu, quantité, échanges, niveau), « remove » (objet vendu), « clear »
+    /// ou « reset ».
+    pub(super) fn plugin_trade_action(&mut self, plugin: &str, job: &str, op: &str, value: &str) {
+        use super::mobs::plugin_trades as pt;
+        let Some(id) = pt::job_of(job) else {
+            warn!("[{}] server.trades : métier inconnu « {} »", plugin, job);
+            return;
+        };
+        let f: Vec<&str> = value.split('\t').collect();
+        let get = |i: usize| f.get(i).copied().unwrap_or("");
+        let num = |i: usize, d: f64| get(i).parse::<f64>().unwrap_or(d);
+        let result = match op {
+            "add" => {
+                let known = |n: &str| self.item_id(n.trim_start_matches("minecraft:")).is_some();
+                let b = get(2);
+                if !known(get(0)) || !known(get(4)) || (!b.is_empty() && !known(b)) {
+                    Err(format!("objet inconnu dans l'offre : {}", value.replace('\t', " ")))
+                } else {
+                    pt::add(
+                        id,
+                        (get(0), num(1, 1.0).clamp(1.0, 64.0) as u8),
+                        (!b.is_empty()).then(|| (b, num(3, 1.0).clamp(1.0, 64.0) as u8)),
+                        (get(4), num(5, 1.0).clamp(1.0, 64.0) as u8),
+                        num(6, 12.0) as i32,
+                        num(7, 1.0) as i32,
+                    )
+                }
+            }
+            "remove" => {
+                pt::remove(id, get(0));
+                Ok(())
+            }
+            "clear" | "reset" => {
+                pt::clear(id, op == "reset");
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+        if let Err(e) = result {
+            warn!("[{}] server.trades : {}", plugin, e);
+        }
+    }
+}

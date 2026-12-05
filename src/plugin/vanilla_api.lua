@@ -550,6 +550,49 @@ CLASSES.EntityExplodeEvent.setBlockList = function(self, list)
   self._data.blocks = blocks
 end
 
+-- Butin d'un coffre de structure : la liste des objets (chacun garde sa case, getSlot()) ;
+-- setLoot range les objets dans leur case (item.slot) ou dans les cases libres, au hasard
+CLASSES.LootGenerateEvent.getPosition = function(self) return self._data.x, self._data.y, self._data.z end
+CLASSES.LootGenerateEvent.getLootTable = function(self) return self._data.lootTable end
+CLASSES.LootGenerateEvent.getWorld = function(self) return server.getWorld(self._data.world) end
+CLASSES.LootGenerateEvent.getLoot = function(self)
+  local out = {}
+  if self._loot then
+    for i, e in ipairs(self._loot) do out[i] = e.item:clone() out[i].slot = e.slot end
+    return out
+  end
+  for i, e in ipairs(self._data.items or {}) do
+    local item = make_item(e.name, e.count)
+    item.slot = e.slot
+    out[i] = item
+  end
+  return out
+end
+CLASSES.LootGenerateEvent.setLoot = function(self, list)
+  if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 2) end
+  if type(list) ~= "table" then error("event:setLoot({ objet, … })", 2) end
+  local used, loot, kept, free = {}, {}, {}, {}
+  for _, v in ipairs(list) do
+    local slot = type(v) == "table" and math.tointeger(tonumber(v.slot)) or nil
+    if slot and slot >= 0 and slot < 27 then used[slot] = true end
+  end
+  for i = 0, 26 do if not used[i] then free[#free + 1] = i end end
+  for _, v in ipairs(list) do
+    local item = as_item(v, nil, "event:setLoot")
+    if not item:isNull() then
+      local slot = type(v) == "table" and math.tointeger(tonumber(v.slot)) or nil
+      if not (slot and slot >= 0 and slot < 27) then
+        if #free == 0 then break end
+        slot = table.remove(free, math.random(#free))
+      end
+      loot[#loot + 1] = { slot = slot, sheet = sheet_of(item), count = item.count }
+      kept[#kept + 1] = { slot = slot, item = item }
+    end
+  end
+  self._data.loot = loot
+  self._loot = kept
+end
+
 -- ---- Comportement des blocs créés --------------------------------------------------------
 -- server.blocks.create(nom, { …, power = 15, randomTick = true,
 --   onInteract = function(joueur, bloc, event) … end,   -- clic droit ; rendre true annule le clic du jeu
@@ -779,6 +822,51 @@ end
 local crafting = setmetatable({}, CraftingManager)
 function server.getCraftingManager() return crafting end
 server.crafting = crafting
+
+-- ---- Échanges des villageois ------------------------------------------------------------
+-- server.trades.add("librarian", { buy = server.item("minecraft:emerald", 5),
+--   sell = "minecraft:name_tag", maxUses = 12, level = 1 })
+-- Métiers : farmer, fisherman, shepherd, fletcher, librarian, cartographer, cleric, armorer,
+-- weaponsmith, toolsmith, butcher, leatherworker, mason, wandering_trader.
+local trades = {}
+local function trade_args(a, ...)
+  if a == trades then return ... end
+  return a, ...
+end
+local function trade_item(v, usage)
+  local item = as_item(v, nil, usage)
+  if item:isNull() then error(usage, 3) end
+  return item
+end
+function trades.add(...)
+  local job, offer = trade_args(...)
+  local usage = 'server.trades.add("librarian", { buy = server.item("minecraft:emerald", 5), sell = "minecraft:name_tag" })'
+  if type(job) ~= "string" or type(offer) ~= "table" then error(usage, 2) end
+  local a = trade_item(offer.buy or offer.buyA or offer[1], usage)
+  local b = (offer.buy2 or offer.buyB) and trade_item(offer.buy2 or offer.buyB, usage) or nil
+  local sold = trade_item(offer.sell or offer.result, usage)
+  modify("trade", job, "add", a.name .. "\t" .. a.count .. "\t" .. (b and b.name or "") .. "\t" .. (b and b.count or 0) .. "\t" .. sold.name .. "\t" .. sold.count .. "\t" .. (tonumber(offer.maxUses) or 12) .. "\t" .. (tonumber(offer.level) or 1))
+end
+-- Retire les offres (du jeu comprises) qui vendent cet objet
+function trades.remove(...)
+  local job, sold = trade_args(...)
+  if type(job) ~= "string" then error('server.trades.remove("librarian", "minecraft:bookshelf")', 2) end
+  modify("trade", job, "remove", trade_item(sold, 'server.trades.remove("librarian", "minecraft:bookshelf")').name)
+end
+-- Plus aucune offre pour ce métier (le plugin ajoute ensuite les siennes)
+function trades.clear(...)
+  local job = trade_args(...)
+  if type(job) ~= "string" then error('server.trades.clear("librarian")', 2) end
+  modify("trade", job, "clear", "")
+end
+-- Revient aux offres du jeu
+function trades.reset(...)
+  local job = trade_args(...)
+  if type(job) ~= "string" then error('server.trades.reset("librarian")', 2) end
+  modify("trade", job, "reset", "")
+end
+trades.addOffer, trades.removeOffer, trades.clearOffers = trades.add, trades.remove, trades.clear
+server.trades = trades
 
 keep.Item, keep.Tile = true, true
 end)()

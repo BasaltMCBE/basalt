@@ -1845,6 +1845,153 @@ fn villager_title(job: i32) -> Option<&'static str> {
 /// émeraudes. Quand le jeu tire au sort entre plusieurs offres, `seed` choisit. Les objets
 /// enchantés du jeu (livres, outils en diamant enchantés) sont vendus ici sans enchantement.
 fn job_offers(job: i32, seed: u64) -> Vec<Offer> {
+    let mut list = vanilla_job_offers(job, seed);
+    plugin_trades::apply(job, &mut list);
+    list
+}
+
+/// Les échanges ajoutés ou retirés par les plugins, par métier (`server.trades`). Commun à
+/// tout le processus, comme les recettes de plugin.
+pub(crate) mod plugin_trades {
+    use super::Offer;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Mutex, RwLock};
+
+    #[derive(Default)]
+    struct Job {
+        /// Les offres du jeu sont retirées
+        cleared: bool,
+        /// Offres du jeu retirées, par objet vendu
+        removed: HashSet<&'static str>,
+        added: Vec<Offer>,
+    }
+
+    static JOBS: RwLock<Option<HashMap<i32, Job>>> = RwLock::new(None);
+    const MAX_OFFERS: usize = 1024;
+
+    /// Métier d'après son nom (« librarian », « wandering_trader »…).
+    pub fn job_of(name: &str) -> Option<i32> {
+        Some(match name.trim_start_matches("minecraft:").to_ascii_lowercase().as_str() {
+            "farmer" => 1,
+            "fisherman" => 2,
+            "shepherd" => 3,
+            "fletcher" => 4,
+            "librarian" => 5,
+            "cartographer" => 6,
+            "cleric" => 7,
+            "armorer" | "armor" => 8,
+            "weaponsmith" | "weapon" => 9,
+            "toolsmith" | "tool" => 10,
+            "butcher" => 11,
+            "leatherworker" | "leather" => 12,
+            "mason" | "stone_mason" => 13,
+            "wandering_trader" | "trader" => super::TRADER_JOB,
+            _ => return None,
+        })
+    }
+
+    /// Nom court d'objet gardé une fois pour toutes (les offres citent des noms statiques).
+    fn intern(name: &str) -> Option<&'static str> {
+        static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+        let name = name.trim().to_ascii_lowercase();
+        let name = name.strip_prefix("minecraft:").unwrap_or(&name).to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let mut guard = NAMES.lock().ok()?;
+        let names = guard.get_or_insert_with(HashMap::new);
+        if let Some(n) = names.get(&name) {
+            return Some(n);
+        }
+        if names.len() >= 4096 {
+            return None;
+        }
+        let leaked: &'static str = Box::leak(name.clone().into_boxed_str());
+        names.insert(name, leaked);
+        Some(leaked)
+    }
+
+    fn change(job: i32, f: impl FnOnce(&mut Job)) {
+        if let Ok(mut guard) = JOBS.write() {
+            f(guard.get_or_insert_with(HashMap::new).entry(job).or_default());
+        }
+    }
+
+    /// Ajoute une offre : (objet, quantité) demandés, second objet demandé, (objet, quantité)
+    /// vendus, nombre d'échanges, niveau (1 à 5).
+    pub fn add(
+        job: i32,
+        buy_a: (&str, u8),
+        buy_b: Option<(&str, u8)>,
+        sell: (&str, u8),
+        max_uses: i32,
+        level: i32,
+    ) -> Result<(), String> {
+        let name = |n: &str| intern(n).ok_or_else(|| format!("objet refusé : {}", n));
+        let offer = Offer {
+            buy_a: (name(buy_a.0)?, buy_a.1.clamp(1, 64)),
+            buy_b: match buy_b {
+                Some((n, c)) => Some((name(n)?, c.clamp(1, 64))),
+                None => None,
+            },
+            sell: (name(sell.0)?, sell.1.clamp(1, 64)),
+            max_uses: max_uses.clamp(1, 10_000),
+            tier: (level - 1).clamp(0, 4),
+        };
+        let mut result = Ok(());
+        change(job, |j| {
+            if j.added.len() >= MAX_OFFERS {
+                result = Err(format!("au plus {} offres par métier", MAX_OFFERS));
+            } else {
+                j.added.push(offer);
+            }
+        });
+        result
+    }
+
+    /// Retire les offres (du jeu et des plugins) qui vendent cet objet.
+    pub fn remove(job: i32, sold: &str) {
+        if let Some(n) = intern(sold) {
+            change(job, |j| {
+                j.added.retain(|o| o.sell.0 != n);
+                j.removed.insert(n);
+            });
+        }
+    }
+
+    /// Retire toutes les offres du jeu et des plugins (`reset` : revient à celles du jeu).
+    pub fn clear(job: i32, reset: bool) {
+        change(job, |j| {
+            *j = Job {
+                cleared: !reset,
+                ..Job::default()
+            }
+        });
+    }
+
+    /// Plugins rechargés : les offres du jeu reviennent.
+    pub fn clear_all() {
+        if let Ok(mut guard) = JOBS.write() {
+            *guard = None;
+        }
+    }
+
+    pub(super) fn apply(job: i32, list: &mut Vec<Offer>) {
+        let Ok(guard) = JOBS.read() else { return };
+        let Some(j) = guard.as_ref().and_then(|m| m.get(&job)) else {
+            return;
+        };
+        if j.cleared {
+            list.clear();
+        }
+        list.retain(|o| !j.removed.contains(o.sell.0));
+        list.extend(j.added.iter().copied());
+        list.sort_by_key(|o| o.tier);
+    }
+}
+
+/// Les offres d'un métier dans le jeu normal.
+fn vanilla_job_offers(job: i32, seed: u64) -> Vec<Offer> {
     const E: &str = "emerald";
     type Pool = Vec<Offer>;
     let buys = |item: &'static str, count: u8| Offer {
@@ -14220,6 +14367,33 @@ pub(crate) fn mount_fall_damage(distance: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugins_add_remove_and_clear_trades() {
+        use super::plugin_trades as pt;
+        // (métier fictif : les autres tests gardent les offres du jeu)
+        let job = 999;
+        let vanilla = vanilla_job_offers(5, 42);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert_eq!(list, vanilla, "rien de changé sans plugin");
+        pt::add(job, ("emerald", 5), None, ("minecraft:name_tag", 1), 8, 2).unwrap();
+        pt::remove(job, vanilla[0].sell.0);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert!(list.iter().all(|o| o.sell.0 != vanilla[0].sell.0));
+        let added = list.iter().find(|o| o.sell.0 == "name_tag").expect("offre ajoutée");
+        assert_eq!((added.buy_a, added.max_uses, added.tier), (("emerald", 5), 8, 1));
+        assert!(list.windows(2).all(|w| w[0].tier <= w[1].tier), "rangées par niveau");
+        pt::clear(job, false);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert!(list.is_empty());
+        pt::clear(job, true);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert_eq!(list, vanilla);
+    }
 
     #[test]
     fn weighted_picks_follow_the_game_weights() {

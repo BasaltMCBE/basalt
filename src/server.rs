@@ -3910,6 +3910,9 @@ impl Server {
                 Action::Modify(plugin, kind, key, _, value) if kind == "game" => {
                     self.plugin_game_action(&plugin, &key, &value)
                 }
+                Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
+                    self.plugin_trade_action(&plugin, &job, &op, &value)
+                }
                 Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
                     self.plugin_recipe_action(&plugin, &id, &op, &value)
                 }
@@ -11715,12 +11718,24 @@ impl Server {
         pos: (i32, i32, i32),
     ) {
         let seed = self.world.generator().seed;
-        let items: Vec<(usize, i16, u8)> = crate::world::structures::loot(loot, seed, pos)
-            .into_iter()
-            .filter_map(|(slot, name, count)| Some((slot, self.item_id(name)?, count)))
-            .collect();
+        let mut items: Vec<(usize, crate::item::ItemStack)> =
+            crate::world::structures::loot(loot, seed, pos)
+                .into_iter()
+                .filter_map(|(slot, name, count)| {
+                    Some((slot, crate::item::ItemStack::new(self.item_id(name)?, count, 0)))
+                })
+                .collect();
+        // Les plugins voient le butin avant qu'il soit rangé : ils peuvent le changer, ou
+        // laisser le coffre vide (LootGenerateEvent annulé)
+        if self.plugins.listens("LootGenerateEvent") {
+            items = self.loot_event(loot, pos, items);
+        }
         if let Some(inv) = tile.inventory_mut() {
-            for (slot, id, count) in items {
+            let size = inv.slots().len();
+            for (slot, stack) in items {
+                if slot >= size || stack.is_empty() {
+                    continue;
+                }
                 self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 {
                     1_000_000_000
                 } else {
@@ -11728,7 +11743,10 @@ impl Server {
                 };
                 inv.set_item(
                     slot,
-                    crate::item::ItemStack::new(id, count, self.tile_net_id),
+                    crate::item::ItemStack {
+                        net_id: self.tile_net_id,
+                        ..stack
+                    },
                 );
             }
         }
@@ -15672,6 +15690,7 @@ impl Server {
                 crate::block::custom::clear();
                 crate::block::custom::clear_behaviours();
                 crate::data::plugin_recipes::clear();
+                mobs::plugin_trades::clear_all();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
                     let data = Arc::make_mut(data);

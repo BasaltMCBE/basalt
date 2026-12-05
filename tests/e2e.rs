@@ -1957,7 +1957,17 @@ crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { 
 server.log("recette " .. id)
 server.command("tardive", "ajoute une recette", function(args, joueur)
   crafting:registerShapelessRecipe({ "minecraft:emerald", "minecraft:emerald" }, "minecraft:diamond", "tardive")
+  server.trades.add("librarian", { buy = server.item("minecraft:emerald", 5), sell = "minecraft:name_tag", level = 2 })
+  server.trades:remove("librarian", "minecraft:bookshelf")
+  joueur:sendMessage("commerce ok")
 end)
+local L = {}
+function L:onLootGenerate(event)
+  local loot = event:getLoot()
+  loot[#loot + 1] = server.item("minecraft:diamond", 3)
+  event:setLoot(loot)
+end
+server.registerEvents(L)
 "##;
     write_plugin(&dir, "recettes", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
@@ -2053,15 +2063,20 @@ end)
     body.extend_from_slice(&[0, 0, 0]);
     steve.game(77, &body, Some(0xff));
     let wanted = b"recettes:tardive";
-    let mut seen = false;
+    let (mut seen, mut trades) = (false, false);
     let started = std::time::Instant::now();
-    while !seen && started.elapsed() < Duration::from_secs(5) {
-        if let Some((52, body)) = steve.poll_game(Duration::from_millis(200)) {
-            seen = body.windows(wanted.len()).any(|w| w == wanted)
-                && body.windows(17).any(|w| w == b"recettes:emeraude");
+    while !(seen && trades) && started.elapsed() < Duration::from_secs(5) {
+        match steve.poll_game(Duration::from_millis(200)) {
+            Some((52, body)) => {
+                seen |= body.windows(wanted.len()).any(|w| w == wanted)
+                    && body.windows(17).any(|w| w == b"recettes:emeraude");
+            }
+            Some((9, body)) => trades |= body.windows(11).any(|w| w == b"commerce ok"),
+            _ => {}
         }
     }
     assert!(seen, "recettes du plugin envoyées au jeu");
+    assert!(trades, "server.trades sans erreur");
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
