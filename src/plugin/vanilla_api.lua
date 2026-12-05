@@ -868,5 +868,41 @@ end
 trades.addOffer, trades.removeOffer, trades.clearOffers = trades.add, trades.remove, trades.clear
 server.trades = trades
 
+-- ---- Enchantements ------------------------------------------------------------------------
+-- server.enchantments.register("vampire", { name = "Vampirisme", maxLevel = 3 }) : un
+-- enchantement de plugin, que les objets peuvent porter (objet:addEnchantment("vampire", 2)).
+-- Le jeu ne le connaît pas : il s'affiche dans la description, et son effet est celui que le
+-- plugin lui donne dans ses événements (objet:getEnchantmentLevel("vampire")).
+-- disable(nom) / enable(nom) : retire ou rend un enchantement du jeu à la table d'enchantement.
+local enchantments = {}
+local function ench_args(a, ...)
+  if a == enchantments then return ... end
+  return a, ...
+end
+local function ench_name(n, usage)
+  if type(n) ~= "string" or n == "" then error(usage, 3) end
+  return (s_gsub(s_lower(n), "^minecraft:", ""))
+end
+function enchantments.register(...)
+  local name, options = ench_args(...)
+  local usage = 'server.enchantments.register("vampire", { name = "Vampirisme", maxLevel = 3 })'
+  name = ench_name(name, usage)
+  if s_find(name, "[^%w_:%-%.]") then error(usage .. " : nom en lettres, chiffres et _", 2) end
+  options = type(options) == "table" and options or {}
+  local display = s_gsub(tostring(options.name or options.displayName or name), "[%c]", " ")
+  local max = math.max(1, math.min(31, math.floor(tonumber(options.maxLevel) or 1)))
+  modify("enchant", name, "register", display .. "\t" .. max)
+  return name
+end
+function enchantments.disable(...)
+  local name = ench_args(...)
+  modify("enchant", ench_name(name, 'server.enchantments.disable("mending")'), "disable", "")
+end
+function enchantments.enable(...)
+  local name = ench_args(...)
+  modify("enchant", ench_name(name, 'server.enchantments.enable("mending")'), "enable", "")
+end
+server.enchantments = enchantments
+
 keep.Item, keep.Tile = true, true
 end)()

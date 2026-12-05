@@ -3910,6 +3910,26 @@ impl Server {
                 Action::Modify(plugin, kind, key, _, value) if kind == "game" => {
                     self.plugin_game_action(&plugin, &key, &value)
                 }
+                Action::Modify(plugin, kind, name, op, value) if kind == "enchant" => {
+                    let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+                    let ok = match op.as_str() {
+                        "register" => {
+                            let (display, max) = value.split_once('\t').unwrap_or((&value, "1"));
+                            crate::item::enchant::register_custom(
+                                &short,
+                                if display.is_empty() { &short } else { display },
+                                max.parse().unwrap_or(1),
+                            )
+                            .is_some()
+                        }
+                        "disable" => crate::item::enchant::set_disabled(&short, true),
+                        "enable" => crate::item::enchant::set_disabled(&short, false),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.enchantments.{} : « {} » refusé (enchantement du jeu, inconnu, ou plus de place)", plugin, op, name);
+                    }
+                }
                 Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
                     self.plugin_trade_action(&plugin, &job, &op, &value)
                 }
@@ -15691,6 +15711,7 @@ impl Server {
                 crate::block::custom::clear_behaviours();
                 crate::data::plugin_recipes::clear();
                 mobs::plugin_trades::clear_all();
+                crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
                     let data = Arc::make_mut(data);
