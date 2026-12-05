@@ -16,8 +16,10 @@ Un serveur **Minecraft Bedrock** écrit en Rust, dans l'esprit de PocketMine-MP 
 exécutable, une console, un `server.properties` aux mêmes réglages que PocketMine, et des
 plugins en Lua qui réagissent aux événements du jeu.
 
-Basalt est un projet jeune (version 0.0.x), déjà jouable avec le vrai jeu : il est essayé
-avec Bedrock 1.26.60 et plus sous Windows, avec des comptes Xbox vérifiés.
+Basalt est un projet jeune (version 0.x), déjà jouable avec le vrai jeu : il est essayé
+avec Bedrock 1.26.60 et plus sous Windows, avec des comptes Xbox vérifiés. L'objectif de la
+version 1.0 : toute la survie du jeu, de la première nuit au dragon, et tout le reste
+modifiable par des plugins.
 
 | | Version de Bedrock | Protocole |
 |---|---|---|
@@ -25,7 +27,10 @@ avec Bedrock 1.26.60 et plus sous Windows, avec des comptes Xbox vérifiés.
 | Dernière version stable | 1.26.60 à 1.26.66 | 2225 |
 
 Les joueurs de ces versions peuvent être connectés en même temps ; les versions antérieures
-à la 1.26.60 sont refusées. Détails dans [docs/RESEAU.md](docs/RESEAU.md#versions-du-jeu-acceptées).
+à la 1.26.60 sont refusées. Une version plus récente du jeu (préversions 1.27 comprises) est
+acceptée sans attendre une nouvelle version de Basalt dès que le dépôt
+[bedrock-data](https://github.com/BasaltMCBE/bedrock-data) en a tiré les données, ce qu'il
+fait tout seul. Détails dans [docs/RESEAU.md](docs/RESEAU.md#versions-du-jeu-acceptées).
 
 **Une question, une idée, un bug ? Rejoignez le [Discord](https://discord.gg/dc7evQZ77u).**
 
@@ -39,9 +44,12 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
   [docs/PERFORMANCES.md](docs/PERFORMANCES.md)).
 - **À jour avec le jeu.** Basalt parle NetherNet, le transport que Bedrock exige depuis la
   1.26.60, et rien d'autre : pas de vieux transport à maintenir.
-- **Un monde qui ressemble au jeu.** Une cinquantaine de biomes, des grottes, des villages
-  habités, des temples, des épaves, des manoirs, avec le butin de leurs coffres ; le Nether
-  et l'End en mondes à part.
+- **Un monde qui ressemble au jeu.** Une cinquantaine de biomes, le sous-sol des versions
+  récentes (grottes luxuriantes, aquifères, géodes, deep dark), des villages habités, des
+  temples, des épaves, des manoirs, des monuments, avec le butin de leurs coffres ; le
+  Nether et l'End jouables sans plugin, jusqu'au dragon.
+- **Vos mondes du jeu.** Un monde Bedrock (dossier ou `.mcworld`) s'ouvre tel quel, et ce
+  qui y change est écrit dans sa propre base.
 - **Familier pour qui vient de PocketMine.** Mêmes réglages dans `server.properties`, même
   forme de plugin (`plugin.yml`, `src/`, `resources/`, dossier de données), mêmes événements
   et priorités.
@@ -59,17 +67,17 @@ Les joueurs de ces versions peuvent être connectés en même temps ; les versio
 | | |
 |---|---|
 | **Connexion** | NetherNet, comptes Xbox vérifiés, liste des serveurs, plusieurs versions du jeu en même temps |
-| **Monde** | terrain à la manière du jeu (relief, biomes, grottes, arbres, fonds marins), Nether et End, plusieurs mondes, cycle jour et nuit, météo, eau et lave qui coulent, sauvegarde |
-| **Structures** | villages, pyramides, temples de la jungle, mines abandonnées, avant-postes, cités antiques, ruines de piste, chambres des épreuves, épaves, igloos, portails en ruine, manoirs, forteresses du Nether |
-| **Blocs** | casser et poser (escaliers, orientations, dalles), portes, trappes, portillons, leviers, coffres, fours, établi, cloches, lits, TNT, feu |
-| **Joueurs** | visibles entre eux avec leur skin et leur armure, survie, créatif, aventure et spectateur, combat avec recul, arc, armure qui protège, effets, faim, dégâts de chute, mort et réapparition |
-| **Inventaire** | sac, armure, seconde main, menu créatif, fabrication et cuisson, enchantements, objets au sol |
-| **Créatures** | une soixantaine : animaux à élever, montures et compagnons, monstres qui apparaissent dans le noir, villageois avec métiers et échanges, créatures du Nether et de l'End |
+| **Monde** | terrain à la manière du jeu depuis la 1.18 (relief, biomes, grottes, aquifères, filons, géodes, arbres, fonds marins), Nether et End jouables sans plugin, plusieurs mondes, mondes du jeu (LevelDB, `.mcworld`), cycle jour et nuit, météo, eau et lave qui coulent, sauvegarde |
+| **Structures** | villages, pyramides, temples de la jungle, mines abandonnées, avant-postes, cités antiques, ruines de piste, chambres des épreuves, épaves, ruines océaniques, igloos, portails en ruine, manoirs, monuments océaniques, cabanes de sorcière, donjons, forts ; forteresses et bastions du Nether ; cités et navires de l'End |
+| **Blocs** | casser et poser (escaliers, orientations, dalles), portes, trappes, coffres, fours, ateliers, lits, cloches, TNT, feu ; redstone (poudre, torches, répéteurs, comparateurs, pistons, observateurs, entonnoirs, distributeurs, crafter) ; plantes qui poussent, cuivre qui s'oxyde, spéléothèmes, colonnes de bulles, balise, magnétite |
+| **Joueurs** | visibles entre eux avec leur skin et leur armure, survie, créatif, aventure et spectateur, combat avec recul, arc, arbalète, trident, bouclier, masse, élytres, armure qui protège, effets, faim, expérience, sommeil, mort et réapparition |
+| **Inventaire** | armure, seconde main, menu créatif, fabrication et cuisson vérifiées par le serveur, enchantements, enclume, alambic, sacs, livres écrits, cartes, objets au sol |
+| **Créatures** | près de 90 : animaux à élever, montures et compagnons, monstres qui apparaissent dans le noir, villageois avec métiers et échanges, patrouilles et raids, créatures du Nether et de l'End, Wither et Ender Dragon ; wagonnets, bateaux, porte-armures |
 | **Commandes** | `/tp`, `/gamemode`, `/give`, `/summon`, `/setblock`, `/fill`, `/locate`, `/time`, `/weather`, `/effect`, modération, chat en couleur |
 | **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; Archipel fourni, EasyEdit et MultiWorld en exemples |
 | **Administration** | console, opérateurs, liste blanche, `status` et `timings`, API de gestion à distance |
 
-Ce qui reste à faire est suivi dans la [feuille de route](docs/ROADMAP.md).
+Ce qui reste à faire avant la 1.0 est suivi dans la [feuille de route](docs/ROADMAP.md).
 
 ## Installation
 
@@ -185,7 +193,7 @@ end)
 | [Installer Basalt](docs/INSTALLER.md) | Windows, Linux, macOS, connexion, ouverture à Internet, `server.properties` et `basalt.yml` |
 | [Console, commandes et couleurs](docs/CONSOLE.md) | toutes les commandes, codes de couleur du chat |
 | [API de gestion à distance](docs/API.md) | tableau de bord web ; état du serveur, joueurs, objets et blocs en JSON, actions d'administration |
-| [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, graine et type de monde, plusieurs mondes |
+| [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, Nether et End, graine et type de monde, plusieurs mondes, mondes du jeu |
 | [Réseau et sécurité](docs/RESEAU.md) | versions acceptées, ports, protections, authentification Xbox, dépannage |
 | [Performances](docs/PERFORMANCES.md) | mesures de charge, réglages pour un grand serveur |
 | [Créer un plugin sans savoir programmer](docs/DEBUTER.md) | les bases du Lua, les événements, des exemples |

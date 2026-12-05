@@ -15,7 +15,11 @@ Un nouveau monde est généré comme dans le jeu depuis la 1.18 (`src/world/vani
   stalactites et abîmes en profondeur. Les biomes sont envoyés au jeu en 3D (couleurs de
   l'herbe et de l'eau, ciel) ;
 - **grottes** : grandes cavités, galeries, boyaux étroits, entrées depuis la surface, lave
-  tout en bas ;
+  tout en bas ; ravins ; nappes d'eau à leur propre niveau (aquifères, de lave en
+  profondeur) séparées des grottes sèches par des parois ; décor selon le biome souterrain
+  (mousse, azalées et lianes à baies lumineuses des grottes luxuriantes, stalactites et
+  stalagmites des grottes de concrétions, sculk du deep dark, lichen lumineux ailleurs) ;
+  géodes d'améthyste (`src/world/vanilla/underground.rs`) ;
 - **surface** de chaque biome (sable, grès, terre cuite, neige, glace compacte, neige
   poudreuse, calcite, podzol, mycélium, boue, gravier, pierre sur les pentes raides) ;
 - **arbres** de chaque biome, aux formes du jeu (chêne, grand chêne, bouleau, sapin, sapin
@@ -27,8 +31,13 @@ Un nouveau monde est généré comme dans le jeu depuis la 1.18 (`src/world/vani
 - **fonds marins** : herbes marines (hautes ou basses), laminaires, récifs de corail et
   cornichons de mer des océans chauds, icebergs des océans gelés, magma au fond des
   océans profonds. Les plantes sous l'eau contiennent bien de l'eau ;
-- **minerais** à leurs hauteurs (émeraude dans les montagnes), poches de granite,
-  diorite, andésite, tuf, gravier.
+- **minerais** répartis comme dans le jeu depuis la 1.18 (charbon jusqu'en haut des
+  montagnes, fer en deux pics, diamants surtout tout en bas, or en plus dans les badlands,
+  émeraude dans les montagnes), filons de cuivre dans le granite et de fer dans le tuf,
+  poches de granite, diorite, andésite, tuf, gravier.
+
+Comme le terrain se régénère de la graine, un changement du générateur (nouvelle version de
+Basalt) touche aussi les mondes déjà commencés, là où les joueurs n'ont rien changé.
 
 **Eau et lave** coulent comme dans le jeu (`src/world/liquid.rs`) : un liquide n'est
 recalculé que lorsqu'un bloc change à côté de lui (bloc cassé, posé, seau vidé). L'eau
@@ -38,6 +47,10 @@ troisième entre elles ; l'eau qui touche la lave donne obsidienne, pierre ou pi
 taillée. Les seaux remplissent et vident ; un bloc posé dans l'eau (dalle, escalier,
 clôture…) la garde, et la laisse en place quand on le casse. Les modifications faites par
 les plugins (EasyEdit…) ne déclenchent pas l'écoulement, comme WorldEdit dans le jeu.
+
+Au-dessus du sable des âmes ou d'un bloc de magma, l'eau devient une **colonne de bulles**
+(`src/server/dripstone.rs`), qui pousse vers la surface ou tire vers le fond les objets
+et les créatures ; pour l'écoulement, c'est de l'eau immobile.
 
 **Structures** (`src/world/structures.rs`), placées comme dans le jeu (une par case d'une
 grille).
@@ -64,7 +77,8 @@ Les mêmes plans donnent aussi :
   dans le jeu (couloirs à tapis rouge, pièces de 1 × 1, 1 × 2 et 2 × 2, pièces secrètes,
   escalier vers le troisième étage), murs, fenêtres, toits, coffres et socle de pierre.
 
-Ces six-là n'existent qu'avec les plans officiels.
+Sans les plans officiels, ces six-là sont quand même générés, dans une version faite à
+la main plus simple (`src/world/structures/handmade.rs`).
 
 Ces plans appartiennent à Mojang : ils ne sont pas publiés avec Basalt. L'installation
 (`get.sh`, `./update.sh`, ou `Installer.cmd` / `Mettre-a-jour.cmd` sous Windows) les
@@ -105,18 +119,27 @@ Sans ces fichiers, chaque structure est reconstruite à la main, au plus près d
   éclairés d'ampoules, salles de générateurs d'épreuves, de coffres-forts (vaults), réserve
   à tonneaux et salle à balcon.
 
-Les blocs spéciaux sont posés tels quels : les générateurs d'épreuves et les
-coffres-forts ne lancent pas encore de combat ni ne donnent de récompense, le gravier et
-le sable suspects ne cachent pas encore d'objet, et les hurleurs n'appellent pas de Warden (pas encore
-de monstres).
+Le monde a aussi ses autres structures : **monuments océaniques** (avec leurs gardiens),
+**cabanes de sorcière**, **trésors enfouis**, **puits du désert** et **donjons**. Les
+générateurs d'épreuves lancent leurs vagues de créatures et donnent leur récompense. Les
+coffres-forts (vaults) et le gravier et le sable suspects sont posés tels quels : ils ne
+donnent pas encore d'objet ; les hurleurs n'appellent pas de Warden.
 
 Les coffres se remplissent au premier clic (ou lâchent leur butin si on les casse sans les
 ouvrir), toujours avec le même contenu pour une graine donnée.
 
 `/locate structure <village|temple|desert_pyramid|jungle_temple|mineshaft|pillager_outpost|
-ancient_city|trail_ruins|trial_chambers|shipwreck|ocean_ruin|igloo|ruined_portal|mansion>` et
-`/locate biome <nom>` donnent les coordonnées de la plus proche (réservées aux opérateurs).
-La recherche suit les mêmes règles que la génération, sur un fil à part.
+ancient_city|trail_ruins|trial_chambers|shipwreck|ocean_ruin|igloo|ruined_portal|mansion|
+monument|swamp_hut|buried_treasure|stronghold>` et `/locate biome <nom>` donnent les
+coordonnées de la plus proche (réservées aux opérateurs). Au Nether : `fortress`,
+`bastion_remnant`, `ruined_portal` ; dans l'End : `end_city`. La recherche suit les mêmes
+règles que la génération, sur un fil à part.
+
+**Nether et End** sont jouables sans plugin. Le portail du Nether mène au Nether du monde
+(`<monde>_nether`, même graine), à un huitième de la distance, avec forteresses, vestiges
+de bastion, portails en ruine et fossiles (`src/world/nether.rs`). L'œil de l'Ender mène
+aux forts ; leur portail ouvre l'End du monde (`<monde>_the_end`) : île centrale, dragon,
+passerelles vers les îles lointaines, cités et navires de l'End (`src/world/end.rs`).
 
 Les valeurs ne sont pas celles du jeu : le monde a la même allure, mais une graine ne
 redonne pas le même monde que dans Minecraft. Ce qui n'est pas encore généré est listé dans

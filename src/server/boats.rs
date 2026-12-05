@@ -25,9 +25,6 @@ const META_PADDLE_LEFT: u32 = 13;
 const META_PADDLE_RIGHT: u32 = 14;
 /// Vitesse (blocs par tick) à laquelle le courant emporte un bateau vide.
 const DRIFT: f32 = 0.04;
-/// La boîte du bateau (fiche du jeu).
-#[allow(dead_code)]
-const SIZE: (f32, f32) = (1.4, 0.455);
 /// Hauteur de l'eau dans un bloc plein, et part de la coque sous l'eau.
 const WATER_TOP: f32 = 0.9;
 const DRAUGHT: f32 = 0.15;
