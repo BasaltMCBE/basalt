@@ -298,6 +298,8 @@ const MAX_BYTES_PER_SEC: usize = 6 * 1024 * 1024;
 /// Octets décompressés par seconde, tous joueurs confondus ; au-delà, les lots sont ignorés.
 /// Lots illisibles tolérés par seconde avant de déconnecter le client
 const MAX_BAD_BATCHES_PER_SEC: u32 = 3;
+/// Signalements de paquets illisibles (156) écrits dans le journal, par connexion.
+const MAX_VIOLATIONS_LOGGED: u8 = 6;
 const MAX_GLOBAL_BYTES_PER_SEC: usize = 64 * 1024 * 1024;
 /// Délai pour envoyer le login après la connexion.
 const LOGIN_DEADLINE: Duration = Duration::from_secs(30);
@@ -724,6 +726,10 @@ struct Client {
     first_visit: bool,
     /// Le jeu a signalé un paquet illisible : son départ ne dit rien sur la liste d'objets
     reported_error: bool,
+    /// Signalements de paquets illisibles (156) déjà écrits dans le journal pour cette connexion
+    violations_logged: u8,
+    /// Morceaux de packs de ressources envoyés à cette connexion
+    pack_chunks: u32,
 }
 
 pub struct Server {
@@ -783,6 +789,10 @@ pub struct Server {
     chunk_variant: u8,
     /// Paquets d'état du joueur que le jeu a refusés : ils ne sont plus envoyés
     refused_extras: HashSet<u32>,
+    /// Paquet refusé (signalement 156) → adresses des joueurs qui l'ont signalé. Un repli
+    /// pour tout le serveur demande deux adresses différentes (ou un opérateur authentifié) :
+    /// un seul client ne peut pas dégrader le jeu des autres avec de faux signalements.
+    violation_reporters: HashMap<i32, HashSet<std::net::IpAddr>>,
     /// Paquets relevés auprès du serveur officiel : protocole -> identifiant -> contenu
     captured: HashMap<i32, HashMap<u32, Vec<u8>>>,
     /// Les mêmes, déjà emballés et compressés (protocole, identifiant) : envoyés tels quels
@@ -1358,6 +1368,7 @@ impl Server {
             global_bytes: 0,
             chunk_variant: 1, // la variante 0 a déjà été refusée par le jeu 1.26.65
             refused_extras: HashSet::new(),
+            violation_reporters: HashMap::new(),
             captured: HashMap::new(),
             captured_ready: HashMap::new(),
             custom_blocks: Arc::new(Vec::new()),
@@ -9347,7 +9358,7 @@ impl Server {
         } else {
             crate::transport::MAX_PACKET_GAME
         };
-        let batch: &[u8] = &data[1..];
+        let batch: &[u8] = data.get(1..).unwrap_or(&[]);
         let packets = match bedrock::decode_batch(batch, compression, max) {
             Ok(p) => p,
             Err(why) => {
@@ -9402,18 +9413,55 @@ impl Server {
                 let packet = bedrock::read_vari32(&body, &mut pos).unwrap_or(-99);
                 let len = bedrock::read_varu32(&body, &mut pos).unwrap_or(0) as usize;
                 let context = body.get(pos..pos.saturating_add(len)).unwrap_or(&[]);
-                let hex: String = body.iter().take(160).map(|b| format!("{:02x}", b)).collect();
-                warn!(
-                    "{} : le jeu n'a pas pu lire le paquet {} envoyé par le serveur (type {}, gravité {}) : {}",
-                    addr,
-                    packet,
-                    kind,
-                    severity,
-                    crate::log::clean(&String::from_utf8_lossy(context), 300)
-                );
-                warn!("{} : détail brut : {}", addr, hex);
+                // Un vrai signalement nomme un paquet du protocole (numéro sur 10 bits) avec un
+                // type et une gravité connus ; le reste est du bruit, ignoré.
+                let plausible = (-1..=8).contains(&kind) && (-1..=2).contains(&severity) && (0..1024).contains(&packet);
+                // (le jeu n'en envoie qu'un ou deux avant de partir : quelques lignes par
+                // connexion au plus, pour qu'un client ne puisse pas remplir le journal)
+                let log = match self.clients.get_mut(&addr) {
+                    Some(c) if c.violations_logged < MAX_VIOLATIONS_LOGGED => {
+                        c.violations_logged += 1;
+                        true
+                    }
+                    _ => false,
+                };
+                if log {
+                    let hex: String = body.iter().take(160).map(|b| format!("{:02x}", b)).collect();
+                    warn!(
+                        "{} : le jeu n'a pas pu lire le paquet {} envoyé par le serveur (type {}, gravité {}) : {}",
+                        addr,
+                        packet,
+                        kind,
+                        severity,
+                        crate::log::clean(&String::from_utf8_lossy(context), 300)
+                    );
+                    warn!("{} : détail brut : {}", addr, hex);
+                }
+                if !plausible {
+                    continue;
+                }
                 if let Some(c) = self.clients.get_mut(&addr) {
                     c.reported_error = true;
+                }
+                // Les replis qui suivent valent pour tout le serveur : il faut que deux adresses
+                // différentes signalent le même paquet, ou un opérateur authentifié (ou le mode
+                // mise au point). Sinon, n'importe quel client pourrait couper la liste des
+                // joueurs, les animaux ou les objets au sol pour tout le monde.
+                let reporters = {
+                    let set = self.violation_reporters.entry(packet).or_default();
+                    if set.len() < 64 {
+                        set.insert(addr.ip());
+                    }
+                    set.len()
+                };
+                let confirmed = reporters >= 2
+                    || self.cfg.debug
+                    || (self.cfg.xbox_auth && self.ops.is_op(&self.name_at(&addr)));
+                if !confirmed {
+                    if log {
+                        warn!("{} : signalement noté ; le repli pour le paquet {} attend qu'un autre joueur le confirme.", addr, packet);
+                    }
+                    continue;
                 }
                 if packet == bedrock::ID_PLAYER_LIST as i32 && self.plugin_skins_shown && !self.plugin_skins_refused {
                     // Le plus probable : un skin de plugin que le jeu n'accepte pas. Ils sont
@@ -9574,6 +9622,21 @@ impl Server {
                 // Le client répond deux fois : « j'ai tous les packs », puis « terminé ».
                 // Le jeu demande un morceau d'un pack
                 (Stage::Packs, bedrock::ID_RESOURCE_PACK_CHUNK_REQUEST) => {
+                    // Chaque morceau (128 Ko) est compressé à l'envoi : un client qui en redemande
+                    // sans fin ferait tourner la compression sur la boucle principale. Deux
+                    // téléchargements complets sont permis (une reprise après une coupure).
+                    let allowed = self.packs.iter().map(|p| p.chunk_count()).sum::<u32>().saturating_mul(2).saturating_add(8);
+                    let over = match self.clients.get_mut(&addr) {
+                        Some(c) => {
+                            c.pack_chunks += 1;
+                            c.pack_chunks > allowed
+                        }
+                        None => return,
+                    };
+                    if over {
+                        self.violation(&addr, "trop de morceaux de packs demandés");
+                        return;
+                    }
                     if let Some((id, index)) = bedrock::read_pack_chunk_request(&body) {
                         let chunk = self.packs.iter().find(|p| p.wire_id() == id || p.uuid == id).and_then(|p| p.chunk(index).map(|(offset, data)| bedrock::resource_pack_chunk_data(&id, index, offset, data)));
                         match chunk {
@@ -9592,7 +9655,7 @@ impl Server {
                 (Stage::Packs, bedrock::ID_RESOURCE_PACK_RESPONSE) => {
                     let (n, id, features) = match self.clients.get_mut(&addr) {
                         Some(c) => {
-                            c.pack_responses += 1;
+                            c.pack_responses = c.pack_responses.saturating_add(1);
                             (c.pack_responses, c.id, crate::versions::features(c.protocol))
                         }
                         None => return,
@@ -10420,6 +10483,8 @@ impl Server {
                         data: None,
                         first_visit: false,
                         reported_error: false,
+                        violations_logged: 0,
+                        pack_chunks: 0,
                     });
                 self.next_id += 1;
                 self.emit("connect", &[LVal::Str(addr.ip().to_string())]);

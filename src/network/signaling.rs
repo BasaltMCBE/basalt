@@ -16,6 +16,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 128;
+/// Connexions en attente par adresse IP : sans cette borne, une seule machine qui ouvre
+/// des connexions et n'envoie rien (« slowloris ») occupait les 128 places, et plus aucun
+/// joueur ne voyait le serveur ni ne pouvait y entrer.
+const MAX_PER_IP: usize = 8;
 const MAX_HEADER: usize = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -231,7 +235,8 @@ impl Signaling {
             for _ in 0..16 {
                 match l.accept() {
                     Ok((stream, addr)) => {
-                        if self.conns.len() >= MAX_CONNECTIONS || stream.set_nonblocking(true).is_err() {
+                        let same_ip = self.conns.iter().filter(|c| c.addr.ip() == addr.ip()).count();
+                        if self.conns.len() >= MAX_CONNECTIONS || same_ip >= MAX_PER_IP || stream.set_nonblocking(true).is_err() {
                             continue; // saturé : la connexion est fermée aussitôt
                         }
                         self.conns.push(Conn { stream, addr, since: Instant::now(), buf: Vec::new() });
@@ -329,6 +334,23 @@ mod tests {
         assert!(matches!(parse(b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"), Parsed::Invalid(400)));
         assert!(matches!(parse(&vec![b'a'; MAX_HEADER + 1]), Parsed::Invalid(413)));
         assert!(matches!(parse(b"GET /v1/join HTTP/1.1\r\n"), Parsed::Incomplete));
+    }
+
+    #[test]
+    fn one_address_cannot_take_every_slot() {
+        let mut sig = Signaling::bind("127.0.0.1", 0).unwrap();
+        let port = sig.listeners[0].local_addr().unwrap().port();
+        let held: Vec<TcpStream> = (0..MAX_PER_IP + 4).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+        for _ in 0..50 {
+            sig.poll();
+            if sig.conns.len() >= MAX_PER_IP {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        sig.poll();
+        assert_eq!(sig.conns.len(), MAX_PER_IP, "connexions gardées pour une seule adresse");
+        drop(held);
     }
 
     #[test]

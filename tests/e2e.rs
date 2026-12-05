@@ -6421,3 +6421,95 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Paquets du jeu au contenu absurde, une fois le joueur en jeu : chaque numéro de paquet
+/// reçoit des corps aléatoires (vides, courts, longs, parfois plausibles). Aucun ne doit
+/// arrêter le serveur ; au pire, le joueur fautif est déconnecté.
+#[test]
+fn garbage_game_packets_do_not_crash() {
+    let dir = std::env::temp_dir().join(format!("basalt-fuzz-game-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deplacements-libres"), "").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let rounds: usize = std::env::var("BASALT_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let mut x = 0x9e37_79b9u32;
+    let mut rnd = move || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x
+    };
+    let mut joins = 0;
+    let mut c = Client::join(addr, "Fuzz0");
+    for round in 0..rounds {
+        for id in 1..=330u32 {
+            // Plusieurs corps par numéro, dans un même lot
+            let mut batch = Vec::new();
+            for k in 0..12 {
+                let len = match k % 4 {
+                    0 => (rnd() % 4) as usize,
+                    1 => (rnd() % 24) as usize,
+                    2 => (rnd() % 160) as usize,
+                    _ => (rnd() % 1200) as usize,
+                };
+                let mut body: Vec<u8> = (0..len).map(|_| (rnd() >> 8) as u8).collect();
+                // Des petits nombres de temps en temps : longueurs et indices plausibles
+                if k % 3 == 0 {
+                    for b in body.iter_mut() {
+                        if rnd() % 3 == 0 {
+                            *b = (rnd() % 4) as u8;
+                        }
+                    }
+                }
+                let mut inner = Vec::new();
+                write_varu32(&mut inner, id);
+                inner.extend_from_slice(&body);
+                write_varu32(&mut batch, inner.len() as u32);
+                batch.extend_from_slice(&inner);
+            }
+            let mut p = vec![0xfe, 0xff];
+            p.extend_from_slice(&batch);
+            c.send(&p);
+            std::thread::sleep(Duration::from_millis(4));
+            // Joueur déconnecté (abus détecté) : un autre prend sa place
+            if id % 30 == 0 {
+                let _ = c.drain_games(Duration::from_millis(5));
+                if c.sock.recv(Duration::from_millis(1)).is_err() {
+                    joins += 1;
+                    c = Client::join(addr, &format!("Fuzz{}", joins));
+                }
+            }
+            assert!(!handle.is_finished(), "le serveur s'est arrêté (tour {}, paquet {})", round, id);
+        }
+    }
+    let mut fresh = Client::new(addr);
+    assert!(fresh.ping().starts_with("MCPE;"));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().expect("le serveur a planté");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un client seul qui prétend que son jeu refuse un paquet (156) ne coupe rien pour les
+/// autres : le repli pour tout le serveur attend qu'une seconde adresse le confirme.
+#[test]
+fn a_lone_false_refusal_does_not_degrade_the_server() {
+    let dir = std::env::temp_dir().join(format!("basalt-faux-refus-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let mut liar = Client::join(addr, "Menteur");
+    // AddPlayer (12) « illisible », répété : type 0, gravité 0, paquet 12, sans contexte
+    for _ in 0..50 {
+        liar.game(156, &[0, 0, 24, 0], Some(0xff));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let mut honest = Client::join(addr, "Honnete");
+    let seen = liar.wait_for(12);
+    assert!(seen.windows(7).any(|w| w == b"Honnete"), "les autres joueurs apparaissent toujours");
+    let seen = honest.wait_for(12);
+    assert!(seen.windows(7).any(|w| w == b"Menteur"));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
