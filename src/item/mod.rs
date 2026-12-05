@@ -43,11 +43,21 @@ use std::sync::RwLock;
 /// Par objet du jeu chargé : (taille de pile, usure maximale). Rempli au chargement des
 /// données ; sans données, tout s'empile par 64 et rien ne s'use.
 static LIMITS: RwLock<Option<HashMap<i16, (u8, u16)>>> = RwLock::new(None);
+/// Les sacs (« bundle », et ceux de chaque couleur)
+static BUNDLES: RwLock<Vec<i16>> = RwLock::new(Vec::new());
 
 /// Enregistre les limites de chaque objet d'après son nom (voir `VanillaItems`).
 pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
+    if let Ok(mut b) = BUNDLES.write() {
+        b.clear();
+    }
     let table: HashMap<i16, (u8, u16)> = items
         .map(|(id, name)| {
+            if name.ends_with("bundle") {
+                if let Ok(mut b) = BUNDLES.write() {
+                    b.push(id);
+                }
+            }
             let item = VanillaItems::get(name);
             (id, (item.max_stack_size(), item.max_durability().min(u16::MAX as u32) as u16))
         })
@@ -55,6 +65,11 @@ pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
     if let Ok(mut limits) = LIMITS.write() {
         *limits = Some(table);
     }
+}
+
+/// Cet objet est-il un sac ?
+pub fn is_bundle(id: i16) -> bool {
+    id != 0 && BUNDLES.read().map(|b| b.contains(&id)).unwrap_or(false)
 }
 
 /// Taille de pile d'un objet (64 s'il est inconnu).

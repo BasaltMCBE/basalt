@@ -7,6 +7,7 @@ mod effects;
 mod beacon;
 mod boats;
 mod books;
+mod bundles;
 mod carts;
 mod block_use;
 mod chests;
@@ -883,6 +884,9 @@ pub struct Server {
     /// Dessin gardé des cartes verrouillées
     map_locked: HashMap<i64, Vec<u32>>,
     maps_dirty: bool,
+    /// Contenu des sacs, par numéro (voir `bundles`)
+    bundles: HashMap<u32, Vec<inventory::ItemStack>>,
+    bundles_dirty: bool,
     /// Cases désactivées des crafters (un bit par case)
     crafter_off: HashMap<(i32, i32, i32), u16>,
     crafters_dirty: bool,
@@ -1383,6 +1387,8 @@ impl Server {
             maps: HashMap::new(),
             map_locked: HashMap::new(),
             maps_dirty: false,
+            bundles: HashMap::new(),
+            bundles_dirty: false,
             crafter_off: HashMap::new(),
             crafters_dirty: false,
             rockets: Vec::new(),
@@ -7164,6 +7170,8 @@ impl Server {
             let pk = bedrock::container_items(window, &slots, self.item_net_ids, crate::versions::features(protocol));
             self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
         }
+        // (… et ce que portent ses sacs)
+        self.send_bundles(addr);
     }
 
     /// Le joueur ouvre son inventaire : le serveur confirme l'ouverture de l'écran.
@@ -7394,6 +7402,15 @@ impl Server {
             if crafting && craft.is_none() && trade.is_none() && station.is_none() && self.cfg.debug {
                 info!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
             }
+            // Contenu d'un sac : chargé le temps de la demande
+            let bundle = match self.prepare_bundle(addr, &request) {
+                Ok(b) => b,
+                Err(()) => {
+                    self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &bedrock::item_stack_response(request.id, None));
+                    self.send_inventory(addr);
+                    continue;
+                }
+            };
             let mut dropped: Vec<inventory::ItemStack> = Vec::new();
             let outcome = match self.clients.get_mut(addr) {
                 Some(c) if c.stage == Stage::InGame => Self::run_stack_request(&mut c.inv, &request, created, craft.as_ref(), trade.as_ref(), station.as_ref(), &mut dropped),
@@ -7444,10 +7461,19 @@ impl Server {
                 self.refresh_enchant_options(addr);
             }
             let response = match &outcome {
-                Some(changed) => bedrock::item_stack_response(request.id, Some(changed)),
+                Some(changed) => bedrock::item_stack_response_in(request.id, Some(changed), bundle),
                 None => bedrock::item_stack_response(request.id, None),
             };
             self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &response);
+            if bundle.is_some() {
+                // (un sac neuf vient de recevoir son numéro : le jeu le reçoit avec lui)
+                let fresh = bundle == Some(0);
+                self.finish_bundle(addr, outcome.is_some());
+                if fresh {
+                    self.send_inventory(addr);
+                    self.send_bundles(addr);
+                }
+            }
             if outcome.is_none() {
                 // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
                 // sac). Sans cela le jeu pouvait garder à la souris un objet que le serveur
@@ -7754,6 +7780,10 @@ impl Server {
                     return None;
                 }
             }
+        }
+        // Un sac ne porte que 64 parts (et pas d'autre sac)
+        if work.bundle_id.is_some() && !bundles::bundle_fits(&work.bundle.slots) {
+            return None;
         }
         work.clear_created();
         let changed = touched
@@ -10044,7 +10074,7 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) || self.throw_item(&addr) {
                                 // (la potion, la fiole d'expérience ou la charge de vent est partie)
-                            } else if self.use_rocket(&addr) || self.use_empty_map(&addr) {
+                            } else if self.use_rocket(&addr) || self.use_empty_map(&addr) || self.use_bundle(&addr) {
                                 // (fusée en plein vol plané : le joueur est poussé)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
@@ -11170,6 +11200,7 @@ impl Server {
             self.save_carts();
             self.save_beacons();
             self.save_maps();
+            self.save_bundles();
             self.save_crafters();
         }
         if self.world.db_store().is_none() {
@@ -11375,6 +11406,7 @@ impl Server {
         self.load_carts();
         self.load_beacons();
         self.load_maps();
+        self.load_bundles();
         self.load_crafters();
         self.load_pairs();
         self.load_weather();
@@ -11981,7 +12013,7 @@ mod tests {
     #[test]
     fn a_trade_takes_the_price_and_gives_the_goods() {
         use bedrock::{SlotRef, StackAction, StackRequest};
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
+        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0, dynamic: None };
         let deal = mobs::TradeDeal { mob: 7, index: 0, times: 1, xp: 2, a: (500, 3), b: None, sell: (600, 1) };
         let request = |pay: u8| StackRequest {
             id: -1,
@@ -12039,7 +12071,7 @@ mod tests {
     fn stations_consume_what_they_use() {
         use bedrock::{SlotRef, StackAction, StackRequest};
         use inventory::ItemStack;
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
+        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0, dynamic: None };
         let request = |actions: Vec<StackAction>| StackRequest { id: -1, actions, created: None, created_count: 0, created_meta: 0, texts: Vec::new(), created_ench: 0 };
         let mut dropped = Vec::new();
         // Tailleur de pierre : un bloc (700) donne deux dalles (701)

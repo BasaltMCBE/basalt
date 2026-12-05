@@ -42,6 +42,9 @@ pub struct PlayerWindows {
     pub block_mob_carpet: bool,
     /// Wagonnet à coffre ou à entonnoir ouvert : son contenu prend la place de celui d'un bloc
     pub block_cart: Option<i64>,
+    /// Le sac que vise la demande en cours, et son contenu (le temps de la demande)
+    pub bundle_id: Option<u32>,
+    pub bundle: BaseInventory,
     /// Villageois avec qui le joueur est en train d'échanger
     pub trade_mob: Option<i64>,
     /// Le bloc ouvert est un four (ingrédient, combustible, résultat)
@@ -85,6 +88,8 @@ impl PlayerWindows {
             block_mob: None,
             block_mob_carpet: false,
             block_cart: None,
+            bundle_id: None,
+            bundle: BaseInventory::new("sac", 0),
             trade_mob: None,
             block_is_furnace: false,
             block_is_brewing: false,
@@ -112,6 +117,8 @@ impl PlayerWindows {
             Target::Offhand => Some(&self.offhand),
             Target::Created => Some(&self.created),
             Target::Craft => Some(&self.craft),
+            Target::Bundle if self.bundle_id.is_some() => Some(&self.bundle),
+            Target::Bundle => None,
             Target::Block if self.block_pos.is_some() || self.block_mob.is_some() || self.block_cart.is_some() || self.menu.is_some() => Some(&self.block),
             Target::Block => None,
         }
@@ -126,6 +133,8 @@ impl PlayerWindows {
             Target::Offhand => Some(&mut self.offhand),
             Target::Created => Some(&mut self.created),
             Target::Craft => Some(&mut self.craft),
+            Target::Bundle if self.bundle_id.is_some() => Some(&mut self.bundle),
+            Target::Bundle => None,
             Target::Block if self.block_pos.is_some() || self.block_mob.is_some() || self.block_cart.is_some() || self.menu.is_some() => Some(&mut self.block),
             Target::Block => None,
         }
