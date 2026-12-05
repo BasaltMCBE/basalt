@@ -58,6 +58,9 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         41 if slot == 9 => Some((Target::Craft, 9)),
         42 if slot == 10 => Some((Target::Craft, 10)),
         43 if slot == 11 => Some((Target::Craft, 11)),
+        // Table de cartographie : la carte, puis papier, carte vierge ou vitre
+        55 if slot == 12 => Some((Target::Craft, 12)),
+        56 if slot == 13 => Some((Target::Craft, 13)),
         // Balise : la case du paiement
         8 if slot == 27 => Some((Target::Craft, 27)),
         // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
@@ -94,6 +97,8 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Craft if slot == 10 => 42,
         Target::Craft if slot == 11 => 43,
         Target::Craft if slot == 27 => 8,
+        Target::Craft if slot == 12 => 55,
+        Target::Craft if slot == 13 => 56,
         Target::Craft => 13,
     }
 }

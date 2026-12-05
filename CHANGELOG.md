@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Table de cartographie : une carte et du papier l'agrandissent (échelle suivante, jusqu'à 1:16, centrée sur la grille du jeu), une carte vierge la copie, une vitre la verrouille (son dessin ne change plus) ; sans rien, le nom tapé la renomme. Les cartes gardent leur échelle et leur verrou dans `maps.txt`, et sont dessinées à leur échelle.
+- Wagonnets à TNT (un rail déclencheur alimenté les amorce : explosion 4 secondes plus tard), à coffre (27 cases) et à entonnoir (5 cases : il tire du conteneur au-dessus et ramasse les objets, sauf sur un rail déclencheur alimenté). Un clic droit ouvre leur contenu ; les entonnoirs les vident et les remplissent ; ce qu'ils portent tombe quand on les casse. Gardés dans `carts.txt`, avec leur contenu.
+- Porte-armures et wagonnets : les objets nommés, les livres écrits et les cartes gardent leur nom et leurs données dans `fixtures.txt` et `carts.txt`.
 - Rail détecteur : alimenté tant qu'un wagonnet est dessus (et une seconde après). Crafter : ses cases désactivées sont gardées (`crafters.txt`), les entonnoirs et droppers n'y mettent rien, et remplissent d'abord la case la moins pleine.
 - Redstone : la poudre s'éteint maintenant quand sa source disparaît sans être cassée directement (levier, torche ou bloc de redstone qui tombe faute d'appui, explosion, eau…). Le monde note chaque bloc changé, par n'importe quel chemin, et la redstone les relit tous.
 - Cartes : une carte vierge utilisée devient une carte des 128 × 128 blocs alentour (grille du jeu), dessinée d'après le monde avec les couleurs de la carte du tableau de bord et redessinée toutes les 5 secondes quand on la tient. Gardées dans `maps.txt`.
