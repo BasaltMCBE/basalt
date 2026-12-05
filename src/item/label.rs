@@ -81,6 +81,23 @@ const COLOR_MARK: &str = "\u{E000}color ";
 /// « map_uuid » à la place.
 const MAP_MARK: &str = "\u{E000}map ";
 
+/// Numéro de suivi d'une boussole de magnétite : une ligne « \u{E000}lodestone N » ; le jeu
+/// reçoit « trackingHandle ».
+const LODESTONE_MARK: &str = "\u{E000}lodestone ";
+
+pub fn read_lodestone(lore: &[String]) -> Option<i32> {
+    lore.iter().find_map(|l| l.strip_prefix(LODESTONE_MARK)).and_then(|n| n.parse().ok())
+}
+
+/// L'étiquette d'une boussole de magnétite qui porte ce numéro de suivi.
+pub fn with_lodestone(id: u32, handle: i32) -> u32 {
+    let (name, lore) = get(id).unwrap_or_default();
+    let mut lore = shown_lore(&lore);
+    lore.truncate(LORE_MAX - 1);
+    lore.push(format!("{}{}", LODESTONE_MARK, handle));
+    intern(&name, &lore)
+}
+
 /// Numéro d'un sac : une ligne « \u{E000}bundle N » ; son contenu est gardé par le serveur
 /// (`bundles.txt`), le jeu reçoit « bundle_id ».
 const BUNDLE_MARK: &str = "\u{E000}bundle ";
@@ -137,7 +154,7 @@ pub fn read_color(lore: &[String]) -> Option<u32> {
 
 /// Les lignes de description sans celles que seul Basalt lit.
 pub fn shown_lore(lore: &[String]) -> Vec<String> {
-    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK) && !l.starts_with(BUNDLE_MARK)).cloned().collect()
+    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK) && !l.starts_with(BUNDLE_MARK) && !l.starts_with(LODESTONE_MARK)).cloned().collect()
 }
 
 /// La couleur de l'objet qui porte cette étiquette.

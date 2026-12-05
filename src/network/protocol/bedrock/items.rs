@@ -1495,6 +1495,12 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
             text(&mut out, "customColor");
             out.extend_from_slice(&((0xff00_0000u32 | rgb) as i32).to_le_bytes());
         }
+        // Une boussole de magnétite : son numéro de suivi (« trackingHandle »)
+        if let Some(handle) = crate::item::label::read_lodestone(lore) {
+            out.push(0x03);
+            text(&mut out, "trackingHandle");
+            out.extend_from_slice(&handle.to_le_bytes());
+        }
         // Un sac : son numéro (« bundle_id »), qui désigne son contenu
         if let Some(bundle) = crate::item::label::read_bundle(lore) {
             out.push(0x03);

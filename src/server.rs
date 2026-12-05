@@ -7,6 +7,7 @@ mod effects;
 mod beacon;
 mod boats;
 mod books;
+mod lodestone;
 mod bundles;
 mod carts;
 mod block_use;
@@ -887,6 +888,9 @@ pub struct Server {
     /// Contenu des sacs, par numéro (voir `bundles`)
     bundles: HashMap<u32, Vec<inventory::ItemStack>>,
     bundles_dirty: bool,
+    /// Boussoles de magnétite : numéro de suivi → magnétite visée
+    lodestones: HashMap<i32, (i32, i32, i32)>,
+    lodestones_dirty: bool,
     /// Cases désactivées des crafters (un bit par case)
     crafter_off: HashMap<(i32, i32, i32), u16>,
     crafters_dirty: bool,
@@ -1389,6 +1393,8 @@ impl Server {
             maps_dirty: false,
             bundles: HashMap::new(),
             bundles_dirty: false,
+            lodestones: HashMap::new(),
+            lodestones_dirty: false,
             crafter_off: HashMap::new(),
             crafters_dirty: false,
             rockets: Vec::new(),
@@ -9958,6 +9964,8 @@ impl Server {
                 (Stage::InGame, bedrock::ID_TEXT) => self.on_chat(&addr, &body),
                 // LecternUpdate : une page tournée sur un lutrin
                 (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
+                // PositionTrackingDBClientRequest : où mène une boussole de magnétite
+                (Stage::InGame, 154) => self.on_tracking_request(&addr, &body),
                 (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
                 (Stage::InGame, maps::ID_MAP_REQUEST) => self.on_map_request(&addr, &body),
                 // PlayerToggleCrafterSlotRequest
@@ -11201,6 +11209,7 @@ impl Server {
             self.save_beacons();
             self.save_maps();
             self.save_bundles();
+            self.save_lodestones();
             self.save_crafters();
         }
         if self.world.db_store().is_none() {
@@ -11407,6 +11416,7 @@ impl Server {
         self.load_beacons();
         self.load_maps();
         self.load_bundles();
+        self.load_lodestones();
         self.load_crafters();
         self.load_pairs();
         self.load_weather();

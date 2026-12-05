@@ -172,6 +172,7 @@ impl Server {
             "campfire" | "soul_campfire" => self.cook_on_campfire(addr, pos, stack, survival),
             "noteblock" => self.tune_note_block(pos),
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
+            "lodestone" => self.use_lodestone(addr, pos, &held, stack, survival),
             "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
             "frame" | "glow_frame" if !self.world.structure_frame(pos) => self.use_item_frame(addr, pos, short == "glow_frame", stack, survival),
             _ => false,
@@ -597,6 +598,33 @@ impl Server {
         }
         self.refresh_decor(pos);
         self.use_one_held(addr, survival);
+        self.sound_at(pos, "item.book.put", -1);
+        self.redstone_changed(pos);
+        true
+    }
+
+    /// Un joueur frappe un lutrin qui porte un livre (c'est aussi ce qu'envoie le bouton
+    /// « Prendre le livre » de son écran) : le livre lui revient, le lutrin ne casse pas.
+    /// Vrai si c'était un tel lutrin.
+    pub(super) fn take_lectern_book(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
+        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        if (c.pos.0 - centre.0).powi(2) + (c.pos.1 - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) > 8.0 * 8.0 {
+            return false;
+        }
+        let book = match self.world.tiles.get(pos) {
+            Some(t) if t.tile_type() == crate::block::TileType::Lectern => t.inventory().and_then(|i| i.get_item(0)).filter(|s| !s.is_empty()),
+            _ => return false,
+        };
+        let Some(book) = book else { return false };
+        if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
+            t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+            t.number = 0;
+            t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(0))];
+        }
+        self.refresh_decor(pos);
+        self.give_or_drop(addr, book);
+        self.send_inventory(addr);
         self.sound_at(pos, "item.book.put", -1);
         self.redstone_changed(pos);
         true

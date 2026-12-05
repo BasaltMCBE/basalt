@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Magnétite : une boussole utilisée dessus devient une boussole de magnétite qui la vise (elle tourne si la magnétite disparaît) ; gardé dans `lodestones.txt`.
+- Lutrin : le livre se reprend (bouton « Prendre le livre » ou un coup sur le lutrin), sans casser le lutrin.
 - Sacs (et sacs de couleur) : on y range des objets depuis l'inventaire, 64 parts au plus (un objet vaut 64 divisé par sa taille de pile) ; utilisés dans le vide, ils se vident devant le joueur. Leur contenu suit le sac partout et est gardé dans `bundles.txt`. Un sac ne se range pas dans un autre.
 - Table de cartographie : une carte et du papier l'agrandissent (échelle suivante, jusqu'à 1:16, centrée sur la grille du jeu), une carte vierge la copie, une vitre la verrouille (son dessin ne change plus) ; sans rien, le nom tapé la renomme. Les cartes gardent leur échelle et leur verrou dans `maps.txt`, et sont dessinées à leur échelle.
 - Wagonnets à TNT (un rail déclencheur alimenté les amorce : explosion 4 secondes plus tard), à coffre (27 cases) et à entonnoir (5 cases : il tire du conteneur au-dessus et ramasse les objets, sauf sur un rail déclencheur alimenté). Un clic droit ouvre leur contenu ; les entonnoirs les vident et les remplissent ; ce qu'ils portent tombe quand on les casse. Gardés dans `carts.txt`, avec leur contenu.
