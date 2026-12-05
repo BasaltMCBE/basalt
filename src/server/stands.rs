@@ -449,21 +449,41 @@ impl Server {
         }
     }
 
-    fn stack_text(&self, s: &inventory::ItemStack) -> String {
+    /// Une pile en texte (« nom quantité variante usure enchantements [nom et description] »),
+    /// pour les fichiers du monde. Le nom donné et la description (pages d'un livre, numéro
+    /// d'une carte, couleur) suivent en hexadécimal.
+    pub(super) fn stack_text(&self, s: &inventory::ItemStack) -> String {
         match self.data.as_ref().and_then(|d| d.item_by_id(s.id)).filter(|_| !s.is_empty()) {
-            Some(def) => format!("{} {} {} {} {}", def.name, s.count, s.meta, s.damage, s.ench.0),
+            Some(def) => {
+                let mut text = format!("{} {} {} {} {}", def.name, s.count, s.meta, s.damage, s.ench.0);
+                if let Some((name, lore)) = crate::item::label::get(s.label) {
+                    let raw = format!("{}\u{1}{}", name, lore.join("\u{2}"));
+                    text.push(' ');
+                    text.extend(raw.bytes().map(|b| format!("{:02x}", b)));
+                }
+                text
+            }
             None => "-".into(),
         }
     }
 
-    fn stack_parse(&self, text: &str) -> inventory::ItemStack {
+    pub(super) fn stack_parse(&self, text: &str) -> inventory::ItemStack {
         let w: Vec<&str> = text.split_whitespace().collect();
-        let [name, count, meta, damage, ench] = w[..] else { return inventory::ItemStack::EMPTY };
+        let (name, count, meta, damage, ench, label) = match w[..] {
+            [name, count, meta, damage, ench] => (name, count, meta, damage, ench, None),
+            [name, count, meta, damage, ench, label] => (name, count, meta, damage, ench, Some(label)),
+            _ => return inventory::ItemStack::EMPTY,
+        };
         let Some(id) = self.item_id(name.trim_start_matches("minecraft:")) else { return inventory::ItemStack::EMPTY };
         let mut s = inventory::ItemStack::new(id, count.parse().unwrap_or(1), 0);
         s.meta = meta.parse().unwrap_or(0);
         s.damage = damage.parse().unwrap_or(0);
         s.ench = crate::item::Ench(ench.parse().unwrap_or(0));
+        if let Some(raw) = label.and_then(unhex) {
+            let (name, lore) = raw.split_once('\u{1}').unwrap_or((raw.as_str(), ""));
+            let lore: Vec<String> = if lore.is_empty() { Vec::new() } else { lore.split('\u{2}').map(String::from).collect() };
+            s.label = crate::item::label::intern(name, &lore);
+        }
         s
     }
 
@@ -512,6 +532,15 @@ impl Server {
     }
 }
 
+/// Texte écrit en hexadécimal (voir `stack_text`).
+fn unhex(hex: &str) -> Option<String> {
+    if hex.len() % 2 != 0 || hex.len() > 64 * 1024 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
+    String::from_utf8(bytes?).ok()
+}
+
 fn parse_painting(line: &str) -> Option<Painting> {
     let w: Vec<&str> = line.strip_prefix("painting ")?.split_whitespace().collect();
     let [x, y, z, dir, name] = w[..] else { return None };
@@ -522,6 +551,13 @@ fn parse_painting(line: &str) -> Option<Painting> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_are_written_in_hex() {
+        assert_eq!(unhex("41e9"), None); // (pas de l'UTF-8)
+        assert_eq!(unhex("c3a9").as_deref(), Some("é"));
+        assert_eq!(unhex("4"), None);
+    }
 
     #[test]
     fn paintings_cover_their_cells() {

@@ -32,10 +32,64 @@ pub(super) struct Cart {
     pub pos: (f32, f32, f32),
     pub vel: (f32, f32, f32),
     pub rider: Option<SocketAddr>,
+    /// Sorte de wagonnet, et ce qu'il porte (coffre : 27 cases, entonnoir : 5)
+    pub kind: CartKind,
+    pub items: Vec<inventory::ItemStack>,
+    /// Le tick où un wagonnet à TNT amorcé explose
+    fuse: Option<u64>,
     yaw: f32,
     sent: (f32, f32, f32),
     hits: u8,
     hit_tick: u64,
+}
+
+/// Les sortes de wagonnets : on ne monte que dans le simple.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CartKind {
+    Plain,
+    Tnt,
+    Chest,
+    Hopper,
+}
+
+impl CartKind {
+    const ALL: [CartKind; 4] = [CartKind::Plain, CartKind::Tnt, CartKind::Chest, CartKind::Hopper];
+
+    /// Nom de l'objet (et de l'entité, avec « minecraft: »)
+    pub(super) fn item(self) -> &'static str {
+        match self {
+            CartKind::Plain => "minecart",
+            CartKind::Tnt => "tnt_minecart",
+            CartKind::Chest => "chest_minecart",
+            CartKind::Hopper => "hopper_minecart",
+        }
+    }
+
+    fn of(item: &str) -> Option<CartKind> {
+        Self::ALL.into_iter().find(|k| k.item() == item)
+    }
+
+    /// Mot de `carts.txt` (rien pour le simple)
+    fn word(self) -> &'static str {
+        match self {
+            CartKind::Plain => "",
+            CartKind::Tnt => "tnt",
+            CartKind::Chest => "chest",
+            CartKind::Hopper => "hopper",
+        }
+    }
+
+    pub(super) fn slots(self) -> usize {
+        match self {
+            CartKind::Chest => 27,
+            CartKind::Hopper => 5,
+            _ => 0,
+        }
+    }
+
+    fn new_cart(self, pos: (f32, f32, f32), vel: (f32, f32, f32)) -> Cart {
+        Cart { pos, vel, rider: None, kind: self, items: vec![inventory::ItemStack::EMPTY; self.slots()], fuse: None, yaw: 0.0, sent: pos, hits: 0, hit_tick: 0 }
+    }
 }
 
 /// Les deux sorties d'un rail selon son `rail_direction` : (dx, dy, dz) ; dy = 1 quand la
@@ -184,15 +238,14 @@ impl Server {
 
     fn cart_packet(id: i64, c: &Cart, rider: Option<i64>) -> Vec<u8> {
         let meta = bedrock::mob_metadata(0.98, 0.7, 0, 0, (1 << 48) | (1 << 49));
-        bedrock::add_actor(id, "minecraft:minecart", (c.pos.0, c.pos.1 + ORIGIN, c.pos.2), c.vel, c.yaw, (6.0, 6.0), None, rider, &meta)
+        bedrock::add_actor(id, &format!("minecraft:{}", c.kind.item()), (c.pos.0, c.pos.1 + ORIGIN, c.pos.2), c.vel, c.yaw, (6.0, 6.0), None, rider, &meta)
     }
 
     /// Clic sur un rail avec un wagonnet en main : il y est posé.
     pub(super) fn place_cart(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
         let Some(c) = self.clients.get(addr) else { return false };
-        if self.held_name(c) != "minecart" {
-            return false;
-        }
+        let held = self.held_name(c);
+        let Some(kind) = CartKind::of(&held) else { return false };
         let survival = c.mode.takes_damage();
         if self.rail_at(pos).is_none() || self.carts.len() >= MAX_CARTS {
             return true;
@@ -200,7 +253,7 @@ impl Server {
         let id = self.next_id;
         self.next_id += 1;
         let at = (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5);
-        self.carts.insert(id, Cart { pos: at, vel: (0.0, 0.0, 0.0), rider: None, yaw: 0.0, sent: at, hits: 0, hit_tick: 0 });
+        self.carts.insert(id, kind.new_cart(at, (0.0, 0.0, 0.0)));
         self.carts_dirty = true;
         self.use_one_held(addr, survival);
         self.show_carts();
@@ -235,7 +288,7 @@ impl Server {
     pub(super) fn mount_cart(&mut self, addr: &SocketAddr, id: i64) -> bool {
         let Some(k) = self.carts.get(&id) else { return false };
         let Some((player, near, free, sneaking)) = self.clients.get(addr).map(|c| (c.id, (c.pos.0 - k.pos.0).powi(2) + (c.pos.2 - k.pos.2).powi(2) < 6.0 * 6.0, c.riding.is_none() && c.dead.is_none(), c.sneaking)) else { return true };
-        if k.rider.is_some() || !near || !free || sneaking {
+        if k.rider.is_some() || k.kind != CartKind::Plain || !near || !free || sneaking {
             return true;
         }
         if let Some(k) = self.carts.get_mut(&id) {
@@ -249,6 +302,122 @@ impl Server {
         self.send_to_viewers(id, bedrock::ID_SET_ACTOR_LINK, &link);
         self.rider_data(addr, Some(SEAT));
         true
+    }
+
+    /// Clic droit sur un wagonnet à coffre ou à entonnoir : son contenu s'ouvre. Vrai si
+    /// c'en était un.
+    pub(super) fn open_cart(&mut self, addr: &SocketAddr, id: i64) -> bool {
+        let Some(k) = self.carts.get(&id).filter(|k| k.kind.slots() > 0) else { return false };
+        let (kind, mut items, at) = (k.kind, k.items.clone(), k.pos);
+        let Some(c) = self.clients.get(addr) else { return true };
+        let near = (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 6.0 * 6.0;
+        if !near || c.inv.open_window != 0 || c.dead.is_some() {
+            return true;
+        }
+        for s in items.iter_mut().filter(|s| !s.is_empty()) {
+            self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
+            s.net_id = self.tile_net_id;
+        }
+        if let Some(k) = self.carts.get_mut(&id) {
+            k.items = items.clone();
+        }
+        const WINDOW: u8 = 2;
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.inv.open_window = WINDOW;
+            c.inv.block_cart = Some(id);
+            c.inv.block_is_furnace = false;
+            c.inv.block_is_brewing = false;
+            c.inv.block_is_crafter = false;
+            c.inv.block.slots = items.clone();
+        }
+        // (écran de coffre ou d'entonnoir, rattaché à l'entité)
+        let screen = if kind == CartKind::Hopper { 8 } else { 0 };
+        self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_entity(WINDOW, screen, id));
+        self.send_block_content(addr, &items);
+        true
+    }
+
+    /// Le wagonnet de stockage dont les roues sont dans le bloc `pos`.
+    pub(super) fn storage_cart_at(&self, pos: (i32, i32, i32)) -> Option<i64> {
+        self.carts.iter().filter(|(_, k)| k.kind.slots() > 0).find(|(_, k)| (k.pos.0.floor() as i32, k.pos.1.floor() as i32, k.pos.2.floor() as i32) == pos).map(|(id, _)| *id)
+    }
+
+    /// Glisse un objet de `stack` dans un wagonnet de stockage.
+    pub(super) fn cart_insert(&mut self, id: i64, stack: inventory::ItemStack) -> bool {
+        self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
+        let net = self.tile_net_id;
+        let Some(k) = self.carts.get_mut(&id) else { return false };
+        let max = crate::item::max_stack_of(stack.id);
+        let slot = k.items.iter().position(|s| !s.is_empty() && s.same_kind(&stack) && s.count < max).or_else(|| k.items.iter().position(|s| s.is_empty()));
+        let Some(i) = slot else { return false };
+        if k.items[i].is_empty() {
+            k.items[i] = inventory::ItemStack { count: 1, net_id: net, ..stack };
+        } else {
+            k.items[i].count += 1;
+        }
+        self.carts_dirty = true;
+        true
+    }
+
+    /// Retire d'un wagonnet de stockage un objet de sa première pile.
+    pub(super) fn cart_take(&mut self, id: i64) -> Option<inventory::ItemStack> {
+        let k = self.carts.get_mut(&id)?;
+        let i = k.items.iter().position(|s| !s.is_empty())?;
+        let one = inventory::ItemStack { count: 1, ..k.items[i] };
+        k.items[i].count -= 1;
+        if k.items[i].count == 0 {
+            k.items[i] = inventory::ItemStack::EMPTY;
+        }
+        self.carts_dirty = true;
+        Some(one)
+    }
+
+    /// Ceux qui regardent le contenu d'un wagonnet le voient changer.
+    pub(super) fn cart_viewers_refresh(&mut self, id: i64) {
+        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.inv.block_cart == Some(id)).map(|(a, _)| *a).collect();
+        for v in viewers {
+            if self.load_block_view(&v) {
+                let slots = self.clients.get(&v).map(|c| c.inv.block.slots.clone()).unwrap_or_default();
+                self.send_block_content(&v, &slots);
+            }
+        }
+    }
+
+    /// Le wagonnet à entonnoir (tous les 4 ticks) : il tire un objet du conteneur au-dessus,
+    /// ou avale un objet tombé près de lui. Un rail déclencheur alimenté l'arrête.
+    fn hopper_cart(&mut self, id: i64, locked: bool) {
+        if locked || self.tick % 4 != 0 {
+            return;
+        }
+        let Some(k) = self.carts.get(&id).filter(|k| k.kind == CartKind::Hopper) else { return };
+        let at = k.pos;
+        let above = (at.0.floor() as i32, at.1.floor() as i32 + 1, at.2.floor() as i32);
+        let mut moved = false;
+        if let Some((slot, stack)) = self.hopper_source(above) {
+            if self.cart_insert(id, stack) {
+                self.take_from(above, slot);
+                moved = true;
+            }
+        } else {
+            let lying = self.ground.iter().find(|(_, g)| (g.body.pos.0 - at.0).abs() < 1.0 && (g.body.pos.2 - at.2).abs() < 1.0 && (g.body.pos.1 - at.1).abs() < 1.0).map(|(id, g)| (*id, g.item, g.meta, g.damage, g.ench, g.label));
+            if let Some((gid, item, meta, damage, ench, label)) = lying {
+                let mut stack = inventory::ItemStack::new(item, 1, 0);
+                (stack.meta, stack.damage, stack.ench, stack.label) = (meta, damage, ench, label);
+                if self.cart_insert(id, stack) {
+                    moved = true;
+                    let left = self.ground.get_mut(&gid).map(|g| {
+                        g.count -= 1;
+                        g.count
+                    });
+                    if left == Some(0) {
+                        self.remove_ground_item(gid, None);
+                    }
+                }
+            }
+        }
+        if moved {
+            self.cart_viewers_refresh(id);
+        }
     }
 
     pub(super) fn cart_seat(&self, id: i64) -> Option<((f32, f32, f32), (f32, f32, f32))> {
@@ -299,9 +468,19 @@ impl Server {
         for v in viewers {
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
+        // (ceux qui regardaient son contenu : écran fermé)
+        let watching: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.inv.block_cart == Some(id)).map(|(a, _)| *a).collect();
+        for w in watching {
+            self.force_close(&w);
+        }
+        let at = (k.pos.0, k.pos.1 + 0.3, k.pos.2);
+        // Ce qu'il porte tombe, même cassé en créatif (comme un coffre)
+        for s in k.items.iter().filter(|s| !s.is_empty()) {
+            self.drop_stack(at, (0.0, 0.2, 0.0), *s, 10);
+        }
         if drop {
-            if let Some(item) = self.item_id("minecart") {
-                self.drop_stack((k.pos.0, k.pos.1 + 0.3, k.pos.2), (0.0, 0.2, 0.0), inventory::ItemStack::new(item, 1, 0), 10);
+            if let Some(item) = self.item_id(k.kind.item()) {
+                self.drop_stack(at, (0.0, 0.2, 0.0), inventory::ItemStack::new(item, 1, 0), 10);
             }
         }
     }
@@ -317,7 +496,14 @@ impl Server {
         let ids: Vec<i64> = self.carts.keys().copied().collect();
         let mut lost = Vec::new();
         let mut eject = Vec::new();
+        let mut prime = Vec::new();
+        let mut blast = Vec::new();
+        let mut hoppers = Vec::new();
         for id in ids {
+            if let Some(k) = self.carts.get(&id).filter(|k| k.fuse.map(|f| self.tick >= f).unwrap_or(false)) {
+                blast.push((id, k.pos));
+                continue;
+            }
             // (un passager parti sans descendre)
             let gone = self.carts.get(&id).and_then(|k| k.rider).filter(|r| self.clients.get(r).map(|c| c.riding != Some(id)).unwrap_or(true)).is_some();
             if gone {
@@ -375,6 +561,9 @@ impl Server {
                     }
                     // Rails de propulsion et déclencheur
                     let powered = self.rail_powered(at);
+                    if k.kind == CartKind::Hopper {
+                        hoppers.push((id, name == "activator_rail" && powered));
+                    }
                     match name.as_str() {
                         "golden_rail" if powered => {
                             if speed.abs() > 0.01 {
@@ -395,6 +584,10 @@ impl Server {
                         "activator_rail" if powered => {
                             if let Some(r) = k.rider {
                                 eject.push(r);
+                            }
+                            // (le wagonnet à TNT s'amorce : 4 secondes)
+                            if k.kind == CartKind::Tnt && k.fuse.is_none() {
+                                prime.push(id);
                             }
                         }
                         _ => {}
@@ -472,20 +665,46 @@ impl Server {
             let packet = bedrock::move_actor_absolute(id, (pos.0, pos.1 + ORIGIN, pos.2), 0.0, k.yaw, k.yaw, vel.1 == 0.0);
             self.send_to_viewers(id, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
         }
+        for (id, locked) in hoppers {
+            self.hopper_cart(id, locked);
+        }
         for r in eject {
             self.dismount(&r);
+        }
+        let tick = self.tick;
+        for id in prime {
+            if let Some(k) = self.carts.get_mut(&id) {
+                k.fuse = Some(tick + 80);
+                let at = k.pos;
+                // (il clignote, comme une TNT amorcée)
+                self.send_to_viewers(id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long((1 << 10) | (1 << 48) | (1 << 49)))]));
+                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("fuse", at, "", false, -1));
+            }
+        }
+        for (id, at) in blast {
+            self.remove_cart(id, false);
+            self.explode((at.0, at.1 + 0.5, at.2), 4.0, None, "death.explosion");
         }
         for id in lost {
             self.remove_cart(id, false);
         }
     }
 
-    /// Les wagonnets du monde, dans `carts.txt` : « x y z vx vz » par ligne.
+    /// Les wagonnets du monde, dans `carts.txt` : « x y z vx vz [sorte] » par ligne, puis
+    /// « ; » et chaque case d'un wagonnet de stockage.
     pub(super) fn save_carts(&mut self) {
         if !std::mem::take(&mut self.carts_dirty) {
             return;
         }
-        let text: String = self.carts.values().map(|k| format!("{} {} {} {} {}\n", k.pos.0, k.pos.1, k.pos.2, k.vel.0, k.vel.2)).collect();
+        let mut text = String::new();
+        for k in self.carts.values() {
+            text.push_str(&format!("{} {} {} {} {} {}", k.pos.0, k.pos.1, k.pos.2, k.vel.0, k.vel.2, k.kind.word()).trim_end().to_string());
+            for s in &k.items {
+                text.push_str(" ; ");
+                text.push_str(&self.stack_text(s));
+            }
+            text.push('\n');
+        }
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("carts.txt");
         if let Err(e) = std::fs::write(&path, text) {
             warn!("{} : {}", path.display(), e);
@@ -494,7 +713,12 @@ impl Server {
 
     pub(super) fn load_carts(&mut self) {
         let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("carts.txt")) else { return };
-        for k in text.lines().filter_map(parse_cart).take(MAX_CARTS) {
+        for line in text.lines().take(MAX_CARTS) {
+            let mut parts = line.split(" ; ");
+            let Some(mut k) = parts.next().and_then(parse_cart) else { continue };
+            for (i, p) in parts.take(k.items.len()).enumerate() {
+                k.items[i] = self.stack_parse(p);
+            }
             let id = self.next_id;
             self.next_id += 1;
             self.carts.insert(id, k);
@@ -503,9 +727,17 @@ impl Server {
 }
 
 fn parse_cart(line: &str) -> Option<Cart> {
-    let n: Vec<f32> = line.split_whitespace().map(|w| w.parse::<f32>().ok().filter(|v| v.is_finite())).collect::<Option<_>>()?;
+    // (sixième mot : la sorte, « tnt », « chest » ou « hopper » ; aucun pour le simple)
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let kind = match words.get(5).copied() {
+        None => CartKind::Plain,
+        Some(w) => CartKind::ALL.into_iter().find(|k| k.word() == w)?,
+    };
+    let n: Vec<f32> = words.iter().take(5).map(|w| w.parse::<f32>().ok().filter(|v| v.is_finite())).collect::<Option<_>>()?;
     let [x, y, z, vx, vz] = n[..] else { return None };
-    Some(Cart { pos: (x, y, z), vel: (vx.clamp(-MAX_SPEED, MAX_SPEED), 0.0, vz.clamp(-MAX_SPEED, MAX_SPEED)), rider: None, yaw: 0.0, sent: (f32::MAX, 0.0, 0.0), hits: 0, hit_tick: 0 })
+    let mut k = kind.new_cart((x, y, z), (vx.clamp(-MAX_SPEED, MAX_SPEED), 0.0, vz.clamp(-MAX_SPEED, MAX_SPEED)));
+    k.sent = (f32::MAX, 0.0, 0.0);
+    Some(k)
 }
 
 #[cfg(test)]
@@ -529,5 +761,10 @@ mod tests {
         assert_eq!(rail_toward((1, 1, 0)), 2);
         assert_eq!(rail_toward((0, 1, 1)), 5);
         assert!(parse_cart("1.5 64 2.5 0.1 0").is_some() && parse_cart("1 2 3").is_none());
+        assert_eq!(parse_cart("1.5 64 2.5 0.1 0 tnt").unwrap().kind, CartKind::Tnt);
+        assert_eq!(parse_cart("1.5 64 2.5 0.1 0").unwrap().kind, CartKind::Plain);
+        assert_eq!(parse_cart("1.5 64 2.5 0.1 0 chest").unwrap().items.len(), 27);
+        assert_eq!(parse_cart("1.5 64 2.5 0.1 0 hopper").unwrap().items.len(), 5);
+        assert!(parse_cart("1.5 64 2.5 0.1 0 boat").is_none());
     }
 }

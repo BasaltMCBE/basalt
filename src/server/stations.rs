@@ -22,10 +22,21 @@ pub(super) struct StationCraft {
     pub enchanted: bool,
     /// Expérience rendue (la meule, pour les enchantements retirés)
     pub xp: i32,
+    /// Table de cartographie : (carte d'origine, nouvelle carte, travail) à enregistrer
+    pub map_job: Option<(i64, i64, MapJob)>,
+}
+
+/// Ce que la table de cartographie fait d'une carte.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum MapJob {
+    /// Agrandie (échelle + 1), avec du papier
+    Zoom,
+    /// Verrouillée, avec une vitre
+    Lock,
 }
 
 /// Les cases des ateliers dans la grille du joueur (numéros de l'écran du jeu)
-pub(super) const STATION_SLOTS: [usize; 14] = [1, 2, 3, 9, 10, 11, 14, 15, 16, 17, 27, 51, 52, 53];
+pub(super) const STATION_SLOTS: [usize; 16] = [1, 2, 3, 9, 10, 11, 12, 13, 14, 15, 16, 17, 27, 51, 52, 53];
 
 impl Server {
     /// La demande de fabrication d'un joueur devant un atelier : ce qu'elle crée, ou None si
@@ -50,7 +61,7 @@ impl Server {
             if !super::beacon::allowed(primary, secondary, levels) {
                 return None;
             }
-            return Some(StationCraft { result: inventory::ItemStack::EMPTY, consumed: vec![(27, 1, 1)], levels: 0, enchanted: false, xp: 0 });
+            return Some(StationCraft { result: inventory::ItemStack::EMPTY, consumed: vec![(27, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None });
         }
         let (recipe, times) = request.actions.iter().find_map(|a| match a {
             bedrock::StackAction::CraftRecipe { recipe, times } => Some((*recipe, (*times).max(1))),
@@ -72,7 +83,7 @@ impl Server {
                 if total > crate::item::max_stack_of(id) as u32 {
                     return None;
                 }
-                Some(StationCraft { result: inventory::ItemStack::new(id, total as u8, 0), consumed: vec![(3, times, times)], levels: 0, enchanted: false, xp: 0 })
+                Some(StationCraft { result: inventory::ItemStack::new(id, total as u8, 0), consumed: vec![(3, times, times)], levels: 0, enchanted: false, xp: 0, map_job: None })
             }
             ContainerType::SmithingTable => {
                 let (base, addition, template) = (slot(51), slot(52), slot(53));
@@ -89,7 +100,7 @@ impl Server {
                         return None;
                     }
                     let result = inventory::ItemStack { meta, net_id: 0, ..base };
-                    return Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0 });
+                    return Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None });
                 }
                 let out = data.recipes.smith(&name(&template)?, &name(&base)?, &name(&addition)?)?;
                 let id = data.item(&out)?.id;
@@ -97,7 +108,7 @@ impl Server {
                 // (… et son ornement, rangé dans la variante d'une pièce d'armure)
                 let meta = if crate::item::trim::decode(base.meta).is_some() { base.meta } else { 0 };
                 let result = inventory::ItemStack { id, count: 1, net_id: 0, meta, damage: base.damage, ench: base.ench, label: base.label };
-                Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0 })
+                Some(StationCraft { result, consumed: vec![(51, 1, 1), (52, 1, 1), (53, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None })
             }
             ContainerType::EnchantingTable => {
                 let input = slot(14);
@@ -123,7 +134,7 @@ impl Server {
                 let id = if name(&input).as_deref() == Some("minecraft:book") { data.item("enchanted_book")?.id } else { input.id };
                 let result = inventory::ItemStack { id, ench, net_id: 0, ..input };
                 let consumed = vec![(14, 1, 1), (15, if creative { 0 } else { tier }, tier)];
-                Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true, xp: 0 })
+                Some(StationCraft { result, consumed, levels: if creative { 0 } else { tier as i32 }, enchanted: true, xp: 0, map_job: None })
             }
             ContainerType::Loom => {
                 // Métier à tisser : une bannière, une teinture, et pour certains dessins
@@ -146,7 +157,7 @@ impl Server {
                 }
                 layers.push((index, color));
                 let result = inventory::ItemStack { count: 1, net_id: 0, ench: crate::item::Ench(crate::item::banner::pack(&layers)), ..banner };
-                Some(StationCraft { result, consumed: vec![(9, 1, 1), (10, 1, 1)], levels: 0, enchanted: false, xp: 0 })
+                Some(StationCraft { result, consumed: vec![(9, 1, 1), (10, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None })
             }
             ContainerType::Anvil => {
                 // Enclume : renommer, réparer avec la matière de l'objet, unir deux objets
@@ -255,7 +266,7 @@ impl Server {
                 if used > 0 {
                     consumed.push((2, used, used));
                 }
-                Some(StationCraft { result, consumed, levels: if creative { 0 } else { cost }, enchanted: false, xp: 0 })
+                Some(StationCraft { result, consumed, levels: if creative { 0 } else { cost }, enchanted: false, xp: 0, map_job: None })
             }
             ContainerType::Grindstone => {
                 // Un objet enchanté : il perd ses enchantements (pas ses malédictions). Deux
@@ -300,7 +311,43 @@ impl Server {
                 }
                 // (comme le jeu : entre la moitié et la totalité de ce que valaient les enchantements)
                 let half = worth.div_ceil(2) as i32;
-                Some(StationCraft { result, consumed, levels: 0, enchanted: false, xp: half + (c.id as i32 ^ c.enchant_seed as i32).rem_euclid(half.max(1)) })
+                Some(StationCraft { result, consumed, levels: 0, enchanted: false, xp: half + (c.id as i32 ^ c.enchant_seed as i32).rem_euclid(half.max(1)), map_job: None })
+            }
+            ContainerType::CartographyTable => {
+                // Table de cartographie : une carte, et du papier (agrandir), une carte vierge
+                // (copier), une vitre (verrouiller), ou rien (renommer).
+                // (le jeu passe par la recette avec texte, comme l'enclume, ou par une recette
+                // de carte : tout dépend des cases)
+                let rename = recipe == bedrock::ANVIL_RENAME;
+                let (map, extra) = (slot(12), slot(13));
+                let short = |s: &inventory::ItemStack| name(s).map(|n| n.trim_start_matches("minecraft:").to_string());
+                if map.is_empty() || short(&map)? != "filled_map" {
+                    return None;
+                }
+                let old = crate::item::label::map(map.label)?;
+                let info = self.maps.get(&old).copied()?;
+                let fresh = self.maps.keys().max().copied().unwrap_or(0) + 1;
+                let one = inventory::ItemStack { count: 1, net_id: 0, ..map };
+                if extra.is_empty() {
+                    if !rename {
+                        return None;
+                    }
+                    let typed: String = request.texts.first().map(|t| t.replace('§', "")).unwrap_or_default();
+                    let lore = crate::item::label::get(map.label).map(|l| l.1).unwrap_or_default();
+                    let label = crate::item::label::intern(&typed, &lore);
+                    if label == map.label {
+                        return None;
+                    }
+                    let result = inventory::ItemStack { label, ..one };
+                    return Some(StationCraft { result, consumed: vec![(12, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None });
+                }
+                let (result, job) = match short(&extra)?.as_str() {
+                    "paper" if info.scale < 4 && !self.map_locked.contains_key(&old) => (inventory::ItemStack { label: crate::item::label::with_map(map.label, fresh), ..one }, Some((old, fresh, MapJob::Zoom))),
+                    "glass_pane" if !self.map_locked.contains_key(&old) => (inventory::ItemStack { label: crate::item::label::with_map(map.label, fresh), ..one }, Some((old, fresh, MapJob::Lock))),
+                    "empty_map" | "map" => (inventory::ItemStack { count: 2, ..one }, None),
+                    _ => return None,
+                };
+                Some(StationCraft { result, consumed: vec![(12, 1, 1), (13, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: job })
             }
             _ => None,
         }
@@ -328,6 +375,22 @@ impl Server {
         if levels {
             self.sync_attributes(addr);
         }
+        // Une carte agrandie ou verrouillée : une nouvelle carte, enregistrée
+        if let Some((old, fresh, job)) = craft.map_job {
+            if let Some(info) = self.maps.get(&old).copied() {
+                let info = match job {
+                    MapJob::Zoom => super::maps::MapInfo { centre: super::maps::map_centre(info.centre.0, info.centre.1, info.scale + 1), scale: info.scale + 1 },
+                    MapJob::Lock => info,
+                };
+                self.maps.insert(fresh, info);
+                if job == MapJob::Lock {
+                    let pixels = self.draw_map(info.centre, info.scale);
+                    self.map_locked.insert(fresh, pixels);
+                }
+                self.maps_dirty = true;
+                self.send_map(addr, fresh);
+            }
+        }
         // Le bruit de l'atelier, pour tous ceux qui sont près (noms des sons du jeu ; l'enclume
         // est un événement du monde, « anvil used »)
         if let Some((kind, pos)) = self.clients.get(addr).and_then(|c| c.station) {
@@ -335,6 +398,7 @@ impl Server {
             let sound = match kind {
                 ContainerType::Grindstone => Some("block.grindstone.use"),
                 ContainerType::Loom => Some("block.loom.use"),
+                ContainerType::CartographyTable => Some("block.cartography_table.use"),
                 ContainerType::Stonecutter => Some("block.stonecutter.use"),
                 ContainerType::SmithingTable => Some("smithing_table.use"),
                 ContainerType::EnchantingTable => Some("block.enchanting_table.use"),

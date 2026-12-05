@@ -97,7 +97,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Hache (écorcer, gratter et décirer le cuivre), pelle (chemin, feu de camp éteint), rayon de miel (cire), cuivre qui s'oxyde
 - [x] Chaudron, composteur, juke-box, pot de fleurs, gâteau et bougies, feu de camp (cuisson, allumage), accord du bloc musical, ancre de réapparition
 - [ ] Livres écrits (livre et plume) ; lutrin : le livre s'y pose, mais ne se reprend qu'en cassant le lutrin
-- [ ] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter ; aimant (magnétite)
+- [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
+- [ ] Aimant (magnétite)
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
 ## 5. Joueur
@@ -131,7 +132,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Masse (coup écrasé), flèches à potion, cadres
 - [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
 - [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
-- [ ] Table de cartographie (agrandir, copier, verrouiller), sac, wagonnets à coffre, à entonnoir, à TNT
+- [x] Table de cartographie (agrandir, copier, verrouiller, renommer), wagonnets à coffre, à entonnoir, à TNT, rail détecteur
+- [ ] Sac
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
@@ -190,7 +192,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
 - [x] Inventaires créés par les plugins (`server.inventory`)
 - [x] Formulaires (`server.form`, `server.modal`, `server.customForm`) et menus redessinés en JSON UI
-- [ ] Bateaux à coffre, créatures en bateau, wagonnets spéciaux
+- [ ] Bateaux à coffre, créatures en bateau
 
 ## 8. Combat
 

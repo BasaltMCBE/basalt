@@ -16,6 +16,9 @@ const MAX_HOPPERS: usize = 4096;
 /// Pistons sortis suivis au plus (pour les montrer aux joueurs qui arrivent).
 const MAX_PISTONS: usize = 8192;
 
+/// Case donnée par `hopper_source` pour le contenu d'un wagonnet.
+const CART_SLOT: usize = usize::MAX;
+
 impl Server {
     /// Un bloc a changé : la redstone autour sera revue.
     pub(super) fn redstone_changed(&mut self, pos: Pos) {
@@ -433,8 +436,8 @@ impl Server {
             };
             let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
             let target = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+            let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
             if self.world.tiles.get(target).and_then(|t| t.inventory()).is_some() {
-                let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
                 if let Some((slot, stack)) = first {
                     if self.insert_one(target, stack, redstone::opposite_face(face)) {
                         self.take_one(pos, slot);
@@ -442,18 +445,20 @@ impl Server {
                         moved = true;
                     }
                 }
+            } else if let (Some(cart), Some((slot, stack))) = (self.storage_cart_at(target), first) {
+                // (un wagonnet de stockage arrêté devant lui)
+                if self.cart_insert(cart, stack) {
+                    self.take_one(pos, slot);
+                    self.cart_viewers_refresh(cart);
+                    moved = true;
+                }
             }
-            // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit)
+            // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit), ou du
+            // wagonnet de stockage qui passe dessus
             let above = (pos.0, pos.1 + 1, pos.2);
-            let source = self.world.tiles.get(above).filter(|t| !crate::tile::holds_display(t.tile_type())).and_then(|t| {
-                let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
-                let inv = t.inventory()?;
-                inv.contents().into_iter().find(|(i, _)| !furnace || *i == 2)
-            });
-            if let Some((slot, stack)) = source {
+            if let Some((slot, stack)) = self.hopper_source(above) {
                 if self.insert_one(pos, stack, redstone::UP) {
-                    self.take_one(above, slot);
-                    self.redstone_changed(above);
+                    self.take_from(above, slot);
                     moved = true;
                 }
             } else if self.world.get(above.0, above.1, above.2) == self.world.air || self.world.tiles.get(above).is_none() {
@@ -485,6 +490,31 @@ impl Server {
                 self.redstone_changed(pos);
             }
         }
+    }
+
+    /// Un objet que l'entonnoir en dessous de `pos` peut tirer : (case, objet) d'un conteneur
+    /// (d'un four : seulement ce qui est cuit), ou (`CART_SLOT`, objet) d'un wagonnet de
+    /// stockage dont les roues sont dans `pos`.
+    pub(super) fn hopper_source(&self, pos: Pos) -> Option<(usize, inventory::ItemStack)> {
+        if let Some(t) = self.world.tiles.get(pos).filter(|t| !crate::tile::holds_display(t.tile_type())) {
+            let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+            return t.inventory()?.contents().into_iter().find(|(i, _)| !furnace || *i == 2);
+        }
+        let cart = self.storage_cart_at(pos)?;
+        self.carts.get(&cart)?.items.iter().find(|s| !s.is_empty()).map(|s| (CART_SLOT, *s))
+    }
+
+    /// Retire l'objet trouvé par `hopper_source`.
+    pub(super) fn take_from(&mut self, pos: Pos, slot: usize) {
+        if slot == CART_SLOT {
+            if let Some(cart) = self.storage_cart_at(pos) {
+                self.cart_take(cart);
+                self.cart_viewers_refresh(cart);
+            }
+            return;
+        }
+        self.take_one(pos, slot);
+        self.redstone_changed(pos);
     }
 
     /// Retire un objet d'une case d'un conteneur.

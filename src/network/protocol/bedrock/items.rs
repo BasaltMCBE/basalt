@@ -193,6 +193,18 @@ pub fn container_open_inventory(window: u8, unique_id: i64) -> Vec<u8> {
     w.0
 }
 
+/// ContainerOpen pour le contenu d'une entité (wagonnet à coffre : écran 0, à entonnoir : 8).
+pub fn container_open_entity(window: u8, kind: u8, unique_id: i64) -> Vec<u8> {
+    let mut w = W::default();
+    w.u8(window);
+    w.u8(kind);
+    w.vari32(0);
+    w.vari32(0);
+    w.vari32(0);
+    w.vari64(unique_id);
+    w.0
+}
+
 /// Type d'écran de l'inventaire d'une monture (cheval, âne, mule, lama)
 pub const SCREEN_HORSE: u8 = 12;
 
@@ -497,7 +509,8 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     StackAction::CraftRecipe { recipe, times }
                 }
                 15 => {
-                    // Enclume. Relevé du jeu 1.26.65 : numéro de recette (nul), puis le rang,
+                    // Recette avec texte : l'enclume, et aussi la table de cartographie
+                    // (qui renomme une carte). Relevé du jeu 1.26.65 : numéro de recette (nul), puis le rang,
                     // sur quatre octets, du nom tapé parmi les textes de la demande.
                     read_varu32(body, &mut pos)?;
                     pos = pos.checked_add(4)?;

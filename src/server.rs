@@ -879,7 +879,9 @@ pub struct Server {
     beacons: HashMap<(i32, i32, i32), (i32, i32)>,
     beacons_dirty: bool,
     /// Cartes remplies : numéro -> centre
-    maps: HashMap<i64, (i32, i32)>,
+    maps: HashMap<i64, maps::MapInfo>,
+    /// Dessin gardé des cartes verrouillées
+    map_locked: HashMap<i64, Vec<u32>>,
     maps_dirty: bool,
     /// Cases désactivées des crafters (un bit par case)
     crafter_off: HashMap<(i32, i32, i32), u16>,
@@ -1379,6 +1381,7 @@ impl Server {
             beacons: HashMap::new(),
             beacons_dirty: false,
             maps: HashMap::new(),
+            map_locked: HashMap::new(),
             maps_dirty: false,
             crafter_off: HashMap::new(),
             crafters_dirty: false,
@@ -7277,6 +7280,7 @@ impl Server {
             c.inv.block_pos = None;
             c.inv.ender_open = false;
             c.inv.block_mob = None;
+            c.inv.block_cart = None;
             c.inv.trade_mob = None;
             c.inv.block.slots.clear();
             c.inv.block_is_furnace = false;
@@ -7325,7 +7329,7 @@ impl Server {
                 // Le jeu a déjà appliqué sa demande de son côté : on lui renvoie l'état réel
                 self.send_inventory(addr);
                 if self.load_block_view(addr) {
-                    let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                    let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.block_cart.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
                     if let Some(slots) = view {
                         self.send_block_content(addr, &slots);
                     }
@@ -7463,7 +7467,7 @@ impl Server {
                 // (armure et seconde main comprises, même vides : sinon un objet que le jeu
                 // croyait y avoir mis y reste affiché)
                 self.send_inventory_with(addr, true);
-                let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.block_cart.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
                 if let Some(slots) = view {
                     self.send_block_content(addr, &slots);
                 }
@@ -7931,10 +7935,11 @@ impl Server {
             C::Loom => (Some(24), false),
             C::Beacon => (Some(13), false),
             C::Crafter => (Some(36), false),
+            C::CartographyTable => (Some(30), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon);
+        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon | C::CartographyTable);
         let screen = match screen {
             Some(s) => s,
             None => {
@@ -8089,6 +8094,21 @@ impl Server {
                 }
             };
         }
+        // Wagonnet à coffre ou à entonnoir : son contenu
+        if let Some(cart) = self.clients.get(addr).and_then(|c| c.inv.block_cart) {
+            return match self.carts.get(&cart).map(|k| k.items.clone()) {
+                Some(slots) => {
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.inv.block.slots = slots;
+                    }
+                    true
+                }
+                None => {
+                    self.force_close(addr);
+                    false
+                }
+            };
+        }
         let pos = match self.clients.get(addr).and_then(|c| c.inv.block_pos) {
             Some(p) => p,
             None => return true,
@@ -8119,6 +8139,13 @@ impl Server {
             self.store_mob_inventory(addr, mob, &slots);
             return;
         }
+        if let Some((cart, slots)) = self.clients.get(addr).and_then(|c| c.inv.block_cart.map(|k| (k, c.inv.block.slots.clone()))) {
+            if let Some(k) = self.carts.get_mut(&cart) {
+                k.items = slots;
+                self.carts_dirty = true;
+            }
+            return;
+        }
         if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.ender_open) {
             c.inv.ender = c.inv.block.slots.clone();
             c.inv.ender.resize(inventory::ENDER_SLOTS, inventory::ItemStack::EMPTY);
@@ -8145,14 +8172,14 @@ impl Server {
     /// aussitôt. (`watch_containers` rattrape le reste : entonnoir, four qui cuit.)
     fn sync_block_viewers(&mut self, addr: &SocketAddr) {
         let Some(c) = self.clients.get(addr).filter(|c| !c.inv.ender_open) else { return };
-        let (pos, mob, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.menu.clone());
-        if pos.is_none() && mob.is_none() && menu.is_none() {
+        let (pos, mob, cart, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.block_cart, c.inv.menu.clone());
+        if pos.is_none() && mob.is_none() && cart.is_none() && menu.is_none() {
             return;
         }
         let others: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.menu == menu)
+            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.block_cart == cart && o.inv.menu == menu)
             .map(|(a, _)| *a)
             .collect();
         for other in others {
@@ -9963,7 +9990,7 @@ impl Server {
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.mount_cart(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
+                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.open_cart(&addr, target as i64) && !self.mount_cart(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
                                 self.interact_mob(&addr, target as i64);
                             }
                         }
@@ -12019,7 +12046,7 @@ mod tests {
         let mut inv = PlayerWindows::new();
         inv.add(700, 4);
         assert!(inv.apply(inventory::Action::Move { count: 4, from: (Target::Player, 0), to: inventory::resolve(53, 3).unwrap() }).is_some());
-        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0 };
+        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None };
         let take = StackAction::Take { count: 2, from: at(60, 50), to: at(59, 0) };
         let free = request(vec![StackAction::CraftRecipe { recipe: 5, times: 1 }, StackAction::Results, take]);
         assert!(Server::run_stack_request(&mut inv, &free, None, None, None, Some(&cut), &mut dropped).is_none(), "résultat pris sans rien consommer");
@@ -12034,7 +12061,7 @@ mod tests {
         assert!(inv.apply(inventory::Action::Move { count: 1, from: (Target::Player, 0), to: inventory::resolve(22, 14).unwrap() }).is_some());
         assert!(inv.apply(inventory::Action::Move { count: 3, from: (Target::Player, 1), to: inventory::resolve(23, 15).unwrap() }).is_some());
         let result = ItemStack { ench: crate::item::Ench::default().with(9, 3), ..inv.craft.slots[14] };
-        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0 };
+        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0, map_job: None };
         let enchant = |lapis: u8| {
             request(vec![
                 StackAction::CraftRecipe { recipe: 100_001, times: 1 },

@@ -12,14 +12,22 @@ const ID_MAP_DATA: u32 = 67;
 const SIDE: i32 = 128;
 const MAX_MAPS: usize = 100_000;
 
-/// Le centre de la carte faite en (x, z) : la grille du jeu, alignée sur −64.
-pub(super) fn map_centre(x: i32, z: i32) -> (i32, i32) {
-    let snap = |v: i32| (v + 64).div_euclid(SIDE) * SIDE;
+/// Une carte : son centre et son échelle (0 à 4 : un pixel pour 2^échelle blocs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MapInfo {
+    pub centre: (i32, i32),
+    pub scale: u8,
+}
+
+/// Le centre de la carte faite en (x, z) à cette échelle : la grille du jeu, alignée sur −64.
+pub(super) fn map_centre(x: i32, z: i32, scale: u8) -> (i32, i32) {
+    let size = SIDE << scale.min(4);
+    let snap = |v: i32| (v + 64).div_euclid(size) * size + size / 2 - 64;
     (snap(x), snap(z))
 }
 
 /// ClientboundMapItemData : tout le dessin d'une carte. `pixels` : RGBA ligne par ligne.
-fn map_data(id: i64, centre: (i32, i32), pixels: &[u32]) -> Vec<u8> {
+fn map_data(id: i64, centre: (i32, i32), scale: u8, pixels: &[u32]) -> Vec<u8> {
     let mut w = bedrock::W::default();
     w.vari64(id);
     w.varu32(0x02); // le dessin
@@ -28,7 +36,7 @@ fn map_data(id: i64, centre: (i32, i32), pixels: &[u32]) -> Vec<u8> {
     w.vari32(centre.0);
     w.varu32(64);
     w.vari32(centre.1);
-    w.u8(0); // échelle
+    w.u8(scale);
     w.vari32(SIDE);
     w.vari32(SIDE);
     w.vari32(0);
@@ -55,7 +63,7 @@ impl Server {
             return true;
         }
         let id = self.maps.keys().max().copied().unwrap_or(0) + 1;
-        self.maps.insert(id, map_centre(pos.0.floor() as i32, pos.2.floor() as i32));
+        self.maps.insert(id, MapInfo { centre: map_centre(pos.0.floor() as i32, pos.2.floor() as i32, 0), scale: 0 });
         self.maps_dirty = true;
         let mut map = inventory::ItemStack::new(filled, 1, 0);
         map.label = crate::item::label::with_map(0, id);
@@ -70,37 +78,52 @@ impl Server {
         true
     }
 
-    /// Le dessin d'une carte, d'après les chunks en mémoire (rien d'inconnu n'est généré).
-    fn draw_map(&self, centre: (i32, i32)) -> Vec<u32> {
-        let Some(data) = self.data.clone() else { return vec![0; (SIDE * SIDE) as usize] };
+    /// Le dessin d'une carte, d'après les chunks en mémoire (rien d'inconnu n'est généré) :
+    /// un pixel tous les 2^échelle blocs, ombré selon la pente vers le nord.
+    pub(super) fn draw_map(&self, centre: (i32, i32), scale: u8) -> Vec<u32> {
+        let mut pixels = vec![0u32; (SIDE * SIDE) as usize];
+        let Some(data) = self.data.clone() else { return pixels };
         let real = self.map_colours.lock().ok().and_then(|g| g.clone()).map(|l| l.colours.clone()).unwrap_or_default();
         let view = self.world.view();
-        let (x0, z0) = (centre.0 - SIDE / 2, centre.1 - SIDE / 2);
-        let tile_side = map::TILE * 16;
-        let mut pixels = vec![0u32; (SIDE * SIDE) as usize];
-        for ty in 0..SIDE / tile_side {
-            for tx in 0..SIDE / tile_side {
-                let rgba = map::tile(&view, &data, &real, (x0 >> 4) + tx * map::TILE, (z0 >> 4) + ty * map::TILE);
-                for z in 0..tile_side {
-                    for x in 0..tile_side {
-                        let at = ((z * tile_side + x) * 4) as usize;
-                        if rgba.get(at + 3).copied().unwrap_or(0) == 0 {
-                            continue;
-                        }
-                        let (r, g, b) = (rgba[at] as u32, rgba[at + 1] as u32, rgba[at + 2] as u32);
-                        let (px, pz) = (tx * tile_side + x, ty * tile_side + z);
-                        pixels[(pz * SIDE + px) as usize] = r | (g << 8) | (b << 16) | (0xff << 24);
-                    }
-                }
+        let step = 1i32 << scale.min(4);
+        let half = SIDE * step / 2;
+        let (x0, z0) = (centre.0 - half, centre.1 - half);
+        let mut chunks: HashMap<(i32, i32), Option<Vec<(u32, i16)>>> = HashMap::new();
+        let mut colours: HashMap<u32, [u8; 3]> = HashMap::new();
+        let mut above: Vec<Option<i16>> = vec![None; SIDE as usize];
+        for pz in 0..SIDE {
+            for px in 0..SIDE {
+                let (bx, bz) = (x0 + px * step, z0 + pz * step);
+                let column = chunks.entry((bx >> 4, bz >> 4)).or_insert_with(|| view.surface(bx >> 4, bz >> 4));
+                let Some((state, y)) = column.as_ref().and_then(|c| c.get(((bz & 15) * 16 + (bx & 15)) as usize).copied()) else {
+                    above[px as usize] = None;
+                    continue;
+                };
+                let base = *colours.entry(state).or_insert_with(|| {
+                    let name = data.block_name(state).unwrap_or("");
+                    real.get(name.trim_start_matches("minecraft:")).copied().unwrap_or_else(|| map::colour(name))
+                });
+                let shade: u32 = match above[px as usize] {
+                    Some(n) if y > n => 114,
+                    Some(n) if y < n => 84,
+                    _ => 100,
+                };
+                above[px as usize] = Some(y);
+                let c = base.map(|v| (v as u32 * shade / 100).min(255));
+                pixels[(pz * SIDE + px) as usize] = c[0] | (c[1] << 8) | (c[2] << 16) | (0xff << 24);
             }
         }
         pixels
     }
 
-    fn send_map(&mut self, addr: &SocketAddr, id: i64) {
-        let Some(centre) = self.maps.get(&id).copied() else { return };
-        let pixels = self.draw_map(centre);
-        self.send(addr, ID_MAP_DATA, &map_data(id, centre, &pixels));
+    pub(super) fn send_map(&mut self, addr: &SocketAddr, id: i64) {
+        let Some(m) = self.maps.get(&id).copied() else { return };
+        // (une carte verrouillée garde le dessin d'alors : celui qui est gardé)
+        let pixels = match self.map_locked.get(&id) {
+            Some(p) => p.clone(),
+            None => self.draw_map(m.centre, m.scale),
+        };
+        self.send(addr, ID_MAP_DATA, &map_data(id, m.centre, m.scale, &pixels));
     }
 
     /// Le jeu demande le contenu d'une carte.
@@ -128,7 +151,7 @@ impl Server {
         if !std::mem::take(&mut self.maps_dirty) {
             return;
         }
-        let text: String = self.maps.iter().map(|(id, c)| format!("{} {} {}\n", id, c.0, c.1)).collect();
+        let text: String = self.maps.iter().map(|(id, m)| format!("{} {} {} {} {}\n", id, m.centre.0, m.centre.1, m.scale, self.map_locked.contains_key(id) as u8)).collect();
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("maps.txt");
         if let Err(e) = std::fs::write(&path, text) {
             warn!("{} : {}", path.display(), e);
@@ -137,11 +160,24 @@ impl Server {
 
     pub(super) fn load_maps(&mut self) {
         let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("maps.txt")) else { return };
+        let mut locked_ids = Vec::new();
         for line in text.lines().take(MAX_MAPS) {
             let n: Vec<i64> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
-            if let [id, x, z] = n[..] {
-                self.maps.insert(id, (x as i32, z as i32));
+            let (id, x, z, scale, locked) = match n[..] {
+                [id, x, z] => (id, x, z, 0, 0),
+                [id, x, z, s, l] => (id, x, z, s.clamp(0, 4), l),
+                _ => continue,
+            };
+            self.maps.insert(id, MapInfo { centre: (x as i32, z as i32), scale: scale as u8 });
+            if locked != 0 {
+                locked_ids.push(id);
             }
+        }
+        // (le dessin d'une carte verrouillée n'est pas gardé : refait au chargement)
+        for id in locked_ids {
+            let m = self.maps[&id];
+            let pixels = self.draw_map(m.centre, m.scale);
+            self.map_locked.insert(id, pixels);
         }
     }
 }
@@ -152,13 +188,15 @@ mod tests {
 
     #[test]
     fn maps_follow_the_grid_of_the_game() {
-        assert_eq!(map_centre(0, 0), (0, 0));
-        assert_eq!(map_centre(63, -64), (0, 0));
-        assert_eq!(map_centre(64, -65), (128, -128));
+        assert_eq!(map_centre(0, 0, 0), (0, 0));
+        assert_eq!(map_centre(63, -64, 0), (0, 0));
+        assert_eq!(map_centre(64, -65, 0), (128, -128));
+        // Échelle 1 : 256 blocs, centre sur la grille du jeu (64, 64 près de l'origine)
+        assert_eq!(map_centre(0, 0, 1), (64, 64));
         let id = crate::item::label::with_map(0, 42);
         assert_eq!(crate::item::label::map(id), Some(42));
         // Le paquet : identifiant, drapeau du dessin, puis 128 × 128 pixels à la fin
-        let body = map_data(1, (0, 0), &vec![0; 128 * 128]);
+        let body = map_data(1, (0, 0), 0, &vec![0; 128 * 128]);
         assert_eq!(&body[..2], &[2, 2]);
     }
 }
