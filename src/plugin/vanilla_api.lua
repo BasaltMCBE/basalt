@@ -554,7 +554,6 @@ end
 -- setLoot range les objets dans leur case (item.slot) ou dans les cases libres, au hasard
 CLASSES.LootGenerateEvent.getPosition = function(self) return self._data.x, self._data.y, self._data.z end
 CLASSES.LootGenerateEvent.getLootTable = function(self) return self._data.lootTable end
-CLASSES.LootGenerateEvent.getWorld = function(self) return server.getWorld(self._data.world) end
 CLASSES.LootGenerateEvent.getLoot = function(self)
   local out = {}
   if self._loot then
