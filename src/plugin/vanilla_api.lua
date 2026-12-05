@@ -1,0 +1,652 @@
+-- ---------------------------------------------------------------------------------------
+-- Le monde vanilla ouvert aux plugins (inséré dans le préambule, voir lua.rs) :
+--
+--   * les objets (Item), comme dans PocketMine : server.item("minecraft:diamond_sword", 1,
+--     { customName = "Lame", lore = { "…" }, enchantments = { sharpness = 3 } }) ;
+--   * les inventaires d'un joueur : joueur:getInventory(), getArmorInventory(),
+--     getOffHandInventory(), getEnderInventory() ;
+--   * les blocs à données d'un monde : monde:getTile(x, y, z) (coffre, four, entonnoir,
+--     panneau…), son contenu et ses données ;
+--   * l'heure, la météo et les règles du jeu de chaque monde.
+--
+-- Les cases sont numérotées à partir de 0, comme dans le jeu et dans PocketMine : la barre
+-- d'objets va de 0 à 8, le sac de 9 à 35, l'armure de 0 (casque) à 3 (bottes).
+-- La lecture voit l'état au début de l'appel, plus ce que le plugin vient lui-même de changer ;
+-- le serveur applique les changements à la fin de l'appel.
+-- (dans une fonction à part : le préambule approche la limite de 200 variables locales)
+-- ---------------------------------------------------------------------------------------
+;(function()
+local raw_inv, raw_invset = server._inv, server._invset
+local raw_tile, raw_tiles, raw_tileset, raw_tileinit = server._tile, server._tiles, server._tileset, server._tileinit
+local raw_game, raw_gameset = server._game, server._gameset
+server._inv, server._invset, server._tile, server._tiles, server._tileset, server._tileinit, server._game, server._gameset = nil, nil, nil, nil, nil, nil, nil, nil
+
+-- ---- Objets ---------------------------------------------------------------------------
+Item = {}
+Item.__index = Item
+Item.__name = "Item"
+local function full_name(name)
+  name = tostring(name or "")
+  if name == "" then return "minecraft:air" end
+  if not s_find(name, ":", 1, true) then return "minecraft:" .. s_lower(name) end
+  return s_lower(name)
+end
+local function clean_text(t) return (s_gsub(tostring(t), "[%c]", " ")) end
+local function make_item(name, count, options)
+  local item = setmetatable({ name = full_name(name), count = math.max(0, math.min(64, math.floor(tonumber(count) or 1))), meta = 0, damage = 0, customName = "", lore = {}, enchantments = {} }, Item)
+  if item.name == "minecraft:air" then item.count = 0 end
+  if type(options) == "table" then
+    item.customName = options.customName ~= nil and clean_text(options.customName) or (options.name ~= nil and options.name ~= name and type(options.name) == "string" and options.count == nil and clean_text(options.name)) or ""
+    local lore = options.lore
+    if type(lore) == "string" then lore = { lore } end
+    for _, line in ipairs(type(lore) == "table" and lore or {}) do item.lore[#item.lore + 1] = clean_text(line) end
+    local ench = options.enchantments or options.enchants
+    if type(ench) == "table" then
+      for k, v in pairs(ench) do item.enchantments[tostring(k)] = math.max(1, math.min(31, math.floor(tonumber(v) or 1))) end
+    end
+    item.meta = math.max(0, math.min(65535, math.floor(tonumber(options.meta) or 0)))
+    item.damage = math.max(0, math.min(65535, math.floor(tonumber(options.damage) or 0)))
+  end
+  return item
+end
+-- Un objet : server.item("minecraft:diamond", 3) ; options : customName, lore, enchantments,
+-- meta (variante), damage (usure).
+function server.item(name, count, options)
+  if name ~= nil and type(name) ~= "string" then error("server.item(nom, quantité, options)", 2) end
+  return make_item(name, count, options)
+end
+-- Une case vide (« air »), comme VanillaItems::AIR() dans PocketMine
+function server.air() return make_item("minecraft:air", 0) end
+-- Objet relu du serveur (table { name, count, … }), ou une case vide
+local function from_raw(raw)
+  if raw == nil then return make_item("minecraft:air", 0) end
+  return make_item(raw.name, raw.count, raw)
+end
+-- Ce qu'un plugin donne pour un objet : un Item, un nom (avec la quantité à part) ou une
+-- table { name = …, count = … }. nil : une case vide.
+local function as_item(v, count, usage)
+  if v == nil or v == false then return make_item("minecraft:air", 0) end
+  if getmetatable(v) == Item then
+    if count ~= nil then
+      local copy = v:clone()
+      copy.count = math.max(0, math.min(64, math.floor(tonumber(count) or 1)))
+      return copy
+    end
+    return v
+  end
+  if type(v) == "string" then return make_item(v, count or 1) end
+  if type(v) == "table" and v.name then return make_item(v.name, count or v.count or 1, v) end
+  error((usage or "objet") .. " : un objet est attendu (server.item(nom, quantité), ou un nom)", 3)
+end
+-- La fiche envoyée au serveur : « nom\tnom propre\tdescription\tenchantements\tvariante\tusure »
+local function sheet_of(item)
+  if item:isNull() then return "" end
+  local ench = {}
+  for k, v in pairs(item.enchantments) do ench[#ench + 1] = k .. "=" .. v end
+  table.sort(ench)
+  local lore = {}
+  for i, line in ipairs(item.lore) do lore[i] = clean_text(line) end
+  return item.name .. "\t" .. clean_text(item.customName) .. "\t" .. t_concat(lore, "\31") .. "\t" .. t_concat(ench, ",") .. "\t" .. item.meta .. "\t" .. item.damage
+end
+function Item:getName() return self.name end
+function Item:getTypeId() return self.name end
+function Item:getVanillaName() return self.name end
+function Item:getCount() return self.count end
+function Item:setCount(n) self.count = math.max(0, math.min(64, math.floor(tonumber(n) or 0))) return self end
+function Item:pop(n) n = n or 1 self.count = math.max(0, self.count - n) return self end
+function Item:isNull() return self.count <= 0 or self.name == "minecraft:air" end
+function Item:getMaxStackSize() return 64 end
+function Item:getMeta() return self.meta end
+function Item:setMeta(v) self.meta = math.max(0, math.floor(tonumber(v) or 0)) return self end
+function Item:getDamage() return self.damage end
+function Item:setDamage(v) self.damage = math.max(0, math.floor(tonumber(v) or 0)) return self end
+function Item:hasCustomName() return self.customName ~= "" end
+function Item:getCustomName() return self.customName end
+function Item:setCustomName(text) self.customName = clean_text(text or "") return self end
+function Item:clearCustomName() self.customName = "" return self end
+function Item:getLore() local copy = {} for i, l in ipairs(self.lore) do copy[i] = l end return copy end
+function Item:setLore(lines)
+  if type(lines) == "string" then lines = { lines } end
+  self.lore = {}
+  for _, l in ipairs(lines or {}) do self.lore[#self.lore + 1] = clean_text(l) end
+  return self
+end
+function Item:getEnchantments() local copy = {} for k, v in pairs(self.enchantments) do copy[k] = v end return copy end
+function Item:hasEnchantments() return next(self.enchantments) ~= nil end
+function Item:hasEnchantment(name) return self.enchantments[tostring(name)] ~= nil end
+function Item:getEnchantmentLevel(name) return self.enchantments[tostring(name)] or 0 end
+function Item:addEnchantment(name, level)
+  self.enchantments[tostring(name)] = math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+  return self
+end
+function Item:removeEnchantment(name) self.enchantments[tostring(name)] = nil return self end
+function Item:removeEnchantments() self.enchantments = {} return self end
+function Item:clone()
+  local copy = make_item(self.name, self.count, self)
+  copy.customName = self.customName
+  return copy
+end
+-- Même objet (nom, variante, nom propre, description, enchantements), quantité comprise ou non
+function Item:equals(other, checkDamage, checkCompound)
+  other = as_item(other, nil, "item:equals")
+  if self.name ~= other.name or self.meta ~= other.meta then return false end
+  if checkDamage ~= false and self.damage ~= other.damage then return false end
+  if checkCompound ~= false then
+    if self.customName ~= other.customName or #self.lore ~= #other.lore then return false end
+    for i, l in ipairs(self.lore) do if other.lore[i] ~= l then return false end end
+    for k, v in pairs(self.enchantments) do if other.enchantments[k] ~= v then return false end end
+    for k in pairs(other.enchantments) do if self.enchantments[k] == nil then return false end end
+  end
+  return true
+end
+function Item:equalsExact(other) other = as_item(other) return self:equals(other) and self.count == other.count end
+Item.__tostring = function(i) return i.name .. " x" .. i.count end
+Item.__eq = function(a, b) return a:equalsExact(b) end
+
+-- ---- Inventaires ----------------------------------------------------------------------
+-- Une suite de cases lues et écrites par deux fonctions : read() rend (liste, taille) avec la
+-- case 0 en [1] ; write(case, objet ou nil) change une case (-1 : vide tout).
+local Container = {}
+Container.__index = Container
+Container.__name = "Inventory"
+local function container(read, write, extra)
+  local inv = setmetatable({ _read = read, _write = write }, extra or Container)
+  return inv
+end
+local function slot_ok(self, slot, size, usage)
+  slot = math.tointeger(tonumber(slot))
+  if not slot or slot < 0 or slot >= size then error(usage .. " : case de 0 à " .. (size - 1), 3) end
+  return slot
+end
+function Container:getSize() local _, n = self._read() return n or 0 end
+function Container:getItem(slot)
+  local list, n = self._read()
+  if not list then return make_item("minecraft:air", 0) end
+  slot = slot_ok(self, slot, n, "inventaire:getItem(case)")
+  return from_raw(list[slot + 1])
+end
+function Container:setItem(slot, item, count)
+  local _, n = self._read()
+  if not n then return self end
+  slot = slot_ok(self, slot, n, "inventaire:setItem(case, objet)")
+  self._write(slot, as_item(item, count, "inventaire:setItem"))
+  return self
+end
+function Container:clear(slot) return self:setItem(slot, nil) end
+function Container:clearAll() self._write(-1, nil) return self end
+function Container:isSlotEmpty(slot) return self:getItem(slot):isNull() end
+-- Contenu : table case → objet (cases vides omises, sauf includeEmpty)
+function Container:getContents(includeEmpty)
+  local list, n = self._read()
+  local out = {}
+  for slot = 0, (n or 0) - 1 do
+    local raw = list[slot + 1]
+    if raw ~= nil or includeEmpty then out[slot] = from_raw(raw) end
+  end
+  return out
+end
+function Container:setContents(items)
+  if type(items) ~= "table" then error("inventaire:setContents({ [case] = objet, … })", 2) end
+  self:clearAll()
+  local _, n = self._read()
+  for slot, item in pairs(items) do
+    slot = math.tointeger(slot)
+    if slot and slot >= 0 and slot < (n or 0) and item ~= nil then self._write(slot, as_item(item, nil, "inventaire:setContents")) end
+  end
+  return self
+end
+function Container:firstEmpty()
+  local list, n = self._read()
+  for slot = 0, (n or 0) - 1 do if list[slot + 1] == nil then return slot end end
+  return -1
+end
+function Container:isEmpty() return self:firstEmpty() == 0 and next(self:getContents()) == nil end
+function Container:first(item, exact)
+  item = as_item(item, nil, "inventaire:first")
+  for slot, it in pairs(self:getContents()) do
+    if it:equals(item) and (not exact or it.count == item.count) then return slot end
+  end
+  return -1
+end
+function Container:all(item)
+  item = as_item(item, nil, "inventaire:all")
+  local out = {}
+  for slot, it in pairs(self:getContents()) do if it:equals(item) then out[slot] = it end end
+  return out
+end
+-- Assez de cet objet (en tout, sur toutes les cases) ?
+function Container:contains(item, count)
+  item = as_item(item, count, "inventaire:contains")
+  local have = 0
+  for _, it in pairs(self:getContents()) do if it:equals(item) then have = have + it.count end end
+  return have >= item.count
+end
+function Container:canAddItem(item, count)
+  item = as_item(item, count, "inventaire:canAddItem")
+  local list, n = self._read()
+  local left = item.count
+  for slot = 0, (n or 0) - 1 do
+    local raw = list[slot + 1]
+    if raw == nil then left = left - 64
+    else
+      local it = from_raw(raw)
+      if it:equals(item) then left = left - (64 - it.count) end
+    end
+    if left <= 0 then return true end
+  end
+  return left <= 0
+end
+-- Range des objets : d'abord sur les piles semblables, puis dans les cases vides. Rend ce qui
+-- n'a pas trouvé de place.
+function Container:addItem(...)
+  local list, n = self._read()
+  local slots = {}
+  for slot = 0, (n or 0) - 1 do slots[slot] = from_raw(list[slot + 1]) end
+  local left = {}
+  for i = 1, select("#", ...) do
+    local item = as_item((select(i, ...)), nil, "inventaire:addItem"):clone()
+    for slot = 0, (n or 0) - 1 do
+      if item.count <= 0 then break end
+      local it = slots[slot]
+      if not it:isNull() and it:equals(item) and it.count < 64 then
+        local put = math.min(64 - it.count, item.count)
+        it.count, item.count = it.count + put, item.count - put
+        self._write(slot, it)
+      end
+    end
+    for slot = 0, (n or 0) - 1 do
+      if item.count <= 0 then break end
+      if slots[slot]:isNull() then
+        local put = item:clone():setCount(math.min(64, item.count))
+        slots[slot] = put
+        item.count = item.count - put.count
+        self._write(slot, put)
+      end
+    end
+    if item.count > 0 then left[#left + 1] = item end
+  end
+  return left
+end
+-- Retire des objets (où qu'ils soient) ; rend ce qui n'a pas pu être retiré.
+function Container:removeItem(...)
+  local list, n = self._read()
+  local left = {}
+  for i = 1, select("#", ...) do
+    local item = as_item((select(i, ...)), nil, "inventaire:removeItem"):clone()
+    for slot = 0, (n or 0) - 1 do
+      if item.count <= 0 then break end
+      local it = from_raw(list[slot + 1])
+      if not it:isNull() and it:equals(item) then
+        local take = math.min(it.count, item.count)
+        it.count, item.count = it.count - take, item.count - take
+        list[slot + 1] = it.count > 0 and it or nil
+        self._write(slot, it.count > 0 and it or nil)
+      end
+    end
+    if item.count > 0 then left[#left + 1] = item end
+  end
+  return left
+end
+Container.remove = Container.removeItem
+function Container:__tostring() return "Inventory(" .. self:getSize() .. ")" end
+
+-- Inventaires d'un joueur
+local function player_part(player, which, class)
+  local name = player.name
+  return container(
+    function() return raw_inv(name, which) end,
+    function(slot, item)
+      if item == nil or item:isNull() then raw_invset(name, which, slot, "", 0)
+      else raw_invset(name, which, slot, sheet_of(item), item.count) end
+    end,
+    class)
+end
+local PlayerInventory = setmetatable({}, { __index = Container })
+PlayerInventory.__index = PlayerInventory
+PlayerInventory.__name = "PlayerInventory"
+PlayerInventory.__tostring = Container.__tostring
+function PlayerInventory:getHeldItemIndex() local _, _, held = self._read() return held or 0 end
+function PlayerInventory:getItemInHand() return self:getItem(self:getHeldItemIndex()) end
+function PlayerInventory:setItemInHand(item, count) return self:setItem(self:getHeldItemIndex(), item, count) end
+function PlayerInventory:getHotbarSize() return 9 end
+function PlayerInventory:getHotbarSlotItem(i) return self:getItem(i) end
+local ArmorInventory = setmetatable({}, { __index = Container })
+ArmorInventory.__index = ArmorInventory
+ArmorInventory.__name = "ArmorInventory"
+ArmorInventory.__tostring = Container.__tostring
+for i, part in ipairs({ "Helmet", "Chestplate", "Leggings", "Boots" }) do
+  ArmorInventory["get" .. part] = function(self) return self:getItem(i - 1) end
+  ArmorInventory["set" .. part] = function(self, item, count) return self:setItem(i - 1, item, count) end
+end
+ArmorInventory.SLOT_HEAD, ArmorInventory.SLOT_CHEST, ArmorInventory.SLOT_LEGS, ArmorInventory.SLOT_FEET = 0, 1, 2, 3
+function Player:getInventory() return player_part(self, "main", PlayerInventory) end
+function Player:getArmorInventory() return player_part(self, "armor", ArmorInventory) end
+function Player:getOffHandInventory() return player_part(self, "offhand") end
+function Player:getEnderInventory() return player_part(self, "ender") end
+Player.getEnderChestInventory = Player.getEnderInventory
+
+-- ---- Blocs à données : coffres, fours, entonnoirs, panneaux… ----------------------------
+-- Blocs qui portent des données mais que le serveur n'a pas encore créées (coffre jamais
+-- ouvert) : (sorte, taille)
+local TILE_BLOCKS = {
+  chest = { "Chest", 27 }, trapped_chest = { "Chest", 27 }, barrel = { "Barrel", 27 },
+  hopper = { "Hopper", 5 }, dispenser = { "Dispenser", 9 }, dropper = { "Dropper", 9 }, crafter = { "Crafter", 9 },
+  brewing_stand = { "BrewingStand", 5 },
+  furnace = { "Furnace", 3 }, lit_furnace = { "Furnace", 3 },
+  blast_furnace = { "BlastFurnace", 3 }, lit_blast_furnace = { "BlastFurnace", 3 },
+  smoker = { "Smoker", 3 }, lit_smoker = { "Smoker", 3 },
+}
+local function virtual_kind(name)
+  local short = s_gsub(name or "", "^minecraft:", "")
+  local known = TILE_BLOCKS[short]
+  if known then return known[1], known[2] end
+  if s_find(short, "shulker_box", 1, true) then return "ShulkerBox", 27 end
+  if s_match(short, "sign$") then return "Sign", 0 end
+  return nil
+end
+Tile = {}
+Tile.__index = Tile
+Tile.__name = "Tile"
+local function tile_read(self)
+  use_world(self.world)
+  local raw = raw_tile(self.x, self.y, self.z)
+  if raw == nil then
+    use_world(self.world)
+    local state = raw_block(self.x, self.y, self.z)
+    local kind, size = virtual_kind(state and server.blockName(state))
+    if kind then
+      use_world(self.world)
+      raw_tileinit(self.x, self.y, self.z, kind, size)
+      use_world(self.world)
+      raw = raw_tile(self.x, self.y, self.z)
+    end
+  end
+  return raw
+end
+local function make_tile(world, x, y, z, raw)
+  return setmetatable({ world = world, x = x, y = y, z = z, kind = raw.kind }, Tile)
+end
+function Tile:getType() return self.kind end
+function Tile:getPosition() return self.x, self.y, self.z end
+function Tile:getX() return self.x end
+function Tile:getY() return self.y end
+function Tile:getZ() return self.z end
+function Tile:getWorld() return server.getWorld(self.world ~= "" and self.world or nil) end
+function Tile:getBlock() return self:getWorld():getBlock(self.x, self.y, self.z) end
+function Tile:isValid() return tile_read(self) ~= nil end
+-- Le contenu du bloc (nil s'il n'en a pas) : mêmes méthodes qu'un inventaire de joueur
+function Tile:getInventory()
+  local raw = tile_read(self)
+  if not raw or (raw.size or 0) == 0 then return nil end
+  local tile = self
+  return container(
+    function()
+      local now = tile_read(tile)
+      if not now then return {}, 0 end
+      return now.items, now.size
+    end,
+    function(slot, item)
+      use_world(tile.world)
+      if slot == -1 then raw_tileset(tile.x, tile.y, tile.z, "clear")
+      elseif item == nil or item:isNull() then raw_tileset(tile.x, tile.y, tile.z, "slot", slot, "", 0)
+      else raw_tileset(tile.x, tile.y, tile.z, "slot", slot, sheet_of(item), item.count) end
+    end)
+end
+Tile.getRealInventory = Tile.getInventory
+-- Les autres données du bloc (texte d'un panneau, temps de cuisson d'un four…)
+function Tile:getAllData()
+  local raw = tile_read(self)
+  local copy = {}
+  for k, v in pairs(raw and raw.data or {}) do copy[k] = v end
+  return copy
+end
+function Tile:getData(key) local raw = tile_read(self) return raw and raw.data[tostring(key)] end
+function Tile:setData(key, value)
+  if not tile_read(self) then return self end
+  use_world(self.world)
+  raw_tileset(self.x, self.y, self.z, "data", tostring(key), tostring(value))
+  return self
+end
+-- Panneau : ses lignes (quatre au plus)
+function Tile:getText()
+  local text = self:getData("Text") or ""
+  local lines = {}
+  for line in s_gmatch(text .. "\n", "([^\n]*)\n") do lines[#lines + 1] = line end
+  while #lines < 4 do lines[#lines + 1] = "" end
+  return lines
+end
+function Tile:setText(lines, ...)
+  if type(lines) ~= "table" then lines = { lines, ... } end
+  local clean = {}
+  for i = 1, 4 do clean[i] = lines[i] ~= nil and s_gsub(tostring(lines[i]), "[%c]", " ") or "" end
+  while #clean > 0 and clean[#clean] == "" do clean[#clean] = nil end
+  return self:setData("Text", t_concat(clean, "\n"))
+end
+-- Tout ce que porte le bloc, pour le recopier ailleurs : tile:save(), puis autre:load(copie)
+function Tile:save()
+  local raw = tile_read(self)
+  if not raw then return nil end
+  local items = {}
+  for slot = 0, (raw.size or 0) - 1 do
+    local it = raw.items[slot + 1]
+    if it ~= nil then items[slot] = from_raw(it) end
+  end
+  return { kind = raw.kind, size = raw.size, items = items, data = self:getAllData() }
+end
+function Tile:load(copy)
+  if type(copy) ~= "table" then error("tile:load(copie de tile:save())", 2) end
+  local inv = self:getInventory()
+  if inv and copy.items then inv:setContents(copy.items) end
+  local raw = tile_read(self)
+  for k, v in pairs(copy.data or {}) do
+    if raw and raw.data[k] ~= nil then self:setData(k, v) end
+  end
+  return self
+end
+Tile.__tostring = function(t) return t.kind .. "(" .. t.x .. ", " .. t.y .. ", " .. t.z .. ")" end
+-- Le bloc à données à cette position, ou nil
+function World:getTile(x, y, z)
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  local probe = setmetatable({ world = self.name, x = x, y = y, z = z }, Tile)
+  local raw = tile_read(probe)
+  if not raw then return nil end
+  return make_tile(self.name, x, y, z, raw)
+end
+-- Tous les blocs à données d'un volume (pour copier une zone, par exemple)
+function World:getTiles(x1, y1, z1, x2, y2, z2)
+  use_world(self.name)
+  local found = raw_tiles(x1, y1, z1, x2, y2, z2) or {}
+  local out = {}
+  for i, f in ipairs(found) do out[i] = make_tile(self.name, f.x, f.y, f.z, f.tile) end
+  return out
+end
+function Block:getTile() return server.getWorld():getTile(self.x, self.y, self.z) end
+
+-- ---- Heure, météo, règles du jeu --------------------------------------------------------
+local function game_of(world)
+  use_world(world.name)
+  return raw_game() or { time = 0, dayCycle = true, weather = "clear", weatherLeft = 0, rules = {} }
+end
+local function game_set(world, key, value)
+  use_world(world.name)
+  raw_gameset(key, tostring(value))
+end
+-- Heure du monde en ticks depuis sa création (le jour en dure 24 000)
+function World:getTime() return game_of(self).time end
+-- Heure du jour : 0 lever du soleil, 6000 midi, 12000 coucher, 18000 minuit
+function World:getTimeOfDay() return game_of(self).time % 24000 end
+function World:setTime(ticks)
+  ticks = math.tointeger(math.floor(tonumber(ticks) or -1))
+  if not ticks or ticks < 0 then error("monde:setTime(ticks) : un nombre positif", 2) end
+  game_set(self, "time", ticks)
+end
+function World:stopTime() game_set(self, "daycycle", "false") end
+function World:startTime() game_set(self, "daycycle", "true") end
+function World:isTimeStopped() return not game_of(self).dayCycle end
+-- Météo : "clear", "rain" ou "thunder" ; durée en secondes (sans durée : une durée naturelle)
+function World:getWeather() return game_of(self).weather end
+function World:isRaining() local w = game_of(self).weather return w == "rain" or w == "thunder" end
+function World:isThundering() return game_of(self).weather == "thunder" end
+function World:getWeatherDuration() return (game_of(self).weatherLeft or 0) / 20 end
+function World:setWeather(kind, seconds)
+  kind = s_lower(tostring(kind))
+  if kind ~= "clear" and kind ~= "rain" and kind ~= "thunder" then error("monde:setWeather(\"clear\", \"rain\" ou \"thunder\", secondes)", 2) end
+  local ticks = seconds and math.floor(math.max(1, tonumber(seconds) or 1) * 20) or 0
+  game_set(self, "weather", kind .. " " .. ticks)
+end
+-- Règles du jeu, sous leur nom vanilla (keepInventory, doDaylightCycle, mobGriefing…) ou celui
+-- de la section gameplay de basalt.yml (« crop-growth », « hunger »…)
+function World:getGameRules()
+  local copy = {}
+  for k, v in pairs(game_of(self).rules) do copy[k] = v end
+  return copy
+end
+function World:getGameRule(name)
+  local rules = game_of(self).rules
+  name = tostring(name)
+  if rules[name] ~= nil then return rules[name] end
+  for k, v in pairs(rules) do if s_lower(k) == s_lower(name) then return v end end
+  return nil
+end
+function World:setGameRule(name, value)
+  if self:getGameRule(name) == nil then error("règle inconnue : " .. tostring(name), 2) end
+  game_set(self, "rule:" .. tostring(name), value == true and "true" or (value == false and "false" or tostring(value)))
+end
+function server.getGameRule(name) return server.getWorld():getGameRule(name) end
+function server.setGameRule(name, value) return server.getWorld():setGameRule(name, value) end
+
+-- Événement : un joueur ouvre un conteneur (event:getInventory() rend son contenu)
+local function event_world(self)
+  local w = self._data.world
+  return (w and w ~= "" and server.getWorld(w)) or server.getWorld()
+end
+CLASSES.InventoryOpenEvent.getTile = function(self)
+  local b = self._data.block
+  return event_world(self):getTile(b.x, b.y, b.z)
+end
+CLASSES.InventoryOpenEvent.getInventory = function(self)
+  if self._data.inventoryType == "EnderChest" then return self:getPlayer():getEnderInventory() end
+  local tile = self:getTile()
+  return tile and tile:getInventory()
+end
+CLASSES.InventoryCloseEvent.getTile = CLASSES.InventoryOpenEvent.getTile
+CLASSES.InventoryCloseEvent.getInventory = CLASSES.InventoryOpenEvent.getInventory
+
+-- Explosion : la liste des blocs qui vont sauter
+CLASSES.EntityExplodeEvent.getPosition = function(self) return self._data.x, self._data.y, self._data.z end
+CLASSES.EntityExplodeEvent.getBlockList = function(self)
+  local out = {}
+  for i, b in ipairs(self._data.blocks or {}) do out[i] = setmetatable({ name = b.name, x = b.x, y = b.y, z = b.z }, Block) end
+  return out
+end
+CLASSES.EntityExplodeEvent.setBlockList = function(self, list)
+  if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 2) end
+  if type(list) ~= "table" then error("event:setBlockList({ bloc, … })", 2) end
+  local blocks = {}
+  for i, b in ipairs(list) do
+    if type(b) ~= "table" or not (tonumber(b.x) and tonumber(b.y) and tonumber(b.z)) then error("event:setBlockList : des blocs (ou des tables { x, y, z }) sont attendus", 2) end
+    blocks[i] = { x = math.floor(b.x), y = math.floor(b.y), z = math.floor(b.z), name = b.name }
+  end
+  self._data.blocks = blocks
+end
+
+-- ---- Comportement des blocs créés --------------------------------------------------------
+-- server.blocks.create(nom, { …, power = 15, randomTick = true,
+--   onInteract = function(joueur, bloc, event) … end,   -- clic droit ; rendre true annule le clic du jeu
+--   onBreak = function(joueur, bloc, event) … end, onPlace = function(joueur, bloc, event) … end,
+--   onRedstone = function(bloc, puissance, avant) … end, -- le courant reçu change
+--   onRandomTick = function(bloc) … end,                 -- de temps en temps, comme une culture
+--   onScheduledUpdate = function(bloc) … end })          -- après monde:scheduleBlockUpdate
+local CALLBACKS = { onInteract = true, onBreak = true, onPlace = true, onRedstone = true, onRandomTick = true, onScheduledUpdate = true }
+local behaviours, hooked = {}, {}
+local function hook(event, fn)
+  if hooked[event] then return end
+  hooked[event] = true
+  server.registerEvent(event, fn, "LOW")
+end
+local function behaviour_of(block) return block and behaviours[block:getName()] end
+local function install(b)
+  if b.onInteract then
+    hook("PlayerInteractEvent", function(event)
+      local block = event:getBlock()
+      local own = behaviour_of(block)
+      if own and own.onInteract and event:getAction() == PlayerInteractEvent.RIGHT_CLICK_BLOCK then
+        if own.onInteract(event:getPlayer(), block, event) == true then event:cancel() end
+      end
+    end)
+  end
+  if b.onBreak then
+    hook("BlockBreakEvent", function(event)
+      local own = behaviour_of(event:getBlock())
+      if own and own.onBreak then own.onBreak(event:getPlayer(), event:getBlock(), event) end
+    end)
+  end
+  if b.onPlace then
+    hook("BlockPlaceEvent", function(event)
+      local own = behaviour_of(event:getBlock())
+      if own and own.onPlace then own.onPlace(event:getPlayer(), event:getBlock(), event) end
+    end)
+  end
+  if b.onRedstone then
+    hook("BlockRedstoneEvent", function(event)
+      local own = behaviour_of(event:getBlock())
+      if own and own.onRedstone and event:getOldPower() ~= nil then own.onRedstone(event:getBlock(), event:getPower(), event:getOldPower()) end
+    end)
+  end
+  if b.onRandomTick or b.onScheduledUpdate then
+    hook("BlockUpdateEvent", function(event)
+      local own = behaviour_of(event:getBlock())
+      if not own then return end
+      if event:getCause() == "random" and own.onRandomTick then own.onRandomTick(event:getBlock())
+      elseif event:getCause() == "scheduled" and own.onScheduledUpdate then own.onScheduledUpdate(event:getBlock()) end
+    end)
+  end
+end
+local function set_behaviour(name, values, level)
+  local b, power, random = {}, 0, false
+  for k, v in pairs(values) do
+    if CALLBACKS[k] then
+      if type(v) ~= "function" then error(k .. " attend une fonction", level + 1) end
+      b[k] = v
+    elseif k == "onUpdate" then
+      if type(v) ~= "function" then error(k .. " attend une fonction", level + 1) end
+      b.onScheduledUpdate = v
+    end
+  end
+  if values.power ~= nil then
+    power = math.tointeger(tonumber(values.power))
+    if not power or power < 0 or power > 15 then error("power : un courant de 0 à 15", level + 1) end
+  end
+  random = values.randomTick == true or b.onRandomTick ~= nil
+  behaviours[name] = b
+  modify("block-behaviour", name, "", "power=" .. power .. " redstone=" .. (b.onRedstone and 1 or 0) .. " random=" .. (random and 1 or 0))
+  install(b)
+end
+local base_create = server.blocks.create
+function server.blocks.create(name, values)
+  local shape, acts = {}, {}
+  for k, v in pairs(type(values) == "table" and values or {}) do
+    if CALLBACKS[k] or k == "onUpdate" or k == "power" or k == "randomTick" then acts[k] = v else shape[k] = v end
+  end
+  if type(values) ~= "table" and values ~= nil then shape = values end
+  base_create(name, shape)
+  if next(acts) then set_behaviour(name, acts, 2) end
+end
+-- Change le comportement d'un bloc créé par ce plugin (mêmes réglages que dans create)
+function server.blocks.setBehaviour(name, values)
+  if type(name) ~= "string" or type(values) ~= "table" then error("server.blocks.setBehaviour(nom, { onInteract = …, power = … })", 2) end
+  if s_match(name, "^minecraft:") then error("server.blocks.setBehaviour : seulement pour les blocs créés par un plugin", 2) end
+  set_behaviour(name, values, 2)
+end
+-- Programme une mise à jour de ce bloc dans `ticks` ticks (20 par seconde) : BlockUpdateEvent
+-- (cause « scheduled »), et onScheduledUpdate d'un bloc créé
+function World:scheduleBlockUpdate(x, y, z, ticks)
+  ticks = math.tointeger(math.floor(tonumber(ticks) or 1))
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error("monde:scheduleBlockUpdate(x, y, z, ticks)", 2) end
+  use_world(self.name)
+  modify("schedule", math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z), "", tostring(math.max(1, ticks or 1)))
+end
+World.scheduleDelayedBlockUpdate = World.scheduleBlockUpdate
+
+keep.Item, keep.Tile = true, true
+end)()

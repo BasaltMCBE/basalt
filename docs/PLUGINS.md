@@ -16,6 +16,7 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 - [L'objet joueur](#lobjet-joueur), puis [le monde : lire et poser des blocs](#le-monde--lire-et-poser-des-blocs)
 - [Commandes](#commandes)
 - [Minuteries](#minuteries)
+- [Objets, inventaires des joueurs et coffres posés](#objets-inventaires-des-joueurs-et-coffres-posés), avec l'heure, la météo et les règles du jeu
 - [Formulaires](#formulaires)
 - [Personnages non joueurs (PNJ)](#personnages-non-joueurs-pnj)
 - [Référence de l'API](#référence-de-lapi)
@@ -296,6 +297,8 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerBedEnterEvent` | oui (le joueur ne se couche pas) | `getPlayer()`, `getBed()` | — |
 | `PlayerBedLeaveEvent` | non | `getPlayer()`, `getBed()` | — |
 | `PlayerPortalEvent` | oui (le joueur reste où il est) | `getPlayer()`, `getPortal()` (`"nether"`, `"end"` ou `"gateway"`), `getWorld()` (nom du monde), `getBlock()` — le portail de l'End mène à l'End du monde (`<monde>_the_end`, créé au premier passage) et en revient, une passerelle de l'End mène aux îles lointaines ; le portail du Nether mène au Nether du monde (`<monde>_nether`) et en revient, aux positions correspondantes (divisées ou multipliées par huit). Un écouteur qui annule l'événement ou envoie le joueur ailleurs remplace le voyage du jeu | — |
+| `InventoryOpenEvent` | oui (le conteneur ne s'ouvre pas) | `getPlayer()`, `getBlock()`, `getInventoryType()` (`"Chest"`, `"Furnace"`, `"EnderChest"`…), `getInventory()`, `getTile()` | — |
+| `InventoryCloseEvent` | non | mêmes lectures, à la fermeture | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
@@ -891,6 +894,131 @@ voulez le retrouver après un redémarrage (voir « Fichiers et configuration »
 - L'écran s'ouvre un quart de seconde après `open` : le jeu doit d'abord recevoir le coffre.
 - Ouvrir un autre inventaire depuis `onClick` fonctionne : c'est ainsi qu'on fait des pages.
 - 512 inventaires au plus par serveur : appelez `destroy()` sur ceux que vous créez à la volée.
+
+## Objets, inventaires des joueurs et coffres posés
+
+Comme dans PocketMine, un objet est un `Item` et chaque inventaire a les mêmes méthodes, qu'il
+soit celui d'un joueur, son coffre de l'Ender ou un coffre posé dans le monde.
+
+```lua
+local epee = server.item("minecraft:diamond_sword", 1, {
+  customName = "§bLame du roi",              -- nom propre
+  lore = { "§7Forgée au nord" },             -- description
+  enchantments = { sharpness = 3, unbreaking = 2 },
+})
+local inv = joueur:getInventory()
+inv:setItem(0, epee)                          -- case 0 : la première de la barre
+inv:addItem(server.item("minecraft:apple", 16))
+if inv:contains("minecraft:diamond", 3) then inv:removeItem(server.item("minecraft:diamond", 3)) end
+
+local coffre = server.getWorld():getTile(10, 64, 20)       -- nil s'il n'y a pas de coffre
+if coffre then
+  for case, objet in pairs(coffre:getInventory():getContents()) do
+    server.log(case .. " : " .. objet:getName() .. " x" .. objet:getCount())
+  end
+end
+```
+
+**Les cases se comptent à partir de 0**, comme dans le jeu et dans PocketMine : la barre
+d'objets va de 0 à 8, le sac de 9 à 35 ; l'armure de 0 (casque) à 3 (bottes). (Les menus de
+`server.inventory`, plus haut, gardent leurs cases à partir de 1.)
+
+### L'objet (`Item`)
+
+| Fonction | Effet |
+|---|---|
+| `server.item(nom, quantité, options)` | un objet ; `options` : `customName`, `lore` (liste de lignes), `enchantments` (`{ sharpness = 3 }`), `meta` (variante), `damage` (usure) |
+| `server.air()` | une case vide |
+| `item:getName()`, `getCount()`, `setCount(n)`, `pop(n)`, `isNull()` | nom du jeu, quantité ; `isNull()` est vrai pour une case vide |
+| `item:getCustomName()`, `setCustomName(texte)`, `hasCustomName()`, `clearCustomName()` | nom propre |
+| `item:getLore()`, `setLore({ … })` | description |
+| `item:getEnchantments()`, `getEnchantmentLevel(nom)`, `hasEnchantment(nom)`, `addEnchantment(nom, niveau)`, `removeEnchantment(nom)`, `removeEnchantments()` | enchantements, par leur nom du jeu (`sharpness`, `efficiency`, `mending`…) |
+| `item:getMeta()`, `setMeta(n)`, `getDamage()`, `setDamage(n)` | variante (couleur d'une laine…) et usure |
+| `item:equals(autre)`, `equalsExact(autre)`, `clone()` | même objet (sans ou avec la quantité), copie |
+
+Partout où un objet est attendu, on peut aussi donner un nom (`"minecraft:apple"`, avec la
+quantité à part) ou une table `{ name = …, count = … }`.
+
+### Les inventaires
+
+| Fonction | Effet |
+|---|---|
+| `joueur:getInventory()` | sac et barre (36 cases) ; en plus : `getHeldItemIndex()`, `getItemInHand()`, `setItemInHand(objet)` |
+| `joueur:getArmorInventory()` | armure (4 cases) ; en plus : `getHelmet()`, `setHelmet(objet)`, et de même `Chestplate`, `Leggings`, `Boots` |
+| `joueur:getOffHandInventory()` | seconde main (1 case) |
+| `joueur:getEnderInventory()` | son coffre de l'Ender (27 cases), le même dans tous les coffres de l'Ender |
+| `tile:getInventory()` | le contenu d'un bloc posé (voir plus bas) |
+| `inv:getSize()` | nombre de cases |
+| `inv:getItem(case)`, `inv:setItem(case, objet)`, `inv:clear(case)`, `inv:clearAll()` | lire, poser, vider |
+| `inv:getContents(avecVides)`, `inv:setContents({ [case] = objet })` | tout le contenu (table case → objet) |
+| `inv:addItem(objet, …)` | range sur les piles semblables puis dans les cases vides ; rend la liste de ce qui n'a pas trouvé de place |
+| `inv:removeItem(objet, …)` | retire ces quantités où qu'elles soient ; rend ce qui manquait |
+| `inv:contains(objet, quantité)`, `inv:first(objet)`, `inv:all(objet)`, `inv:firstEmpty()`, `inv:isSlotEmpty(case)`, `inv:canAddItem(objet)` | chercher |
+
+### Les blocs à données : coffres, fours, entonnoirs, panneaux
+
+`monde:getTile(x, y, z)` rend le bloc à données de cette position (`nil` si le bloc n'en porte
+pas) : coffre, coffre piégé, tonneau, boîte de Shulker, entonnoir, distributeur, dropper,
+crafter, alambic, four, haut fourneau, fumoir, panneau, juke-box, pot de fleurs…
+
+| Fonction | Effet |
+|---|---|
+| `tile:getType()` | sorte de données du jeu : `"Chest"`, `"Furnace"`, `"Hopper"`, `"Sign"`… |
+| `tile:getPosition()`, `getX()`, `getY()`, `getZ()`, `getWorld()`, `getBlock()` | où il est |
+| `tile:getInventory()` | son contenu (`nil` s'il n'en a pas) ; four : 0 à cuire, 1 combustible, 2 résultat ; alambic : 0 ingrédient, 1 à 3 flacons, 4 poudre de blaze |
+| `tile:getText()`, `tile:setText({ "ligne 1", "ligne 2" })` | panneau : ses quatre lignes |
+| `tile:getData(clé)`, `tile:setData(clé, valeur)`, `tile:getAllData()` | ses autres données : `BurnTime` et `CookTime` d'un four, `Text` d'un panneau… |
+| `tile:save()`, `autre:load(copie)` | tout ce qu'il porte, pour le recopier ailleurs |
+| `monde:getTiles(x1, y1, z1, x2, y2, z2)` | tous les blocs à données d'un volume (pour copier une zone) |
+| `bloc:getTile()` | le bloc à données d'un bloc reçu dans un événement |
+
+Un coffre de village ou de temple jamais ouvert reçoit son butin au premier changement fait
+par un plugin, comme à la première ouverture par un joueur. Un joueur qui regarde le coffre
+voit aussitôt ce que le plugin y change.
+
+Deux événements suivent les conteneurs : `InventoryOpenEvent` (annulable : le conteneur ne
+s'ouvre pas) et `InventoryCloseEvent`. Tous deux donnent `getPlayer()`, `getBlock()`,
+`getInventoryType()` (`"Chest"`, `"Furnace"`, `"EnderChest"`…) et `getInventory()`.
+
+```lua
+function Protection:onInventoryOpen(event)
+  if event:getInventoryType() == "Chest" and not event:getPlayer():hasPermission("coffres.ouvrir") then
+    event:cancel()
+  end
+end
+```
+
+### Heure, météo et règles du jeu
+
+Chaque monde a son heure, sa météo et ses règles, comme avec `/time`, `/weather` et
+`/gamerule` :
+
+```lua
+local monde = server.getWorld()
+monde:setTime(6000)                 -- midi
+monde:stopTime()                     -- l'heure ne bouge plus (startTime() la relance)
+monde:setWeather("thunder", 120)     -- "clear", "rain" ou "thunder", pendant 120 secondes
+monde:setGameRule("keepInventory", true)
+if monde:getGameRule("doDaylightCycle") then … end
+```
+
+| Fonction | Effet |
+|---|---|
+| `monde:getTime()`, `monde:setTime(ticks)` | heure en ticks depuis la création du monde (une journée dure 24 000 ticks) |
+| `monde:getTimeOfDay()` | heure du jour : 0 lever du soleil, 6000 midi, 12000 coucher, 18000 minuit |
+| `monde:stopTime()`, `monde:startTime()`, `monde:isTimeStopped()` | arrêter ou relancer l'heure |
+| `monde:getWeather()`, `monde:setWeather(temps, secondes)`, `isRaining()`, `isThundering()`, `getWeatherDuration()` | météo ; sans durée, une durée naturelle |
+| `monde:getGameRules()`, `monde:getGameRule(nom)`, `monde:setGameRule(nom, valeur)` | règles du jeu |
+| `server.getGameRule(nom)`, `server.setGameRule(nom, valeur)` | même chose dans le monde principal |
+
+Règles connues, sous leur nom du jeu : `keepInventory`, `mobGriefing`, `doFireTick`,
+`doMobSpawning`, `doDaylightCycle`, `doWeatherCycle` (propres à chaque monde),
+`naturalRegeneration`, `fallDamage`, `fireDamage`, `drowningDamage`, `pvp`, `doTileDrops`,
+`doMobLoot`, `doEntityDrops`, `tntExplodes`, `doInsomnia`, `doLimitedCrafting`. Toutes les
+mécaniques de la section `gameplay` de `basalt.yml` sont aussi des règles, sous leur nom
+(`"hunger"`, `"crop-growth"`, `"redstone"`, `"trading"`…). Les règles autres que l'heure et la
+météo valent pour tout le serveur et ne sont pas enregistrées : un plugin les remet à son
+démarrage s'il veut les garder.
 
 ## Formulaires
 

@@ -208,10 +208,12 @@ impl CustomEntity {
                             {
                                 drops.push((item.to_string(), lo, hi))
                             }
-                            _ => return Err(format!(
+                            _ => {
+                                return Err(format!(
                                 "butin invalide : « {} » (16 objets au plus, quantités de 0 à 64)",
                                 part
-                            )),
+                            ))
+                            }
                         }
                     }
                     def.drops = Some(drops);

@@ -734,3 +734,30 @@ mod table_tests {
         assert_eq!(enchantability("golden_chestplate"), 25);
     }
 }
+
+/// Enchantements créés par les plugins : (numéro, nom, niveau maximal). Leurs numéros
+/// commencent à `FIRST_CUSTOM`, au-dessus de ceux du jeu.
+static CUSTOM: std::sync::RwLock<Vec<(u8, String, u8)>> = std::sync::RwLock::new(Vec::new());
+
+/// Premier numéro donné à un enchantement de plugin.
+pub const FIRST_CUSTOM: u8 = 64;
+
+/// Nom d'un enchantement de plugin d'après son numéro.
+pub fn custom_name(id: u8) -> Option<String> {
+    CUSTOM
+        .read()
+        .ok()?
+        .iter()
+        .find(|e| e.0 == id)
+        .map(|e| e.1.clone())
+}
+
+/// Numéro d'un enchantement de plugin d'après son nom.
+pub fn custom_id(name: &str) -> Option<u8> {
+    CUSTOM
+        .read()
+        .ok()?
+        .iter()
+        .find(|e| e.1 == name)
+        .map(|e| e.0)
+}

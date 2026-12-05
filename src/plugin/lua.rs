@@ -20,7 +20,18 @@ type Hook = unsafe extern "C-unwind" fn(L, *mut c_void);
 type Alloc = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, usize) -> *mut c_void;
 
 /// Code Lua du bac à sable, exécuté avant chaque plugin protégé.
-const SANDBOX: &str = include_str!("sandbox.lua");
+const SANDBOX_BASE: &str = include_str!("sandbox.lua");
+
+/// Le préambule complet : `sandbox.lua`, avec à leur place les événements et l'accès au
+/// monde vanilla (`vanilla_events.lua`, `vanilla_api.lua`).
+fn sandbox() -> &'static str {
+    static FULL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FULL.get_or_init(|| {
+        SANDBOX_BASE
+            .replacen("--@vanilla-events\n", include_str!("vanilla_events.lua"), 1)
+            .replacen("--@vanilla-api\n", include_str!("vanilla_api.lua"), 1)
+    })
+}
 /// Temps accordé au chargement d'un plugin, puis à chacun de ses appels (millisecondes).
 const LOAD_BUDGET_MS: u64 = 3000;
 const CALL_BUDGET_MS: u64 = 250;
@@ -460,6 +471,197 @@ pub struct PlayerSnap {
     pub perms: Vec<(String, bool)>,
     /// Le monde où il se trouve
     pub world: String,
+    /// Ses inventaires (sac et barre, armure, seconde main, coffre de l'Ender)
+    pub inv: Option<std::sync::Arc<InvSnap>>,
+}
+
+/// Un objet tel qu'un plugin le voit (dans un inventaire, un coffre…).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemSnap {
+    pub name: String,
+    pub count: u8,
+    /// Variante (couleur d'un lit…) et usure d'un outil
+    pub meta: u16,
+    pub damage: u16,
+    /// Nom propre et description
+    pub custom: String,
+    pub lore: Vec<String>,
+    /// Enchantements : (nom du jeu, niveau)
+    pub ench: Vec<(String, u8)>,
+}
+
+impl ItemSnap {
+    /// Une case vide ?
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 || self.name.is_empty()
+    }
+
+    /// La table Lua de cet objet (nil pour une case vide).
+    pub fn to_lval(&self) -> LVal {
+        if self.is_empty() {
+            return LVal::Nil;
+        }
+        let mut out = vec![
+            ("name".to_string(), LVal::Str(self.name.clone())),
+            ("count".to_string(), LVal::Int(self.count as i64)),
+        ];
+        if self.meta != 0 {
+            out.push(("meta".to_string(), LVal::Int(self.meta as i64)));
+        }
+        if self.damage != 0 {
+            out.push(("damage".to_string(), LVal::Int(self.damage as i64)));
+        }
+        if !self.custom.is_empty() {
+            out.push(("customName".to_string(), LVal::Str(self.custom.clone())));
+        }
+        if !self.lore.is_empty() {
+            out.push((
+                "lore".to_string(),
+                LVal::List(self.lore.iter().map(|l| LVal::Str(l.clone())).collect()),
+            ));
+        }
+        if !self.ench.is_empty() {
+            out.push((
+                "enchantments".to_string(),
+                LVal::Obj(
+                    self.ench
+                        .iter()
+                        .map(|(n, l)| (n.clone(), LVal::Int(*l as i64)))
+                        .collect(),
+                ),
+            ));
+        }
+        LVal::Obj(out)
+    }
+
+    /// Relit la fiche d'un objet envoyée par le préambule : « nom\tnom propre\tdescription
+    /// (lignes séparées par \x1f)\tenchantements (nom=niveau,…)\tvariante\tusure ».
+    pub fn from_sheet(sheet: &str, count: u8) -> ItemSnap {
+        let mut parts = sheet.split('\t');
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let custom = parts.next().unwrap_or("").to_string();
+        let lore = parts
+            .next()
+            .unwrap_or("")
+            .split('\u{1f}')
+            .filter(|l| !l.is_empty())
+            .map(|l| l.to_string())
+            .collect();
+        let ench = parts
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .map(|(n, l)| (n.trim().to_string(), l.trim().parse::<u8>().unwrap_or(1)))
+            .collect();
+        let meta = parts
+            .next()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        let damage = parts
+            .next()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        let name = if name.is_empty() || name.contains(':') {
+            name
+        } else {
+            format!("minecraft:{}", name)
+        };
+        ItemSnap {
+            count: if name.is_empty() { 0 } else { count },
+            name,
+            meta,
+            damage,
+            custom,
+            lore,
+            ench,
+        }
+    }
+}
+
+/// Les inventaires d'un joueur, tels que les plugins les voient.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InvSnap {
+    /// Sac et barre d'objets : 36 cases, la barre d'abord (0 à 8)
+    pub main: Vec<ItemSnap>,
+    /// Casque, plastron, jambières, bottes
+    pub armor: Vec<ItemSnap>,
+    pub offhand: Vec<ItemSnap>,
+    /// Coffre de l'Ender : 27 cases
+    pub ender: Vec<ItemSnap>,
+    /// Case de la barre tenue en main (0 à 8)
+    pub selected: u8,
+}
+
+impl InvSnap {
+    /// L'inventaire nommé : main, armor, offhand, ender.
+    pub fn part(&self, which: &str) -> Option<&Vec<ItemSnap>> {
+        match which {
+            "main" => Some(&self.main),
+            "armor" => Some(&self.armor),
+            "offhand" => Some(&self.offhand),
+            "ender" => Some(&self.ender),
+            _ => None,
+        }
+    }
+
+    pub fn part_mut(&mut self, which: &str) -> Option<&mut Vec<ItemSnap>> {
+        match which {
+            "main" => Some(&mut self.main),
+            "armor" => Some(&mut self.armor),
+            "offhand" => Some(&mut self.offhand),
+            "ender" => Some(&mut self.ender),
+            _ => None,
+        }
+    }
+}
+
+/// Un bloc porteur de données (coffre, four, panneau…), tel qu'un plugin le voit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TileSnap {
+    /// Sorte de données, nom du jeu : « Chest », « Furnace », « Sign »…
+    pub kind: String,
+    /// Contenu, case par case (vide : le bloc n'a pas d'inventaire)
+    pub items: Vec<ItemSnap>,
+    /// Autres données : texte d'un panneau, cuisson d'un four… (clé, valeur)
+    pub data: Vec<(String, LVal)>,
+}
+
+impl TileSnap {
+    pub fn to_lval(&self) -> LVal {
+        LVal::Obj(vec![
+            ("kind".to_string(), LVal::Str(self.kind.clone())),
+            ("size".to_string(), LVal::Int(self.items.len() as i64)),
+            (
+                "items".to_string(),
+                LVal::List(self.items.iter().map(|i| i.to_lval()).collect()),
+            ),
+            ("data".to_string(), LVal::Obj(self.data.clone())),
+        ])
+    }
+}
+
+/// Les blocs à données d'un monde, rangés par chunk (x >> 4, z >> 4). Chaque chunk est
+/// partagé : le serveur ne recopie que ceux qui ont changé.
+pub type TileChunks = std::sync::Arc<
+    std::collections::HashMap<
+        (i32, i32),
+        std::sync::Arc<std::collections::HashMap<(i32, i32, i32), TileSnap>>,
+    >,
+>;
+
+/// L'état d'un monde que les plugins lisent : heure, météo, règles du jeu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameSnap {
+    /// Heure du monde en ticks depuis sa création (le jour fait 24 000 ticks)
+    pub time: i64,
+    /// L'heure avance (règle doDaylightCycle)
+    pub day_cycle: bool,
+    /// « clear », « rain » ou « thunder », et ticks avant le prochain changement naturel
+    pub weather: String,
+    pub weather_left: u64,
+    /// Règles du jeu : (nom, valeur)
+    pub rules: Vec<(String, LVal)>,
 }
 
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
@@ -500,6 +702,14 @@ pub struct Info {
     pub blocks: Option<std::sync::Arc<crate::data::BlockNames>>,
     /// Créatures de chaque monde ouvert (photo du début du tick)
     pub mobs: std::sync::Arc<Vec<(String, Vec<MobSnap>)>>,
+    /// Blocs à données de chaque monde ouvert
+    pub tiles: std::sync::Arc<Vec<(String, TileChunks)>>,
+    /// Heure, météo et règles de chaque monde ouvert
+    pub games: std::sync::Arc<Vec<(String, GameSnap)>>,
+    /// Changements faits par le plugin pendant cet appel, pas encore appliqués par le
+    /// serveur : ses propres lectures les voient déjà (monde, position → données ; None :
+    /// plus de données)
+    pub tile_edits: std::collections::HashMap<(String, (i32, i32, i32)), Option<TileSnap>>,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -701,6 +911,396 @@ impl Ctx {
 }
 
 static API: AtomicPtr<Api> = AtomicPtr::new(std::ptr::null_mut());
+
+impl Ctx {
+    /// Le monde visé par l'appel (le principal par défaut), par son nom.
+    fn target_world(&mut self) -> String {
+        let target = std::mem::take(&mut self.target);
+        let main = self.info.worlds.first().cloned().unwrap_or_default();
+        if target.is_empty() {
+            return main;
+        }
+        self.info
+            .worlds
+            .iter()
+            .find(|w| w.eq_ignore_ascii_case(&target))
+            .cloned()
+            .unwrap_or(target)
+    }
+
+    /// Les données du bloc à cette position, avec les changements faits pendant l'appel.
+    fn tile_at(&self, world: &str, pos: (i32, i32, i32)) -> Option<TileSnap> {
+        if let Some(edit) = self.info.tile_edits.get(&(world.to_string(), pos)) {
+            return edit.clone();
+        }
+        self.info
+            .tiles
+            .iter()
+            .find(|(w, _)| w.eq_ignore_ascii_case(world))
+            .and_then(|(_, chunks)| chunks.get(&(pos.0 >> 4, pos.2 >> 4)))
+            .and_then(|chunk| chunk.get(&pos))
+            .cloned()
+    }
+}
+
+/// Pose une valeur sur la pile Lua (un joueur y devient son pseudo).
+unsafe fn push_val(c: &Ctx, l: L, v: &LVal) {
+    let a = c.api;
+    match v {
+        LVal::Nil => (a.pushnil)(l),
+        LVal::Bool(b) => (a.pushboolean)(l, *b as c_int),
+        LVal::Int(i) => (a.pushinteger)(l, *i),
+        LVal::Num(n) => (a.pushnumber)(l, *n),
+        LVal::Str(s) | LVal::Player(s) => {
+            (a.pushlstring)(l, s.as_ptr() as *const c_char, s.len());
+        }
+        LVal::List(items) => {
+            (a.createtable)(l, items.len() as c_int, 0);
+            for (i, it) in items.iter().enumerate() {
+                push_val(c, l, it);
+                (a.rawseti)(l, -2, i as i64 + 1);
+            }
+        }
+        LVal::Map(items) => {
+            (a.createtable)(l, 0, items.len() as c_int);
+            for (k, it) in items {
+                push_val(c, l, it);
+                let key = CString::new(k.as_bytes()).unwrap_or_default();
+                (a.setfield)(l, -2, key.as_ptr());
+            }
+        }
+        LVal::Obj(items) => {
+            (a.createtable)(l, 0, items.len() as c_int);
+            for (k, it) in items {
+                push_val(c, l, it);
+                let key = CString::new(k.as_bytes()).unwrap_or_default();
+                (a.setfield)(l, -2, key.as_ptr());
+            }
+        }
+    }
+}
+
+/// `server._inv(pseudo, inventaire)` : le contenu d'un inventaire du joueur (main, armor,
+/// offhand, ender), case par case (nil : case vide), puis son nombre de cases et la case
+/// tenue en main. Rien si le joueur n'est pas en jeu.
+unsafe extern "C" fn l_inv(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(which)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "joueur:getInventory()");
+    };
+    let Some(inv) = c
+        .info
+        .pdata
+        .iter()
+        .find(|p| p.name == name)
+        .and_then(|p| p.inv.clone())
+    else {
+        return 0;
+    };
+    let Some(part) = inv.part(&which) else {
+        return 0;
+    };
+    push_val(
+        c,
+        l,
+        &LVal::List(part.iter().map(|i| i.to_lval()).collect()),
+    );
+    (c.api.pushinteger)(l, part.len() as i64);
+    (c.api.pushinteger)(l, inv.selected as i64);
+    3
+}
+
+/// `server._invset(pseudo, inventaire, case, fiche, quantité)` : met un objet dans une case
+/// (comptée à partir de 0 ; fiche vide : la case se vide). Case -1 : vide tout l'inventaire.
+/// La copie du plugin change tout de suite ; le serveur applique à la fin de l'appel.
+unsafe extern "C" fn l_invset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(which), Some(slot)) =
+        (arg_str(c, l, 1), arg_str(c, l, 2), arg_int(c, l, 3))
+    else {
+        return bad_call(c, "inventaire:setItem(case, objet)");
+    };
+    let sheet = arg_str(c, l, 4).unwrap_or_default();
+    let count = arg_int(c, l, 5).unwrap_or(1).clamp(0, 64) as u8;
+    let item = ItemSnap::from_sheet(&sheet, count);
+    let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+        .iter_mut()
+        .find(|p| p.name == name)
+    else {
+        return 0; // joueur parti entre-temps
+    };
+    let Some(inv) = p.inv.as_mut() else {
+        return 0;
+    };
+    let Some(part) = std::sync::Arc::make_mut(inv).part_mut(&which) else {
+        return bad_call(c, "inventaire inconnu");
+    };
+    if slot == -1 {
+        part.iter_mut().for_each(|i| *i = ItemSnap::default());
+    } else if slot < 0 || slot as usize >= part.len() {
+        return bad_call(c, "inventaire:setItem : case hors de l'inventaire");
+    } else {
+        part[slot as usize] = item;
+    }
+    if c.actions.len() < 4096 {
+        c.actions.push(Action::Modify(
+            c.name.clone(),
+            "inv".into(),
+            name,
+            format!("{}:{}", which, slot),
+            format!("{}\t{}", count, sheet),
+        ));
+    }
+    0
+}
+
+/// `server._tile(x, y, z)` : les données du bloc (sorte, contenu, autres données), ou nil.
+unsafe extern "C" fn l_tile(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z)) = (arg_int(c, l, 1), arg_int(c, l, 2), arg_int(c, l, 3)) else {
+        return bad_call(c, "world:getTile(x, y, z)");
+    };
+    let world = c.target_world();
+    match c.tile_at(&world, (x, y, z)) {
+        Some(t) => {
+            push_val(c, l, &t.to_lval());
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `server._tiles(x1, y1, z1, x2, y2, z2)` : les blocs à données du volume, en liste de
+/// { x, y, z, tile }.
+unsafe extern "C" fn l_tiles(l: L) -> c_int {
+    let c = ctx(l);
+    let mut v = [0i32; 6];
+    for (i, slot) in v.iter_mut().enumerate() {
+        match arg_int(c, l, i as c_int + 1) {
+            Some(n) => *slot = n,
+            None => return bad_call(c, "world:getTiles(x1, y1, z1, x2, y2, z2)"),
+        }
+    }
+    let lo = (v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]));
+    let hi = (v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5]));
+    let world = c.target_world();
+    let inside = |p: &(i32, i32, i32)| {
+        (lo.0..=hi.0).contains(&p.0) && (lo.1..=hi.1).contains(&p.1) && (lo.2..=hi.2).contains(&p.2)
+    };
+    let mut found: Vec<((i32, i32, i32), TileSnap)> = Vec::new();
+    if let Some((_, chunks)) = c
+        .info
+        .tiles
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+    {
+        for cx in (lo.0 >> 4)..=(hi.0 >> 4) {
+            for cz in (lo.2 >> 4)..=(hi.2 >> 4) {
+                if let Some(chunk) = chunks.get(&(cx, cz)) {
+                    for (p, t) in chunk.iter() {
+                        if inside(p) && !c.info.tile_edits.contains_key(&(world.clone(), *p)) {
+                            found.push((*p, t.clone()));
+                        }
+                    }
+                }
+                if found.len() > 100_000 {
+                    break;
+                }
+            }
+        }
+    }
+    for ((w, p), t) in &c.info.tile_edits {
+        if w == &world && inside(p) {
+            if let Some(t) = t {
+                found.push((*p, t.clone()));
+            }
+        }
+    }
+    found.sort_by_key(|(p, _)| (p.1, p.0, p.2));
+    let list = found
+        .into_iter()
+        .map(|(p, t)| {
+            LVal::Obj(vec![
+                ("x".into(), LVal::Int(p.0 as i64)),
+                ("y".into(), LVal::Int(p.1 as i64)),
+                ("z".into(), LVal::Int(p.2 as i64)),
+                ("tile".into(), t.to_lval()),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
+/// `server._tileset(x, y, z, quoi, a, b, c)` : change les données d'un bloc. quoi = « slot »
+/// (a : case à partir de 0, b : fiche de l'objet, c : quantité), « clear » (vide le
+/// contenu), « data » (a : clé, b : valeur en texte, par exemple le texte d'un panneau).
+unsafe extern "C" fn l_tileset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z), Some(what)) = (
+        arg_int(c, l, 1),
+        arg_int(c, l, 2),
+        arg_int(c, l, 3),
+        arg_str(c, l, 4),
+    ) else {
+        return bad_call(c, "tile:setItem(case, objet)");
+    };
+    let world = c.target_world();
+    let Some(mut tile) = c.tile_at(&world, (x, y, z)) else {
+        return bad_call(c, "pas de bloc à données à cette position");
+    };
+    let (key, value) = match what.as_str() {
+        "slot" => {
+            let Some(slot) = arg_int(c, l, 5) else {
+                return bad_call(c, "tile:setItem(case, objet)");
+            };
+            if slot < 0 || slot as usize >= tile.items.len() {
+                return bad_call(c, "tile:setItem : case hors du contenu");
+            }
+            let sheet = arg_str(c, l, 6).unwrap_or_default();
+            let count = arg_int(c, l, 7).unwrap_or(1).clamp(0, 64) as u8;
+            tile.items[slot as usize] = ItemSnap::from_sheet(&sheet, count);
+            (format!("slot:{}", slot), format!("{}\t{}", count, sheet))
+        }
+        "clear" => {
+            tile.items.iter_mut().for_each(|i| *i = ItemSnap::default());
+            ("clear".to_string(), String::new())
+        }
+        "data" => {
+            let (Some(k), Some(v)) = (arg_str(c, l, 5), arg_str(c, l, 6)) else {
+                return bad_call(c, "tile:setData(clé, valeur)");
+            };
+            tile.data.retain(|(key, _)| *key != k);
+            tile.data.push((k.clone(), LVal::Str(v.clone())));
+            (format!("data:{}", k), v)
+        }
+        _ => return bad_call(c, "tile : changement inconnu"),
+    };
+    c.info
+        .tile_edits
+        .insert((world.clone(), (x, y, z)), Some(tile));
+    if c.actions.len() < 4096 {
+        let action = Action::Modify(
+            c.name.clone(),
+            "tile".into(),
+            format!("{} {} {}", x, y, z),
+            key,
+            value,
+        );
+        c.actions.push(Action::In(world, Box::new(action)));
+    }
+    0
+}
+
+/// `server._tileinit(x, y, z, sorte, cases, texte)` : un bloc à données que le serveur n'a
+/// pas encore créé (coffre jamais ouvert) : le plugin le voit vide, de cette sorte et de
+/// cette taille, jusqu'à ce que le serveur le crée (au premier changement). Un panneau
+/// (« Sign ») reçoit un texte vide.
+unsafe extern "C" fn l_tileinit(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z), Some(kind)) = (
+        arg_int(c, l, 1),
+        arg_int(c, l, 2),
+        arg_int(c, l, 3),
+        arg_str(c, l, 4),
+    ) else {
+        return 0;
+    };
+    let size = arg_int(c, l, 5).unwrap_or(0).clamp(0, 54) as usize;
+    let world = c.target_world();
+    if c.tile_at(&world, (x, y, z)).is_none() {
+        let data = if kind == "Sign" {
+            vec![("Text".to_string(), LVal::Str(String::new()))]
+        } else {
+            Vec::new()
+        };
+        c.info.tile_edits.insert(
+            (world, (x, y, z)),
+            Some(TileSnap {
+                kind,
+                items: vec![ItemSnap::default(); size],
+                data,
+            }),
+        );
+    }
+    0
+}
+
+/// `server._game()` : heure, météo et règles du monde visé.
+unsafe extern "C" fn l_game(l: L) -> c_int {
+    let c = ctx(l);
+    let world = c.target_world();
+    let Some(g) = c
+        .info
+        .games
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+        .map(|(_, g)| g.clone())
+    else {
+        return 0;
+    };
+    push_val(
+        c,
+        l,
+        &LVal::Obj(vec![
+            ("time".into(), LVal::Int(g.time)),
+            ("dayCycle".into(), LVal::Bool(g.day_cycle)),
+            ("weather".into(), LVal::Str(g.weather)),
+            ("weatherLeft".into(), LVal::Int(g.weather_left as i64)),
+            ("rules".into(), LVal::Obj(g.rules)),
+        ]),
+    );
+    1
+}
+
+/// `server._gameset(clé, valeur)` : change l'heure (« time »), son cours (« daycycle »), la
+/// météo (« weather », valeur « rain 600 » : temps et durée en ticks) ou une règle
+/// (« rule:keepInventory »). Appliqué par le serveur à la fin de l'appel, dans le monde visé.
+unsafe extern "C" fn l_gameset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(key), Some(value)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "world:setTime(heure)");
+    };
+    let world = c.target_world();
+    if let Some((_, g)) = std::sync::Arc::make_mut(&mut c.info.games)
+        .iter_mut()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+    {
+        match key.as_str() {
+            "time" => {
+                if let Ok(t) = value.parse() {
+                    g.time = t;
+                }
+            }
+            "daycycle" => g.day_cycle = value == "true",
+            "weather" => {
+                g.weather = value.split(' ').next().unwrap_or("clear").to_string();
+            }
+            k => {
+                if let Some(rule) = k.strip_prefix("rule:") {
+                    let v = match value.as_str() {
+                        "true" => LVal::Bool(true),
+                        "false" => LVal::Bool(false),
+                        n => n.parse().map(LVal::Int).unwrap_or(LVal::Str(n.to_string())),
+                    };
+                    match g
+                        .rules
+                        .iter_mut()
+                        .find(|(r, _)| r.eq_ignore_ascii_case(rule))
+                    {
+                        Some(r) => r.1 = v,
+                        None => g.rules.push((rule.to_string(), v)),
+                    }
+                }
+            }
+        }
+    }
+    if c.actions.len() < 4096 {
+        let action = Action::Modify(c.name.clone(), "game".into(), key, String::new(), value);
+        c.actions.push(Action::In(world, Box::new(action)));
+    }
+    0
+}
 
 /// Retrouve le contexte du plugin, passé en première « upvalue » de chaque fonction.
 unsafe fn ctx<'a>(l: L) -> &'a mut Ctx {
@@ -2180,7 +2780,15 @@ impl PluginManager {
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 40] = [
+            let funcs: [(&str, CFn); 48] = [
+                ("_tileinit\0", l_tileinit),
+                ("_inv\0", l_inv),
+                ("_invset\0", l_invset),
+                ("_tile\0", l_tile),
+                ("_tiles\0", l_tiles),
+                ("_tileset\0", l_tileset),
+                ("_game\0", l_game),
+                ("_gameset\0", l_gameset),
                 ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
@@ -2287,8 +2895,8 @@ impl PluginManager {
                 plugin.arm(LOAD_BUDGET_MS);
                 let failed = (api.loadbufferx)(
                     state,
-                    SANDBOX.as_ptr() as *const c_char,
-                    SANDBOX.len(),
+                    sandbox().as_ptr() as *const c_char,
+                    sandbox().len(),
                     "=preambule\0".as_ptr() as *const c_char,
                     "t\0".as_ptr() as *const c_char,
                 ) != 0

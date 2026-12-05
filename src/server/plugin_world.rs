@@ -1,0 +1,643 @@
+//! Ce que les plugins lisent et changent du monde vanilla : les inventaires des joueurs (sac,
+//! armure, seconde main, coffre de l'Ender), le contenu des blocs à données (coffres, fours,
+//! entonnoirs, panneaux…), l'heure, la météo et les règles du jeu.
+//!
+//! Les plugins tournent sur leur propre fil : ils lisent une photo de cet état, prise à
+//! chaque appel (voir `Server::info`). Les blocs à données sont recopiés chunk par chunk, et
+//! seulement ceux qui ont changé depuis la photo précédente ; les inventaires d'un joueur ne
+//! sont recopiés que s'ils ont changé. Leurs changements reviennent en actions (`_invset`,
+//! `_tileset`, `_gameset` dans `plugin/lua.rs`), appliquées ici à la fin de l'appel.
+
+use super::*;
+use crate::lua::{GameSnap, InvSnap, ItemSnap, TileChunks, TileSnap};
+use crate::tile::Tile;
+
+type Pos = (i32, i32, i32);
+
+/// Règles du jeu sous leur nom vanilla (`/gamerule`) et le réglage de basalt.yml qu'elles
+/// changent. doDaylightCycle, doWeatherCycle, keepInventory, mobGriefing, doFireTick et
+/// doMobSpawning sont traitées à part.
+pub(super) const RULES: [(&str, &str); 11] = [
+    ("naturalRegeneration", "natural-regeneration"),
+    ("fallDamage", "fall-damage"),
+    ("fireDamage", "fire-damage"),
+    ("drowningDamage", "drowning"),
+    ("pvp", "pvp"),
+    ("doTileDrops", "block-drops"),
+    ("doMobLoot", "mob-drops"),
+    ("tntExplodes", "tnt"),
+    ("doInsomnia", "patrols"),
+    ("doLimitedCrafting", "enchant-rules"),
+    ("doEntityDrops", "mob-drops"),
+];
+
+/// Les règles traitées à part, sous leur nom vanilla.
+const OWN_RULES: [&str; 6] = [
+    "keepInventory",
+    "mobGriefing",
+    "doFireTick",
+    "doMobSpawning",
+    "doDaylightCycle",
+    "doWeatherCycle",
+];
+
+/// Le nom d'une règle tel qu'il est rangé (« keepinventory » et « keepInventory » se valent).
+pub(super) fn rule_name(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    if let Some(own) = OWN_RULES.iter().find(|r| r.to_ascii_lowercase() == lower) {
+        return Some(own.to_string());
+    }
+    if let Some((vanilla, _)) = RULES.iter().find(|(r, _)| r.to_ascii_lowercase() == lower) {
+        return Some(vanilla.to_string());
+    }
+    crate::utils::vanilla::Vanilla::KEYS
+        .iter()
+        .find(|(k, _)| *k == lower)
+        .map(|(k, _)| k.to_string())
+}
+
+/// Une valeur NBT telle qu'un plugin la lit (texte, nombre), ou None.
+fn tag_value(tag: &crate::nbt::Tag) -> Option<LVal> {
+    use crate::nbt::Tag;
+    Some(match tag {
+        Tag::Byte(v) => LVal::Int(*v as i64),
+        Tag::Short(v) => LVal::Int(*v as i64),
+        Tag::Int(v) => LVal::Int(*v as i64),
+        Tag::Long(v) => LVal::Int(*v),
+        Tag::Float(v) => LVal::Num(*v as f64),
+        Tag::Double(v) => LVal::Num(*v),
+        _ => LVal::Str(tag.as_str()?.to_string()),
+    })
+}
+
+/// La même sorte de valeur NBT que `like`, lue dans un texte.
+fn tag_like(like: &crate::nbt::Tag, text: &str) -> Option<crate::nbt::Tag> {
+    use crate::nbt::Tag;
+    let int = || text.trim().parse::<i64>().ok();
+    Some(match like {
+        Tag::Byte(_) => Tag::Byte(int()?.clamp(i8::MIN as i64, i8::MAX as i64) as i8),
+        Tag::Short(_) => Tag::Short(int()?.clamp(i16::MIN as i64, i16::MAX as i64) as i16),
+        Tag::Int(_) => Tag::Int(int()?.clamp(i32::MIN as i64, i32::MAX as i64) as i32),
+        Tag::Long(_) => Tag::Long(int()?),
+        Tag::Float(_) => Tag::Float(text.trim().parse().ok()?),
+        Tag::Double(_) => Tag::Double(text.trim().parse().ok()?),
+        _ if like.as_str().is_some() => Tag::string(text),
+        _ => return None,
+    })
+}
+
+impl Server {
+    /// Une pile telle qu'un plugin la voit.
+    pub(super) fn item_snap(&self, s: &inventory::ItemStack) -> ItemSnap {
+        if s.is_empty() {
+            return ItemSnap::default();
+        }
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(s.id))
+            .map(|i| i.name.clone())
+            .unwrap_or_default();
+        let (custom, lore) = crate::item::label::get(s.label).unwrap_or_default();
+        let ench = s
+            .ench
+            .list()
+            .into_iter()
+            .filter_map(|(id, level)| {
+                crate::item::enchant::ENCHANTS
+                    .iter()
+                    .find(|e| e.0 == id)
+                    .map(|e| (e.1.to_string(), level))
+                    .or_else(|| crate::item::enchant::custom_name(id).map(|n| (n, level)))
+            })
+            .collect();
+        ItemSnap {
+            name,
+            count: s.count,
+            meta: s.meta,
+            damage: s.damage,
+            custom,
+            lore,
+            ench,
+        }
+    }
+
+    /// La pile que décrit la fiche d'un plugin (voir `ItemSnap::from_sheet`). Une fiche vide
+    /// donne une case vide ; None : objet inconnu.
+    pub(super) fn plugin_stack(&self, sheet: &str, count: u8) -> Option<inventory::ItemStack> {
+        let snap = ItemSnap::from_sheet(sheet, count);
+        if snap.is_empty() {
+            return Some(inventory::ItemStack::EMPTY);
+        }
+        let id = self.item_id(&snap.name)?;
+        let mut ench = crate::item::Ench(0);
+        for (name, level) in &snap.ench {
+            let id = crate::item::enchant::ENCHANTS
+                .iter()
+                .find(|e| e.1 == name.as_str())
+                .map(|e| e.0)
+                .or_else(|| crate::item::enchant::custom_id(name));
+            if let Some(id) = id {
+                ench = ench.with(id, (*level).clamp(1, 31));
+            }
+        }
+        Some(inventory::ItemStack {
+            meta: snap.meta,
+            damage: snap.damage,
+            ench,
+            label: crate::item::label::intern(&snap.custom, &snap.lore),
+            ..inventory::ItemStack::new(id, snap.count.clamp(1, 64), 0)
+        })
+    }
+
+    /// Les inventaires d'un joueur pour les plugins, recopiés seulement s'ils ont changé.
+    pub(super) fn inv_snap(&self, c: &Client) -> Arc<InvSnap> {
+        let raw: Vec<inventory::ItemStack> = c
+            .inv
+            .main
+            .slots
+            .iter()
+            .chain(c.inv.armor.slots.iter())
+            .chain(c.inv.offhand.slots.iter())
+            .chain(c.inv.ender.iter())
+            .map(|s| inventory::ItemStack { net_id: 0, ..*s })
+            .collect();
+        let mut cache = match c.plugin_inv.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some((before, selected, snap)) = cache.as_ref() {
+            if *before == raw && *selected == c.inv.selected {
+                return snap.clone();
+            }
+        }
+        let list = |slots: &[inventory::ItemStack]| -> Vec<ItemSnap> {
+            slots.iter().map(|s| self.item_snap(s)).collect()
+        };
+        let snap = Arc::new(InvSnap {
+            main: list(&c.inv.main.slots),
+            armor: list(&c.inv.armor.slots),
+            offhand: list(&c.inv.offhand.slots),
+            ender: list(&c.inv.ender),
+            selected: c.inv.selected.min(8),
+        });
+        *cache = Some((raw, c.inv.selected, snap.clone()));
+        snap
+    }
+
+    /// Un bloc à données tel qu'un plugin le voit.
+    fn tile_snap(&self, tile: &dyn Tile) -> TileSnap {
+        TileSnap {
+            kind: tile.network_id().to_string(),
+            items: tile
+                .inventory()
+                .map(|inv| inv.slots().iter().map(|s| self.item_snap(s)).collect())
+                .unwrap_or_default(),
+            data: tile
+                .save_extra()
+                .into_iter()
+                .filter_map(|(k, v)| Some((k.to_string(), tag_value(&v)?)))
+                .collect(),
+        }
+    }
+
+    /// Les blocs à données de tous les mondes ouverts, tenus à jour chunk par chunk.
+    pub(super) fn plugin_tiles(&mut self) -> Arc<Vec<(String, TileChunks)>> {
+        // (aucun plugin : rien à recopier)
+        if self.plugins.catalog().plugins.is_empty() {
+            return Arc::new(Vec::new());
+        }
+        let names = self.world_names();
+        self.tile_mirrors.retain(|n, _| names.contains(n));
+        let mut out = Vec::with_capacity(names.len());
+        for name in names {
+            let mut mirror = self.tile_mirrors.remove(&name);
+            self.with_world(&name, |s| {
+                let changed = s.world.tiles.take_changed();
+                let mut chunks = match mirror.take() {
+                    Some(m) => m,
+                    None => {
+                        // Première photo de ce monde : tous ses blocs
+                        let mut all: std::collections::HashMap<
+                            (i32, i32),
+                            std::collections::HashMap<Pos, TileSnap>,
+                        > = std::collections::HashMap::new();
+                        for pos in s.world.tiles.positions() {
+                            if let Some(t) = s.world.tiles.get(pos) {
+                                all.entry((pos.0 >> 4, pos.2 >> 4))
+                                    .or_default()
+                                    .insert(pos, s.tile_snap(t));
+                            }
+                        }
+                        mirror = Some(Arc::new(
+                            all.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+                        ));
+                        return;
+                    }
+                };
+                if !changed.is_empty() {
+                    let map = Arc::make_mut(&mut chunks);
+                    for pos in changed {
+                        let key = (pos.0 >> 4, pos.2 >> 4);
+                        let snap = s.world.tiles.get(pos).map(|t| s.tile_snap(t));
+                        let chunk = Arc::make_mut(map.entry(key).or_default());
+                        match snap {
+                            Some(t) => {
+                                chunk.insert(pos, t);
+                            }
+                            None => {
+                                chunk.remove(&pos);
+                            }
+                        }
+                        if chunk.is_empty() {
+                            map.remove(&key);
+                        }
+                    }
+                }
+                mirror = Some(chunks);
+            });
+            if let Some(m) = mirror {
+                self.tile_mirrors.insert(name.clone(), m.clone());
+                out.push((name, m));
+            }
+        }
+        Arc::new(out)
+    }
+
+    /// Heure, météo et règles de chaque monde ouvert.
+    pub(super) fn plugin_games(&self) -> Arc<Vec<(String, GameSnap)>> {
+        let mut rules: Vec<(String, LVal)> = vec![
+            ("keepInventory".into(), LVal::Bool(self.cfg.keep_inventory)),
+            ("mobGriefing".into(), LVal::Bool(self.cfg.mob_griefing)),
+            ("doFireTick".into(), LVal::Bool(self.cfg.fire_spreads)),
+            (
+                "doMobSpawning".into(),
+                LVal::Bool(self.cfg.spawn_animals || self.cfg.spawn_monsters),
+            ),
+        ];
+        for (vanilla, key) in RULES {
+            rules.push((
+                vanilla.to_string(),
+                LVal::Bool(self.cfg.vanilla.get(key).unwrap_or(true)),
+            ));
+        }
+        for (key, _) in crate::utils::vanilla::Vanilla::KEYS {
+            rules.push((
+                key.to_string(),
+                LVal::Bool(self.cfg.vanilla.get(key).unwrap_or(true)),
+            ));
+        }
+        let out = self
+            .world_clocks()
+            .into_iter()
+            .map(|(name, time, frozen, sky, until, do_weather)| {
+                let mut rules = rules.clone();
+                rules.push(("doDaylightCycle".into(), LVal::Bool(!frozen)));
+                rules.push(("doWeatherCycle".into(), LVal::Bool(do_weather)));
+                (
+                    name,
+                    GameSnap {
+                        time,
+                        day_cycle: !frozen,
+                        weather: match sky {
+                            weather::Sky::Clear => "clear",
+                            weather::Sky::Rain => "rain",
+                            weather::Sky::Thunder => "thunder",
+                        }
+                        .to_string(),
+                        weather_left: until.saturating_sub(self.tick),
+                        rules,
+                    },
+                )
+            })
+            .collect();
+        Arc::new(out)
+    }
+
+    /// Un plugin change un inventaire d'un joueur : `key` = « main:5 » (inventaire, case à
+    /// partir de 0, -1 pour tout vider), `value` = « quantité\tfiche ».
+    pub(super) fn plugin_inv_action(&mut self, plugin: &str, player: &str, key: &str, value: &str) {
+        let Some((which, slot)) = key.split_once(':') else {
+            return;
+        };
+        let Ok(slot) = slot.parse::<i32>() else {
+            return;
+        };
+        let (count, sheet) = value.split_once('\t').unwrap_or(("0", ""));
+        let count = count.parse::<u8>().unwrap_or(0);
+        let Some(stack) = self.plugin_stack(sheet, count) else {
+            warn!(
+                "[{}] inventaire:setItem : objet inconnu « {} »",
+                plugin,
+                crate::log::clean(sheet.split('\t').next().unwrap_or(""), 64)
+            );
+            return;
+        };
+        let Some(addr) = self.addr_of(player) else {
+            return;
+        };
+        let Some(c) = self.clients.get_mut(&addr) else {
+            return;
+        };
+        let slots: &mut [inventory::ItemStack] = match which {
+            "main" => &mut c.inv.main.slots,
+            "armor" => &mut c.inv.armor.slots,
+            "offhand" => &mut c.inv.offhand.slots,
+            "ender" => &mut c.inv.ender,
+            _ => return,
+        };
+        if slot == -1 {
+            slots
+                .iter_mut()
+                .for_each(|s| *s = inventory::ItemStack::EMPTY);
+        } else if let Some(s) = slots.get_mut(slot as usize) {
+            *s = stack;
+        } else {
+            return;
+        }
+        // (des numéros de pile neufs : le jeu ne confond pas l'objet posé avec l'ancien)
+        if which != "ender" {
+            for i in 0..c.inv.main.slots.len() {
+                if !c.inv.main.slots[i].is_empty() && c.inv.main.slots[i].net_id == 0 {
+                    c.inv.main.slots[i].net_id = c.inv.fresh_net_id();
+                }
+            }
+            for i in 0..c.inv.armor.slots.len() {
+                if !c.inv.armor.slots[i].is_empty() && c.inv.armor.slots[i].net_id == 0 {
+                    c.inv.armor.slots[i].net_id = c.inv.fresh_net_id();
+                }
+            }
+            for i in 0..c.inv.offhand.slots.len() {
+                if !c.inv.offhand.slots[i].is_empty() && c.inv.offhand.slots[i].net_id == 0 {
+                    c.inv.offhand.slots[i].net_id = c.inv.fresh_net_id();
+                }
+            }
+        }
+        c.inv_touched = true;
+        let ender_open = c.inv.ender_open;
+        match which {
+            "ender" if ender_open => {
+                let slots = c.inv.ender.clone();
+                self.send_block_content(&addr, &slots);
+            }
+            "ender" => {}
+            "armor" | "offhand" => {
+                self.send_inventory_with(&addr, true);
+                self.show_held(&addr);
+            }
+            _ => {
+                self.send_inventory(&addr);
+                self.show_held(&addr);
+            }
+        }
+    }
+
+    /// Un plugin change les données d'un bloc : `at` = « x y z », `key` = « slot:3 »,
+    /// « clear » ou « data:Text ».
+    pub(super) fn plugin_tile_action(&mut self, plugin: &str, at: &str, key: &str, value: &str) {
+        let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+        let [x, y, z] = v[..] else {
+            return;
+        };
+        let pos = (x, y, z);
+        // (coffre jamais ouvert : ses données sont créées maintenant, butin compris)
+        if self.world.tiles.get(pos).is_none() {
+            let state = self.world.get(x, y, z);
+            let Some(kind) = self.block_at_state(state).and_then(|b| b.tile()) else {
+                return;
+            };
+            let Some(mut new) = crate::tile::create(kind) else {
+                return;
+            };
+            if let Some(loot) = self.world.structure_chest(pos) {
+                self.fill_loot(new.as_mut(), loot, pos);
+            }
+            self.world.tiles.insert(pos, new);
+        }
+        if key == "clear" || key.starts_with("slot:") {
+            let stack = if key == "clear" {
+                None
+            } else {
+                let (count, sheet) = value.split_once('\t').unwrap_or(("0", ""));
+                match self.plugin_stack(sheet, count.parse().unwrap_or(0)) {
+                    Some(s) => Some(s),
+                    None => {
+                        warn!(
+                            "[{}] tile:setItem : objet inconnu « {} »",
+                            plugin,
+                            crate::log::clean(sheet.split('\t').next().unwrap_or(""), 64)
+                        );
+                        return;
+                    }
+                }
+            };
+            let slot: usize = key
+                .strip_prefix("slot:")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let net = if stack.map(|s| s.is_empty()).unwrap_or(true) {
+                0
+            } else {
+                self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 {
+                    1_000_000_000
+                } else {
+                    self.tile_net_id + 1
+                };
+                self.tile_net_id
+            };
+            let Some(inv) = self
+                .world
+                .tiles
+                .get_mut(pos)
+                .and_then(|t| t.inventory_mut())
+            else {
+                return;
+            };
+            match stack {
+                None => inv.clear_all(),
+                Some(s) => {
+                    if slot >= inv.slots().len() {
+                        return;
+                    }
+                    inv.set_item(slot, inventory::ItemStack { net_id: net, ..s });
+                }
+            }
+            // Ceux qui regardent ce coffre voient le changement
+            let first = self.halves(pos).first().copied().unwrap_or(pos);
+            let viewers: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.inv.block_pos == Some(first) && !c.inv.ender_open)
+                .map(|(a, _)| *a)
+                .collect();
+            for a in viewers {
+                if self.load_block_view(&a) {
+                    let slots = self
+                        .clients
+                        .get(&a)
+                        .map(|c| c.inv.block.slots.clone())
+                        .unwrap_or_default();
+                    self.send_block_content(&a, &slots);
+                }
+            }
+            return;
+        }
+        let Some(name) = key.strip_prefix("data:") else {
+            return;
+        };
+        let Some(tile) = self.world.tiles.get_mut(pos) else {
+            return;
+        };
+        let current = tile.save_extra();
+        let Some((_, like)) = current.iter().find(|(k, _)| *k == name) else {
+            warn!(
+                "[{}] tile:setData : ce bloc n'a pas de donnée « {} »",
+                plugin,
+                crate::log::clean(name, 32)
+            );
+            return;
+        };
+        let value = if name == "Text" {
+            // (texte d'un panneau : quatre lignes, sans caractère de contrôle)
+            value
+                .chars()
+                .filter(|c| *c == '\n' || !c.is_control())
+                .take(512)
+                .collect::<String>()
+        } else {
+            value.to_string()
+        };
+        let Some(tag) = tag_like(like, &value) else {
+            warn!(
+                "[{}] tile:setData : valeur invalide pour « {} »",
+                plugin,
+                crate::log::clean(name, 32)
+            );
+            return;
+        };
+        tile.load_extra(name, &tag);
+        self.world.tiles.dirty = true;
+        // (les joueurs revoient le bloc au prochain passage de `sync_decor`)
+        for c in self.clients.values_mut() {
+            c.decor_seen.remove(&pos);
+        }
+    }
+
+    /// Un plugin change l'heure, la météo ou une règle du monde où l'action a été menée.
+    pub(super) fn plugin_game_action(&mut self, plugin: &str, key: &str, value: &str) {
+        match key {
+            "time" => {
+                let Ok(time) = value.parse::<i64>() else {
+                    return;
+                };
+                let time = time.clamp(0, i32::MAX as i64);
+                self.set_world_time(time);
+                self.broadcast(bedrock::ID_SET_TIME, &bedrock::set_time(time as i32), None);
+            }
+            "daycycle" => {
+                self.set_daylight_cycle(value == "true");
+                self.world.dirty = true;
+            }
+            "weather" => {
+                let mut words = value.split(' ');
+                let Some(sky) = words.next().and_then(weather::Sky::parse) else {
+                    warn!("[{}] world:setWeather : clear, rain ou thunder", plugin);
+                    return;
+                };
+                let span = words
+                    .next()
+                    .and_then(|t| t.parse::<u64>().ok())
+                    .filter(|t| *t > 0)
+                    .map(|t| t.min(20 * 1_000_000));
+                self.set_weather(sky, span);
+            }
+            k => {
+                let Some(rule) = k.strip_prefix("rule:").and_then(rule_name) else {
+                    warn!(
+                        "[{}] setGameRule : règle inconnue « {} »",
+                        plugin,
+                        crate::log::clean(k.trim_start_matches("rule:"), 48)
+                    );
+                    return;
+                };
+                let on = value == "true";
+                match rule.as_str() {
+                    "keepInventory" => self.cfg.keep_inventory = on,
+                    "mobGriefing" => self.cfg.mob_griefing = on,
+                    "doFireTick" => self.cfg.fire_spreads = on,
+                    "doMobSpawning" => {
+                        self.cfg.spawn_animals = on;
+                        self.cfg.spawn_monsters = on;
+                    }
+                    "doDaylightCycle" => {
+                        self.set_daylight_cycle(on);
+                        self.world.dirty = true;
+                    }
+                    "doWeatherCycle" => {
+                        self.do_weather = on;
+                        self.world.dirty = true;
+                    }
+                    other => {
+                        let key = RULES
+                            .iter()
+                            .find(|(v, _)| *v == other)
+                            .map(|(_, k)| *k)
+                            .unwrap_or(other);
+                        self.cfg.vanilla.set(key, on);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Les mises à jour de blocs programmées par les plugins (`monde:scheduleBlockUpdate`)
+    /// arrivées à échéance dans ce monde : BlockUpdateEvent, cause « scheduled ».
+    pub(super) fn scheduled_block_updates(&mut self) {
+        let due: Vec<u64> = self
+            .block_updates
+            .range(..=self.tick)
+            .map(|(t, _)| *t)
+            .collect();
+        let mut here = Vec::new();
+        for t in due {
+            let Some(list) = self.block_updates.remove(&t) else {
+                continue;
+            };
+            let (mine, others): (Vec<_>, Vec<_>) =
+                list.into_iter().partition(|(w, _)| *w == self.realm);
+            here.extend(mine.into_iter().map(|(_, p)| p));
+            // (celles d'un monde fermé entre-temps sont oubliées ; celles d'un autre monde
+            // ouvert attendent son tour)
+            let open = self.world_names();
+            let others: Vec<_> = others
+                .into_iter()
+                .filter(|(w, _)| open.contains(w))
+                .collect();
+            if !others.is_empty() {
+                self.block_updates.entry(t).or_default().extend(others);
+            }
+        }
+        if !self.plugins.listens("BlockUpdateEvent") {
+            return;
+        }
+        here.sort();
+        here.dedup();
+        for pos in here.into_iter().take(1024) {
+            if !self.world.is_ready(pos.0 >> 4, pos.2 >> 4) {
+                continue;
+            }
+            self.block_update_event(pos, "scheduled");
+        }
+    }
+
+    /// BlockUpdateEvent pour ce bloc (cause : « scheduled » ou « random »).
+    pub(super) fn block_update_event(&mut self, pos: Pos, cause: &str) {
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let fields = vec![
+            ("block", self.block_json(state, pos)),
+            ("cause", Json::Str(cause.to_string())),
+            ("world", Json::Str(self.realm.clone())),
+        ];
+        self.fire("BlockUpdateEvent", fields);
+    }
+}

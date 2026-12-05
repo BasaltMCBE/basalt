@@ -65,6 +65,9 @@ pub struct Liquids {
     obsidian: u32,
     queue: BTreeMap<u64, Vec<(i32, i32, i32)>>,
     planned: HashSet<(i32, i32, i32)>,
+    /// Pour chaque bloc changé par le dernier `tick`, dans le même ordre, ce qu'il était
+    /// avant (pour que les plugins puissent refuser l'écoulement)
+    pub before: Vec<u32>,
 }
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -105,6 +108,7 @@ impl Liquids {
             obsidian: data.default_state("minecraft:obsidian")?,
             queue: BTreeMap::new(),
             planned: HashSet::new(),
+            before: Vec::new(),
         })
     }
 
@@ -174,6 +178,7 @@ impl Liquids {
         washable: &dyn Fn(u32) -> bool,
     ) -> Vec<(i32, i32, i32, u32)> {
         let mut changed = Vec::new();
+        self.before.clear();
         let mut done = 0;
         while done < BUDGET {
             let due = match self.queue.keys().next() {
@@ -205,10 +210,12 @@ impl Liquids {
         state: u32,
         changed: &mut Vec<(i32, i32, i32, u32)>,
     ) {
-        if world.get(pos.0, pos.1, pos.2) == state || !world.set(pos.0, pos.1, pos.2, state) {
+        let old = world.get(pos.0, pos.1, pos.2);
+        if old == state || !world.set(pos.0, pos.1, pos.2, state) {
             return;
         }
         changed.push((pos.0, pos.1, pos.2, state));
+        self.before.push(old);
         self.block_changed(world, now, pos);
     }
 

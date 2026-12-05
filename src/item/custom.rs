@@ -140,10 +140,12 @@ impl CustomDef {
                         "nature" => 2,
                         "equipment" => 3,
                         "items" => 4,
-                        _ => return Err(format!(
+                        _ => {
+                            return Err(format!(
                             "catégorie inconnue « {} » (construction, nature, equipment, items)",
                             value
-                        )),
+                        ))
+                        }
                     })
                 }
                 "group" => def.group = value.chars().filter(|c| !c.is_control()).take(48).collect(),

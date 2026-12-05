@@ -957,3 +957,60 @@ mod tests {
         }
     }
 }
+
+/// Ce qu'un plugin donne à faire à son bloc, en plus de sa forme : courant émis, réaction au
+/// courant, ticks aléatoires (voir `server.blocks.create`, réglages `power`, `onRedstone`,
+/// `onRandomTick`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Behaviour {
+    /// Courant émis tout autour, comme un bloc de redstone (0 : aucun ; 1 à 15)
+    pub power: u8,
+    /// Le plugin veut savoir quand le courant qu'il reçoit change
+    pub redstone: bool,
+    /// Le plugin veut des ticks aléatoires, comme une culture
+    pub random_tick: bool,
+}
+
+static BEHAVIOURS: RwLock<Option<HashMap<String, Behaviour>>> = RwLock::new(None);
+/// Augmente à chaque changement : la redstone oublie alors ce qu'elle savait des blocs.
+static BEHAVIOURS_STAMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Règle le comportement d'un bloc (de plugin ou du jeu).
+pub fn set_behaviour(name: &str, b: Behaviour) {
+    if let Ok(mut table) = BEHAVIOURS.write() {
+        let table = table.get_or_insert_with(HashMap::new);
+        if b == Behaviour::default() {
+            table.remove(name);
+        } else {
+            table.insert(name.to_string(), b);
+        }
+    }
+    BEHAVIOURS_STAMP.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Le comportement donné à ce bloc par un plugin, s'il y en a un.
+pub fn behaviour(name: &str) -> Option<Behaviour> {
+    BEHAVIOURS.read().ok()?.as_ref()?.get(name).copied()
+}
+
+/// Y a-t-il au moins un bloc qui demande des ticks aléatoires ?
+pub fn any_random_tick() -> bool {
+    BEHAVIOURS
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref().map(|t| t.values().any(|b| b.random_tick)))
+        .unwrap_or(false)
+}
+
+/// Numéro de version des comportements (voir `BEHAVIOURS_STAMP`).
+pub fn behaviours_stamp() -> u64 {
+    BEHAVIOURS_STAMP.load(Ordering::Relaxed)
+}
+
+/// Oublie tous les comportements (rechargement des plugins).
+pub fn clear_behaviours() {
+    if let Ok(mut table) = BEHAVIOURS.write() {
+        *table = None;
+    }
+    BEHAVIOURS_STAMP.fetch_add(1, Ordering::Relaxed);
+}

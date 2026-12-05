@@ -114,7 +114,7 @@ server.setMotd(table.concat(out, ";"))
         "io=nil", "os=nil", "debug=nil", "package=nil", "load=nil", "loadfile=nil", "dofile=nil", "collectgarbage=nil",
         "dump=nil", "time=number", "server.every n'existe plus : utilisez server.everySeconds(secondes, fonction)", "server.on n'existe plus : utilisez les événements", "outside=nil", "parent=nil", "drive=false", "require=false",
         "written=true", "appended=true", "inside=bonjour", "module=42",
-        "globals=Arg,Command,EntityDamageEvent,EventPriority,GameMode,Listener,PlayerInteractEvent,PluginBase,TextFormat,_G,_VERSION,assert,class,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
+        "globals=Arg,Command,EntityDamageEvent,EventPriority,GameMode,Item,Listener,PlayerInteractEvent,PluginBase,TextFormat,Tile,_G,_VERSION,assert,class,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
     ] {
         assert!(text.contains(expected), "attendu « {} » dans : {}", expected, text);
     }
