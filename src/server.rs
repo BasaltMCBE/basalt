@@ -881,6 +881,10 @@ pub struct Server {
     tile_mirrors: HashMap<String, crate::lua::TileChunks>,
     /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
     block_updates: std::collections::BTreeMap<u64, Vec<(String, (i32, i32, i32))>>,
+    /// Paquet de recettes du serveur officiel par protocole, avant les changements des
+    /// plugins, et l'état du registre des recettes de plugin déjà envoyé
+    crafting_vanilla: HashMap<i32, Vec<u8>>,
+    recipes_stamp: u64,
     motd: String,
     tick: u64,
     running: bool,
@@ -1560,6 +1564,8 @@ impl Server {
             plugins,
             tile_mirrors: HashMap::new(),
             block_updates: std::collections::BTreeMap::new(),
+            crafting_vanilla: HashMap::new(),
+            recipes_stamp: 0,
             tick: 0,
             running: true,
             next_id: 1,
@@ -3903,6 +3909,9 @@ impl Server {
                 }
                 Action::Modify(plugin, kind, key, _, value) if kind == "game" => {
                     self.plugin_game_action(&plugin, &key, &value)
+                }
+                Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
+                    self.plugin_recipe_action(&plugin, &id, &op, &value)
                 }
                 Action::Modify(_, kind, name, _, value) if kind == "block-behaviour" => {
                     let mut b = crate::block::custom::Behaviour::default();
@@ -15662,6 +15671,7 @@ impl Server {
                 let blocks: Vec<String> = crate::block::custom::all().into_iter().map(|(b, _)| b.name).collect();
                 crate::block::custom::clear();
                 crate::block::custom::clear_behaviours();
+                crate::data::plugin_recipes::clear();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
                     let data = Arc::make_mut(data);
@@ -16374,6 +16384,9 @@ impl Server {
                     }
                 }
                 // Recettes du tailleur de pierre : le jeu ne cite que leur numéro
+                if let Some(packet) = found.get(&52) {
+                    self.crafting_vanilla.insert(protocol, packet.clone());
+                }
                 if let (Some(d), Some(packet)) = (&self.data, found.get(&52)) {
                     let ids = d.recipes.cut_net_ids(packet);
                     if !ids.is_empty() {
@@ -16807,6 +16820,10 @@ impl Server {
         if !self.block_updates.is_empty() {
             let _t = timings::scope("Plugins — mises à jour de blocs programmées");
             self.scheduled_block_updates();
+        }
+        if crate::data::plugin_recipes::stamp() != self.recipes_stamp {
+            let _t = timings::scope("Plugins — recettes envoyées aux joueurs");
+            self.refresh_plugin_recipes();
         }
         {
             let _t = timings::scope("Tick — eau et lave");

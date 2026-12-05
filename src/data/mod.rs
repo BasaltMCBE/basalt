@@ -11,6 +11,7 @@
 
 pub use crate::nbt;
 
+pub mod plugin_recipes;
 pub mod recipes;
 pub use recipes::{Craft, Recipes};
 

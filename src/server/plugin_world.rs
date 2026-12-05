@@ -641,3 +641,126 @@ impl Server {
         self.fire("BlockUpdateEvent", fields);
     }
 }
+
+// ---- Recettes de plugin -----------------------------------------------------------------
+
+impl Server {
+    /// Le paquet de recettes, réécrit avec celles des plugins, pour chaque version du jeu ;
+    /// renvoyé aux joueurs déjà là (le jeu remplace alors toutes ses recettes).
+    pub(super) fn refresh_plugin_recipes(&mut self) {
+        self.recipes_stamp = crate::data::plugin_recipes::stamp();
+        let Some(data) = self.data.clone() else { return };
+        let originals: Vec<(i32, Vec<u8>)> = self
+            .crafting_vanilla
+            .iter()
+            .map(|(p, b)| (*p, b.clone()))
+            .collect();
+        for (protocol, original) in originals {
+            let item = |name: &str| {
+                let id = data.item(name)?.id;
+                Some((id, self.block_for(id).unwrap_or(0)))
+            };
+            let body = crate::data::plugin_recipes::rewrite_crafting(&original, &item)
+                .unwrap_or_else(|| {
+                    warn!("Recettes de plugin : paquet de recettes illisible pour le protocole {}, envoyé tel quel", protocol);
+                    original.clone()
+                });
+            if self.cfg.network_compression && body.len() >= CACHE_FROM {
+                self.captured_ready.insert(
+                    (protocol, 52),
+                    Arc::new(bedrock::encode_packet_with(
+                        52,
+                        &body,
+                        true,
+                        crate::utils::deflate::Level::Best,
+                    )),
+                );
+            } else {
+                self.captured_ready.remove(&(protocol, 52));
+            }
+            if let Some(found) = self.captured.get_mut(&protocol) {
+                found.insert(52, body);
+            }
+            let players: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.protocol == protocol)
+                .map(|(a, _)| *a)
+                .collect();
+            for addr in players {
+                self.send_captured(&addr, 52);
+            }
+        }
+    }
+
+    /// `server.getCraftingManager()` : `op` (« shaped », « shapeless », « remove »,
+    /// « furnace », « nofurnace », « brew », « nobrew ») ; `id` : nom de la recette ou objet
+    /// visé ; `value` : champs séparés par des tabulations.
+    pub(super) fn plugin_recipe_action(&mut self, plugin: &str, id: &str, op: &str, value: &str) {
+        use crate::data::plugin_recipes as pr;
+        let f: Vec<&str> = value.split('\t').collect();
+        let get = |i: usize| f.get(i).copied().unwrap_or("");
+        let num = |i: usize| get(i).parse::<f64>().ok();
+        let result = match op {
+            "shaped" | "shapeless" => {
+                // largeur, hauteur, objet obtenu, quantité, variante, puis les cases
+                let (width, height) = if op == "shaped" {
+                    (num(0).unwrap_or(0.0) as usize, num(1).unwrap_or(0.0) as usize)
+                } else {
+                    (0, 0)
+                };
+                let cells = f
+                    .iter()
+                    .skip(5)
+                    .take(9)
+                    .map(|c| (!c.is_empty()).then(|| c.to_string()))
+                    .collect();
+                let craft = pr::Craft {
+                    id: id.to_string(),
+                    width,
+                    height,
+                    cells,
+                    output: get(2).to_string(),
+                    count: num(3).unwrap_or(1.0).clamp(1.0, 64.0) as u8,
+                    meta: num(4).unwrap_or(0.0).clamp(0.0, 32767.0) as u16,
+                };
+                let known = |n: &str| {
+                    n.starts_with("tag:")
+                        || self
+                            .data
+                            .as_ref()
+                            .map(|d| d.item(n).is_some())
+                            .unwrap_or(true)
+                };
+                if !known(&craft.output) {
+                    Err(format!("objet inconnu : {}", craft.output))
+                } else if let Some(bad) = craft.cells.iter().flatten().find(|c| !known(c)) {
+                    Err(format!("objet inconnu : {}", bad))
+                } else {
+                    pr::add_craft(craft)
+                }
+            }
+            "remove" => {
+                pr::remove_craft(id);
+                Ok(())
+            }
+            "furnace" => pr::add_smelt(id, get(0), get(1), num(2).unwrap_or(0.1) as f32),
+            "nofurnace" => {
+                pr::remove_smelt(id);
+                Ok(())
+            }
+            "brew" => {
+                let meta = |i: usize| num(i).filter(|m| *m >= 0.0).map(|m| m.min(32767.0) as u16);
+                pr::add_brew(id, meta(0), get(1), get(2), meta(3))
+            }
+            "nobrew" => {
+                pr::remove_brew(id, get(0));
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+        if let Err(e) = result {
+            warn!("[{}] recette « {} » refusée : {}", plugin, id, e);
+        }
+    }
+}

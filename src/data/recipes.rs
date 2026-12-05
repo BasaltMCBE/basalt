@@ -15,7 +15,7 @@ use crate::json::Value;
 
 /// Ingrédient d'une case : un objet précis, ou une famille d'objets (« planks »…).
 #[derive(Debug, Clone, PartialEq)]
-enum Ingredient {
+pub(crate) enum Ingredient {
     Item(String),
     Tag(String),
 }
@@ -73,7 +73,7 @@ impl Smith {
 }
 
 #[derive(Debug, Clone)]
-enum Shape {
+pub(crate) enum Shape {
     /// Cases ligne par ligne (`None` : case vide)
     Shaped {
         width: usize,
@@ -84,9 +84,9 @@ enum Shape {
 }
 
 #[derive(Debug, Clone)]
-struct Recipe {
-    shape: Shape,
-    count: u16,
+pub(crate) struct Recipe {
+    pub(crate) shape: Shape,
+    pub(crate) count: u16,
 }
 
 /// Ce qu'une fabrication validée retire de la grille.
@@ -123,7 +123,7 @@ struct Smith {
 
 #[derive(Default, Clone)]
 pub struct Recipes {
-    by_output: HashMap<String, Vec<Recipe>>,
+    pub(crate) by_output: HashMap<String, Vec<Recipe>>,
     cuts: Vec<Cut>,
     smiths: Vec<Smith>,
     /// Alambic : (potion, variante, ingrédient) → (potion, variante)
@@ -417,6 +417,13 @@ impl Recipes {
 
     /// Alambic : ce que devient ce flacon (nom complet, variante) avec cet ingrédient.
     pub fn brew(&self, input: &str, meta: u16, reagent: &str) -> Option<(String, u16)> {
+        match super::plugin_recipes::brew(input, meta, reagent) {
+            Some(answer) => answer,
+            None => self.brew_own(input, meta, reagent),
+        }
+    }
+
+    fn brew_own(&self, input: &str, meta: u16, reagent: &str) -> Option<(String, u16)> {
         if let Some(out) = self
             .potion_mixes
             .get(&(input.to_string(), meta, reagent.to_string()))
@@ -452,6 +459,16 @@ impl Recipes {
     /// La recette que dessine une grille de 3×3 (cases 0 à 8, ligne par ligne), quelle qu'elle
     /// soit : (objet créé, quantité, cases utilisées). Pour le crafter.
     pub fn find(&self, grid: &[Option<(String, u8)>; 9]) -> Option<(String, u16, Vec<usize>)> {
+        self.find_own(grid, true)
+            .or_else(|| super::plugin_recipes::with(|r| r.compiled.find_own(grid, false)))
+    }
+
+    /// `find`, sur ces recettes seulement ; `vanilla` : écarter les objets retirés par un plugin.
+    pub(crate) fn find_own(
+        &self,
+        grid: &[Option<(String, u8)>; 9],
+        vanilla: bool,
+    ) -> Option<(String, u16, Vec<usize>)> {
         let cells: Vec<(usize, Option<&(String, u8)>)> =
             (0..9).map(|i| (i, grid[i].as_ref())).collect();
         if cells.iter().all(|(_, c)| c.is_none()) {
@@ -461,6 +478,9 @@ impl Recipes {
         let mut outputs: Vec<&String> = self.by_output.keys().collect();
         outputs.sort();
         for output in outputs {
+            if vanilla && super::plugin_recipes::removed(output) {
+                continue;
+            }
             for recipe in &self.by_output[output] {
                 let used = match &recipe.shape {
                     Shape::Shaped {
@@ -479,6 +499,26 @@ impl Recipes {
     }
 
     pub fn check(
+        &self,
+        grid: &[Option<(String, u8)>; 13],
+        output: &str,
+        count: u16,
+    ) -> Option<Craft> {
+        let full = if output.contains(':') {
+            output.to_string()
+        } else {
+            format!("minecraft:{}", output)
+        };
+        let vanilla = if super::plugin_recipes::removed(&full) {
+            None
+        } else {
+            self.check_own(grid, output, count)
+        };
+        vanilla.or_else(|| super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count)))
+    }
+
+    /// `check`, sur ces recettes seulement.
+    pub(crate) fn check_own(
         &self,
         grid: &[Option<(String, u8)>; 13],
         output: &str,

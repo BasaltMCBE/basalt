@@ -648,5 +648,137 @@ function World:scheduleBlockUpdate(x, y, z, ticks)
 end
 World.scheduleDelayedBlockUpdate = World.scheduleBlockUpdate
 
+-- ---- Recettes (comme le CraftingManager de PocketMine) ---------------------------------
+-- local crafting = server.getCraftingManager()
+-- crafting:registerShapedRecipe({ "DDD", " S ", " S " }, { D = "minecraft:emerald", S = "#minecraft:planks" }, server.item("minecraft:diamond_pickaxe"))
+-- Un ingrédient : un nom d'objet, un Item, ou « #famille » (« #minecraft:planks », toutes
+-- les planches). Le jeu reçoit les recettes ajoutées : elles apparaissent dans son livre.
+local CraftingManager = {}
+CraftingManager.__index = CraftingManager
+CraftingManager.__name = "CraftingManager"
+local recipe_count = 0
+local function plugin_prefix()
+  local p = server.plugin and server.plugin.name or "plugin"
+  return (s_gsub(s_lower(tostring(p)), "[^%w_%-%.]", "_"))
+end
+local function recipe_id(id, output)
+  if id ~= nil then
+    id = s_gsub(tostring(id), "[%c%s]", "_")
+    if not s_find(id, ":", 1, true) then id = plugin_prefix() .. ":" .. id end
+    return id
+  end
+  recipe_count = recipe_count + 1
+  return plugin_prefix() .. ":" .. s_gsub(output, "^.*:", "") .. "_" .. recipe_count
+end
+local function ingredient_name(v, usage)
+  if v == nil or v == false or v == "" then return "" end
+  if type(v) == "string" then
+    local tag = s_match(v, "^#(.+)$") or s_match(v, "^tag:(.+)$")
+    if tag then return "tag:" .. full_name(tag) end
+    return full_name(v)
+  end
+  local item = as_item(v, nil, usage)
+  if item:isNull() then return "" end
+  return item.name
+end
+local function result_item(result, count, usage)
+  local out = as_item(result, count, usage)
+  if out:isNull() then error(usage .. " : le résultat est vide", 3) end
+  return out
+end
+-- Recette avec forme : jusqu'à 3 lignes de 3 lettres (espace : case vide), chaque lettre
+-- liée à un ingrédient. Rend le nom de la recette (pour removeRecipe).
+function CraftingManager:registerShapedRecipe(shape, keys, result, id)
+  if type(shape) == "table" and shape.shape then shape, keys, result, id = shape.shape, shape.keys or shape.ingredients, shape.result, shape.id end
+  local usage = 'crafting:registerShapedRecipe({ "AAA", " B " }, { A = "minecraft:diamond", B = "#minecraft:planks" }, résultat)'
+  if type(shape) ~= "table" or type(keys) ~= "table" or #shape == 0 or #shape > 3 then error(usage, 2) end
+  local width = 0
+  for _, row in ipairs(shape) do
+    if type(row) ~= "string" then error(usage, 2) end
+    width = math.max(width, #row)
+  end
+  if width == 0 or width > 3 then error(usage, 2) end
+  local out = result_item(result, nil, usage)
+  local cells = {}
+  for _, row in ipairs(shape) do
+    for x = 1, width do
+      local ch = s_sub(row, x, x)
+      if ch == "" or ch == " " then
+        cells[#cells + 1] = ""
+      else
+        local v = keys[ch]
+        if v == nil then error("registerShapedRecipe : la lettre « " .. ch .. " » n'a pas d'ingrédient", 2) end
+        cells[#cells + 1] = ingredient_name(v, usage)
+      end
+    end
+  end
+  local rid = recipe_id(id, out.name)
+  modify("recipe", rid, "shaped", width .. "\t" .. #shape .. "\t" .. out.name .. "\t" .. out.count .. "\t" .. out.meta .. "\t" .. t_concat(cells, "\t"))
+  return rid
+end
+-- Recette sans forme : de 1 à 9 ingrédients, posés n'importe où dans la grille (un Item de
+-- quantité 3 compte pour 3 cases).
+function CraftingManager:registerShapelessRecipe(ingredients, result, id)
+  if type(ingredients) == "table" and ingredients.ingredients then ingredients, result, id = ingredients.ingredients, ingredients.result, ingredients.id end
+  local usage = 'crafting:registerShapelessRecipe({ "minecraft:dirt", "minecraft:sand" }, résultat)'
+  if type(ingredients) ~= "table" then error(usage, 2) end
+  local out = result_item(result, nil, usage)
+  local cells = {}
+  for _, v in ipairs(ingredients) do
+    local name = ingredient_name(v, usage)
+    local times = (getmetatable(v) == Item) and math.max(1, v.count) or 1
+    for _ = 1, times do if name ~= "" then cells[#cells + 1] = name end end
+  end
+  if #cells == 0 or #cells > 9 then error(usage .. " : de 1 à 9 ingrédients", 2) end
+  local rid = recipe_id(id, out.name)
+  modify("recipe", rid, "shapeless", "0\t0\t" .. out.name .. "\t" .. out.count .. "\t" .. out.meta .. "\t" .. t_concat(cells, "\t"))
+  return rid
+end
+-- Four : `input` cuit donne `result`. options : { xp = 0.35, type = "ore" (aussi au haut
+-- fourneau) ou "food" (aussi au fumoir et au feu de camp) }, ou directement l'expérience.
+function CraftingManager:registerFurnaceRecipe(input, result, options)
+  if type(input) == "table" and getmetatable(input) ~= Item and input.input then input, result, options = input.input, input.result, input end
+  local usage = 'crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { xp = 0.1 })'
+  local from = ingredient_name(input, usage)
+  if from == "" or s_find(from, "^tag:") then error(usage, 2) end
+  local out = result_item(result, nil, usage)
+  local xp, kind = 0.1, "other"
+  if type(options) == "number" then xp = options
+  elseif type(options) == "table" then xp = tonumber(options.xp) or xp kind = tostring(options.type or options.kind or kind) end
+  modify("recipe", from, "furnace", out.name .. "\t" .. kind .. "\t" .. xp)
+end
+-- Alambic : le flacon `input` avec `reagent` devient `output`. Un Item garde sa variante
+-- (« minecraft:potion » variante 0 : eau) ; un nom vaut pour toutes les variantes (et le
+-- résultat garde alors celle du flacon).
+function CraftingManager:registerBrewingRecipe(input, reagent, output)
+  local usage = 'crafting:registerBrewingRecipe(server.item("minecraft:potion", 1, { meta = 0 }), "minecraft:rotten_flesh", server.item("minecraft:potion", 1, { meta = 4 }))'
+  local function meta_of(v) return getmetatable(v) == Item and tostring(v.meta) or "-1" end
+  local a, r, o = ingredient_name(input, usage), ingredient_name(reagent, usage), ingredient_name(output, usage)
+  if a == "" or r == "" or o == "" or s_find(a .. r .. o, "tag:", 1, true) then error(usage, 2) end
+  modify("recipe", a, "brew", meta_of(input) .. "\t" .. r .. "\t" .. o .. "\t" .. meta_of(output))
+end
+-- Retire une recette d'établi : par le nom que rend register…, ou un objet (toutes ses
+-- recettes, celles du jeu comprises).
+function CraftingManager:removeRecipe(what)
+  if getmetatable(what) == Item then what = what.name end
+  if type(what) ~= "string" or what == "" then error('crafting:removeRecipe("minecraft:lectern")', 2) end
+  local id = s_gsub(what, "[%c%s]", "_")
+  modify("recipe", id, "remove", "")
+end
+function CraftingManager:removeFurnaceRecipe(input)
+  local from = ingredient_name(input, 'crafting:removeFurnaceRecipe("minecraft:sand")')
+  if from == "" then error('crafting:removeFurnaceRecipe("minecraft:sand")', 2) end
+  modify("recipe", from, "nofurnace", "")
+end
+function CraftingManager:removeBrewingRecipe(input, reagent)
+  local usage = 'crafting:removeBrewingRecipe("minecraft:potion", "minecraft:nether_wart")'
+  local a, r = ingredient_name(input, usage), ingredient_name(reagent, usage)
+  if a == "" or r == "" then error(usage, 2) end
+  modify("recipe", a, "nobrew", r)
+end
+local crafting = setmetatable({}, CraftingManager)
+function server.getCraftingManager() return crafting end
+server.crafting = crafting
+
 keep.Item, keep.Tile = true, true
 end)()
