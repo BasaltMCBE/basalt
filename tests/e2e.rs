@@ -8418,8 +8418,8 @@ fn plugin_blocks_feel_redstone_and_plugins_stop_water() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
-server.blocks.create("essai:pile", { name = "Pile", texture = "redstone_block", power = 15 })
-server.blocks.create("essai:capteur", { name = "Capteur", texture = "observer_front",
+server.blocks.create("essai:pile", { name = "Pile", texture = "redstone_block", power = 15, creative = false })
+server.blocks.create("essai:capteur", { name = "Capteur", texture = "observer_front", creative = false,
   onRedstone = function(bloc, puissance, avant)
     server.broadcast("capteur " .. puissance .. " " .. avant)
   end,
