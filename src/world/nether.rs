@@ -165,7 +165,7 @@ impl Nether {
                     let roll = mix(self.seed, bx as i64, bz as i64, y as u64) % 1000;
                     let floor = here(y) && y < 127 && !here(y + 1);
                     let under = here(y) && y < 126 && !floor && !here(y + 2);
-                    let block = if y == 0 || y == 127 || ((y < 4 || y > 123) && roll % 3 == 0) {
+                    let block = if y == 0 || y == 127 || (!(4..=123).contains(&y) && roll.is_multiple_of(3)) {
                         b.bedrock
                     } else if !here(y) {
                         // (mer de lave au fond ; grappes de pierre lumineuse sous les plafonds)
@@ -184,7 +184,7 @@ impl Nether {
                             NETHER_CRIMSON if floor => n("crimson_nylium"),
                             NETHER_WARPED if floor => n("warped_nylium"),
                             NETHER_SOUL_VALLEY => {
-                                if roll % 2 == 0 {
+                                if roll.is_multiple_of(2) {
                                     soul_sand
                                 } else {
                                     soul_soil
@@ -205,7 +205,7 @@ impl Nether {
                         quartz
                     } else if roll < 12 {
                         gold
-                    } else if biome == NETHER_DELTAS && roll % 7 == 0 {
+                    } else if biome == NETHER_DELTAS && roll.is_multiple_of(7) {
                         blackstone
                     } else {
                         rack
@@ -1412,7 +1412,7 @@ mod tests {
                 Bastion::Treasure => Loot::BastionTreasure,
                 Bastion::Bridge => Loot::BastionBridge,
             };
-            assert!(chests.len() >= 1 && chests.iter().all(|c| *c == want), "{:?} : {:?}", kind, chests);
+            assert!(!chests.is_empty() && chests.iter().all(|c| *c == want), "{:?} : {:?}", kind, chests);
             let gold = plan.blocks.values().flatten().filter(|b| b.3 == p.named["gold_block"]).count();
             assert!(gold >= 1, "{:?} sans or", kind);
             let mobs: Vec<&str> = plan.mobs.values().flatten().map(|m| m.1).collect();
@@ -1499,7 +1499,7 @@ mod tests {
         let mut found = 0;
         'search: for cx in -40..40 {
             for cz in -40..40 {
-                if n.biome(cx * 16 + 8, cz * 16 + 8) != NETHER_SOUL_VALLEY || mix(3, cx as i64, cz as i64, 0x666f) % 4 != 0 {
+                if n.biome(cx * 16 + 8, cz * 16 + 8) != NETHER_SOUL_VALLEY || !mix(3, cx as i64, cz as i64, 0x666f).is_multiple_of(4) {
                     continue;
                 }
                 let column = n.column(&p, cx, cz);

@@ -243,7 +243,7 @@ pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Ve
     }
     // Trésors, puits et donjons : chacun tient dans son chunk
     for (kind, salt, odds) in [(Kind::BuriedTreasure, 77_003, 100), (Kind::DesertWell, 77_004, 1000), (Kind::Dungeon, 77_005, 8)] {
-        if mix(seed, cx as i64, cz as i64, salt) % odds == 0 {
+        if mix(seed, cx as i64, cz as i64, salt).is_multiple_of(odds) {
             starts.push((kind, cx, cz));
         }
     }
@@ -253,7 +253,7 @@ pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Ve
                 starts.push((Kind::Mineshaft, cx + dx, cz + dz));
             }
             // Fossiles : petits, un chunk de portée suffit
-            if dx.abs() <= 1 && dz.abs() <= 1 && p.templates.is_some() && mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_002) % 64 == 0 {
+            if dx.abs() <= 1 && dz.abs() <= 1 && p.templates.is_some() && mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_002).is_multiple_of(64) {
                 starts.push((Kind::Fossil, cx + dx, cz + dz));
             }
         }
@@ -1815,7 +1815,7 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
                 continue;
             }
             let top = b.top(x, z);
-            if top >= SEA_LEVEL && y - 1 < top && y - 1 >= top - 3 {
+            if top >= SEA_LEVEL && y - 1 < top && y > top - 3 {
                 let cover = b.cover(x, z, grass);
                 b.put((x, y - 1, z), cover);
             }
@@ -2856,7 +2856,7 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
         Theme::Taiga => {
             b.set(f.at(3, 1, 3), "campfire[extinguished=0]");
             for (lx, lz, axis) in [(3, 1, "x"), (3, 5, "x"), (1, 3, "z"), (5, 3, "z")] {
-                b.set(f.at(lx, 1, lz), &format!("spruce_log[pillar_axis={}]", if (f.rot % 2 == 0) == (axis == "x") { "x" } else { "z" }));
+                b.set(f.at(lx, 1, lz), &format!("spruce_log[pillar_axis={}]", if f.rot.is_multiple_of(2) == (axis == "x") { "x" } else { "z" }));
             }
             b.fill(f.at(0, 1, 0), f.at(0, 3, 0), "spruce_log");
             b.set(f.at(0, 4, 0), "spruce_planks");
@@ -2905,7 +2905,7 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
                     let window = ly == 2 && ((lx == 0 || lx == w - 1) && lz % 2 == 0 && lz > 0 && lz < d - 1 || (lz == 0 && lx % 2 == 1));
                     if window {
                         let along_x = lz == 0 || lz == d - 1;
-                        let pane = match (f.rot % 2 == 0) == along_x {
+                        let pane = match f.rot.is_multiple_of(2) == along_x {
                             true => "glass_pane[minecraft:connection_east=1,minecraft:connection_west=1]",
                             false => "glass_pane[minecraft:connection_north=1,minecraft:connection_south=1]",
                         };
@@ -3059,7 +3059,7 @@ fn farm(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32) {
         Theme::Desert => ["wheat[growth=7]", "potatoes[growth=7]", "beetroot[growth=7]"],
         _ => ["wheat[growth=7]", "carrots[growth=7]", "beetroot[growth=7]"],
     };
-    let border = if s.theme == Theme::Desert { "sandstone".to_string() } else { format!("{}[pillar_axis={}]", s.log, if f.rot % 2 == 0 { "x" } else { "z" }) };
+    let border = if s.theme == Theme::Desert { "sandstone".to_string() } else { format!("{}[pillar_axis={}]", s.log, if f.rot.is_multiple_of(2) { "x" } else { "z" }) };
     let channels: Vec<i32> = if w >= 13 { vec![3, 9] } else { vec![3] };
     for (plot, lx0) in [(0, 1), (1, 7)] {
         if plot == 1 && w < 13 {
@@ -3199,7 +3199,8 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
         }
     }
     // Motif de terre cuite au centre
-    for (dx, dz) in [(0, 0)] {
+    {
+        let (dx, dz) = (0, 0);
         b.set(f.at(10 + dx, 0, 10 + dz), "blue_terracotta");
     }
     for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, -2), (0, 2), (-2, 0), (2, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
@@ -4337,9 +4338,7 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
             Some((x + 25, y + 4, z))
         }
         Kind::Village => {
-            if Style::for_biome(biome).is_none() {
-                return None;
-            }
+            Style::for_biome(biome)?;
             let top = v.surface(x, z).0;
             // Pas de village au bord d'une falaise : la place du centre doit être à peu près plane
             let around: Vec<i32> = [(-8, -8), (8, -8), (-8, 8), (8, 8)].iter().map(|(dx, dz)| v.surface(x + dx, z + dz).0).collect();
@@ -4372,7 +4371,7 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
         }
         Kind::PillagerOutpost => {
             // Un emplacement sur cinq, comme le jeu, et jamais à moins de 10 chunks d'un village
-            if mix(v.seed(), sx as i64, sz as i64, 165_745_297) % 5 != 0 || !outpost_biome(biome) {
+            if !mix(v.seed(), sx as i64, sz as i64, 165_745_297).is_multiple_of(5) || !outpost_biome(biome) {
                 return None;
             }
             let (rx0, rz0) = (sx.div_euclid(34), sz.div_euclid(34));
@@ -4538,7 +4537,7 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
                     }
                     (rx, rz)
                 } else if *kind == Kind::BuriedTreasure {
-                    if mix(v.seed(), rx as i64, rz as i64, 77_003) % 100 != 0 {
+                    if !mix(v.seed(), rx as i64, rz as i64, 77_003).is_multiple_of(100) {
                         continue;
                     }
                     (rx, rz)
@@ -5344,7 +5343,7 @@ mod tests {
         }
         // Un fossile, dans le premier chunk de désert ou de marais qui en a un
         let fossil = (0..4000).map(|i| (i % 64 - 32, i / 64 - 32)).find_map(|(cx, cz)| {
-            (mix(v.seed(), cx as i64, cz as i64, 77_002) % 64 == 0 && placed(&v, Kind::Fossil, cx, cz).is_some()).then(|| build(&v, &p, (Kind::Fossil, cx, cz)))
+            (mix(v.seed(), cx as i64, cz as i64, 77_002).is_multiple_of(64) && placed(&v, Kind::Fossil, cx, cz).is_some()).then(|| build(&v, &p, (Kind::Fossil, cx, cz)))
         });
         if let Some(plan) = fossil {
             assert!(plan.blocks.values().flatten().any(|b| data.block_name(b.3) == Some("minecraft:bone_block")), "fossile sans os");

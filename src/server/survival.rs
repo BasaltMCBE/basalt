@@ -857,7 +857,7 @@ impl Server {
             return;
         }
         // Tous les joueurs en jeu (hors spectateurs et morts) doivent être couchés
-        let everyone = self.clients.values().filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()).all(|c| matches!(c.sleeping, Some(_)) && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS);
+        let everyone = self.clients.values().filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()).all(|c| c.sleeping.is_some() && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS);
         if !everyone {
             return;
         }

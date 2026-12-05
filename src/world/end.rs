@@ -785,7 +785,7 @@ mod tests {
             let (x, _, z) = gateway(i);
             let ((ex, ey, ez), made) = end.gateway_exit((x as f64, z as f64));
             let far = (ex as f64).hypot(ez as f64);
-            assert!(far >= GATEWAY_REACH - 12.0 && far < GATEWAY_REACH + 16.0 * 49.0, "passerelle {} : {}", i, far);
+            assert!((GATEWAY_REACH - 12.0..GATEWAY_REACH + 16.0 * 49.0).contains(&far), "passerelle {} : {}", i, far);
             if !made {
                 assert_eq!(end.land(ex, ez).map(|l| l.0 + 1), Some(ey));
             }

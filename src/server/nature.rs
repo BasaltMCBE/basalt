@@ -451,20 +451,6 @@ impl Server {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blocks_know_what_holds_them() {
-        assert!(falls("minecraft:sand") && falls("minecraft:white_concrete_powder") && !falls("minecraft:sandstone"));
-        assert!(needs_floor("minecraft:poppy") && needs_floor("minecraft:oak_door") && needs_floor("minecraft:rail") && needs_floor("minecraft:white_carpet"));
-        assert!(!needs_floor("minecraft:oak_trapdoor") && !needs_floor("minecraft:brown_mushroom_block") && !needs_floor("minecraft:stone") && !needs_floor("minecraft:bamboo_planks"));
-        assert!(two_halves("minecraft:spruce_door") && two_halves("minecraft:sunflower") && !two_halves("minecraft:poppy"));
-        assert!(is_log("minecraft:birch_log") && is_leaves("minecraft:azalea_leaves_flowered") && !is_leaves("minecraft:leaf_litter"));
-    }
-}
-
 // --- Ce qui pousse et change tout seul ---------------------------------------------------------
 
 /// Blocs tirés au hasard par chunk et par tick, dans la tranche de 48 blocs de haut autour du
@@ -914,5 +900,19 @@ fn int_of(d: &crate::data::GameData, state: u32, key: &str) -> Option<i32> {
     match d.prop(state, key) {
         Some(Prop::Int(v)) => Some(v),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_know_what_holds_them() {
+        assert!(falls("minecraft:sand") && falls("minecraft:white_concrete_powder") && !falls("minecraft:sandstone"));
+        assert!(needs_floor("minecraft:poppy") && needs_floor("minecraft:oak_door") && needs_floor("minecraft:rail") && needs_floor("minecraft:white_carpet"));
+        assert!(!needs_floor("minecraft:oak_trapdoor") && !needs_floor("minecraft:brown_mushroom_block") && !needs_floor("minecraft:stone") && !needs_floor("minecraft:bamboo_planks"));
+        assert!(two_halves("minecraft:spruce_door") && two_halves("minecraft:sunflower") && !two_halves("minecraft:poppy"));
+        assert!(is_log("minecraft:birch_log") && is_leaves("minecraft:azalea_leaves_flowered") && !is_leaves("minecraft:leaf_litter"));
     }
 }

@@ -52,7 +52,7 @@ fn pad(data: &[u8], block: usize) -> Vec<u8> {
     let mut m = data.to_vec();
     m.push(0x80);
     let len_bytes = block / 8;
-    while (m.len() + len_bytes) % block != 0 {
+    while !(m.len() + len_bytes).is_multiple_of(block) {
         m.push(0);
     }
     let bits = (data.len() as u128) * 8;
@@ -406,7 +406,7 @@ fn rsa_public_key(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
 pub fn rsa_oaep_sha1(pem: &str, message: &[u8]) -> Option<Vec<u8>> {
     let (n, e) = rsa_public_key(pem)?;
     let k = n.len();
-    if k < 128 || k > 1024 || message.len() + 42 > k {
+    if !(128..=1024).contains(&k) || message.len() + 42 > k {
         return None;
     }
     let mask = |seed: &[u8], len: usize| {
@@ -666,7 +666,7 @@ impl RsaKey {
         if n.len() < 256 || n.len() > 512 {
             return Err("clé RSA : taille non admise (2048 à 4096 bits)");
         }
-        let k = (n.len() + 7) / 8;
+        let k = n.len().div_ceil(8);
         let m = from_be(&n, k).ok_or("clé RSA invalide")?;
         if m[0] & 1 == 0 {
             return Err("clé RSA : module pair");

@@ -327,7 +327,7 @@ impl Server {
             }
             for (effect, level, until) in c.effects.iter() {
                 let every = beat(*effect, *level);
-                if every > 0 && (until - tick) % every == 0 {
+                if every > 0 && (until - tick).is_multiple_of(every) {
                     beats.push((*addr, *effect, *level));
                 }
             }

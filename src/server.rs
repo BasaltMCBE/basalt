@@ -801,6 +801,9 @@ pub struct Server {
     /// Blocs créés par les plugins, tels que déclarés aux joueurs : (nom, NBT réseau)
     custom_blocks: Arc<Vec<(String, Vec<u8>)>>,
     packs: Vec<crate::utils::packs::ResourcePack>,
+    /// Morceaux des packs déjà emballés et compressés, prêts à partir ([pack][morceau]) :
+    /// préparés une fois au démarrage sur un autre fil, ils ne coûtent ensuite qu'une copie.
+    pack_batches: Arc<std::sync::OnceLock<Vec<Vec<Vec<u8>>>>>,
     /// Un joueur qui refuse les packs ne peut pas entrer (`force_resources`)
     force_packs: bool,
     /// Paquets relevés que le jeu a refusés : ils ne sont plus envoyés
@@ -1373,6 +1376,7 @@ impl Server {
             captured_ready: HashMap::new(),
             custom_blocks: Arc::new(Vec::new()),
             packs: Vec::new(),
+            pack_batches: Arc::new(std::sync::OnceLock::new()),
             force_packs: false,
             refused_captured: HashSet::new(),
             last_save: Instant::now(),
@@ -1609,7 +1613,8 @@ impl Server {
                 });
             }
         }
-        let info = Info {
+        
+        Info {
             motd: self.motd.clone(),
             players: Arc::new(players),
             positions: Arc::new(positions),
@@ -1620,8 +1625,7 @@ impl Server {
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
             mobs: self.all_mob_snaps(),
-        };
-        info
+        }
     }
 
     /// Charge les listes du serveur (opérateurs et liste blanche), rangées à côté de
@@ -1843,7 +1847,7 @@ impl Server {
     /// État à jour d'un joueur, prêt à être enregistré.
     fn snapshot_player(&self, c: &Client) -> Option<PlayerData> {
         let mut d = c.data.clone()?;
-        d.selected = (c.inv.selected as u8).min(8);
+        d.selected = c.inv.selected.min(8);
         // Les effets en cours partent avec lui, pour le temps qu'il leur reste (la mort les efface)
         d.effects = if c.dead.is_some() { Vec::new() } else { c.effects.iter().filter(|e| e.2 > self.tick).flat_map(|e| [e.0, e.1, (e.2 - self.tick).min(i32::MAX as u64) as i32]).chain(c.returning.iter().copied()).collect() };
         if c.joined && c.dead.is_some() {
@@ -2230,7 +2234,7 @@ impl Server {
             }
             NpcOrder::Remove(name) => {
                 let key = name.to_lowercase();
-                if self.npcs.get(&key).map(|n| mine(n)).unwrap_or(false) {
+                if self.npcs.get(&key).map(mine).unwrap_or(false) {
                     self.npcs.remove(&key);
                 }
             }
@@ -2453,7 +2457,7 @@ impl Server {
             // Chaque joueur a son propre tour (d'après son numéro) : dans une foule, les
             // listes ne sont pas toutes refaites au même tick
             let phase = tick.wrapping_add(c.id as u64);
-            if phase % VISIBILITY_EVERY == 0 {
+            if phase.is_multiple_of(VISIBILITY_EVERY) {
                 // Retire ceux qui sont partis ou trop loin (avec une marge pour éviter le clignotement)
                 let gone: Vec<i64> = c
                     .visible
@@ -2600,7 +2604,7 @@ impl Server {
             let every: u64 = (c.ring_counts.0 as u64 * 20).div_ceil((budget * 6 / 10).max(1)).clamp(1, 3).max(floor);
             // (chacun son tick, sinon toutes les positions de tout le monde partiraient au même
             // tick et rien aux suivants)
-            if tick > c.synced_tick && (phase % every == 0 || tick >= c.synced_tick + every + 1) {
+            if tick > c.synced_tick && (phase.is_multiple_of(every) || tick > c.synced_tick + every) {
                 let format = if move_player_known(c.protocol) { 0 } else { 1 };
                 // Trois cercles autour du joueur : les voisins à la cadence ci-dessus ; ceux du
                 // milieu (moins de 64 blocs) et les lointains se partagent ce qui reste du
@@ -5600,7 +5604,7 @@ impl Server {
         let generator = if kind == Kind::Plugin {
             // Générateur fourni par un plugin : plugins/<plugin>/generators/<nom>.lua
             let name = if created {
-                self.cfg.level_type.trim().splitn(2, ':').nth(1).unwrap_or("").trim().to_string()
+                self.cfg.level_type.trim().split_once(':').map(|x| x.1).unwrap_or("").trim().to_string()
             } else {
                 crate::world::World::stored_plugin(&dir).unwrap_or_default()
             };
@@ -6189,7 +6193,7 @@ impl Server {
         // millier de joueurs, tous au même tick le faisaient dépasser
         let turn = self.tick;
         for (addr, c) in self.clients.iter_mut() {
-            if !c.joined || c.stage != Stage::InGame || (c.id as u64).wrapping_add(turn) % 10 != 0 {
+            if !c.joined || c.stage != Stage::InGame || !(c.id as u64).wrapping_add(turn).is_multiple_of(10) {
                 continue;
             }
             let me = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
@@ -6234,8 +6238,8 @@ impl Server {
     /// position envoyée ; ceux au repos sont vérifiés deux fois par seconde (bloc cassé en
     /// dessous, bloc posé dessus).
     fn move_ground_items(&mut self) {
-        let recheck = self.tick % 10 == 0;
-        let even = self.tick % 2 == 0;
+        let recheck = self.tick.is_multiple_of(10);
+        let even = self.tick.is_multiple_of(2);
         let ids: Vec<i64> = self.ground.iter().filter(|(_, g)| !g.resting || recheck).map(|(id, _)| *id).collect();
         let mut destroyed = Vec::new();
         let mut moves: Vec<(i64, (f32, f32, f32), bool)> = Vec::new();
@@ -6308,7 +6312,7 @@ impl Server {
         }
         let tick = self.tick;
         // Vieillissement (toutes les secondes) : seulement près d'un joueur
-        if tick % 20 == 0 {
+        if tick.is_multiple_of(20) {
             // (par cases de 128 blocs : celle d'un joueur et ses voisines — comparer chaque
             // objet à chaque joueur coûtait deux millions de calculs avec un millier de joueurs)
             let mut near: HashSet<(i32, i32)> = HashSet::new();
@@ -6335,7 +6339,7 @@ impl Server {
         }
         // Fusion (quatre fois par seconde) : deux tas du même objet posés au sol, à moins d'un
         // bloc l'un de l'autre, ne font plus qu'un, dans la limite de 64
-        if tick % 5 == 0 {
+        if tick.is_multiple_of(5) {
             self.merge_ground_items();
         }
         // Ramassage : objet dans la zone du joueur élargie d'un bloc (et d'un demi en hauteur)
@@ -7268,13 +7272,13 @@ impl Server {
         if self.cfg.debug {
             info!("{} : fermeture de la fenêtre {} (type {}), fenêtre ouverte {}, échange {}", addr, window, kind, open, trading);
         }
-        if open != 0 && window as u8 != open as u8 && !trading {
+        if open != 0 && window != open && !trading {
             self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, true));
             // Fenêtre -1 juste après l'ouverture d'un bloc (coffre, four, établi…) : le jeu
             // refuse cet écran. Sans l'oublier ici, le joueur resterait « dans » ce coffre et
             // plus aucun écran ne s'ouvrirait jusqu'à sa reconnexion. (Pour une monture, cette
             // même fermeture prépare son écran : celui-là reste ouvert.)
-            let refused = window as u8 == 0xff
+            let refused = window == 0xff
                 && self.clients.get(addr).map(|c| c.inv.block_mob.is_none() && self.tick.saturating_sub(c.screen_tick) <= SCREEN_REFUSAL).unwrap_or(false);
             if refused {
                 if self.cfg.debug {
@@ -8308,14 +8312,14 @@ impl Server {
             }
             if let (true, Some((cook, _total, burn, burn_total))) = (furnace, gauges) {
                 // Propriétés de l'écran du four : 0 cuisson, 1 feu restant, 2 durée du feu
-                if self.tick % 10 == 0 {
+                if self.tick.is_multiple_of(10) {
                     for (property, value) in [(0, cook), (1, burn), (2, burn_total)] {
                         self.send(&addr, bedrock::ID_CONTAINER_SET_DATA, &bedrock::container_set_data(window, property, value as i32));
                     }
                 }
             }
             // Propriétés de l'écran de l'alambic : 0 préparation restante, 1 et 2 la poudre
-            if self.tick % 10 == 0 {
+            if self.tick.is_multiple_of(10) {
                 if let Some((brew, fuel)) = self.world.tiles.get(pos).and_then(|t| t.brewing()) {
                     for (property, value) in [(0, brew), (1, fuel), (2, tile::FUEL_USES)] {
                         self.send(&addr, bedrock::ID_CONTAINER_SET_DATA, &bedrock::container_set_data(window, property, value as i32));
@@ -8484,7 +8488,7 @@ impl Server {
                 (x + dx, y, z + dz)
             })
         });
-        let room_above = room_above && bed_head.map_or(true, |h| self.placeable_over(self.world.get(h.0, h.1, h.2)));
+        let room_above = room_above && bed_head.is_none_or(|h| self.placeable_over(self.world.get(h.0, h.1, h.2)));
         let refused = near && room_above && self.plugins.listens("BlockPlaceEvent") && {
             let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(block, (x, y, z)))];
             let out = self.fire("BlockPlaceEvent", fields);
@@ -9638,6 +9642,15 @@ impl Server {
                         return;
                     }
                     if let Some((id, index)) = bedrock::read_pack_chunk_request(&body) {
+                        // Le cas courant : le morceau tout prêt (voir prepare_pack_batches)
+                        let ready = self.pack_batches.get().and_then(|batches| {
+                            let at = self.packs.iter().position(|p| p.wire_id() == id)?;
+                            batches.get(at)?.get(index as usize).cloned()
+                        });
+                        if let Some(batch) = ready.filter(|_| self.clients.get(&addr).map(|c| c.compression).unwrap_or(false)) {
+                            self.net_send(&addr, &batch);
+                            continue;
+                        }
                         let chunk = self.packs.iter().find(|p| p.wire_id() == id || p.uuid == id).and_then(|p| p.chunk(index).map(|(offset, data)| bedrock::resource_pack_chunk_data(&id, index, offset, data)));
                         match chunk {
                             Some(packet) => self.send(&addr, bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &packet),
@@ -10317,7 +10330,7 @@ impl Server {
                     }
                     // (inchangé par un plugin : chacun le lit dans sa langue)
                     if message == default {
-                        self.broadcast_tr("player.joined", &[shown.clone()]);
+                        self.broadcast_tr("player.joined", std::slice::from_ref(&shown));
                     } else if !message.is_empty() {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
@@ -10561,7 +10574,7 @@ impl Server {
                             message = m;
                         }
                         if message == default {
-                            self.broadcast_tr("player.left", &[shown.clone()]);
+                            self.broadcast_tr("player.left", std::slice::from_ref(&shown));
                         } else if !message.is_empty() {
                             self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                         }
@@ -10803,6 +10816,36 @@ impl Server {
                 error!("Transport NetherNet indisponible : {}", e);
                 self.start_failed = true;
             }
+        }
+    }
+
+    /// Emballe et compresse une fois pour toutes, sur un fil à part, chaque morceau de chaque
+    /// pack de ressources : la boucle principale n'a plus qu'à les copier quand un joueur les
+    /// télécharge (et ils ne chassent plus les gros paquets du cache des envois).
+    fn prepare_pack_batches(&mut self) {
+        self.pack_batches = Arc::new(std::sync::OnceLock::new());
+        if self.packs.is_empty() {
+            return;
+        }
+        let packs: Vec<(String, Arc<Vec<u8>>)> = self.packs.iter().map(|p| (p.wire_id(), p.data.clone())).collect();
+        let target = self.pack_batches.clone();
+        let spawned = std::thread::Builder::new().name("packs".into()).spawn(move || {
+            let batches = packs
+                .iter()
+                .map(|(id, data)| {
+                    data.chunks(crate::utils::packs::CHUNK_SIZE)
+                        .enumerate()
+                        .map(|(i, part)| {
+                            let body = bedrock::resource_pack_chunk_data(id, i as u32, (i * crate::utils::packs::CHUNK_SIZE) as u64, part);
+                            bedrock::encode_packet_with(bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &body, true, crate::utils::deflate::Level::Best)
+                        })
+                        .collect()
+                })
+                .collect();
+            let _ = target.set(batches);
+        });
+        if spawned.is_err() {
+            warn!("Packs de ressources : préparation en arrière-plan impossible, ils seront compressés à la demande");
         }
     }
 
@@ -11528,14 +11571,14 @@ impl Server {
         self.using_tick();
         self.watch_memory();
         // Les jeux qui ne suivent plus, d'après les fils du réseau
-        if self.tick % 4 == 0 {
+        if self.tick.is_multiple_of(4) {
             self.slow = self.nether.as_ref().map(|n| n.slow_sessions()).unwrap_or_default();
         }
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
             self.move_ground_items();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             let _t = timings::scope("Tick — objets au sol (ramassage, fusion)");
             self.update_ground_items();
         }
@@ -11546,7 +11589,7 @@ impl Server {
         {
             let _t = timings::scope("Tick — faim et sommeil");
             self.hunger_tick();
-            if self.tick % 20 == 0 {
+            if self.tick.is_multiple_of(20) {
                 self.sleep_tick();
             }
         }
@@ -11555,16 +11598,16 @@ impl Server {
             self.shots_tick();
             self.potions_tick();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             let _t = timings::scope("Tick — orbes d'expérience et blocs qui tombent");
             self.orb_tick();
             self.fall_tick();
         }
-        if self.tick % 5 == 0 {
+        if self.tick.is_multiple_of(5) {
             let _t = timings::scope("Tick — feuilles qui dépérissent");
             self.decay_tick();
         }
-        if self.tick % 10 == 0 {
+        if self.tick.is_multiple_of(10) {
             let _t = timings::scope("Tick — lits et décor montrés aux joueurs");
             self.sync_beds();
             self.sync_decor();
@@ -11588,7 +11631,7 @@ impl Server {
         }
         {
             let _t = timings::scope("Tick — animaux");
-            if self.tick % 20 == 0 {
+            if self.tick.is_multiple_of(20) {
                 // Chunks vus par les joueurs : le cache de terrain en garde au moins autant
                 let wanted: usize = self.clients.values().filter(|c| c.joined).map(|c| ((2 * c.radius + 3) * (2 * c.radius + 3)) as usize).sum();
                 self.world.keep_chunks(wanted);
@@ -11612,7 +11655,7 @@ impl Server {
                 self.show_mobs();
             }
         }
-        if self.tick % 4 == 0 {
+        if self.tick.is_multiple_of(4) {
             let _t = timings::scope("Tick — écrans ouverts (coffres, fours)");
             self.watch_containers();
             self.lids_tick();
@@ -11654,7 +11697,7 @@ impl Server {
             let _t = timings::scope("Tick — cactus, magma, étouffement");
             self.contact_tick();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             self.frost_tick();
             self.trader_tick();
         }
@@ -11672,7 +11715,7 @@ impl Server {
         }
         // Le jour et la nuit : l'heure avance chez tous les joueurs (le jeu ne la fait
         // pas avancer seul), une fois par seconde
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             self.broadcast(bedrock::ID_SET_TIME, &bedrock::set_time(self.world_time().rem_euclid(i32::MAX as i64) as i32), None);
         }
         {
@@ -11688,7 +11731,7 @@ impl Server {
             let _t = timings::scope("Tick — joueurs vus par les autres");
             self.broadcast_players();
         }
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             self.check_deadlines();
         }
     }
@@ -11838,6 +11881,7 @@ impl Server {
         }
         self.load_captured(std::path::Path::new("data"));
         (self.packs, self.force_packs) = crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
+        self.prepare_pack_batches();
         self.load_ops();
         self.load_world_files();
         self.autoload_realms();
@@ -11945,12 +11989,12 @@ impl Server {
                     self.poll_signaling();
                     self.answer_joins();
                 }
-                if self.tick % 20 == 0 {
+                if self.tick.is_multiple_of(20) {
                     let players: Vec<String> = self.everyone().into_iter().filter(|(_, _, c)| c.joined).map(|(w, _, c)| format!("{} ({})", c.name.clone().unwrap_or_default(), w)).take(40).collect();
                     let plugins: Vec<String> = self.plugins.catalog().plugins.iter().map(|(m, _)| format!("{} {}", m.name, m.version)).collect();
                     crate::utils::crash::set_context(format!("Tick : {}\nMondes ouverts : {}\nJoueurs ({}) : {}\nPlugins ({}) : {}\nProtocole : {} ({})", self.tick, self.world_names().join(", "), players.len(), players.join(", "), plugins.len(), plugins.join(", "), self.cfg.protocol, self.cfg.game_version));
                 }
-                if self.tick % 20 == 0 {
+                if self.tick.is_multiple_of(20) {
                     let _t = timings::scope("Tick — clés Xbox et délais de connexion");
                     self.poll_auth();
                 }
