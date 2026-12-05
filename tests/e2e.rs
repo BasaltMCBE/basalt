@@ -10,8 +10,8 @@ use std::time::Duration;
 use basalt::bedrock::{read_varu32, write_varu32};
 use basalt::config::Config;
 use basalt::lua::PluginManager;
-use basalt::transport::LocalClient;
 use basalt::server::Server;
+use basalt::transport::LocalClient;
 
 const PLUGIN: &str = r#"
 local Test = {}
@@ -31,7 +31,9 @@ fn b64(data: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
         if c.len() > 1 {
@@ -52,14 +54,22 @@ struct Client {
 
 impl Client {
     fn new(server: SocketAddr) -> Client {
-        Client { sock: LocalClient::connect(server).unwrap(), inbox: Default::default(), games: Default::default() }
+        Client {
+            sock: LocalClient::connect(server).unwrap(),
+            inbox: Default::default(),
+            games: Default::default(),
+        }
     }
 
     /// État du serveur (nom, version, joueurs), comme la liste des serveurs le lirait.
     fn ping(&mut self) -> String {
         self.sock.send(&[0x01]).unwrap();
         loop {
-            let m = self.sock.recv(Duration::from_secs(3)).expect("liaison perdue").expect("le serveur ne répond plus");
+            let m = self
+                .sock
+                .recv(Duration::from_secs(3))
+                .expect("liaison perdue")
+                .expect("le serveur ne répond plus");
             if m.first() == Some(&0x1c) {
                 return String::from_utf8(m[1..].to_vec()).unwrap();
             }
@@ -81,7 +91,10 @@ impl Client {
         if let Some(p) = self.inbox.pop_front() {
             return p;
         }
-        self.sock.recv(Duration::from_secs(3)).expect("liaison perdue").expect("pas de réponse du serveur")
+        self.sock
+            .recv(Duration::from_secs(3))
+            .expect("liaison perdue")
+            .expect("pas de réponse du serveur")
     }
 
     fn game(&mut self, id: u32, body: &[u8], header: Option<u8>) {
@@ -161,7 +174,8 @@ impl Client {
                 0xff => pos = 2,
                 // Lot compressé par le serveur (« zlib », algorithme 0)
                 0x00 => {
-                    inflated = basalt::inflate::inflate(&r[2..], 8 << 20).expect("lot compressé illisible");
+                    inflated = basalt::inflate::inflate(&r[2..], 8 << 20)
+                        .expect("lot compressé illisible");
                     r = &inflated;
                     pos = 0;
                 }
@@ -242,14 +256,24 @@ impl Client {
     }
 
     fn login(&mut self, protocol: i32, name: &str, compressed: bool) {
-        let payload = format!(r#"{{"extraData":{{"displayName":"{}","XUID":"42"}}}}"#, name);
+        let payload = format!(
+            r#"{{"extraData":{{"displayName":"{}","XUID":"42"}}}}"#,
+            name
+        );
         let jwt = format!("e30.{}.sig", b64(payload.as_bytes()));
         let cert = format!(r#"{{"chain":["{}"]}}"#, jwt).replace('"', "\\\"");
-        let chain = format!(r#"{{"AuthenticationType":0,"Certificate":"{}","Token":""}}"#, cert);
+        let chain = format!(
+            r#"{{"AuthenticationType":0,"Certificate":"{}","Token":""}}"#,
+            cert
+        );
         let skin = "A".repeat(6000); // force la fragmentation
         let client = format!(
             "e30.{}.sig",
-            b64(format!(r#"{{"GameVersion":"1.26.40","LanguageCode":"fr_FR","SkinData":"{}"}}"#, skin).as_bytes())
+            b64(format!(
+                r#"{{"GameVersion":"1.26.40","LanguageCode":"fr_FR","SkinData":"{}"}}"#,
+                skin
+            )
+            .as_bytes())
         );
         self.login_raw(protocol, &chain, &client, compressed);
     }
@@ -265,7 +289,6 @@ impl Client {
         write_varu32(&mut body, data.len() as u32);
         body.extend_from_slice(&data);
         self.game(0x01, &body, Some(if compressed { 0 } else { 0xff }));
-
     }
 
     /// Attend que le serveur ferme la liaison.
@@ -294,7 +317,10 @@ impl Client {
 fn write_plugin(dir: &std::path::Path, name: &str, code: &str) -> std::io::Result<()> {
     let root = dir.join(name);
     std::fs::create_dir_all(root.join("src"))?;
-    std::fs::write(root.join("plugin.yml"), format!("name: {}\nversion: 1.0.0\nmain: main.lua\napi: 1\n", name))?;
+    std::fs::write(
+        root.join("plugin.yml"),
+        format!("name: {}\nversion: 1.0.0\nmain: main.lua\napi: 1\n", name),
+    )?;
     std::fs::write(root.join("src").join("main.lua"), code)
 }
 
@@ -302,11 +328,18 @@ fn start(dir: &PathBuf) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle
     start_with(dir, 50)
 }
 
-fn start_with(dir: &PathBuf, max_per_ip: usize) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+fn start_with(
+    dir: &PathBuf,
+    max_per_ip: usize,
+) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     start_opts(dir, max_per_ip, false)
 }
 
-fn start_opts(dir: &PathBuf, max_per_ip: usize, xbox_auth: bool) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+fn start_opts(
+    dir: &PathBuf,
+    max_per_ip: usize,
+    xbox_auth: bool,
+) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let (tx, rx) = mpsc::channel();
@@ -378,7 +411,11 @@ fn full_connection_flow() {
     assert!(pong.starts_with("MCPE;"), "{}", pong);
     assert!(pong.contains(";2225;1.26.65;0;20;"), "{}", pong);
     if lua {
-        assert!(pong.contains("Motd Lua"), "la minuterie Lua n'a pas changé le nom : {}", pong);
+        assert!(
+            pong.contains("Motd Lua"),
+            "la minuterie Lua n'a pas changé le nom : {}",
+            pong
+        );
     }
 
     // 2. Mauvaise version du jeu : statut « client trop ancien »
@@ -396,15 +433,26 @@ fn full_connection_flow() {
     assert_eq!(id, 0x8f, "NetworkSettings attendu");
     assert_eq!(body.len(), 10);
     c.login(2225, "Steve", false);
-    assert_eq!(c.recv_game(true), (2, vec![0, 0, 0, 0]), "PlayStatus LoginSuccess attendu");
+    assert_eq!(
+        c.recv_game(true),
+        (2, vec![0, 0, 0, 0]),
+        "PlayStatus LoginSuccess attendu"
+    );
     assert_eq!(c.recv_game(true).0, 6, "ResourcePacksInfo attendu");
     c.game(8, &[3, 0, 0], Some(0xff));
     assert_eq!(c.recv_game(true).0, 7, "ResourcePackStack attendu");
     c.game(8, &[4, 0, 0], Some(0xff));
     let (id, jigsaw) = c.recv_game(true);
     assert_eq!(id, 313, "JigsawStructureData attendu avant StartGame");
-    assert!(jigsaw.windows(7).any(|w| w == b"jigsaws"), "listes de règles attendues");
-    assert_eq!(c.recv_game(true), (337, vec![0, 0, 0, 0]), "VoxelShapes attendu avant StartGame");
+    assert!(
+        jigsaw.windows(7).any(|w| w == b"jigsaws"),
+        "listes de règles attendues"
+    );
+    assert_eq!(
+        c.recv_game(true),
+        (337, vec![0, 0, 0, 0]),
+        "VoxelShapes attendu avant StartGame"
+    );
     let (id, start) = c.recv_game(true);
     assert_eq!(id, 11, "StartGame attendu");
     assert!(start.len() > 150, "StartGame trop court : {}", start.len());
@@ -436,8 +484,15 @@ fn full_connection_flow() {
             assert_eq!(&body[..4], &[0, 117, 0, 64]);
             listed += u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
         } else {
-            assert_eq!(listed, 29, "tous les chunks envoyés sont annoncés dans la zone servie");
-            assert_eq!((id, body), (2, vec![0, 0, 0, 3]), "PlayStatus PlayerSpawn attendu");
+            assert_eq!(
+                listed, 29,
+                "tous les chunks envoyés sont annoncés dans la zone servie"
+            );
+            assert_eq!(
+                (id, body),
+                (2, vec![0, 0, 0, 3]),
+                "PlayStatus PlayerSpawn attendu"
+            );
             break;
         }
     }
@@ -445,7 +500,10 @@ fn full_connection_flow() {
     c.game(113, &[2], Some(0xff));
     std::thread::sleep(Duration::from_millis(200));
     if lua {
-        assert!(c.ping().contains("Bienvenue Steve"), "événement join non reçu par le plugin");
+        assert!(
+            c.ping().contains("Bienvenue Steve"),
+            "événement join non reçu par le plugin"
+        );
     }
     assert!(c.ping().contains(";1;20;"), "le joueur devrait être compté");
 
@@ -474,7 +532,10 @@ fn full_connection_flow() {
     // (sous forte charge, le serveur peut réémettre un datagramme que ce faux client n'a pas
     // acquitté à temps, et ce client ne filtre pas les doublons : les zones sont comptées
     // une fois chacune)
-    let (mut zones, mut chunk_set) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let (mut zones, mut chunk_set) = (
+        std::collections::HashSet::new(),
+        std::collections::HashSet::new(),
+    );
     let mut listed = std::collections::HashSet::new();
     for (id, body) in c.drain_games(Duration::from_millis(500)) {
         match id {
@@ -483,7 +544,8 @@ fn full_connection_flow() {
                 let mut pos = 0;
                 let x = basalt::bedrock::read_vari32(&body, &mut pos);
                 pos += 3;
-                let count = u32::from_le_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]);
+                let count =
+                    u32::from_le_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]);
                 pos += 4;
                 for _ in 0..count {
                     let cx = basalt::bedrock::read_vari32(&body, &mut pos);
@@ -506,10 +568,20 @@ fn full_connection_flow() {
     }
     // La zone servie suit la position exacte du joueur (comme le serveur officiel), et chaque
     // chunk envoyé y est annoncé
-    assert!(zones.contains(&Some(41)), "la zone suit le joueur jusqu'à son arrivée : {:?}", zones);
+    assert!(
+        zones.contains(&Some(41)),
+        "la zone suit le joueur jusqu'à son arrivée : {:?}",
+        zones
+    );
     assert_eq!(listed, chunk_set, "les chunks annoncés sont ceux envoyés");
     let chunks = chunk_set.len();
-    assert!(chunks >= at_least && chunks <= at_most, "{} chunks reçus, attendu entre {} et {}", chunks, at_least, at_most);
+    assert!(
+        chunks >= at_least && chunks <= at_most,
+        "{} chunks reçus, attendu entre {} et {}",
+        chunks,
+        at_least,
+        at_most
+    );
 
     // 5. Même pseudo une seconde fois : refusé
     let mut d = Client::new(addr);
@@ -524,7 +596,12 @@ fn full_connection_flow() {
         let mut v = Client::new(addr);
         v.handshake();
         v.game(0xc1, &(proto as i32).to_be_bytes(), None);
-        assert_eq!(v.recv_game(false), (2, 1i32.to_be_bytes().to_vec()), "protocole {}", proto);
+        assert_eq!(
+            v.recv_game(false),
+            (2, 1i32.to_be_bytes().to_vec()),
+            "protocole {}",
+            proto
+        );
     }
     // Autres versions : la suite de paquets s'adapte au protocole du client
     for (proto, jigsaw, chunk_flag) in [(2259, true, true)] {
@@ -533,7 +610,10 @@ fn full_connection_flow() {
         v.game(0xc1, &(proto as i32).to_be_bytes(), None);
         let (id, body) = v.recv_game(false);
         // le profil SCTP n'existe qu'à partir de la préversion 1.26.70
-        assert_eq!((id, body.len()), (0x8f, if proto >= 2251 { 11 } else { 10 }));
+        assert_eq!(
+            (id, body.len()),
+            (0x8f, if proto >= 2251 { 11 } else { 10 })
+        );
         v.login(proto, &format!("Joueur{}", proto), false);
         assert_eq!(v.recv_game(true).0, 2);
         assert_eq!(v.recv_game(true).0, 6);
@@ -541,7 +621,12 @@ fn full_connection_flow() {
         assert_eq!(v.recv_game(true).0, 7);
         v.game(8, &[4, 0, 0], Some(0xff));
         let (mut id, mut body) = v.recv_game(true);
-        assert_eq!(id == 313, jigsaw, "JigsawStructureData pour le protocole {}", proto);
+        assert_eq!(
+            id == 313,
+            jigsaw,
+            "JigsawStructureData pour le protocole {}",
+            proto
+        );
         if jigsaw {
             let next = v.recv_game(true);
             id = next.0;
@@ -554,7 +639,12 @@ fn full_connection_flow() {
         }
         assert_eq!(id, 11);
         // la version de migration de l'éditeur ajoute un octet à partir de 1.26.60
-        assert_eq!(body.len(), start.len() - if proto >= 2216 { 0 } else { 1 }, "protocole {}", proto);
+        assert_eq!(
+            body.len(),
+            start.len() - if proto >= 2216 { 0 } else { 1 },
+            "protocole {}",
+            proto
+        );
         assert_eq!(v.recv_game(true).0, 162);
         assert_eq!(v.recv_game(true).0, 122);
         v.game(69, &[4, 16], Some(0xff));
@@ -637,7 +727,11 @@ fn deflate_bomb(matches: usize) -> Vec<u8> {
     let (mut acc, mut n) = (0u32, 0u32);
     let mut put = |value: u32, bits: u32, msb_first: bool, out: &mut Vec<u8>| {
         for i in 0..bits {
-            let bit = if msb_first { (value >> (bits - 1 - i)) & 1 } else { (value >> i) & 1 };
+            let bit = if msb_first {
+                (value >> (bits - 1 - i)) & 1
+            } else {
+                (value >> i) & 1
+            };
             acc |= bit << n;
             n += 1;
             if n == 8 {
@@ -664,7 +758,10 @@ fn decompression_bomb_is_rejected() {
     // 13 Ko compressés -> 2 Mo : accepté seulement si la limite le permet
     let bomb = deflate_bomb(8000);
     assert!(bomb.len() < 14_000);
-    assert_eq!(basalt::inflate::inflate(&bomb, 4 << 20).unwrap().len(), 1 + 258 * 8000);
+    assert_eq!(
+        basalt::inflate::inflate(&bomb, 4 << 20).unwrap().len(),
+        1 + 258 * 8000
+    );
     assert!(basalt::inflate::inflate(&bomb, 1 << 20).is_err());
 
     let dir = std::env::temp_dir().join(format!("basalt-bomb-{}", std::process::id()));
@@ -680,7 +777,10 @@ fn decompression_bomb_is_rejected() {
     let started = std::time::Instant::now();
     c.send(&p);
     c.expect_closed();
-    assert!(started.elapsed() < Duration::from_secs(2), "le rejet doit être immédiat");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "le rejet doit être immédiat"
+    );
     assert!(Client::new(addr).ping().starts_with("MCPE;"));
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -746,8 +846,12 @@ fn xbox_authentication_flow() {
     let (addr, stop, handle) = start_opts(&dir, 50, true);
     // Le client annonce « Imposteur » dans une ancienne chaîne auto-signée ; seul le jeton compte.
     let request = |token: &str| {
-        let cert = format!(r#"{{"chain":["{}"]}}"#, fixtures["self_signed_chain"]).replace('"', "\\\"");
-        format!(r#"{{"AuthenticationType":0,"Certificate":"{}","Token":"{}"}}"#, cert, token)
+        let cert =
+            format!(r#"{{"chain":["{}"]}}"#, fixtures["self_signed_chain"]).replace('"', "\\\"");
+        format!(
+            r#"{{"AuthenticationType":0,"Certificate":"{}","Token":"{}"}}"#,
+            cert, token
+        )
     };
     let connect = || {
         let mut c = Client::new(addr);
@@ -759,16 +863,28 @@ fn xbox_authentication_flow() {
 
     // Jeton valide : accepté, sous le pseudo certifié par le jeton
     let mut c = connect();
-    c.login_raw(2225, &request(fixtures["token_valid"]), fixtures["client_valid"], false);
+    c.login_raw(
+        2225,
+        &request(fixtures["token_valid"]),
+        fixtures["client_valid"],
+        false,
+    );
     // Accepté : état « login réussi », puis les packs de ressources
-    assert_eq!(c.recv_game(true), (2, vec![0, 0, 0, 0]), "login accepté attendu");
+    assert_eq!(
+        c.recv_game(true),
+        (2, vec![0, 0, 0, 0]),
+        "login accepté attendu"
+    );
     std::thread::sleep(Duration::from_millis(100));
     assert!(c.ping().contains(";1;20;"));
 
     // Sans jeton (joueur non connecté à Xbox)
     let mut c = connect();
     c.login_raw(2225, &request(""), fixtures["client_valid"], false);
-    assert_eq!(c.expect_disconnect(), "Connectez-vous à votre compte Xbox pour rejoindre ce serveur.");
+    assert_eq!(
+        c.expect_disconnect(),
+        "Connectez-vous à votre compte Xbox pour rejoindre ce serveur."
+    );
 
     // Jeton falsifié, jeton expiré, données signées par une autre clé
     for (token, client) in [
@@ -779,7 +895,13 @@ fn xbox_authentication_flow() {
     ] {
         let mut c = connect();
         c.login_raw(2225, &request(fixtures[token]), fixtures[client], false);
-        assert_eq!(c.expect_disconnect(), "Échec de la vérification du compte Xbox.", "{} / {}", token, client);
+        assert_eq!(
+            c.expect_disconnect(),
+            "Échec de la vérification du compte Xbox.",
+            "{} / {}",
+            token,
+            client
+        );
     }
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -811,16 +933,27 @@ fn players_see_each_other_without_packets_the_game_refuses() {
     }
     alpha.walk_to(52.5, 0.5);
     let corrected = alpha.wait_for(19);
-    assert_eq!(corrected[corrected.len() - 13..], [0x02, 0x00, 0x00, 0x01, 0x03, 0, 0, 0, 0x01, 0, 0, 0, 0][..], "téléportation au format du serveur officiel");
+    assert_eq!(
+        corrected[corrected.len() - 13..],
+        [0x02, 0x00, 0x00, 0x01, 0x03, 0, 0, 0, 0x01, 0, 0, 0, 0][..],
+        "téléportation au format du serveur officiel"
+    );
     let x = f32::from_le_bytes([corrected[1], corrected[2], corrected[3], corrected[4]]);
-    assert!(x < 10.0, "replacé à sa dernière position valide, pas à {}", x);
+    assert!(
+        x < 10.0,
+        "replacé à sa dernière position valide, pas à {}",
+        x
+    );
     std::thread::sleep(Duration::from_millis(200));
 
     // Alpha se déconnecte : il disparaît chez Bravo, qui n'a reçu aucun paquet 19 entre-temps
     alpha.send(&[0x15]);
     loop {
         let (id, body) = bravo.recv_game(true);
-        assert_ne!(id, 19, "le paquet de déplacement ne doit pas être envoyé à un jeu 1.26.60+");
+        assert_ne!(
+            id, 19,
+            "le paquet de déplacement ne doit pas être envoyé à un jeu 1.26.60+"
+        );
         if id == 14 {
             assert_eq!(body, vec![alpha_id * 2], "identifiant d'Alpha (zigzag)");
             break;
@@ -890,9 +1023,17 @@ fn player_data_belongs_to_the_server_not_to_a_world() {
     handle.join().unwrap();
 
     let new_file = basalt::player::PlayerData::path(&dir, "Steve");
-    assert!(new_file.exists(), "repris dans players/ à côté de server.properties");
-    assert!(!old_file.exists() && !world.join("players").exists(), "l'ancien fichier est retiré du monde");
-    let kept = basalt::player::PlayerData::load(&dir, "Steve").unwrap().unwrap();
+    assert!(
+        new_file.exists(),
+        "repris dans players/ à côté de server.properties"
+    );
+    assert!(
+        !old_file.exists() && !world.join("players").exists(),
+        "l'ancien fichier est retiré du monde"
+    );
+    let kept = basalt::player::PlayerData::load(&dir, "Steve")
+        .unwrap()
+        .unwrap();
     assert_eq!(kept.display_name, "Ancien", "les données sont conservées");
     // Un nouveau joueur est enregistré directement au bon endroit
     assert!(basalt::player::PlayerData::path(&dir, "Alex").exists());
@@ -918,7 +1059,9 @@ fn two_players_share_an_open_chest() {
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let chest_content = |c: &mut Client| loop {
         let content = c.wait_for(49);
@@ -950,9 +1093,17 @@ fn two_players_share_an_open_chest() {
     request.extend_from_slice(&[0, 0, 0, 0, 0]);
     steve.game(147, &request, Some(0xff));
     let answer = steve.wait_for(148);
-    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    assert_eq!(
+        &answer[..4],
+        &[1, 0, 0x05, 1],
+        "demande acceptée : {:02x?}",
+        answer
+    );
     let seen = chest_content(&mut alex);
-    assert!(seen.len() > empty.len(), "Alex doit voir les diamants de Steve");
+    assert!(
+        seen.len() > empty.len(),
+        "Alex doit voir les diamants de Steve"
+    );
 
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
@@ -974,7 +1125,9 @@ fn a_refused_chest_does_not_lock_the_player_out() {
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let opened = vec![2, 0, 0x02, 0x75, 0x02, 0x01];
     let mut steve = Client::join(addr, "Steve");
@@ -991,14 +1144,22 @@ fn a_refused_chest_does_not_lock_the_player_out() {
     steve.game(47, &[0xff, 0, 0], Some(0xff));
     assert_eq!(steve.wait_for(47), vec![0xff, 0, 1]);
     steve.game(30, &click, Some(0xff));
-    assert_eq!(steve.wait_for(46), opened, "le coffre se rouvre après un refus");
+    assert_eq!(
+        steve.wait_for(46),
+        opened,
+        "le coffre se rouvre après un refus"
+    );
 
     // Aucun signe du jeu cette fois : un clic une demi-seconde plus tard suffit à prouver
     // qu'il ne montre pas l'écran. Le serveur le ferme d'autorité, puis rouvre.
     std::thread::sleep(Duration::from_millis(900));
     steve.game(30, &click, Some(0xff));
     assert_eq!(steve.wait_for(47), vec![2, 0, 1]);
-    assert_eq!(steve.wait_for(46), opened, "le coffre se rouvre après un écran resté ouvert");
+    assert_eq!(
+        steve.wait_for(46),
+        opened,
+        "le coffre se rouvre après un écran resté ouvert"
+    );
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -1025,7 +1186,9 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let close = |c: &mut Client| {
         c.game(47, &[2, 0, 0], Some(0xff));
@@ -1057,7 +1220,12 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
     request.extend_from_slice(&[0, 0, 0, 0, 0]);
     steve.game(147, &request, Some(0xff));
     let answer = steve.wait_for(148);
-    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    assert_eq!(
+        &answer[..4],
+        &[1, 0, 0x05, 1],
+        "demande acceptée : {:02x?}",
+        answer
+    );
     close(&mut steve);
 
     // Réouverture : le coffre n'est plus vide
@@ -1069,7 +1237,10 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
             break content;
         }
     };
-    assert!(filled.len() > empty.len(), "le coffre doit contenir les diamants");
+    assert!(
+        filled.len() > empty.len(),
+        "le coffre doit contenir les diamants"
+    );
 
     // Commandes propres au serveur, réservées aux opérateurs
     let expect_text = |c: &mut Client, needle: &str| {
@@ -1095,7 +1266,9 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
     // Le rapport est écrit en arrière-plan : on lui laisse quelques secondes
     let mut text = String::new();
     for _ in 0..100 {
-        let reports: Vec<_> = std::fs::read_dir(dir.join("timings")).map(|d| d.flatten().collect()).unwrap_or_default();
+        let reports: Vec<_> = std::fs::read_dir(dir.join("timings"))
+            .map(|d| d.flatten().collect())
+            .unwrap_or_default();
         if let Some(r) = reports.first() {
             assert_eq!(reports.len(), 1);
             text = std::fs::read_to_string(r.path()).unwrap_or_default();
@@ -1105,7 +1278,13 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(text.contains("Tick complet") && text.contains("Réseau — lecture du transport de test") && text.contains("Tick — joueurs vus par les autres"), "{}", text);
+    assert!(
+        text.contains("Tick complet")
+            && text.contains("Réseau — lecture du transport de test")
+            && text.contains("Tick — joueurs vus par les autres"),
+        "{}",
+        text
+    );
     command(&mut steve, "/timings off");
     expect_text(&mut steve, "Mesures éteintes");
 
@@ -1224,7 +1403,11 @@ end)
     // Un faux coffre apparaît chez lui, avec le titre de l'inventaire, puis l'écran s'ouvre
     let fake = steve.wait_for(21);
     let named = steve.wait_for(56);
-    assert!(String::from_utf8_lossy(&named).contains("Boutique"), "le coffre porte le titre : {:02x?}", named);
+    assert!(
+        String::from_utf8_lossy(&named).contains("Boutique"),
+        "le coffre porte le titre : {:02x?}",
+        named
+    );
     let opened = steve.wait_for(46);
     assert_eq!(&opened[..2], &[2, 0], "fenêtre 2, écran de coffre");
     let content = loop {
@@ -1240,14 +1423,21 @@ end)
     request.extend_from_slice(&[28, 0, 0, 0, 0, 0, 0]);
     request.extend_from_slice(&[0, 0, 0, 0, 0]);
     steve.game(147, &request, Some(0xff));
-    assert_eq!(&steve.wait_for(148)[..3], &[1, 1, 0x05], "rien ne sort d'un inventaire verrouillé");
+    assert_eq!(
+        &steve.wait_for(148)[..3],
+        &[1, 1, 0x05],
+        "rien ne sort d'un inventaire verrouillé"
+    );
     expect_text(&mut steve, "clic 14 minecraft:diamond 2");
     // Fermeture : le plugin est prévenu (les diamants y sont toujours), le vrai bloc reparaît
     steve.game(47, &[2, 0, 0], Some(0xff));
     expect_text(&mut steve, "ferme 2");
     command(&mut steve, "/boutique");
     let again = steve.wait_for(21);
-    assert_eq!(again, fake, "le faux coffre revient à la même place à la réouverture");
+    assert_eq!(
+        again, fake,
+        "le faux coffre revient à la même place à la réouverture"
+    );
     assert_eq!(&steve.wait_for(46)[..2], &[2, 0]);
 
     stop.store(true, Ordering::Relaxed);
@@ -1299,7 +1489,11 @@ fn vanilla_commands_work_like_in_the_game() {
     command(&mut steve, "/setblock ~ ~ ~ pas_un_bloc");
     expect_text(&mut steve, "inconnu : pas_un_bloc");
     command(&mut steve, "/time set night");
-    assert_eq!(steve.wait_for(10), vec![0x90, 0xcb, 0x01], "13000 en entier zigzag");
+    assert_eq!(
+        steve.wait_for(10),
+        vec![0x90, 0xcb, 0x01],
+        "13000 en entier zigzag"
+    );
     expect_text(&mut steve, "Heure définie sur 13000");
     command(&mut steve, "/gamemode creative");
     steve.wait_for(62);
@@ -1321,7 +1515,10 @@ fn easyedit_commands_typed_in_game_change_the_world() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-easyedit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugin = dir.join("EasyEdit");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("plugins").join("EasyEdit");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join("plugins")
+        .join("EasyEdit");
     fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap().flatten() {
@@ -1480,7 +1677,10 @@ fn players_get_hurt_die_and_respawn() {
     let dropped = steve.wait_for(15);
     assert!(dropped.len() > 30, "objet au sol");
     let searching = steve.wait_for(45);
-    assert_eq!(searching[12], 0, "état « recherche du point de réapparition »");
+    assert_eq!(
+        searching[12], 0,
+        "état « recherche du point de réapparition »"
+    );
     let mut ready = searching.clone();
     ready[12] = 2; // le joueur clique sur « Réapparaître »
     steve.game(45, &ready, Some(0xff));
@@ -1489,12 +1689,18 @@ fn players_get_hurt_die_and_respawn() {
     // Sa vie est remise au maximum
     let attributes = steve.wait_for(29);
     let health_max = 20.0f32.to_le_bytes();
-    assert!(attributes.windows(4).filter(|w| *w == health_max).count() >= 2, "vie pleine après la réapparition");
+    assert!(
+        attributes.windows(4).filter(|w| *w == health_max).count() >= 2,
+        "vie pleine après la réapparition"
+    );
     // Réapparu à l'endroit de sa mort (le point de départ), il ramasse ses pierres
     let taken = steve.wait_for(17);
     // L'identifiant d'exécution suit l'identifiant unique (entier variable) dans l'apparition
     let runtime_at = dropped.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
-    assert_eq!(taken[0], dropped[runtime_at], "c'est bien l'objet tombé qui est ramassé");
+    assert_eq!(
+        taken[0], dropped[runtime_at],
+        "c'est bien l'objet tombé qui est ramassé"
+    );
 
     drop(steve);
     drop(alex);
@@ -1551,7 +1757,10 @@ server.registerEvents(Ecouteur)
     chat(&mut steve, "bonjour");
     for _ in 0..200 {
         let body = steve.wait_for(9);
-        assert!(!body.windows(8).any(|w| w == b"interdit"), "le message annulé a été diffusé");
+        assert!(
+            !body.windows(8).any(|w| w == b"interdit"),
+            "le message annulé a été diffusé"
+        );
         if body.windows(7).any(|w| w == b"BONJOUR") {
             break;
         }
@@ -1579,7 +1788,11 @@ fn identical_items_on_the_ground_merge() {
     body.extend_from_slice(&[0, 0, 0]);
     steve.game(77, &body, Some(0xff));
     std::thread::sleep(Duration::from_millis(300));
-    let stone = basalt::bedrock::GIVABLE_BLOCKS.iter().find(|(n, _)| *n == "stone").unwrap().1;
+    let stone = basalt::bedrock::GIVABLE_BLOCKS
+        .iter()
+        .find(|(n, _)| *n == "stone")
+        .unwrap()
+        .1;
     let item = |count: u16| {
         let mut v = stone.to_le_bytes().to_vec();
         v.extend_from_slice(&count.to_le_bytes());
@@ -1622,7 +1835,9 @@ fn identical_items_on_the_ground_merge() {
 /// inventé (tricherie) est refusé et la grille reste intacte.
 #[test]
 fn crafting_is_checked_against_real_recipes() {
-    let data = match basalt::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")) {
+    let data = match basalt::data::GameData::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+    ) {
         Ok(d) => d,
         Err(_) => return,
     };
@@ -1675,16 +1890,44 @@ fn crafting_is_checked_against_real_recipes() {
     let status = |steve: &mut Client| steve.wait_for(148)[1];
 
     // Deux planches dans la grille 2×2 de l'inventaire, l'une au-dessus de l'autre
-    steve.game(147, &request(1, vec![place(1, slot(12, 0), slot(13, 28)), place(1, slot(12, 0), slot(13, 30))]), Some(0xff));
+    steve.game(
+        147,
+        &request(
+            1,
+            vec![
+                place(1, slot(12, 0), slot(13, 28)),
+                place(1, slot(12, 0), slot(13, 30)),
+            ],
+        ),
+        Some(0xff),
+    );
     assert_eq!(status(&mut steve), 0, "planches posées dans la grille");
 
     // Tricherie : la grille annonce un bloc de diamant
-    let cheat = request(2, vec![vec![12, 1, 1], results("minecraft:diamond_block", 64), consume(slot(13, 28)), consume(slot(13, 30)), place(64, slot(60, 50), slot(12, 5))]);
+    let cheat = request(
+        2,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:diamond_block", 64),
+            consume(slot(13, 28)),
+            consume(slot(13, 30)),
+            place(64, slot(60, 50), slot(12, 5)),
+        ],
+    );
     steve.game(147, &cheat, Some(0xff));
     assert_eq!(status(&mut steve), 1, "résultat inventé refusé");
 
     // Fabrication honnête : 4 bâtons
-    let honest = request(3, vec![vec![12, 1, 1], results("minecraft:stick", 4), consume(slot(13, 28)), consume(slot(13, 30)), place(4, slot(60, 50), slot(12, 5))]);
+    let honest = request(
+        3,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:stick", 4),
+            consume(slot(13, 28)),
+            consume(slot(13, 30)),
+            place(4, slot(60, 50), slot(12, 5)),
+        ],
+    );
     steve.game(147, &honest, Some(0xff));
     assert_eq!(status(&mut steve), 0, "bâtons fabriqués");
     let _ = data.item("stick").unwrap();
@@ -1716,7 +1959,11 @@ fn generated_world_spawns_players_on_dry_land() {
     c.game(8, &[4, 0, 0], Some(0xff));
     let start_game = c.wait_for(11);
     let y = f32::from_le_bytes([start_game[7], start_game[8], start_game[9], start_game[10]]);
-    assert!(y > 62.0 && y < 250.0, "apparition au-dessus de la mer, pas à {}", y);
+    assert!(
+        y > 62.0 && y < 250.0,
+        "apparition au-dessus de la mer, pas à {}",
+        y
+    );
     c.game(69, &[6, 16], Some(0xff));
     let (mut chunks, mut tall) = (0, 0);
     loop {
@@ -1737,8 +1984,14 @@ fn generated_world_spawns_players_on_dry_land() {
         }
     }
     assert_eq!(chunks, 29, "chunks dans un rayon de 3");
-    assert_eq!(tall, chunks, "terrain en relief : plusieurs sous-chunks par chunk");
-    assert!(dir.join("world").join("level.dat").exists(), "graine enregistrée dès la création");
+    assert_eq!(
+        tall, chunks,
+        "terrain en relief : plusieurs sous-chunks par chunk"
+    );
+    assert!(
+        dir.join("world").join("level.dat").exists(),
+        "graine enregistrée dès la création"
+    );
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -1788,7 +2041,12 @@ fn chunks_are_sent_again_when_a_player_comes_back() {
     }
     // Sortis de la zone (oubliés par le jeu), puis de nouveau dedans au retour
     for chunk in [(-1, 2), (-1, -2), (-2, 1), (-3, 0)] {
-        assert!(back.contains(&chunk), "chunk {:?} renvoyé au retour (reçus : {:?})", chunk, back);
+        assert!(
+            back.contains(&chunk),
+            "chunk {:?} renvoyé au retour (reçus : {:?})",
+            chunk,
+            back
+        );
     }
     drop(c);
     stop.store(true, Ordering::Relaxed);
@@ -1866,14 +2124,24 @@ end)
     command(&mut steve, "/aller lobby");
     // Il est replacé, et reçoit le terrain du nouveau monde
     let got = steve.drain_games(Duration::from_millis(700));
-    assert!(got.iter().any(|(id, _)| *id == 19), "replacé dans le nouveau monde");
+    assert!(
+        got.iter().any(|(id, _)| *id == 19),
+        "replacé dans le nouveau monde"
+    );
     let chunks = got.iter().filter(|(id, _)| *id == 58).count();
-    assert!(chunks >= 20, "terrain du nouveau monde envoyé ({} chunks)", chunks);
+    assert!(
+        chunks >= 20,
+        "terrain du nouveau monde envoyé ({} chunks)",
+        chunks
+    );
     command(&mut steve, "/ou");
     expect_text(&mut steve, "monde lobby parmi world,lobby");
     // Alex, resté dans le monde principal, ne le voit plus
     let seen = alex.drain_games(Duration::from_millis(400));
-    assert!(seen.iter().any(|(id, _)| *id == 14), "Steve a disparu de l'écran d'Alex");
+    assert!(
+        seen.iter().any(|(id, _)| *id == 14),
+        "Steve a disparu de l'écran d'Alex"
+    );
     // …mais un message à tous traverse les mondes
     command(&mut alex, "/crier");
     expect_text(&mut steve, "cri de Alex");
@@ -1905,9 +2173,23 @@ end)
     std::thread::sleep(Duration::from_millis(300));
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
-    assert!(dir.join("worlds").join("lobby").join("level.dat").exists() && dir.join("worlds").join("lobby").join("db").join("CURRENT").exists(), "le nouveau monde est enregistré dans worlds/, au format du jeu");
-    let kept = basalt::player::PlayerData::load(&dir, "Steve").unwrap().unwrap();
-    assert_eq!(kept.world, "lobby", "le monde du joueur est enregistré avec lui");
+    assert!(
+        dir.join("worlds").join("lobby").join("level.dat").exists()
+            && dir
+                .join("worlds")
+                .join("lobby")
+                .join("db")
+                .join("CURRENT")
+                .exists(),
+        "le nouveau monde est enregistré dans worlds/, au format du jeu"
+    );
+    let kept = basalt::player::PlayerData::load(&dir, "Steve")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        kept.world, "lobby",
+        "le monde du joueur est enregistré avec lui"
+    );
 
     // Au redémarrage, le monde est rouvert et le joueur y revient
     let (addr, stop, handle) = start(&dir);
@@ -1937,7 +2219,11 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
     let world_dir = dir.join("world");
     // 1. Un monde d'une version précédente : level.nbt, avec un bloc d'or posé
     {
-        let mut old = basalt::world::World::with_generator(Generator::new(Kind::Flat, 0, Palette::new(&|n| data.state_from_spec(n))));
+        let mut old = basalt::world::World::with_generator(Generator::new(
+            Kind::Flat,
+            0,
+            Palette::new(&|n| data.state_from_spec(n)),
+        ));
         old.set(5, -50, 5, state("minecraft:gold_block"));
         old.save(&world_dir).unwrap();
         assert!(world_dir.join("level.nbt").exists());
@@ -1948,7 +2234,8 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
         let store = Store::open(&game_dir, data.table.clone(), false).unwrap();
         let emerald = state("minecraft:emerald_block");
         let mut batch = Batch::new();
-        let (chest_block, sign_block) = (state("minecraft:chest"), state("minecraft:standing_sign"));
+        let (chest_block, sign_block) =
+            (state("minecraft:chest"), state("minecraft:standing_sign"));
         let block = |x: usize, y: i32, z: usize| match (x, y, z) {
             (_, 10, _) => emerald,
             (5, 11, 5) => chest_block,
@@ -1974,9 +2261,29 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
                             ("Name", basalt::nbt::Tag::string("minecraft:diamond_sword")),
                             ("Count", basalt::nbt::Tag::Byte(1)),
                             ("Damage", basalt::nbt::Tag::Short(0)),
-                            ("tag", tag(vec![("Damage", basalt::nbt::Tag::Int(30)), ("ench", basalt::nbt::Tag::List(10, vec![tag(vec![("id", basalt::nbt::Tag::Short(9)), ("lvl", basalt::nbt::Tag::Short(4))])]))])),
+                            (
+                                "tag",
+                                tag(vec![
+                                    ("Damage", basalt::nbt::Tag::Int(30)),
+                                    (
+                                        "ench",
+                                        basalt::nbt::Tag::List(
+                                            10,
+                                            vec![tag(vec![
+                                                ("id", basalt::nbt::Tag::Short(9)),
+                                                ("lvl", basalt::nbt::Tag::Short(4)),
+                                            ])],
+                                        ),
+                                    ),
+                                ]),
+                            ),
                         ]),
-                        tag(vec![("Slot", basalt::nbt::Tag::Byte(13)), ("Name", basalt::nbt::Tag::string("minecraft:apple")), ("Count", basalt::nbt::Tag::Byte(7)), ("Damage", basalt::nbt::Tag::Short(0))]),
+                        tag(vec![
+                            ("Slot", basalt::nbt::Tag::Byte(13)),
+                            ("Name", basalt::nbt::Tag::string("minecraft:apple")),
+                            ("Count", basalt::nbt::Tag::Byte(7)),
+                            ("Damage", basalt::nbt::Tag::Short(0)),
+                        ]),
                     ],
                 ),
             ),
@@ -1986,7 +2293,10 @@ fn worlds_are_saved_the_way_the_game_saves_them() {
             ("x", basalt::nbt::Tag::Int(6)),
             ("y", basalt::nbt::Tag::Int(11)),
             ("z", basalt::nbt::Tag::Int(5)),
-            ("FrontText", tag(vec![("Text", basalt::nbt::Tag::string("Bienvenue\nici"))])),
+            (
+                "FrontText",
+                tag(vec![("Text", basalt::nbt::Tag::string("Bienvenue\nici"))]),
+            ),
         ]);
         let mut both = basalt::nbt::write_le(&chest);
         both.extend_from_slice(&basalt::nbt::write_le(&sign));
@@ -2055,10 +2365,16 @@ end)
     std::thread::sleep(Duration::from_millis(500));
     let mut steve = Client::join(addr, "Steve");
     command(&mut steve, "/lire");
-    expect_text(&mut steve, "ici minecraft:gold_block minecraft:air minecraft:grass_block");
+    expect_text(
+        &mut steve,
+        "ici minecraft:gold_block minecraft:air minecraft:grass_block",
+    );
     // Le monde du jeu : ses blocs enregistrés, et du terrain généré là où il n'a rien
     command(&mut steve, "/jeu");
-    expect_text(&mut steve, "jeu minecraft:emerald_block minecraft:air minecraft:grass_block world");
+    expect_text(
+        &mut steve,
+        "jeu minecraft:emerald_block minecraft:air minecraft:grass_block world",
+    );
     command(&mut steve, "/poser");
     std::thread::sleep(Duration::from_millis(300));
     // On y arrive à son point d'apparition, celui de level.dat
@@ -2072,51 +2388,131 @@ end)
     handle.join().unwrap();
 
     // Sur le disque : le format du jeu, et l'ancien fichier mis de côté
-    assert!(world_dir.join("level.dat").exists() && world_dir.join("levelname.txt").exists() && world_dir.join("db").join("CURRENT").exists());
-    assert!(!world_dir.join("level.nbt").exists() && world_dir.join("level.nbt.ancien").exists(), "l'ancien fichier est converti puis mis de côté");
+    assert!(
+        world_dir.join("level.dat").exists()
+            && world_dir.join("levelname.txt").exists()
+            && world_dir.join("db").join("CURRENT").exists()
+    );
+    assert!(
+        !world_dir.join("level.nbt").exists() && world_dir.join("level.nbt.ancien").exists(),
+        "l'ancien fichier est converti puis mis de côté"
+    );
     let read = |dir: &std::path::Path, native: bool, at: (usize, i32, usize)| {
         let store = Store::open(dir, data.table.clone(), native).unwrap();
         let stored = store.load(0, 0).expect("chunk enregistré");
         let mut column = Column::from_blocks(&vec![air; 256 * 384], air, Biome::Plains);
         stored.apply(&mut column, air);
-        data.block_name(column.get(at.0, at.1, at.2)).unwrap_or("?").to_string()
+        data.block_name(column.get(at.0, at.1, at.2))
+            .unwrap_or("?")
+            .to_string()
     };
     assert_eq!(read(&world_dir, true, (5, -50, 5)), "minecraft:gold_block");
-    assert_eq!(read(&world_dir, true, (6, -50, 5)), "minecraft:diamond_block");
-    assert_eq!(read(&world_dir, true, (0, -61, 0)), "minecraft:grass_block", "le chunk est enregistré entier, terrain compris");
+    assert_eq!(
+        read(&world_dir, true, (6, -50, 5)),
+        "minecraft:diamond_block"
+    );
+    assert_eq!(
+        read(&world_dir, true, (0, -61, 0)),
+        "minecraft:grass_block",
+        "le chunk est enregistré entier, terrain compris"
+    );
     assert_eq!(read(&game_dir, false, (3, 11, 3)), "minecraft:torch");
-    assert_eq!(read(&game_dir, false, (9, 10, 9)), "minecraft:emerald_block", "le reste du chunk du jeu est intact");
-    let level = basalt::world::mojang::read_level(&game_dir).unwrap().unwrap();
+    assert_eq!(
+        read(&game_dir, false, (9, 10, 9)),
+        "minecraft:emerald_block",
+        "le reste du chunk du jeu est intact"
+    );
+    let level = basalt::world::mojang::read_level(&game_dir)
+        .unwrap()
+        .unwrap();
     assert!(level.get("BasaltGenerator").is_none() && level.str_of("LevelName") == Some("jeu"));
     // L'heure arrêtée du monde du jeu, sa pluie et ses règles sont restées celles du jeu
     let number = |key: &str| level.get(key).and_then(|t| t.as_i64());
-    assert_eq!((number("Time"), number("dodaylightcycle"), number("doweathercycle")), (Some(18_000), Some(0), Some(1)));
+    assert_eq!(
+        (
+            number("Time"),
+            number("dodaylightcycle"),
+            number("doweathercycle")
+        ),
+        (Some(18_000), Some(0), Some(1))
+    );
     assert_eq!(level.get("rainLevel").and_then(|t| t.as_f32()), Some(1.0));
-    assert!(number("rainTime").map(|t| (490_000..=500_000).contains(&t)).unwrap_or(false), "la pluie garde sa durée restante : {:?}", number("rainTime"));
-    assert!(!game_dir.join("time.txt").exists() && !game_dir.join("weather.txt").exists() && !game_dir.join("tiles.nbt").exists(), "plus de fichiers à part : tout est dans level.dat et db/");
+    assert!(
+        number("rainTime")
+            .map(|t| (490_000..=500_000).contains(&t))
+            .unwrap_or(false),
+        "la pluie garde sa durée restante : {:?}",
+        number("rainTime")
+    );
+    assert!(
+        !game_dir.join("time.txt").exists()
+            && !game_dir.join("weather.txt").exists()
+            && !game_dir.join("tiles.nbt").exists(),
+        "plus de fichiers à part : tout est dans level.dat et db/"
+    );
     // Le coffre et le panneau du jeu sont toujours dans la base, au format du jeu ; le coffre
     // que le plugin a rempli dans le monde principal y est aussi
-    let tiles = |dir: &std::path::Path| -> Vec<basalt::nbt::Tag> { Store::open(dir, data.table.clone(), true).unwrap().block_entities().into_iter().flat_map(|(_, e)| e).collect() };
+    let tiles = |dir: &std::path::Path| -> Vec<basalt::nbt::Tag> {
+        Store::open(dir, data.table.clone(), true)
+            .unwrap()
+            .block_entities()
+            .into_iter()
+            .flat_map(|(_, e)| e)
+            .collect()
+    };
     let game_tiles = tiles(&game_dir);
-    let chest = game_tiles.iter().find(|t| t.str_of("id") == Some("Chest")).expect("coffre du jeu gardé");
+    let chest = game_tiles
+        .iter()
+        .find(|t| t.str_of("id") == Some("Chest"))
+        .expect("coffre du jeu gardé");
     let items = chest.get("Items").and_then(|t| t.as_list()).unwrap();
-    let sword = items.iter().find(|i| i.str_of("Name") == Some("minecraft:diamond_sword")).expect("épée gardée");
+    let sword = items
+        .iter()
+        .find(|i| i.str_of("Name") == Some("minecraft:diamond_sword"))
+        .expect("épée gardée");
     let in_tag = sword.get("tag").unwrap();
-    assert_eq!(in_tag.get("Damage").and_then(|t| t.as_i64()), Some(30), "usure gardée");
+    assert_eq!(
+        in_tag.get("Damage").and_then(|t| t.as_i64()),
+        Some(30),
+        "usure gardée"
+    );
     let ench = &in_tag.get("ench").and_then(|t| t.as_list()).unwrap()[0];
-    assert_eq!((ench.get("id").and_then(|t| t.as_i64()), ench.get("lvl").and_then(|t| t.as_i64())), (Some(9), Some(4)), "enchantement gardé");
-    assert!(items.iter().any(|i| i.str_of("Name") == Some("minecraft:apple") && i.get("Count").and_then(|t| t.as_i64()) == Some(7) && i.get("Slot").and_then(|t| t.as_i64()) == Some(13)));
-    let sign = game_tiles.iter().find(|t| t.str_of("id") == Some("Sign")).expect("panneau du jeu gardé");
-    assert_eq!(sign.get("FrontText").and_then(|f| f.str_of("Text")), Some("Bienvenue\nici"));
+    assert_eq!(
+        (
+            ench.get("id").and_then(|t| t.as_i64()),
+            ench.get("lvl").and_then(|t| t.as_i64())
+        ),
+        (Some(9), Some(4)),
+        "enchantement gardé"
+    );
+    assert!(items
+        .iter()
+        .any(|i| i.str_of("Name") == Some("minecraft:apple")
+            && i.get("Count").and_then(|t| t.as_i64()) == Some(7)
+            && i.get("Slot").and_then(|t| t.as_i64()) == Some(13)));
+    let sign = game_tiles
+        .iter()
+        .find(|t| t.str_of("id") == Some("Sign"))
+        .expect("panneau du jeu gardé");
+    assert_eq!(
+        sign.get("FrontText").and_then(|f| f.str_of("Text")),
+        Some("Bienvenue\nici")
+    );
 
     // Au redémarrage, tout est relu depuis la base
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut steve = Client::join(addr, "Steve");
     command(&mut steve, "/lire");
-    expect_text(&mut steve, "ici minecraft:gold_block minecraft:diamond_block minecraft:grass_block");
+    expect_text(
+        &mut steve,
+        "ici minecraft:gold_block minecraft:diamond_block minecraft:grass_block",
+    );
     command(&mut steve, "/jeu");
-    expect_text(&mut steve, "jeu minecraft:emerald_block minecraft:torch minecraft:grass_block jeu");
+    expect_text(
+        &mut steve,
+        "jeu minecraft:emerald_block minecraft:torch minecraft:grass_block jeu",
+    );
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -2162,22 +2558,54 @@ fn a_game_world_keeps_its_nether_and_its_animals() {
         let over = Store::open(&game_dir, data.table.clone(), false).unwrap();
         let nether = Store::open_dimension(&game_dir, 1, data.table.clone(), false).unwrap();
         let mut batch = Batch::new();
-        over.encode(0, 0, &|_, y, _| if y == 10 { emerald } else { air }, &|_, _, _| false, &|_, _, _, _| 1, &mut batch);
-        nether.encode(0, 0, &|_, y, _| if y <= 30 { rack } else { air }, &|_, _, _| false, &|_, _, _, _| 8, &mut batch);
+        over.encode(
+            0,
+            0,
+            &|_, y, _| if y == 10 { emerald } else { air },
+            &|_, _, _| false,
+            &|_, _, _, _| 1,
+            &mut batch,
+        );
+        nether.encode(
+            0,
+            0,
+            &|_, y, _| if y <= 30 { rack } else { air },
+            &|_, _, _| false,
+            &|_, _, _, _| 8,
+            &mut batch,
+        );
         let actor = |kind: &str, pos: (f32, f32, f32), dimension: i32| {
             basalt::nbt::write_le(&Tag::compound(vec![
                 ("identifier", Tag::string(kind)),
-                ("Pos", Tag::List(5, vec![Tag::Float(pos.0), Tag::Float(pos.1), Tag::Float(pos.2)])),
-                ("Rotation", Tag::List(5, vec![Tag::Float(90.0), Tag::Float(0.0)])),
+                (
+                    "Pos",
+                    Tag::List(
+                        5,
+                        vec![Tag::Float(pos.0), Tag::Float(pos.1), Tag::Float(pos.2)],
+                    ),
+                ),
+                (
+                    "Rotation",
+                    Tag::List(5, vec![Tag::Float(90.0), Tag::Float(0.0)]),
+                ),
                 ("Color", Tag::Byte(14)),
                 ("LastDimensionId", Tag::Int(dimension)),
             ]))
         };
-        batch.push((prefixed(&sheep_id), Some(actor("minecraft:sheep", (8.5, 11.0, 8.5), 0))));
+        batch.push((
+            prefixed(&sheep_id),
+            Some(actor("minecraft:sheep", (8.5, 11.0, 8.5), 0)),
+        ));
         // (un cadre : Basalt ne le gère pas, il reste tel quel)
-        batch.push((prefixed(&frame_id), Some(actor("minecraft:painting", (2.5, 12.0, 2.5), 0))));
+        batch.push((
+            prefixed(&frame_id),
+            Some(actor("minecraft:painting", (2.5, 12.0, 2.5), 0)),
+        ));
         batch.push((digp(0), Some([sheep_id, frame_id].concat())));
-        batch.push((prefixed(&ghast_id), Some(actor("minecraft:ghast", (8.5, 40.0, 8.5), 1))));
+        batch.push((
+            prefixed(&ghast_id),
+            Some(actor("minecraft:ghast", (8.5, 40.0, 8.5), 1)),
+        ));
         batch.push((digp(1), Some(ghast_id.to_vec())));
         over.write(batch).unwrap();
         let level = Tag::compound(vec![
@@ -2231,7 +2659,10 @@ server.command("aller", "va dans le monde du jeu", function(args, joueur) joueur
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let nether_dir = dir.join("worlds").join("jeu_nether");
-    assert!(nether_dir.join("level.dat").exists(), "le Nether du jeu devient un monde de Basalt");
+    assert!(
+        nether_dir.join("level.dat").exists(),
+        "le Nether du jeu devient un monde de Basalt"
+    );
     // Second démarrage : le Nether s'ouvre avec les autres mondes
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
@@ -2249,29 +2680,83 @@ server.command("aller", "va dans le monde du jeu", function(args, joueur) joueur
     handle.join().unwrap();
 
     // Le Nether est un monde de Basalt sans base à lui : il écrit dans celle du jeu
-    let level = basalt::world::mojang::read_level(&nether_dir).unwrap().unwrap();
-    assert_eq!((level.str_of("BasaltLinkedWorld"), level.get("BasaltDimension").and_then(|t| t.as_i64())), (Some("jeu"), Some(1)));
+    let level = basalt::world::mojang::read_level(&nether_dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            level.str_of("BasaltLinkedWorld"),
+            level.get("BasaltDimension").and_then(|t| t.as_i64())
+        ),
+        (Some("jeu"), Some(1))
+    );
     assert!(!nether_dir.join("db").exists(), "pas de copie de la base");
     let nether = Store::open_dimension(&game_dir, 1, data.table.clone(), false).unwrap();
     let mut column = Column::from_blocks(&vec![air; 256 * 384], air, Biome::Plains);
-    nether.load(0, 0).expect("chunk du Nether").apply(&mut column, air);
-    assert_eq!(data.block_name(column.get(4, 31, 4)), Some("minecraft:glowstone"), "le bloc posé dans le Nether est dans la base du jeu");
-    assert_eq!(data.block_name(column.get(3, 30, 3)), Some("minecraft:netherrack"));
+    nether
+        .load(0, 0)
+        .expect("chunk du Nether")
+        .apply(&mut column, air);
+    assert_eq!(
+        data.block_name(column.get(4, 31, 4)),
+        Some("minecraft:glowstone"),
+        "le bloc posé dans le Nether est dans la base du jeu"
+    );
+    assert_eq!(
+        data.block_name(column.get(3, 30, 3)),
+        Some("minecraft:netherrack")
+    );
     // Les animaux : le mouton repris est réécrit par Basalt à la place de l'original, le cadre
     // reste ; le ghast est repris dans le monde du Nether, pas dans le monde normal
     let over = Store::open(&game_dir, data.table.clone(), false).unwrap();
     let kinds = |s: &Store| {
-        let mut k: Vec<(bool, String)> = s.actors_with_keys().into_iter().map(|(id, t)| (id.map(|i| i[..4] == basalt::world::mojang::ACTOR_MARK.to_be_bytes()).unwrap_or(false), t.str_of("identifier").unwrap_or("?").to_string())).collect();
+        let mut k: Vec<(bool, String)> = s
+            .actors_with_keys()
+            .into_iter()
+            .map(|(id, t)| {
+                (
+                    id.map(|i| i[..4] == basalt::world::mojang::ACTOR_MARK.to_be_bytes())
+                        .unwrap_or(false),
+                    t.str_of("identifier").unwrap_or("?").to_string(),
+                )
+            })
+            .collect();
         k.sort();
         k
     };
-    assert_eq!(kinds(&over), [(false, "minecraft:painting".to_string()), (true, "minecraft:sheep".to_string())]);
-    assert!(over.raw(&prefixed(&sheep_id)).is_none(), "l'original du mouton a laissé la place");
+    assert_eq!(
+        kinds(&over),
+        [
+            (false, "minecraft:painting".to_string()),
+            (true, "minecraft:sheep".to_string())
+        ]
+    );
+    assert!(
+        over.raw(&prefixed(&sheep_id)).is_none(),
+        "l'original du mouton a laissé la place"
+    );
     assert!(over.raw(&prefixed(&frame_id)).is_some());
-    let sheep = over.actors().into_iter().find(|t| t.str_of("identifier") == Some("minecraft:sheep")).unwrap();
-    assert_eq!(sheep.get("Color").and_then(|t| t.as_i64()), Some(14), "le mouton rouge reste rouge");
-    assert_eq!(kinds(&nether).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), ["minecraft:ghast"]);
-    assert!(game_dir.join("entities").join("reprises.bin").exists() && nether_dir.join("entities").join("reprises.bin").exists());
+    let sheep = over
+        .actors()
+        .into_iter()
+        .find(|t| t.str_of("identifier") == Some("minecraft:sheep"))
+        .unwrap();
+    assert_eq!(
+        sheep.get("Color").and_then(|t| t.as_i64()),
+        Some(14),
+        "le mouton rouge reste rouge"
+    );
+    assert_eq!(
+        kinds(&nether)
+            .into_iter()
+            .map(|(_, k)| k)
+            .collect::<Vec<_>>(),
+        ["minecraft:ghast"]
+    );
+    assert!(
+        game_dir.join("entities").join("reprises.bin").exists()
+            && nether_dir.join("entities").join("reprises.bin").exists()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2306,9 +2791,15 @@ fn locate_answers_in_the_chat() {
     command(&mut steve, "/locate biome desert");
     expect(&mut steve, "Le biome desert le plus proche");
     command(&mut steve, "/locate structure trial_chambers");
-    expect(&mut steve, "Les chambres des épreuves les plus proches se trouvent en");
+    expect(
+        &mut steve,
+        "Les chambres des épreuves les plus proches se trouvent en",
+    );
     command(&mut steve, "/locate structure monument");
-    expect(&mut steve, "Le monument océanique le plus proche se trouve en");
+    expect(
+        &mut steve,
+        "Le monument océanique le plus proche se trouve en",
+    );
     command(&mut steve, "/locate structure fortress");
     expect(&mut steve, "se cherchent depuis le Nether");
     drop(steve);
@@ -2328,7 +2819,11 @@ fn a_plugin_generator_shapes_the_world() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Archipel").join("src").join("generators")).unwrap();
     for f in ["plugin.yml", "src/main.lua", "src/generators/archipel.lua"] {
-        std::fs::copy(format!("{}/plugins/Archipel/{}", env!("CARGO_MANIFEST_DIR"), f), dir.join("Archipel").join(f)).unwrap();
+        std::fs::copy(
+            format!("{}/plugins/Archipel/{}", env!("CARGO_MANIFEST_DIR"), f),
+            dir.join("Archipel").join(f),
+        )
+        .unwrap();
     }
     std::fs::write(dir.join("terrain-type"), "plugin:archipel").unwrap();
     let (addr, stop, handle) = start(&dir);
@@ -2359,7 +2854,9 @@ fn a_plugin_generator_shapes_the_world() {
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
-    let level = basalt::world::mojang::read_level(&dir.join("world")).unwrap().unwrap();
+    let level = basalt::world::mojang::read_level(&dir.join("world"))
+        .unwrap()
+        .unwrap();
     assert_eq!(level.str_of("BasaltGenerator"), Some("plugin:archipel"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2372,7 +2869,11 @@ fn plugin_npcs_appear_walk_and_disappear() {
     let _ = std::fs::remove_dir_all(&dir);
     let plugin = dir.join("Pnj");
     std::fs::create_dir_all(plugin.join("src")).unwrap();
-    std::fs::write(plugin.join("plugin.yml"), "name: Pnj\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
+    std::fs::write(
+        plugin.join("plugin.yml"),
+        "name: Pnj\nversion: 1.0.0\nmain: main.lua\napi: 1\n",
+    )
+    .unwrap();
     std::fs::write(
         plugin.join("src").join("main.lua"),
         r#"
@@ -2441,7 +2942,9 @@ end)
 #[test]
 #[ignore]
 fn bots_plugin() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins").join("Bots");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("plugins")
+        .join("Bots");
     if !source.join("plugin.yml").is_file() {
         return;
     }
@@ -2484,7 +2987,9 @@ fn bots_plugin() {
 #[test]
 #[ignore]
 fn bots_cost() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins").join("Bots");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("plugins")
+        .join("Bots");
     if !source.join("plugin.yml").is_file() {
         return;
     }
@@ -2509,7 +3014,11 @@ fn bots_cost() {
     while started.elapsed() < Duration::from_secs(20) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    for line in basalt::timings::report(&[]).unwrap_or_default().lines().filter(|l| l.contains("PNJ") || l.contains("Tick complet")) {
+    for line in basalt::timings::report(&[])
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains("PNJ") || l.contains("Tick complet"))
+    {
         eprintln!("{}", line);
     }
     drop(steve);
@@ -2579,14 +3088,22 @@ fn animals_appear_and_wander() {
     while (animal.is_none() || !moved) && started.elapsed() < Duration::from_secs(90) {
         // Un chunk sur dix reçoit un troupeau : si le hasard n'en a mis aucun autour du point
         // d'apparition, Steve marche vers des chunks neufs (demi-bloc par demi-bloc)
-        if animal.is_none() && started.elapsed() > Duration::from_secs(8) && last_step.elapsed() >= Duration::from_millis(100) {
+        if animal.is_none()
+            && started.elapsed() > Duration::from_secs(8)
+            && last_step.elapsed() >= Duration::from_millis(100)
+        {
             last_step = std::time::Instant::now();
             x += 0.5;
             steve.walk_to(x, 0.5);
         }
         if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
             if id == 13 {
-                for kind in ["minecraft:cow", "minecraft:pig", "minecraft:sheep", "minecraft:chicken"] {
+                for kind in [
+                    "minecraft:cow",
+                    "minecraft:pig",
+                    "minecraft:sheep",
+                    "minecraft:chicken",
+                ] {
                     if body.windows(kind.len()).any(|w| w == kind.as_bytes()) {
                         animal = Some(body[0]);
                     }
@@ -2609,7 +3126,11 @@ fn animals_appear_and_wander() {
         .filter_map(|e| e.ok())
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .collect();
-    assert!(saved.contains("minecraft:") && saved.contains("\"populated\""), "{}", &saved[..saved.len().min(200)]);
+    assert!(
+        saved.contains("minecraft:") && saved.contains("\"populated\""),
+        "{}",
+        &saved[..saved.len().min(200)]
+    );
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut alex = Client::join(addr, "Alex");
@@ -2691,10 +3212,16 @@ fn old_mobs_file_is_converted() {
     let _ = handle.join();
     let world = dir.join("world");
     assert!(!world.join("mobs.json").exists() && world.join("mobs.json.ancien").exists());
-    let far = std::fs::read_to_string(world.join("entities").join("r.9.9.json")).expect("région du cochon");
+    let far = std::fs::read_to_string(world.join("entities").join("r.9.9.json"))
+        .expect("région du cochon");
     assert!(far.contains("minecraft:pig"), "{}", far);
-    let near = std::fs::read_to_string(world.join("entities").join("r.0.0.json")).expect("région de le lapin");
-    assert!(near.contains("minecraft:rabbit") && near.contains("\"0,0\""), "{}", near);
+    let near = std::fs::read_to_string(world.join("entities").join("r.0.0.json"))
+        .expect("région de le lapin");
+    assert!(
+        near.contains("minecraft:rabbit") && near.contains("\"0,0\""),
+        "{}",
+        near
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2719,18 +3246,44 @@ fn summon_makes_an_animal_appear() {
         let started = std::time::Instant::now();
         while !(said && shown) && started.elapsed() < Duration::from_secs(10) {
             if let Some((id, body)) = c.poll_game(Duration::from_millis(300)) {
-                said |= id == 9 && text.map(|t| String::from_utf8_lossy(&body).contains(t)).unwrap_or(false);
-                shown |= id == 13 && kind.map(|k| body.windows(k.len()).any(|w| w == k)).unwrap_or(false);
+                said |= id == 9
+                    && text
+                        .map(|t| String::from_utf8_lossy(&body).contains(t))
+                        .unwrap_or(false);
+                shown |= id == 13
+                    && kind
+                        .map(|k| body.windows(k.len()).any(|w| w == k))
+                        .unwrap_or(false);
             }
         }
         (said, shown)
     };
-    command(&mut steve, "/summon minecraft:horse ~2 ~ ~2 minecraft:entity_born");
-    assert_eq!(wait_for(&mut steve, Some("Objet invoqué : horse"), Some(b"minecraft:horse")), (true, true));
+    command(
+        &mut steve,
+        "/summon minecraft:horse ~2 ~ ~2 minecraft:entity_born",
+    );
+    assert_eq!(
+        wait_for(
+            &mut steve,
+            Some("Objet invoqué : horse"),
+            Some(b"minecraft:horse")
+        ),
+        (true, true)
+    );
     command(&mut steve, "/summon mooshroom");
-    assert_eq!(wait_for(&mut steve, Some("Objet invoqué : mooshroom"), Some(b"minecraft:mooshroom")), (true, true));
+    assert_eq!(
+        wait_for(
+            &mut steve,
+            Some("Objet invoqué : mooshroom"),
+            Some(b"minecraft:mooshroom")
+        ),
+        (true, true)
+    );
     command(&mut steve, "/summon licorne");
-    assert_eq!(wait_for(&mut steve, Some("ne sait pas encore"), None), (true, true));
+    assert_eq!(
+        wait_for(&mut steve, Some("ne sait pas encore"), None),
+        (true, true)
+    );
     // En selle : un clic droit sur un âne adulte, main vide, le lie au joueur (SetActorLink,
     // type 1) ; « descendre » (Interact, action 3) le délie (type 0)
     command(&mut steve, "/summon donkey ~-2 ~ ~-2");
@@ -2757,8 +3310,17 @@ fn summon_makes_an_animal_appear() {
         None
     };
     let on = link(&mut steve).expect("lien de monture reçu");
-    assert_eq!((on[0], on[2]), (donkey * 2, 1), "monture, puis type « cavalier » : {:?}", on);
-    steve.game(33, &[3, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert_eq!(
+        (on[0], on[2]),
+        (donkey * 2, 1),
+        "monture, puis type « cavalier » : {:?}",
+        on
+    );
+    steve.game(
+        33,
+        &[3, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        Some(0xff),
+    );
     let off = link(&mut steve).expect("lien retiré à la descente");
     assert_eq!(off[2], 0, "type « retiré » : {:?}", off);
     // Laisse : une vache attachée au joueur (données « tenue par » mises à jour), puis
@@ -2792,7 +3354,10 @@ fn summon_makes_an_animal_appear() {
         }
         false
     };
-    assert!(wait(&mut steve, 39, cow), "la vache est tenue en laisse (données mises à jour)");
+    assert!(
+        wait(&mut steve, 39, cow),
+        "la vache est tenue en laisse (données mises à jour)"
+    );
     steve.game(30, &click, Some(0xff));
     assert!(wait(&mut steve, 39, cow), "détachée");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2855,18 +3420,32 @@ fn leaving_while_riding_keeps_player_data() {
     // Puis il part (son jeu le fait d'abord descendre, comme en vrai)
     steve.walk_to(3.5, 3.5);
     std::thread::sleep(Duration::from_millis(300));
-    steve.game(33, &[3, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    steve.game(
+        33,
+        &[3, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        Some(0xff),
+    );
     std::thread::sleep(Duration::from_millis(200));
     steve.send(&[0x15]);
     std::thread::sleep(Duration::from_millis(1500));
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
-    let saved = basalt::player::PlayerData::load(&dir, "Steve").expect("fichier lisible").expect("Steve enregistré");
+    let saved = basalt::player::PlayerData::load(&dir, "Steve")
+        .expect("fichier lisible")
+        .expect("Steve enregistré");
     // Debout à la place de l'âne (invoqué en -1,5 ; -60 ; -1,5, il a pu faire quelques pas
     // avant qu'on monte), pas là où son jeu le disait (3,5 ; 3,5)
     let p = saved.human.pos;
-    assert!((p.0 + 1.5).abs() < 2.0 && (p.2 + 1.5).abs() < 2.0 && (p.1 - (-60.0 + 1.62)).abs() < 0.6, "position enregistrée : {:?}", p);
-    assert!(saved.items.iter().any(|i| i.2.contains("diamond")), "ses objets sont gardés : {:?}", saved.items);
+    assert!(
+        (p.0 + 1.5).abs() < 2.0 && (p.2 + 1.5).abs() < 2.0 && (p.1 - (-60.0 + 1.62)).abs() < 0.6,
+        "position enregistrée : {:?}",
+        p
+    );
+    assert!(
+        saved.items.iter().any(|i| i.2.contains("diamond")),
+        "ses objets sont gardés : {:?}",
+        saved.items
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2916,13 +3495,24 @@ fn tamed_horses_have_a_foal() {
         }
     }
     assert!(foal, "un poulain est né");
-    assert!(orb, "l'éleveur gagne de l'expérience (une orbe tombe à la naissance)");
+    assert!(
+        orb,
+        "l'éleveur gagne de l'expérience (une orbe tombe à la naissance)"
+    );
     // Né apprivoisé : enregistré comme tel à l'arrêt
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
-    let saved: String = std::fs::read_dir(dir.join("world").join("entities")).unwrap().filter_map(|e| e.ok()).filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+    let saved: String = std::fs::read_dir(dir.join("world").join("entities"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect();
     let tamed = saved.matches("\"tamed\":true").count();
-    assert_eq!(tamed, 3, "les deux parents et le poulain sont apprivoisés : {}", saved);
+    assert_eq!(
+        tamed, 3,
+        "les deux parents et le poulain sont apprivoisés : {}",
+        saved
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2959,7 +3549,11 @@ fn horses_tamed_by_riding_have_a_foal() {
     let mut last_step = std::time::Instant::now();
     // Écoute un moment (et continue d'envoyer ses mouvements, sinon le serveur le croit figé) ;
     // rend les événements reçus (cheval, numéro)
-    let mut listen = |c: &mut Client, ms: u64, seen: &mut std::collections::HashMap<u8, (f32, f32)>, horses: &mut Vec<u8>, here: (f32, f32)| {
+    let mut listen = |c: &mut Client,
+                      ms: u64,
+                      seen: &mut std::collections::HashMap<u8, (f32, f32)>,
+                      horses: &mut Vec<u8>,
+                      here: (f32, f32)| {
         let mut events = Vec::new();
         let started = std::time::Instant::now();
         while started.elapsed() < Duration::from_millis(ms) {
@@ -2970,7 +3564,9 @@ fn horses_tamed_by_riding_have_a_foal() {
                     }
                 }
                 Some((18, body)) => {
-                    let f = |i: usize| f32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
+                    let f = |i: usize| {
+                        f32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]])
+                    };
                     seen.insert(body[0], (f(2), f(10)));
                 }
                 Some((27, body)) if body.len() > 1 => events.push((body[0], body[1])),
@@ -3031,9 +3627,19 @@ fn horses_tamed_by_riding_have_a_foal() {
     let (x, z) = seen.get(&wild).copied().unwrap_or((2.5, 2.5));
     here = (x + 1.0, z);
     steve.walk_to(here.0, here.1);
-    command(&mut steve, &format!("/summon horse {:.1} -60 {:.1} minecraft:on_tame", x + 1.5, z));
+    command(
+        &mut steve,
+        &format!(
+            "/summon horse {:.1} -60 {:.1} minecraft:on_tame",
+            x + 1.5,
+            z
+        ),
+    );
     listen(&mut steve, 1500, &mut seen, &mut horses, here);
-    let other = *horses.iter().find(|h| **h != wild).expect("second cheval montré");
+    let other = *horses
+        .iter()
+        .find(|h| **h != wild)
+        .expect("second cheval montré");
     command(&mut steve, "/give @s golden_carrot 4");
     for h in [wild, other] {
         click(&mut steve, h);
@@ -3142,12 +3748,23 @@ fn animals_float_and_zombies_sink() {
     }
     assert!(cow.is_some() && zombie.is_some(), "vache et zombie montrés");
     let zombie_last = zombie_y.last().copied().unwrap_or(-54.0);
-    assert!(zombie_last < -59.5, "le zombie a coulé et reste au fond, tête sous l'eau (y = {})", zombie_last);
+    assert!(
+        zombie_last < -59.5,
+        "le zombie a coulé et reste au fond, tête sous l'eau (y = {})",
+        zombie_last
+    );
     // (surface à -54 ; une vache mesure 1,3 bloc : plus de la moitié sous l'eau, la tête dehors.
     // Elle peut ensuite nager jusqu'au bord et s'y hisser.)
     let lowest = cow_y.iter().cloned().fold(f32::MAX, f32::min);
-    let floating = cow_y.iter().filter(|y| (-54.95..=-54.5).contains(*y)).count();
-    assert!(lowest > -55.0, "la vache ne coule pas (au plus bas : {})", lowest);
+    let floating = cow_y
+        .iter()
+        .filter(|y| (-54.95..=-54.5).contains(*y))
+        .count();
+    assert!(
+        lowest > -55.0,
+        "la vache ne coule pas (au plus bas : {})",
+        lowest
+    );
     assert!(floating >= 15, "la vache flotte le corps dans l'eau, pas posée sur la surface ({} positions à cette profondeur : {:?})", floating, cow_y);
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
@@ -3208,7 +3825,11 @@ fn donkey_chest_and_dyed_sheep() {
     click(&mut steve, sheep);
     let data = wait(&mut steve, 39).expect("données du mouton mises à jour");
     assert_eq!(data[0], sheep);
-    assert!(data.windows(4).any(|w| w == [3, 0, 0, 14]), "couleur 14 (rouge) : {:?}", data);
+    assert!(
+        data.windows(4).any(|w| w == [3, 0, 0, 14]),
+        "couleur 14 (rouge) : {:?}",
+        data
+    );
     // Âne apprivoisé, coffre sur le dos
     std::thread::sleep(Duration::from_millis(1200));
     command(&mut steve, "/clear @s");
@@ -3219,21 +3840,41 @@ fn donkey_chest_and_dyed_sheep() {
     command(&mut steve, "/give @s chest");
     std::thread::sleep(Duration::from_millis(800));
     click(&mut steve, donkey);
-    assert!(wait(&mut steve, 39).is_some(), "coffre posé (indicateurs mis à jour)");
+    assert!(
+        wait(&mut steve, 39).is_some(),
+        "coffre posé (indicateurs mis à jour)"
+    );
     // En selle (main vide), puis la touche d'inventaire
     std::thread::sleep(Duration::from_millis(1200));
     command(&mut steve, "/clear @s");
     std::thread::sleep(Duration::from_millis(800));
     click(&mut steve, donkey);
     assert!(wait(&mut steve, 41).is_some(), "en selle");
-    steve.game(33, &[6, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    steve.game(
+        33,
+        &[6, donkey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        Some(0xff),
+    );
     // Comme le jeu officiel : le paquet des cases d'équipement ouvre l'écran à lui seul
     let equip = wait(&mut steve, 81).expect("cases d'équipement envoyées");
-    assert_eq!((equip[0], equip[1]), (2, 12), "fenêtre 2, écran de monture : {:?}", &equip[..4]);
-    assert!(equip.windows(16).any(|w| w == b"minecraft:saddle"), "la selle parmi les objets acceptés");
+    assert_eq!(
+        (equip[0], equip[1]),
+        (2, 12),
+        "fenêtre 2, écran de monture : {:?}",
+        &equip[..4]
+    );
+    assert!(
+        equip.windows(16).any(|w| w == b"minecraft:saddle"),
+        "la selle parmi les objets acceptés"
+    );
     // Âne avec coffre : une seule liste, la selle en case 0 puis les 15 cases du coffre
     let content = wait(&mut steve, 49).expect("contenu envoyé");
-    assert_eq!((content[0], content[1]), (2, 16), "selle et 15 cases de coffre : {:?}", &content[..4]);
+    assert_eq!(
+        (content[0], content[1]),
+        (2, 16),
+        "selle et 15 cases de coffre : {:?}",
+        &content[..4]
+    );
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3273,17 +3914,37 @@ pcall(server.items.create, "minecraft:faux", { name = "Refusé" })
     // Le bloc du plugin est déclaré dans l'entrée dans le monde, avec son image
     let start_game = c.wait_for(11);
     let declared = |needle: &[u8]| start_game.windows(needle.len()).any(|w| w == needle);
-    assert!(declared(b"e2e:minerai") && declared(b"minecraft:material_instances") && declared(b"diamond_block") && declared(b"vanilla_block_data"), "bloc du plugin absent de StartGame");
+    assert!(
+        declared(b"e2e:minerai")
+            && declared(b"minecraft:material_instances")
+            && declared(b"diamond_block")
+            && declared(b"vanilla_block_data"),
+        "bloc du plugin absent de StartGame"
+    );
     // Les blocs à états déclarent leur propriété et une condition par état
-    assert!(declared(b"basalt:stage") && declared(b"basalt:axis") && declared(b"q.block_state('basalt:axis') == 2") && declared(b"minecraft:transformation"));
+    assert!(
+        declared(b"basalt:stage")
+            && declared(b"basalt:axis")
+            && declared(b"q.block_state('basalt:axis') == 2")
+            && declared(b"minecraft:transformation")
+    );
     let registry = c.wait_for(162);
     let has = |needle: &[u8]| registry.windows(needle.len()).any(|w| w == needle);
-    assert!(has(b"e2e:minerai"), "l'objet qui pose le bloc manque à la liste");
+    assert!(
+        has(b"e2e:minerai"),
+        "l'objet qui pose le bloc manque à la liste"
+    );
     // Les objets du jeu sont toujours là, ceux du plugin les suivent avec leurs composants
     assert!(has(b"minecraft:apple"), "la liste du jeu a disparu");
-    assert!(has(b"e2e:rubis") && has(b"Rubis du test") && has(b"emerald"), "objet du plugin absent de la liste");
+    assert!(
+        has(b"e2e:rubis") && has(b"Rubis du test") && has(b"emerald"),
+        "objet du plugin absent de la liste"
+    );
     assert!(has(b"e2e:galette") && has(b"minecraft:food") && has(b"nutrition"));
-    assert!(!has(b"minecraft:faux"), "un plugin ne crée rien sous le nom du jeu");
+    assert!(
+        !has(b"minecraft:faux"),
+        "un plugin ne crée rien sous le nom du jeu"
+    );
     // Le nombre en tête compte les nouveaux venus
     let mut pos = 0;
     let count = read_varu32(&registry, &mut pos).unwrap();
@@ -3292,14 +3953,24 @@ pcall(server.items.create, "minecraft:faux", { name = "Refusé" })
     c.game(69, &[8, 16], Some(0xff));
     let menu = c.wait_for(145);
     let has = |needle: &[u8]| menu.windows(needle.len()).any(|w| w == needle);
-    assert!(has(b"itemGroup.name.planks") && has(b"Gemmes du test"), "groupe du plugin absent du menu créatif");
+    assert!(
+        has(b"itemGroup.name.planks") && has(b"Gemmes du test"),
+        "groupe du plugin absent du menu créatif"
+    );
     let mut pos = 0;
-    assert_eq!(read_varu32(&menu, &mut pos), Some(124 + 5), "les trois blocs, le groupe nommé et celui de la galette");
+    assert_eq!(
+        read_varu32(&menu, &mut pos),
+        Some(124 + 5),
+        "les trois blocs, le groupe nommé et celui de la galette"
+    );
     // (le bloc y figure avec son identifiant réseau : le hachage de son nom)
     let hash = basalt::bedrock::block_hash("e2e:minerai");
     let mut w = Vec::new();
     write_varu32(&mut w, hash);
-    assert!(menu.windows(w.len()).any(|x| x == &w[..]), "bloc du plugin absent du menu créatif");
+    assert!(
+        menu.windows(w.len()).any(|x| x == &w[..]),
+        "bloc du plugin absent du menu créatif"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3376,8 +4047,14 @@ server.registerEvents(Garde)
         }
     }
     assert!(seen, "la créature du plugin n'est jamais apparue");
-    assert!(renamed, "l'écouteur CreatureSpawnEvent n'a pas renommé la créature");
-    assert!(own, "la créature à l'apparence du pack n'est jamais apparue sous son nom");
+    assert!(
+        renamed,
+        "l'écouteur CreatureSpawnEvent n'a pas renommé la créature"
+    );
+    assert!(
+        own,
+        "la créature à l'apparence du pack n'est jamais apparue sous son nom"
+    );
     // Un coup : l'écouteur ramène les dégâts à 3 et affiche la vie restante au-dessus d'elle,
     // chez un joueur qui la voit déjà
     let mut attack = vec![0x00, 0x03, 0x00];
@@ -3388,12 +4065,19 @@ server.registerEvents(Garde)
     let mut told = false;
     for _ in 0..3000 {
         let (id, body) = c.recv_game(true);
-        if id == 39 && body.windows(18).any(|w| w == "Touchée, reste 37".as_bytes()) {
+        if id == 39
+            && body
+                .windows(18)
+                .any(|w| w == "Touchée, reste 37".as_bytes())
+        {
             told = true;
             break;
         }
     }
-    assert!(told, "le nom changé par CreatureDamageEvent n'est pas arrivé au joueur");
+    assert!(
+        told,
+        "le nom changé par CreatureDamageEvent n'est pas arrivé au joueur"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3440,7 +4124,10 @@ server.registerEvents(Arrivee)
             break;
         }
     }
-    assert!(hurt, "la créature hostile n'a jamais frappé le joueur en survie");
+    assert!(
+        hurt,
+        "la créature hostile n'a jamais frappé le joueur en survie"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3469,7 +4156,21 @@ server.registerEvents(Arrivee)
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
-        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
+        monster = id == 13
+            && [
+                &b"minecraft:zombie"[..],
+                b"minecraft:spider",
+                b"minecraft:creeper",
+                b"minecraft:skeleton",
+                b"minecraft:stray",
+                b"minecraft:husk",
+                b"minecraft:witch",
+                b"minecraft:enderman",
+                b"minecraft:bogged",
+                b"minecraft:slime",
+            ]
+            .iter()
+            .any(|n| has(n));
     }
     assert!(monster, "aucun monstre n'est apparu de la nuit");
     stop.store(true, Ordering::Relaxed);
@@ -3507,7 +4208,21 @@ server.registerEvents(Arrivee)
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
-        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
+        monster = id == 13
+            && [
+                &b"minecraft:zombie"[..],
+                b"minecraft:spider",
+                b"minecraft:creeper",
+                b"minecraft:skeleton",
+                b"minecraft:stray",
+                b"minecraft:husk",
+                b"minecraft:witch",
+                b"minecraft:enderman",
+                b"minecraft:bogged",
+                b"minecraft:slime",
+            ]
+            .iter()
+            .any(|n| has(n));
     }
     assert!(!monster, "un monstre est apparu sur un sol éclairé");
     stop.store(true, Ordering::Relaxed);
@@ -3550,9 +4265,26 @@ server.registerEvents(Arrivee)
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         // (n'importe quel monstre de la surface : leurs parts suivent celles du jeu)
-        monster = id == 13 && [&b"minecraft:zombie"[..], b"minecraft:spider", b"minecraft:creeper", b"minecraft:skeleton", b"minecraft:stray", b"minecraft:husk", b"minecraft:witch", b"minecraft:enderman", b"minecraft:bogged", b"minecraft:slime"].iter().any(|n| has(n));
+        monster = id == 13
+            && [
+                &b"minecraft:zombie"[..],
+                b"minecraft:spider",
+                b"minecraft:creeper",
+                b"minecraft:skeleton",
+                b"minecraft:stray",
+                b"minecraft:husk",
+                b"minecraft:witch",
+                b"minecraft:enderman",
+                b"minecraft:bogged",
+                b"minecraft:slime",
+            ]
+            .iter()
+            .any(|n| has(n));
     }
-    assert!(monster, "aucun monstre n'est apparu à l'ombre en plein jour");
+    assert!(
+        monster,
+        "aucun monstre n'est apparu à l'ombre en plein jour"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3587,12 +4319,14 @@ server.registerEvents(Arrivee)
         burnt = id == 27 && read_varu32(&body, &mut pos).is_some() && body.get(pos) == Some(&2);
     }
     assert!(burnt, "le zombie n'a pas brûlé au soleil");
-    assert_eq!(zombies, 1, "seul le zombie du plugin doit exister en plein jour");
+    assert_eq!(
+        zombies, 1,
+        "seul le zombie du plugin doit exister en plein jour"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 
 /// Un squelette tire des flèches sur un joueur en survie, un plugin en tire aussi et apprend
 /// où la sienne tombe ; un creeper explose au contact.
@@ -3672,7 +4406,10 @@ server.registerEvents(Tirs)
         landed |= id == 9 && has(b"touche block");
     }
     assert!(snowball, "le projectile du plugin n'est pas apparu");
-    assert!(landed, "le plugin n'a pas su que son projectile avait touché le sol");
+    assert!(
+        landed,
+        "le plugin n'a pas su que son projectile avait touché le sol"
+    );
     assert!(arrow, "le squelette n'a pas tiré");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -3711,7 +4448,11 @@ server.registerEvents(Boum)
     }
     assert!(noise, "le creeper n'a pas explosé");
     assert!(told, "le plugin n'a pas été prévenu de l'explosion");
-    assert!(holes >= 3, "l'explosion n'a pas creusé le sol ({} blocs changés)", holes);
+    assert!(
+        holes >= 3,
+        "l'explosion n'a pas creusé le sol ({} blocs changés)",
+        holes
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3750,20 +4491,34 @@ server.registerEvents(Mur)
         let (id, body) = c.recv_game(true);
         if id == 9 {
             if let Some(i) = body.windows(4).position(|w| w == b"sol ") {
-                let digits: String = body[i + 4..].iter().take_while(|b| b.is_ascii_digit() || **b == b'-').map(|b| *b as char).collect();
+                let digits: String = body[i + 4..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit() || **b == b'-')
+                    .map(|b| *b as char)
+                    .collect();
                 ground = digits.parse::<f32>().ok();
             }
         }
         if id == 18 {
             let mut pos = 0;
             if read_varu32(&body, &mut pos).is_some() && body.len() >= pos + 13 {
-                let y = f32::from_le_bytes([body[pos + 5], body[pos + 6], body[pos + 7], body[pos + 8]]);
+                let y = f32::from_le_bytes([
+                    body[pos + 5],
+                    body[pos + 6],
+                    body[pos + 7],
+                    body[pos + 8],
+                ]);
                 top = top.max(y);
             }
         }
     }
     let ground = ground.expect("le plugin n'a pas donné la hauteur du sol");
-    assert!(top >= ground + 3.5, "l'araignée n'a pas escaladé le mur (montée jusqu'à {} pour un sol à {})", top, ground);
+    assert!(
+        top >= ground + 3.5,
+        "l'araignée n'a pas escaladé le mur (montée jusqu'à {} pour un sol à {})",
+        top,
+        ground
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3837,13 +4592,18 @@ end)
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
     let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
-    let (mut particle, mut sound, mut title, mut subtitle, mut bar, mut times) = (false, false, false, false, false, false);
+    let (mut particle, mut sound, mut title, mut subtitle, mut bar, mut times) =
+        (false, false, false, false, false, false);
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < until && !(particle && sound && title && subtitle && bar && times) {
+    while std::time::Instant::now() < until
+        && !(particle && sound && title && subtitle && bar && times)
+    {
         let (id, body) = c.recv_game(true);
         particle |= id == 118 && has(&body, b"minecraft:heart_particle");
         // (le nom, la position en huitièmes de bloc, puis volume 0,8 et hauteur 1,2)
-        sound |= id == 86 && body.starts_with(b"\x0arandom.orb") && body.ends_with(&[0xcd, 0xcc, 0x4c, 0x3f, 0x9a, 0x99, 0x99, 0x3f, 0, 0, 0, 0]);
+        sound |= id == 86
+            && body.starts_with(b"\x0arandom.orb")
+            && body.ends_with(&[0xcd, 0xcc, 0x4c, 0x3f, 0x9a, 0x99, 0x99, 0x3f, 0, 0, 0, 0]);
         if id == 88 {
             title |= body[0] == 4 && has(&body, b"Bienvenue");
             subtitle |= body[0] == 6 && has(&body, b"sur le serveur");
@@ -3854,7 +4614,13 @@ end)
     }
     assert!(particle, "pas de particule");
     assert!(sound, "pas de son");
-    assert!(title && subtitle && times, "titre incomplet : {} {} {}", title, subtitle, times);
+    assert!(
+        title && subtitle && times,
+        "titre incomplet : {} {} {}",
+        title,
+        subtitle,
+        times
+    );
     assert!(bar, "pas de barre d'action");
     // Le plugin relit l'armure posée et l'identifiant Xbox (42 : celui du joueur de test)
     let text = "/tenue";
@@ -3912,7 +4678,15 @@ server.registerEvents(Tout)
     write_plugin(&dir, "tout", plugin).unwrap();
     let parts = dir.join("tout").join("resources").join("parts");
     std::fs::create_dir_all(&parts).unwrap();
-    std::fs::write(parts.join("chapeau.png"), basalt::utils::image::to_png(&basalt::utils::image::Image { w: 32, h: 16, rgba: vec![0x44; 32 * 16 * 4] })).unwrap();
+    std::fs::write(
+        parts.join("chapeau.png"),
+        basalt::utils::image::to_png(&basalt::utils::image::Image {
+            w: 32,
+            h: 16,
+            rgba: vec![0x44; 32 * 16 * 4],
+        }),
+    )
+    .unwrap();
     std::fs::write(
         parts.join("chapeau.geo.json"),
         br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.chapeau","texture_width":32,"texture_height":16},"bones":[{"name":"bord","parent":"head","pivot":[0,32,0],"cubes":[{"origin":[-5,32,-5],"size":[10,1,10],"uv":[0,0]}]}]}]}"#,
@@ -3941,7 +4715,11 @@ server.registerEvents(Tout)
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < until && !(hat && own) {
         let (id, body) = other.recv_game(true);
-        hat |= id == 63 && has(&body, b"Steve") && has(&body, b"geometry.basalt.parts") && has(&body, b"p0_bord") && has(&body, br#""name":"head""#);
+        hat |= id == 63
+            && has(&body, b"Steve")
+            && has(&body, b"geometry.basalt.parts")
+            && has(&body, b"p0_bord")
+            && has(&body, br#""name":"head""#);
         let (id, body) = c.recv_game(true);
         own |= id == 93 && has(&body, b"p0_bord");
     }
@@ -3958,7 +4736,10 @@ server.registerEvents(Tout)
         let (id, body) = other.recv_game(true);
         cleared |= id == 63 && body.len() == 19 && body[..3] == [1, 0, 1];
     }
-    assert!(found, "la créature rendue par spawn n'est pas retrouvée par getEntities");
+    assert!(
+        found,
+        "la créature rendue par spawn n'est pas retrouvée par getEntities"
+    );
     assert!(cleared, "les pièces ne sont pas retirées");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -4028,7 +4809,10 @@ server.registerEvents(Tout)
         let (id, body) = c.recv_game(true);
         down |= id == 9 && has(&body, b"descend de minecraft:pig false");
     }
-    assert!(down, "le plugin n'apprend pas que le joueur est descendu par le bouton du jeu");
+    assert!(
+        down,
+        "le plugin n'apprend pas que le joueur est descendu par le bouton du jeu"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -4140,11 +4924,31 @@ end
 server.registerEvents(Tout)
 "#;
     write_plugin(&dir, "tout", plugin).unwrap();
-    let png = |w: usize, h: usize, v: u8| basalt::utils::image::to_png(&basalt::utils::image::Image { w, h, rgba: vec![v; w * h * 4] });
+    let png = |w: usize, h: usize, v: u8| {
+        basalt::utils::image::to_png(&basalt::utils::image::Image {
+            w,
+            h,
+            rgba: vec![v; w * h * 4],
+        })
+    };
     std::fs::create_dir_all(dir.join("tout").join("resources").join("skins")).unwrap();
     std::fs::create_dir_all(dir.join("tout").join("resources").join("capes")).unwrap();
-    std::fs::write(dir.join("tout").join("resources").join("skins").join("roi.png"), png(64, 64, 0x5a)).unwrap();
-    std::fs::write(dir.join("tout").join("resources").join("capes").join("rouge.png"), png(64, 32, 0x21)).unwrap();
+    std::fs::write(
+        dir.join("tout")
+            .join("resources")
+            .join("skins")
+            .join("roi.png"),
+        png(64, 64, 0x5a),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tout")
+            .join("resources")
+            .join("capes")
+            .join("rouge.png"),
+        png(64, 32, 0x21),
+    )
+    .unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -4169,7 +4973,10 @@ server.registerEvents(Tout)
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < until && !(listed && caped && back) {
         let (id, body) = other.recv_game(true);
-        let mine = id == 63 && has(&body, b"Steve") && has(&body, b"basalt.") && has(&body, b"geometry.humanoid.customSlim");
+        let mine = id == 63
+            && has(&body, b"Steve")
+            && has(&body, b"basalt.")
+            && has(&body, b"geometry.humanoid.customSlim");
         listed |= mine && has(&body, &[0x5a; 64]);
         caped |= mine && has(&body, b"basalt.cape.") && has(&body, &[0x21; 64]);
         back |= caped && id == 12 && has(&body, b"Steve");
@@ -4177,7 +4984,10 @@ server.registerEvents(Tout)
     }
     assert!(listed, "le skin du plugin n'arrive pas à l'autre joueur");
     assert!(caped, "la cape du plugin n'arrive pas à l'autre joueur");
-    assert!(back, "le joueur ne réapparaît pas avec sa nouvelle apparence");
+    assert!(
+        back,
+        "le joueur ne réapparaît pas avec sa nouvelle apparence"
+    );
     // 2. Le PNJ prend le skin ; un fichier absent ne change rien et ne casse rien
     say(&mut c, "deux");
     let mut guard = false;
@@ -4196,7 +5006,10 @@ server.registerEvents(Tout)
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < until && !(seen && own) {
         let (id, body) = other.recv_game(true);
-        seen |= id == 93 && has(&body, wide) && has(&body, b"basalt.cape.") && body.ends_with(b"\x04true\x00\x00\x00");
+        seen |= id == 93
+            && has(&body, wide)
+            && has(&body, b"basalt.cape.")
+            && body.ends_with(b"\x04true\x00\x00\x00");
         let (id, body) = c.recv_game(true);
         own |= id == 93 && has(&body, wide) && body.ends_with(b"\x04true\x00\x00\x00");
     }
@@ -4255,24 +5068,39 @@ server.registerEvents(Tout)
     body.extend_from_slice(&[0, 0, 0]);
     c.game(9, &body, Some(0xff));
     let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
-    let (mut chat, mut message, mut said, mut board, mut lines, mut scale, mut boss) = (false, false, false, false, false, false, false);
+    let (mut chat, mut message, mut said, mut board, mut lines, mut scale, mut boss) =
+        (false, false, false, false, false, false, false);
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < until && !(chat && message && said && board && lines && scale && boss) {
+    while std::time::Instant::now() < until
+        && !(chat && message && said && board && lines && scale && boss)
+    {
         let (id, body) = c.recv_game(true);
         chat |= id == 9 && has(&body, b"[VIP] Steve: salut");
         message |= id == 9 && has(&body, b"recu eco=5 de tout");
         said |= id == 9 && has(&body, b"depuis le plugin");
-        board |= id == 107 && has(&body, b"sidebar") && has(&body, b"Mon serveur") && has(&body, b"dummy");
-        lines |= id == 108 && body.starts_with(b"\x02\x03\x10changefakeplayer\x02\x06basalt") && has(&body, b"Pieces : 12") && has(&body, b"Rang : VIP");
+        board |= id == 107
+            && has(&body, b"sidebar")
+            && has(&body, b"Mon serveur")
+            && has(&body, b"dummy");
+        lines |= id == 108
+            && body.starts_with(b"\x02\x03\x10changefakeplayer\x02\x06basalt")
+            && has(&body, b"Pieces : 12")
+            && has(&body, b"Rang : VIP");
         // (donnée 38, un nombre à virgule : 0,5)
         scale |= id == 39 && has(&body, &[38, 3, 3, 0, 0, 0, 0x3f]);
         // (afficher, le titre deux fois, 0,75, vert, barre pleine)
-        boss |= id == 74 && body.ends_with(b"\x00\x09Evenement\x09Evenement\x00\x00\x40\x3f\x03\x00");
+        boss |=
+            id == 74 && body.ends_with(b"\x00\x09Evenement\x09Evenement\x00\x00\x40\x3f\x03\x00");
     }
     assert!(chat, "le format du chat n'est pas appliqué");
     assert!(message, "le message entre plugins n'arrive pas");
     assert!(said, "la commande du plugin n'est pas lancée");
-    assert!(board && lines, "pas de tableau latéral : {} {}", board, lines);
+    assert!(
+        board && lines,
+        "pas de tableau latéral : {} {}",
+        board,
+        lines
+    );
     assert!(scale, "la taille du joueur n'est pas envoyée");
     assert!(boss, "pas de barre de boss");
     stop.store(true, Ordering::Relaxed);
@@ -4394,13 +5222,21 @@ server.registerEvents(Vol)
     // Hauteur la plus haute atteinte par chaque entité
     let mut tops: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
     let until = std::time::Instant::now() + Duration::from_secs(40);
-    let high = |tops: &std::collections::HashMap<u32, f32>, g: f32| tops.values().filter(|y| **y >= g + 6.0).count();
-    while std::time::Instant::now() < until && !(fireball && ground.map(|g| high(&tops, g) >= 2).unwrap_or(false)) {
+    let high = |tops: &std::collections::HashMap<u32, f32>, g: f32| {
+        tops.values().filter(|y| **y >= g + 6.0).count()
+    };
+    while std::time::Instant::now() < until
+        && !(fireball && ground.map(|g| high(&tops, g) >= 2).unwrap_or(false))
+    {
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         if id == 9 {
             if let Some(i) = body.windows(4).position(|w| w == b"sol ") {
-                let digits: String = body[i + 4..].iter().take_while(|b| b.is_ascii_digit() || **b == b'-').map(|b| *b as char).collect();
+                let digits: String = body[i + 4..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit() || **b == b'-')
+                    .map(|b| *b as char)
+                    .collect();
                 ground = digits.parse::<f32>().ok();
             }
         }
@@ -4409,7 +5245,12 @@ server.registerEvents(Vol)
             let mut pos = 0;
             if let Some(actor) = read_varu32(&body, &mut pos) {
                 if body.len() >= pos + 13 {
-                    let y = f32::from_le_bytes([body[pos + 5], body[pos + 6], body[pos + 7], body[pos + 8]]);
+                    let y = f32::from_le_bytes([
+                        body[pos + 5],
+                        body[pos + 6],
+                        body[pos + 7],
+                        body[pos + 8],
+                    ]);
                     let top = tops.entry(actor).or_insert(f32::MIN);
                     *top = top.max(y);
                 }
@@ -4417,7 +5258,12 @@ server.registerEvents(Vol)
         }
     }
     let ground = ground.expect("le plugin n'a pas donné la hauteur du sol");
-    assert!(high(&tops, ground) >= 2, "le ghast et le phantom devaient s'élever de 6 blocs au moins : {:?} pour un sol à {}", tops, ground);
+    assert!(
+        high(&tops, ground) >= 2,
+        "le ghast et le phantom devaient s'élever de 6 blocs au moins : {:?} pour un sol à {}",
+        tops,
+        ground
+    );
     assert!(fireball, "le ghast n'a pas craché de boule de feu");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -4454,10 +5300,22 @@ server.registerEvents(Feu)
             shots.push(std::time::Instant::now());
         }
     }
-    assert!(shots.len() >= 4, "le blaze devait tirer au moins quatre fois ({} tirs)", shots.len());
+    assert!(
+        shots.len() >= 4,
+        "le blaze devait tirer au moins quatre fois ({} tirs)",
+        shots.len()
+    );
     // Trois tirs serrés (moins d'une seconde et demie en tout), puis une pause avant le quatrième
-    assert!(shots[2] - shots[0] < Duration::from_millis(1500), "la rafale est trop lente : {:?}", shots[2] - shots[0]);
-    assert!(shots[3] - shots[2] > Duration::from_millis(2500), "pas de pause après la rafale : {:?}", shots[3] - shots[2]);
+    assert!(
+        shots[2] - shots[0] < Duration::from_millis(1500),
+        "la rafale est trop lente : {:?}",
+        shots[2] - shots[0]
+    );
+    assert!(
+        shots[3] - shots[2] > Duration::from_millis(2500),
+        "pas de pause après la rafale : {:?}",
+        shots[3] - shots[2]
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -4505,7 +5363,11 @@ server.registerEvents(Fiole)
     assert!(thrown, "la sorcière n'a pas lancé de potion");
     assert!(splashed, "la potion ne s'est pas brisée");
     // Poison (19), lenteur (2) ou faiblesse (18) : les potions à durée de la sorcière
-    assert!(matches!(effect, Some(19) | Some(2) | Some(18)), "effet reçu : {:?}", effect);
+    assert!(
+        matches!(effect, Some(19) | Some(2) | Some(18)),
+        "effet reçu : {:?}",
+        effect
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -4523,97 +5385,327 @@ fn the_management_api_answers_with_a_token_only() {
     // Le port et le jeton, écrits par le serveur à l'ouverture de l'API
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let port: u16 = loop {
-        if let Some(p) = std::fs::read_to_string(dir.join("api-port.txt")).ok().and_then(|t| t.trim().parse().ok()) {
+        if let Some(p) = std::fs::read_to_string(dir.join("api-port.txt"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+        {
             break p;
         }
-        assert!(std::time::Instant::now() < until, "l'API ne s'est pas ouverte");
+        assert!(
+            std::time::Instant::now() < until,
+            "l'API ne s'est pas ouverte"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
-    let token = std::fs::read_to_string(dir.join("api-token.txt")).unwrap().trim().to_string();
+    let token = std::fs::read_to_string(dir.join("api-token.txt"))
+        .unwrap()
+        .trim()
+        .to_string();
     assert_eq!(token.len(), 64);
     let send = |method: &str, path: &str, token: Option<&str>, body: &str| -> (u16, String) {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        let auth = token.map(|t| format!("Authorization: Bearer {}\r\n", t)).unwrap_or_default();
-        stream.write_all(format!("{} {} HTTP/1.1\r\nHost: localhost\r\n{}Content-Length: {}\r\n\r\n{}", method, path, auth, body.len(), body).as_bytes()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let auth = token
+            .map(|t| format!("Authorization: Bearer {}\r\n", t))
+            .unwrap_or_default();
+        stream
+            .write_all(
+                format!(
+                    "{} {} HTTP/1.1\r\nHost: localhost\r\n{}Content-Length: {}\r\n\r\n{}",
+                    method,
+                    path,
+                    auth,
+                    body.len(),
+                    body
+                )
+                .as_bytes(),
+            )
+            .unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        let code = answer.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-        (code, answer.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+        let code = answer
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        (
+            code,
+            answer
+                .split_once("\r\n\r\n")
+                .map(|(_, b)| b.to_string())
+                .unwrap_or_default(),
+        )
     };
     let ask = |method: &str, path: &str, token: Option<&str>| send(method, path, token, "");
     // Le tableau de bord se charge sans jeton (il le demande lui-même), avec ses garde-fous
     let (code, page) = ask("GET", "/", None);
-    assert!(code == 200 && page.contains("<title>Basalt, tableau de bord</title>") && page.contains("/panel.js"), "{}", code);
-    assert!(ask("GET", "/panel.js", None).1.contains("sessionStorage") && ask("GET", "/panel.css", None).1.contains(".orgues"));
+    assert!(
+        code == 200
+            && page.contains("<title>Basalt, tableau de bord</title>")
+            && page.contains("/panel.js"),
+        "{}",
+        code
+    );
+    assert!(
+        ask("GET", "/panel.js", None).1.contains("sessionStorage")
+            && ask("GET", "/panel.css", None).1.contains(".orgues")
+    );
     assert!(ask("GET", "/logo.svg", None).1.starts_with("<svg"));
-    assert_eq!(ask("GET", "/v1/me", Some(&token)), (200, "{\"admin\":false}".to_string()));
+    assert_eq!(
+        ask("GET", "/v1/me", Some(&token)),
+        (200, "{\"admin\":false}".to_string())
+    );
     // Sans jeton, ou avec un mauvais : rien
     assert_eq!(ask("GET", "/v1/status", None).0, 401);
-    assert_eq!(ask("GET", "/v1/status", Some("0000000000000000000000000000000000000000000000000000000000000000")).0, 401);
+    assert_eq!(
+        ask(
+            "GET",
+            "/v1/status",
+            Some("0000000000000000000000000000000000000000000000000000000000000000")
+        )
+        .0,
+        401
+    );
     // Le jeton de lecture ne permet aucune action ; les autres méthodes n'existent pas
-    assert_eq!(send("POST", "/v1/disable", Some(&token), r#"{"name":"tnt"}"#).0, 403);
+    assert_eq!(
+        send("POST", "/v1/disable", Some(&token), r#"{"name":"tnt"}"#).0,
+        403
+    );
     assert_eq!(ask("DELETE", "/v1/status", Some(&token)).0, 405);
     assert_eq!(ask("GET", "/v1/inconnu", Some(&token)).0, 404);
     // L'état du serveur
     let (code, body) = ask("GET", "/v1/status", Some(&token));
     assert_eq!(code, 200, "{}", body);
-    assert!(body.contains("\"name\":\"Basalt\"") && body.contains("\"players_online\":0") && body.contains("ticks_per_second"), "{}", body);
+    assert!(
+        body.contains("\"name\":\"Basalt\"")
+            && body.contains("\"players_online\":0")
+            && body.contains("ticks_per_second"),
+        "{}",
+        body
+    );
     // Un joueur arrive : il apparaît dans la liste
     let _c = Client::join(addr, "Steve");
     let (code, body) = ask("GET", "/v1/players", Some(&token));
     assert_eq!(code, 200, "{}", body);
-    assert!(body.contains("\"name\":\"Steve\"") && body.contains("\"gamemode\"") && body.contains("\"online\":1") && body.contains("\"total\":1"), "{}", body);
+    assert!(
+        body.contains("\"name\":\"Steve\"")
+            && body.contains("\"gamemode\"")
+            && body.contains("\"online\":1")
+            && body.contains("\"total\":1"),
+        "{}",
+        body
+    );
     // La recherche se fait côté serveur, et la liste vient par pages
     let (_, body) = ask("GET", "/v1/players?q=ste&limit=10", Some(&token));
-    assert!(body.contains("\"name\":\"Steve\"") && body.contains("\"total\":1"), "{}", body);
+    assert!(
+        body.contains("\"name\":\"Steve\"") && body.contains("\"total\":1"),
+        "{}",
+        body
+    );
     let (_, body) = ask("GET", "/v1/players?q=personne", Some(&token));
-    assert!(body.contains("\"online\":1") && body.contains("\"total\":0") && body.contains("\"players\":[]"), "{}", body);
+    assert!(
+        body.contains("\"online\":1")
+            && body.contains("\"total\":0")
+            && body.contains("\"players\":[]"),
+        "{}",
+        body
+    );
     let (_, body) = ask("GET", "/v1/players?offset=5", Some(&token));
-    assert!(body.contains("\"total\":1") && body.contains("\"players\":[]"), "{}", body);
+    assert!(
+        body.contains("\"total\":1") && body.contains("\"players\":[]"),
+        "{}",
+        body
+    );
     // Les objets et les blocs du jeu
     let (code, body) = ask("GET", "/v1/items", Some(&token));
-    assert!(code == 200 && body.contains("\"name\":\"minecraft:diamond_sword\"") && body.contains("\"durability\":1561"), "objets : {} octets", body.len());
+    assert!(
+        code == 200
+            && body.contains("\"name\":\"minecraft:diamond_sword\"")
+            && body.contains("\"durability\":1561"),
+        "objets : {} octets",
+        body.len()
+    );
     let (code, body) = ask("GET", "/v1/blocks", Some(&token));
-    assert!(code == 200 && body.contains("\"name\":\"minecraft:stone\"") && body.contains("\"light\":15"), "blocs : {} octets", body.len());
+    assert!(
+        code == 200
+            && body.contains("\"name\":\"minecraft:stone\"")
+            && body.contains("\"light\":15"),
+        "blocs : {} octets",
+        body.len()
+    );
 
     // Les images : aucune n'est livrée avec Basalt, et sans pack du jeu il le dit
-    assert_eq!(ask("GET", "/v1/textures", Some(&token)).1, "{\"vanilla\":false,\"folder\":\"vanilla_resource_pack\"}");
-    assert_eq!(ask("GET", "/v1/texture?kind=item&name=diamond", Some(&token)).0, 404);
-    assert_eq!(ask("GET", "/v1/texture?kind=item&name=diamond", None).0, 401);
-    assert_eq!(ask("GET", "/v1/texture?kind=autre&name=..%2F..%2Fsecret", Some(&token)).0, 404);
+    assert_eq!(
+        ask("GET", "/v1/textures", Some(&token)).1,
+        "{\"vanilla\":false,\"folder\":\"vanilla_resource_pack\"}"
+    );
+    assert_eq!(
+        ask("GET", "/v1/texture?kind=item&name=diamond", Some(&token)).0,
+        404
+    );
+    assert_eq!(
+        ask("GET", "/v1/texture?kind=item&name=diamond", None).0,
+        401
+    );
+    assert_eq!(
+        ask(
+            "GET",
+            "/v1/texture?kind=autre&name=..%2F..%2Fsecret",
+            Some(&token)
+        )
+        .0,
+        404
+    );
     // Les actions, avec le jeton d'administration (qui lit aussi)
-    let admin = std::fs::read_to_string(dir.join("api-admin-token.txt")).unwrap().trim().to_string();
+    let admin = std::fs::read_to_string(dir.join("api-admin-token.txt"))
+        .unwrap()
+        .trim()
+        .to_string();
     assert!(admin.len() == 64 && admin != token);
     assert_eq!(ask("GET", "/v1/me", Some(&admin)).1, "{\"admin\":true}");
     assert_eq!(ask("GET", "/v1/status", Some(&admin)).0, 200);
-    let (code, body) = send("POST", "/v1/disable", Some(&admin), r#"{"name":"minecraft:tnt"}"#);
-    assert!(code == 200 && body.contains("\"disabled\":true") && body.contains("\"changed\":true"), "{} {}", code, body);
-    assert_eq!(ask("GET", "/v1/disabled", Some(&token)), (200, "[\"tnt\"]".to_string()));
-    assert!(std::fs::read_to_string(dir.join("disabled.txt")).unwrap().lines().any(|l| l == "tnt"), "la liste est enregistrée");
+    let (code, body) = send(
+        "POST",
+        "/v1/disable",
+        Some(&admin),
+        r#"{"name":"minecraft:tnt"}"#,
+    );
+    assert!(
+        code == 200 && body.contains("\"disabled\":true") && body.contains("\"changed\":true"),
+        "{} {}",
+        code,
+        body
+    );
+    assert_eq!(
+        ask("GET", "/v1/disabled", Some(&token)),
+        (200, "[\"tnt\"]".to_string())
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("disabled.txt"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "tnt"),
+        "la liste est enregistrée"
+    );
     // Un nom inconnu, un corps illisible
-    assert_eq!(send("POST", "/v1/disable", Some(&admin), r#"{"name":"nimportequoi"}"#).0, 404);
-    assert_eq!(send("POST", "/v1/disable", Some(&admin), "pas du json").0, 400);
-    assert_eq!(send("POST", "/v1/enable", Some(&admin), r#"{"name":"tnt"}"#).0, 200);
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/disable",
+            Some(&admin),
+            r#"{"name":"nimportequoi"}"#
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        send("POST", "/v1/disable", Some(&admin), "pas du json").0,
+        400
+    );
+    assert_eq!(
+        send("POST", "/v1/enable", Some(&admin), r#"{"name":"tnt"}"#).0,
+        200
+    );
     assert_eq!(ask("GET", "/v1/disabled", Some(&token)).1, "[]");
     // Agir sur un joueur : le téléporter, changer son mode ; pas avec le jeton de lecture
-    assert_eq!(send("POST", "/v1/players/action", Some(&token), r#"{"name":"Steve","action":"kill"}"#).0, 403);
-    let (code, body) = send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"teleport","x":100.5,"y":80,"z":-40.5}"#);
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&token),
+            r#"{"name":"Steve","action":"kill"}"#
+        )
+        .0,
+        403
+    );
+    let (code, body) = send(
+        "POST",
+        "/v1/players/action",
+        Some(&admin),
+        r#"{"name":"Steve","action":"teleport","x":100.5,"y":80,"z":-40.5}"#,
+    );
     assert_eq!(code, 200, "{}", body);
     let (_, body) = ask("GET", "/v1/players", Some(&token));
-    assert!(body.contains("\"x\":100.5") && body.contains("\"z\":-40.5"), "téléportation : {}", body);
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"gamemode","mode":"creative"}"#).0, 200);
-    assert!(ask("GET", "/v1/players", Some(&token)).1.contains("\"gamemode\":\"creative\""));
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"effect","effect":"speed","seconds":30,"level":2}"#).0, 200);
-    assert!(ask("GET", "/v1/players", Some(&token)).1.contains("\"effects\":[\"speed\"]"));
+    assert!(
+        body.contains("\"x\":100.5") && body.contains("\"z\":-40.5"),
+        "téléportation : {}",
+        body
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Steve","action":"gamemode","mode":"creative"}"#
+        )
+        .0,
+        200
+    );
+    assert!(ask("GET", "/v1/players", Some(&token))
+        .1
+        .contains("\"gamemode\":\"creative\""));
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Steve","action":"effect","effect":"speed","seconds":30,"level":2}"#
+        )
+        .0,
+        200
+    );
+    assert!(ask("GET", "/v1/players", Some(&token))
+        .1
+        .contains("\"effects\":[\"speed\"]"));
     // Un joueur absent, une action inconnue, des coordonnées hors du monde
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Fantome","action":"kill"}"#).0, 404);
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"danser"}"#).0, 400);
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"teleport","x":0,"y":9000,"z":0}"#).0, 400);
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Fantome","action":"kill"}"#
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Steve","action":"danser"}"#
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Steve","action":"teleport","x":0,"y":9000,"z":0}"#
+        )
+        .0,
+        400
+    );
     // L'analyse de la carte : lancée par l'administration, lue par tous
-    assert_eq!(ask("GET", "/v1/scan", Some(&token)).1, "{\"state\":\"idle\"}");
+    assert_eq!(
+        ask("GET", "/v1/scan", Some(&token)).1,
+        "{\"state\":\"idle\"}"
+    );
     assert_eq!(send("POST", "/v1/scan", Some(&token), "").0, 403);
-    assert_eq!(send("POST", "/v1/players/action", Some(&admin), r#"{"name":"Steve","action":"give","item":"diamond_block","count":70}"#).0, 200);
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/players/action",
+            Some(&admin),
+            r#"{"name":"Steve","action":"give","item":"diamond_block","count":70}"#
+        )
+        .0,
+        200
+    );
     assert_eq!(send("POST", "/v1/scan", Some(&admin), "").0, 200);
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let report = loop {
@@ -4621,65 +5713,203 @@ fn the_management_api_answers_with_a_token_only() {
         if body.contains("\"state\":\"done\"") {
             break body;
         }
-        assert!(std::time::Instant::now() < until, "l'analyse ne s'est pas terminée : {}", body);
+        assert!(
+            std::time::Instant::now() < until,
+            "l'analyse ne s'est pas terminée : {}",
+            body
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(report.contains("\"players_online\":1") && report.contains("\"item\":\"diamond_block\",\"total\":70") && report.contains("joueur Steve"), "{}", report);
+    assert!(
+        report.contains("\"players_online\":1")
+            && report.contains("\"item\":\"diamond_block\",\"total\":70")
+            && report.contains("joueur Steve"),
+        "{}",
+        report
+    );
     // Une commande de console : le joueur reçoit le message
     let mut c = _c;
-    assert_eq!(send("POST", "/v1/command", Some(&admin), r#"{"command":"say Bonjour de l'API"}"#).0, 200);
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/command",
+            Some(&admin),
+            r#"{"command":"say Bonjour de l'API"}"#
+        )
+        .0,
+        200
+    );
     let mut heard = false;
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < until && !heard {
         let (id, body) = c.recv_game(true);
-        heard = id == 9 && body.windows(17).any(|w| w == b"Bonjour de l'API".as_slice() || w.starts_with(b"Bonjour de l'API"));
+        heard = id == 9
+            && body
+                .windows(17)
+                .any(|w| w == b"Bonjour de l'API".as_slice() || w.starts_with(b"Bonjour de l'API"));
     }
-    assert!(heard, "la commande envoyée par l'API n'a pas atteint le joueur");
-    assert_eq!(send("POST", "/v1/command", Some(&admin), r#"{"command":"say a\nb"}"#).0, 400);
+    assert!(
+        heard,
+        "la commande envoyée par l'API n'a pas atteint le joueur"
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/command",
+            Some(&admin),
+            r#"{"command":"say a\nb"}"#
+        )
+        .0,
+        400
+    );
 
     // La carte : une tuile en octets, le bloc d'une colonne, et un bloc changé à distance
     let (_, list) = ask("GET", "/v1/players", Some(&token));
     let coord = |key: &str| -> i32 {
         let at = list.find(key).unwrap() + key.len();
-        list[at..].split(|ch: char| ch == ',' || ch == '}').next().unwrap().trim().parse::<f64>().unwrap().floor() as i32
+        list[at..]
+            .split(|ch: char| ch == ',' || ch == '}')
+            .next()
+            .unwrap()
+            .trim()
+            .parse::<f64>()
+            .unwrap()
+            .floor() as i32
     };
     let (px, pz) = (coord("\"x\":"), coord("\"z\":"));
-    let (code, found) = ask("GET", &format!("/v1/world/block?x={}&z={}", px, pz), Some(&token));
+    let (code, found) = ask(
+        "GET",
+        &format!("/v1/world/block?x={}&z={}", px, pz),
+        Some(&token),
+    );
     assert_eq!(code, 200, "{}", found);
-    let top: i32 = found.split("\"y\":").nth(1).unwrap().split(',').next().unwrap().trim().parse::<f64>().unwrap() as i32;
-    let spot = format!(r#"{{"x":{},"y":{},"z":{},"block":"gold_block"}}"#, px, top, pz);
-    assert_eq!(send("POST", "/v1/world/block", Some(&token), &spot).0, 403, "changer le monde demande le jeton d'administration");
+    let top: i32 = found
+        .split("\"y\":")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .trim()
+        .parse::<f64>()
+        .unwrap() as i32;
+    let spot = format!(
+        r#"{{"x":{},"y":{},"z":{},"block":"gold_block"}}"#,
+        px, top, pz
+    );
+    assert_eq!(
+        send("POST", "/v1/world/block", Some(&token), &spot).0,
+        403,
+        "changer le monde demande le jeton d'administration"
+    );
     let (code, done) = send("POST", "/v1/world/block", Some(&admin), &spot);
-    assert!(code == 200 && done.contains("\"changed\":1"), "{} {}", code, done);
-    assert!(ask("GET", &format!("/v1/world/block?x={}&y={}&z={}", px, top, pz), Some(&token)).1.contains("gold_block"));
+    assert!(
+        code == 200 && done.contains("\"changed\":1"),
+        "{} {}",
+        code,
+        done
+    );
+    assert!(ask(
+        "GET",
+        &format!("/v1/world/block?x={}&y={}&z={}", px, top, pz),
+        Some(&token)
+    )
+    .1
+    .contains("gold_block"));
     let raw = |path: &str| -> Vec<u8> {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        stream.write_all(format!("GET {} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n", path, token).as_bytes()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET {} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",
+                    path, token
+                )
+                .as_bytes(),
+            )
+            .unwrap();
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).unwrap();
         let head = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         answer.split_off(head)
     };
     let tile = raw(&format!("/v1/map?cx={}&cz={}", px >> 4, pz >> 4));
-    assert_eq!(tile.len(), 64 * 64 * 4, "une tuile fait 64 colonnes de côté, quatre octets chacune");
-    let (lx, lz) = ((px - ((px >> 4) & !3) * 16) as usize, (pz - ((pz >> 4) & !3) * 16) as usize);
+    assert_eq!(
+        tile.len(),
+        64 * 64 * 4,
+        "une tuile fait 64 colonnes de côté, quatre octets chacune"
+    );
+    let (lx, lz) = (
+        (px - ((px >> 4) & !3) * 16) as usize,
+        (pz - ((pz >> 4) & !3) * 16) as usize,
+    );
     let dot = &tile[(lz * 64 + lx) * 4..(lz * 64 + lx) * 4 + 4];
-    assert!(dot[3] == 1 && [206u8, 246, 255].contains(&dot[0]) && dot[1] > 150 && dot[2] < 80, "la colonne du bloc d'or doit être dorée : {:?}", dot);
+    assert!(
+        dot[3] == 1 && [206u8, 246, 255].contains(&dot[0]) && dot[1] > 150 && dot[2] < 80,
+        "la colonne du bloc d'or doit être dorée : {:?}",
+        dot
+    );
     // Remplir : seul le voisin change, le premier est déjà en or
-    let (code, done) = send("POST", "/v1/world/fill", Some(&admin), &format!(r#"{{"x":{},"y":{},"z":{},"x2":{},"y2":{},"z2":{},"block":"gold_block"}}"#, px, top, pz, px + 1, top, pz));
-    assert!(code == 200 && done.contains("\"changed\":1"), "{} {}", code, done);
-    assert_eq!(send("POST", "/v1/world/fill", Some(&admin), r#"{"x":0,"y":0,"z":0,"x2":100,"y2":100,"z2":100,"block":"stone"}"#).0, 400);
+    let (code, done) = send(
+        "POST",
+        "/v1/world/fill",
+        Some(&admin),
+        &format!(
+            r#"{{"x":{},"y":{},"z":{},"x2":{},"y2":{},"z2":{},"block":"gold_block"}}"#,
+            px,
+            top,
+            pz,
+            px + 1,
+            top,
+            pz
+        ),
+    );
+    assert!(
+        code == 200 && done.contains("\"changed\":1"),
+        "{} {}",
+        code,
+        done
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/world/fill",
+            Some(&admin),
+            r#"{"x":0,"y":0,"z":0,"x2":100,"y2":100,"z2":100,"block":"stone"}"#
+        )
+        .0,
+        400
+    );
     // La vue en relief : le chunk du joueur arrive en entier, avec le bloc d'or à sa place ;
     // redemandé dans la même version il n'est pas renvoyé, et un chunk lointain est inconnu
     let (pcx, pcz) = (px >> 4, pz >> 4);
     let first = raw(&format!("/v1/world/chunks?list={}.{}.-1", pcx, pcz));
     let u32_at = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    assert_eq!((u32_at(&first, 0) as i32, u32_at(&first, 4) as i32, first[12]), (pcx, pcz, 2), "le chunk du joueur doit venir avec ses blocs");
+    assert_eq!(
+        (
+            u32_at(&first, 0) as i32,
+            u32_at(&first, 4) as i32,
+            first[12]
+        ),
+        (pcx, pcz, 2),
+        "le chunk du joueur doit venir avec ses blocs"
+    );
     let (version, len) = (u32_at(&first, 8), u32_at(&first, 13) as usize);
     let body = &first[17..17 + len];
-    let (base, height, colours) = (i16::from_le_bytes([body[0], body[1]]) as i32, u16::from_le_bytes([body[2], body[3]]) as usize, body[4] as usize);
-    assert!(top >= base && ((top - base) as usize) < height, "le sommet {} doit être dans le chunk envoyé ({} + {})", top, base, height);
+    let (base, height, colours) = (
+        i16::from_le_bytes([body[0], body[1]]) as i32,
+        u16::from_le_bytes([body[2], body[3]]) as usize,
+        body[4] as usize,
+    );
+    assert!(
+        top >= base && ((top - base) as usize) < height,
+        "le sommet {} doit être dans le chunk envoyé ({} + {})",
+        top,
+        base,
+        height
+    );
     let mut at = 5 + colours * 10;
     let mut gold = None;
     for column in 0..256usize {
@@ -4687,7 +5917,9 @@ fn the_management_api_answers_with_a_token_only() {
         while y < height {
             let (run, entry) = (body[at] as usize, body[at + 1] as usize);
             at += 2;
-            if column == ((pz & 15) * 16 + (px & 15)) as usize && (y..y + run).contains(&((top - base) as usize)) {
+            if column == ((pz & 15) * 16 + (px & 15)) as usize
+                && (y..y + run).contains(&((top - base) as usize))
+            {
                 gold = Some(body[5 + entry * 10..5 + entry * 10 + 4].to_vec());
             }
             y += run;
@@ -4695,35 +5927,81 @@ fn the_management_api_answers_with_a_token_only() {
         assert_eq!(y, height, "chaque colonne fait la hauteur annoncée");
     }
     assert_eq!(at, body.len());
-    assert_eq!(gold, Some(vec![246, 208, 61, 0]), "le bloc d'or doit être là où il a été posé");
-    let again = raw(&format!("/v1/world/chunks?list={}.{}.{},56000.56000.-1", pcx, pcz, version));
-    assert_eq!((again[12], u32_at(&again, 13), again[17 + 12]), (1, 0, 0), "inchangé : pas renvoyé ; lointain : inconnu");
-    let (code, near) = ask("GET", &format!("/v1/entities?x={}&z={}", px, pz), Some(&token));
-    assert!(code == 200 && near.contains("\"player\":true") && near.contains("\"h\":1.8"), "{} {}", code, near);
+    assert_eq!(
+        gold,
+        Some(vec![246, 208, 61, 0]),
+        "le bloc d'or doit être là où il a été posé"
+    );
+    let again = raw(&format!(
+        "/v1/world/chunks?list={}.{}.{},56000.56000.-1",
+        pcx, pcz, version
+    ));
+    assert_eq!(
+        (again[12], u32_at(&again, 13), again[17 + 12]),
+        (1, 0, 0),
+        "inchangé : pas renvoyé ; lointain : inconnu"
+    );
+    let (code, near) = ask(
+        "GET",
+        &format!("/v1/entities?x={}&z={}", px, pz),
+        Some(&token),
+    );
+    assert!(
+        code == 200 && near.contains("\"player\":true") && near.contains("\"h\":1.8"),
+        "{} {}",
+        code,
+        near
+    );
     assert!(near.contains("\"yaw\":"), "{}", near);
     assert!(ask("GET", "/relief.js", None).1.contains("WebGL"));
     // Sans pack du jeu : ni planche de textures ni peau, la carte garde ses couleurs
     assert_eq!(ask("GET", "/v1/world/atlas", Some(&token)).0, 404);
     assert_eq!(ask("GET", "/v1/world/skin", Some(&token)).0, 404);
     // Loin de tout joueur, rien n'est chargé : on ne lit ni ne change, et rien n'est généré
-    assert_eq!(ask("GET", "/v1/world/block?x=900000&z=900000", Some(&token)).0, 409);
-    assert_eq!(send("POST", "/v1/world/block", Some(&admin), r#"{"x":900000,"y":64,"z":900000,"block":"stone"}"#).0, 409);
+    assert_eq!(
+        ask("GET", "/v1/world/block?x=900000&z=900000", Some(&token)).0,
+        409
+    );
+    assert_eq!(
+        send(
+            "POST",
+            "/v1/world/block",
+            Some(&admin),
+            r#"{"x":900000,"y":64,"z":900000,"block":"stone"}"#
+        )
+        .0,
+        409
+    );
 
     // Des mauvais jetons en série, vus à travers un tunnel (l'en-tête du relais dit d'où ils
     // viennent) : cette adresse-là est écartée, même avec le bon jeton ensuite ; les autres non
     let relayed = |from: &str, token: &str| -> u16 {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         stream.write_all(format!("GET /v1/me HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: {}\r\nAuthorization: Bearer {}\r\n\r\n", from, token).as_bytes()).unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        answer.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+        answer
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0)
     };
     for _ in 0..8 {
         assert_eq!(relayed("203.0.113.9", "mauvais-jeton"), 401);
     }
-    assert_eq!(relayed("203.0.113.9", &admin), 429, "l'adresse fautive est écartée");
-    assert_eq!(relayed("203.0.113.10", &admin), 200, "une autre adresse passe");
+    assert_eq!(
+        relayed("203.0.113.9", &admin),
+        429,
+        "l'adresse fautive est écartée"
+    );
+    assert_eq!(
+        relayed("203.0.113.10", &admin),
+        200,
+        "une autre adresse passe"
+    );
     assert_eq!(ask("GET", "/v1/me", Some(&token)).0, 200);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -4771,10 +6049,16 @@ server.registerEvents(Portails)
     steve.drain_games(Duration::from_millis(300));
     steve.walk_to(3.5, 0.5);
     let got = steve.drain_games(Duration::from_millis(900));
-    let said = got.iter().filter(|(id, _)| *id == 9).any(|(_, body)| String::from_utf8_lossy(body).contains("portail nether dans world"));
+    let said = got
+        .iter()
+        .filter(|(id, _)| *id == 9)
+        .any(|(_, body)| String::from_utf8_lossy(body).contains("portail nether dans world"));
     assert!(said, "le plugin est prévenu du passage dans le portail");
     // Le changement de dimension : vers le Nether (1, en zigzag 2), sans « réapparition »
-    let change = got.iter().find(|(id, _)| *id == 61).expect("paquet de changement de dimension");
+    let change = got
+        .iter()
+        .find(|(id, _)| *id == 61)
+        .expect("paquet de changement de dimension");
     assert_eq!(change.1[0], 2, "{:?}", change.1);
     assert_eq!(change.1.len(), 19, "{:?}", change.1);
     // Puis le terrain de cette dimension : chaque chunk la porte après ses coordonnées
@@ -4783,20 +6067,44 @@ server.registerEvents(Portails)
         let mut pos = 0;
         basalt::bedrock::read_vari32(body, &mut pos);
         basalt::bedrock::read_vari32(body, &mut pos);
-        assert_eq!(basalt::bedrock::read_vari32(body, &mut pos), Some(1), "chunk du Nether");
+        assert_eq!(
+            basalt::bedrock::read_vari32(body, &mut pos),
+            Some(1),
+            "chunk du Nether"
+        );
         let count = basalt::bedrock::read_varu32(body, &mut pos).unwrap();
-        assert!((1..=8).contains(&count), "{} tranches dans un chunk du Nether", count);
+        assert!(
+            (1..=8).contains(&count),
+            "{} tranches dans un chunk du Nether",
+            count
+        );
         chunks += 1;
     }
     assert!(chunks > 0, "des chunks du Nether sont envoyés");
     // Et le signal qui referme l'écran de chargement
-    assert!(got.iter().any(|(id, body)| *id == 2 && body == &[0, 0, 0, 3]), "PlayStatus PlayerSpawn après les chunks");
+    assert!(
+        got.iter()
+            .any(|(id, body)| *id == 2 && body == &[0, 0, 0, 3]),
+        "PlayStatus PlayerSpawn après les chunks"
+    );
     // Et « changement de dimension terminé » (PlayerAction 14), sans quoi le joueur reste figé
-    let spawned = got.iter().position(|(id, body)| *id == 2 && body == &[0, 0, 0, 3]).unwrap();
-    let done = got.iter().skip(spawned).find(|(id, _)| *id == 36).expect("PlayerAction « dimension changée »");
+    let spawned = got
+        .iter()
+        .position(|(id, body)| *id == 2 && body == &[0, 0, 0, 3])
+        .unwrap();
+    let done = got
+        .iter()
+        .skip(spawned)
+        .find(|(id, _)| *id == 36)
+        .expect("PlayerAction « dimension changée »");
     let mut pos = 0;
     basalt::bedrock::read_varu32(&done.1, &mut pos);
-    assert_eq!(basalt::bedrock::read_vari32(&done.1, &mut pos), Some(14), "{:?}", done.1);
+    assert_eq!(
+        basalt::bedrock::read_vari32(&done.1, &mut pos),
+        Some(14),
+        "{:?}",
+        done.1
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -4833,7 +6141,11 @@ server.registerEvents(Garde)
         body.extend_from_slice(&[0, 0, 0]);
         c.game(77, &body, Some(0xff));
     };
-    let dimension_change = |got: &[(u32, Vec<u8>)]| got.iter().find(|(id, _)| *id == 61).map(|(_, body)| body[0]);
+    let dimension_change = |got: &[(u32, Vec<u8>)]| {
+        got.iter()
+            .find(|(id, _)| *id == 61)
+            .map(|(_, body)| body[0])
+    };
     // Alex : l'écouteur annule, il reste à la surface
     let mut alex = Client::join(addr, "Alex");
     command(&mut alex, "/gamemode creative");
@@ -4842,7 +6154,10 @@ server.registerEvents(Garde)
     alex.drain_games(Duration::from_millis(300));
     alex.walk_to(-2.5, 0.5);
     let got = alex.drain_games(Duration::from_millis(900));
-    assert!(got.iter().filter(|(id, _)| *id == 9).any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world")));
+    assert!(got
+        .iter()
+        .filter(|(id, _)| *id == 9)
+        .any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world")));
     assert_eq!(dimension_change(&got), None, "annulé : pas de voyage");
     alex.walk_to(-6.5, 0.5);
     // Steve : il part dans l'End
@@ -4853,8 +6168,15 @@ server.registerEvents(Garde)
     steve.drain_games(Duration::from_millis(300));
     steve.walk_to(3.5, 0.5);
     let got = steve.drain_games(Duration::from_millis(900));
-    assert_eq!(dimension_change(&got), Some(4), "vers l'End (2, en zigzag 4)");
-    assert!(dir.join("worlds").join("world_the_end").exists(), "l'End du monde est créé");
+    assert_eq!(
+        dimension_change(&got),
+        Some(4),
+        "vers l'End (2, en zigzag 4)"
+    );
+    assert!(
+        dir.join("worlds").join("world_the_end").exists(),
+        "l'End du monde est créé"
+    );
     let mut end_chunks = 0;
     for (_, body) in got.iter().filter(|(id, _)| *id == 58) {
         let mut pos = 0;
@@ -4866,18 +6188,32 @@ server.registerEvents(Garde)
     }
     assert!(end_chunks > 0, "des chunks de l'End sont envoyés");
     // Il arrive sur la plateforme d'obsidienne, en (100,5 ; 49 ; 0,5) aux pieds
-    let moved = got.iter().skip_while(|(id, _)| *id != 61).find(|(id, _)| *id == 19).expect("le joueur est placé");
+    let moved = got
+        .iter()
+        .skip_while(|(id, _)| *id != 61)
+        .find(|(id, _)| *id == 19)
+        .expect("le joueur est placé");
     let mut pos = 0;
     basalt::bedrock::read_varu32(&moved.1, &mut pos);
-    let f = |i: usize| f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap());
-    assert!((f(0) - 100.5).abs() < 0.01 && (f(1) - 50.62).abs() < 0.01 && (f(2) - 0.5).abs() < 0.01, "arrivée en {} {} {}", f(0), f(1), f(2));
+    let f =
+        |i: usize| f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap());
+    assert!(
+        (f(0) - 100.5).abs() < 0.01 && (f(1) - 50.62).abs() < 0.01 && (f(2) - 0.5).abs() < 0.01,
+        "arrivée en {} {} {}",
+        f(0),
+        f(1),
+        f(2)
+    );
     // Le portail de retour : la surface (dimension 0)
     command(&mut steve, "/setblock 102 49 0 end_portal");
     std::thread::sleep(Duration::from_millis(400));
     steve.drain_games(Duration::from_millis(300));
     steve.move_to(102.5, 50.62, 0.5);
     let got = steve.drain_games(Duration::from_millis(900));
-    assert!(got.iter().filter(|(id, _)| *id == 9).any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world_the_end")));
+    assert!(got
+        .iter()
+        .filter(|(id, _)| *id == 9)
+        .any(|(_, b)| String::from_utf8_lossy(b).contains("portail end dans world_the_end")));
     assert_eq!(dimension_change(&got), Some(0), "retour à la surface");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -4902,12 +6238,22 @@ fn a_nether_portal_leads_to_the_nether_and_back() {
         body.extend_from_slice(&[0, 0, 0]);
         c.game(77, &body, Some(0xff));
     };
-    let dimension_change = |got: &[(u32, Vec<u8>)]| got.iter().find(|(id, _)| *id == 61).map(|(_, body)| body[0]);
+    let dimension_change = |got: &[(u32, Vec<u8>)]| {
+        got.iter()
+            .find(|(id, _)| *id == 61)
+            .map(|(_, body)| body[0])
+    };
     let placed = |got: &[(u32, Vec<u8>)]| {
-        let moved = got.iter().skip_while(|(id, _)| *id != 61).find(|(id, _)| *id == 19).expect("le joueur est placé");
+        let moved = got
+            .iter()
+            .skip_while(|(id, _)| *id != 61)
+            .find(|(id, _)| *id == 19)
+            .expect("le joueur est placé");
         let mut pos = 0;
         basalt::bedrock::read_varu32(&moved.1, &mut pos);
-        let f = |i: usize| f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap());
+        let f = |i: usize| {
+            f32::from_le_bytes(moved.1[pos + 4 * i..pos + 4 * i + 4].try_into().unwrap())
+        };
         (f(0), f(1), f(2))
     };
     let mut steve = Client::join(addr, "Steve");
@@ -4925,14 +6271,29 @@ fn a_nether_portal_leads_to_the_nether_and_back() {
             break;
         }
     }
-    assert_eq!(dimension_change(&got), Some(2), "vers le Nether (1, en zigzag 2)");
-    assert!(dir.join("worlds").join("world_nether").exists(), "le Nether du monde est créé");
+    assert_eq!(
+        dimension_change(&got),
+        Some(2),
+        "vers le Nether (1, en zigzag 2)"
+    );
+    assert!(
+        dir.join("worlds").join("world_nether").exists(),
+        "le Nether du monde est créé"
+    );
     // Il arrive à un huitième de sa distance au centre (x = 0), à 16 blocs au plus près
     let (x, y, z) = placed(&got);
-    assert!(x.abs() <= 17.5 && z.abs() <= 17.5 && (1.0..128.0).contains(&y), "arrivée au Nether en {} {} {}", x, y, z);
+    assert!(
+        x.abs() <= 17.5 && z.abs() <= 17.5 && (1.0..128.0).contains(&y),
+        "arrivée au Nether en {} {} {}",
+        x,
+        y,
+        z
+    );
     // (le portail ouvert pour lui est enregistré)
     std::thread::sleep(Duration::from_millis(300));
-    let known = std::fs::read_to_string(dir.join("worlds").join("world_nether").join("portails.txt")).unwrap_or_default();
+    let known =
+        std::fs::read_to_string(dir.join("worlds").join("world_nether").join("portails.txt"))
+            .unwrap_or_default();
     assert_eq!(known.lines().count(), 1, "{}", known);
     // Au Nether, /locate trouve les portails en ruine
     command(&mut steve, "/locate structure ruined_portal");
@@ -4943,7 +6304,11 @@ fn a_nether_portal_leads_to_the_nether_and_back() {
             break;
         }
     }
-    assert!(answer.contains("Le portail en ruine le plus proche se trouve en"), "{}", answer);
+    assert!(
+        answer.contains("Le portail en ruine le plus proche se trouve en"),
+        "{}",
+        answer
+    );
     // Il sort du portail, puis y revient : retour à la surface, par le portail de départ
     steve.move_to(x, y, z + 1.0);
     steve.drain_games(Duration::from_millis(400));
@@ -4951,7 +6316,12 @@ fn a_nether_portal_leads_to_the_nether_and_back() {
     let got = steve.drain_games(Duration::from_millis(900));
     assert_eq!(dimension_change(&got), Some(0), "retour à la surface");
     let (bx, _, bz) = placed(&got);
-    assert!((bx - 4.5).abs() < 0.01 && (bz - 0.5).abs() < 0.01, "retour en {} {}", bx, bz);
+    assert!(
+        (bx - 4.5).abs() < 0.01 && (bz - 0.5).abs() < 0.01,
+        "retour en {} {}",
+        bx,
+        bz
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -4988,34 +6358,80 @@ fn fish_swim_bats_fly_and_foxes_walk() {
     // (le renard flâne quand l'envie lui en prend, comme dans le jeu : une fois toutes les
     // six secondes en moyenne ; on lui laisse jusqu'à trente secondes)
     let started = std::time::Instant::now();
-    let walked = |p: &[(f32, f32, f32)]| p.len() >= 3 && p.iter().any(|q| (q.0 - p[0].0).abs().max((q.2 - p[0].2).abs()) > 0.5);
-    while started.elapsed() < Duration::from_secs(14) || (!walked(&seen[2]) && started.elapsed() < Duration::from_secs(40)) {
+    let walked = |p: &[(f32, f32, f32)]| {
+        p.len() >= 3
+            && p.iter()
+                .any(|q| (q.0 - p[0].0).abs().max((q.2 - p[0].2).abs()) > 0.5)
+    };
+    while started.elapsed() < Duration::from_secs(14)
+        || (!walked(&seen[2]) && started.elapsed() < Duration::from_secs(40))
+    {
         if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
             for (i, kind) in kinds.iter().enumerate() {
                 if id == 13 && body.windows(kind.len()).any(|w| w == *kind) {
                     ids[i] = Some(body[1]);
                 }
                 if id == 18 && body.len() >= 14 && body.first() == ids[i].as_ref() {
-                    let f = |at: usize| f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
+                    let f = |at: usize| {
+                        f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
+                    };
                     seen[i].push((f(2), f(6), f(10)));
                 }
             }
         }
     }
-    assert!(ids.iter().all(|i| i.is_some()), "poisson, chauve-souris et renard montrés : {:?}", ids);
+    assert!(
+        ids.iter().all(|i| i.is_some()),
+        "poisson, chauve-souris et renard montrés : {:?}",
+        ids
+    );
     let span = |p: &[(f32, f32, f32)]| {
-        let (lo, hi) = p.iter().fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), q| ((lo.0.min(q.0), lo.1.min(q.2)), (hi.0.max(q.0), hi.1.max(q.2))));
+        let (lo, hi) = p.iter().fold(
+            ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)),
+            |(lo, hi), q| {
+                (
+                    (lo.0.min(q.0), lo.1.min(q.2)),
+                    (hi.0.max(q.0), hi.1.max(q.2)),
+                )
+            },
+        );
         (hi.0 - lo.0).max(hi.1 - lo.1)
     };
     // Le poisson a nagé, et n'est jamais sorti de l'eau du bassin
-    assert!(span(&seen[0]) > 0.8, "le poisson nage ({} positions)", seen[0].len());
-    assert!(seen[0].iter().all(|(x, y, z)| (3.0..12.0).contains(x) && (3.0..12.0).contains(z) && (-60.0..-54.0).contains(y)), "le poisson reste dans l'eau : {:?}", seen[0]);
+    assert!(
+        span(&seen[0]) > 0.8,
+        "le poisson nage ({} positions)",
+        seen[0].len()
+    );
+    assert!(
+        seen[0].iter().all(|(x, y, z)| (3.0..12.0).contains(x)
+            && (3.0..12.0).contains(z)
+            && (-60.0..-54.0).contains(y)),
+        "le poisson reste dans l'eau : {:?}",
+        seen[0]
+    );
     // La chauve-souris a volé, au-dessus du sol (le dessus de l'herbe est à -60)
-    assert!(span(&seen[1]) > 1.0, "la chauve-souris vole ({} positions)", seen[1].len());
-    assert!(seen[1].iter().skip(20).all(|(_, y, _)| *y > -59.9), "elle vole au-dessus du sol : {:?}", seen[1]);
+    assert!(
+        span(&seen[1]) > 1.0,
+        "la chauve-souris vole ({} positions)",
+        seen[1].len()
+    );
+    assert!(
+        seen[1].iter().skip(20).all(|(_, y, _)| *y > -59.9),
+        "elle vole au-dessus du sol : {:?}",
+        seen[1]
+    );
     // Le renard s'est promené, les pattes au sol
-    assert!(span(&seen[2]) > 0.5, "le renard marche ({} positions)", seen[2].len());
-    assert!(seen[2].iter().all(|(_, y, _)| (-60.1..-59.0).contains(y)), "{:?}", seen[2]);
+    assert!(
+        span(&seen[2]) > 0.5,
+        "le renard marche ({} positions)",
+        seen[2].len()
+    );
+    assert!(
+        seen[2].iter().all(|(_, y, _)| (-60.1..-59.0).contains(y)),
+        "{:?}",
+        seen[2]
+    );
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
@@ -5206,14 +6622,28 @@ fn a_warden_emerges_roars_and_booms() {
             hit = true;
         }
         match steve.poll_game(Duration::from_millis(200)) {
-            Some((13, body)) if body.windows(16).any(|w| w == b"minecraft:warden") => warden = Some(ids_of(&body)),
-            Some((27, body)) if body.get(1) == Some(&2) && warden.as_ref().map(|w| !body.starts_with(&w.1)).unwrap_or(false) => hurt_at = Some(started.elapsed()),
+            Some((13, body)) if body.windows(16).any(|w| w == b"minecraft:warden") => {
+                warden = Some(ids_of(&body))
+            }
+            Some((27, body))
+                if body.get(1) == Some(&2)
+                    && warden
+                        .as_ref()
+                        .map(|w| !body.starts_with(&w.1))
+                        .unwrap_or(false) =>
+            {
+                hurt_at = Some(started.elapsed())
+            }
             _ => {}
         }
     }
     let hurt_at = hurt_at.expect("l'onde sonique atteint le joueur");
     // (pas avant d'être sorti de terre et d'avoir rugi)
-    assert!(hurt_at > Duration::from_secs(10), "trop tôt : {:?}", hurt_at);
+    assert!(
+        hurt_at > Duration::from_secs(10),
+        "trop tôt : {:?}",
+        hurt_at
+    );
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
@@ -5244,9 +6674,16 @@ fn a_warden_hunts_what_it_hears() {
     // (la chauve-souris peut s'éloigner un moment : on laisse le temps)
     while !dead && started.elapsed() < Duration::from_secs(50) {
         match steve.poll_game(Duration::from_millis(200)) {
-            Some((13, body)) if body.windows(13).any(|w| w == b"minecraft:bat") => bat = Some(ids_of(&body)),
+            Some((13, body)) if body.windows(13).any(|w| w == b"minecraft:bat") => {
+                bat = Some(ids_of(&body))
+            }
             Some((14, body)) => dead |= bat.as_ref().map(|b| body == b.0).unwrap_or(false),
-            Some((27, body)) => dead |= bat.as_ref().map(|b| body.starts_with(&b.1) && body.get(b.1.len()) == Some(&3)).unwrap_or(false),
+            Some((27, body)) => {
+                dead |= bat
+                    .as_ref()
+                    .map(|b| body.starts_with(&b.1) && body.get(b.1.len()) == Some(&3))
+                    .unwrap_or(false)
+            }
             _ => {}
         }
     }
@@ -5264,7 +6701,11 @@ fn a_plugin_puts_an_item_in_hand() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-main-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Main").join("src")).unwrap();
-    std::fs::write(dir.join("Main").join("plugin.yml"), "name: Main\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
+    std::fs::write(
+        dir.join("Main").join("plugin.yml"),
+        "name: Main\nversion: 1.0.0\nmain: main.lua\napi: 1\n",
+    )
+    .unwrap();
     std::fs::write(
         dir.join("Main").join("src").join("main.lua"),
         r#"
@@ -5306,7 +6747,10 @@ server.registerEvents(T)
         }
     }
     assert!(tnt, "la TNT est en main");
-    assert!(named, "le nom et la description de l'objet tenu sont lus par le plugin");
+    assert!(
+        named,
+        "le nom et la description de l'objet tenu sont lus par le plugin"
+    );
     assert!(empty, "la main est vidée");
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
@@ -5349,7 +6793,13 @@ end)
     let id = read_varu32(&body, &mut pos).unwrap();
     let len = read_varu32(&body, &mut pos).unwrap() as usize;
     let json = String::from_utf8(body[pos..pos + len].to_vec()).unwrap();
-    assert!(json.contains(r#""type":"form""#) && json.contains("BEDWARS") && json.contains("textures/ui/jeux/bedwars"), "{}", json);
+    assert!(
+        json.contains(r#""type":"form""#)
+            && json.contains("BEDWARS")
+            && json.contains("textures/ui/jeux/bedwars"),
+        "{}",
+        json
+    );
     // Clic sur le second bouton (numéroté 1 par le jeu), puis la réponse vide que le jeu
     // envoie parfois en fermant : elle doit être ignorée
     let mut answer = Vec::new();
@@ -5403,7 +6853,12 @@ fn garbage_game_packets_from_a_player_do_not_crash() {
                 1 => vec![0xff; len],
                 2 => vec![0; len],
                 // entiers variables interminables et longueurs énormes
-                3 => [0xff, 0xff, 0xff, 0xff, 0x0f].iter().cycle().take(len.max(5)).copied().collect(),
+                3 => [0xff, 0xff, 0xff, 0xff, 0x0f]
+                    .iter()
+                    .cycle()
+                    .take(len.max(5))
+                    .copied()
+                    .collect(),
                 4 => {
                     let mut b: Vec<u8> = (0..len).map(|_| rnd() as u8).collect();
                     if b.len() > 2 {
@@ -5421,7 +6876,9 @@ fn garbage_game_packets_from_a_player_do_not_crash() {
             if sent % 20 == 0 {
                 attacker.drain_games(Duration::from_millis(5));
                 attacker.game(69, &[8, 16], Some(0xff));
-                let alive = (0..40).any(|_| matches!(attacker.poll_game(Duration::from_millis(25)), Some((70, _))));
+                let alive = (0..40).any(|_| {
+                    matches!(attacker.poll_game(Duration::from_millis(25)), Some((70, _)))
+                });
                 if !alive {
                     rejoins += 1;
                     attacker = Client::join(addr, &format!("Fuzz{}", rejoins));
@@ -5429,11 +6886,18 @@ fn garbage_game_packets_from_a_player_do_not_crash() {
             }
         }
     }
-    eprintln!("{} paquets absurdes envoyés, {} retours après exclusion", sent, rejoins);
+    eprintln!(
+        "{} paquets absurdes envoyés, {} retours après exclusion",
+        sent, rejoins
+    );
     std::thread::sleep(Duration::from_millis(300));
     // Le serveur répond toujours, et un autre joueur entre et joue normalement
     let mut fresh = Client::new(addr);
-    assert!(fresh.ping().starts_with("MCPE;"), "le serveur ne répond plus après {} paquets absurdes", sent);
+    assert!(
+        fresh.ping().starts_with("MCPE;"),
+        "le serveur ne répond plus après {} paquets absurdes",
+        sent
+    );
     let _other = Client::join(addr, "Sain");
     assert!(!handle.is_finished(), "le serveur s'est arrêté");
     stop.store(true, Ordering::Relaxed);
@@ -5485,8 +6949,8 @@ end)
     std::thread::sleep(Duration::from_millis(500));
     command(&mut steve, "/menu");
     steve.wait_for(46); // l'écran s'ouvre
-    // Demande forgée : prendre les 64 diamants de la case 1 (conteneur 7) vers l'inventaire
-    // (conteneur 12, case 0), puis une seconde qui échange les deux cases
+                        // Demande forgée : prendre les 64 diamants de la case 1 (conteneur 7) vers l'inventaire
+                        // (conteneur 12, case 0), puis une seconde qui échange les deux cases
     let slot = |container: u8, slot: u8, net: i32| {
         let mut v = vec![container, 0, slot];
         v.extend_from_slice(&net.to_le_bytes());
@@ -5502,7 +6966,12 @@ end)
         body.extend_from_slice(&[0, 0, 0, 0, 0]);
         steve.game(147, &body, Some(0xff));
         let answer = steve.wait_for(148);
-        assert_eq!(answer.get(1), Some(&1), "demande refusée (réponse {:?})", answer);
+        assert_eq!(
+            answer.get(1),
+            Some(&1),
+            "demande refusée (réponse {:?})",
+            answer
+        );
         expect_text(&mut steve, "clic 1 minecraft:diamond 64");
     }
     command(&mut steve, "/compte");
@@ -5599,14 +7068,34 @@ end)
     command(&mut steve, "/piege rien");
     let seen = listen(&mut steve, Duration::from_millis(1500));
     assert!(seen.contains("pret rien"), "{}", seen);
-    assert!(!seen.contains("degat"), "aucun dégât sur un sol ordinaire : {}", seen);
-    for (kind, cause) in [("magma", "degat FIRE"), ("mur", "degat SUFFOCATION"), ("baies", "degat CONTACT"), ("cactus", "degat CONTACT")] {
+    assert!(
+        !seen.contains("degat"),
+        "aucun dégât sur un sol ordinaire : {}",
+        seen
+    );
+    for (kind, cause) in [
+        ("magma", "degat FIRE"),
+        ("mur", "degat SUFFOCATION"),
+        ("baies", "degat CONTACT"),
+        ("cactus", "degat CONTACT"),
+    ] {
         command(&mut steve, &format!("/piege {}", kind));
         let seen = listen(&mut steve, Duration::from_millis(2000));
         assert!(seen.contains(&format!("pret {}", kind)), "{}", seen);
-        assert!(seen.contains(cause), "{} : {} attendu, reçu : {}", kind, cause, seen);
+        assert!(
+            seen.contains(cause),
+            "{} : {} attendu, reçu : {}",
+            kind,
+            cause,
+            seen
+        );
         // (une seule sorte de dégât à la fois)
-        assert_eq!(seen.matches("degat ").filter(|_| true).count(), seen.matches(cause).count(), "{}", seen);
+        assert_eq!(
+            seen.matches("degat ").filter(|_| true).count(),
+            seen.matches(cause).count(),
+            "{}",
+            seen
+        );
     }
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -5664,9 +7153,15 @@ server.command("la", "répond", function(args, joueur) joueur:sendMessage("toujo
         alex.drain_games(Duration::from_millis(100));
     }
     command(&mut steve, "/la");
-    assert!(answers(&mut steve, "Steve"), "le joueur mort est resté connecté");
+    assert!(
+        answers(&mut steve, "Steve"),
+        "le joueur mort est resté connecté"
+    );
     command(&mut alex, "/la");
-    assert!(!answers(&mut alex, "Alex"), "le joueur vivant et muet a été coupé (jeu figé)");
+    assert!(
+        !answers(&mut alex, "Alex"),
+        "le joueur vivant et muet a été coupé (jeu figé)"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -5695,7 +7190,9 @@ fn the_ender_chest_belongs_to_each_player() {
              0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100",
             x * 2
         );
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let close = |c: &mut Client| {
         c.game(47, &[2, 0, 0], Some(0xff));
@@ -5732,12 +7229,20 @@ fn the_ender_chest_belongs_to_each_player() {
     request.extend_from_slice(&[0, 0, 0, 0, 0]);
     steve.game(147, &request, Some(0xff));
     let answer = steve.wait_for(148);
-    assert_eq!(&answer[..4], &[1, 0, 0x05, 1], "demande acceptée : {:02x?}", answer);
+    assert_eq!(
+        &answer[..4],
+        &[1, 0, 0x05, 1],
+        "demande acceptée : {:02x?}",
+        answer
+    );
     close(&mut steve);
 
     // L'autre coffre de l'Ender montre le même contenu
     let other = open(&mut steve, 3);
-    assert!(other.len() > empty.len(), "les diamants suivent le joueur d'un coffre de l'Ender à l'autre");
+    assert!(
+        other.len() > empty.len(),
+        "les diamants suivent le joueur d'un coffre de l'Ender à l'autre"
+    );
 
     // Alex, au même coffre (en même temps que Steve) : le sien, vide
     let mut alex = Client::join(addr, "Alex");
@@ -5752,8 +7257,17 @@ fn the_ender_chest_belongs_to_each_player() {
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     // Enregistré avec le joueur (case 5 : 3 diamants)
-    let kept = basalt::player::PlayerData::load(&dir, "Steve").unwrap().unwrap();
-    assert!(kept.items.iter().any(|(c, slot, item, count)| c == "ender" && *slot == 5 && item == "minecraft:diamond" && *count == 3), "{:?}", kept.items);
+    let kept = basalt::player::PlayerData::load(&dir, "Steve")
+        .unwrap()
+        .unwrap();
+    assert!(
+        kept.items.iter().any(|(c, slot, item, count)| c == "ender"
+            && *slot == 5
+            && item == "minecraft:diamond"
+            && *count == 3),
+        "{:?}",
+        kept.items
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5778,7 +7292,9 @@ fn a_furnace_lights_up_and_pays_experience() {
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     // Une demande d'inventaire d'une action : prendre (0) ou poser (1)
     let request = |id: u8, kind: u8, count: u8, from: (u8, u8), to: (u8, u8)| -> Vec<u8> {
@@ -5877,7 +7393,9 @@ end)
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let mut steve = Client::join(addr, "Steve");
     command(&mut steve, "/time set 1000");
@@ -5920,7 +7438,10 @@ end)
             out = body.windows(13).any(|w| w == b"minecraft:bee");
         }
     }
-    assert!(out, "sans feu de camp, les abeilles sortent de la ruche récoltée");
+    assert!(
+        out,
+        "sans feu de camp, les abeilles sortent de la ruche récoltée"
+    );
     // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur : on laisse passer le délai)
     std::thread::sleep(Duration::from_millis(5200));
     command(&mut steve, "/niveau");
@@ -5953,7 +7474,9 @@ fn banners_and_heads_keep_their_looks() {
              0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100",
             x * 2
         );
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     // Données d'un bloc (BlockActorData) contenant ce mot, attendues quelques secondes
     let actor_data = |c: &mut Client, word: &[u8]| -> Option<Vec<u8>> {
@@ -5977,7 +7500,11 @@ fn banners_and_heads_keep_their_looks() {
     steve.game(30, &click(1), Some(0xff));
     let banner = actor_data(&mut steve, b"Banner").expect("données de la bannière envoyées");
     // (champ « Base », entier : la variante 4, en entier zigzag)
-    assert!(banner.windows(5).any(|w| w == [b'B', b'a', b's', b'e', 8]), "couleur de la bannière : {:02x?}", banner);
+    assert!(
+        banner.windows(5).any(|w| w == [b'B', b'a', b's', b'e', 8]),
+        "couleur de la bannière : {:02x?}",
+        banner
+    );
     // Une tête de squelette posée au sol : sa sorte et son orientation
     command(&mut steve, "/clear");
     command(&mut steve, "/give @s skeleton_skull");
@@ -5985,14 +7512,21 @@ fn banners_and_heads_keep_their_looks() {
     steve.drain_games(Duration::from_millis(200));
     steve.game(30, &click(3), Some(0xff));
     let skull = actor_data(&mut steve, b"Skull").expect("données de la tête envoyées");
-    assert!(skull.windows(8).any(|w| w == b"Rotation"), "orientation de la tête : {:02x?}", skull);
+    assert!(
+        skull.windows(8).any(|w| w == b"Rotation"),
+        "orientation de la tête : {:02x?}",
+        skull
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     // Enregistrées avec le monde : relues au redémarrage
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut steve = Client::join(addr, "Steve");
-    assert!(actor_data(&mut steve, b"Banner").is_some() || actor_data(&mut steve, b"Banner").is_some(), "bannière renvoyée après un redémarrage");
+    assert!(
+        actor_data(&mut steve, b"Banner").is_some() || actor_data(&mut steve, b"Banner").is_some(),
+        "bannière renvoyée après un redémarrage"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -6085,7 +7619,9 @@ end)
             x * 2,
             face
         );
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let wait = |c: &mut Client, id: u32, word: &[u8]| -> Option<Vec<u8>> {
         let started = std::time::Instant::now();
@@ -6108,14 +7644,27 @@ end)
     // Le panneau posé sur la pierre : l'éditeur s'ouvre (OpenSign, en (1, -58, 1))
     steve.game(30, &click(1, 1), Some(0xff));
     let open = wait(&mut steve, 303, &[]).expect("éditeur du panneau ouvert");
-    assert_eq!(open, vec![2, 0x73, 2, 1], "position du panneau et face avant");
+    assert_eq!(
+        open,
+        vec![2, 0x73, 2, 1],
+        "position du panneau et face avant"
+    );
     // Le texte écrit revient : Alex le reçoit
     alex.drain_games(Duration::from_millis(200));
-    let tag = basalt::nbt::Tag::compound(vec![("id", basalt::nbt::Tag::string("Sign")), ("FrontText", basalt::nbt::Tag::compound(vec![("Text", basalt::nbt::Tag::string("Bonjour Basalt"))]))]);
+    let tag = basalt::nbt::Tag::compound(vec![
+        ("id", basalt::nbt::Tag::string("Sign")),
+        (
+            "FrontText",
+            basalt::nbt::Tag::compound(vec![("Text", basalt::nbt::Tag::string("Bonjour Basalt"))]),
+        ),
+    ]);
     let mut body = vec![2, 0x73, 2];
     body.extend_from_slice(&basalt::nbt::write_network(&tag));
     steve.game(56, &body, Some(0xff));
-    assert!(wait(&mut alex, 56, b"Bonjour Basalt").is_some(), "le texte du panneau part chez les autres joueurs");
+    assert!(
+        wait(&mut alex, 56, b"Bonjour Basalt").is_some(),
+        "le texte du panneau part chez les autres joueurs"
+    );
     // Liane posée sur la face nord de la pierre (en (3, -59, 0)) : accrochée au sud de sa case
     command(&mut steve, "/clear");
     command(&mut steve, "/give @s vine");
@@ -6124,7 +7673,10 @@ end)
     steve.game(30, &click(3, 2), Some(0xff));
     std::thread::sleep(Duration::from_millis(400));
     command(&mut steve, "/liane");
-    assert!(wait(&mut steve, 9, b"liane 1").is_some(), "liane accrochée au bloc cliqué (bit sud)");
+    assert!(
+        wait(&mut steve, 9, b"liane 1").is_some(),
+        "liane accrochée au bloc cliqué (bit sud)"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -6151,7 +7703,9 @@ fn a_survival_player_who_hovers_is_brought_back_down() {
     let ground = -58.38f32;
     let pause = || std::thread::sleep(Duration::from_millis(12));
     // Un saut : un bloc et quart de montée, puis la retombée. Rien ne doit arriver.
-    let jump = [0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0];
+    let jump = [
+        0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0,
+    ];
     for h in jump {
         steve.move_to(0.5, ground + h, 0.5);
         pause();
@@ -6249,29 +7803,57 @@ fn redstone_dust_lights_a_lamp() {
         None
     }
     let zig = |v: u64| ((v >> 1) as i64 ^ -((v & 1) as i64)) as i32;
-    let mut states: std::collections::HashMap<(i32, i32, i32), Vec<u64>> = std::collections::HashMap::new();
-    let listen = |c: &mut Client, ms: u64, states: &mut std::collections::HashMap<(i32, i32, i32), Vec<u64>>| {
-        let until = std::time::Instant::now() + Duration::from_millis(ms);
-        while std::time::Instant::now() < until {
-            if let Some((21, body)) = c.poll_game(Duration::from_millis(50)) {
-                let mut at = 0;
-                let (Some(x), Some(y), Some(z), Some(s)) = (varint(&body, &mut at), varint(&body, &mut at), varint(&body, &mut at), varint(&body, &mut at)) else { continue };
-                states.entry((zig(x), zig(y), zig(z))).or_default().push(s);
+    let mut states: std::collections::HashMap<(i32, i32, i32), Vec<u64>> =
+        std::collections::HashMap::new();
+    let listen =
+        |c: &mut Client,
+         ms: u64,
+         states: &mut std::collections::HashMap<(i32, i32, i32), Vec<u64>>| {
+            let until = std::time::Instant::now() + Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                if let Some((21, body)) = c.poll_game(Duration::from_millis(50)) {
+                    let mut at = 0;
+                    let (Some(x), Some(y), Some(z), Some(s)) = (
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                    ) else {
+                        continue;
+                    };
+                    states.entry((zig(x), zig(y), zig(z))).or_default().push(s);
+                }
             }
-        }
-    };
+        };
     command(&mut steve, "/setblock 10 -60 10 redstone_lamp");
     command(&mut steve, "/fill 11 -60 10 13 -60 10 redstone_wire");
     listen(&mut steve, 800, &mut states);
-    let lamp_off = *states.get(&(10, -60, 10)).and_then(|s| s.last()).expect("lampe posée");
+    let lamp_off = *states
+        .get(&(10, -60, 10))
+        .and_then(|s| s.last())
+        .expect("lampe posée");
     command(&mut steve, "/setblock 14 -60 10 redstone_block");
     listen(&mut steve, 1000, &mut states);
     let lamp = states.get(&(10, -60, 10)).cloned().unwrap_or_default();
-    assert!(lamp.last() != Some(&lamp_off), "la lampe s'allume : {:?}", lamp);
-    assert!(states.get(&(11, -60, 10)).map(|s| s.len() >= 2).unwrap_or(false), "la poudre change d'état");
+    assert!(
+        lamp.last() != Some(&lamp_off),
+        "la lampe s'allume : {:?}",
+        lamp
+    );
+    assert!(
+        states
+            .get(&(11, -60, 10))
+            .map(|s| s.len() >= 2)
+            .unwrap_or(false),
+        "la poudre change d'état"
+    );
     command(&mut steve, "/setblock 14 -60 10 air");
     listen(&mut steve, 1000, &mut states);
-    assert_eq!(states.get(&(10, -60, 10)).and_then(|s| s.last()), Some(&lamp_off), "la lampe s'éteint");
+    assert_eq!(
+        states.get(&(10, -60, 10)).and_then(|s| s.last()),
+        Some(&lamp_off),
+        "la lampe s'éteint"
+    );
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
@@ -6330,7 +7912,9 @@ end)
         let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
                    027502\
                    0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     };
     let mut steve = Client::join(addr, "Steve");
     let mut step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
@@ -6349,11 +7933,36 @@ end)
         command(steve, &format!("/est {}", expected));
         expect_text(steve, &format!("oui {}", expected));
     };
-    step(&mut steve, "iron_axe", "minecraft:oak_log", "minecraft:stripped_oak_log");
-    step(&mut steve, "water_bucket", "minecraft:cauldron", "minecraft:cauldron[fill_level=6,cauldron_liquid=water]");
-    step(&mut steve, "", "minecraft:cake", "minecraft:cake[bite_counter=1]");
-    step(&mut steve, "honeycomb", "minecraft:copper_block", "minecraft:waxed_copper");
-    step(&mut steve, "poppy", "minecraft:flower_pot", "minecraft:flower_pot[update_bit=1]");
+    step(
+        &mut steve,
+        "iron_axe",
+        "minecraft:oak_log",
+        "minecraft:stripped_oak_log",
+    );
+    step(
+        &mut steve,
+        "water_bucket",
+        "minecraft:cauldron",
+        "minecraft:cauldron[fill_level=6,cauldron_liquid=water]",
+    );
+    step(
+        &mut steve,
+        "",
+        "minecraft:cake",
+        "minecraft:cake[bite_counter=1]",
+    );
+    step(
+        &mut steve,
+        "honeycomb",
+        "minecraft:copper_block",
+        "minecraft:waxed_copper",
+    );
+    step(
+        &mut steve,
+        "poppy",
+        "minecraft:flower_pot",
+        "minecraft:flower_pot[update_bit=1]",
+    );
     // Un porte-armure posé sur le bloc cliqué : le jeu le voit apparaître
     std::thread::sleep(Duration::from_millis(5200));
     command(&mut steve, "/clear");
@@ -6416,7 +8025,11 @@ end)
             break;
         }
     }
-    assert!(farthest > 4.0, "le wagonnet n'a pas roulé (x = {})", farthest);
+    assert!(
+        farthest > 4.0,
+        "le wagonnet n'a pas roulé (x = {})",
+        farthest
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -6432,7 +8045,10 @@ fn garbage_game_packets_do_not_crash() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("deplacements-libres"), "").unwrap();
     let (addr, stop, handle) = start(&dir);
-    let rounds: usize = std::env::var("BASALT_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let rounds: usize = std::env::var("BASALT_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
     let mut x = 0x9e37_79b9u32;
     let mut rnd = move || {
         x ^= x << 13;
@@ -6480,7 +8096,12 @@ fn garbage_game_packets_do_not_crash() {
                     c = Client::join(addr, &format!("Fuzz{}", joins));
                 }
             }
-            assert!(!handle.is_finished(), "le serveur s'est arrêté (tour {}, paquet {})", round, id);
+            assert!(
+                !handle.is_finished(),
+                "le serveur s'est arrêté (tour {}, paquet {})",
+                round,
+                id
+            );
         }
     }
     let mut fresh = Client::new(addr);
@@ -6506,7 +8127,10 @@ fn a_lone_false_refusal_does_not_degrade_the_server() {
     std::thread::sleep(Duration::from_millis(300));
     let mut honest = Client::join(addr, "Honnete");
     let seen = liar.wait_for(12);
-    assert!(seen.windows(7).any(|w| w == b"Honnete"), "les autres joueurs apparaissent toujours");
+    assert!(
+        seen.windows(7).any(|w| w == b"Honnete"),
+        "les autres joueurs apparaissent toujours"
+    );
     let seen = honest.wait_for(12);
     assert!(seen.windows(7).any(|w| w == b"Menteur"));
     stop.store(true, Ordering::Relaxed);

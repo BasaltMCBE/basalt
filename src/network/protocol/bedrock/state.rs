@@ -41,24 +41,57 @@ pub fn update_attributes(runtime_id: u64) -> Vec<u8> {
 }
 
 /// Attributs du joueur à l'apparition : vie, faim, expérience, et aussi vitesses, attaque…
-pub fn update_attributes_with(runtime_id: u64, health: f32, max_health: f32, food: f32, level: i32, progress: f32) -> Vec<u8> {
+pub fn update_attributes_with(
+    runtime_id: u64,
+    health: f32,
+    max_health: f32,
+    food: f32,
+    level: i32,
+    progress: f32,
+) -> Vec<u8> {
     attributes(runtime_id, health, max_health, food, level, progress, true)
 }
 
 /// Mise à jour en cours de partie : seulement la vie, la faim et l'expérience. Renvoyer la
 /// vitesse de marche annulerait le sprint du joueur (le client remet sa vitesse à 0,1).
-pub fn update_vitals(runtime_id: u64, health: f32, max_health: f32, food: f32, level: i32, progress: f32) -> Vec<u8> {
+pub fn update_vitals(
+    runtime_id: u64,
+    health: f32,
+    max_health: f32,
+    food: f32,
+    level: i32,
+    progress: f32,
+) -> Vec<u8> {
     attributes(runtime_id, health, max_health, food, level, progress, false)
 }
 
-const VITALS: [&str; 4] = ["minecraft:health", "minecraft:player.hunger", "minecraft:player.level", "minecraft:player.experience"];
+const VITALS: [&str; 4] = [
+    "minecraft:health",
+    "minecraft:player.hunger",
+    "minecraft:player.level",
+    "minecraft:player.experience",
+];
 
 /// Attributs du joueur (vie, faim, expérience…) ; `full` envoie aussi ceux qui ne changent pas.
-fn attributes(runtime_id: u64, health: f32, max_health: f32, food: f32, level: i32, progress: f32, full: bool) -> Vec<u8> {
+fn attributes(
+    runtime_id: u64,
+    health: f32,
+    max_health: f32,
+    food: f32,
+    level: i32,
+    progress: f32,
+    full: bool,
+) -> Vec<u8> {
     const BIG: f32 = 3.402_823_5e38;
     // (nom, minimum, maximum, valeur, valeur par défaut)
     let list: [(&str, f32, f32, f32, f32); 10] = [
-        ("minecraft:health", 0.0, max_health, health.min(max_health), max_health),
+        (
+            "minecraft:health",
+            0.0,
+            max_health,
+            health.min(max_health),
+            max_health,
+        ),
         ("minecraft:player.hunger", 0.0, 20.0, food, 20.0),
         ("minecraft:player.saturation", 0.0, 20.0, 5.0, 5.0),
         ("minecraft:player.exhaustion", 0.0, 20.0, 0.0, 0.0),
@@ -69,7 +102,10 @@ fn attributes(runtime_id: u64, health: f32, max_health: f32, food: f32, level: i
         ("minecraft:attack_damage", 0.0, BIG, 1.0, 1.0),
         ("minecraft:absorption", 0.0, 16.0, 0.0, 0.0),
     ];
-    let list: Vec<_> = list.iter().filter(|a| full || VITALS.contains(&a.0)).collect();
+    let list: Vec<_> = list
+        .iter()
+        .filter(|a| full || VITALS.contains(&a.0))
+        .collect();
     let mut w = W::default();
     w.varu64(runtime_id);
     w.varu32(list.len() as u32);
@@ -117,9 +153,9 @@ pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool)
     w.varu32(1); // une couche
     w.0.extend_from_slice(&1u16.to_le_bytes()); // couche de base
     w.u32((1 << 20) - 1); // toutes les capacités sont définies
-    // Capacités : 0 construire, 1 miner, 2 portes et leviers, 3 coffres, 4 attaquer les joueurs,
-    // 5 attaquer les créatures, 8 invulnérable, 9 en vol, 10 vol autorisé, 11 construction
-    // instantanée, 13 et 19 vitesses de vol, 14 vitesse de marche, 17 traverser les blocs
+                          // Capacités : 0 construire, 1 miner, 2 portes et leviers, 3 coffres, 4 attaquer les joueurs,
+                          // 5 attaquer les créatures, 8 invulnérable, 9 en vol, 10 vol autorisé, 11 construction
+                          // instantanée, 13 et 19 vitesses de vol, 14 vitesse de marche, 17 traverser les blocs
     let speeds: u32 = (1 << 13) | (1 << 14) | (1 << 19);
     let values: u32 = match mode {
         GameMode::Survival => 0x3f | speeds,
@@ -172,8 +208,8 @@ pub fn set_actor_data_player(runtime_id: u64) -> Vec<u8> {
     w.varu32(0); // n° 0 : indicateurs
     w.varu32(7); // variante : entier 64 bits
     w.u8(7); // type : entier 64 bits
-    // peut grimper (19), respire (35), a des collisions (48), subit la gravité (49).
-    // Sans le drapeau de gravité, le joueur glisse et ne peut pas sauter.
+             // peut grimper (19), respire (35), a des collisions (48), subit la gravité (49).
+             // Sans le drapeau de gravité, le joueur glisse et ne peut pas sauter.
     w.vari64(OWN_PLAYER_FLAGS);
     w.varu32(0); // propriétés entières
     w.varu32(0); // propriétés décimales
@@ -182,7 +218,11 @@ pub fn set_actor_data_player(runtime_id: u64) -> Vec<u8> {
 }
 
 /// Contenu d'un inventaire entièrement vide.
-pub fn inventory_content_empty(container: u32, slots: u32, f: crate::versions::Features) -> Vec<u8> {
+pub fn inventory_content_empty(
+    container: u32,
+    slots: u32,
+    f: crate::versions::Features,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(container);
     w.varu32(slots);
@@ -231,10 +271,10 @@ pub const EXTRA_IDS: [u32; 28] = [
     108,
     74,
     ID_INVENTORY_SLOT, // souris vidée
-    165, // SyncActorProperty (état du tatou)
-    80, // UpdateTrade (écran d'échange)
-    56, // BlockActorData (cloche qui sonne)
-    25, // LevelEvent (bruit des portes)
+    165,               // SyncActorProperty (état du tatou)
+    80,                // UpdateTrade (écran d'échange)
+    56,                // BlockActorData (cloche qui sonne)
+    25,                // LevelEvent (bruit des portes)
     52,
     302,
     ID_UPDATE_ATTRIBUTES,

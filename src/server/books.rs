@@ -22,12 +22,20 @@ pub(super) fn read_book_edit(body: &[u8]) -> Option<(usize, BookEdit)> {
     let mut p = 0;
     let slot = bedrock::read_vari32(body, &mut p)?;
     let kind = bedrock::read_varu32(body, &mut p)?;
-    let page = |p: &mut usize| bedrock::read_vari32(body, p).filter(|n| (0..label::PAGES_MAX as i32).contains(n)).map(|n| n as usize);
+    let page = |p: &mut usize| {
+        bedrock::read_vari32(body, p)
+            .filter(|n| (0..label::PAGES_MAX as i32).contains(n))
+            .map(|n| n as usize)
+    };
     let edit = match kind {
         0 | 1 => {
             let n = page(&mut p)?;
             let text = bedrock::read_string(body, &mut p, 4096)?.to_string();
-            if kind == 0 { BookEdit::Replace(n, text) } else { BookEdit::Add(n, text) }
+            if kind == 0 {
+                BookEdit::Replace(n, text)
+            } else {
+                BookEdit::Add(n, text)
+            }
         }
         2 => BookEdit::Delete(page(&mut p)?),
         3 => {
@@ -81,11 +89,19 @@ pub(super) fn edit_book(b: &mut Book, edit: &BookEdit) {
 impl Server {
     /// Le joueur écrit dans le livre et plume de cette case.
     pub(super) fn on_book_edit(&mut self, addr: &SocketAddr, body: &[u8]) {
-        let Some((slot, edit)) = read_book_edit(body) else { return };
+        let Some((slot, edit)) = read_book_edit(body) else {
+            return;
+        };
         let Some(d) = self.data.clone() else { return };
-        let Some(written) = self.item_id("written_book") else { return };
-        let Some(c) = self.clients.get_mut(addr) else { return };
-        let Some(stack) = c.inv.main.slots.get(slot).copied() else { return };
+        let Some(written) = self.item_id("written_book") else {
+            return;
+        };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        let Some(stack) = c.inv.main.slots.get(slot).copied() else {
+            return;
+        };
         if d.item_by_id(stack.id).map(|i| i.name.as_str()) != Some("minecraft:writable_book") {
             return;
         }
@@ -127,7 +143,10 @@ mod tests {
         assert_eq!(b.pages, vec!["".to_string(), "salut".to_string()]);
         edit_book(&mut b, &BookEdit::Add(0, "début".into()));
         edit_book(&mut b, &BookEdit::Swap(0, 2));
-        assert_eq!(b.pages, vec!["salut".to_string(), "".to_string(), "début".to_string()]);
+        assert_eq!(
+            b.pages,
+            vec!["salut".to_string(), "".to_string(), "début".to_string()]
+        );
         edit_book(&mut b, &BookEdit::Delete(1));
         edit_book(&mut b, &BookEdit::Sign("Mon livre".into()));
         assert!(b.signed && b.title == "Mon livre" && b.pages.len() == 2);

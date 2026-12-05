@@ -37,7 +37,12 @@ impl Armor {
             _ => return None,
         };
         let wear = [11u32, 16, 15, 13][slot as usize];
-        Some(Armor { base: BaseItem::new(short, 1), slot, points: points[slot as usize], durability: wear * factor })
+        Some(Armor {
+            base: BaseItem::new(short, 1),
+            slot,
+            points: points[slot as usize],
+            durability: wear * factor,
+        })
     }
 }
 
@@ -73,11 +78,22 @@ mod tests {
     fn armour_absorbs_four_percent_per_point() {
         assert_eq!(armor_factor(0), 1.0);
         // Armure de fer complète : 15 points, 60 % des dégâts en moins
-        let iron: u32 = ["iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"].iter().map(|n| Armor::from_name(n).unwrap().points as u32).sum();
+        let iron: u32 = [
+            "iron_helmet",
+            "iron_chestplate",
+            "iron_leggings",
+            "iron_boots",
+        ]
+        .iter()
+        .map(|n| Armor::from_name(n).unwrap().points as u32)
+        .sum();
         assert_eq!(iron, 15);
         assert!((armor_factor(iron) - 0.4).abs() < 1e-6);
         // Diamant : 20 points, 80 % ; jamais plus
         assert!((armor_factor(20) - 0.2).abs() < 1e-6 && (armor_factor(40) - 0.2).abs() < 1e-6);
-        assert_eq!((armor_wear(0.5), armor_wear(3.0), armor_wear(9.0)), (1, 1, 2));
+        assert_eq!(
+            (armor_wear(0.5), armor_wear(3.0), armor_wear(9.0)),
+            (1, 1, 2)
+        );
     }
 }

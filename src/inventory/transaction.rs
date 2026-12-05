@@ -112,8 +112,15 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Déplace `count` objets d'un emplacement vers un autre (prendre ou déposer)
-    Move { count: u8, from: (Target, usize), to: (Target, usize) },
-    Swap { a: (Target, usize), b: (Target, usize) },
+    Move {
+        count: u8,
+        from: (Target, usize),
+        to: (Target, usize),
+    },
+    Swap {
+        a: (Target, usize),
+        b: (Target, usize),
+    },
     /// Jette ou détruit `count` objets
     Remove { count: u8, from: (Target, usize) },
 }

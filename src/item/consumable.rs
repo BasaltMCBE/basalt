@@ -68,7 +68,16 @@ impl Food {
         let values = FoodValues {
             hunger,
             saturation,
-            always_edible: matches!(short, "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "honey_bottle" | "suspicious_stew" | "potion" | "ominous_bottle"),
+            always_edible: matches!(
+                short,
+                "golden_apple"
+                    | "enchanted_golden_apple"
+                    | "chorus_fruit"
+                    | "honey_bottle"
+                    | "suspicious_stew"
+                    | "potion"
+                    | "ominous_bottle"
+            ),
             eat_ticks: match short {
                 "dried_kelp" => 16,
                 "honey_bottle" => 40,
@@ -76,12 +85,17 @@ impl Food {
                 _ => EAT_TICKS,
             },
             leftover: match short {
-                "mushroom_stew" | "rabbit_stew" | "beetroot_soup" | "suspicious_stew" => Some("bowl"),
+                "mushroom_stew" | "rabbit_stew" | "beetroot_soup" | "suspicious_stew" => {
+                    Some("bowl")
+                }
                 "honey_bottle" | "potion" => Some("glass_bottle"),
                 _ => None,
             },
         };
-        Some(Food { base: BaseItem::new(short, stack), values })
+        Some(Food {
+            base: BaseItem::new(short, stack),
+            values,
+        })
     }
 }
 

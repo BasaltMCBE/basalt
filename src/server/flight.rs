@@ -26,7 +26,14 @@ impl Server {
     /// Des élytres en état portées par ce joueur ?
     fn elytra_ready(&self, c: &Client) -> bool {
         let chest = c.inv.armor.slots[1];
-        !chest.is_empty() && self.data.as_ref().and_then(|d| d.item_by_id(chest.id)).map(|i| i.name == "minecraft:elytra").unwrap_or(false) && chest.damage + 1 < ELYTRA_DURABILITY
+        !chest.is_empty()
+            && self
+                .data
+                .as_ref()
+                .and_then(|d| d.item_by_id(chest.id))
+                .map(|i| i.name == "minecraft:elytra")
+                .unwrap_or(false)
+            && chest.damage + 1 < ELYTRA_DURABILITY
     }
 
     /// Drapeaux de saisie du joueur : début (32) et fin (33) du vol plané.
@@ -35,9 +42,16 @@ impl Server {
         if !start && !stop {
             return;
         }
-        let Some(c) = self.clients.get(addr) else { return };
+        let Some(c) = self.clients.get(addr) else {
+            return;
+        };
         let was = c.gliding;
-        let now = start && !stop && c.dead.is_none() && c.riding.is_none() && !c.mode.is_spectator() && self.elytra_ready(c);
+        let now = start
+            && !stop
+            && c.dead.is_none()
+            && c.riding.is_none()
+            && !c.mode.is_spectator()
+            && self.elytra_ready(c);
         if let Some(c) = self.clients.get_mut(addr) {
             c.gliding = now;
             c.fall_peak = None;
@@ -67,7 +81,9 @@ impl Server {
     /// l'objet tenu est une fusée (hors vol, elle ne fait rien : le jeu ne la lance pas).
     pub(super) fn use_rocket(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         if self.held_name(c) != "firework_rocket" {
             return false;
         }
@@ -89,20 +105,33 @@ impl Server {
             self.send_inventory(addr);
             self.show_held(addr);
         }
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("launch", at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("launch", at, "", false, -1),
+        );
         true
     }
 
     /// Clic sur un bloc avec une fusée en main (sans planer) : elle part du sol, monte en
     /// accélérant puis éclate. Vrai si l'objet tenu était une fusée.
-    pub(super) fn launch_rocket(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), face: u8) -> bool {
+    pub(super) fn launch_rocket(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        face: u8,
+    ) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         if self.held_name(c) != "firework_rocket" || c.gliding {
             return false;
         }
         let survival = c.mode.takes_damage();
-        let Some((x, y, z)) = bedrock::place_target(pos, face) else { return true };
+        let Some((x, y, z)) = bedrock::place_target(pos, face) else {
+            return true;
+        };
         if self.rockets.len() >= 256 {
             return true;
         }
@@ -111,12 +140,34 @@ impl Server {
         let at = (x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5);
         // (vol 1 : 10 × 2 ticks, plus un peu de hasard, comme dans le jeu)
         let burn = 20 + self.mob_rng.below(6) as u64 + self.mob_rng.below(7) as u64;
-        let drift = ((self.mob_rng.below(100) as f32 - 50.0) * 0.00002, (self.mob_rng.below(100) as f32 - 50.0) * 0.00002);
-        self.rockets.push((id, at, (drift.0, 0.05, drift.1), tick + burn));
+        let drift = (
+            (self.mob_rng.below(100) as f32 - 50.0) * 0.00002,
+            (self.mob_rng.below(100) as f32 - 50.0) * 0.00002,
+        );
+        self.rockets
+            .push((id, at, (drift.0, 0.05, drift.1), tick + burn));
         self.use_one_held(addr, survival);
         let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 1 << 49);
-        self.send_near(at, bedrock::ID_ADD_ACTOR, &bedrock::add_actor(id, "minecraft:fireworks_rocket", at, (drift.0, 0.05, drift.1), 0.0, (1.0, 1.0), None, None, &meta));
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("launch", at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_ADD_ACTOR,
+            &bedrock::add_actor(
+                id,
+                "minecraft:fireworks_rocket",
+                at,
+                (drift.0, 0.05, drift.1),
+                0.0,
+                (1.0, 1.0),
+                None,
+                None,
+                &meta,
+            ),
+        );
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("launch", at, "", false, -1),
+        );
         true
     }
 
@@ -142,14 +193,28 @@ impl Server {
         }
         let moves: Vec<(i64, (f32, f32, f32))> = self.rockets.iter().map(|r| (r.0, r.1)).collect();
         for (id, at) in moves {
-            self.send_near(at, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false));
+            self.send_near(
+                at,
+                bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+                &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false),
+            );
         }
         for id in done {
-            let Some(i) = self.rockets.iter().position(|r| r.0 == id) else { continue };
+            let Some(i) = self.rockets.iter().position(|r| r.0 == id) else {
+                continue;
+            };
             let (_, at, _, _) = self.rockets.remove(i);
             // ActorEvent 25 : la fusée éclate
-            self.send_near(at, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, 25, 0));
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("blast", at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_ACTOR_EVENT,
+                &bedrock::actor_event(id, 25, 0),
+            );
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("blast", at, "", false, -1),
+            );
             self.send_near(at, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
     }
@@ -158,9 +223,16 @@ impl Server {
     pub(super) fn flight_tick(&mut self) {
         let tick = self.tick;
         self.rockets_tick();
-        let gliders: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.gliding).map(|(a, _)| *a).collect();
+        let gliders: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.gliding)
+            .map(|(a, _)| *a)
+            .collect();
         for addr in gliders {
-            let Some(c) = self.clients.get(&addr) else { continue };
+            let Some(c) = self.clients.get(&addr) else {
+                continue;
+            };
             if c.dead.is_some() || !self.elytra_ready(c) {
                 self.stop_gliding(&addr);
                 continue;
@@ -168,19 +240,29 @@ impl Server {
             // Une usure par seconde de vol (la solidité l'espace, comme pour une armure)
             let survival = c.mode.takes_damage();
             if survival && self.cfg.vanilla.durability && tick.is_multiple_of(20) {
-                let unbreaking = crate::item::banner::enchants_of(&c.inv.armor.slots[1]).level(crate::item::enchant::UNBREAKING) as u32;
+                let unbreaking = crate::item::banner::enchants_of(&c.inv.armor.slots[1])
+                    .level(crate::item::enchant::UNBREAKING)
+                    as u32;
                 if self.mob_rng.below(unbreaking + 1) == 0 {
                     if let Some(c) = self.clients.get_mut(&addr) {
-                        c.inv.armor.slots[1].damage = (c.inv.armor.slots[1].damage + 1).min(ELYTRA_DURABILITY - 1);
+                        c.inv.armor.slots[1].damage =
+                            (c.inv.armor.slots[1].damage + 1).min(ELYTRA_DURABILITY - 1);
                         c.inv_touched = true;
                     }
                     self.send_inventory(&addr);
                 }
             }
-            let Some(c) = self.clients.get(&addr) else { continue };
-            if c.rocket_until > tick && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+            let Some(c) = self.clients.get(&addr) else {
+                continue;
+            };
+            if c.rocket_until > tick && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)
+            {
                 let (yaw, pitch) = (c.yaw.to_radians(), c.pitch.to_radians());
-                let look = (-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+                let look = (
+                    -yaw.sin() * pitch.cos(),
+                    -pitch.sin(),
+                    yaw.cos() * pitch.cos(),
+                );
                 let v = c.vel;
                 let push = |l: f32, v: f32| v + l * 0.1 + (l * 1.5 - v) * 0.5;
                 let motion = (push(look.0, v.0), push(look.1, v.1), push(look.2, v.2));
@@ -188,7 +270,11 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(&addr) {
                     c.vel = motion;
                 }
-                self.send(&addr, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(id, motion));
+                self.send(
+                    &addr,
+                    bedrock::ID_SET_ACTOR_MOTION,
+                    &bedrock::set_actor_motion(id, motion),
+                );
             }
         }
     }

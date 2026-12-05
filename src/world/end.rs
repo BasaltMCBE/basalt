@@ -43,13 +43,24 @@ const CACHE_CITIES: usize = 256;
 /// Le sommet du pilier `i` (là où repose son cristal), et son rayon.
 pub fn pillar(i: usize) -> ((i32, i32, i32), i32) {
     let angle = i as f64 * std::f64::consts::TAU / PILLARS as f64;
-    (((PILLAR_RADIUS * angle.cos()).round() as i32, 76 + 3 * i as i32, (PILLAR_RADIUS * angle.sin()).round() as i32), 2 + (i % 3) as i32)
+    (
+        (
+            (PILLAR_RADIUS * angle.cos()).round() as i32,
+            76 + 3 * i as i32,
+            (PILLAR_RADIUS * angle.sin()).round() as i32,
+        ),
+        2 + (i % 3) as i32,
+    )
 }
 
 /// Position de la passerelle `i` (de 0 à 19) autour de l'île centrale.
 pub fn gateway(i: usize) -> (i32, i32, i32) {
     let angle = i as f64 * std::f64::consts::TAU / 20.0;
-    ((GATEWAY_RADIUS * angle.cos()).floor() as i32, GATEWAY_Y, (GATEWAY_RADIUS * angle.sin()).floor() as i32)
+    (
+        (GATEWAY_RADIUS * angle.cos()).floor() as i32,
+        GATEWAY_Y,
+        (GATEWAY_RADIUS * angle.sin()).floor() as i32,
+    )
 }
 
 /// L'ordre dans lequel les vingt passerelles s'ouvrent, un dragon vaincu après l'autre (tiré
@@ -85,7 +96,11 @@ pub struct City {
 
 impl End {
     pub fn new(seed: u64) -> End {
-        End { seed, shape: Perlin::new(seed ^ 0x454e), cities: Mutex::new(HashMap::new()) }
+        End {
+            seed,
+            shape: Perlin::new(seed ^ 0x454e),
+            cities: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Le sol de l'End en (x, z) : (hauteur de son dernier bloc, hauteur de son premier
@@ -96,7 +111,10 @@ impl End {
         let bump = self.shape.noise2(wx / 36.0, wz / 36.0);
         // L'île centrale : un disque bombé, plus épais au milieu ; les îles lointaines
         let (top, thick) = if far < CENTRAL_RADIUS {
-            (58.0 + bump * 3.0, (1.0 - (far / CENTRAL_RADIUS).powi(2)) * 42.0 + bump * 5.0)
+            (
+                58.0 + bump * 3.0,
+                (1.0 - (far / CENTRAL_RADIUS).powi(2)) * 42.0 + bump * 5.0,
+            )
         } else if far > OUTER_FROM {
             let n = self.shape.noise2(wx / 95.0 + 50.0, wz / 95.0) + 0.3 * bump;
             (62.0 + bump * 4.0, (n - 0.2) * 90.0)
@@ -177,7 +195,9 @@ impl End {
                 let (x, z) = (3 + rng.below(10) as i32, 3 + rng.below(10) as i32);
                 let roll = rng.below(3);
                 let (bx, bz) = (cx * 16 + x, cz * 16 + z);
-                let Some((top, bottom)) = self.land(bx, bz) else { continue };
+                let Some((top, bottom)) = self.land(bx, bz) else {
+                    continue;
+                };
                 if roll != 0 || top - bottom < 4 || (bx as f64).hypot(bz as f64) < OUTER_FROM {
                     continue;
                 }
@@ -185,7 +205,11 @@ impl End {
                     let (lx, lz) = ((x + dx) as usize, (z + dz) as usize);
                     let slot = at(lx, lz, top + 1 + dy);
                     if blocks[slot] == p.air {
-                        blocks[slot] = named(if flower { "chorus_flower" } else { "chorus_plant" });
+                        blocks[slot] = named(if flower {
+                            "chorus_flower"
+                        } else {
+                            "chorus_plant"
+                        });
                     }
                 }
             }
@@ -194,11 +218,26 @@ impl End {
         let mut chests = Vec::new();
         let mut frames = Vec::new();
         for city in self.cities_near(p, cx, cz) {
-            for (x, y, z, s) in city.blocks.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]) {
+            for (x, y, z, s) in city
+                .blocks
+                .get(&(cx, cz))
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+            {
                 blocks[at(*x as usize, *z as usize, *y as i32)] = *s;
             }
-            chests.extend_from_slice(city.chests.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]));
-            frames.extend_from_slice(city.frames.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]));
+            chests.extend_from_slice(
+                city.chests
+                    .get(&(cx, cz))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
+            );
+            frames.extend_from_slice(
+                city.frames
+                    .get(&(cx, cz))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
+            );
         }
         let mut column = Column::from_blocks(&blocks, p.air, Biome::Desert);
         column.biome_ids = Some(vec![END_BIOME; SECTIONS * 64]);
@@ -209,14 +248,20 @@ impl End {
 
     /// Shulkers des cités posés dans ce chunk : où ils apparaissent.
     pub fn shulkers(&self, p: &Palette, cx: i32, cz: i32) -> Vec<(i32, i32, i32)> {
-        self.cities_near(p, cx, cz).iter().flat_map(|c| c.shulkers.get(&(cx, cz)).cloned().unwrap_or_default()).collect()
+        self.cities_near(p, cx, cz)
+            .iter()
+            .flat_map(|c| c.shulkers.get(&(cx, cz)).cloned().unwrap_or_default())
+            .collect()
     }
 
     /// Chunk de départ de la cité dans cette case de la grille.
     fn city_start(&self, rx: i32, rz: i32) -> (i32, i32) {
         let mut r = Rng::new(mix(self.seed, rx as i64, rz as i64, CITY_SALT));
         let range = (CITY_SPACING - CITY_SEPARATION) as u32;
-        (rx * CITY_SPACING + r.below(range) as i32, rz * CITY_SPACING + r.below(range) as i32)
+        (
+            rx * CITY_SPACING + r.below(range) as i32,
+            rz * CITY_SPACING + r.below(range) as i32,
+        )
     }
 
     /// Pied de la cité qui part de ce chunk, si le sol s'y prête : loin du centre, sur une
@@ -252,7 +297,11 @@ impl End {
                 if (sx - cx).abs() > CITY_REACH || (sz - cz).abs() > CITY_REACH {
                     continue;
                 }
-                let known = self.cities.lock().ok().and_then(|m| m.get(&(sx, sz)).cloned());
+                let known = self
+                    .cities
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&(sx, sz)).cloned());
                 let city = match known {
                     Some(c) => c,
                     None => {
@@ -276,33 +325,55 @@ impl End {
 
     /// La cité de ce chunk de départ (vide si le lieu ne convient pas).
     pub fn build_city(&self, p: &Palette, sx: i32, sz: i32) -> City {
-        let Some(site) = self.city_site(sx, sz) else { return City::default() };
-        let mut b = Builder { p, blocks: HashMap::new(), chests: Vec::new(), shulkers: Vec::new(), frames: Vec::new() };
+        let Some(site) = self.city_site(sx, sz) else {
+            return City::default();
+        };
+        let mut b = Builder {
+            p,
+            blocks: HashMap::new(),
+            chests: Vec::new(),
+            shulkers: Vec::new(),
+            frames: Vec::new(),
+        };
         let mut rng = Rng::new(mix(self.seed, sx as i64, sz as i64, 0x6369_7479));
         let ship = city(&mut b, &mut rng, site);
-        let mut out = City { centre: Some(site), ship, ..City::default() };
-        let key = |x: i32, y: i32, z: i32| ((x >> 4, z >> 4), ((x & 15) as u8, y as i16, (z & 15) as u8));
+        let mut out = City {
+            centre: Some(site),
+            ship,
+            ..City::default()
+        };
+        let key =
+            |x: i32, y: i32, z: i32| ((x >> 4, z >> 4), ((x & 15) as u8, y as i16, (z & 15) as u8));
         for ((x, y, z), s) in b.blocks {
             let (chunk, (lx, ly, lz)) = key(x, y, z);
             out.blocks.entry(chunk).or_default().push((lx, ly, lz, s));
         }
         for ((x, y, z), loot) in b.chests {
             let (chunk, (lx, ly, lz)) = key(x, y, z);
-            out.chests.entry(chunk).or_default().push((lx, ly, lz, loot));
+            out.chests
+                .entry(chunk)
+                .or_default()
+                .push((lx, ly, lz, loot));
         }
         for (x, y, z) in b.frames {
             let (chunk, local) = key(x, y, z);
             out.frames.entry(chunk).or_default().push(local);
         }
         for pos in b.shulkers {
-            out.shulkers.entry((pos.0 >> 4, pos.2 >> 4)).or_default().push(pos);
+            out.shulkers
+                .entry((pos.0 >> 4, pos.2 >> 4))
+                .or_default()
+                .push(pos);
         }
         out
     }
 
     /// La cité de l'End la plus proche de (x, z), dans un rayon d'environ 12 000 blocs.
     pub fn locate_city(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
-        let (rx0, rz0) = ((x >> 4).div_euclid(CITY_SPACING), (z >> 4).div_euclid(CITY_SPACING));
+        let (rx0, rz0) = (
+            (x >> 4).div_euclid(CITY_SPACING),
+            (z >> 4).div_euclid(CITY_SPACING),
+        );
         let dist = |p: &(i32, i32, i32)| ((p.0 - x) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
         let mut best: Option<(i32, i32, i32)> = None;
         let mut found_at = None;
@@ -352,7 +423,10 @@ impl End {
                 return ((best.0, best.1 + 1, best.2), false);
             }
         }
-        let (x, z) = ((ux * GATEWAY_REACH).floor() as i32, (uz * GATEWAY_REACH).floor() as i32);
+        let (x, z) = (
+            (ux * GATEWAY_REACH).floor() as i32,
+            (uz * GATEWAY_REACH).floor() as i32,
+        );
         ((x, 71, z), true)
     }
 }
@@ -360,8 +434,15 @@ impl End {
 /// Un arbre de chorus : une tige qui monte, se divise en branches, et des fleurs au bout.
 /// Rend les blocs (décalage depuis le pied, fleur ?), dans un rayon de trois blocs.
 pub fn chorus_tree(rng: &mut Rng) -> Vec<((i32, i32, i32), bool)> {
-    fn grow(rng: &mut Rng, at: (i32, i32, i32), depth: u32, out: &mut Vec<((i32, i32, i32), bool)>) {
-        let free = |out: &Vec<((i32, i32, i32), bool)>, p: (i32, i32, i32)| !out.iter().any(|(q, _)| *q == p);
+    fn grow(
+        rng: &mut Rng,
+        at: (i32, i32, i32),
+        depth: u32,
+        out: &mut Vec<((i32, i32, i32), bool)>,
+    ) {
+        let free = |out: &Vec<((i32, i32, i32), bool)>, p: (i32, i32, i32)| {
+            !out.iter().any(|(q, _)| *q == p)
+        };
         let mut tall = 0;
         for i in 0..1 + rng.below(if depth == 0 { 4 } else { 3 }) as i32 {
             if !free(out, (at.0, at.1 + i, at.2)) {
@@ -380,7 +461,11 @@ pub fn chorus_tree(rng: &mut Rng) -> Vec<((i32, i32, i32), bool)> {
             for _ in 0..branches {
                 let (dx, dz) = D::from(rng.below(4) as u8).step();
                 let side = (top.0 + dx, top.1, top.2 + dz);
-                if side.0.abs() > 3 || side.2.abs() > 3 || !free(out, side) || !free(out, (side.0, side.1 + 1, side.2)) {
+                if side.0.abs() > 3
+                    || side.2.abs() > 3
+                    || !free(out, side)
+                    || !free(out, (side.0, side.1 + 1, side.2))
+                {
                     continue;
                 }
                 out.push((side, false));
@@ -439,7 +524,10 @@ impl Builder<'_> {
         }
     }
     fn chest(&mut self, pos: (i32, i32, i32), front: D) {
-        self.set(pos, &format!("chest[minecraft:cardinal_direction={}]", front.name()));
+        self.set(
+            pos,
+            &format!("chest[minecraft:cardinal_direction={}]", front.name()),
+        );
         self.chests.push((pos, Loot::EndCity));
     }
 }
@@ -447,7 +535,11 @@ impl Builder<'_> {
 /// Une pièce carrée de demi-côté `half` : plancher en `y`, murs de quatre blocs, fenêtres
 /// de verre magenta, intérieur vidé.
 fn room(b: &mut Builder, (x, y, z): (i32, i32, i32), half: i32) {
-    b.fill((x - half, y, z - half), (x + half, y, z + half), "purpur_block");
+    b.fill(
+        (x - half, y, z - half),
+        (x + half, y, z + half),
+        "purpur_block",
+    );
     for dy in 1..=4 {
         for dx in -half..=half {
             for dz in -half..=half {
@@ -457,7 +549,9 @@ fn room(b: &mut Builder, (x, y, z): (i32, i32, i32), half: i32) {
                     b.air(pos);
                 } else if ax == half && az == half {
                     b.set(pos, "purpur_pillar");
-                } else if (dy == 2 || dy == 3) && (ax == 0 || az == 0 || (half > 3 && (ax == 2 || az == 2))) {
+                } else if (dy == 2 || dy == 3)
+                    && (ax == 0 || az == 0 || (half > 3 && (ax == 2 || az == 2)))
+                {
                     b.set(pos, "magenta_stained_glass");
                 } else {
                     b.set(pos, "purpur_block");
@@ -491,7 +585,10 @@ fn tower(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32), floors: i32
     doorway(b, (x, y, z), 3, door);
     let top = y + 5 * floors;
     for ly in y + 1..=top {
-        b.set((x, ly, z - 2), &format!("ladder[facing_direction={}]", D::S.facing()));
+        b.set(
+            (x, ly, z - 2),
+            &format!("ladder[facing_direction={}]", D::S.facing()),
+        );
     }
     top
 }
@@ -503,7 +600,10 @@ fn top_room(b: &mut Builder, (x, y, z): (i32, i32, i32), exits: &[D]) {
     b.fill((x - 5, y + 5, z - 5), (x + 5, y + 5, z + 5), "purpur_block");
     for d in -4..=4 {
         for (dx, dz) in [(d, -5), (d, 5), (-5, d), (5, d)] {
-            b.set((x + dx, y + 6, z + dz), "purpur_slab[minecraft:vertical_half=bottom]");
+            b.set(
+                (x + dx, y + 6, z + dz),
+                "purpur_slab[minecraft:vertical_half=bottom]",
+            );
         }
     }
     for (dx, dz) in [(-5, -5), (5, -5), (-5, 5), (5, 5)] {
@@ -527,7 +627,14 @@ fn bridge(b: &mut Builder, start: (i32, i32, i32), d: D, len: i32) -> (i32, i32,
     for i in 0..len {
         let c = (start.0 + dx * i, start.1, start.2 + dz * i);
         for side in -1..=1 {
-            b.set((c.0 + rx * side, c.1, c.2 + rz * side), if side == 0 { "end_bricks" } else { "purpur_block" });
+            b.set(
+                (c.0 + rx * side, c.1, c.2 + rz * side),
+                if side == 0 {
+                    "end_bricks"
+                } else {
+                    "purpur_block"
+                },
+            );
             for up in 1..=3 {
                 b.air((c.0 + rx * side, c.1 + up, c.2 + rz * side));
             }
@@ -536,7 +643,10 @@ fn bridge(b: &mut Builder, start: (i32, i32, i32), d: D, len: i32) -> (i32, i32,
         if i % 5 == 2 {
             for side in [-2, 2] {
                 b.set((c.0 + rx * side, c.1, c.2 + rz * side), "purpur_block");
-                b.set((c.0 + rx * side, c.1 + 1, c.2 + rz * side), "end_rod[facing_direction=1]");
+                b.set(
+                    (c.0 + rx * side, c.1 + 1, c.2 + rz * side),
+                    "end_rod[facing_direction=1]",
+                );
             }
         }
     }
@@ -548,7 +658,13 @@ fn bridge(b: &mut Builder, start: (i32, i32, i32), d: D, len: i32) -> (i32, i32,
 fn ship(b: &mut Builder, stern: (i32, i32, i32), d: D) {
     let (dx, dz) = d.step();
     let (rx, rz) = d.turn(1).step();
-    let at = |u: i32, v: i32, h: i32| (stern.0 + dx * u + rx * v, stern.1 + h, stern.2 + dz * u + rz * v);
+    let at = |u: i32, v: i32, h: i32| {
+        (
+            stern.0 + dx * u + rx * v,
+            stern.1 + h,
+            stern.2 + dz * u + rz * v,
+        )
+    };
     let width = |u: i32| match u {
         0..=1 | 19..=20 => 1,
         2 | 17..=18 => 2,
@@ -598,7 +714,10 @@ fn ship(b: &mut Builder, stern: (i32, i32, i32), d: D) {
     b.set(at(10, 0, 11), "end_rod[facing_direction=1]");
     // La proue : une tête de dragon accrochée à l'avant
     b.set(at(20, 0, 1), "purpur_block");
-    b.set(at(21, 0, 1), &format!("dragon_head[facing_direction={}]", d.facing()));
+    b.set(
+        at(21, 0, 1),
+        &format!("dragon_head[facing_direction={}]", d.facing()),
+    );
     // Le trésor : deux coffres, un alambic, et l'élytre dans un cadre contre la cloison avant
     let back = d.turn(2);
     b.chest(at(14, -1, -2), back);
@@ -628,7 +747,12 @@ fn city(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) -> bool {
     let top = tower(b, rng, (x, y, z), floors, d1.turn(2));
     top_room(b, (x, top, z), &[d1]);
     let (sx, sz) = d1.step();
-    let end = bridge(b, (x + sx * 6, top, z + sz * 6), d1, 8 + rng.below(6) as i32);
+    let end = bridge(
+        b,
+        (x + sx * 6, top, z + sz * 6),
+        d1,
+        8 + rng.below(6) as i32,
+    );
     // La seconde tour, au bout du pont
     let (x2, z2) = (end.0 + sx * 4, end.2 + sz * 4);
     let floors = 2 + rng.below(3) as i32;
@@ -639,7 +763,12 @@ fn city(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) -> bool {
     top_room(b, (x2, top2, z2), if ship_here { &exits[..] } else { &[] });
     if ship_here {
         let (tx, tz) = d2.step();
-        let end = bridge(b, (x2 + tx * 6, top2, z2 + tz * 6), d2, 6 + rng.below(5) as i32);
+        let end = bridge(
+            b,
+            (x2 + tx * 6, top2, z2 + tz * 6),
+            d2,
+            6 + rng.below(5) as i32,
+        );
         ship(b, (end.0 + tx, end.1, end.2 + tz), d2);
     }
     ship_here
@@ -680,15 +809,30 @@ mod tests {
     use super::*;
 
     fn palette() -> Option<Palette> {
-        let data = crate::data::GameData::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").as_path()).ok()?;
+        let data = crate::data::GameData::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("data")
+                .as_path(),
+        )
+        .ok()?;
         Some(Palette::new(&|n| data.state_from_spec(n)))
     }
 
     #[test]
     fn every_end_block_exists_in_the_game_data() {
-        let data = crate::data::GameData::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").as_path()).unwrap();
+        let data = crate::data::GameData::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("data")
+                .as_path(),
+        )
+        .unwrap();
         for spec in block_specs() {
-            assert!(data.state_from_spec(&format!("minecraft:{}", spec)).is_some(), "{}", spec);
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", spec))
+                    .is_some(),
+                "{}",
+                spec
+            );
         }
     }
 
@@ -718,7 +862,9 @@ mod tests {
         for _ in 0..200 {
             let tree = chorus_tree(&mut rng);
             assert!(tree.iter().any(|t| t.1), "un arbre sans fleur");
-            assert!(tree.iter().all(|((x, y, z), _)| x.abs() <= 3 && z.abs() <= 3 && *y >= 0 && *y < 24));
+            assert!(tree
+                .iter()
+                .all(|((x, y, z), _)| x.abs() <= 3 && z.abs() <= 3 && *y >= 0 && *y < 24));
             let mut cells: Vec<_> = tree.iter().map(|t| t.0).collect();
             cells.sort_unstable();
             cells.dedup();
@@ -730,14 +876,19 @@ mod tests {
     fn cities_stand_on_outer_islands_with_shulkers_and_sometimes_a_ship() {
         let Some(p) = palette() else { return };
         let end = End::new(12345);
-        assert!(end.city_site(0, 0).is_none(), "pas de cité sur l'île centrale");
+        assert!(
+            end.city_site(0, 0).is_none(),
+            "pas de cité sur l'île centrale"
+        );
         let mut cities = 0;
         let mut ships = 0;
         for rx in -6..=6 {
             for rz in -6..=6 {
                 let (sx, sz) = end.city_start(rx, rz);
                 let city = end.build_city(&p, sx, sz);
-                let Some((x, y, z)) = city.centre else { continue };
+                let Some((x, y, z)) = city.centre else {
+                    continue;
+                };
                 cities += 1;
                 assert!((x as f64).hypot(z as f64) >= CITY_FROM);
                 assert!(end.land(x, z).map(|l| l.0 + 1) == Some(y));
@@ -746,17 +897,32 @@ mod tests {
                 let chests: usize = city.chests.values().map(|v| v.len()).sum();
                 let shulkers: usize = city.shulkers.values().map(|v| v.len()).sum();
                 let frames: usize = city.frames.values().map(|v| v.len()).sum();
-                assert!(chests >= 4 && shulkers >= 6, "{} coffres, {} shulkers", chests, shulkers);
+                assert!(
+                    chests >= 4 && shulkers >= 6,
+                    "{} coffres, {} shulkers",
+                    chests,
+                    shulkers
+                );
                 assert!(city.chests.values().flatten().all(|c| c.3 == Loot::EndCity));
                 // Le navire et son élytre vont ensemble
                 assert_eq!(frames, usize::from(city.ship));
                 ships += usize::from(city.ship);
                 // Toute la cité tient dans la portée annoncée
-                assert!(city.blocks.keys().all(|(cx, cz)| (cx - sx).abs() <= CITY_REACH && (cz - sz).abs() <= CITY_REACH));
+                assert!(
+                    city.blocks
+                        .keys()
+                        .all(|(cx, cz)| (cx - sx).abs() <= CITY_REACH
+                            && (cz - sz).abs() <= CITY_REACH)
+                );
             }
         }
         assert!(cities >= 10, "{} cités seulement", cities);
-        assert!(ships >= 2 && ships < cities, "{} navires pour {} cités", ships, cities);
+        assert!(
+            ships >= 2 && ships < cities,
+            "{} navires pour {} cités",
+            ships,
+            cities
+        );
         // /locate trouve une cité qui se construit
         let found = end.locate_city(2000, 0).expect("une cité");
         let (sx, sz) = (found.0 >> 4, found.2 >> 4);
@@ -771,7 +937,10 @@ mod tests {
         let (cx, cz) = (found.0 >> 4, found.2 >> 4);
         let column = end.column(&p, cx, cz);
         let purpur = p.named["purpur_block"];
-        let count = (MIN_Y..=MAX_Y).flat_map(|y| (0..16).flat_map(move |x| (0..16).map(move |z| (x, y, z)))).filter(|(x, y, z)| column.get(*x, *y, *z) == purpur).count();
+        let count = (MIN_Y..=MAX_Y)
+            .flat_map(|y| (0..16).flat_map(move |x| (0..16).map(move |z| (x, y, z))))
+            .filter(|(x, y, z)| column.get(*x, *y, *z) == purpur)
+            .count();
         assert!(count > 50, "{} blocs de purpur", count);
         let shulkers = end.shulkers(&p, cx, cz);
         assert!(!shulkers.is_empty());
@@ -785,7 +954,12 @@ mod tests {
             let (x, _, z) = gateway(i);
             let ((ex, ey, ez), made) = end.gateway_exit((x as f64, z as f64));
             let far = (ex as f64).hypot(ez as f64);
-            assert!((GATEWAY_REACH - 12.0..GATEWAY_REACH + 16.0 * 49.0).contains(&far), "passerelle {} : {}", i, far);
+            assert!(
+                (GATEWAY_REACH - 12.0..GATEWAY_REACH + 16.0 * 49.0).contains(&far),
+                "passerelle {} : {}",
+                i,
+                far
+            );
             if !made {
                 assert_eq!(end.land(ex, ez).map(|l| l.0 + 1), Some(ey));
             }

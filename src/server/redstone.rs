@@ -47,17 +47,34 @@ impl Server {
                 engine.block_changed(p);
             }
         }
-        let Some(data) = self.data.clone() else { return };
-        let Some(mut engine) = self.redstone.take() else { return };
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let Some(mut engine) = self.redstone.take() else {
+            return;
+        };
         let mut feet = self.feet_on_blocks();
         // (les wagonnets enfoncent les rails détecteurs)
-        feet.extend(self.carts.values().map(|k| ((k.pos.0.floor() as i32, k.pos.1.floor() as i32, k.pos.2.floor() as i32), false)));
+        feet.extend(self.carts.values().map(|k| {
+            (
+                (
+                    k.pos.0.floor() as i32,
+                    k.pos.1.floor() as i32,
+                    k.pos.2.floor() as i32,
+                ),
+                false,
+            )
+        }));
         engine.step_on(&mut self.world, &data, self.tick, &feet);
         let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
         self.redstone = Some(engine);
         let air = self.world.air;
         for (x, y, z, state) in changed {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, state),
+                None,
+            );
             if let Some(l) = self.liquids.as_mut() {
                 l.block_changed(&self.world, self.tick, (x, y, z));
             }
@@ -75,7 +92,12 @@ impl Server {
                 Action::Note(p) => self.play_note(p),
                 Action::Dispense { pos, face, dropper } => self.dispense(pos, face, dropper),
                 Action::Craft(pos) => self.crafter_craft(pos),
-                Action::Piston { pos, face, sticky, extended } => self.show_piston(pos, face, sticky, extended),
+                Action::Piston {
+                    pos,
+                    face,
+                    sticky,
+                    extended,
+                } => self.show_piston(pos, face, sticky, extended),
             }
         }
         if self.tick % HOPPER_EVERY == 5 {
@@ -86,10 +108,20 @@ impl Server {
     /// Blocs où se trouvent les pieds des joueurs, des créatures et des objets au sol (vrai
     /// pour un joueur ou une créature).
     fn feet_on_blocks(&self) -> Vec<(Pos, bool)> {
-        let cell = |p: (f32, f32, f32)| (p.0.floor() as i32, (p.1 + 0.01).floor() as i32, p.2.floor() as i32);
+        let cell = |p: (f32, f32, f32)| {
+            (
+                p.0.floor() as i32,
+                (p.1 + 0.01).floor() as i32,
+                p.2.floor() as i32,
+            )
+        };
         let mut out = Vec::new();
         for c in self.clients.values() {
-            if c.joined && c.stage == Stage::InGame && c.mode != GameMode::Spectator && c.dead.is_none() {
+            if c.joined
+                && c.stage == Stage::InGame
+                && c.mode != GameMode::Spectator
+                && c.dead.is_none()
+            {
                 out.push((cell((c.pos.0, c.pos.1 - EYE, c.pos.2)), true));
             }
         }
@@ -111,7 +143,11 @@ impl Server {
             return;
         }
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-        self.send_near(centre, bedrock::ID_BLOCK_EVENT, &bedrock::block_event(pos, 0, 0));
+        self.send_near(
+            centre,
+            bedrock::ID_BLOCK_EVENT,
+            &bedrock::block_event(pos, 0, 0),
+        );
         // (la note réglée d'un clic, l'instrument du bloc posé dessous : voir `block_use.rs`)
         let note = self.note_of(pos);
         self.note_sound(pos, note);
@@ -147,13 +183,21 @@ impl Server {
             self.pistons.remove(&pos);
         }
         let tag = Self::piston_tag(pos, sticky, extended);
-        self.broadcast(bedrock::ID_BLOCK_ACTOR_DATA, &bedrock::block_actor_data(pos, &tag), None);
+        self.broadcast(
+            bedrock::ID_BLOCK_ACTOR_DATA,
+            &bedrock::block_actor_data(pos, &tag),
+            None,
+        );
         for c in self.clients.values_mut() {
             c.pistons_seen.insert(pos);
         }
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
         let sound = if extended { "piston.out" } else { "piston.in" };
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, centre, "", false, -1));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(sound, centre, "", false, -1),
+        );
     }
 
     /// Montre les pistons sortis des chunks qu'un joueur vient de recevoir (comme les têtes
@@ -163,12 +207,19 @@ impl Server {
             return;
         }
         // Un piston qui n'est plus là est oublié
-        let Some(data) = self.data.clone() else { return };
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let gone: Vec<Pos> = self
             .pistons
             .keys()
             .copied()
-            .filter(|p| !data.block_name(self.world.get(p.0, p.1, p.2)).map(|n| n.ends_with("piston")).unwrap_or(false))
+            .filter(|p| {
+                !data
+                    .block_name(self.world.get(p.0, p.1, p.2))
+                    .map(|n| n.ends_with("piston"))
+                    .unwrap_or(false)
+            })
             .collect();
         for p in gone {
             self.pistons.remove(&p);
@@ -179,10 +230,14 @@ impl Server {
                 continue;
             }
             let delivered = &c.delivered;
-            c.pistons_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            c.pistons_seen
+                .retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
             for (pos, sticky) in &self.pistons {
                 if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && c.pistons_seen.insert(*pos) {
-                    out.push((*addr, bedrock::block_actor_data(*pos, &Self::piston_tag(*pos, *sticky, true))));
+                    out.push((
+                        *addr,
+                        bedrock::block_actor_data(*pos, &Self::piston_tag(*pos, *sticky, true)),
+                    ));
                 }
             }
         }
@@ -194,8 +249,15 @@ impl Server {
     /// PlayerToggleCrafterSlotRequest (BedrockProtocol) : le joueur désactive ou réactive une
     /// case de la grille d'un crafter.
     pub(super) fn on_crafter_slot(&mut self, addr: &SocketAddr, body: &[u8]) {
-        let int = |at: usize| body.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        let (Some(x), Some(y), Some(z), Some(&slot), Some(&off)) = (int(0), int(4), int(8), body.get(12), body.get(13)) else { return };
+        let int = |at: usize| {
+            body.get(at..at + 4)
+                .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let (Some(x), Some(y), Some(z), Some(&slot), Some(&off)) =
+            (int(0), int(4), int(8), body.get(12), body.get(13))
+        else {
+            return;
+        };
         let pos = (x, y, z);
         // (seulement le crafter que ce joueur a ouvert, et une case vide)
         if slot > 8 || self.clients.get(addr).and_then(|c| c.inv.block_pos) != Some(pos) {
@@ -218,7 +280,11 @@ impl Server {
         if !std::mem::take(&mut self.crafters_dirty) {
             return;
         }
-        let text: String = self.crafter_off.iter().map(|(p, b)| format!("{} {} {} {}\n", p.0, p.1, p.2, b)).collect();
+        let text: String = self
+            .crafter_off
+            .iter()
+            .map(|(p, b)| format!("{} {} {} {}\n", p.0, p.1, p.2, b))
+            .collect();
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt");
         if let Err(e) = std::fs::write(&path, text) {
             warn!("{} : {}", path.display(), e);
@@ -226,9 +292,16 @@ impl Server {
     }
 
     pub(super) fn load_crafters(&mut self) {
-        let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt")) else { return };
+        let Ok(text) = std::fs::read_to_string(
+            std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt"),
+        ) else {
+            return;
+        };
         for line in text.lines().take(100_000) {
-            let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            let n: Vec<i32> = line
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect();
             if let [x, y, z, b] = n[..] {
                 self.crafter_off.insert((x, y, z), (b & 0x1ff) as u16);
             }
@@ -240,23 +313,50 @@ impl Server {
     fn crafter_craft(&mut self, pos: Pos) {
         let Some(d) = self.data.clone() else { return };
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-        let Some(slots) = self.world.tiles.get(pos).and_then(|t| t.inventory()).map(|i| i.slots().to_vec()) else { return };
+        let Some(slots) = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .map(|i| i.slots().to_vec())
+        else {
+            return;
+        };
         let mut grid: [Option<(String, u8)>; 9] = Default::default();
         for (i, s) in slots.iter().enumerate().take(9) {
             if !s.is_empty() {
                 grid[i] = d.item_by_id(s.id).map(|it| (it.name.clone(), s.count));
             }
         }
-        let made = d.recipes.find(&grid).and_then(|(out, count, used)| d.item(&out).map(|it| (it.id, count, used)));
+        let made = d
+            .recipes
+            .find(&grid)
+            .and_then(|(out, count, used)| d.item(&out).map(|it| (it.id, count, used)));
         let Some((id, count, used)) = made else {
-            self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("crafter.fail", centre, "", false, -1));
+            self.send_near(
+                centre,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("crafter.fail", centre, "", false, -1),
+            );
             return;
         };
-        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+        if let Some(inv) = self
+            .world
+            .tiles
+            .get_mut(pos)
+            .and_then(|t| t.inventory_mut())
+        {
             for slot in used {
                 if let Some(mut s) = inv.get_item(slot) {
                     s.count = s.count.saturating_sub(1);
-                    inv.set_item(slot, if s.count == 0 { inventory::ItemStack::EMPTY } else { s });
+                    inv.set_item(
+                        slot,
+                        if s.count == 0 {
+                            inventory::ItemStack::EMPTY
+                        } else {
+                            s
+                        },
+                    );
                 }
             }
         }
@@ -273,18 +373,39 @@ impl Server {
             },
             _ => 2,
         };
-        let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
+        let off = [
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+        ][face];
         let front = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
         let mut left = count.min(64) as u8;
-        while left > 0 && self.insert_one(front, inventory::ItemStack::new(id, 1, 0), redstone::opposite_face(face)) {
+        while left > 0
+            && self.insert_one(
+                front,
+                inventory::ItemStack::new(id, 1, 0),
+                redstone::opposite_face(face),
+            )
+        {
             left -= 1;
         }
         if left > 0 {
-            let at = (front.0 as f32 + 0.5, front.1 as f32 + 0.2, front.2 as f32 + 0.5);
+            let at = (
+                front.0 as f32 + 0.5,
+                front.1 as f32 + 0.2,
+                front.2 as f32 + 0.5,
+            );
             let vel = (off.0 as f32 * 0.1, off.1 as f32 * 0.1, off.2 as f32 * 0.1);
             self.drop_stack(at, vel, inventory::ItemStack::new(id, left, 0), 10);
         }
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("crafter.craft", centre, "", false, -1));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("crafter.craft", centre, "", false, -1),
+        );
         self.redstone_changed(pos);
     }
 
@@ -293,20 +414,50 @@ impl Server {
     /// la TNT (amorcée) et vide les seaux d'eau et de lave ; le reste tombe au sol.
     fn dispense(&mut self, pos: Pos, face: usize, dropper: bool) {
         let filled: Vec<usize> = match self.world.tiles.get(pos).and_then(|t| t.inventory()) {
-            Some(inv) => inv.slots().iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, _)| i).collect(),
+            Some(inv) => inv
+                .slots()
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !s.is_empty())
+                .map(|(i, _)| i)
+                .collect(),
             None => return,
         };
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
         if filled.is_empty() {
             // Vide : un simple clic
-            self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click.fail", centre, "", false, -1));
+            self.send_near(
+                centre,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("block.click.fail", centre, "", false, -1),
+            );
             return;
         }
         let slot = filled[self.mob_rng.below(filled.len() as u32) as usize];
-        let Some(stack) = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(slot)) else { return };
-        let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face.min(5)];
+        let Some(stack) = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .and_then(|i| i.get_item(slot))
+        else {
+            return;
+        };
+        let off = [
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+        ][face.min(5)];
         let front = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
-        let name = self.data.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(stack.id))
+            .map(|i| i.name.trim_start_matches("minecraft:").to_string())
+            .unwrap_or_default();
         let air = self.world.air;
         let mut used = false;
         if dropper {
@@ -316,16 +467,28 @@ impl Server {
         } else if self.world.get(front.0, front.1, front.2) == air {
             match name.as_str() {
                 "tnt" => {
-                    if let Some(tnt) = self.data.as_ref().and_then(|d| d.default_state("minecraft:tnt")) {
+                    if let Some(tnt) = self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.default_state("minecraft:tnt"))
+                    {
                         self.change_block(front, tnt);
                         used = self.prime_tnt(front, 80);
                     }
                 }
                 "water_bucket" | "lava_bucket" => {
-                    let fluid = if name == "water_bucket" { crate::world::liquid::Fluid::Water } else { crate::world::liquid::Fluid::Lava };
+                    let fluid = if name == "water_bucket" {
+                        crate::world::liquid::Fluid::Water
+                    } else {
+                        crate::world::liquid::Fluid::Lava
+                    };
                     if let Some(source) = self.liquids.as_ref().map(|l| l.source(fluid)) {
                         self.change_block(front, source);
-                        let bucket = self.data.as_ref().and_then(|d| d.item("minecraft:bucket")).map(|i| i.id);
+                        let bucket = self
+                            .data
+                            .as_ref()
+                            .and_then(|d| d.item("minecraft:bucket"))
+                            .map(|i| i.id);
                         if let (Some(bucket), Some(t)) = (bucket, self.world.tiles.get_mut(pos)) {
                             if let Some(inv) = t.inventory_mut() {
                                 let mut empty = stack;
@@ -334,7 +497,11 @@ impl Server {
                                 inv.set_item(slot, empty);
                             }
                         }
-                        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click", centre, "", false, -1));
+                        self.send_near(
+                            centre,
+                            bedrock::ID_LEVEL_SOUND_EVENT,
+                            &bedrock::level_sound("block.click", centre, "", false, -1),
+                        );
                         return;
                     }
                 }
@@ -345,18 +512,42 @@ impl Server {
             // Au sol, lancé devant le bloc
             let mut one = stack;
             one.count = 1;
-            let at = (front.0 as f32 + 0.5, front.1 as f32 + 0.2, front.2 as f32 + 0.5);
-            let vel = (off.0 as f32 * 0.3, off.1 as f32 * 0.3 + 0.1, off.2 as f32 * 0.3);
+            let at = (
+                front.0 as f32 + 0.5,
+                front.1 as f32 + 0.2,
+                front.2 as f32 + 0.5,
+            );
+            let vel = (
+                off.0 as f32 * 0.3,
+                off.1 as f32 * 0.3 + 0.1,
+                off.2 as f32 * 0.3,
+            );
             if !self.drop_stack(at, vel, one, 10) {
                 return;
             }
         }
-        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+        if let Some(inv) = self
+            .world
+            .tiles
+            .get_mut(pos)
+            .and_then(|t| t.inventory_mut())
+        {
             let mut left = stack;
             left.count -= 1;
-            inv.set_item(slot, if left.count == 0 { inventory::ItemStack::EMPTY } else { left });
+            inv.set_item(
+                slot,
+                if left.count == 0 {
+                    inventory::ItemStack::EMPTY
+                } else {
+                    left
+                },
+            );
         }
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("block.click", centre, "", false, -1));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("block.click", centre, "", false, -1),
+        );
         self.redstone_changed(pos);
     }
 
@@ -364,23 +555,43 @@ impl Server {
     /// du conteneur). Four : par le haut dans la cuisson, par le côté dans le combustible.
     fn insert_one(&mut self, to: Pos, stack: inventory::ItemStack, side: usize) -> bool {
         // (même numérotation que les objets des fours et des coffres, voir `ItemCatalog`)
-        self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
+        self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 {
+            1_000_000_000
+        } else {
+            self.tile_net_id + 1
+        };
         let net = self.tile_net_id;
-        let Some(tile) = self.world.tiles.get_mut(to) else { return false };
+        let Some(tile) = self.world.tiles.get_mut(to) else {
+            return false;
+        };
         // (juke-box, feu de camp, pot de fleurs, lutrin : pas des conteneurs)
         if crate::tile::holds_display(tile.tile_type()) {
             return false;
         }
-        let furnace = matches!(tile.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+        let furnace = matches!(
+            tile.tile_type(),
+            crate::block::TileType::Furnace
+                | crate::block::TileType::BlastFurnace
+                | crate::block::TileType::Smoker
+        );
         let crafter = tile.tile_type() == crate::block::TileType::Crafter;
         let off = self.crafter_off.get(&to).copied().unwrap_or(0);
-        let Some(inv) = tile.inventory_mut() else { return false };
+        let Some(inv) = tile.inventory_mut() else {
+            return false;
+        };
         let slots: Vec<usize> = if furnace {
             vec![if side == redstone::UP { 0 } else { 1 }]
         } else if crafter {
             // Crafter : jamais dans une case désactivée ; d'abord la case la moins remplie
             // (cases vides comprises), comme le jeu remplit sa grille
-            let mut open: Vec<usize> = (0..inv.size()).filter(|i| off & (1 << i) == 0).filter(|i| inv.get_item(*i).map(|s| s.is_empty() || s.same_kind(&stack)).unwrap_or(false)).collect();
+            let mut open: Vec<usize> = (0..inv.size())
+                .filter(|i| off & (1 << i) == 0)
+                .filter(|i| {
+                    inv.get_item(*i)
+                        .map(|s| s.is_empty() || s.same_kind(&stack))
+                        .unwrap_or(false)
+                })
+                .collect();
             open.sort_by_key(|i| (inv.get_item(*i).map(|s| s.count).unwrap_or(0), *i));
             let max = inv.max_stack().min(crate::item::max_stack_of(stack.id));
             let mut one = stack;
@@ -392,7 +603,13 @@ impl Server {
                     return inv.set_item(i, one);
                 }
                 if s.count < max {
-                    return inv.set_item(i, inventory::ItemStack { count: s.count + 1, ..s });
+                    return inv.set_item(
+                        i,
+                        inventory::ItemStack {
+                            count: s.count + 1,
+                            ..s
+                        },
+                    );
                 }
             }
             return false;
@@ -429,18 +646,28 @@ impl Server {
     /// conteneur au-dessus, et avale les objets tombés sur lui. Un entonnoir alimenté est
     /// verrouillé.
     fn hoppers_tick(&mut self) {
-        let Some(data) = self.data.clone() else { return };
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let hoppers: Vec<Pos> = self
             .world
             .tiles
             .positions()
             .into_iter()
-            .filter(|p| self.world.tiles.get(*p).map(|t| t.tile_type() == crate::block::TileType::Hopper).unwrap_or(false))
+            .filter(|p| {
+                self.world
+                    .tiles
+                    .get(*p)
+                    .map(|t| t.tile_type() == crate::block::TileType::Hopper)
+                    .unwrap_or(false)
+            })
             .take(MAX_HOPPERS)
             .collect();
         for pos in hoppers {
             let state = self.world.get(pos.0, pos.1, pos.2);
-            if data.block_name(state) != Some("minecraft:hopper") || data.prop(state, "toggle_bit") == Some(Prop::Int(1)) {
+            if data.block_name(state) != Some("minecraft:hopper")
+                || data.prop(state, "toggle_bit") == Some(Prop::Int(1))
+            {
                 continue;
             }
             let mut moved = false;
@@ -449,10 +676,28 @@ impl Server {
                 Some(Prop::Int(f)) if (0..6).contains(&f) && f != 1 => f as usize,
                 _ => redstone::DOWN,
             };
-            let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
+            let off = [
+                (0, -1, 0),
+                (0, 1, 0),
+                (0, 0, -1),
+                (0, 0, 1),
+                (-1, 0, 0),
+                (1, 0, 0),
+            ][face];
             let target = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
-            let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
-            if self.world.tiles.get(target).and_then(|t| t.inventory()).is_some() {
+            let first = self
+                .world
+                .tiles
+                .get(pos)
+                .and_then(|t| t.inventory())
+                .and_then(|inv| inv.contents().into_iter().next());
+            if self
+                .world
+                .tiles
+                .get(target)
+                .and_then(|t| t.inventory())
+                .is_some()
+            {
                 if let Some((slot, stack)) = first {
                     if self.insert_one(target, stack, redstone::opposite_face(face)) {
                         self.take_one(pos, slot);
@@ -460,7 +705,8 @@ impl Server {
                         moved = true;
                     }
                 }
-            } else if let (Some(cart), Some((slot, stack))) = (self.storage_cart_at(target), first) {
+            } else if let (Some(cart), Some((slot, stack))) = (self.storage_cart_at(target), first)
+            {
                 // (un wagonnet de stockage arrêté devant lui)
                 if self.cart_insert(cart, stack) {
                     self.take_one(pos, slot);
@@ -476,19 +722,28 @@ impl Server {
                     self.take_from(above, slot);
                     moved = true;
                 }
-            } else if self.world.get(above.0, above.1, above.2) == self.world.air || self.world.tiles.get(above).is_none() {
+            } else if self.world.get(above.0, above.1, above.2) == self.world.air
+                || self.world.tiles.get(above).is_none()
+            {
                 // Objets tombés sur l'entonnoir
                 let lying: Vec<i64> = self
                     .ground
                     .iter()
-                    .filter(|(_, g)| g.body.pos.0.floor() as i32 == pos.0 && g.body.pos.2.floor() as i32 == pos.2 && (g.body.pos.1 - (pos.1 + 1) as f32).abs() < 0.8)
+                    .filter(|(_, g)| {
+                        g.body.pos.0.floor() as i32 == pos.0
+                            && g.body.pos.2.floor() as i32 == pos.2
+                            && (g.body.pos.1 - (pos.1 + 1) as f32).abs() < 0.8
+                    })
                     .map(|(id, _)| *id)
                     .take(1)
                     .collect();
                 for id in lying {
-                    let Some(g) = self.ground.get(&id) else { continue };
+                    let Some(g) = self.ground.get(&id) else {
+                        continue;
+                    };
                     let mut stack = inventory::ItemStack::new(g.item, 1, 0);
-                    (stack.meta, stack.damage, stack.ench, stack.label) = (g.meta, g.damage, g.ench, g.label);
+                    (stack.meta, stack.damage, stack.ench, stack.label) =
+                        (g.meta, g.damage, g.ench, g.label);
                     if self.insert_one(pos, stack, redstone::UP) {
                         moved = true;
                         let left = self.ground.get_mut(&id).map(|g| {
@@ -511,12 +766,31 @@ impl Server {
     /// (d'un four : seulement ce qui est cuit), ou (`CART_SLOT`, objet) d'un wagonnet de
     /// stockage dont les roues sont dans `pos`.
     pub(super) fn hopper_source(&self, pos: Pos) -> Option<(usize, inventory::ItemStack)> {
-        if let Some(t) = self.world.tiles.get(pos).filter(|t| !crate::tile::holds_display(t.tile_type())) {
-            let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
-            return t.inventory()?.contents().into_iter().find(|(i, _)| !furnace || *i == 2);
+        if let Some(t) = self
+            .world
+            .tiles
+            .get(pos)
+            .filter(|t| !crate::tile::holds_display(t.tile_type()))
+        {
+            let furnace = matches!(
+                t.tile_type(),
+                crate::block::TileType::Furnace
+                    | crate::block::TileType::BlastFurnace
+                    | crate::block::TileType::Smoker
+            );
+            return t
+                .inventory()?
+                .contents()
+                .into_iter()
+                .find(|(i, _)| !furnace || *i == 2);
         }
         let cart = self.storage_cart_at(pos)?;
-        self.carts.get(&cart)?.items.iter().find(|s| !s.is_empty()).map(|s| (CART_SLOT, *s))
+        self.carts
+            .get(&cart)?
+            .items
+            .iter()
+            .find(|s| !s.is_empty())
+            .map(|s| (CART_SLOT, *s))
     }
 
     /// Retire l'objet trouvé par `hopper_source`.
@@ -534,10 +808,22 @@ impl Server {
 
     /// Retire un objet d'une case d'un conteneur.
     fn take_one(&mut self, pos: Pos, slot: usize) {
-        if let Some(inv) = self.world.tiles.get_mut(pos).and_then(|t| t.inventory_mut()) {
+        if let Some(inv) = self
+            .world
+            .tiles
+            .get_mut(pos)
+            .and_then(|t| t.inventory_mut())
+        {
             if let Some(mut s) = inv.get_item(slot) {
                 s.count = s.count.saturating_sub(1);
-                inv.set_item(slot, if s.count == 0 { inventory::ItemStack::EMPTY } else { s });
+                inv.set_item(
+                    slot,
+                    if s.count == 0 {
+                        inventory::ItemStack::EMPTY
+                    } else {
+                        s
+                    },
+                );
             }
         }
     }

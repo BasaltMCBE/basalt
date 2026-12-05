@@ -82,7 +82,11 @@ pub(super) fn effect_id(word: &str) -> Option<i32> {
 
 /// Nom d'un effet d'après son numéro.
 pub(super) fn effect_name(id: i32) -> &'static str {
-    EFFECTS.iter().find(|e| e.0 == id).map(|e| e.1).unwrap_or("?")
+    EFFECTS
+        .iter()
+        .find(|e| e.0 == id)
+        .map(|e| e.1)
+        .unwrap_or("?")
 }
 
 /// Ticks entre deux battements d'un effet périodique à ce niveau (0 : le premier), comme
@@ -106,12 +110,23 @@ impl Server {
     /// Niveau d'un effet en cours chez un joueur (1 pour le premier niveau), 0 sans l'effet.
     pub(super) fn effect_level(&self, addr: &SocketAddr, effect: i32) -> i32 {
         let tick = self.tick;
-        self.clients.get(addr).and_then(|c| c.effects.iter().find(|e| e.0 == effect && e.2 > tick)).map(|e| e.1 + 1).unwrap_or(0)
+        self.clients
+            .get(addr)
+            .and_then(|c| c.effects.iter().find(|e| e.0 == effect && e.2 > tick))
+            .map(|e| e.1 + 1)
+            .unwrap_or(0)
     }
 
     /// Donne un effet à un joueur pour tant de ticks. `level` : 0 pour le premier niveau.
     /// Les effets instantanés (soin, dégâts, satiété) agissent tout de suite.
-    pub(super) fn give_effect(&mut self, addr: &SocketAddr, effect: i32, level: i32, ticks: u64, particles: bool) {
+    pub(super) fn give_effect(
+        &mut self,
+        addr: &SocketAddr,
+        effect: i32,
+        level: i32,
+        ticks: u64,
+        particles: bool,
+    ) {
         let level = level.clamp(0, 255);
         let tick = self.tick;
         let id = match self.clients.get(addr) {
@@ -135,7 +150,18 @@ impl Server {
             c.effects.push((effect, level, tick + ticks));
         }
         if !self.refused_extras.contains(&bedrock::ID_MOB_EFFECT) {
-            self.send(addr, bedrock::ID_MOB_EFFECT, &bedrock::mob_effect(id, bedrock::EFFECT_ADD, effect, level, ticks as i32, particles));
+            self.send(
+                addr,
+                bedrock::ID_MOB_EFFECT,
+                &bedrock::mob_effect(
+                    id,
+                    bedrock::EFFECT_ADD,
+                    effect,
+                    level,
+                    ticks as i32,
+                    particles,
+                ),
+            );
         }
         if effect == SPEED || effect == SLOWNESS {
             self.sync_speed(addr);
@@ -145,7 +171,13 @@ impl Server {
     /// Ce que les effets font à la vitesse de marche : +20 % par niveau de rapidité, -15 % par
     /// niveau de lenteur (1 sans effet).
     pub(super) fn speed_factor(c: &Client) -> f32 {
-        let level = |effect: i32| c.effects.iter().find(|e| e.0 == effect).map(|e| (e.1 + 1) as f32).unwrap_or(0.0);
+        let level = |effect: i32| {
+            c.effects
+                .iter()
+                .find(|e| e.0 == effect)
+                .map(|e| (e.1 + 1) as f32)
+                .unwrap_or(0.0)
+        };
         (1.0 + 0.2 * level(SPEED)) * (1.0 - 0.15 * level(SLOWNESS)).max(0.0)
     }
 
@@ -155,7 +187,9 @@ impl Server {
     pub(super) fn sync_speed(&mut self, addr: &SocketAddr) {
         // Comme le serveur du jeu : la valeur tient compte du sprint (30 % de plus). Une valeur
         // sans le sprint, reçue en pleine course, l'interrompait.
-        let Some(c) = self.clients.get_mut(addr).filter(|c| c.joined) else { return };
+        let Some(c) = self.clients.get_mut(addr).filter(|c| c.joined) else {
+            return;
+        };
         c.speed_managed = true;
         let value = 0.1 * Self::speed_factor(c) * if c.sprinting { 1.3 } else { 1.0 };
         let packet = bedrock::update_movement(c.id as u64, value);
@@ -166,7 +200,12 @@ impl Server {
     pub(super) fn clear_effects(&mut self, addr: &SocketAddr, only: Option<i32>) -> usize {
         let (id, gone): (i64, Vec<i32>) = match self.clients.get_mut(addr) {
             Some(c) => {
-                let gone: Vec<i32> = c.effects.iter().filter(|e| only.map(|o| o == e.0).unwrap_or(true)).map(|e| e.0).collect();
+                let gone: Vec<i32> = c
+                    .effects
+                    .iter()
+                    .filter(|e| only.map(|o| o == e.0).unwrap_or(true))
+                    .map(|e| e.0)
+                    .collect();
                 c.effects.retain(|e| !gone.contains(&e.0));
                 (c.id, gone)
             }
@@ -174,7 +213,11 @@ impl Server {
         };
         if !self.refused_extras.contains(&bedrock::ID_MOB_EFFECT) {
             for effect in &gone {
-                self.send(addr, bedrock::ID_MOB_EFFECT, &bedrock::mob_effect(id, bedrock::EFFECT_REMOVE, *effect, 0, 0, false));
+                self.send(
+                    addr,
+                    bedrock::ID_MOB_EFFECT,
+                    &bedrock::mob_effect(id, bedrock::EFFECT_REMOVE, *effect, 0, 0, false),
+                );
             }
         }
         if gone.contains(&SPEED) || gone.contains(&SLOWNESS) {
@@ -188,7 +231,9 @@ impl Server {
     /// (45 s), absorption II (5 s) et résistance au feu (40 s), comme dans le jeu. Vrai s'il
     /// l'a sauvé.
     pub(super) fn totem_saves(&mut self, addr: &SocketAddr) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let totem = d.item("minecraft:totem_of_undying").map(|i| i.id);
         let Some(totem) = totem else { return false };
         let id = match self.clients.get_mut(addr) {
@@ -223,7 +268,12 @@ impl Server {
 
     /// Rend de la vie à un joueur, sans dépasser son maximum.
     pub(super) fn heal(&mut self, addr: &SocketAddr, amount: f32) {
-        if let Some(d) = self.clients.get_mut(addr).filter(|c| c.dead.is_none()).and_then(|c| c.data.as_mut()) {
+        if let Some(d) = self
+            .clients
+            .get_mut(addr)
+            .filter(|c| c.dead.is_none())
+            .and_then(|c| c.data.as_mut())
+        {
             if d.health < d.max_health {
                 d.health = (d.health + amount).min(d.max_health);
                 self.sync_attributes(addr);
@@ -238,7 +288,9 @@ impl Server {
         }
         let until = self.tick + ticks;
         match self.clients.get_mut(addr) {
-            Some(c) if c.joined && c.dead.is_none() && c.mode.takes_damage() => c.burn_until = c.burn_until.max(until),
+            Some(c) if c.joined && c.dead.is_none() && c.mode.takes_damage() => {
+                c.burn_until = c.burn_until.max(until)
+            }
             _ => return,
         }
         self.show_fire(addr, true);
@@ -246,7 +298,11 @@ impl Server {
 
     /// Éteint un joueur en feu.
     pub(super) fn extinguish(&mut self, addr: &SocketAddr) {
-        let was = self.clients.get_mut(addr).map(|c| std::mem::take(&mut c.burn_until) > 0).unwrap_or(false);
+        let was = self
+            .clients
+            .get_mut(addr)
+            .map(|c| std::mem::take(&mut c.burn_until) > 0)
+            .unwrap_or(false);
         if was {
             self.show_fire(addr, false);
         }
@@ -254,13 +310,35 @@ impl Server {
 
     /// Montre (ou cache) les flammes sur un joueur, chez lui et chez ceux qui le voient.
     fn show_fire(&mut self, addr: &SocketAddr, on: bool) {
-        let Some(c) = self.clients.get(addr) else { return };
+        let Some(c) = self.clients.get(addr) else {
+            return;
+        };
         let (id, sneaking, sprinting) = (c.id, c.sneaking, c.sprinting);
-        let extra = (on as i64) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 };
+        let extra = (on as i64)
+            | if c.riding.is_some() {
+                bedrock::FLAG_RIDING
+            } else {
+                0
+            };
         let own = Self::own_flags(c) | extra;
-        self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]));
-        let packet = bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(Self::remote_flags(sneaking, sprinting) | extra))]);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        self.send(
+            addr,
+            bedrock::ID_SET_ACTOR_DATA,
+            &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]),
+        );
+        let packet = bedrock::set_actor_data(
+            id,
+            &[(
+                0,
+                bedrock::Meta::Long(Self::remote_flags(sneaking, sprinting) | extra),
+            )],
+        );
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
         }
@@ -276,8 +354,15 @@ impl Server {
             .iter()
             .filter(|(_, c)| c.burn_until > 0)
             .map(|(a, c)| {
-                let wet = self.world.get(c.pos.0.floor() as i32, (c.pos.1 - EYE).floor() as i32, c.pos.2.floor() as i32) == water;
-                (*a, c.burn_until <= tick || wet || c.dead.is_some() || !c.mode.takes_damage())
+                let wet = self.world.get(
+                    c.pos.0.floor() as i32,
+                    (c.pos.1 - EYE).floor() as i32,
+                    c.pos.2.floor() as i32,
+                ) == water;
+                (
+                    *a,
+                    c.burn_until <= tick || wet || c.dead.is_some() || !c.mode.takes_damage(),
+                )
             })
             .collect();
         for (addr, over) in burning {
@@ -296,14 +381,29 @@ impl Server {
         let tick = self.tick;
         // Deux secondes après l'arrivée : la vie et la faim, que le jeu n'affiche pas toujours
         // quand il les reçoit pendant son chargement
-        let late: Vec<SocketAddr> = self.clients.iter_mut().filter(|(_, c)| c.resync_at != 0 && tick >= c.resync_at).map(|(a, c)| { c.resync_at = 0; *a }).collect();
+        let late: Vec<SocketAddr> = self
+            .clients
+            .iter_mut()
+            .filter(|(_, c)| c.resync_at != 0 && tick >= c.resync_at)
+            .map(|(a, c)| {
+                c.resync_at = 0;
+                *a
+            })
+            .collect();
         for addr in late {
             self.send_attributes(&addr, false);
             // (et le temps qu'il fait, s'il pleut)
             self.show_weather(&addr);
         }
         // Les effets d'avant la déconnexion, rendus deux secondes après le retour
-        let back: Vec<(SocketAddr, Vec<i32>)> = self.clients.iter_mut().filter(|(_, c)| !c.returning.is_empty() && c.joined && tick.saturating_sub(c.probe_tick) >= 40).map(|(a, c)| (*a, std::mem::take(&mut c.returning))).collect();
+        let back: Vec<(SocketAddr, Vec<i32>)> = self
+            .clients
+            .iter_mut()
+            .filter(|(_, c)| {
+                !c.returning.is_empty() && c.joined && tick.saturating_sub(c.probe_tick) >= 40
+            })
+            .map(|(a, c)| (*a, std::mem::take(&mut c.returning)))
+            .collect();
         for (addr, kept) in back {
             for e in kept.chunks_exact(3).filter(|e| e[2] > 0) {
                 self.give_effect(&addr, e[0], e[1], e[2] as u64, true);
@@ -318,7 +418,10 @@ impl Server {
                 continue;
             }
             // (le jeu fait disparaître l'icône de lui-même, à la fin de la durée annoncée)
-            if c.effects.iter().any(|e| e.2 <= tick && (e.0 == SPEED || e.0 == SLOWNESS)) {
+            if c.effects
+                .iter()
+                .any(|e| e.2 <= tick && (e.0 == SPEED || e.0 == SLOWNESS))
+            {
                 slowed.push(*addr);
             }
             c.effects.retain(|e| e.2 > tick);
@@ -336,8 +439,17 @@ impl Server {
             self.sync_speed(&addr);
         }
         for (addr, effect, level) in beats {
-            let health = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.health).unwrap_or(0.0);
-            let fair = self.clients.get(&addr).map(|c| c.mode.takes_damage()).unwrap_or(false);
+            let health = self
+                .clients
+                .get(&addr)
+                .and_then(|c| c.data.as_ref())
+                .map(|d| d.health)
+                .unwrap_or(0.0);
+            let fair = self
+                .clients
+                .get(&addr)
+                .map(|c| c.mode.takes_damage())
+                .unwrap_or(false);
             match effect {
                 // Le poison laisse toujours un demi-cœur ; sa forme mortelle et le flétrissement, non
                 POISON if fair && health > 1.0 => self.hurt(&addr, 1.0, Cause::Poison),
@@ -372,7 +484,10 @@ mod tests {
 
     #[test]
     fn periodic_effects_beat_faster_with_each_level() {
-        assert_eq!((beat(POISON, 0), beat(POISON, 1), beat(POISON, 2)), (25, 12, 6));
+        assert_eq!(
+            (beat(POISON, 0), beat(POISON, 1), beat(POISON, 2)),
+            (25, 12, 6)
+        );
         assert_eq!((beat(REGENERATION, 0), beat(REGENERATION, 1)), (50, 25));
         assert_eq!((beat(WITHER, 0), beat(SPEED, 3)), (40, 0));
         assert_eq!(beat(REGENERATION, 60), 1, "jamais moins d'un tick");

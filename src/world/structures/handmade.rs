@@ -113,8 +113,16 @@ pub(super) fn monument(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     for dx in -2..=1 {
         for dy in 7..=10 {
             for dz in -6..=-3 {
-                let core = (-1..=0).contains(&dx) && (8..=9).contains(&dy) && (-5..=-4).contains(&dz);
-                b.set(at(dx, dy, dz), if core { "gold_block" } else { "dark_prismarine" });
+                let core =
+                    (-1..=0).contains(&dx) && (8..=9).contains(&dy) && (-5..=-4).contains(&dz);
+                b.set(
+                    at(dx, dy, dz),
+                    if core {
+                        "gold_block"
+                    } else {
+                        "dark_prismarine"
+                    },
+                );
             }
         }
     }
@@ -129,7 +137,14 @@ pub(super) fn monument(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     // Les colonnes de la façade, coiffées de lanternes
     for dx in [-12, -8, 8, 12] {
         for dy in 0..=10 {
-            b.set(at(dx, dy, 14), if dy == 10 { "sea_lantern" } else { "prismarine_bricks" });
+            b.set(
+                at(dx, dy, 14),
+                if dy == 10 {
+                    "sea_lantern"
+                } else {
+                    "prismarine_bricks"
+                },
+            );
         }
     }
     // Les habitants : trois grands gardiens ; les gardiens naissent dans toute l'eau du monument
@@ -154,7 +169,11 @@ pub(super) fn monument(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
 /// sorcières y naissent la nuit.
 pub(super) fn swamp_hut(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     let (x0, z0) = (cx - 3, cz - 4);
-    let ground = (0..7).flat_map(|dx| (0..9).map(move |dz| (dx, dz))).map(|(dx, dz)| b.top(x0 + dx, z0 + dz)).max().unwrap_or(SEA_LEVEL);
+    let ground = (0..7)
+        .flat_map(|dx| (0..9).map(move |dz| (dx, dz)))
+        .map(|(dx, dz)| b.top(x0 + dx, z0 + dz))
+        .max()
+        .unwrap_or(SEA_LEVEL);
     let y = ground.max(SEA_LEVEL) + 3;
     // Pilotis aux quatre coins de la pièce et du porche
     for (dx, dz) in [(1, 2), (5, 2), (1, 8), (5, 8), (1, 0), (5, 0)] {
@@ -170,7 +189,8 @@ pub(super) fn swamp_hut(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         for dz in 2..=8 {
             let wall = dx == 1 || dx == 5 || dz == 2 || dz == 8;
             for h in 1..=3 {
-                let window = wall && h == 2 && ((dz == 5 && (dx == 1 || dx == 5)) || (dz == 8 && dx == 3));
+                let window =
+                    wall && h == 2 && ((dz == 5 && (dx == 1 || dx == 5)) || (dz == 8 && dx == 3));
                 let door = dz == 2 && dx == 3 && h <= 2;
                 let name = if !wall || door {
                     "air"
@@ -193,8 +213,16 @@ pub(super) fn swamp_hut(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         b.set((x0 + dx, y + 1, z0), "oak_fence");
     }
     // Le toit, débordant d'un bloc
-    b.fill((x0, y + 4, z0 + 1), (x0 + 6, y + 4, z0 + 9), "spruce_planks");
-    b.fill((x0 + 1, y + 5, z0 + 2), (x0 + 5, y + 5, z0 + 8), "spruce_planks");
+    b.fill(
+        (x0, y + 4, z0 + 1),
+        (x0 + 6, y + 4, z0 + 9),
+        "spruce_planks",
+    );
+    b.fill(
+        (x0 + 1, y + 5, z0 + 2),
+        (x0 + 5, y + 5, z0 + 8),
+        "spruce_planks",
+    );
     // Le mobilier
     b.set((x0 + 4, y + 1, z0 + 7), "cauldron");
     b.set((x0 + 2, y + 1, z0 + 7), "crafting_table");
@@ -202,9 +230,11 @@ pub(super) fn swamp_hut(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         b.set((x0 + 2, y + 1, z0 + 3), "red_mushroom");
     }
     b.mobs.push(((x0 + 3, y + 1, z0 + 5), "minecraft:witch"));
-    b.mobs.push(((x0 + 3, y + 1, z0 + 4), "minecraft:cat#black"));
+    b.mobs
+        .push(((x0 + 3, y + 1, z0 + 4), "minecraft:cat#black"));
     for (dx, dz) in [(2, 4), (3, 6), (4, 4)] {
-        b.spawns.push(((x0 + dx, y + 1, z0 + dz), "minecraft:witch"));
+        b.spawns
+            .push(((x0 + dx, y + 1, z0 + dz), "minecraft:witch"));
     }
     for dx in 0..7 {
         for dz in 0..10 {
@@ -232,7 +262,10 @@ pub(super) fn desert_well(b: &mut Builder, x: i32, z: i32) {
         for dz in -2i32..=2 {
             if dx.abs() == 2 || dz.abs() == 2 {
                 if (dx == 0 || dz == 0) && (dx.abs() == 2 || dz.abs() == 2) {
-                    b.set((x + dx, y + 1, z + dz), "sandstone_slab[minecraft:vertical_half=bottom]");
+                    b.set(
+                        (x + dx, y + 1, z + dz),
+                        "sandstone_slab[minecraft:vertical_half=bottom]",
+                    );
                 } else {
                     b.set((x + dx, y + 1, z + dz), "sandstone");
                 }
@@ -244,7 +277,11 @@ pub(super) fn desert_well(b: &mut Builder, x: i32, z: i32) {
             b.set((x + dx, y + h, z + dz), "sandstone");
         }
     }
-    b.fill((x - 1, y + 4, z - 1), (x + 1, y + 4, z + 1), "sandstone_slab[minecraft:vertical_half=bottom]");
+    b.fill(
+        (x - 1, y + 4, z - 1),
+        (x + 1, y + 4, z + 1),
+        "sandstone_slab[minecraft:vertical_half=bottom]",
+    );
     b.set((x, y + 4, z), "sandstone");
     b.no_trees.push((x - 3, z - 3, x + 3, z + 3));
 }
@@ -263,7 +300,14 @@ pub(super) fn dungeon(b: &mut Builder, rng: &mut Rng, x: i32, y: i32, z: i32) {
                 } else if dy == -1 && rng.below(4) == 0 {
                     b.set(pos, "mossy_cobblestone");
                 } else {
-                    b.set(pos, if dy == -1 { "mossy_cobblestone" } else { "cobblestone" });
+                    b.set(
+                        pos,
+                        if dy == -1 {
+                            "mossy_cobblestone"
+                        } else {
+                            "cobblestone"
+                        },
+                    );
                 }
             }
         }
@@ -277,7 +321,11 @@ pub(super) fn dungeon(b: &mut Builder, rng: &mut Rng, x: i32, y: i32, z: i32) {
     b.spawners.push(((x, y, z), mob));
     let chests = 1 + rng.below(2);
     for i in 0..chests {
-        let (pos, front) = if i == 0 { ((x - hx, y, z), D::E) } else { ((x + hx, y, z), D::W) };
+        let (pos, front) = if i == 0 {
+            ((x - hx, y, z), D::E)
+        } else {
+            ((x + hx, y, z), D::W)
+        };
         b.chest(pos, front, Loot::Dungeon);
     }
 }
@@ -294,7 +342,13 @@ pub(super) fn shipwreck(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i3
     let len = 16 + rng.below(8) as i32;
     let start = (x - d.step().0 * len / 2, z - d.step().1 * len / 2);
     let y = y - 1;
-    let fill = |b: &mut Builder, pos: (i32, i32, i32)| if pos.1 < SEA_LEVEL { b.water(pos) } else { b.air(pos) };
+    let fill = |b: &mut Builder, pos: (i32, i32, i32)| {
+        if pos.1 < SEA_LEVEL {
+            b.water(pos)
+        } else {
+            b.air(pos)
+        }
+    };
     for t in 0..len {
         // (la coque s'affine aux deux bouts)
         let half = if t < 2 || t >= len - 2 { 1 } else { 2 };
@@ -330,8 +384,25 @@ pub(super) fn shipwreck(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i3
 /// Ruine océanique : murs effondrés de briques de pierre (eaux froides) ou de grès (eaux
 /// chaudes) sur le fond, souvent un coffre. Une sur cinq est grande, avec des pièces.
 pub(super) fn ocean_ruin(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) {
-    let warm = matches!(b.biome(x, z), B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean);
-    let stones: &[&str] = if warm { &["sandstone", "cut_sandstone", "chiseled_sandstone", "smooth_sandstone"] } else { &["stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "cobblestone"] };
+    let warm = matches!(
+        b.biome(x, z),
+        B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean
+    );
+    let stones: &[&str] = if warm {
+        &[
+            "sandstone",
+            "cut_sandstone",
+            "chiseled_sandstone",
+            "smooth_sandstone",
+        ]
+    } else {
+        &[
+            "stone_bricks",
+            "mossy_stone_bricks",
+            "cracked_stone_bricks",
+            "cobblestone",
+        ]
+    };
     let big = rng.below(5) == 0;
     let h = if big { 6 } else { 3 };
     let y = y - 1;
@@ -340,7 +411,9 @@ pub(super) fn ocean_ruin(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i
             let pos = (x + dx, y, z + dz);
             let m = pick(rng, stones);
             b.set(pos, m);
-            let wall = dx.abs() == h || dz.abs() == h || (big && (dx == 0 || dz == 0) && (dx.abs() + dz.abs()) % 5 != 2);
+            let wall = dx.abs() == h
+                || dz.abs() == h
+                || (big && (dx == 0 || dz == 0) && (dx.abs() + dz.abs()) % 5 != 2);
             if wall {
                 let tall = 1 + rng.below(4) as i32;
                 for k in 1..=tall {
@@ -373,7 +446,11 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
     for dx in -3i32..=3 {
         for dz in -3i32..=3 {
             for dy in 0i32..=4 {
-                let r = |rr: f64| (dx * dx + dz * dz) as f64 / (rr * rr) + (dy * dy) as f64 / ((rr + 1.0) * (rr + 1.0)) <= 1.0;
+                let r = |rr: f64| {
+                    (dx * dx + dz * dz) as f64 / (rr * rr)
+                        + (dy * dy) as f64 / ((rr + 1.0) * (rr + 1.0))
+                        <= 1.0
+                };
                 if !r(3.4) {
                     continue;
                 }
@@ -402,9 +479,18 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
         b.set((x, y + 2, z + dz), "snow");
     }
     // Le mobilier
-    b.set((x - 1, y, z - 2), &format!("bed[direction={},head_piece_bit=1]", legacy(D::N)));
-    b.set((x - 1, y, z - 1), &format!("bed[direction={},head_piece_bit=0]", legacy(D::N)));
-    b.set((x + 2, y, z), &format!("furnace[minecraft:cardinal_direction={}]", D::W.name()));
+    b.set(
+        (x - 1, y, z - 2),
+        &format!("bed[direction={},head_piece_bit=1]", legacy(D::N)),
+    );
+    b.set(
+        (x - 1, y, z - 1),
+        &format!("bed[direction={},head_piece_bit=0]", legacy(D::N)),
+    );
+    b.set(
+        (x + 2, y, z),
+        &format!("furnace[minecraft:cardinal_direction={}]", D::W.name()),
+    );
     b.set((x + 1, y, z - 2), "crafting_table");
     if rng.below(2) == 0 {
         return;
@@ -413,7 +499,10 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
     let depth = 4 + rng.below(6) as i32;
     let lab = y - depth - 4;
     for h in lab + 1..y {
-        b.set((x + 1, h, z + 1), &format!("ladder[facing_direction={}]", D::S.facing()));
+        b.set(
+            (x + 1, h, z + 1),
+            &format!("ladder[facing_direction={}]", D::S.facing()),
+        );
     }
     b.set((x + 1, y, z + 1), "white_carpet");
     for dx in -3i32..=3 {
@@ -431,9 +520,18 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
     }
     b.air((x + 1, lab + 4, z + 1));
     b.air((x + 1, lab + 3, z + 1));
-    b.set((x + 1, lab + 1, z + 1), &format!("ladder[facing_direction={}]", D::S.facing()));
-    b.set((x + 1, lab + 2, z + 1), &format!("ladder[facing_direction={}]", D::S.facing()));
-    b.set((x + 1, lab + 3, z + 1), &format!("ladder[facing_direction={}]", D::S.facing()));
+    b.set(
+        (x + 1, lab + 1, z + 1),
+        &format!("ladder[facing_direction={}]", D::S.facing()),
+    );
+    b.set(
+        (x + 1, lab + 2, z + 1),
+        &format!("ladder[facing_direction={}]", D::S.facing()),
+    );
+    b.set(
+        (x + 1, lab + 3, z + 1),
+        &format!("ladder[facing_direction={}]", D::S.facing()),
+    );
     b.chest((x - 2, lab + 1, z + 3), D::E, Loot::Igloo);
     b.set((x - 2, lab + 1, z + 4), "brewing_stand");
     b.set((x - 2, lab + 1, z + 5), "cauldron");
@@ -461,7 +559,11 @@ pub(super) fn ruined_portal(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32
             if !frame || rng.below(100) < 28 {
                 continue;
             }
-            let name = if rng.below(100) < 15 { "crying_obsidian" } else { "obsidian" };
+            let name = if rng.below(100) < 15 {
+                "crying_obsidian"
+            } else {
+                "obsidian"
+            };
             let pos = match (lying, along_x) {
                 (false, true) => (x + i, y + j + 1, z),
                 (false, false) => (x, y + j + 1, z + i),
@@ -479,7 +581,14 @@ pub(super) fn ruined_portal(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32
             }
             let (px, pz) = (x + dx, z + dz);
             let ground = b.top(px, pz);
-            b.set((px, ground, pz), if rng.below(6) == 0 { "magma" } else { "netherrack" });
+            b.set(
+                (px, ground, pz),
+                if rng.below(6) == 0 {
+                    "magma"
+                } else {
+                    "netherrack"
+                },
+            );
         }
     }
     let gold = b.top(x + 3, z - 2) + 1;
@@ -510,20 +619,31 @@ pub(super) fn mansion(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i3
             b.clear.push((cx + dx, cz + dz, y));
         }
     }
-    b.no_trees.push((cx - HX - 2, cz - HZ - 2, cx + HX + 2, cz + HZ + 2));
+    b.no_trees
+        .push((cx - HX - 2, cz - HZ - 2, cx + HX + 2, cz + HZ + 2));
     for floor in 0..2 {
         let fy = y + floor * 7;
-        b.fill((cx - HX, fy - 1, cz - HZ), (cx + HX, fy - 1, cz + HZ), if floor == 0 { "cobblestone" } else { "birch_planks" });
+        b.fill(
+            (cx - HX, fy - 1, cz - HZ),
+            (cx + HX, fy - 1, cz + HZ),
+            if floor == 0 {
+                "cobblestone"
+            } else {
+                "birch_planks"
+            },
+        );
         for dx in -HX..=HX {
             for dz in -HZ..=HZ {
                 let outer = dx.abs() == HX || dz.abs() == HZ;
                 // (cloisons : deux murs en travers, un en long ; des portes au milieu de chaque pièce)
                 let inner = dx == -6 || dx == 6 || dz == 0;
-                let door = (dz == 0 && (dx - 12).rem_euclid(12) == 0) || ((dx == -6 || dx == 6) && (dz == -7 || dz == 7));
+                let door = (dz == 0 && (dx - 12).rem_euclid(12) == 0)
+                    || ((dx == -6 || dx == 6) && (dz == -7 || dz == 7));
                 for h in 0..6 {
                     let pos = (cx + dx, fy + h, cz + dz);
                     if outer {
-                        let post = (dx.abs() == HX && dz % 6 == 0) || (dz.abs() == HZ && dx % 6 == 0);
+                        let post =
+                            (dx.abs() == HX && dz % 6 == 0) || (dz.abs() == HZ && dx % 6 == 0);
                         let window = !post && (2..=3).contains(&h) && (dx + dz).rem_euclid(3) == 0;
                         let entrance = floor == 0 && dz == HZ && dx.abs() <= 1 && h <= 2;
                         if entrance {
@@ -531,7 +651,11 @@ pub(super) fn mansion(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i3
                         } else if post {
                             b.set(pos, "dark_oak_log");
                         } else if window {
-                            let pane = if dx.abs() == HX { "glass_pane[minecraft:connection_north=1,minecraft:connection_south=1]" } else { "glass_pane[minecraft:connection_east=1,minecraft:connection_west=1]" };
+                            let pane = if dx.abs() == HX {
+                                "glass_pane[minecraft:connection_north=1,minecraft:connection_south=1]"
+                            } else {
+                                "glass_pane[minecraft:connection_east=1,minecraft:connection_west=1]"
+                            };
                             b.set(pos, pane);
                         } else {
                             b.set(pos, "dark_oak_planks");
@@ -551,7 +675,11 @@ pub(super) fn mansion(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i3
             b.fill((px - 2, fy, pz - 2), (px + 2, fy, pz + 2), carpet);
             match rng.below(4) {
                 0 => {
-                    b.fill((px - 4, fy, pz - 6 * rz.signum()), (px + 4, fy + 2, pz - 6 * rz.signum()), "bookshelf");
+                    b.fill(
+                        (px - 4, fy, pz - 6 * rz.signum()),
+                        (px + 4, fy + 2, pz - 6 * rz.signum()),
+                        "bookshelf",
+                    );
                 }
                 1 => {
                     b.set((px + 3, fy, pz), "crafting_table");
@@ -559,7 +687,11 @@ pub(super) fn mansion(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i3
                 _ => {}
             }
             if rng.below(3) == 0 {
-                b.chest((px - 3, fy, pz + 5 * rz.signum()), if rz > 0 { D::N } else { D::S }, Loot::WoodlandMansion);
+                b.chest(
+                    (px - 3, fy, pz + 5 * rz.signum()),
+                    if rz > 0 { D::N } else { D::S },
+                    Loot::WoodlandMansion,
+                );
             }
             if rng.below(3) != 0 {
                 b.mobs.push(((px, fy + 1, pz), "minecraft:vindicator"));
@@ -574,13 +706,19 @@ pub(super) fn mansion(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i3
     }
     // Le toit en gradins
     for (i, inset) in [0, 2, 4, 6].iter().enumerate() {
-        b.fill((cx - HX + inset, y + 13 + i as i32, cz - HZ + inset), (cx + HX - inset, y + 13 + i as i32, cz + HZ - inset), "dark_oak_planks");
+        b.fill(
+            (cx - HX + inset, y + 13 + i as i32, cz - HZ + inset),
+            (cx + HX - inset, y + 13 + i as i32, cz + HZ - inset),
+            "dark_oak_planks",
+        );
     }
     // Au moins deux coffres ; deux évocateurs à l'étage
     b.chest((cx - 16, y, cz - 12), D::S, Loot::WoodlandMansion);
     b.chest((cx + 16, y + 7, cz + 12), D::N, Loot::WoodlandMansion);
-    b.mobs.push(((cx - 12, y + 8, cz - 7), "minecraft:evocation_illager"));
-    b.mobs.push(((cx + 12, y + 8, cz + 7), "minecraft:evocation_illager"));
+    b.mobs
+        .push(((cx - 12, y + 8, cz - 7), "minecraft:evocation_illager"));
+    b.mobs
+        .push(((cx + 12, y + 8, cz + 7), "minecraft:evocation_illager"));
 }
 
 /// États de blocs employés par ces structures.
@@ -646,7 +784,12 @@ mod tests {
     use super::*;
 
     fn data() -> crate::data::GameData {
-        crate::data::GameData::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").as_path()).unwrap()
+        crate::data::GameData::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("data")
+                .as_path(),
+        )
+        .unwrap()
     }
 
     /// Le premier plan non vide de cette sorte autour de l'origine (grille, ou chunk par chunk).
@@ -655,11 +798,29 @@ mod tests {
         for r in 0..rings {
             for (dx, dz) in ring(r) {
                 let (sx, sz) = match (grid, kind) {
-                    (Some((_, spacing, separation, salt, _)), _) => grid_start(v.seed(), dx, dz, spacing, separation, salt),
-                    (None, Kind::BuriedTreasure) if !mix(v.seed(), dx as i64, dz as i64, 77_003).is_multiple_of(100) => continue,
-                    (None, Kind::DesertWell) if !mix(v.seed(), dx as i64, dz as i64, 77_004).is_multiple_of(1000) => continue,
-                    (None, Kind::Dungeon) if !mix(v.seed(), dx as i64, dz as i64, 77_005).is_multiple_of(8) => continue,
-                    (None, Kind::Fossil) if !mix(v.seed(), dx as i64, dz as i64, 77_002).is_multiple_of(64) => continue,
+                    (Some((_, spacing, separation, salt, _)), _) => {
+                        grid_start(v.seed(), dx, dz, spacing, separation, salt)
+                    }
+                    (None, Kind::BuriedTreasure)
+                        if !mix(v.seed(), dx as i64, dz as i64, 77_003).is_multiple_of(100) =>
+                    {
+                        continue
+                    }
+                    (None, Kind::DesertWell)
+                        if !mix(v.seed(), dx as i64, dz as i64, 77_004).is_multiple_of(1000) =>
+                    {
+                        continue
+                    }
+                    (None, Kind::Dungeon)
+                        if !mix(v.seed(), dx as i64, dz as i64, 77_005).is_multiple_of(8) =>
+                    {
+                        continue
+                    }
+                    (None, Kind::Fossil)
+                        if !mix(v.seed(), dx as i64, dz as i64, 77_002).is_multiple_of(64) =>
+                    {
+                        continue
+                    }
                     _ => (dx, dz),
                 };
                 if placed(v, kind, sx, sz).is_none() {
@@ -691,7 +852,12 @@ mod tests {
     fn every_handmade_block_exists_in_the_game_data() {
         let data = data();
         for spec in block_specs() {
-            assert!(data.state_from_spec(&format!("minecraft:{}", spec)).is_some(), "{}", spec);
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", spec))
+                    .is_some(),
+                "{}",
+                spec
+            );
         }
     }
 
@@ -699,7 +865,10 @@ mod tests {
     fn buried_treasure_always_holds_the_heart_of_the_sea() {
         for i in 0..20 {
             let items = loot(Loot::BuriedTreasure, 7, (i * 31, 60, -i * 17));
-            assert_eq!(items.iter().filter(|it| it.1 == "heart_of_the_sea").count(), 1);
+            assert_eq!(
+                items.iter().filter(|it| it.1 == "heart_of_the_sea").count(),
+                1
+            );
             let mut slots: Vec<usize> = items.iter().map(|it| it.0).collect();
             slots.sort();
             slots.dedup();
@@ -715,16 +884,37 @@ mod tests {
         let v = Vanilla::new(12345);
         let monument = find(&v, &p, Kind::Monument, 40).expect("monument");
         assert_eq!(count(&monument, &p, "gold_block"), 8);
-        assert!(count(&monument, &p, "prismarine_bricks") > 2000 && count(&monument, &p, "sea_lantern") > 10 && count(&monument, &p, "wet_sponge") > 3);
-        assert_eq!(mobs(&monument).iter().filter(|m| **m == "minecraft:elder_guardian").count(), 3);
-        assert!(monument.spawns().len() > 20 && monument.spawns().iter().all(|s| s.1 == "minecraft:guardian"));
-        assert!(chests(&monument).is_empty(), "pas de coffre dans un monument");
+        assert!(
+            count(&monument, &p, "prismarine_bricks") > 2000
+                && count(&monument, &p, "sea_lantern") > 10
+                && count(&monument, &p, "wet_sponge") > 3
+        );
+        assert_eq!(
+            mobs(&monument)
+                .iter()
+                .filter(|m| **m == "minecraft:elder_guardian")
+                .count(),
+            3
+        );
+        assert!(
+            monument.spawns().len() > 20
+                && monument
+                    .spawns()
+                    .iter()
+                    .all(|s| s.1 == "minecraft:guardian")
+        );
+        assert!(
+            chests(&monument).is_empty(),
+            "pas de coffre dans un monument"
+        );
         let (mx, _, mz) = locate(&v, Target::Monument, 0, 0).expect("/locate monument");
         assert!(placed(&v, Kind::Monument, mx >> 4, mz >> 4).is_some());
 
         let hut = find(&v, &p, Kind::SwampHut, 40).expect("cabane");
         assert!(count(&hut, &p, "cauldron") == 1 && count(&hut, &p, "spruce_planks") > 60);
-        assert!(mobs(&hut).contains(&"minecraft:witch") && mobs(&hut).contains(&"minecraft:cat#black"));
+        assert!(
+            mobs(&hut).contains(&"minecraft:witch") && mobs(&hut).contains(&"minecraft:cat#black")
+        );
         assert!(hut.spawns().iter().all(|s| s.1 == "minecraft:witch"));
 
         let treasure = find(&v, &p, Kind::BuriedTreasure, 120).expect("trésor");
@@ -732,13 +922,22 @@ mod tests {
 
         let dungeon = find(&v, &p, Kind::Dungeon, 10).expect("donjon");
         assert_eq!(dungeon.spawners.values().flatten().count(), 1);
-        assert!(!chests(&dungeon).is_empty() && chests(&dungeon).iter().all(|c| *c == Loot::Dungeon));
+        assert!(
+            !chests(&dungeon).is_empty() && chests(&dungeon).iter().all(|c| *c == Loot::Dungeon)
+        );
         assert!(count(&dungeon, &p, "mossy_cobblestone") + count(&dungeon, &p, "cobblestone") > 60);
 
         let wreck = find(&v, &p, Kind::Shipwreck, 30).expect("épave");
         let mut loots = chests(&wreck);
         loots.sort_by_key(|l| *l as u8);
-        assert_eq!(loots, vec![Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap]);
+        assert_eq!(
+            loots,
+            vec![
+                Loot::ShipwreckSupply,
+                Loot::ShipwreckTreasure,
+                Loot::ShipwreckMap
+            ]
+        );
 
         let ruin = find(&v, &p, Kind::OceanRuin, 30).expect("ruine");
         assert!(ruin.blocks.values().flatten().count() > 40);
@@ -748,12 +947,24 @@ mod tests {
         assert!(count(&igloo, &p, "snow") > 40 && count(&igloo, &p, "white_carpet") > 3);
 
         let portal = find(&v, &p, Kind::RuinedPortal, 30).expect("portail en ruine");
-        assert!(count(&portal, &p, "obsidian") + count(&portal, &p, "crying_obsidian") >= 5 && count(&portal, &p, "gold_block") == 1);
+        assert!(
+            count(&portal, &p, "obsidian") + count(&portal, &p, "crying_obsidian") >= 5
+                && count(&portal, &p, "gold_block") == 1
+        );
         assert_eq!(chests(&portal), vec![Loot::RuinedPortal]);
 
         let mansion = find(&v, &p, Kind::Mansion, 20).expect("manoir");
-        assert!(chests(&mansion).len() >= 2 && chests(&mansion).iter().all(|c| *c == Loot::WoodlandMansion));
-        assert_eq!(mobs(&mansion).iter().filter(|m| **m == "minecraft:evocation_illager").count(), 2);
+        assert!(
+            chests(&mansion).len() >= 2
+                && chests(&mansion).iter().all(|c| *c == Loot::WoodlandMansion)
+        );
+        assert_eq!(
+            mobs(&mansion)
+                .iter()
+                .filter(|m| **m == "minecraft:evocation_illager")
+                .count(),
+            2
+        );
         assert!(count(&mansion, &p, "dark_oak_planks") > 1000);
     }
 

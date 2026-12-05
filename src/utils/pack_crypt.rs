@@ -64,19 +64,29 @@ pub fn random_key() -> Option<String> {
             return None;
         }
         // (les octets au-delà de 247 sont écartés : chaque caractère reste aussi probable qu'un autre)
-        key.extend(pool.iter().filter(|b| **b < 248).take(32 - key.len()).map(|b| ALPHABET[*b as usize % 62] as char));
+        key.extend(
+            pool.iter()
+                .filter(|b| **b < 248)
+                .take(32 - key.len())
+                .map(|b| ALPHABET[*b as usize % 62] as char),
+        );
     }
     Some(key)
 }
 
 fn key_bytes(key: &str) -> Result<[u8; 32], String> {
-    key.as_bytes().try_into().map_err(|_| "la clé d'un pack fait 32 caractères".to_string())
+    key.as_bytes()
+        .try_into()
+        .map_err(|_| "la clé d'un pack fait 32 caractères".to_string())
 }
 
 /// Tous les fichiers d'une archive zip : (nom, contenu). Les dossiers sont ignorés.
 pub fn zip_entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let floor = zip.len().saturating_sub(66_000);
-    let end = (floor..zip.len().saturating_sub(21)).rev().find(|&i| zip[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or("ce n'est pas une archive zip")?;
+    let end = (floor..zip.len().saturating_sub(21))
+        .rev()
+        .find(|&i| zip[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .ok_or("ce n'est pas une archive zip")?;
     let count = u16_at(zip, end + 10).ok_or("archive zip tronquée")?;
     let mut at = u32_at(zip, end + 16).ok_or("archive zip tronquée")?;
     let broken = || "répertoire de l'archive zip tronqué".to_string();
@@ -85,9 +95,20 @@ pub fn zip_entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if zip.get(at..at + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
             return Err("répertoire de l'archive zip illisible".into());
         }
-        let (flags, method, packed, name_len) = (u16_at(zip, at + 8).ok_or_else(broken)?, u16_at(zip, at + 10).ok_or_else(broken)?, u32_at(zip, at + 20).ok_or_else(broken)?, u16_at(zip, at + 28).ok_or_else(broken)?);
-        let (extra, comment, local) = (u16_at(zip, at + 30).ok_or_else(broken)?, u16_at(zip, at + 32).ok_or_else(broken)?, u32_at(zip, at + 42).ok_or_else(broken)?);
-        let name = String::from_utf8_lossy(zip.get(at + 46..at + 46 + name_len).ok_or_else(broken)?).replace('\\', "/");
+        let (flags, method, packed, name_len) = (
+            u16_at(zip, at + 8).ok_or_else(broken)?,
+            u16_at(zip, at + 10).ok_or_else(broken)?,
+            u32_at(zip, at + 20).ok_or_else(broken)?,
+            u16_at(zip, at + 28).ok_or_else(broken)?,
+        );
+        let (extra, comment, local) = (
+            u16_at(zip, at + 30).ok_or_else(broken)?,
+            u16_at(zip, at + 32).ok_or_else(broken)?,
+            u32_at(zip, at + 42).ok_or_else(broken)?,
+        );
+        let name =
+            String::from_utf8_lossy(zip.get(at + 46..at + 46 + name_len).ok_or_else(broken)?)
+                .replace('\\', "/");
         at += 46 + name_len + extra + comment;
         if name.ends_with('/') {
             continue;
@@ -102,14 +123,25 @@ pub fn zip_entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if zip.get(local..local + 4) != Some(&[0x50, 0x4b, 0x03, 0x04]) {
             return Err("archive zip abîmée".into());
         }
-        let start = local + 30 + u16_at(zip, local + 26).ok_or("archive zip tronquée")? + u16_at(zip, local + 28).ok_or("archive zip tronquée")?;
-        let raw = zip.get(start..start + packed).ok_or("archive zip tronquée")?;
+        let start = local
+            + 30
+            + u16_at(zip, local + 26).ok_or("archive zip tronquée")?
+            + u16_at(zip, local + 28).ok_or("archive zip tronquée")?;
+        let raw = zip
+            .get(start..start + packed)
+            .ok_or("archive zip tronquée")?;
         let left = MAX_UNPACKED - total;
         let data = match method {
             0 if raw.len() <= left => raw.to_vec(),
-            8 => crate::utils::inflate::inflate(raw, left).map_err(|e| format!("{} illisible : {}", name, e))?,
+            8 => crate::utils::inflate::inflate(raw, left)
+                .map_err(|e| format!("{} illisible : {}", name, e))?,
             0 => return Err("pack trop gros une fois décompressé".into()),
-            other => return Err(format!("{} est compressé d'une façon non gérée (méthode {})", name, other)),
+            other => {
+                return Err(format!(
+                    "{} est compressé d'une façon non gérée (méthode {})",
+                    name, other
+                ))
+            }
         };
         total += data.len();
         files.push((name, data));
@@ -120,20 +152,38 @@ pub fn zip_entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 /// Les fichiers d'un pack, ramenés à sa racine (un pack est parfois zippé avec son dossier).
 fn pack_files(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let files = zip_entries(zip)?;
-    let manifest = files.iter().map(|(n, _)| n.as_str()).filter(|n| *n == "manifest.json" || n.ends_with("/manifest.json")).min_by_key(|n| n.matches('/').count()).ok_or("manifest.json introuvable : ce n'est pas un pack")?;
+    let manifest = files
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| *n == "manifest.json" || n.ends_with("/manifest.json"))
+        .min_by_key(|n| n.matches('/').count())
+        .ok_or("manifest.json introuvable : ce n'est pas un pack")?;
     let root = manifest.trim_end_matches("manifest.json").to_string();
-    Ok(files.into_iter().filter_map(|(n, d)| n.strip_prefix(&root).map(|short| (short.to_string(), d))).collect())
+    Ok(files
+        .into_iter()
+        .filter_map(|(n, d)| n.strip_prefix(&root).map(|short| (short.to_string(), d)))
+        .collect())
 }
 
 /// Chiffre un pack. Renvoie l'archive chiffrée, la clé du pack, et le nombre de fichiers chiffrés.
 pub fn encrypt_pack(zip: &[u8]) -> Result<(Vec<u8>, String, usize), String> {
     let mut files = pack_files(zip)?;
-    let manifest = files.iter().find(|(n, _)| n == "manifest.json").map(|(_, d)| String::from_utf8_lossy(d).into_owned()).ok_or("manifest.json introuvable")?;
+    let manifest = files
+        .iter()
+        .find(|(n, _)| n == "manifest.json")
+        .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+        .ok_or("manifest.json introuvable")?;
     let (uuid, _, _) = read_manifest(&manifest)?;
     if uuid.len() != 36 {
-        return Err(format!("identifiant du pack inattendu dans manifest.json : {}", uuid));
+        return Err(format!(
+            "identifiant du pack inattendu dans manifest.json : {}",
+            uuid
+        ));
     }
-    if files.iter().any(|(n, d)| n == "contents.json" && d.get(4..8) == Some(&MAGIC[..])) {
+    if files
+        .iter()
+        .any(|(n, d)| n == "contents.json" && d.get(4..8) == Some(&MAGIC[..]))
+    {
         return Err("ce pack est déjà chiffré".into());
     }
     // (un contents.json en clair, laissé par un outil, est remplacé)
@@ -166,24 +216,41 @@ pub fn encrypt_pack(zip: &[u8]) -> Result<(Vec<u8>, String, usize), String> {
     cfb8_encrypt(&key_bytes(&master)?, &mut body);
     contents.extend_from_slice(&body);
     files.push(("contents.json".to_string(), contents));
-    let borrowed: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
     Ok((zip_store(&borrowed), master, sealed))
 }
 
 /// Déchiffre un pack avec sa clé : les fichiers en clair, sans `contents.json`.
 pub fn decrypt_pack(zip: &[u8], key: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut files = pack_files(zip)?;
-    let at = files.iter().position(|(n, _)| n == "contents.json").ok_or("contents.json introuvable : ce pack n'est pas chiffré")?;
+    let at = files
+        .iter()
+        .position(|(n, _)| n == "contents.json")
+        .ok_or("contents.json introuvable : ce pack n'est pas chiffré")?;
     let (_, contents) = files.remove(at);
     if contents.len() < HEADER || contents[4..8] != MAGIC {
         return Err("contents.json n'est pas celui d'un pack chiffré".into());
     }
     let mut body = contents[HEADER..].to_vec();
     cfb8_decrypt(&key_bytes(key.trim())?, &mut body);
-    let listing = String::from_utf8(body).ok().and_then(|t| crate::json::parse(&t).ok()).ok_or("clé du pack incorrecte")?;
-    let entries = listing.get("content").and_then(|c| c.as_arr()).ok_or("clé du pack incorrecte")?;
+    let listing = String::from_utf8(body)
+        .ok()
+        .and_then(|t| crate::json::parse(&t).ok())
+        .ok_or("clé du pack incorrecte")?;
+    let entries = listing
+        .get("content")
+        .and_then(|c| c.as_arr())
+        .ok_or("clé du pack incorrecte")?;
     for entry in entries {
-        let (Some(path), Some(file_key)) = (entry.get("path").and_then(|p| p.as_str()), entry.get("key").and_then(|k| k.as_str())) else { continue };
+        let (Some(path), Some(file_key)) = (
+            entry.get("path").and_then(|p| p.as_str()),
+            entry.get("key").and_then(|k| k.as_str()),
+        ) else {
+            continue;
+        };
         if let Some((_, data)) = files.iter_mut().find(|(n, _)| n == path) {
             cfb8_decrypt(&key_bytes(file_key)?, data);
         }
@@ -197,7 +264,10 @@ pub fn decrypt_pack(zip: &[u8], key: &str) -> Result<Vec<(String, Vec<u8>)>, Str
 pub fn encrypt_file(path: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
     let zip = std::fs::read(path).map_err(|e| format!("{} : {}", path.display(), e))?;
     let (sealed_zip, key, count) = encrypt_pack(&zip)?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("nom de fichier illisible")?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("nom de fichier illisible")?;
     let out = path.with_file_name(format!("{}-chiffre.mcpack", stem));
     let key_file = path.with_file_name(format!("{}-chiffre.mcpack.key", stem));
     std::fs::write(&out, sealed_zip).map_err(|e| format!("{} : {}", out.display(), e))?;
@@ -215,13 +285,18 @@ mod tests {
     use super::*;
 
     fn hex(text: &str) -> Vec<u8> {
-        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     #[test]
     fn cfb8_matches_the_reference_vectors() {
         // NIST SP 800-38A, F.3.11 et F.3.12 (CFB8-AES256)
-        let key: [u8; 32] = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4").try_into().unwrap();
+        let key: [u8; 32] = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+            .try_into()
+            .unwrap();
         let iv: [u8; 16] = hex("000102030405060708090a0b0c0d0e0f").try_into().unwrap();
         let plain = hex("6bc1bee22e409f96e93d7e117393172aae2d");
         let mut data = plain.clone();
@@ -232,9 +307,15 @@ mod tests {
         // Et tel que le jeu s'en sert : le vecteur initial est le début de la clé
         let mut text = b"Un pack de ressources, ses textures et ses sons.".to_vec();
         cfb8_encrypt(&key, &mut text);
-        assert_ne!(&text[..], &b"Un pack de ressources, ses textures et ses sons."[..]);
+        assert_ne!(
+            &text[..],
+            &b"Un pack de ressources, ses textures et ses sons."[..]
+        );
         cfb8_decrypt(&key, &mut text);
-        assert_eq!(&text[..], &b"Un pack de ressources, ses textures et ses sons."[..]);
+        assert_eq!(
+            &text[..],
+            &b"Un pack de ressources, ses textures et ses sons."[..]
+        );
     }
 
     #[test]
@@ -250,36 +331,66 @@ mod tests {
     fn a_pack_is_encrypted_and_read_back_with_its_key() {
         let texture = vec![7u8; 5000];
         // Zippé avec son dossier, comme on le fait souvent
-        let zip = zip_store(&[("MonPack/manifest.json", MANIFEST.as_bytes()), ("MonPack/pack_icon.png", b"icone"), ("MonPack/textures/items/rubis.png", &texture), ("MonPack/sounds.json", b"{}")]);
+        let zip = zip_store(&[
+            ("MonPack/manifest.json", MANIFEST.as_bytes()),
+            ("MonPack/pack_icon.png", b"icone"),
+            ("MonPack/textures/items/rubis.png", &texture),
+            ("MonPack/sounds.json", b"{}"),
+        ]);
         let (sealed, key, count) = encrypt_pack(&zip).unwrap();
         assert_eq!((key.len(), count), (32, 2));
         let files = zip_entries(&sealed).unwrap();
-        let get = |name: &str| files.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone()).unwrap_or_else(|| panic!("{} manque", name));
+        let get = |name: &str| {
+            files
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, d)| d.clone())
+                .unwrap_or_else(|| panic!("{} manque", name))
+        };
         // Le manifeste et l'icône restent lisibles, à la racine ; le reste ne l'est plus
         assert_eq!(get("manifest.json"), MANIFEST.as_bytes());
         assert_eq!(get("pack_icon.png"), b"icone");
-        assert!(get("textures/items/rubis.png") != texture && get("textures/items/rubis.png").len() == texture.len());
+        assert!(
+            get("textures/items/rubis.png") != texture
+                && get("textures/items/rubis.png").len() == texture.len()
+        );
         // contents.json : en-tête en clair avec l'identifiant du pack, liste chiffrée ensuite
         let contents = get("contents.json");
-        assert_eq!(&contents[..17], &[0, 0, 0, 0, 0xFC, 0xB9, 0xCF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0, 36]);
+        assert_eq!(
+            &contents[..17],
+            &[0, 0, 0, 0, 0xFC, 0xB9, 0xCF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0, 36]
+        );
         assert_eq!(&contents[17..53], b"11111111-2222-3333-4444-555555555555");
-        assert!(contents[53..256].iter().all(|b| *b == 0) && !contents[256..].starts_with(b"{\"version\""));
+        assert!(
+            contents[53..256].iter().all(|b| *b == 0)
+                && !contents[256..].starts_with(b"{\"version\"")
+        );
         // Basalt le reconnaît comme un pack, avec sa clé
         assert!(crate::utils::packs::from_bytes(sealed.clone(), &key, "x.mcpack").is_ok());
         // Avec la clé, tout revient ; avec une autre, rien
         let back = decrypt_pack(&sealed, &key).unwrap();
-        let back_get = |name: &str| back.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone()).unwrap();
+        let back_get = |name: &str| {
+            back.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, d)| d.clone())
+                .unwrap()
+        };
         assert_eq!(back_get("textures/items/rubis.png"), texture);
         assert_eq!(back_get("sounds.json"), b"{}");
         assert!(decrypt_pack(&sealed, "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345").is_err());
         // Un pack déjà chiffré n'est pas chiffré deux fois
-        assert_eq!(encrypt_pack(&sealed).unwrap_err(), "ce pack est déjà chiffré");
+        assert_eq!(
+            encrypt_pack(&sealed).unwrap_err(),
+            "ce pack est déjà chiffré"
+        );
     }
 
     #[test]
     fn what_is_not_a_pack_is_refused() {
         assert!(encrypt_pack(b"pas un zip").is_err());
-        assert!(encrypt_pack(&zip_store(&[("textures/a.png", b"x")])).unwrap_err().contains("manifest.json"));
+        assert!(encrypt_pack(&zip_store(&[("textures/a.png", b"x")]))
+            .unwrap_err()
+            .contains("manifest.json"));
         // Un nom qui sortirait du dossier
         assert!(zip_entries(&zip_store(&[("../dehors.txt", b"x")])).is_err());
     }

@@ -11,36 +11,204 @@
 use std::collections::HashMap;
 
 use super::block::{BaseBlock, Block, BlockProps, ContainerType, Interaction, TileType};
-use super::types::{Air, Cobweb, Crop, DropsOther, Fragile, GenericBlock, Interactive, Liquid, WithTile};
+use super::types::{
+    Air, Cobweb, Crop, DropsOther, Fragile, GenericBlock, Interactive, Liquid, WithTile,
+};
 use crate::item::{ToolTier, ToolType};
 
-const WOODS: [&str; 15] = ["oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "crimson", "warped", "bamboo", "pale_oak", "poplar", "wooden", "wood", "darkoak"];
-const AXE: [&str; 33] = [
-    "log", "planks", "stem", "hyphae", "chest", "crafting_table", "bookshelf", "barrel", "ladder", "pumpkin", "melon", "campfire", "noteblock", "jukebox",
-    "lectern", "loom", "composter", "beehive", "bee_nest", "mushroom_block", "cartography_table", "fletching_table", "smithing_table", "creaking_heart",
-    "daylight_detector", "standing_sign", "wall_sign", "hanging_sign", "banner", "trapdoor", "fence_gate", "cocoa", "mushroom_stem",
+const WOODS: [&str; 15] = [
+    "oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "crimson", "warped",
+    "bamboo", "pale_oak", "poplar", "wooden", "wood", "darkoak",
 ];
-const SHOVEL: [&str; 14] = ["dirt", "grass_block", "sand", "gravel", "clay", "snow", "soul_soil", "mud", "podzol", "mycelium", "farmland", "grass_path", "dirt_path", "concrete_powder"];
-const HOE: [&str; 10] = ["leaves", "hay_block", "sponge", "sculk", "moss_block", "moss_carpet", "wart_block", "shroomlight", "target", "dried_kelp_block"];
+const AXE: [&str; 33] = [
+    "log",
+    "planks",
+    "stem",
+    "hyphae",
+    "chest",
+    "crafting_table",
+    "bookshelf",
+    "barrel",
+    "ladder",
+    "pumpkin",
+    "melon",
+    "campfire",
+    "noteblock",
+    "jukebox",
+    "lectern",
+    "loom",
+    "composter",
+    "beehive",
+    "bee_nest",
+    "mushroom_block",
+    "cartography_table",
+    "fletching_table",
+    "smithing_table",
+    "creaking_heart",
+    "daylight_detector",
+    "standing_sign",
+    "wall_sign",
+    "hanging_sign",
+    "banner",
+    "trapdoor",
+    "fence_gate",
+    "cocoa",
+    "mushroom_stem",
+];
+const SHOVEL: [&str; 14] = [
+    "dirt",
+    "grass_block",
+    "sand",
+    "gravel",
+    "clay",
+    "snow",
+    "soul_soil",
+    "mud",
+    "podzol",
+    "mycelium",
+    "farmland",
+    "grass_path",
+    "dirt_path",
+    "concrete_powder",
+];
+const HOE: [&str; 10] = [
+    "leaves",
+    "hay_block",
+    "sponge",
+    "sculk",
+    "moss_block",
+    "moss_carpet",
+    "wart_block",
+    "shroomlight",
+    "target",
+    "dried_kelp_block",
+];
 const PICKAXE: [&str; 72] = [
-    "stone", "ore", "brick", "deepslate", "obsidian", "concrete", "terracotta", "andesite", "diorite", "granite", "basalt", "blackstone", "netherrack",
-    "furnace", "iron", "gold", "diamond", "emerald", "copper", "quartz", "prismarine", "purpur", "end_stone", "anvil", "rail", "ice", "amethyst", "tuff",
-    "calcite", "dripstone", "lantern", "chain", "cauldron", "hopper", "dispenser", "dropper", "observer", "piston", "smoker", "brewing_stand",
-    "enchanting_table", "spawner", "bell", "grindstone", "lodestone", "coal_block", "redstone_block", "lapis_block", "netherite", "raw_", "ancient_debris",
-    "respawn_anchor", "ender_chest", "beacon", "conduit", "magma", "glowstone", "bone_block", "coral_block", "cinnabar", "sulfur", "lightning_rod",
-    "weighted_pressure_plate", "shulker_box", "crafter", "vault", "resin", "froglight", "end_rod", "icicle", "heavy_core", "pointed_",
+    "stone",
+    "ore",
+    "brick",
+    "deepslate",
+    "obsidian",
+    "concrete",
+    "terracotta",
+    "andesite",
+    "diorite",
+    "granite",
+    "basalt",
+    "blackstone",
+    "netherrack",
+    "furnace",
+    "iron",
+    "gold",
+    "diamond",
+    "emerald",
+    "copper",
+    "quartz",
+    "prismarine",
+    "purpur",
+    "end_stone",
+    "anvil",
+    "rail",
+    "ice",
+    "amethyst",
+    "tuff",
+    "calcite",
+    "dripstone",
+    "lantern",
+    "chain",
+    "cauldron",
+    "hopper",
+    "dispenser",
+    "dropper",
+    "observer",
+    "piston",
+    "smoker",
+    "brewing_stand",
+    "enchanting_table",
+    "spawner",
+    "bell",
+    "grindstone",
+    "lodestone",
+    "coal_block",
+    "redstone_block",
+    "lapis_block",
+    "netherite",
+    "raw_",
+    "ancient_debris",
+    "respawn_anchor",
+    "ender_chest",
+    "beacon",
+    "conduit",
+    "magma",
+    "glowstone",
+    "bone_block",
+    "coral_block",
+    "cinnabar",
+    "sulfur",
+    "lightning_rod",
+    "weighted_pressure_plate",
+    "shulker_box",
+    "crafter",
+    "vault",
+    "resin",
+    "froglight",
+    "end_rod",
+    "icicle",
+    "heavy_core",
+    "pointed_",
 ];
 /// Plantes et tapis végétaux que seules les cisailles récupèrent.
 const SHEAR_ONLY: [&str; 17] = [
-    "short_grass", "tall_grass", "fern", "large_fern", "deadbush", "seagrass", "nether_sprouts", "hanging_roots", "glow_lichen", "vine", "twisting_vines",
-    "weeping_vines", "short_dry_grass", "tall_dry_grass", "small_dripleaf_block", "pale_hanging_moss", "leaf_litter",
+    "short_grass",
+    "tall_grass",
+    "fern",
+    "large_fern",
+    "deadbush",
+    "seagrass",
+    "nether_sprouts",
+    "hanging_roots",
+    "glow_lichen",
+    "vine",
+    "twisting_vines",
+    "weeping_vines",
+    "short_dry_grass",
+    "tall_dry_grass",
+    "small_dripleaf_block",
+    "pale_hanging_moss",
+    "leaf_litter",
 ];
 /// Blocs qui ne donnent jamais rien.
 const NO_DROP: [&str; 30] = [
-    "fire", "soul_fire", "portal", "end_portal", "end_gateway", "bubble_column", "moving_block", "frosted_ice", "powder_snow", "budding_amethyst",
-    "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "mob_spawner", "trial_spawner", "vault", "reinforced_deepslate", "sculk",
-    "sculk_vein", "sculk_catalyst", "sculk_sensor", "sculk_shrieker", "calibrated_sculk_sensor", "turtle_egg", "frog_spawn", "bee_nest", "cake",
-    "piston_arm_collision", "sticky_piston_arm_collision", "sweet_berry_bush",
+    "fire",
+    "soul_fire",
+    "portal",
+    "end_portal",
+    "end_gateway",
+    "bubble_column",
+    "moving_block",
+    "frosted_ice",
+    "powder_snow",
+    "budding_amethyst",
+    "small_amethyst_bud",
+    "medium_amethyst_bud",
+    "large_amethyst_bud",
+    "mob_spawner",
+    "trial_spawner",
+    "vault",
+    "reinforced_deepslate",
+    "sculk",
+    "sculk_vein",
+    "sculk_catalyst",
+    "sculk_sensor",
+    "sculk_shrieker",
+    "calibrated_sculk_sensor",
+    "turtle_egg",
+    "frog_spawn",
+    "bee_nest",
+    "cake",
+    "piston_arm_collision",
+    "sticky_piston_arm_collision",
+    "sweet_berry_bush",
 ];
 
 /// Outil le plus rapide pour un bloc, deviné d'après son nom (pierre -> pioche, bois -> hache…).
@@ -48,20 +216,32 @@ fn tool_for(short: &str) -> ToolType {
     let has = |list: &[&str]| list.iter().any(|w| short.contains(w));
     if short.contains("wool") || short == "web" || short == "cobweb" || short.contains("vine") {
         ToolType::Shears
-    } else if short.contains("sandstone") || short.contains("brick") || short.contains("hardened_clay") || short.contains("nylium") || short.contains("cobblestone") {
+    } else if short.contains("sandstone")
+        || short.contains("brick")
+        || short.contains("hardened_clay")
+        || short.contains("nylium")
+        || short.contains("cobblestone")
+    {
         // Noms trompeurs : du grès n'est pas du sable, des briques de boue ne sont pas de la boue
         ToolType::Pickaxe
     } else if has(&HOE) {
         ToolType::Hoe
     } else if has(&SHOVEL) {
         ToolType::Shovel
-    } else if short.contains("iron_door") || short.contains("iron_trapdoor") || short.contains("copper") {
+    } else if short.contains("iron_door")
+        || short.contains("iron_trapdoor")
+        || short.contains("copper")
+    {
         ToolType::Pickaxe
     } else if short.contains("sapling") || short.contains("leaves") || short == "bamboo_sapling" {
         ToolType::None
     } else if has(&AXE) || has(&WOODS) {
         ToolType::Axe
-    } else if short == "nether_wart" || short.contains("glass") || short.contains("candle") || short.contains("carpet") {
+    } else if short == "nether_wart"
+        || short.contains("glass")
+        || short.contains("candle")
+        || short.contains("carpet")
+    {
         ToolType::None
     } else if has(&PICKAXE) {
         ToolType::Pickaxe
@@ -73,9 +253,21 @@ fn tool_for(short: &str) -> ToolType {
 /// Matériau minimal de la pioche pour qu'un bloc de pierre ou de métal donne son butin.
 fn tier_for(short: &str) -> ToolTier {
     let has = |list: &[&str]| list.iter().any(|w| short.contains(w));
-    if has(&["obsidian", "ancient_debris", "netherite_block", "respawn_anchor"]) {
+    if has(&[
+        "obsidian",
+        "ancient_debris",
+        "netherite_block",
+        "respawn_anchor",
+    ]) {
         ToolTier::Diamond
-    } else if has(&["diamond", "emerald", "gold_ore", "gold_block", "raw_gold", "redstone_ore"]) {
+    } else if has(&[
+        "diamond",
+        "emerald",
+        "gold_ore",
+        "gold_block",
+        "raw_gold",
+        "redstone_ore",
+    ]) {
         ToolTier::Iron
     } else if has(&["iron_ore", "iron_block", "raw_iron", "lapis", "copper"]) {
         ToolTier::Stone
@@ -145,7 +337,9 @@ fn container_for(short: &str) -> Option<(ContainerType, Option<TileType>)> {
         "beacon" => (ContainerType::Beacon, Some(TileType::Other)),
         "lectern" => (ContainerType::Lectern, Some(TileType::Lectern)),
         "crafter" => (ContainerType::Crafter, Some(TileType::Crafter)),
-        _ if plain.ends_with("shulker_box") => (ContainerType::ShulkerBox, Some(TileType::ShulkerBox)),
+        _ if plain.ends_with("shulker_box") => {
+            (ContainerType::ShulkerBox, Some(TileType::ShulkerBox))
+        }
         // (coffres en cuivre, ceux que vide le golem de cuivre : un coffre comme un autre)
         _ if plain.ends_with("copper_chest") => (ContainerType::Chest, Some(TileType::Chest)),
         _ => return None,
@@ -155,9 +349,30 @@ fn container_for(short: &str) -> Option<(ContainerType, Option<TileType>)> {
 /// Blocs sans écran mais qui portent des données propres.
 fn has_other_tile(short: &str) -> bool {
     const EXACT: [&str; 24] = [
-        "bed", "flower_pot", "jukebox", "noteblock", "mob_spawner", "trial_spawner", "vault", "bell", "conduit", "cauldron", "beehive", "bee_nest",
-        "frame", "glow_frame", "lodestone", "decorated_pot", "chiseled_bookshelf", "campfire", "soul_campfire", "end_portal", "end_gateway",
-        "daylight_detector", "daylight_detector_inverted", "jigsaw",
+        "bed",
+        "flower_pot",
+        "jukebox",
+        "noteblock",
+        "mob_spawner",
+        "trial_spawner",
+        "vault",
+        "bell",
+        "conduit",
+        "cauldron",
+        "beehive",
+        "bee_nest",
+        "frame",
+        "glow_frame",
+        "lodestone",
+        "decorated_pot",
+        "chiseled_bookshelf",
+        "campfire",
+        "soul_campfire",
+        "end_portal",
+        "end_gateway",
+        "daylight_detector",
+        "daylight_detector_inverted",
+        "jigsaw",
     ];
     EXACT.contains(&short)
         || short.ends_with("_head")
@@ -180,7 +395,10 @@ fn renamed_drop(short: &str) -> (String, u8) {
     // Panneaux : le bloc posé au sol ou au mur donne le panneau de son bois
     for suffix in ["_standing_sign", "_wall_sign"] {
         if let Some(wood) = short.strip_suffix(suffix) {
-            return own(&format!("{}_sign", if wood == "darkoak" { "dark_oak" } else { wood }));
+            return own(&format!(
+                "{}_sign",
+                if wood == "darkoak" { "dark_oak" } else { wood }
+            ));
         }
     }
     if let Some(unlit) = short.strip_prefix("lit_") {
@@ -328,35 +546,78 @@ impl VanillaBlocks {
         }
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let tool = tool_for(short);
-        let mut required = if tool == ToolType::Pickaxe { Some(tier_for(short)) } else { None };
+        let mut required = if tool == ToolType::Pickaxe {
+            Some(tier_for(short))
+        } else {
+            None
+        };
         if short == "snow" || short == "snow_layer" {
             required = Some(ToolTier::Wood); // la neige ne se ramasse qu'à la pelle
         }
         let props = props.unwrap_or_else(|| BlockProps::plain(fallback_hardness(short, tool)));
         let base = BaseBlock::with_props(short, props, tool, required);
-        let unbreakable = |base: BaseBlock| BaseBlock { hardness: -1.0, props: BlockProps { hardness: -1.0, ..base.props }, ..base };
+        let unbreakable = |base: BaseBlock| BaseBlock {
+            hardness: -1.0,
+            props: BlockProps {
+                hardness: -1.0,
+                ..base.props
+            },
+            ..base
+        };
 
         // Ce qui n'est pas un bloc au sens habituel
-        if matches!(short, "air" | "cave_air" | "void_air" | "structure_void") || short.starts_with("light_block") {
+        if matches!(short, "air" | "cave_air" | "void_air" | "structure_void")
+            || short.starts_with("light_block")
+        {
             return Box::new(Air { base });
         }
         if matches!(short, "water" | "flowing_water" | "lava" | "flowing_lava") {
-            return Box::new(Liquid { base: unbreakable(base) });
+            return Box::new(Liquid {
+                base: unbreakable(base),
+            });
         }
-        if matches!(short, "bedrock" | "barrier" | "invisible_bedrock" | "border_block" | "allow" | "deny") {
-            return Box::new(GenericBlock { base: unbreakable(base) });
+        if matches!(
+            short,
+            "bedrock" | "barrier" | "invisible_bedrock" | "border_block" | "allow" | "deny"
+        ) {
+            return Box::new(GenericBlock {
+                base: unbreakable(base),
+            });
         }
         // Blocs qui réagissent au clic
         let (renamed, count) = renamed_drop(short);
         if let Some((screen, tile)) = container_for(short) {
-            return Box::new(Interactive { base, action: Interaction::Open(screen), tile, item: renamed, count });
+            return Box::new(Interactive {
+                base,
+                action: Interaction::Open(screen),
+                tile,
+                item: renamed,
+                count,
+            });
         }
-        if short.ends_with("_door") || short.ends_with("trapdoor") || short.ends_with("fence_gate") || short.ends_with("_button") || short == "lever" || short.ends_with("_repeater") || short.ends_with("_comparator") {
-            return Box::new(Interactive { base, action: Interaction::Toggle, tile: None, item: renamed, count });
+        if short.ends_with("_door")
+            || short.ends_with("trapdoor")
+            || short.ends_with("fence_gate")
+            || short.ends_with("_button")
+            || short == "lever"
+            || short.ends_with("_repeater")
+            || short.ends_with("_comparator")
+        {
+            return Box::new(Interactive {
+                base,
+                action: Interaction::Toggle,
+                tile: None,
+                item: renamed,
+                count,
+            });
         }
         // Butins particuliers
         if let Some((item, count)) = ore_drop(short) {
-            return Box::new(DropsOther { base, item: item.to_string(), count });
+            return Box::new(DropsOther {
+                base,
+                item: item.to_string(),
+                count,
+            });
         }
         if let Some(item) = crop_drop(short) {
             return Box::new(Crop { base, item });
@@ -364,8 +625,15 @@ impl VanillaBlocks {
         if short == "web" || short == "cobweb" {
             return Box::new(Cobweb { base });
         }
-        if short.ends_with("leaves") || short.ends_with("leaves_flowered") || SHEAR_ONLY.contains(&short) || short.starts_with("cave_vines") {
-            return Box::new(Fragile { base, shearable: true });
+        if short.ends_with("leaves")
+            || short.ends_with("leaves_flowered")
+            || SHEAR_ONLY.contains(&short)
+            || short.starts_with("cave_vines")
+        {
+            return Box::new(Fragile {
+                base,
+                shearable: true,
+            });
         }
         if NO_DROP.contains(&short)
             || short.starts_with("infested_")
@@ -374,23 +642,46 @@ impl VanillaBlocks {
             || short == "ice"
             || (short.contains("coral") && !short.ends_with("coral_block"))
         {
-            return Box::new(Fragile { base, shearable: false });
+            return Box::new(Fragile {
+                base,
+                shearable: false,
+            });
         }
         // Panneaux, puis les autres blocs porteurs de données
         if short.ends_with("_sign") {
-            return Box::new(WithTile { base, tile: TileType::Sign, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Sign,
+                item: renamed,
+            });
         }
         if short == "bed" {
-            return Box::new(WithTile { base, tile: TileType::Bed, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Bed,
+                item: renamed,
+            });
         }
         if short.ends_with("_head") || short.ends_with("_skull") {
-            return Box::new(WithTile { base, tile: TileType::Skull, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Skull,
+                item: renamed,
+            });
         }
         if short == "standing_banner" || short == "wall_banner" {
-            return Box::new(WithTile { base, tile: TileType::Banner, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Banner,
+                item: renamed,
+            });
         }
         if short == "beehive" || short == "bee_nest" {
-            return Box::new(WithTile { base, tile: TileType::Beehive, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Beehive,
+                item: renamed,
+            });
         }
         // Juke-box, feu de camp, pot de fleurs, bloc musical : ce qu'ils portent est gardé
         let holder = match short {
@@ -402,16 +693,31 @@ impl VanillaBlocks {
             _ => None,
         };
         if let Some(tile) = holder {
-            return Box::new(WithTile { base, tile, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile,
+                item: renamed,
+            });
         }
         if has_other_tile(short) {
-            return Box::new(WithTile { base, tile: TileType::Other, item: renamed });
+            return Box::new(WithTile {
+                base,
+                tile: TileType::Other,
+                item: renamed,
+            });
         }
-        let other = |item: &str, count: u8| -> Box<dyn Block> { Box::new(DropsOther { base: base.clone(), item: item.to_string(), count }) };
+        let other = |item: &str, count: u8| -> Box<dyn Block> {
+            Box::new(DropsOther {
+                base: base.clone(),
+                item: item.to_string(),
+                count,
+            })
+        };
         match short {
             "stone" => return other("cobblestone", 1),
             "deepslate" => return other("cobbled_deepslate", 1),
-            "grass_block" | "grass_path" | "dirt_path" | "farmland" | "mycelium" | "podzol" | "dirt_with_roots" => return other("dirt", 1),
+            "grass_block" | "grass_path" | "dirt_path" | "farmland" | "mycelium" | "podzol"
+            | "dirt_with_roots" => return other("dirt", 1),
             "clay" => return other("clay_ball", 4),
             "bookshelf" => return other("book", 3),
             "melon_block" | "melon" => return other("melon_slice", 5),

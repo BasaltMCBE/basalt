@@ -32,12 +32,25 @@ impl Level {
 }
 
 // Longueurs : code 257 + i pour les longueurs à partir de LEN_BASE[i], avec LEN_EXTRA[i] bits
-const LEN_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
-const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LEN_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
 /// Ordre des longueurs du code des longueurs de codes, dans l'en-tête d'un bloc
-const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+const CL_ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
 
 /// Écriture bit à bit, bit de poids faible en premier.
 struct Bits {
@@ -129,7 +142,9 @@ fn huffman_lengths(freq: &[u64]) -> Vec<u8> {
     // Nœuds : (poids, parent) ; feuilles d'abord
     let mut weight: Vec<u64> = used.iter().map(|&i| freq[i]).collect();
     let mut parent: Vec<usize> = vec![usize::MAX; used.len()];
-    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>> = (0..used.len()).map(|i| std::cmp::Reverse((weight[i], i))).collect();
+    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>> = (0..used.len())
+        .map(|i| std::cmp::Reverse((weight[i], i)))
+        .collect();
     while heap.len() > 1 {
         let std::cmp::Reverse((wa, a)) = heap.pop().unwrap_or(std::cmp::Reverse((0, 0)));
         let std::cmp::Reverse((wb, b)) = heap.pop().unwrap_or(std::cmp::Reverse((0, 0)));
@@ -181,7 +196,11 @@ fn codes(lens: &[u8]) -> Vec<u32> {
 
 /// Compresse `data` en DEFLATE brut.
 pub fn deflate(data: &[u8], level: Level) -> Vec<u8> {
-    let mut bits = Bits { out: Vec::with_capacity(data.len() / 3 + 64), acc: 0, n: 0 };
+    let mut bits = Bits {
+        out: Vec::with_capacity(data.len() / 3 + 64),
+        acc: 0,
+        n: 0,
+    };
     if data.is_empty() {
         // Un bloc fixe vide, final
         bits.put(1, 1);
@@ -282,8 +301,16 @@ fn write_block(bits: &mut Bits, syms: &[Sym], last: bool) {
     }
     let lit_lens = code_lengths(&lit_freq, 15);
     let dist_lens = code_lengths(&dist_freq, 15);
-    let hlit = (257..=286).rev().find(|&n| lit_lens[n - 1] != 0).unwrap_or(257).max(257);
-    let hdist = (1..=30).rev().find(|&n| dist_lens[n - 1] != 0).unwrap_or(1).max(1);
+    let hlit = (257..=286)
+        .rev()
+        .find(|&n| lit_lens[n - 1] != 0)
+        .unwrap_or(257)
+        .max(257);
+    let hdist = (1..=30)
+        .rev()
+        .find(|&n| dist_lens[n - 1] != 0)
+        .unwrap_or(1)
+        .max(1);
     // Longueurs des deux codes, compressées en série (codes 16, 17, 18)
     let mut all: Vec<u8> = lit_lens[..hlit].to_vec();
     all.extend_from_slice(&dist_lens[..hdist]);
@@ -332,7 +359,10 @@ fn write_block(bits: &mut Bits, syms: &[Sym], last: bool) {
         cl_freq[*s as usize] += 1;
     }
     let cl_lens = code_lengths(&cl_freq, 7);
-    let hclen = (4..=19).rev().find(|&n| cl_lens[CL_ORDER[n - 1]] != 0).unwrap_or(4);
+    let hclen = (4..=19)
+        .rev()
+        .find(|&n| cl_lens[CL_ORDER[n - 1]] != 0)
+        .unwrap_or(4);
     let (lit_codes, dist_codes, cl_codes) = (codes(&lit_lens), codes(&dist_lens), codes(&cl_lens));
 
     bits.put(last as u32, 1);
@@ -394,13 +424,17 @@ mod tests {
         let mut r = 12345u64;
         let random: Vec<u8> = (0..200_000)
             .map(|_| {
-                r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                r = r
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (r >> 56) as u8
             })
             .collect();
         round(&random);
         // Peu de symboles différents, longues répétitions : comme un chunk
-        let text: Vec<u8> = (0..300_000u32).map(|i| b"minecraft:stone"[(i % 15) as usize] ^ ((i / 997) as u8 & 3)).collect();
+        let text: Vec<u8> = (0..300_000u32)
+            .map(|i| b"minecraft:stone"[(i % 15) as usize] ^ ((i / 997) as u8 & 3))
+            .collect();
         round(&text);
         // Toutes les longueurs de copie
         let mut mixed = Vec::new();
@@ -430,7 +464,11 @@ mod bench {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let data = crate::data::GameData::load(&root.join("data")).unwrap();
         let p = crate::world::generator::Palette::new(&|n| data.state_from_spec(n));
-        let mut w = crate::world::World::with_generator(crate::world::generator::Generator::new(crate::world::generator::Kind::Vanilla, 12345, p));
+        let mut w = crate::world::World::with_generator(crate::world::generator::Generator::new(
+            crate::world::generator::Kind::Vanilla,
+            12345,
+            p,
+        ));
         let mut samples: Vec<(String, Vec<u8>)> = Vec::new();
         for (i, (cx, cz)) in [(0, 0), (5, 3), (-20, 7), (46, -17)].iter().enumerate() {
             let (_, payload) = w.chunk_payload(*cx, *cz);
@@ -454,7 +492,15 @@ mod bench {
                     z = deflate(d, lv);
                 }
                 let el = t.elapsed() / 5;
-                eprintln!("{:28} {:8} -> {:7} octets ({:4.1} x) en {:?} [{}]", name, d.len(), z.len(), d.len() as f64 / z.len() as f64, el, label);
+                eprintln!(
+                    "{:28} {:8} -> {:7} octets ({:4.1} x) en {:?} [{}]",
+                    name,
+                    d.len(),
+                    z.len(),
+                    d.len() as f64 / z.len() as f64,
+                    el,
+                    label
+                );
                 std::fs::write(format!("/tmp/deflate-{}-{}.bin", name, label), &z).unwrap();
                 std::fs::write(format!("/tmp/deflate-{}.raw", name), d).unwrap();
             }

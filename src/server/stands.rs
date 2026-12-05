@@ -24,15 +24,56 @@ const FORGET: u64 = 20;
 
 /// Les tableaux du jeu (nom, largeur, hauteur), relevés dans PocketMine-MP (PaintingMotive).
 pub(super) const MOTIVES: [(&str, u8, u8); 50] = [
-    ("Alban", 1, 1), ("Aztec", 1, 1), ("Aztec2", 1, 1), ("Bomb", 1, 1), ("Kebab", 1, 1), ("meditative", 1, 1), ("Plant", 1, 1), ("Wasteland", 1, 1),
-    ("Graham", 1, 2), ("prairie_ride", 1, 2), ("Wanderer", 1, 2),
-    ("Courbet", 2, 1), ("Creebet", 2, 1), ("Pool", 2, 1), ("Sea", 2, 1), ("Sunset", 2, 1),
-    ("Bust", 2, 2), ("baroque", 2, 2), ("Earth", 2, 2), ("Fire", 2, 2), ("humble", 2, 2), ("Match", 2, 2), ("SkullAndRoses", 2, 2), ("Stage", 2, 2), ("Void", 2, 2), ("Water", 2, 2), ("Wind", 2, 2), ("Wither", 2, 2),
-    ("bouquet", 3, 3), ("cavebird", 3, 3), ("cotan", 3, 3), ("endboss", 3, 3), ("fern", 3, 3), ("owlemons", 3, 3), ("sunflowers", 3, 3), ("tides", 3, 3),
-    ("backyard", 3, 4), ("pond", 3, 4),
-    ("changing", 4, 2), ("Fighters", 4, 2), ("finding", 4, 2), ("lowmist", 4, 2), ("passage", 4, 2),
-    ("DonkeyKong", 4, 3), ("Skeleton", 4, 3),
-    ("BurningSkull", 4, 4), ("orb", 4, 4), ("Pigscene", 4, 4), ("Pointer", 4, 4), ("unpacked", 4, 4),
+    ("Alban", 1, 1),
+    ("Aztec", 1, 1),
+    ("Aztec2", 1, 1),
+    ("Bomb", 1, 1),
+    ("Kebab", 1, 1),
+    ("meditative", 1, 1),
+    ("Plant", 1, 1),
+    ("Wasteland", 1, 1),
+    ("Graham", 1, 2),
+    ("prairie_ride", 1, 2),
+    ("Wanderer", 1, 2),
+    ("Courbet", 2, 1),
+    ("Creebet", 2, 1),
+    ("Pool", 2, 1),
+    ("Sea", 2, 1),
+    ("Sunset", 2, 1),
+    ("Bust", 2, 2),
+    ("baroque", 2, 2),
+    ("Earth", 2, 2),
+    ("Fire", 2, 2),
+    ("humble", 2, 2),
+    ("Match", 2, 2),
+    ("SkullAndRoses", 2, 2),
+    ("Stage", 2, 2),
+    ("Void", 2, 2),
+    ("Water", 2, 2),
+    ("Wind", 2, 2),
+    ("Wither", 2, 2),
+    ("bouquet", 3, 3),
+    ("cavebird", 3, 3),
+    ("cotan", 3, 3),
+    ("endboss", 3, 3),
+    ("fern", 3, 3),
+    ("owlemons", 3, 3),
+    ("sunflowers", 3, 3),
+    ("tides", 3, 3),
+    ("backyard", 3, 4),
+    ("pond", 3, 4),
+    ("changing", 4, 2),
+    ("Fighters", 4, 2),
+    ("finding", 4, 2),
+    ("lowmist", 4, 2),
+    ("passage", 4, 2),
+    ("DonkeyKong", 4, 3),
+    ("Skeleton", 4, 3),
+    ("BurningSkull", 4, 4),
+    ("orb", 4, 4),
+    ("Pigscene", 4, 4),
+    ("Pointer", 4, 4),
+    ("unpacked", 4, 4),
 ];
 
 #[derive(Clone)]
@@ -59,7 +100,12 @@ pub(super) struct Painting {
 /// La pièce d'armure que forme cet objet (0 tête … 3 pieds). Une citrouille sculptée et les
 /// têtes se portent aussi sur la tête.
 pub(super) fn armor_piece(name: &str) -> Option<usize> {
-    if name.ends_with("_helmet") || name == "turtle_helmet" || name == "carved_pumpkin" || name.ends_with("_head") || name.ends_with("_skull") {
+    if name.ends_with("_helmet")
+        || name == "turtle_helmet"
+        || name == "carved_pumpkin"
+        || name.ends_with("_head")
+        || name.ends_with("_skull")
+    {
         Some(0)
     } else if name.ends_with("_chestplate") || name == "elytra" {
         Some(1)
@@ -148,16 +194,35 @@ fn stand_metadata(pose: i32) -> Vec<(u32, bedrock::Meta)> {
 
 impl Server {
     fn stack_slot(&self, s: &inventory::ItemStack) -> bedrock::Slot {
-        let block = if s.is_empty() { 0 } else { self.block_for(s.id).unwrap_or(0) };
-        (s.id, s.count.min(1), 0, block, s.meta, s.damage, s.ench.0, s.label)
+        let block = if s.is_empty() {
+            0
+        } else {
+            self.block_for(s.id).unwrap_or(0)
+        };
+        (
+            s.id,
+            s.count.min(1),
+            0,
+            block,
+            s.meta,
+            s.damage,
+            s.ench.0,
+            s.label,
+        )
     }
 
     /// Ce que tient et porte un porte-armure, pour un joueur qui le voit.
     fn stand_gear(&self, id: i64, s: &Stand) -> Vec<(u32, Vec<u8>)> {
         let pieces = s.armor.map(|a| (a.id, a.count.min(1), a.meta));
         vec![
-            (bedrock::ID_MOB_ARMOR_EQUIPMENT, bedrock::player_armor(id, pieces)),
-            (bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment_full(id, self.stack_slot(&s.hand), 0, 0)),
+            (
+                bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                bedrock::player_armor(id, pieces),
+            ),
+            (
+                bedrock::ID_MOB_EQUIPMENT,
+                bedrock::mob_equipment_full(id, self.stack_slot(&s.hand), 0, 0),
+            ),
         ]
     }
 
@@ -169,19 +234,46 @@ impl Server {
         }
         const VIEW: f32 = 64.0;
         let mut out: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
-        let addrs: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.stage == Stage::InGame).map(|(a, _)| *a).collect();
+        let addrs: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.stage == Stage::InGame)
+            .map(|(a, _)| *a)
+            .collect();
         for addr in addrs {
-            let Some(at) = self.clients.get(&addr).map(|c| c.pos) else { continue };
-            let spots = self.stands.iter().map(|(id, s)| (*id, s.pos, true)).chain(self.paintings.iter().map(|(id, p)| (*id, (p.at.0 as f32, p.at.1 as f32, p.at.2 as f32), false)));
+            let Some(at) = self.clients.get(&addr).map(|c| c.pos) else {
+                continue;
+            };
+            let spots = self.stands.iter().map(|(id, s)| (*id, s.pos, true)).chain(
+                self.paintings
+                    .iter()
+                    .map(|(id, p)| (*id, (p.at.0 as f32, p.at.1 as f32, p.at.2 as f32), false)),
+            );
             let spots: Vec<(i64, (f32, f32, f32), bool)> = spots.collect();
             for (id, pos, stand) in spots {
                 let far = (pos.0 - at.0).powi(2) + (pos.2 - at.2).powi(2);
-                let Some(c) = self.clients.get_mut(&addr) else { break };
+                let Some(c) = self.clients.get_mut(&addr) else {
+                    break;
+                };
                 if far < VIEW * VIEW {
                     if c.mobs_seen.insert(id) {
                         if stand {
                             if let Some(s) = self.stands.get(&id) {
-                                out.push((addr, bedrock::ID_ADD_ACTOR, bedrock::add_actor(id, "minecraft:armor_stand", s.pos, (0.0, 0.0, 0.0), s.yaw, (6.0, 6.0), None, None, &stand_metadata(s.pose))));
+                                out.push((
+                                    addr,
+                                    bedrock::ID_ADD_ACTOR,
+                                    bedrock::add_actor(
+                                        id,
+                                        "minecraft:armor_stand",
+                                        s.pos,
+                                        (0.0, 0.0, 0.0),
+                                        s.yaw,
+                                        (6.0, 6.0),
+                                        None,
+                                        None,
+                                        &stand_metadata(s.pose),
+                                    ),
+                                ));
                                 for (packet, body) in self.stand_gear(id, s) {
                                     out.push((addr, packet, body));
                                 }
@@ -201,19 +293,35 @@ impl Server {
     }
 
     /// Clic sur un bloc avec un porte-armure en main : il est posé devant la face cliquée.
-    pub(super) fn place_stand(&mut self, addr: &SocketAddr, (x, y, z): (i32, i32, i32), face: u8) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+    pub(super) fn place_stand(
+        &mut self,
+        addr: &SocketAddr,
+        (x, y, z): (i32, i32, i32),
+        face: u8,
+    ) -> bool {
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         if self.held_name(c) != "armor_stand" {
             return false;
         }
         let (survival, yaw) = (c.mode.takes_damage(), c.yaw);
-        let Some((x, y, z)) = bedrock::place_target((x, y, z), face) else { return true };
+        let Some((x, y, z)) = bedrock::place_target((x, y, z), face) else {
+            return true;
+        };
         // (deux blocs libres, sur un sol qui le porte)
-        if !crate::world::World::in_bounds(y + 1) || !self.mob_free(x, y, z) || !self.mob_free(x, y + 1, z) || self.stands.len() >= MAX_STANDS {
+        if !crate::world::World::in_bounds(y + 1)
+            || !self.mob_free(x, y, z)
+            || !self.mob_free(x, y + 1, z)
+            || self.stands.len() >= MAX_STANDS
+        {
             return true;
         }
         let mut floor = y;
-        while floor > y - 4 && crate::world::World::in_bounds(floor - 1) && self.mob_free(x, floor - 1, z) {
+        while floor > y - 4
+            && crate::world::World::in_bounds(floor - 1)
+            && self.mob_free(x, floor - 1, z)
+        {
             floor -= 1;
         }
         // Tourné vers le joueur, par huitièmes de tour
@@ -221,7 +329,18 @@ impl Server {
         let id = self.next_id;
         self.next_id += 1;
         let pos = (x as f32 + 0.5, floor as f32, z as f32 + 0.5);
-        self.stands.insert(id, Stand { pos, yaw: facing, armor: [inventory::ItemStack::EMPTY; 4], hand: inventory::ItemStack::EMPTY, pose: 0, hits: 0, hit_tick: 0 });
+        self.stands.insert(
+            id,
+            Stand {
+                pos,
+                yaw: facing,
+                armor: [inventory::ItemStack::EMPTY; 4],
+                hand: inventory::ItemStack::EMPTY,
+                pose: 0,
+                hits: 0,
+                hit_tick: 0,
+            },
+        );
         self.fixtures_dirty = true;
         self.use_one_held(addr, survival);
         self.sound_at((x, y, z), "place", -1);
@@ -234,7 +353,9 @@ impl Server {
         if !self.stands.contains_key(&id) {
             return false;
         }
-        let Some((held, stack, survival)) = self.holding(addr) else { return true };
+        let Some((held, stack, survival)) = self.holding(addr) else {
+            return true;
+        };
         let sneaking = self.clients.get(addr).map(|c| c.sneaking).unwrap_or(false);
         // (le jeu répète le clic tant que le bouton est tenu)
         let tick = self.tick;
@@ -243,13 +364,19 @@ impl Server {
             Some(c) => c.last_toggle = tick,
             None => return true,
         }
-        let Some(s) = self.stands.get_mut(&id) else { return true };
+        let Some(s) = self.stands.get_mut(&id) else {
+            return true;
+        };
         if stack.is_empty() {
             if sneaking {
                 s.pose = (s.pose + 1) % POSES;
                 let pose = s.pose;
                 self.fixtures_dirty = true;
-                self.send_to_viewers(id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &[(META_POSE, bedrock::Meta::Int(pose))]));
+                self.send_to_viewers(
+                    id,
+                    bedrock::ID_SET_ACTOR_DATA,
+                    &bedrock::set_actor_data(id, &[(META_POSE, bedrock::Meta::Int(pose))]),
+                );
                 return true;
             }
             // La main vide reprend : ce qu'il tient, sinon son armure de haut en bas
@@ -276,7 +403,13 @@ impl Server {
         if survival && !old.is_empty() {
             self.give_or_drop(addr, old);
         }
-        let at = self.stands.get(&id).map(|s| (s.pos.0.floor() as i32, s.pos.1 as i32, s.pos.2.floor() as i32));
+        let at = self.stands.get(&id).map(|s| {
+            (
+                s.pos.0.floor() as i32,
+                s.pos.1 as i32,
+                s.pos.2.floor() as i32,
+            )
+        });
         if let Some(at) = at {
             self.sound_at(at, "armor.equip_generic", -1);
         }
@@ -286,7 +419,9 @@ impl Server {
 
     /// Renvoie à ceux qui le voient ce que porte un porte-armure.
     fn refresh_stand(&mut self, id: i64) {
-        let Some(s) = self.stands.get(&id) else { return };
+        let Some(s) = self.stands.get(&id) else {
+            return;
+        };
         for (packet, body) in self.stand_gear(id, s) {
             self.send_to_viewers(id, packet, &body);
         }
@@ -294,13 +429,17 @@ impl Server {
 
     /// Un joueur frappe un porte-armure ou un tableau. Vrai si c'en était un.
     pub(super) fn hit_fixture(&mut self, addr: &SocketAddr, id: i64) -> bool {
-        let Some(creative) = self.clients.get(addr).map(|c| c.mode == GameMode::Creative) else { return false };
+        let Some(creative) = self.clients.get(addr).map(|c| c.mode == GameMode::Creative) else {
+            return false;
+        };
         if self.paintings.contains_key(&id) {
             self.remove_painting(id, !creative);
             return true;
         }
         let tick = self.tick;
-        let Some(s) = self.stands.get_mut(&id) else { return false };
+        let Some(s) = self.stands.get_mut(&id) else {
+            return false;
+        };
         if tick.saturating_sub(s.hit_tick) > FORGET {
             s.hits = 0;
         }
@@ -311,8 +450,16 @@ impl Server {
         s.hits += 1;
         s.hit_tick = tick;
         if !creative && s.hits < HITS {
-            let at = (s.pos.0.floor() as i32, s.pos.1 as i32, s.pos.2.floor() as i32);
-            self.send_to_viewers(id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, bedrock::EVENT_HURT, 0));
+            let at = (
+                s.pos.0.floor() as i32,
+                s.pos.1 as i32,
+                s.pos.2.floor() as i32,
+            );
+            self.send_to_viewers(
+                id,
+                bedrock::ID_ACTOR_EVENT,
+                &bedrock::actor_event(id, bedrock::EVENT_HURT, 0),
+            );
             self.sound_at(at, "hit", -1);
             return true;
         }
@@ -322,24 +469,48 @@ impl Server {
 
     /// Retire un porte-armure ; `drop` : il rend son objet (ce qu'il porte tombe toujours).
     fn remove_stand(&mut self, id: i64, drop: bool) {
-        let Some(s) = self.stands.remove(&id) else { return };
+        let Some(s) = self.stands.remove(&id) else {
+            return;
+        };
         self.fixtures_dirty = true;
         self.forget_actor(id);
         let at = (s.pos.0, s.pos.1 + 0.5, s.pos.2);
-        for stack in s.armor.into_iter().chain([s.hand]).filter(|x| !x.is_empty()) {
+        for stack in s
+            .armor
+            .into_iter()
+            .chain([s.hand])
+            .filter(|x| !x.is_empty())
+        {
             self.drop_stack(at, (0.0, 0.2, 0.0), stack, 10);
         }
         if drop {
             if let Some(item) = self.item_id("armor_stand") {
-                self.drop_stack(at, (0.0, 0.2, 0.0), inventory::ItemStack::new(item, 1, 0), 10);
+                self.drop_stack(
+                    at,
+                    (0.0, 0.2, 0.0),
+                    inventory::ItemStack::new(item, 1, 0),
+                    10,
+                );
             }
         }
-        self.sound_at((s.pos.0.floor() as i32, s.pos.1 as i32, s.pos.2.floor() as i32), "break", -1);
+        self.sound_at(
+            (
+                s.pos.0.floor() as i32,
+                s.pos.1 as i32,
+                s.pos.2.floor() as i32,
+            ),
+            "break",
+            -1,
+        );
     }
 
     /// Fait disparaître une entité chez tous ceux qui la voient.
     fn forget_actor(&mut self, id: i64) {
-        let viewers: Vec<SocketAddr> = self.clients.iter_mut().filter_map(|(a, c)| c.mobs_seen.remove(&id).then_some(*a)).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter_mut()
+            .filter_map(|(a, c)| c.mobs_seen.remove(&id).then_some(*a))
+            .collect();
         for v in viewers {
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
@@ -352,31 +523,60 @@ impl Server {
         let (fx, fz) = dir_step(dir);
         let air = self.world.air;
         let cells = painting_cells(at, dir, w, h);
-        let taken: Vec<(i32, i32, i32)> = self.paintings.iter().filter(|(id, p)| Some(**id) != skip && p.dir == dir).flat_map(|(_, p)| {
-            let (_, w, h) = MOTIVES[p.motive as usize % MOTIVES.len()];
-            painting_cells(p.at, p.dir, w, h)
-        }).collect();
+        let taken: Vec<(i32, i32, i32)> = self
+            .paintings
+            .iter()
+            .filter(|(id, p)| Some(**id) != skip && p.dir == dir)
+            .flat_map(|(_, p)| {
+                let (_, w, h) = MOTIVES[p.motive as usize % MOTIVES.len()];
+                painting_cells(p.at, p.dir, w, h)
+            })
+            .collect();
         cells.iter().all(|&(x, y, z)| {
-            crate::world::World::in_bounds(y) && self.world.is_ready(x >> 4, z >> 4) && self.world.get(x, y, z) == air && !self.mob_free(x - fx, y, z - fz) && !taken.contains(&(x, y, z))
+            crate::world::World::in_bounds(y)
+                && self.world.is_ready(x >> 4, z >> 4)
+                && self.world.get(x, y, z) == air
+                && !self.mob_free(x - fx, y, z - fz)
+                && !taken.contains(&(x, y, z))
         })
     }
 
     /// Clic sur le flanc d'un bloc avec un tableau en main : il y est accroché.
-    pub(super) fn hang_painting(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), face: u8) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+    pub(super) fn hang_painting(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        face: u8,
+    ) -> bool {
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         if self.held_name(c) != "painting" {
             return false;
         }
         let survival = c.mode.takes_damage();
-        let Some((dir, (fx, fz))) = painting_dir(face) else { return true };
+        let Some((dir, (fx, fz))) = painting_dir(face) else {
+            return true;
+        };
         let at = (pos.0 + fx, pos.1, pos.2 + fz);
         if self.paintings.len() >= MAX_PAINTINGS {
             return true;
         }
         // Au hasard, parmi les plus grands qui tiennent
-        let fits: Vec<u8> = (0..MOTIVES.len() as u8).filter(|m| self.painting_fits(at, dir, *m, None)).collect();
-        let Some(area) = fits.iter().map(|m| MOTIVES[*m as usize].1 as u32 * MOTIVES[*m as usize].2 as u32).max() else { return true };
-        let best: Vec<u8> = fits.into_iter().filter(|m| MOTIVES[*m as usize].1 as u32 * MOTIVES[*m as usize].2 as u32 == area).collect();
+        let fits: Vec<u8> = (0..MOTIVES.len() as u8)
+            .filter(|m| self.painting_fits(at, dir, *m, None))
+            .collect();
+        let Some(area) = fits
+            .iter()
+            .map(|m| MOTIVES[*m as usize].1 as u32 * MOTIVES[*m as usize].2 as u32)
+            .max()
+        else {
+            return true;
+        };
+        let best: Vec<u8> = fits
+            .into_iter()
+            .filter(|m| MOTIVES[*m as usize].1 as u32 * MOTIVES[*m as usize].2 as u32 == area)
+            .collect();
         let motive = best[self.mob_rng.below(best.len() as u32) as usize];
         let id = self.next_id;
         self.next_id += 1;
@@ -389,13 +589,20 @@ impl Server {
     }
 
     fn remove_painting(&mut self, id: i64, drop: bool) {
-        let Some(p) = self.paintings.remove(&id) else { return };
+        let Some(p) = self.paintings.remove(&id) else {
+            return;
+        };
         self.fixtures_dirty = true;
         self.forget_actor(id);
         if drop {
             if let Some(item) = self.item_id("painting") {
                 let c = painting_center(&p);
-                self.drop_stack(c, (0.0, 0.1, 0.0), inventory::ItemStack::new(item, 1, 0), 10);
+                self.drop_stack(
+                    c,
+                    (0.0, 0.1, 0.0),
+                    inventory::ItemStack::new(item, 1, 0),
+                    10,
+                );
             }
         }
         self.sound_at(p.at, "break", -1);
@@ -410,7 +617,15 @@ impl Server {
         if self.tick % 20 != 9 {
             return;
         }
-        let loose: Vec<i64> = self.paintings.iter().filter(|(id, p)| self.world.is_ready(p.at.0 >> 4, p.at.2 >> 4) && !self.painting_fits(p.at, p.dir, p.motive, Some(**id))).map(|(id, _)| *id).collect();
+        let loose: Vec<i64> = self
+            .paintings
+            .iter()
+            .filter(|(id, p)| {
+                self.world.is_ready(p.at.0 >> 4, p.at.2 >> 4)
+                    && !self.painting_fits(p.at, p.dir, p.motive, Some(**id))
+            })
+            .map(|(id, _)| *id)
+            .collect();
         for id in loose {
             self.remove_painting(id, true);
         }
@@ -427,7 +642,10 @@ impl Server {
                 continue;
             }
             let start = y;
-            while crate::world::World::in_bounds(y - 1) && self.mob_free(x, y - 1, z) && start - y < 8 {
+            while crate::world::World::in_bounds(y - 1)
+                && self.mob_free(x, y - 1, z)
+                && start - y < 8
+            {
                 y -= 1;
             }
             if !crate::world::World::in_bounds(y - 1) && y <= crate::world::MIN_Y {
@@ -453,9 +671,17 @@ impl Server {
     /// pour les fichiers du monde. Le nom donné et la description (pages d'un livre, numéro
     /// d'une carte, couleur) suivent en hexadécimal.
     pub(super) fn stack_text(&self, s: &inventory::ItemStack) -> String {
-        match self.data.as_ref().and_then(|d| d.item_by_id(s.id)).filter(|_| !s.is_empty()) {
+        match self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(s.id))
+            .filter(|_| !s.is_empty())
+        {
             Some(def) => {
-                let mut text = format!("{} {} {} {} {}", def.name, s.count, s.meta, s.damage, s.ench.0);
+                let mut text = format!(
+                    "{} {} {} {} {}",
+                    def.name, s.count, s.meta, s.damage, s.ench.0
+                );
                 if let Some((name, lore)) = crate::item::label::get(s.label) {
                     let raw = format!("{}\u{1}{}", name, lore.join("\u{2}"));
                     text.push(' ');
@@ -471,17 +697,25 @@ impl Server {
         let w: Vec<&str> = text.split_whitespace().collect();
         let (name, count, meta, damage, ench, label) = match w[..] {
             [name, count, meta, damage, ench] => (name, count, meta, damage, ench, None),
-            [name, count, meta, damage, ench, label] => (name, count, meta, damage, ench, Some(label)),
+            [name, count, meta, damage, ench, label] => {
+                (name, count, meta, damage, ench, Some(label))
+            }
             _ => return inventory::ItemStack::EMPTY,
         };
-        let Some(id) = self.item_id(name.trim_start_matches("minecraft:")) else { return inventory::ItemStack::EMPTY };
+        let Some(id) = self.item_id(name.trim_start_matches("minecraft:")) else {
+            return inventory::ItemStack::EMPTY;
+        };
         let mut s = inventory::ItemStack::new(id, count.parse().unwrap_or(1), 0);
         s.meta = meta.parse().unwrap_or(0);
         s.damage = damage.parse().unwrap_or(0);
         s.ench = crate::item::Ench(ench.parse().unwrap_or(0));
         if let Some(raw) = label.and_then(unhex) {
             let (name, lore) = raw.split_once('\u{1}').unwrap_or((raw.as_str(), ""));
-            let lore: Vec<String> = if lore.is_empty() { Vec::new() } else { lore.split('\u{2}').map(String::from).collect() };
+            let lore: Vec<String> = if lore.is_empty() {
+                Vec::new()
+            } else {
+                lore.split('\u{2}').map(String::from).collect()
+            };
             s.label = crate::item::label::intern(name, &lore);
         }
         s
@@ -495,7 +729,10 @@ impl Server {
         }
         let mut text = String::new();
         for s in self.stands.values() {
-            text.push_str(&format!("stand {} {} {} {} {}", s.pos.0, s.pos.1, s.pos.2, s.yaw, s.pose));
+            text.push_str(&format!(
+                "stand {} {} {} {} {}",
+                s.pos.0, s.pos.1, s.pos.2, s.yaw, s.pose
+            ));
             for item in s.armor.iter().chain([&s.hand]) {
                 text.push_str(" ; ");
                 text.push_str(&self.stack_text(item));
@@ -503,7 +740,14 @@ impl Server {
             text.push('\n');
         }
         for p in self.paintings.values() {
-            text.push_str(&format!("painting {} {} {} {} {}\n", p.at.0, p.at.1, p.at.2, p.dir, MOTIVES[p.motive as usize % MOTIVES.len()].0));
+            text.push_str(&format!(
+                "painting {} {} {} {} {}\n",
+                p.at.0,
+                p.at.1,
+                p.at.2,
+                p.dir,
+                MOTIVES[p.motive as usize % MOTIVES.len()].0
+            ));
         }
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("fixtures.txt");
         if let Err(e) = std::fs::write(&path, text) {
@@ -512,7 +756,11 @@ impl Server {
     }
 
     pub(super) fn load_fixtures(&mut self) {
-        let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("fixtures.txt")) else { return };
+        let Ok(text) = std::fs::read_to_string(
+            std::path::PathBuf::from(&self.cfg.world_dir).join("fixtures.txt"),
+        ) else {
+            return;
+        };
         for line in text.lines() {
             let id = self.next_id;
             if let Some(p) = parse_painting(line) {
@@ -521,13 +769,31 @@ impl Server {
                 continue;
             }
             let mut parts = line.split(" ; ");
-            let Some(head) = parts.next().and_then(|h| h.strip_prefix("stand ")) else { continue };
-            let n: Vec<f32> = head.split_whitespace().filter_map(|w| w.parse::<f32>().ok().filter(|v| v.is_finite())).collect();
-            let [x, y, z, yaw, pose] = n[..] else { continue };
+            let Some(head) = parts.next().and_then(|h| h.strip_prefix("stand ")) else {
+                continue;
+            };
+            let n: Vec<f32> = head
+                .split_whitespace()
+                .filter_map(|w| w.parse::<f32>().ok().filter(|v| v.is_finite()))
+                .collect();
+            let [x, y, z, yaw, pose] = n[..] else {
+                continue;
+            };
             let items: Vec<inventory::ItemStack> = parts.map(|p| self.stack_parse(p)).collect();
             let get = |i: usize| items.get(i).copied().unwrap_or(inventory::ItemStack::EMPTY);
             self.next_id += 1;
-            self.stands.insert(id, Stand { pos: (x, y, z), yaw, armor: [get(0), get(1), get(2), get(3)], hand: get(4), pose: (pose as i32).rem_euclid(POSES), hits: 0, hit_tick: 0 });
+            self.stands.insert(
+                id,
+                Stand {
+                    pos: (x, y, z),
+                    yaw,
+                    armor: [get(0), get(1), get(2), get(3)],
+                    hand: get(4),
+                    pose: (pose as i32).rem_euclid(POSES),
+                    hits: 0,
+                    hit_tick: 0,
+                },
+            );
         }
     }
 }
@@ -537,15 +803,23 @@ fn unhex(hex: &str) -> Option<String> {
     if !hex.len().is_multiple_of(2) || hex.len() > 64 * 1024 {
         return None;
     }
-    let bytes: Option<Vec<u8>> = (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
+    let bytes: Option<Vec<u8>> = (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect();
     String::from_utf8(bytes?).ok()
 }
 
 fn parse_painting(line: &str) -> Option<Painting> {
     let w: Vec<&str> = line.strip_prefix("painting ")?.split_whitespace().collect();
-    let [x, y, z, dir, name] = w[..] else { return None };
+    let [x, y, z, dir, name] = w[..] else {
+        return None;
+    };
     let motive = MOTIVES.iter().position(|m| m.0 == name)? as u8;
-    Some(Painting { at: (x.parse().ok()?, y.parse().ok()?, z.parse().ok()?), dir: dir.parse::<u8>().ok().filter(|d| *d < 4)?, motive })
+    Some(Painting {
+        at: (x.parse().ok()?, y.parse().ok()?, z.parse().ok()?),
+        dir: dir.parse::<u8>().ok().filter(|d| *d < 4)?,
+        motive,
+    })
 }
 
 #[cfg(test)]
@@ -569,17 +843,43 @@ mod tests {
         // 4×4 : un vers le bas, deux vers le haut
         let cells = painting_cells((5, 70, 5), 3, 4, 4);
         assert_eq!(cells.len(), 16);
-        assert_eq!((cells.iter().map(|c| c.1).min(), cells.iter().map(|c| c.1).max()), (Some(69), Some(72)));
+        assert_eq!(
+            (
+                cells.iter().map(|c| c.1).min(),
+                cells.iter().map(|c| c.1).max()
+            ),
+            (Some(69), Some(72))
+        );
         assert!(cells.iter().all(|c| c.0 == 5));
         // Le centre d'un 1×1 est plaqué contre le mur, derrière lui (au nord, pour un tableau qui
         // regarde au sud)
-        let c = painting_center(&Painting { at: (0, 64, 0), dir: 0, motive: 0 });
+        let c = painting_center(&Painting {
+            at: (0, 64, 0),
+            dir: 0,
+            motive: 0,
+        });
         assert!((c.0 - 0.5).abs() < 1e-4 && (c.1 - 64.5).abs() < 1e-4 && c.2 < 0.05);
         // Le fichier relit ce qu'il a écrit
         let p = parse_painting("painting 3 64 -2 1 Wither").unwrap();
-        assert_eq!((p.at, p.dir, MOTIVES[p.motive as usize].0), ((3, 64, -2), 1, "Wither"));
-        assert!(parse_painting("painting 3 64 -2 7 Wither").is_none() && parse_painting("painting 1 2 3 0 Nope").is_none());
-        assert_eq!((armor_piece("iron_helmet"), armor_piece("elytra"), armor_piece("golden_boots"), armor_piece("stick")), (Some(0), Some(1), Some(3), None));
-        assert!(MOTIVES.iter().all(|m| (1..=4).contains(&m.1) && (1..=4).contains(&m.2)));
+        assert_eq!(
+            (p.at, p.dir, MOTIVES[p.motive as usize].0),
+            ((3, 64, -2), 1, "Wither")
+        );
+        assert!(
+            parse_painting("painting 3 64 -2 7 Wither").is_none()
+                && parse_painting("painting 1 2 3 0 Nope").is_none()
+        );
+        assert_eq!(
+            (
+                armor_piece("iron_helmet"),
+                armor_piece("elytra"),
+                armor_piece("golden_boots"),
+                armor_piece("stick")
+            ),
+            (Some(0), Some(1), Some(3), None)
+        );
+        assert!(MOTIVES
+            .iter()
+            .all(|m| (1..=4).contains(&m.1) && (1..=4).contains(&m.2)));
     }
 }

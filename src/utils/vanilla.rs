@@ -78,11 +78,26 @@ vanilla! {
 /// configuration : (clé, explication).
 pub const MOVED: [(&str, &str); 6] = [
     ("spawn-animals", "Les animaux apparaissent dans le monde."),
-    ("spawn-monsters", "Les monstres apparaissent la nuit et dans le noir."),
-    ("mob-griefing", "Les créatures et les explosions abîment le monde."),
-    ("fire-spreads", "Le feu brûle les blocs et gagne du terrain."),
-    ("weather-cycle", "La pluie et l'orage viennent et repartent d'eux-mêmes."),
-    ("keep-inventory", "Les joueurs gardent leur inventaire en mourant."),
+    (
+        "spawn-monsters",
+        "Les monstres apparaissent la nuit et dans le noir.",
+    ),
+    (
+        "mob-griefing",
+        "Les créatures et les explosions abîment le monde.",
+    ),
+    (
+        "fire-spreads",
+        "Le feu brûle les blocs et gagne du terrain.",
+    ),
+    (
+        "weather-cycle",
+        "La pluie et l'orage viennent et repartent d'eux-mêmes.",
+    ),
+    (
+        "keep-inventory",
+        "Les joueurs gardent leur inventaire en mourant.",
+    ),
 ];
 
 #[cfg(test)]
@@ -94,6 +109,9 @@ mod tests {
         let mut v = Vanilla::default();
         assert!(Vanilla::KEYS.iter().all(|(k, _)| v.get(k) == Some(true)));
         assert!(v.set("hunger", false) && !v.set("rien", false));
-        assert_eq!((v.get("hunger"), v.get("pvp"), v.get("rien")), (Some(false), Some(true), None));
+        assert_eq!(
+            (v.get("hunger"), v.get("pvp"), v.get("rien")),
+            (Some(false), Some(true), None)
+        );
     }
 }

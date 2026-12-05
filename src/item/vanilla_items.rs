@@ -32,7 +32,11 @@ pub fn set_game_stack_sizes(sizes: impl IntoIterator<Item = (String, u8)>) {
 
 /// Taille de pile d'un objet : celle des données du jeu si elles la donnent, sinon les règles.
 fn stack_size(short: &str) -> u8 {
-    if let Some(size) = GAME_STACKS.read().ok().and_then(|t| t.as_ref().and_then(|t| t.get(short).copied())) {
+    if let Some(size) = GAME_STACKS
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref().and_then(|t| t.get(short).copied()))
+    {
         return size;
     }
     stack_rule(short)
@@ -40,11 +44,38 @@ fn stack_size(short: &str) -> u8 {
 
 /// Taille de pile d'après le nom, pour les objets qui ne s'empilent pas par 64.
 pub(crate) fn stack_rule(short: &str) -> u8 {
-    const SIXTEEN: [&str; 7] = ["ender_pearl", "snowball", "egg", "bucket", "honey_bottle", "armor_stand", "written_book"];
+    const SIXTEEN: [&str; 7] = [
+        "ender_pearl",
+        "snowball",
+        "egg",
+        "bucket",
+        "honey_bottle",
+        "armor_stand",
+        "written_book",
+    ];
     const SINGLE: [&str; 22] = [
-        "bow", "crossbow", "trident", "shield", "fishing_rod", "flint_and_steel", "elytra", "saddle", "totem_of_undying", "mace", "brush",
-        "spyglass", "enchanted_book", "writable_book", "potion", "splash_potion", "lingering_potion", "cake", "minecart", "carrot_on_a_stick",
-        "warped_fungus_on_a_stick", "goat_horn",
+        "bow",
+        "crossbow",
+        "trident",
+        "shield",
+        "fishing_rod",
+        "flint_and_steel",
+        "elytra",
+        "saddle",
+        "totem_of_undying",
+        "mace",
+        "brush",
+        "spyglass",
+        "enchanted_book",
+        "writable_book",
+        "potion",
+        "splash_potion",
+        "lingering_potion",
+        "cake",
+        "minecart",
+        "carrot_on_a_stick",
+        "warped_fungus_on_a_stick",
+        "goat_horn",
     ];
     if SIXTEEN.contains(&short) || short.ends_with("_sign") || short.ends_with("_banner") {
         16
@@ -82,7 +113,11 @@ fn tool(short: &str) -> Option<Tool> {
         "sword" => ToolType::Sword,
         _ => return None,
     };
-    Some(Tool::new(short, kind, Some(ToolTier::from_prefix(material)?)))
+    Some(Tool::new(
+        short,
+        kind,
+        Some(ToolTier::from_prefix(material)?),
+    ))
 }
 
 pub struct VanillaItems;
@@ -212,18 +247,25 @@ impl VanillaItems {
         if let Some(f) = Food::from_name(short, stack_size(short)) {
             return Box::new(f);
         }
-        Box::new(GenericItem { base: BaseItem::new(short, stack_size(short)) })
+        Box::new(GenericItem {
+            base: BaseItem::new(short, stack_size(short)),
+        })
     }
 
     /// Objet qui pose le bloc du même nom.
     pub fn block_item(name: &str) -> Box<dyn Item> {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let base = BaseItem::new(short, stack_size(short));
-        Box::new(BlockItem { block: base.name.clone(), base })
+        Box::new(BlockItem {
+            block: base.name.clone(),
+            base,
+        })
     }
 
     /// La main vide.
     pub fn hand() -> Box<dyn Item> {
-        Box::new(GenericItem { base: BaseItem::new("air", 64) })
+        Box::new(GenericItem {
+            base: BaseItem::new("air", 64),
+        })
     }
 }

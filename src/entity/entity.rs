@@ -12,7 +12,10 @@ pub struct Entity {
 impl Entity {
     /// Entité à l'origine, avec son nom affiché.
     pub fn new(name_tag: &str) -> Entity {
-        Entity { pos: (0.0, 0.0, 0.0), name_tag: name_tag.to_string() }
+        Entity {
+            pos: (0.0, 0.0, 0.0),
+            name_tag: name_tag.to_string(),
+        }
     }
 
     /// Position utilisable (pas de NaN ni d'infini) ?

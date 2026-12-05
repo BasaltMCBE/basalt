@@ -55,7 +55,11 @@ impl Rng {
 
 /// Mélange d'une graine et de coordonnées, pour un tirage propre à chaque chunk.
 pub(crate) fn mix(seed: u64, a: i64, b: i64, salt: u64) -> u64 {
-    let mut r = Rng::new(seed ^ (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (b as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f) ^ salt.wrapping_mul(0x1656_67b1_9e37_79f9));
+    let mut r = Rng::new(
+        seed ^ (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (b as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ salt.wrapping_mul(0x1656_67b1_9e37_79f9),
+    );
     r.next()
 }
 
@@ -117,23 +121,54 @@ impl Perlin {
     /// Bruit 3D, environ -1..1.
     pub(crate) fn noise3(&self, x: f64, y: f64, z: f64) -> f64 {
         let (xf, yf, zf) = (ffloor(x), ffloor(y), ffloor(z));
-        let (xi, yi, zi) = ((xf as i64 & 255) as usize, (yf as i64 & 255) as usize, (zf as i64 & 255) as usize);
+        let (xi, yi, zi) = (
+            (xf as i64 & 255) as usize,
+            (yf as i64 & 255) as usize,
+            (zf as i64 & 255) as usize,
+        );
         let (x, y, z) = (x - xf, y - yf, z - zf);
         let (u, v, w) = (fade(x), fade(y), fade(z));
         let p = &self.perm;
         // Indices toujours < 512 : les masques le montrent au compilateur (pas de contrôle)
         let a = (p[xi] as usize + yi) & 511;
-        let (aa, ab) = ((p[a] as usize + zi) & 511, (p[(a + 1) & 511] as usize + zi) & 511);
+        let (aa, ab) = (
+            (p[a] as usize + zi) & 511,
+            (p[(a + 1) & 511] as usize + zi) & 511,
+        );
         let b = (p[(xi + 1) & 511] as usize + yi) & 511;
-        let (ba, bb) = ((p[b] as usize + zi) & 511, (p[(b + 1) & 511] as usize + zi) & 511);
-        let (aa1, ab1, ba1, bb1) = ((aa + 1) & 511, (ab + 1) & 511, (ba + 1) & 511, (bb + 1) & 511);
+        let (ba, bb) = (
+            (p[b] as usize + zi) & 511,
+            (p[(b + 1) & 511] as usize + zi) & 511,
+        );
+        let (aa1, ab1, ba1, bb1) = (
+            (aa + 1) & 511,
+            (ab + 1) & 511,
+            (ba + 1) & 511,
+            (bb + 1) & 511,
+        );
         lerp(
             w,
-            lerp(v, lerp(u, grad3(p[aa], x, y, z), grad3(p[ba], x - 1.0, y, z)), lerp(u, grad3(p[ab], x, y - 1.0, z), grad3(p[bb], x - 1.0, y - 1.0, z))),
             lerp(
                 v,
-                lerp(u, grad3(p[aa1], x, y, z - 1.0), grad3(p[ba1], x - 1.0, y, z - 1.0)),
-                lerp(u, grad3(p[ab1], x, y - 1.0, z - 1.0), grad3(p[bb1], x - 1.0, y - 1.0, z - 1.0)),
+                lerp(u, grad3(p[aa], x, y, z), grad3(p[ba], x - 1.0, y, z)),
+                lerp(
+                    u,
+                    grad3(p[ab], x, y - 1.0, z),
+                    grad3(p[bb], x - 1.0, y - 1.0, z),
+                ),
+            ),
+            lerp(
+                v,
+                lerp(
+                    u,
+                    grad3(p[aa1], x, y, z - 1.0),
+                    grad3(p[ba1], x - 1.0, y, z - 1.0),
+                ),
+                lerp(
+                    u,
+                    grad3(p[ab1], x, y - 1.0, z - 1.0),
+                    grad3(p[bb1], x - 1.0, y - 1.0, z - 1.0),
+                ),
             ),
         )
     }
@@ -231,27 +266,135 @@ pub struct Palette {
 
 /// Blocs supplémentaires employés par le terrain vanilla.
 pub const EXTRA_BLOCKS: &[&str] = &[
-    "netherrack", "soul_sand", "soul_soil", "glowstone", "quartz_ore", "nether_gold_ore", "ancient_debris", "basalt", "blackstone",
-    "nether_brick", "nether_brick_fence", "nether_wart", "nether_wart[age=3]", "crimson_nylium", "warped_nylium", "crimson_stem", "warped_stem", "nether_wart_block", "warped_wart_block",
-    "shroomlight", "crimson_roots", "warped_roots", "crimson_fungus", "warped_fungus", "nether_sprouts", "end_stone", "obsidian",
-    "chorus_plant", "chorus_flower", "mycelium", "red_sand", "hardened_clay", "orange_terracotta", "yellow_terracotta", "white_terracotta", "brown_terracotta",
-    "red_terracotta", "light_gray_terracotta", "mud", "packed_ice", "blue_ice", "powder_snow", "calcite", "moss_block", "podzol",
-    "coarse_dirt", "acacia_log", "acacia_leaves", "jungle_log", "jungle_leaves", "dark_oak_log", "dark_oak_leaves", "cherry_log",
-    "cherry_leaves", "mangrove_log", "mangrove_leaves", "mangrove_roots", "pale_oak_log", "pale_oak_leaves", "creaking_heart[creaking_heart_state=dormant,natural=1]", "fern", "large_fern",
-    "deadbush", "reeds", "sweet_berry_bush", "sweet_berry_bush[growth=3]", "pumpkin", "blue_orchid", "allium", "azure_bluet", "red_tulip", "oxeye_daisy",
-    "cornflower", "lily_of_the_valley", "waterlily", "seagrass", "emerald_ore", "deepslate_emerald_ore", "brown_mushroom",
-    "red_mushroom", "bamboo", "moss_carpet", "azalea", "glow_lichen", "smooth_basalt", "dripstone_block", "sculk",
-    "bush", "firefly_bush", "short_dry_grass", "tall_dry_grass", "cactus_flower", "kelp", "sea_pickle[cluster_count=1]",
-    "sea_pickle[cluster_count=3]", "seagrass[sea_grass_type=double_bot]", "seagrass[sea_grass_type=double_top]",
-    "tube_coral_block", "brain_coral_block", "bubble_coral_block", "fire_coral_block", "horn_coral_block", "tube_coral",
-    "brain_coral", "bubble_coral", "fire_coral", "horn_coral", "tube_coral_fan", "brain_coral_fan", "bubble_coral_fan",
-    "fire_coral_fan", "horn_coral_fan", "magma", "bee_nest", "vine", "vine[vine_direction_bits=1]", "vine[vine_direction_bits=2]",
-    "vine[vine_direction_bits=4]", "vine[vine_direction_bits=8]",
-    "pink_petals[growth=1,minecraft:cardinal_direction=north]", "pink_petals[growth=2,minecraft:cardinal_direction=east]",
-    "pink_petals[growth=3,minecraft:cardinal_direction=south]", "pink_petals[growth=3,minecraft:cardinal_direction=west]",
-    "leaf_litter[growth=1,minecraft:cardinal_direction=north]", "leaf_litter[growth=2,minecraft:cardinal_direction=east]",
-    "leaf_litter[growth=3,minecraft:cardinal_direction=south]", "leaf_litter[growth=3,minecraft:cardinal_direction=west]",
-    "wildflowers[growth=1,minecraft:cardinal_direction=north]", "wildflowers[growth=3,minecraft:cardinal_direction=south]",
+    "netherrack",
+    "soul_sand",
+    "soul_soil",
+    "glowstone",
+    "quartz_ore",
+    "nether_gold_ore",
+    "ancient_debris",
+    "basalt",
+    "blackstone",
+    "nether_brick",
+    "nether_brick_fence",
+    "nether_wart",
+    "nether_wart[age=3]",
+    "crimson_nylium",
+    "warped_nylium",
+    "crimson_stem",
+    "warped_stem",
+    "nether_wart_block",
+    "warped_wart_block",
+    "shroomlight",
+    "crimson_roots",
+    "warped_roots",
+    "crimson_fungus",
+    "warped_fungus",
+    "nether_sprouts",
+    "end_stone",
+    "obsidian",
+    "chorus_plant",
+    "chorus_flower",
+    "mycelium",
+    "red_sand",
+    "hardened_clay",
+    "orange_terracotta",
+    "yellow_terracotta",
+    "white_terracotta",
+    "brown_terracotta",
+    "red_terracotta",
+    "light_gray_terracotta",
+    "mud",
+    "packed_ice",
+    "blue_ice",
+    "powder_snow",
+    "calcite",
+    "moss_block",
+    "podzol",
+    "coarse_dirt",
+    "acacia_log",
+    "acacia_leaves",
+    "jungle_log",
+    "jungle_leaves",
+    "dark_oak_log",
+    "dark_oak_leaves",
+    "cherry_log",
+    "cherry_leaves",
+    "mangrove_log",
+    "mangrove_leaves",
+    "mangrove_roots",
+    "pale_oak_log",
+    "pale_oak_leaves",
+    "creaking_heart[creaking_heart_state=dormant,natural=1]",
+    "fern",
+    "large_fern",
+    "deadbush",
+    "reeds",
+    "sweet_berry_bush",
+    "sweet_berry_bush[growth=3]",
+    "pumpkin",
+    "blue_orchid",
+    "allium",
+    "azure_bluet",
+    "red_tulip",
+    "oxeye_daisy",
+    "cornflower",
+    "lily_of_the_valley",
+    "waterlily",
+    "seagrass",
+    "emerald_ore",
+    "deepslate_emerald_ore",
+    "brown_mushroom",
+    "red_mushroom",
+    "bamboo",
+    "moss_carpet",
+    "azalea",
+    "glow_lichen",
+    "smooth_basalt",
+    "dripstone_block",
+    "sculk",
+    "bush",
+    "firefly_bush",
+    "short_dry_grass",
+    "tall_dry_grass",
+    "cactus_flower",
+    "kelp",
+    "sea_pickle[cluster_count=1]",
+    "sea_pickle[cluster_count=3]",
+    "seagrass[sea_grass_type=double_bot]",
+    "seagrass[sea_grass_type=double_top]",
+    "tube_coral_block",
+    "brain_coral_block",
+    "bubble_coral_block",
+    "fire_coral_block",
+    "horn_coral_block",
+    "tube_coral",
+    "brain_coral",
+    "bubble_coral",
+    "fire_coral",
+    "horn_coral",
+    "tube_coral_fan",
+    "brain_coral_fan",
+    "bubble_coral_fan",
+    "fire_coral_fan",
+    "horn_coral_fan",
+    "magma",
+    "bee_nest",
+    "vine",
+    "vine[vine_direction_bits=1]",
+    "vine[vine_direction_bits=2]",
+    "vine[vine_direction_bits=4]",
+    "vine[vine_direction_bits=8]",
+    "pink_petals[growth=1,minecraft:cardinal_direction=north]",
+    "pink_petals[growth=2,minecraft:cardinal_direction=east]",
+    "pink_petals[growth=3,minecraft:cardinal_direction=south]",
+    "pink_petals[growth=3,minecraft:cardinal_direction=west]",
+    "leaf_litter[growth=1,minecraft:cardinal_direction=north]",
+    "leaf_litter[growth=2,minecraft:cardinal_direction=east]",
+    "leaf_litter[growth=3,minecraft:cardinal_direction=south]",
+    "leaf_litter[growth=3,minecraft:cardinal_direction=west]",
+    "wildflowers[growth=1,minecraft:cardinal_direction=north]",
+    "wildflowers[growth=3,minecraft:cardinal_direction=south]",
 ];
 
 impl Palette {
@@ -261,8 +404,15 @@ impl Palette {
         let hash = |n: &str| crate::bedrock::block_hash(&format!("minecraft:{}", n));
         let get = |n: &str| state(&format!("minecraft:{}", n)).unwrap_or_else(|| hash(n));
         // Bloc à propriétés : sans les données du jeu, un bloc simple le remplace
-        let or = |n: &str, fallback: &str| state(&format!("minecraft:{}", n)).unwrap_or_else(|| get(fallback));
-        let ore = |n: &str| (or(&format!("{}_ore", n), "stone"), or(&format!("deepslate_{}_ore", n), "stone"));
+        let or = |n: &str, fallback: &str| {
+            state(&format!("minecraft:{}", n)).unwrap_or_else(|| get(fallback))
+        };
+        let ore = |n: &str| {
+            (
+                or(&format!("{}_ore", n), "stone"),
+                or(&format!("deepslate_{}_ore", n), "stone"),
+            )
+        };
         Palette {
             air: get("air"),
             bedrock: or("bedrock", "stone"),
@@ -320,7 +470,10 @@ impl Palette {
     }
 
     /// Même palette, avec les plans officiels des structures.
-    pub fn with_templates(mut self, templates: Option<std::sync::Arc<super::templates::Templates>>) -> Palette {
+    pub fn with_templates(
+        mut self,
+        templates: Option<std::sync::Arc<super::templates::Templates>>,
+    ) -> Palette {
         self.templates = templates;
         self
     }
@@ -331,7 +484,10 @@ impl Palette {
             let base = name.split('[').next().unwrap_or(name);
             if base == "seagrass" || base == "kelp" {
                 self.aquatic.insert(*state);
-            } else if base == "sea_pickle" || base.ends_with("_coral") || base.ends_with("_coral_fan") {
+            } else if base == "sea_pickle"
+                || base.ends_with("_coral")
+                || base.ends_with("_coral_fan")
+            {
                 self.soaked.insert(*state);
             }
         }
@@ -349,9 +505,15 @@ pub enum Section {
     /// Le même bloc partout (souvent de l'air)
     Uniform(u32),
     /// Palette (256 blocs au plus) et indices (x << 8 | z << 4 | y)
-    Mixed { palette: Vec<u32>, index: Box<[u8; 4096]> },
+    Mixed {
+        palette: Vec<u32>,
+        index: Box<[u8; 4096]>,
+    },
     /// Plus de 256 blocs différents (rare : un sous-chunk de monde du jeu très chargé)
-    Wide { palette: Vec<u32>, index: Box<[u16; 4096]> },
+    Wide {
+        palette: Vec<u32>,
+        index: Box<[u16; 4096]>,
+    },
 }
 
 impl Section {
@@ -360,7 +522,10 @@ impl Section {
         match self {
             Section::Uniform(b) => *b,
             Section::Mixed { palette, index } => palette[index[(x << 8) | (z << 4) | y] as usize],
-            Section::Wide { palette, index } => palette.get(index[(x << 8) | (z << 4) | y] as usize).copied().unwrap_or(0),
+            Section::Wide { palette, index } => palette
+                .get(index[(x << 8) | (z << 4) | y] as usize)
+                .copied()
+                .unwrap_or(0),
         }
     }
 
@@ -394,7 +559,10 @@ impl Section {
                 }
                 Section::Mixed { palette, index }
             }
-            _ => Section::Wide { palette, index: wide },
+            _ => Section::Wide {
+                palette,
+                index: wide,
+            },
         }
     }
 }
@@ -438,13 +606,18 @@ impl Column {
             return false;
         }
         let dy = (y - MIN_Y) as usize;
-        let Some(section) = self.sections.get_mut(dy >> 4) else { return false };
+        let Some(section) = self.sections.get_mut(dy >> 4) else {
+            return false;
+        };
         let cell = (x << 8) | (z << 4) | (dy & 15);
         if let Section::Uniform(b) = *section {
             if b == state {
                 return true;
             }
-            *section = Section::Mixed { palette: vec![b], index: Box::new([0u8; 4096]) };
+            *section = Section::Mixed {
+                palette: vec![b],
+                index: Box::new([0u8; 4096]),
+            };
         }
         // Palette pleine : la section passe aux indices sur deux octets
         if let Section::Mixed { palette, index } = section {
@@ -453,7 +626,10 @@ impl Column {
                 for (w, i) in wide.iter_mut().zip(index.iter()) {
                     *w = *i as u16;
                 }
-                *section = Section::Wide { palette: std::mem::take(palette), index: wide };
+                *section = Section::Wide {
+                    palette: std::mem::take(palette),
+                    index: wide,
+                };
             }
         }
         match section {
@@ -501,10 +677,24 @@ impl Column {
                     }
                 }
             }
-            sections.push(if palette.len() == 1 { Section::Uniform(palette[0]) } else { Section::Mixed { palette, index } });
+            sections.push(if palette.len() == 1 {
+                Section::Uniform(palette[0])
+            } else {
+                Section::Mixed { palette, index }
+            });
         }
         let _ = air;
-        Column { sections, biome, biome_ids: None, chests: Vec::new(), beds: Vec::new(), bells: Vec::new(), wet: Vec::new(), frames: Vec::new(), spawners: Vec::new() }
+        Column {
+            sections,
+            biome,
+            biome_ids: None,
+            chests: Vec::new(),
+            beds: Vec::new(),
+            bells: Vec::new(),
+            wet: Vec::new(),
+            frames: Vec::new(),
+            spawners: Vec::new(),
+        }
     }
 }
 
@@ -616,7 +806,10 @@ impl Generator {
 
     /// Shulkers des cités de l'End posés dans ce chunk (rien ailleurs que dans l'End).
     pub fn end_shulkers(&self, cx: i32, cz: i32) -> Vec<(i32, i32, i32)> {
-        self.end.as_ref().map(|e| e.shulkers(&self.blocks, cx, cz)).unwrap_or_default()
+        self.end
+            .as_ref()
+            .map(|e| e.shulkers(&self.blocks, cx, cz))
+            .unwrap_or_default()
     }
 
     /// Générateur de cette sorte, avec une graine.
@@ -625,7 +818,11 @@ impl Generator {
             kind,
             seed,
             blocks,
-            vanilla: if kind == Kind::Vanilla { Some(super::vanilla::Vanilla::new(seed)) } else { None },
+            vanilla: if kind == Kind::Vanilla {
+                Some(super::vanilla::Vanilla::new(seed))
+            } else {
+                None
+            },
             end: (kind == Kind::End).then(|| super::end::End::new(seed)),
             nether: (kind == Kind::Nether).then(|| super::nether::Nether::new(seed)),
             plugin: None,
@@ -635,8 +832,17 @@ impl Generator {
 
     /// Générateur d'un plugin. `plugin` est absent s'il n'a pas pu être chargé : le monde
     /// garde alors son type (enregistré tel quel) mais reste vide.
-    pub fn with_plugin(name: &str, seed: u64, blocks: Palette, plugin: Option<std::sync::Arc<crate::plugin::generator::LuaGenerator>>) -> Generator {
-        Generator { plugin, plugin_name: name.to_string(), ..Generator::new(Kind::Plugin, seed, blocks) }
+    pub fn with_plugin(
+        name: &str,
+        seed: u64,
+        blocks: Palette,
+        plugin: Option<std::sync::Arc<crate::plugin::generator::LuaGenerator>>,
+    ) -> Generator {
+        Generator {
+            plugin,
+            plugin_name: name.to_string(),
+            ..Generator::new(Kind::Plugin, seed, blocks)
+        }
     }
 
     /// Type de terrain tel qu'enregistré dans `level.nbt` (`plugin:<nom>` pour un plugin).
@@ -659,7 +865,10 @@ impl Generator {
 
     /// Biome du Nether à cet endroit (voir `nether`).
     pub fn nether_biome(&self, x: i32, z: i32) -> u8 {
-        self.nether.as_ref().map(|n| n.biome(x, z)).unwrap_or(NETHER_WASTES)
+        self.nether
+            .as_ref()
+            .map(|n| n.biome(x, z))
+            .unwrap_or(NETHER_WASTES)
     }
 
     /// Le générateur du Nether, pour un monde de ce type.
@@ -670,18 +879,30 @@ impl Generator {
     /// Ce point est-il dans une pièce d'une forteresse du Nether (pont, salle, couloir) ?
     /// C'est là qu'apparaissent blazes et wither squelettes.
     pub fn in_fortress(&self, x: i32, y: i32, z: i32) -> bool {
-        self.nether.as_ref().map(|n| n.fortress_at(&self.blocks, x, y, z).is_some()).unwrap_or(false)
+        self.nether
+            .as_ref()
+            .map(|n| n.fortress_at(&self.blocks, x, y, z).is_some())
+            .unwrap_or(false)
     }
 
     /// Un endroit où faire naître une créature propre à une structure de la surface proche de
     /// (x, z) (gardien, sorcière, pillard), et laquelle.
-    pub fn structure_spawn(&self, x: i32, z: i32, pick: u32) -> Option<((i32, i32, i32), &'static str)> {
-        self.vanilla.as_ref().and_then(|v| super::structures::spawn_near(&v.structures, x, z, pick))
+    pub fn structure_spawn(
+        &self,
+        x: i32,
+        z: i32,
+        pick: u32,
+    ) -> Option<((i32, i32, i32), &'static str)> {
+        self.vanilla
+            .as_ref()
+            .and_then(|v| super::structures::spawn_near(&v.structures, x, z, pick))
     }
 
     /// Un sol de forteresse du Nether près de (x, z) où faire naître une de ses créatures.
     pub fn fortress_floor(&self, x: i32, z: i32, pick: u32) -> Option<(i32, i32, i32)> {
-        self.nether.as_ref().and_then(|n| n.fortress_floor(&self.blocks, x, z, pick))
+        self.nether
+            .as_ref()
+            .and_then(|n| n.fortress_floor(&self.blocks, x, z, pick))
     }
 
     /// Créatures des structures posées dans ce chunk quand un joueur le découvre : shulkers
@@ -694,7 +915,10 @@ impl Generator {
         if let Some(v) = &self.vanilla {
             return super::structures::mobs(v, &self.blocks, &v.structures, cx, cz);
         }
-        self.end_shulkers(cx, cz).into_iter().map(|p| (p, "minecraft:shulker")).collect()
+        self.end_shulkers(cx, cz)
+            .into_iter()
+            .map(|p| (p, "minecraft:shulker"))
+            .collect()
     }
 
     /// Biome d'une colonne des terrains plat et de plugin : des plaines. (Le terrain du jeu
@@ -706,7 +930,11 @@ impl Generator {
     /// Point d'apparition : (x, hauteur du sol, z).
     pub fn spawn(&self) -> (i32, i32, i32) {
         if self.kind == Kind::Plugin {
-            return self.plugin.as_ref().and_then(|p| p.spawn()).unwrap_or((8, 64, 8));
+            return self
+                .plugin
+                .as_ref()
+                .and_then(|p| p.spawn())
+                .unwrap_or((8, 64, 8));
         }
         if self.kind == Kind::End {
             let (x, y, z) = super::end::PLATFORM;
@@ -724,7 +952,11 @@ impl Generator {
             let height = (MAX_Y - MIN_Y + 1) as usize;
             return match &self.plugin {
                 Some(p) => p.generate(&self.blocks, cx, cz),
-                None => Column::from_blocks(&vec![self.blocks.air; 256 * height], self.blocks.air, Biome::Plains),
+                None => Column::from_blocks(
+                    &vec![self.blocks.air; 256 * height],
+                    self.blocks.air,
+                    Biome::Plains,
+                ),
             };
         }
         if let Some(v) = &self.vanilla {
@@ -765,7 +997,10 @@ pub fn parse_seed(text: &str) -> u64 {
         if crate::crypto::os_random(&mut buf) {
             return u64::from_le_bytes(buf);
         }
-        return std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+        return std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
     }
     if let Ok(n) = text.parse::<i64>() {
         return n as u64;
@@ -792,7 +1027,10 @@ mod tests {
             assert_eq!(Kind::parse(name), Kind::Vanilla, "{}", name);
             assert_eq!(Kind::from_config(name), Kind::Vanilla, "{}", name);
         }
-        assert_eq!((Kind::parse("flat"), Kind::parse("plugin:iles")), (Kind::Flat, Kind::Plugin));
+        assert_eq!(
+            (Kind::parse("flat"), Kind::parse("plugin:iles")),
+            (Kind::Flat, Kind::Plugin)
+        );
         // (un monde enregistré sous l'ancien nom est reconnu, pour prévenir)
         assert!(Kind::was_legacy("normal") && !Kind::was_legacy("vanilla"));
     }
@@ -802,7 +1040,16 @@ mod tests {
         let g = generator(Kind::Flat, 0);
         let c = g.generate(10, -3);
         let b = &g.blocks;
-        assert_eq!((c.get(0, -64, 0), c.get(3, -63, 4), c.get(3, -62, 4), c.get(15, -61, 15), c.get(1, -60, 1)), (b.stone, b.dirt, b.dirt, b.grass, b.air));
+        assert_eq!(
+            (
+                c.get(0, -64, 0),
+                c.get(3, -63, 4),
+                c.get(3, -62, 4),
+                c.get(15, -61, 15),
+                c.get(1, -60, 1)
+            ),
+            (b.stone, b.dirt, b.dirt, b.grass, b.air)
+        );
     }
 
     #[test]
@@ -838,16 +1085,34 @@ mod dimension_tests {
         for cx in -2..2 {
             let c = g.generate(cx, 1);
             assert_eq!(count(&c, b.bedrock, 0..=0), 256, "sol de roche mère");
-            assert_eq!(count(&c, b.bedrock, 127..=127), 256, "plafond de roche mère");
-            assert_eq!(count(&c, b.air, 128..=200), 256 * 73, "rien au-dessus du plafond");
+            assert_eq!(
+                count(&c, b.bedrock, 127..=127),
+                256,
+                "plafond de roche mère"
+            );
+            assert_eq!(
+                count(&c, b.air, 128..=200),
+                256 * 73,
+                "rien au-dessus du plafond"
+            );
             air += count(&c, b.air, 32..=110);
             solid += count(&c, rack, 1..=126);
             lava += count(&c, b.lava, 1..=31);
         }
         // de grandes salles, mais pas le vide : entre un cinquième et les quatre cinquièmes d'air
         let total = 4 * 256 * 79;
-        assert!(air > total / 5 && air < total * 4 / 5, "{} cases d'air sur {}", air, total);
-        assert!(solid > 20_000 && lava > 0, "{} netherrack, {} lave", solid, lava);
+        assert!(
+            air > total / 5 && air < total * 4 / 5,
+            "{} cases d'air sur {}",
+            air,
+            total
+        );
+        assert!(
+            solid > 20_000 && lava > 0,
+            "{} netherrack, {} lave",
+            solid,
+            lava
+        );
         assert_eq!(Kind::parse("nether"), Kind::Nether);
         assert_eq!(Kind::parse(Kind::End.name()), Kind::End);
     }
@@ -879,17 +1144,63 @@ mod dimension_block_tests {
     fn nether_and_end_blocks_exist_in_the_game_data() {
         let data = crate::data::GameData::load(std::path::Path::new("data")).unwrap();
         for name in [
-            "netherrack", "soul_sand", "soul_soil", "glowstone", "quartz_ore", "nether_gold_ore", "ancient_debris", "basalt", "blackstone", "nether_brick",
-            "crimson_nylium", "warped_nylium", "crimson_stem", "warped_stem", "nether_wart_block", "warped_wart_block", "shroomlight", "crimson_roots",
-            "warped_roots", "crimson_fungus", "warped_fungus", "nether_sprouts", "end_stone", "obsidian", "chorus_plant", "chorus_flower", "magma", "nether_brick_fence", "nether_wart", "nether_wart[age=3]",
-            "portal[portal_axis=x]", "portal[portal_axis=z]", "end_portal", "end_portal_frame",
+            "netherrack",
+            "soul_sand",
+            "soul_soil",
+            "glowstone",
+            "quartz_ore",
+            "nether_gold_ore",
+            "ancient_debris",
+            "basalt",
+            "blackstone",
+            "nether_brick",
+            "crimson_nylium",
+            "warped_nylium",
+            "crimson_stem",
+            "warped_stem",
+            "nether_wart_block",
+            "warped_wart_block",
+            "shroomlight",
+            "crimson_roots",
+            "warped_roots",
+            "crimson_fungus",
+            "warped_fungus",
+            "nether_sprouts",
+            "end_stone",
+            "obsidian",
+            "chorus_plant",
+            "chorus_flower",
+            "magma",
+            "nether_brick_fence",
+            "nether_wart",
+            "nether_wart[age=3]",
+            "portal[portal_axis=x]",
+            "portal[portal_axis=z]",
+            "end_portal",
+            "end_portal_frame",
         ] {
-            assert!(data.state_from_spec(&format!("minecraft:{}", name)).is_some(), "bloc inconnu des données du jeu : {}", name);
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", name))
+                    .is_some(),
+                "bloc inconnu des données du jeu : {}",
+                name
+            );
         }
         let frame = data.state_from_spec("minecraft:end_portal_frame").unwrap();
-        let eyed = data.with_props(frame, &[("end_portal_eye_bit", crate::data::Prop::Int(1))]).expect("cadre avec son œil");
+        let eyed = data
+            .with_props(frame, &[("end_portal_eye_bit", crate::data::Prop::Int(1))])
+            .expect("cadre avec son œil");
         assert_ne!(frame, eyed);
-        assert_eq!(data.prop(eyed, "end_portal_eye_bit"), Some(crate::data::Prop::Int(1)));
-        assert_eq!(data.block_name(data.state_from_spec("minecraft:portal[portal_axis=z]").unwrap()), Some("minecraft:portal"));
+        assert_eq!(
+            data.prop(eyed, "end_portal_eye_bit"),
+            Some(crate::data::Prop::Int(1))
+        );
+        assert_eq!(
+            data.block_name(
+                data.state_from_spec("minecraft:portal[portal_axis=z]")
+                    .unwrap()
+            ),
+            Some("minecraft:portal")
+        );
     }
 }

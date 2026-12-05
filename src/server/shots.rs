@@ -76,50 +76,141 @@ pub(super) fn blast_damage(power: f32, distance: f32) -> f32 {
 impl Server {
     /// Lance un projectile. Renvoie son identifiant, ou None si le ciel en est déjà plein.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn shoot(&mut self, kind: &str, from: (f32, f32, f32), vel: (f32, f32, f32), damage: f32, gravity: f32, power: f32, owner: Option<i64>, cause: &'static str) -> Option<i64> {
-        if self.shots.len() >= MAX_SHOTS || ![from.0, from.1, from.2, vel.0, vel.1, vel.2].iter().all(|v| v.is_finite()) {
+    pub(super) fn shoot(
+        &mut self,
+        kind: &str,
+        from: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        damage: f32,
+        gravity: f32,
+        power: f32,
+        owner: Option<i64>,
+        cause: &'static str,
+    ) -> Option<i64> {
+        if self.shots.len() >= MAX_SHOTS
+            || ![from.0, from.1, from.2, vel.0, vel.1, vel.2]
+                .iter()
+                .all(|v| v.is_finite())
+        {
             return None;
         }
         let id = self.next_id;
         self.next_id += 1;
-        let kind = if kind.contains(':') { kind.to_string() } else { format!("minecraft:{}", kind) };
+        let kind = if kind.contains(':') {
+            kind.to_string()
+        } else {
+            format!("minecraft:{}", kind)
+        };
         let (yaw, _) = heading(vel);
         let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 0);
-        self.send_near(from, bedrock::ID_ADD_ACTOR, &bedrock::add_actor(id, &kind, from, vel, yaw, (1.0, 1.0), None, None, &meta));
-        self.shots.insert(id, Shot { kind, pos: from, vel, gravity, damage, power, owner, archer: None, potion: None, flame: false, punch: 0.0, trident: None, cause, homing: None, tipped: None, eye: None, age: 0 });
+        self.send_near(
+            from,
+            bedrock::ID_ADD_ACTOR,
+            &bedrock::add_actor(id, &kind, from, vel, yaw, (1.0, 1.0), None, None, &meta),
+        );
+        self.shots.insert(
+            id,
+            Shot {
+                kind,
+                pos: from,
+                vel,
+                gravity,
+                damage,
+                power,
+                owner,
+                archer: None,
+                potion: None,
+                flame: false,
+                punch: 0.0,
+                trident: None,
+                cause,
+                homing: None,
+                tipped: None,
+                eye: None,
+                age: 0,
+            },
+        );
         Some(id)
     }
 
     /// Une créature tire sur un point : la flèche part de ses yeux, un peu relevée pour
     /// compenser sa chute, avec un rien d'imprécision.
-    pub(super) fn mob_shoots(&mut self, m: &mobs::Mob, kind: &str, at: (f32, f32, f32), damage: f32, cause: &'static str) -> Option<i64> {
+    pub(super) fn mob_shoots(
+        &mut self,
+        m: &mobs::Mob,
+        kind: &str,
+        at: (f32, f32, f32),
+        damage: f32,
+        cause: &'static str,
+    ) -> Option<i64> {
         let (_, h) = m.size();
         let from = (m.pos.0, m.pos.1 + h * 0.85, m.pos.2);
         let (dx, dy, dz) = (at.0 - from.0, at.1 - from.1, at.2 - from.2);
         let flat = (dx * dx + dz * dz).sqrt().max(0.01);
         // Une boule de feu (et la charge de vent du breeze, ou le crâne du Wither) file droit ;
         // le reste retombe
-        let straight = kind.contains("fireball") || kind.contains("wind_charge") || kind.contains("wither_skull");
+        let straight = kind.contains("fireball")
+            || kind.contains("wind_charge")
+            || kind.contains("wither_skull");
         // (une potion se lance moins fort qu'une flèche, en cloche)
         let lobbed = kind.contains("potion");
         // (les forces des fiches du jeu : petite boule de feu 1,3, grosse 1,6, potion 0,75, flèche 1,6)
-        let speed = if kind.contains("wind_charge") { 0.7 } else if straight { if kind.contains("small") { 1.3 } else { 1.6 } } else if lobbed { 0.75 } else { 1.6 };
+        let speed = if kind.contains("wind_charge") {
+            0.7
+        } else if straight {
+            if kind.contains("small") {
+                1.3
+            } else {
+                1.6
+            }
+        } else if lobbed {
+            0.75
+        } else {
+            1.6
+        };
         // (visée relevée d'un cinquième de la distance, comme dans le jeu, potion ou flèche)
         let lift = if straight { 0.0 } else { flat * 0.2 };
-        let d = (dx * dx + (dy + lift) * (dy + lift) + dz * dz).sqrt().max(0.01);
+        let d = (dx * dx + (dy + lift) * (dy + lift) + dz * dz)
+            .sqrt()
+            .max(0.01);
         let wobble = |s: &mut Self| (s.mob_rng.unit() as f32 - 0.5) * 0.06;
-        let vel = (dx / d * speed + wobble(self), (dy + lift) / d * speed + wobble(self), dz / d * speed + wobble(self));
+        let vel = (
+            dx / d * speed + wobble(self),
+            (dy + lift) / d * speed + wobble(self),
+            dz / d * speed + wobble(self),
+        );
         let start = (from.0 + vel.0 * 0.5, from.1, from.2 + vel.2 * 0.5);
         // (la grosse boule de feu du ghast explose ; la petite du blaze brûle sans exploser)
-        let power = if kind.contains("fireball") && !kind.contains("small") { 1.0 } else { 0.0 };
-        let id = self.shoot(kind, start, vel, damage, if straight { 0.0 } else { 0.05 }, power, Some(m.id), cause);
+        let power = if kind.contains("fireball") && !kind.contains("small") {
+            1.0
+        } else {
+            0.0
+        };
+        let id = self.shoot(
+            kind,
+            start,
+            vel,
+            damage,
+            if straight { 0.0 } else { 0.05 },
+            power,
+            Some(m.id),
+            cause,
+        );
         // Le bruit du tir : celui de l'espèce pour une boule de feu (le souffle du blaze, le
         // cri du ghast), celui de l'arc ou du lancer sinon
-        let sound = if straight { bedrock::level_sound("shoot", from, m.sound_id(), false, -1) } else { bedrock::level_sound(if lobbed { "throw" } else { "bow" }, from, "", false, -1) };
+        let sound = if straight {
+            bedrock::level_sound("shoot", from, m.sound_id(), false, -1)
+        } else {
+            bedrock::level_sound(if lobbed { "throw" } else { "bow" }, from, "", false, -1)
+        };
         self.send_near(from, bedrock::ID_LEVEL_SOUND_EVENT, &sound);
         // (le ghast tire de loin : le jeu annonce sa boule de feu par un bruit à part, qui porte)
         if m.sound_id() == "minecraft:ghast" {
-            self.send_near(from, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_GHAST_FIREBALL, from, 0));
+            self.send_near(
+                from,
+                bedrock::ID_LEVEL_EVENT,
+                &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_GHAST_FIREBALL, from, 0),
+            );
         }
         id
     }
@@ -128,7 +219,9 @@ impl Server {
     /// créatif). Vrai si l'objet tenu est un arc.
     pub(super) fn draw_bow(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         // (le trident se brandit comme l'arc se bande, sans munition)
         if self.held_name(c) == "trident" {
             if let Some(c) = self.clients.get_mut(addr) {
@@ -145,7 +238,13 @@ impl Server {
             return false;
         }
         let arrow = self.item_id("arrow");
-        let loaded = !c.mode.takes_damage() || c.inv.main.slots.iter().chain(c.inv.offhand.slots.iter()).any(|s| !s.is_empty() && Some(s.id) == arrow);
+        let loaded = !c.mode.takes_damage()
+            || c.inv
+                .main
+                .slots
+                .iter()
+                .chain(c.inv.offhand.slots.iter())
+                .any(|s| !s.is_empty() && Some(s.id) == arrow);
         if let Some(c) = self.clients.get_mut(addr) {
             // (le jeu répète le clic tant que le bouton est tenu : seul le premier compte)
             if loaded && c.drawing.is_none() {
@@ -160,26 +259,48 @@ impl Server {
     pub(super) fn release_bow(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
         let arrow = self.item_id("arrow");
-        if self.clients.get(addr).map(|c| c.drawing.is_some() && self.held_name(c) == "trident").unwrap_or(false) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.drawing.is_some() && self.held_name(c) == "trident")
+            .unwrap_or(false)
+        {
             return self.throw_trident(addr);
         }
         // (arbalète : relâcher avant la fin annule le chargement ; après, elle reste chargée)
-        if self.clients.get(addr).map(|c| self.held_name(c) == "crossbow").unwrap_or(false) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| self.held_name(c) == "crossbow")
+            .unwrap_or(false)
+        {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = None;
             }
             return true;
         }
-        let Some(c) = self.clients.get_mut(addr) else { return false };
-        let Some(since) = c.drawing.take() else { return false };
-        let (eye, yaw, pitch, survival) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage());
+        let Some(c) = self.clients.get_mut(addr) else {
+            return false;
+        };
+        let Some(since) = c.drawing.take() else {
+            return false;
+        };
+        let (eye, yaw, pitch, survival) = (
+            c.pos,
+            c.yaw.to_radians(),
+            c.pitch.to_radians(),
+            c.mode.takes_damage(),
+        );
         if c.dead.is_some() || c.mode.is_spectator() {
             return true;
         }
         // Arc enchanté : puissance (un quart de dégâts en plus par niveau, plus un quart) et
         // infinité (la flèche n'est pas dépensée, mais il en faut une)
         let bow = c.inv.held().ench;
-        let (power, endless) = (bow.level(crate::item::enchant::POWER) as f32, bow.level(crate::item::enchant::INFINITY) > 0);
+        let (power, endless) = (
+            bow.level(crate::item::enchant::POWER) as f32,
+            bow.level(crate::item::enchant::INFINITY) > 0,
+        );
         // Force du tir, comme dans le jeu : (t² + 2t) / 3, t en secondes, 1 au plus
         let t = tick.saturating_sub(since) as f32 / 20.0;
         let force = ((t * t + 2.0 * t) / 3.0).min(1.0);
@@ -188,9 +309,23 @@ impl Server {
         }
         // Une flèche de moins (la seconde main d'abord), sauf en créatif
         // (flèche à potion : sa variante est celle de la potion, plus un)
-        let tip = c.inv.offhand.slots.iter().chain(c.inv.main.slots.iter()).find(|s| !s.is_empty() && Some(s.id) == arrow).map(|s| s.meta).unwrap_or(0);
+        let tip = c
+            .inv
+            .offhand
+            .slots
+            .iter()
+            .chain(c.inv.main.slots.iter())
+            .find(|s| !s.is_empty() && Some(s.id) == arrow)
+            .map(|s| s.meta)
+            .unwrap_or(0);
         if survival {
-            let slot = c.inv.offhand.slots.iter_mut().chain(c.inv.main.slots.iter_mut()).find(|s| !s.is_empty() && Some(s.id) == arrow);
+            let slot = c
+                .inv
+                .offhand
+                .slots
+                .iter_mut()
+                .chain(c.inv.main.slots.iter_mut())
+                .find(|s| !s.is_empty() && Some(s.id) == arrow);
             match slot {
                 Some(_) if endless && tip == 0 => {}
                 Some(s) => {
@@ -203,22 +338,48 @@ impl Server {
                 None => return true,
             }
         }
-        let dir = (-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+        let dir = (
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        );
         let speed = force * 3.0;
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
         // Dégâts : deux fois la vitesse, soit 6 à pleine puissance (9 pour un tir critique du jeu)
-        if let Some(id) = self.shoot("minecraft:arrow", from, (dir.0 * speed, dir.1 * speed, dir.2 * speed), (speed * 2.0 * if power > 0.0 { 1.25 + 0.25 * power } else { 1.0 }).ceil(), 0.05, 0.0, None, "une flèche") {
+        if let Some(id) = self.shoot(
+            "minecraft:arrow",
+            from,
+            (dir.0 * speed, dir.1 * speed, dir.2 * speed),
+            (speed
+                * 2.0
+                * if power > 0.0 {
+                    1.25 + 0.25 * power
+                } else {
+                    1.0
+                })
+            .ceil(),
+            0.05,
+            0.0,
+            None,
+            "une flèche",
+        ) {
             if let Some(s) = self.shots.get_mut(&id) {
                 s.flame = bow.level(crate::item::enchant::FLAME) > 0;
                 s.punch = 0.6 * bow.level(crate::item::enchant::PUNCH) as f32;
                 s.archer = Some(*addr);
                 // (l'effet de la potion, pour un huitième de sa durée, comme dans le jeu)
                 if tip > 0 {
-                    s.tipped = crate::item::potion::potion_effects(tip - 1).first().map(|d| (d.0, d.1, (d.2 as u64 / 8).max(1)));
+                    s.tipped = crate::item::potion::potion_effects(tip - 1)
+                        .first()
+                        .map(|d| (d.0, d.1, (d.2 as u64 / 8).max(1)));
                 }
             }
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("bow", eye, "", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("bow", eye, "", false, -1),
+        );
         if survival {
             self.wear_held(addr, crate::item::Usage::Strike);
             self.send_inventory(addr);
@@ -232,7 +393,13 @@ impl Server {
     fn use_crossbow(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
         let arrow = self.item_id("arrow");
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return true };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return true;
+        };
         let (held, eye) = (c.inv.held(), c.pos);
         if held.ench.charged() {
             // (le jeu répète le clic tant que le bouton est tenu : il faut l'avoir relâché depuis le chargement)
@@ -241,14 +408,28 @@ impl Server {
             }
             return true;
         }
-        let has_arrow = !c.mode.takes_damage() || c.inv.main.slots.iter().chain(c.inv.offhand.slots.iter()).any(|s| !s.is_empty() && Some(s.id) == arrow);
+        let has_arrow = !c.mode.takes_damage()
+            || c.inv
+                .main
+                .slots
+                .iter()
+                .chain(c.inv.offhand.slots.iter())
+                .any(|s| !s.is_empty() && Some(s.id) == arrow);
         if has_arrow && c.drawing.is_none() && tick.saturating_sub(c.threw_at) >= 5 {
             let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE) > 0;
             if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = Some(tick);
             }
-            let sound = if quick { "crossbow.quick_charge.start" } else { "crossbow.loading.start" };
-            self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, eye, "", false, -1));
+            let sound = if quick {
+                "crossbow.quick_charge.start"
+            } else {
+                "crossbow.loading.start"
+            };
+            self.send_near(
+                eye,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(sound, eye, "", false, -1),
+            );
         }
         true
     }
@@ -261,18 +442,35 @@ impl Server {
         let ready: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.drawing.map(|since| since != u64::MAX).unwrap_or(false) && c.joined && c.dead.is_none())
+            .filter(|(_, c)| {
+                c.drawing.map(|since| since != u64::MAX).unwrap_or(false)
+                    && c.joined
+                    && c.dead.is_none()
+            })
             .filter(|(_, c)| {
                 let held = c.inv.held();
-                let need = 25u64.saturating_sub(5 * held.ench.level(crate::item::enchant::QUICK_CHARGE) as u64).max(5);
-                !held.ench.charged() && self.held_name(c) == "crossbow" && tick.saturating_sub(c.drawing.unwrap_or(tick)) >= need
+                let need = 25u64
+                    .saturating_sub(5 * held.ench.level(crate::item::enchant::QUICK_CHARGE) as u64)
+                    .max(5);
+                !held.ench.charged()
+                    && self.held_name(c) == "crossbow"
+                    && tick.saturating_sub(c.drawing.unwrap_or(tick)) >= need
             })
             .map(|(a, _)| *a)
             .collect();
         for addr in ready {
-            let Some(c) = self.clients.get_mut(&addr) else { continue };
+            let Some(c) = self.clients.get_mut(&addr) else {
+                continue;
+            };
             if c.mode.takes_damage() {
-                let Some(s) = c.inv.offhand.slots.iter_mut().chain(c.inv.main.slots.iter_mut()).find(|s| !s.is_empty() && Some(s.id) == arrow) else {
+                let Some(s) = c
+                    .inv
+                    .offhand
+                    .slots
+                    .iter_mut()
+                    .chain(c.inv.main.slots.iter_mut())
+                    .find(|s| !s.is_empty() && Some(s.id) == arrow)
+                else {
                     c.drawing = None;
                     continue;
                 };
@@ -286,9 +484,23 @@ impl Server {
             // (chargée : elle attend que le bouton soit relâché, puis un nouveau clic)
             c.drawing = Some(u64::MAX);
             c.inv_touched = true;
-            let (eye, quick) = (c.pos, c.inv.main.slots[slot].ench.level(crate::item::enchant::QUICK_CHARGE) > 0);
-            let sound = if quick { "crossbow.quick_charge.end" } else { "crossbow.loading.end" };
-            self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, eye, "", false, -1));
+            let (eye, quick) = (
+                c.pos,
+                c.inv.main.slots[slot]
+                    .ench
+                    .level(crate::item::enchant::QUICK_CHARGE)
+                    > 0,
+            );
+            let sound = if quick {
+                "crossbow.quick_charge.end"
+            } else {
+                "crossbow.loading.end"
+            };
+            self.send_near(
+                eye,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(sound, eye, "", false, -1),
+            );
             self.send_inventory(&addr);
             self.show_held(&addr);
         }
@@ -298,25 +510,49 @@ impl Server {
     /// dégâts) ; avec « tir multiple », deux de plus, à dix degrés de chaque côté.
     fn fire_crossbow(&mut self, addr: &SocketAddr) {
         let tick = self.tick;
-        let Some(c) = self.clients.get_mut(addr) else { return };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
         let slot = (c.inv.selected as usize).min(8);
         let ench = c.inv.main.slots[slot].ench;
         c.inv.main.slots[slot].ench = ench.with_charged(false);
         c.threw_at = tick;
         c.inv_touched = true;
-        let (eye, yaw, pitch, survival) = (c.pos, c.yaw, c.pitch.to_radians(), c.mode.takes_damage());
-        let spread: &[f32] = if ench.level(crate::item::enchant::MULTISHOT) > 0 { &[0.0, -10.0, 10.0] } else { &[0.0] };
+        let (eye, yaw, pitch, survival) =
+            (c.pos, c.yaw, c.pitch.to_radians(), c.mode.takes_damage());
+        let spread: &[f32] = if ench.level(crate::item::enchant::MULTISHOT) > 0 {
+            &[0.0, -10.0, 10.0]
+        } else {
+            &[0.0]
+        };
         for side in spread {
             let yaw = (yaw + side).to_radians();
-            let dir = (-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+            let dir = (
+                -yaw.sin() * pitch.cos(),
+                -pitch.sin(),
+                yaw.cos() * pitch.cos(),
+            );
             let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
-            if let Some(id) = self.shoot("minecraft:arrow", from, (dir.0 * 3.15, dir.1 * 3.15, dir.2 * 3.15), 9.0, 0.05, 0.0, None, "une flèche") {
+            if let Some(id) = self.shoot(
+                "minecraft:arrow",
+                from,
+                (dir.0 * 3.15, dir.1 * 3.15, dir.2 * 3.15),
+                9.0,
+                0.05,
+                0.0,
+                None,
+                "une flèche",
+            ) {
                 if let Some(s) = self.shots.get_mut(&id) {
                     s.archer = Some(*addr);
                 }
             }
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("crossbow.shoot", eye, "", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("crossbow.shoot", eye, "", false, -1),
+        );
         if survival {
             // (le tir multiple use trois fois plus)
             for _ in 0..spread.len() {
@@ -332,25 +568,57 @@ impl Server {
     /// qui est propulsé, s'il est dans l'eau ou sous la pluie.
     fn throw_trident(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get_mut(addr) else { return false };
-        let Some(since) = c.drawing.take() else { return false };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return false;
+        };
+        let Some(since) = c.drawing.take() else {
+            return false;
+        };
         if c.dead.is_some() || c.mode.is_spectator() || tick.saturating_sub(since) < 10 {
             return true;
         }
-        let (eye, yaw, pitch, survival, held, player) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage(), c.inv.held(), c.id);
-        let dir = (-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+        let (eye, yaw, pitch, survival, held, player) = (
+            c.pos,
+            c.yaw.to_radians(),
+            c.pitch.to_radians(),
+            c.mode.takes_damage(),
+            c.inv.held(),
+            c.id,
+        );
+        let dir = (
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        );
         use crate::item::enchant::{RIPTIDE, UNBREAKING};
         let riptide = held.ench.level(RIPTIDE);
         if riptide > 0 {
-            let feet = (eye.0.floor() as i32, (eye.1 - EYE).floor() as i32, eye.2.floor() as i32);
-            let wet = (crate::world::World::in_bounds(feet.1) && self.is_water(self.world.get(feet.0, feet.1, feet.2))) || self.rained_on((feet.0, eye.1.floor() as i32, feet.2));
+            let feet = (
+                eye.0.floor() as i32,
+                (eye.1 - EYE).floor() as i32,
+                eye.2.floor() as i32,
+            );
+            let wet = (crate::world::World::in_bounds(feet.1)
+                && self.is_water(self.world.get(feet.0, feet.1, feet.2)))
+                || self.rained_on((feet.0, eye.1.floor() as i32, feet.2));
             if wet {
                 // (vitesse du jeu : 1,5 bloc par tick au niveau I, 0,75 de plus par niveau)
                 let speed = 0.75 * (1.0 + riptide as f32);
                 if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
-                    self.send(addr, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(player, (dir.0 * speed, dir.1 * speed, dir.2 * speed)));
+                    self.send(
+                        addr,
+                        bedrock::ID_SET_ACTOR_MOTION,
+                        &bedrock::set_actor_motion(
+                            player,
+                            (dir.0 * speed, dir.1 * speed, dir.2 * speed),
+                        ),
+                    );
                 }
-                self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("item.trident.riptide_1", eye, "", false, -1));
+                self.send_near(
+                    eye,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("item.trident.riptide_1", eye, "", false, -1),
+                );
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.fall_peak = None;
                 }
@@ -362,12 +630,26 @@ impl Server {
             return true;
         }
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
-        let Some(id) = self.shoot("minecraft:thrown_trident", from, (dir.0 * 2.5, dir.1 * 2.5, dir.2 * 2.5), 8.0, 0.1, 0.0, None, "un trident") else { return true };
+        let Some(id) = self.shoot(
+            "minecraft:thrown_trident",
+            from,
+            (dir.0 * 2.5, dir.1 * 2.5, dir.2 * 2.5),
+            8.0,
+            0.1,
+            0.0,
+            None,
+            "un trident",
+        ) else {
+            return true;
+        };
         // L'objet part avec le trident (un point d'usure, sauf chance de la solidité) ; en
         // créatif il reste en main et rien ne sera à ramasser
         let mut thrown = held;
         thrown.count = 1;
-        let spared = self.mob_rng.below(1 + crate::item::banner::enchants_of(&held).level(UNBREAKING) as u32) != 0;
+        let spared = self
+            .mob_rng
+            .below(1 + crate::item::banner::enchants_of(&held).level(UNBREAKING) as u32)
+            != 0;
         if !spared {
             thrown.damage = thrown.damage.saturating_add(1);
         }
@@ -375,7 +657,11 @@ impl Server {
             s.archer = Some(*addr);
             s.trident = survival.then_some(thrown);
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("item.trident.throw", eye, "", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("item.trident.throw", eye, "", false, -1),
+        );
         if survival {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.inv.consume_held();
@@ -390,19 +676,48 @@ impl Server {
     /// Un trident lancé a touché quelque chose : il attend là d'être ramassé, ou revient à
     /// son lanceur s'il est enchanté de loyauté. En plein orage, la canalisation fait tomber
     /// la foudre sur la créature touchée.
-    fn trident_lands(&mut self, at: (f32, f32, f32), stack: Option<inventory::ItemStack>, archer: Option<SocketAddr>, hit_living: bool) {
+    fn trident_lands(
+        &mut self,
+        at: (f32, f32, f32),
+        stack: Option<inventory::ItemStack>,
+        archer: Option<SocketAddr>,
+        hit_living: bool,
+    ) {
         use crate::item::enchant::{CHANNELING, LOYALTY};
-        let sound = if hit_living { "item.trident.hit" } else { "item.trident.hit_ground" };
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, at, "", false, -1));
+        let sound = if hit_living {
+            "item.trident.hit"
+        } else {
+            "item.trident.hit_ground"
+        };
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(sound, at, "", false, -1),
+        );
         let Some(stack) = stack else { return };
-        let cell = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
-        if hit_living && stack.ench.level(CHANNELING) > 0 && self.weather.sky == weather::Sky::Thunder && self.under_sky(cell) {
+        let cell = (
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
+        if hit_living
+            && stack.ench.level(CHANNELING) > 0
+            && self.weather.sky == weather::Sky::Thunder
+            && self.under_sky(cell)
+        {
             self.strike(cell);
         }
-        let home = archer.and_then(|a| self.clients.get(&a)).filter(|c| c.joined && c.dead.is_none()).map(|c| c.pos);
+        let home = archer
+            .and_then(|a| self.clients.get(&a))
+            .filter(|c| c.joined && c.dead.is_none())
+            .map(|c| c.pos);
         match home {
             Some(pos) if stack.ench.level(LOYALTY) > 0 => {
-                self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("item.trident.return", pos, "", false, -1));
+                self.send_near(
+                    pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("item.trident.return", pos, "", false, -1),
+                );
                 self.drop_stack((pos.0, pos.1 - 0.5, pos.2), (0.0, 0.0, 0.0), stack, 0);
             }
             _ => {
@@ -415,27 +730,62 @@ impl Server {
     /// l'objet tenu était une potion à lancer.
     pub(super) fn throw_potion(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         let held = c.inv.held();
         let name = self.held_name(c);
-        let Some(share) = crate::item::potion::thrown_share(&name) else { return false };
+        let Some(share) = crate::item::potion::thrown_share(&name) else {
+            return false;
+        };
         // (le jeu répète le clic tant que le bouton est tenu : une potion par quart de seconde au plus)
         if tick.saturating_sub(c.threw_at) < 5 {
             return true;
         }
-        let (eye, yaw, pitch, survival, variant) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage(), held.meta);
+        let (eye, yaw, pitch, survival, variant) = (
+            c.pos,
+            c.yaw.to_radians(),
+            c.pitch.to_radians(),
+            c.mode.takes_damage(),
+            held.meta,
+        );
         // Lancée un peu au-dessus du regard, comme dans le jeu
-        let dir = (-yaw.sin() * pitch.cos(), -(pitch - 0.35).sin(), yaw.cos() * pitch.cos());
+        let dir = (
+            -yaw.sin() * pitch.cos(),
+            -(pitch - 0.35).sin(),
+            yaw.cos() * pitch.cos(),
+        );
         // (la force du lancer ne dépend pas de l'angle : 0,5 bloc par tick, comme dans le jeu)
-        let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2).sqrt().max(0.01);
+        let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2)
+            .sqrt()
+            .max(0.01);
         let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
-        let Some(id) = self.shoot("minecraft:splash_potion", from, (dir.0 * 0.5, dir.1 * 0.5, dir.2 * 0.5), 0.0, 0.05, 0.0, None, "une potion") else { return true };
+        let Some(id) = self.shoot(
+            "minecraft:splash_potion",
+            from,
+            (dir.0 * 0.5, dir.1 * 0.5, dir.2 * 0.5),
+            0.0,
+            0.05,
+            0.0,
+            None,
+            "une potion",
+        ) else {
+            return true;
+        };
         if let Some(s) = self.shots.get_mut(&id) {
             s.archer = Some(*addr);
             s.potion = Some((variant, share));
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("throw", eye, "minecraft:player", false, -1),
+        );
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {
@@ -457,7 +807,13 @@ impl Server {
             return true;
         }
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         // (entité du jeu, vitesse en blocs par tick, chute par tick, dégâts au contact, ticks entre deux lancers)
         let (kind, speed, gravity, damage, wait) = match self.held_name(c).as_str() {
             // (pas d'attente pour la fiole : elle s'enchaîne au rythme des clics, comme dans le jeu)
@@ -476,22 +832,66 @@ impl Server {
         if tick.saturating_sub(c.threw_at) < wait - wait / 4 {
             return true;
         }
-        let (eye, yaw, pitch, survival) = (c.pos, c.yaw.to_radians(), c.pitch.to_radians(), c.mode.takes_damage());
+        let (eye, yaw, pitch, survival) = (
+            c.pos,
+            c.yaw.to_radians(),
+            c.pitch.to_radians(),
+            c.mode.takes_damage(),
+        );
         // La fiole part un peu au-dessus du regard, le reste droit devant
-        let lift = if kind.contains("xp_bottle") { 0.35 } else { 0.0 };
-        let dir = (-yaw.sin() * pitch.cos(), -(pitch - lift).sin(), yaw.cos() * pitch.cos());
-        let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2).sqrt().max(0.01);
+        let lift = if kind.contains("xp_bottle") {
+            0.35
+        } else {
+            0.0
+        };
+        let dir = (
+            -yaw.sin() * pitch.cos(),
+            -(pitch - lift).sin(),
+            yaw.cos() * pitch.cos(),
+        );
+        let length = (dir.0 * dir.0 + dir.1 * dir.1 + dir.2 * dir.2)
+            .sqrt()
+            .max(0.01);
         let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
-        let Some(id) = self.shoot(kind, from, (dir.0 * speed, dir.1 * speed, dir.2 * speed), damage, gravity, 0.0, None, "une charge de vent") else { return true };
+        let Some(id) = self.shoot(
+            kind,
+            from,
+            (dir.0 * speed, dir.1 * speed, dir.2 * speed),
+            damage,
+            gravity,
+            0.0,
+            None,
+            "une charge de vent",
+        ) else {
+            return true;
+        };
         if let Some(s) = self.shots.get_mut(&id) {
             s.archer = Some(*addr);
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("throw", eye, "minecraft:player", false, -1),
+        );
         // Le voile d'attente du jeu sur l'objet, le temps du délai (perle, charge de vent)
-        let family = if kind.contains("ender_pearl") { "ender_pearl" } else if kind.contains("wind_charge") { "wind_charge" } else { "" };
-        if !family.is_empty() && !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
-            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(family, wait as i32));
+        let family = if kind.contains("ender_pearl") {
+            "ender_pearl"
+        } else if kind.contains("wind_charge") {
+            "wind_charge"
+        } else {
+            ""
+        };
+        if !family.is_empty()
+            && !self
+                .refused_extras
+                .contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN)
+        {
+            self.send(
+                addr,
+                bedrock::ID_PLAYER_START_ITEM_COOLDOWN,
+                &bedrock::item_cooldown(family, wait as i32),
+            );
         }
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
@@ -512,7 +912,13 @@ impl Server {
     /// tenu en était un.
     fn throw_ender_eye(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         if self.held_name(c) != "ender_eye" {
             return false;
         }
@@ -520,15 +926,39 @@ impl Server {
             return true;
         }
         let (eye, survival) = (c.pos, c.mode.takes_damage());
-        let Some(v) = self.world.generator().vanilla() else { return true };
-        let Some((x, y, z)) = crate::world::structures::locate(v, crate::world::structures::Target::Stronghold, eye.0.floor() as i32, eye.2.floor() as i32) else { return true };
+        let Some(v) = self.world.generator().vanilla() else {
+            return true;
+        };
+        let Some((x, y, z)) = crate::world::structures::locate(
+            v,
+            crate::world::structures::Target::Stronghold,
+            eye.0.floor() as i32,
+            eye.2.floor() as i32,
+        ) else {
+            return true;
+        };
         let from = (eye.0, eye.1 - 0.2, eye.2);
-        let Some(id) = self.shoot("minecraft:eye_of_ender_signal", from, (0.0, 0.0, 0.0), 0.0, 0.0, 0.0, None, "un œil de l'Ender") else { return true };
+        let Some(id) = self.shoot(
+            "minecraft:eye_of_ender_signal",
+            from,
+            (0.0, 0.0, 0.0),
+            0.0,
+            0.0,
+            0.0,
+            None,
+            "un œil de l'Ender",
+        ) else {
+            return true;
+        };
         if let Some(s) = self.shots.get_mut(&id) {
             s.eye = Some(eye_goal(from, (x as f32 + 0.5, y as f32, z as f32 + 0.5)));
             s.archer = Some(*addr);
         }
-        self.send_near(eye, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("throw", eye, "minecraft:player", false, -1));
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("throw", eye, "minecraft:player", false, -1),
+        );
         if let Some(c) = self.clients.get_mut(addr) {
             c.threw_at = tick;
             if survival {
@@ -545,13 +975,25 @@ impl Server {
 
     /// Un tick de vol d'un œil de l'Ender : il file vers son but, puis tombe ou se brise.
     fn eye_flies(&mut self, id: i64) {
-        let Some(s) = self.shots.get_mut(&id) else { return };
-        let (Some(goal), pos, age) = (s.eye, s.pos, s.age) else { return };
+        let Some(s) = self.shots.get_mut(&id) else {
+            return;
+        };
+        let (Some(goal), pos, age) = (s.eye, s.pos, s.age) else {
+            return;
+        };
         if age >= EYE_FLIGHT {
             self.end_shot(id);
             if self.mob_rng.below(5) == 0 {
-                self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("glass", pos, "", false, -1));
-                self.send_near(pos, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, pos, 0x20_80_60));
+                self.send_near(
+                    pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("glass", pos, "", false, -1),
+                );
+                self.send_near(
+                    pos,
+                    bedrock::ID_LEVEL_EVENT,
+                    &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, pos, 0x20_80_60),
+                );
             } else if let Some(item) = self.item_id("ender_eye") {
                 self.drop_item(pos, (0.0, 0.0, 0.0), item, 1, 0);
             }
@@ -559,8 +1001,16 @@ impl Server {
         }
         let (dx, dy, dz) = (goal.0 - pos.0, goal.1 - pos.1, goal.2 - pos.2);
         let flat = (dx * dx + dz * dz).sqrt();
-        let step = if flat > EYE_SPEED { EYE_SPEED / flat } else { 1.0 };
-        let next = (pos.0 + dx * step, pos.1 + dy.clamp(-0.12, 0.12), pos.2 + dz * step);
+        let step = if flat > EYE_SPEED {
+            EYE_SPEED / flat
+        } else {
+            1.0
+        };
+        let next = (
+            pos.0 + dx * step,
+            pos.1 + dy.clamp(-0.12, 0.12),
+            pos.2 + dz * step,
+        );
         s.pos = next;
         s.vel = (dx * step, dy.clamp(-0.12, 0.12), dz * step);
         let packet = bedrock::move_actor_absolute(id, next, 0.0, 0.0, 0.0, false);
@@ -570,13 +1020,25 @@ impl Server {
     /// La rafale d'une charge de vent : les joueurs à moins de 2,5 blocs sont repoussés (vers
     /// le haut surtout pour qui la lance à ses pieds : le saut à la charge de vent).
     fn wind_burst(&mut self, at: (f32, f32, f32), archer: Option<SocketAddr>) {
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("wind_charge.burst", at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("wind_charge.burst", at, "", false, -1),
+        );
         // (le souffle : la particule du jeu)
-        if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
+        if !self
+            .refused_extras
+            .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT)
+        {
             let dim = self.world.generator().kind.dimension() as u8;
-            self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:wind_explosion_emitter"));
+            self.send_near(
+                at,
+                bedrock::ID_SPAWN_PARTICLE_EFFECT,
+                &bedrock::spawn_particle_effect(dim, at, "minecraft:wind_explosion_emitter"),
+            );
         }
-        self.vibrations.push((at, archer.map(mobs::Prey::Player), 30));
+        self.vibrations
+            .push((at, archer.map(mobs::Prey::Player), 30));
         if self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
             return;
         }
@@ -591,12 +1053,24 @@ impl Server {
                 (d < 2.5).then(|| {
                     let d = d.max(0.2);
                     let force = 1.2 * (1.0 - d / 2.5).max(0.35);
-                    (*a, c.id, (dx / d * force, (dy / d * force).max(0.0) + 0.55 * force, dz / d * force))
+                    (
+                        *a,
+                        c.id,
+                        (
+                            dx / d * force,
+                            (dy / d * force).max(0.0) + 0.55 * force,
+                            dz / d * force,
+                        ),
+                    )
                 })
             })
             .collect();
         for (addr, id, motion) in pushed {
-            self.send(&addr, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(id, motion));
+            self.send(
+                &addr,
+                bedrock::ID_SET_ACTOR_MOTION,
+                &bedrock::set_actor_motion(id, motion),
+            );
             // (la chute qui suit un saut à la charge de vent ne compte que depuis son sommet)
             if let Some(c) = self.clients.get_mut(&addr) {
                 c.fall_peak = None;
@@ -606,9 +1080,28 @@ impl Server {
 
     /// Une potion lancée se brise : ses effets touchent les joueurs à moins de quatre blocs,
     /// d'autant plus longtemps qu'ils sont près (en entier pour celui qu'elle a frappé).
-    fn splash(&mut self, at: (f32, f32, f32), variant: u16, share: f32, direct: Option<SocketAddr>, owner: Option<i64>) {
-        self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, crate::item::potion::potion_color(variant)));
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("glass", at, "", false, -1));
+    fn splash(
+        &mut self,
+        at: (f32, f32, f32),
+        variant: u16,
+        share: f32,
+        direct: Option<SocketAddr>,
+        owner: Option<i64>,
+    ) {
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(
+                bedrock::LEVEL_EVENT_PARTICLE_SPLASH,
+                at,
+                crate::item::potion::potion_color(variant),
+            ),
+        );
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("glass", at, "", false, -1),
+        );
         let doses = crate::item::potion::potion_effects(variant);
         if doses.is_empty() {
             return;
@@ -616,10 +1109,19 @@ impl Server {
         let near: Vec<(SocketAddr, f32)> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator())
+            .filter(|(_, c)| {
+                c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator()
+            })
             .filter_map(|(a, c)| {
-                let d = ((c.pos.0 - at.0).powi(2) + (c.pos.1 - EYE + 0.9 - at.1).powi(2) + (c.pos.2 - at.2).powi(2)).sqrt();
-                let strength = if Some(*a) == direct { 1.0 } else { 1.0 - d / 4.0 };
+                let d = ((c.pos.0 - at.0).powi(2)
+                    + (c.pos.1 - EYE + 0.9 - at.1).powi(2)
+                    + (c.pos.2 - at.2).powi(2))
+                .sqrt();
+                let strength = if Some(*a) == direct {
+                    1.0
+                } else {
+                    1.0 - d / 4.0
+                };
                 (strength > 0.0).then_some((*a, strength))
             })
             .collect();
@@ -644,7 +1146,13 @@ impl Server {
         if let Some((_, _, ticks)) = doses.iter().find(|d| d.0 == super::effects::WEAKNESS) {
             let ticks = (*ticks as f32 * share) as u32;
             for m in self.mobs.values_mut() {
-                if m.species == mobs::Species::ZombieVillager && m.dead.is_none() && (m.pos.0 - at.0).powi(2) + (m.pos.1 - at.1).powi(2) + (m.pos.2 - at.2).powi(2) < 16.0 {
+                if m.species == mobs::Species::ZombieVillager
+                    && m.dead.is_none()
+                    && (m.pos.0 - at.0).powi(2)
+                        + (m.pos.1 - at.1).powi(2)
+                        + (m.pos.2 - at.2).powi(2)
+                        < 16.0
+                {
                     m.ext.timer = m.ext.timer.max(ticks);
                 }
             }
@@ -658,11 +1166,29 @@ impl Server {
     /// Un joueur frappe une boule de feu : elle repart là où il regarde, et c'est désormais
     /// la sienne (elle peut tuer le ghast qui l'a crachée). Vrai si c'en était une.
     pub(super) fn deflect(&mut self, addr: &SocketAddr, id: i64) -> bool {
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         let (yaw, pitch) = (c.yaw.to_radians(), c.pitch.to_radians());
-        let Some(s) = self.shots.get_mut(&id).filter(|s| s.kind.contains("fireball")) else { return false };
-        let speed = (s.vel.0 * s.vel.0 + s.vel.1 * s.vel.1 + s.vel.2 * s.vel.2).sqrt().max(0.9);
-        s.vel = (-yaw.sin() * pitch.cos() * speed, -pitch.sin() * speed, yaw.cos() * pitch.cos() * speed);
+        let Some(s) = self
+            .shots
+            .get_mut(&id)
+            .filter(|s| s.kind.contains("fireball"))
+        else {
+            return false;
+        };
+        let speed = (s.vel.0 * s.vel.0 + s.vel.1 * s.vel.1 + s.vel.2 * s.vel.2)
+            .sqrt()
+            .max(0.9);
+        s.vel = (
+            -yaw.sin() * pitch.cos() * speed,
+            -pitch.sin() * speed,
+            yaw.cos() * pitch.cos() * speed,
+        );
         s.owner = None;
         s.archer = Some(*addr);
         s.age = 0;
@@ -673,7 +1199,14 @@ impl Server {
     /// Ce qu'une potion fait aux créatures autour de `at` (rayon en blocs) : soin et dégâts
     /// instantanés (inversés pour les morts-vivants), poison, flétrissement, régénération.
     /// `share` : part de la durée (1 pour une potion bue, 0,75 jetée, 0,25 en nuage).
-    fn potion_on_mobs(&mut self, at: (f32, f32, f32), radius: f32, variant: u16, share: f32, owner: Option<i64>) {
+    fn potion_on_mobs(
+        &mut self,
+        at: (f32, f32, f32),
+        radius: f32,
+        variant: u16,
+        share: f32,
+        owner: Option<i64>,
+    ) {
         use super::effects::{INSTANT_DAMAGE, INSTANT_HEALTH, POISON, REGENERATION, WITHER};
         let tick = self.tick;
         let doses = crate::item::potion::potion_effects(variant);
@@ -682,7 +1215,10 @@ impl Server {
             .values()
             .filter(|m| m.dead.is_none() && Some(m.id) != owner)
             .filter_map(|m| {
-                let d = ((m.pos.0 - at.0).powi(2) + (m.pos.1 - at.1).powi(2) + (m.pos.2 - at.2).powi(2)).sqrt();
+                let d = ((m.pos.0 - at.0).powi(2)
+                    + (m.pos.1 - at.1).powi(2)
+                    + (m.pos.2 - at.2).powi(2))
+                .sqrt();
                 (d < radius).then_some((m.id, 1.0 - d / radius, m.species.undead()))
             })
             .collect();
@@ -691,14 +1227,22 @@ impl Server {
                 let level = (*level).min(5);
                 match *effect {
                     // (soin : il blesse les morts-vivants ; dégâts : ils les soignent)
-                    e if (e == INSTANT_HEALTH) != undead && (e == INSTANT_HEALTH || e == INSTANT_DAMAGE) => {
+                    e if (e == INSTANT_HEALTH) != undead
+                        && (e == INSTANT_HEALTH || e == INSTANT_DAMAGE) =>
+                    {
                         if let Some(m) = self.mobs.get_mut(&id) {
-                            m.health = (m.health + (4i32 << level) as f32 * strength.max(0.5)).min(m.max_health);
+                            m.health = (m.health + (4i32 << level) as f32 * strength.max(0.5))
+                                .min(m.max_health);
                         }
                     }
                     e if e == INSTANT_HEALTH || e == INSTANT_DAMAGE => {
                         if strength >= 0.5 {
-                            self.hit_mob(id, at, (6i32 << level) as f32, mobs::Attacker::Mob(owner.unwrap_or(id)));
+                            self.hit_mob(
+                                id,
+                                at,
+                                (6i32 << level) as f32,
+                                mobs::Attacker::Mob(owner.unwrap_or(id)),
+                            );
                         }
                     }
                     e if e == POISON || e == WITHER || e == REGENERATION => {
@@ -725,7 +1269,12 @@ impl Server {
         if !tick.is_multiple_of(20) {
             return;
         }
-        let sick: Vec<(i64, (f32, f32, f32), Vec<(i32, u8, u64)>)> = self.mobs.values().filter(|m| !m.fx.is_empty() && m.dead.is_none()).map(|m| (m.id, m.pos, m.fx.clone())).collect();
+        let sick: Vec<(i64, (f32, f32, f32), Vec<(i32, u8, u64)>)> = self
+            .mobs
+            .values()
+            .filter(|m| !m.fx.is_empty() && m.dead.is_none())
+            .map(|m| (m.id, m.pos, m.fx.clone()))
+            .collect();
         for (id, pos, fx) in sick {
             for (effect, level, _) in fx.iter().filter(|f| f.2 > tick) {
                 match *effect {
@@ -733,7 +1282,16 @@ impl Server {
                     e if e == POISON || e == WITHER => {
                         let alive = self.mobs.get(&id).map(|m| m.health).unwrap_or(0.0);
                         if e == WITHER || alive > 1.0 {
-                            self.hit_mob(id, pos, if e == POISON { (alive - 1.0).min(1.0 + *level as f32) } else { 1.0 }, mobs::Attacker::Mob(id));
+                            self.hit_mob(
+                                id,
+                                pos,
+                                if e == POISON {
+                                    (alive - 1.0).min(1.0 + *level as f32)
+                                } else {
+                                    1.0
+                                },
+                                mobs::Attacker::Mob(id),
+                            );
                         }
                     }
                     e if e == REGENERATION => {
@@ -755,12 +1313,28 @@ impl Server {
         }
         self.clouds.retain(|c| c.2 > tick);
         for (at, variant, _, owner) in self.clouds.clone() {
-            self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, crate::item::potion::potion_color(variant)));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_EVENT,
+                &bedrock::level_event(
+                    bedrock::LEVEL_EVENT_PARTICLE_SPLASH,
+                    at,
+                    crate::item::potion::potion_color(variant),
+                ),
+            );
             let inside: Vec<SocketAddr> = self
                 .clients
                 .iter()
-                .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator())
-                .filter(|(_, c)| (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 9.0 && (c.pos.1 - EYE - at.1).abs() < 1.5)
+                .filter(|(_, c)| {
+                    c.joined
+                        && c.stage == Stage::InGame
+                        && c.dead.is_none()
+                        && !c.mode.is_spectator()
+                })
+                .filter(|(_, c)| {
+                    (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 9.0
+                        && (c.pos.1 - EYE - at.1).abs() < 1.5
+                })
                 .map(|(a, _)| *a)
                 .collect();
             for addr in inside {
@@ -781,32 +1355,59 @@ impl Server {
         // Qui se trouve où (cases de deux blocs) : un projectile ne regarde que ses voisins,
         // pas les mille joueurs et les milliers de créatures du serveur
         let crowd = self.crowd();
-        let players: HashMap<i64, SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage()).map(|(a, c)| (c.id, *a)).collect();
+        let players: HashMap<i64, SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage())
+            .map(|(a, c)| (c.id, *a))
+            .collect();
         for id in ids {
-            let Some(s) = self.shots.get_mut(&id) else { continue };
+            let Some(s) = self.shots.get_mut(&id) else {
+                continue;
+            };
             s.age += 1;
             if s.eye.is_some() {
                 self.eye_flies(id);
                 continue;
             }
             let (from, vel, owner, archer, age) = (s.pos, s.vel, s.owner, s.archer, s.age);
-            if age > SHOT_LIFE || !self.world.is_ready((from.0.floor() as i32) >> 4, (from.2.floor() as i32) >> 4) {
+            if age > SHOT_LIFE
+                || !self
+                    .world
+                    .is_ready((from.0.floor() as i32) >> 4, (from.2.floor() as i32) >> 4)
+            {
                 // (un trident qui se perd revient à son lanceur plutôt que de disparaître)
-                let lost = self.shots.get(&id).and_then(|s| s.trident.map(|t| (t, s.archer)));
+                let lost = self
+                    .shots
+                    .get(&id)
+                    .and_then(|s| s.trident.map(|t| (t, s.archer)));
                 self.end_shot(id);
-                if let Some((stack, Some(pos))) = lost.map(|(t, a)| (t, a.and_then(|a| self.clients.get(&a)).map(|c| c.pos))) {
+                if let Some((stack, Some(pos))) =
+                    lost.map(|(t, a)| (t, a.and_then(|a| self.clients.get(&a)).map(|c| c.pos)))
+                {
                     self.drop_stack((pos.0, pos.1 - 0.5, pos.2), (0.0, 0.0, 0.0), stack, 0);
                 }
                 continue;
             }
             // Balle de shulker : elle s'oriente vers sa cible à chaque tick, sans aller plus vite
-            let vel = match self.shots.get(&id).and_then(|s| s.homing).and_then(|a| self.clients.get(&a)).filter(|c| c.joined && c.dead.is_none()).map(|c| (c.pos.0, c.pos.1 - EYE + 0.9, c.pos.2)) {
+            let vel = match self
+                .shots
+                .get(&id)
+                .and_then(|s| s.homing)
+                .and_then(|a| self.clients.get(&a))
+                .filter(|c| c.joined && c.dead.is_none())
+                .map(|c| (c.pos.0, c.pos.1 - EYE + 0.9, c.pos.2))
+            {
                 Some(goal) => {
                     let (dx, dy, dz) = (goal.0 - from.0, goal.1 - from.1, goal.2 - from.2);
                     let d = (dx * dx + dy * dy + dz * dz).sqrt().max(0.01);
                     const PACE: f32 = 0.3;
                     let want = (dx / d * PACE, dy / d * PACE, dz / d * PACE);
-                    let steered = (vel.0 + (want.0 - vel.0) * 0.2, vel.1 + (want.1 - vel.1) * 0.2, vel.2 + (want.2 - vel.2) * 0.2);
+                    let steered = (
+                        vel.0 + (want.0 - vel.0) * 0.2,
+                        vel.1 + (want.1 - vel.1) * 0.2,
+                        vel.2 + (want.2 - vel.2) * 0.2,
+                    );
                     if let Some(s) = self.shots.get_mut(&id) {
                         s.vel = steered;
                     }
@@ -820,7 +1421,11 @@ impl Server {
             let mut hit = None;
             let mut pos = from;
             for _ in 0..steps {
-                pos = (pos.0 + vel.0 / steps as f32, pos.1 + vel.1 / steps as f32, pos.2 + vel.2 / steps as f32);
+                pos = (
+                    pos.0 + vel.0 / steps as f32,
+                    pos.1 + vel.1 / steps as f32,
+                    pos.2 + vel.2 / steps as f32,
+                );
                 if let Some(target) = self.shot_touches(pos, owner, archer, &crowd, &players) {
                     hit = Some(target);
                     break;
@@ -830,21 +1435,28 @@ impl Server {
                 self.shot_lands(id, pos, target);
                 continue;
             }
-            let Some(s) = self.shots.get_mut(&id) else { continue };
+            let Some(s) = self.shots.get_mut(&id) else {
+                continue;
+            };
             s.pos = pos;
             if s.homing.is_none() {
                 s.vel = (s.vel.0 * 0.99, s.vel.1 * 0.99 - s.gravity, s.vel.2 * 0.99);
             }
             let (yaw, pitch) = heading(s.vel);
             let packet = bedrock::move_actor_absolute(id, pos, pitch, yaw, yaw, false);
-            let motion = s.kind.contains("thrown_trident").then(|| bedrock::set_actor_motion(id, s.vel));
+            let motion = s
+                .kind
+                .contains("thrown_trident")
+                .then(|| bedrock::set_actor_motion(id, s.vel));
             // (au-delà de 200 joueurs, une position sur deux)
             if self.clients.len() > 200 && !(self.tick.wrapping_add(id as u64)).is_multiple_of(2) {
                 continue;
             }
             self.send_near(pos, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
             // (le trident : sa vitesse avec sa position, le jeu ne le déplace pas sur la position seule)
-            if let Some(motion) = motion.filter(|_| !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)) {
+            if let Some(motion) =
+                motion.filter(|_| !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION))
+            {
                 self.send_near(pos, bedrock::ID_SET_ACTOR_MOTION, &motion);
             }
         }
@@ -852,22 +1464,37 @@ impl Server {
 
     /// Ce que le projectile touche à cet endroit : un joueur, une créature, ou un bloc plein.
     #[allow(clippy::type_complexity)]
-    fn shot_touches(&self, p: (f32, f32, f32), owner: Option<i64>, archer: Option<SocketAddr>, crowd: &HashMap<(i32, i32), Vec<(i64, (f32, f32, f32), f32, f32)>>, players: &HashMap<i64, SocketAddr>) -> Option<Touched> {
+    fn shot_touches(
+        &self,
+        p: (f32, f32, f32),
+        owner: Option<i64>,
+        archer: Option<SocketAddr>,
+        crowd: &HashMap<(i32, i32), Vec<(i64, (f32, f32, f32), f32, f32)>>,
+        players: &HashMap<i64, SocketAddr>,
+    ) -> Option<Touched> {
         let reach = 0.3;
         let (cx, cz) = ((p.0 / 2.0).floor() as i32, (p.2 / 2.0).floor() as i32);
         // (les cases voisines aussi : la plus grosse créature, le ghast, déborde de deux blocs)
         for dx in -2..=2 {
             for dz in -2..=2 {
-                let Some(bodies) = crowd.get(&(cx + dx, cz + dz)) else { continue };
+                let Some(bodies) = crowd.get(&(cx + dx, cz + dz)) else {
+                    continue;
+                };
                 for (id, feet, w, h) in bodies {
-                    if (feet.0 - p.0).abs() >= w / 2.0 + reach || (feet.2 - p.2).abs() >= w / 2.0 + reach || p.1 <= feet.1 - reach || p.1 >= feet.1 + h + reach {
+                    if (feet.0 - p.0).abs() >= w / 2.0 + reach
+                        || (feet.2 - p.2).abs() >= w / 2.0 + reach
+                        || p.1 <= feet.1 - reach
+                        || p.1 >= feet.1 + h + reach
+                    {
                         continue;
                     }
                     match players.get(id) {
                         Some(addr) if Some(*addr) != archer => return Some(Touched::Player(*addr)),
                         Some(_) => {}
                         // (ni joueur vulnérable ni créature : un joueur en créatif, que le projectile traverse)
-                        None if self.mobs.contains_key(id) && Some(*id) != owner => return Some(Touched::Mob(*id)),
+                        None if self.mobs.contains_key(id) && Some(*id) != owner => {
+                            return Some(Touched::Mob(*id))
+                        }
                         None => {}
                     }
                 }
@@ -878,17 +1505,36 @@ impl Server {
             return (y < crate::world::MIN_Y).then_some(Touched::Block);
         }
         let state = self.world.get(x, y, z);
-        (state != self.world.generator().blocks.water && !self.npc_passable(state)).then_some(Touched::Block)
+        (state != self.world.generator().blocks.water && !self.npc_passable(state))
+            .then_some(Touched::Block)
     }
 
     /// Le projectile a touché : dégâts, explosion, puis il disparaît.
     fn shot_lands(&mut self, id: i64, at: (f32, f32, f32), target: Touched) {
         let Some(s) = self.shots.get(&id) else { return };
-        let (kind, damage, power, owner, cause, vel, archer, potion, flame, punch, trident) = (s.kind.clone(), s.damage, s.power, s.owner, s.cause, s.vel, s.archer, s.potion, s.flame, s.punch, s.trident);
+        let (kind, damage, power, owner, cause, vel, archer, potion, flame, punch, trident) = (
+            s.kind.clone(),
+            s.damage,
+            s.power,
+            s.owner,
+            s.cause,
+            s.vel,
+            s.archer,
+            s.potion,
+            s.flame,
+            s.punch,
+            s.trident,
+        );
         let (homing, tipped) = (s.homing.is_some(), s.tipped);
         // Le breeze ne se laisse pas toucher par les projectiles (sauf les charges de vent)
         if let Touched::Mob(m) = target {
-            if !kind.contains("wind_charge") && self.mobs.get(&m).map(|x| x.species == mobs::Species::Breeze).unwrap_or(false) {
+            if !kind.contains("wind_charge")
+                && self
+                    .mobs
+                    .get(&m)
+                    .map(|x| x.species == mobs::Species::Breeze)
+                    .unwrap_or(false)
+            {
                 if let Some(s) = self.shots.get_mut(&id) {
                     s.vel = (-vel.0 * 0.5, vel.1.abs() * 0.5, -vel.2 * 0.5);
                     s.pos = (at.0 - vel.0, at.1, at.2 - vel.2);
@@ -898,10 +1544,23 @@ impl Server {
         }
         // Empalement : 2,5 de plus par niveau contre ce qui est dans l'eau ou sous la pluie
         let damage = match (&trident, &target) {
-            (Some(t), Touched::Player(_) | Touched::Mob(_)) if t.ench.level(crate::item::enchant::IMPALING) > 0 => {
-                let cell = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
-                let wet = (crate::world::World::in_bounds(cell.1) && self.is_water(self.world.get(cell.0, cell.1, cell.2))) || self.rained_on(cell);
-                damage + if wet { 2.5 * t.ench.level(crate::item::enchant::IMPALING) as f32 } else { 0.0 }
+            (Some(t), Touched::Player(_) | Touched::Mob(_))
+                if t.ench.level(crate::item::enchant::IMPALING) > 0 =>
+            {
+                let cell = (
+                    at.0.floor() as i32,
+                    at.1.floor() as i32,
+                    at.2.floor() as i32,
+                );
+                let wet = (crate::world::World::in_bounds(cell.1)
+                    && self.is_water(self.world.get(cell.0, cell.1, cell.2)))
+                    || self.rained_on(cell);
+                damage
+                    + if wet {
+                        2.5 * t.ench.level(crate::item::enchant::IMPALING) as f32
+                    } else {
+                        0.0
+                    }
             }
             _ => damage,
         };
@@ -911,7 +1570,17 @@ impl Server {
                 ("x", Json::Num(at.0 as f64)),
                 ("y", Json::Num(at.1 as f64)),
                 ("z", Json::Num(at.2 as f64)),
-                ("target", Json::Str(match target { Touched::Player(_) => "player", Touched::Mob(_) => "creature", Touched::Block => "block" }.into())),
+                (
+                    "target",
+                    Json::Str(
+                        match target {
+                            Touched::Player(_) => "player",
+                            Touched::Mob(_) => "creature",
+                            Touched::Block => "block",
+                        }
+                        .into(),
+                    ),
+                ),
             ];
             match target {
                 Touched::Player(a) => fields.push(("player", self.name_json(&a))),
@@ -926,7 +1595,8 @@ impl Server {
         }
         self.end_shot(id);
         // (un projectile qui retombe fait du bruit : les wardens l'entendent, et en veulent au tireur)
-        self.vibrations.push((at, archer.map(mobs::Prey::Player), 10));
+        self.vibrations
+            .push((at, archer.map(mobs::Prey::Player), 10));
         if let Some((variant, share)) = potion {
             let direct = match target {
                 Touched::Player(a) => Some(a),
@@ -949,8 +1619,16 @@ impl Server {
         }
         // Fiole d'expérience : elle se brise et lâche de 3 à 11 points
         if kind.contains("xp_bottle") {
-            self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, 0x38_5d_c6));
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("glass", at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_EVENT,
+                &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_SPLASH, at, 0x38_5d_c6),
+            );
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("glass", at, "", false, -1),
+            );
             let points = self.xp_between(3, 11);
             self.drop_xp((at.0, at.1 + 0.2, at.2), points);
             return;
@@ -965,23 +1643,56 @@ impl Server {
             let from = (at.0 - vel.0, at.1, at.2 - vel.2);
             match target {
                 Touched::Player(a) => {
-                    let (pid, fair) = self.clients.get(&a).map(|c| (c.id, c.mode.takes_damage())).unwrap_or((-1, false));
+                    let (pid, fair) = self
+                        .clients
+                        .get(&a)
+                        .map(|c| (c.id, c.mode.takes_damage()))
+                        .unwrap_or((-1, false));
                     let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt().max(0.01);
-                    if fair && self.cfg.vanilla.pvp && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
-                        self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (vel.0 / flat * 0.3, 0.25, vel.2 / flat * 0.3)));
+                    if fair
+                        && self.cfg.vanilla.pvp
+                        && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)
+                    {
+                        self.send(
+                            &a,
+                            bedrock::ID_SET_ACTOR_MOTION,
+                            &bedrock::set_actor_motion(
+                                pid,
+                                (vel.0 / flat * 0.3, 0.25, vel.2 / flat * 0.3),
+                            ),
+                        );
                     }
                 }
                 Touched::Mob(m) => {
-                    let snow_on_blaze = kind.ends_with(":snowball") && self.mobs.get(&m).map(|x| x.species == mobs::Species::Blaze).unwrap_or(false);
-                    self.hit_mob(m, from, if snow_on_blaze { 3.0 } else { 0.0 }, archer.map(Attacker::Player).unwrap_or(Attacker::Mob(owner.unwrap_or(m))));
+                    let snow_on_blaze = kind.ends_with(":snowball")
+                        && self
+                            .mobs
+                            .get(&m)
+                            .map(|x| x.species == mobs::Species::Blaze)
+                            .unwrap_or(false);
+                    self.hit_mob(
+                        m,
+                        from,
+                        if snow_on_blaze { 3.0 } else { 0.0 },
+                        archer
+                            .map(Attacker::Player)
+                            .unwrap_or(Attacker::Mob(owner.unwrap_or(m))),
+                    );
                 }
                 Touched::Block => {}
             }
             if kind.ends_with(":egg") {
                 // L'œuf se brise ; une fois sur huit il en sort un poussin (rarement quatre)
-                if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
+                if !self
+                    .refused_extras
+                    .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT)
+                {
                     let dim = self.world.generator().kind.dimension() as u8;
-                    self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:egg_destroy_emitter"));
+                    self.send_near(
+                        at,
+                        bedrock::ID_SPAWN_PARTICLE_EFFECT,
+                        &bedrock::spawn_particle_effect(dim, at, "minecraft:egg_destroy_emitter"),
+                    );
                 }
                 if self.mob_rng.below(8) == 0 {
                     let chicks = if self.mob_rng.below(32) == 0 { 4 } else { 1 };
@@ -1001,13 +1712,19 @@ impl Server {
         }
         // (le bruit de la flèche qui se plante : pour les flèches seulement)
         if kind.contains("arrow") {
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("bow.hit", at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("bow.hit", at, "", false, -1),
+            );
         }
         match target {
             Touched::Player(a) if damage > 0.0 => {
                 let pid = self.clients.get(&a).map(|c| c.id).unwrap_or(-1);
                 // (tirée par un joueur : c'est lui que nomme le message de mort)
-                let by = archer.and_then(|s| self.clients.get(&s)).and_then(|c| c.name.clone());
+                let by = archer
+                    .and_then(|s| self.clients.get(&s))
+                    .and_then(|c| c.name.clone());
                 self.hurt_by = 1;
                 self.hurt_kind = if kind.contains("fireball") {
                     "death.fireball"
@@ -1019,7 +1736,12 @@ impl Server {
                     "death.thrown"
                 };
                 // (il vient de là d'où il volait : un bouclier levé de ce côté l'arrête)
-                self.hurt_from(&a, damage, by.map(Cause::Player).unwrap_or(Cause::Mob(cause)), (at.0 - vel.0 * 4.0, at.1, at.2 - vel.2 * 4.0));
+                self.hurt_from(
+                    &a,
+                    damage,
+                    by.map(Cause::Player).unwrap_or(Cause::Mob(cause)),
+                    (at.0 - vel.0 * 4.0, at.1, at.2 - vel.2 * 4.0),
+                );
                 self.hurt_by = 0;
                 self.hurt_kind = "";
                 let parried = self.hurt_blocked;
@@ -1038,14 +1760,32 @@ impl Server {
                 // La flèche pousse un peu dans son sens
                 let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt().max(0.01);
                 if !parried && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
-                    self.send(&a, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (vel.0 / flat * (0.3 + punch), 0.3, vel.2 / flat * (0.3 + punch))));
+                    self.send(
+                        &a,
+                        bedrock::ID_SET_ACTOR_MOTION,
+                        &bedrock::set_actor_motion(
+                            pid,
+                            (
+                                vel.0 / flat * (0.3 + punch),
+                                0.3,
+                                vel.2 / flat * (0.3 + punch),
+                            ),
+                        ),
+                    );
                 }
             }
             Touched::Mob(m) if damage > 0.0 => {
                 let from = (at.0 - vel.0, at.1, at.2 - vel.2);
                 // (l'armure du Wither arrête les flèches)
                 self.kin.fight.arrow = kind.contains("arrow");
-                self.hit_mob(m, from, damage, archer.map(Attacker::Player).unwrap_or(Attacker::Mob(owner.unwrap_or(m))));
+                self.hit_mob(
+                    m,
+                    from,
+                    damage,
+                    archer
+                        .map(Attacker::Player)
+                        .unwrap_or(Attacker::Mob(owner.unwrap_or(m))),
+                );
                 self.kin.fight.arrow = false;
                 self.boost_knock(m, punch);
                 if kind.contains("small_fireball") || flame {
@@ -1054,7 +1794,11 @@ impl Server {
             }
             // Contre un bloc, la petite boule de feu y met le feu
             Touched::Block if kind.contains("small_fireball") && self.cfg.mob_griefing => {
-                let cell = ((at.0 - vel.0 * 0.3).floor() as i32, (at.1 - vel.1 * 0.3).floor() as i32, (at.2 - vel.2 * 0.3).floor() as i32);
+                let cell = (
+                    (at.0 - vel.0 * 0.3).floor() as i32,
+                    (at.1 - vel.1 * 0.3).floor() as i32,
+                    (at.2 - vel.2 * 0.3).floor() as i32,
+                );
                 self.light_fire(cell);
             }
             _ => {}
@@ -1065,29 +1809,73 @@ impl Server {
     /// là (un peu en retrait du point touché, pieds au sol), avec le bruit de la téléportation
     /// au départ et à l'arrivée et cinq points de dégâts de chute. Une fois sur vingt, une
     /// endermite sort de la perle.
-    fn pearl_lands(&mut self, at: (f32, f32, f32), vel: (f32, f32, f32), archer: Option<SocketAddr>) {
+    fn pearl_lands(
+        &mut self,
+        at: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        archer: Option<SocketAddr>,
+    ) {
         let Some(addr) = archer else { return };
-        let Some(old) = self.clients.get(&addr).filter(|c| c.joined && c.dead.is_none()).map(|c| c.pos) else { return };
-        let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2).sqrt().max(0.01);
+        let Some(old) = self
+            .clients
+            .get(&addr)
+            .filter(|c| c.joined && c.dead.is_none())
+            .map(|c| c.pos)
+        else {
+            return;
+        };
+        let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2)
+            .sqrt()
+            .max(0.01);
         // Une perle lancée dans une passerelle de l'End emmène son lanceur de l'autre côté
-        let cell = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
-        if self.data.as_ref().and_then(|d| d.block_name(self.world.get(cell.0, cell.1, cell.2))) == Some("minecraft:end_gateway") {
+        let cell = (
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(self.world.get(cell.0, cell.1, cell.2)))
+            == Some("minecraft:end_gateway")
+        {
             self.through_gateway(&addr, cell);
             return;
         }
-        let mut feet = (at.0 - vel.0 / speed * 0.3, at.1 - vel.1 / speed * 0.3, at.2 - vel.2 / speed * 0.3);
+        let mut feet = (
+            at.0 - vel.0 / speed * 0.3,
+            at.1 - vel.1 / speed * 0.3,
+            at.2 - vel.2 / speed * 0.3,
+        );
         // (jamais les pieds dans un bloc plein : on monte d'un cran, deux au plus)
         for _ in 0..2 {
-            let cell = (feet.0.floor() as i32, (feet.1 + 0.1).floor() as i32, feet.2.floor() as i32);
-            let stuck = crate::world::World::in_bounds(cell.1) && self.world.get_loaded(cell.0, cell.1, cell.2).map(|s| s != self.world.air && self.suffocates(s)).unwrap_or(false);
+            let cell = (
+                feet.0.floor() as i32,
+                (feet.1 + 0.1).floor() as i32,
+                feet.2.floor() as i32,
+            );
+            let stuck = crate::world::World::in_bounds(cell.1)
+                && self
+                    .world
+                    .get_loaded(cell.0, cell.1, cell.2)
+                    .map(|s| s != self.world.air && self.suffocates(s))
+                    .unwrap_or(false);
             if !stuck {
                 break;
             }
             feet.1 = cell.1 as f32 + 1.0;
         }
-        self.send_near(old, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", old, "", false, -1));
+        self.send_near(
+            old,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("teleport", old, "", false, -1),
+        );
         self.teleport(&addr, (feet.0, feet.1 + EYE, feet.2));
-        self.send_near(feet, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", feet, "", false, -1));
+        self.send_near(
+            feet,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("teleport", feet, "", false, -1),
+        );
         self.hurt(&addr, 5.0, Cause::Fall);
         if self.mob_rng.below(20) == 0 {
             self.add_mob(mobs::Species::Endermite, feet);
@@ -1098,7 +1886,15 @@ impl Server {
     fn end_shot(&mut self, id: i64) {
         if let Some(s) = self.shots.remove(&id) {
             // (plus large que la portée d'envoi : il a pu voler depuis son apparition)
-            let to: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && (c.pos.0 - s.pos.0).powi(2) + (c.pos.2 - s.pos.2).powi(2) < 128.0 * 128.0).map(|(a, _)| *a).collect();
+            let to: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| {
+                    c.joined
+                        && (c.pos.0 - s.pos.0).powi(2) + (c.pos.2 - s.pos.2).powi(2) < 128.0 * 128.0
+                })
+                .map(|(a, _)| *a)
+                .collect();
             for a in to {
                 self.send(&a, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
             }
@@ -1107,24 +1903,57 @@ impl Server {
 
     /// Explosion : elle creuse (sauf `mob-griefing=false`), blesse et repousse ce qui est
     /// autour. `power` : 3 pour un creeper, 4 pour de la TNT.
-    pub(super) fn explode(&mut self, at: (f32, f32, f32), power: f32, owner: Option<i64>, cause: &'static str) {
+    pub(super) fn explode(
+        &mut self,
+        at: (f32, f32, f32),
+        power: f32,
+        owner: Option<i64>,
+        cause: &'static str,
+    ) {
         self.explode_with(at, power, owner, cause, false);
     }
 
     /// `every_drop` : chaque bloc soufflé laisse son butin (la TNT), au lieu d'une partie.
-    pub(super) fn explode_with(&mut self, at: (f32, f32, f32), power: f32, owner: Option<i64>, cause: &'static str, every_drop: bool) {
+    pub(super) fn explode_with(
+        &mut self,
+        at: (f32, f32, f32),
+        power: f32,
+        owner: Option<i64>,
+        cause: &'static str,
+        every_drop: bool,
+    ) {
         let mut power = power.clamp(0.1, 16.0);
         if self.plugins.listens("ExplosionEvent") {
-            let out = self.fire("ExplosionEvent", vec![("x", Json::Num(at.0 as f64)), ("y", Json::Num(at.1 as f64)), ("z", Json::Num(at.2 as f64)), ("power", Json::Num(power as f64))]);
+            let out = self.fire(
+                "ExplosionEvent",
+                vec![
+                    ("x", Json::Num(at.0 as f64)),
+                    ("y", Json::Num(at.1 as f64)),
+                    ("z", Json::Num(at.2 as f64)),
+                    ("power", Json::Num(power as f64)),
+                ],
+            );
             if cancelled(&out) {
                 return;
             }
-            if let Some(n) = out.as_ref().and_then(|v| v.get("power")).and_then(|n| n.as_f64()) {
+            if let Some(n) = out
+                .as_ref()
+                .and_then(|v| v.get("power"))
+                .and_then(|n| n.as_f64())
+            {
                 power = (n as f32).clamp(0.1, 16.0);
             }
         }
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("explode", at, "", false, -1));
-        self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_EXPLOSION, at, 0));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("explode", at, "", false, -1),
+        );
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_EXPLOSION, at, 0),
+        );
         // Les blocs
         if self.cfg.mob_griefing {
             let Some(d) = self.data.clone() else { return };
@@ -1141,7 +1970,11 @@ impl Server {
                         if !(i == 0 || i == 15 || j == 0 || j == 15 || k == 0 || k == 15) {
                             continue;
                         }
-                        let (dx, dy, dz) = (i as f32 / 15.0 * 2.0 - 1.0, j as f32 / 15.0 * 2.0 - 1.0, k as f32 / 15.0 * 2.0 - 1.0);
+                        let (dx, dy, dz) = (
+                            i as f32 / 15.0 * 2.0 - 1.0,
+                            j as f32 / 15.0 * 2.0 - 1.0,
+                            k as f32 / 15.0 * 2.0 - 1.0,
+                        );
                         let len = (dx * dx + dy * dy + dz * dz).sqrt();
                         let (dx, dy, dz) = (dx / len * 0.3, dy / len * 0.3, dz / len * 0.3);
                         let mut force = power * (0.7 + self.mob_rng.unit() as f32 * 0.6);
@@ -1153,7 +1986,9 @@ impl Server {
                             let state = match last {
                                 Some((c, s)) if c == cell => s,
                                 _ => {
-                                    if !crate::world::World::in_bounds(cell.1) || !self.world.is_ready(cell.0 >> 4, cell.2 >> 4) {
+                                    if !crate::world::World::in_bounds(cell.1)
+                                        || !self.world.is_ready(cell.0 >> 4, cell.2 >> 4)
+                                    {
                                         break;
                                     }
                                     let s = self.world.get(cell.0, cell.1, cell.2);
@@ -1163,16 +1998,24 @@ impl Server {
                             };
                             if state != air {
                                 // (résistance du bloc, et s'il peut céder : ni liquide, ni incassable, ni conteneur)
-                                let (resistance, gives) = *known.entry(state).or_insert_with(|| {
-                                    let name = d.block_name(state).unwrap_or("");
-                                    // (la bedrock, les barrières et leurs pareils ne cèdent jamais, quoi
-                                    // qu'en disent les données ou un plugin, et arrêtent le rayon)
-                                    if indestructible(name) {
-                                        return (3_600_000.0, false);
-                                    }
-                                    let solid = !(name.contains("water") || name.contains("lava") || d.hardness(state).map(|h| h < 0.0).unwrap_or(true));
-                                    (d.block_props(name).map(|p| p.blast_resistance).unwrap_or(6.0), solid)
-                                });
+                                let (resistance, gives) =
+                                    *known.entry(state).or_insert_with(|| {
+                                        let name = d.block_name(state).unwrap_or("");
+                                        // (la bedrock, les barrières et leurs pareils ne cèdent jamais, quoi
+                                        // qu'en disent les données ou un plugin, et arrêtent le rayon)
+                                        if indestructible(name) {
+                                            return (3_600_000.0, false);
+                                        }
+                                        let solid = !(name.contains("water")
+                                            || name.contains("lava")
+                                            || d.hardness(state).map(|h| h < 0.0).unwrap_or(true));
+                                        (
+                                            d.block_props(name)
+                                                .map(|p| p.blast_resistance)
+                                                .unwrap_or(6.0),
+                                            solid,
+                                        )
+                                    });
                                 force -= (resistance + 0.3) * 0.3;
                                 if force > 0.0 && gives {
                                     broken.insert(cell, state);
@@ -1206,9 +2049,20 @@ impl Server {
                 if keeps_things(d.block_name(state).unwrap_or("")) {
                     self.unpair_chest(p);
                     if let Some(tile) = self.world.tiles.remove(p) {
-                        for (n, (_, item)) in tile.inventory().map(|inv| inv.contents()).unwrap_or_default().into_iter().enumerate() {
+                        for (n, (_, item)) in tile
+                            .inventory()
+                            .map(|inv| inv.contents())
+                            .unwrap_or_default()
+                            .into_iter()
+                            .enumerate()
+                        {
                             let vel = self.scatter(n as u64, 0.2);
-                            self.drop_stack((p.0 as f32 + 0.5, p.1 as f32 + 0.3, p.2 as f32 + 0.5), vel, crate::inventory::ItemStack { net_id: 0, ..item }, 10);
+                            self.drop_stack(
+                                (p.0 as f32 + 0.5, p.1 as f32 + 0.3, p.2 as f32 + 0.5),
+                                vel,
+                                crate::inventory::ItemStack { net_id: 0, ..item },
+                                10,
+                            );
                         }
                     }
                     self.bed_colors.remove(&p);
@@ -1223,15 +2077,25 @@ impl Server {
             for (item, (mut count, p)) in loot {
                 while count > 0 {
                     let pile = count.min(64);
-                    self.drop_item((p.0 as f32 + 0.5, p.1 as f32 + 0.3, p.2 as f32 + 0.5), (0.0, 0.2, 0.0), item, pile as u8, 10);
+                    self.drop_item(
+                        (p.0 as f32 + 0.5, p.1 as f32 + 0.3, p.2 as f32 + 0.5),
+                        (0.0, 0.2, 0.0),
+                        item,
+                        pile as u8,
+                        10,
+                    );
                     count -= pile;
                 }
             }
         }
         // Les joueurs et les créatures
         let reach = power * 2.0;
-        let players: Vec<(SocketAddr, i64, (f32, f32, f32))> =
-            self.clients.iter().filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none()).map(|(a, c)| (*a, c.id, (c.pos.0, c.pos.1 - EYE + 0.9, c.pos.2))).collect();
+        let players: Vec<(SocketAddr, i64, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none())
+            .map(|(a, c)| (*a, c.id, (c.pos.0, c.pos.1 - EYE + 0.9, c.pos.2)))
+            .collect();
         for (addr, pid, p) in players {
             let (dx, dy, dz) = (p.0 - at.0, p.1 - at.1, p.2 - at.2);
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
@@ -1247,19 +2111,42 @@ impl Server {
             if self.hurt_blocked {
                 continue;
             }
-            if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) && self.clients.get(&addr).map(|c| c.mode.takes_damage()).unwrap_or(false) {
+            if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)
+                && self
+                    .clients
+                    .get(&addr)
+                    .map(|c| c.mode.takes_damage())
+                    .unwrap_or(false)
+            {
                 let push = (1.0 - dist / reach).max(0.0);
                 let d = dist.max(0.1);
-                self.send(&addr, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(pid, (dx / d * push, 0.3 + push * 0.5, dz / d * push)));
+                self.send(
+                    &addr,
+                    bedrock::ID_SET_ACTOR_MOTION,
+                    &bedrock::set_actor_motion(
+                        pid,
+                        (dx / d * push, 0.3 + push * 0.5, dz / d * push),
+                    ),
+                );
             }
         }
-        let mobs: Vec<(i64, (f32, f32, f32))> = self.mobs.values().filter(|m| m.dead.is_none() && Some(m.id) != owner).map(|m| (m.id, m.pos)).collect();
+        let mobs: Vec<(i64, (f32, f32, f32))> = self
+            .mobs
+            .values()
+            .filter(|m| m.dead.is_none() && Some(m.id) != owner)
+            .map(|m| (m.id, m.pos))
+            .collect();
         for (id, p) in mobs {
-            let dist = ((p.0 - at.0).powi(2) + (p.1 + 0.5 - at.1).powi(2) + (p.2 - at.2).powi(2)).sqrt();
+            let dist =
+                ((p.0 - at.0).powi(2) + (p.1 + 0.5 - at.1).powi(2) + (p.2 - at.2).powi(2)).sqrt();
             let damage = blast_damage(power, dist);
             if damage > 0.0 {
                 // (frappée d'assez près pour que le coup porte, quelle que soit la portée)
-                let from = (p.0 + (at.0 - p.0).clamp(-3.0, 3.0), at.1, p.2 + (at.2 - p.2).clamp(-3.0, 3.0));
+                let from = (
+                    p.0 + (at.0 - p.0).clamp(-3.0, 3.0),
+                    at.1,
+                    p.2 + (at.2 - p.2).clamp(-3.0, 3.0),
+                );
                 self.hit_mob(id, from, damage, Attacker::Mob(owner.unwrap_or(id)));
             }
         }
@@ -1278,11 +2165,42 @@ enum Touched {
 /// Blocs que rien ne détruit, sinon un joueur en créatif : bedrock, barrière, blocs techniques.
 pub(super) fn indestructible(name: &str) -> bool {
     let n = name.trim_start_matches("minecraft:");
-    matches!(n, "bedrock" | "barrier" | "invisible_bedrock" | "end_portal" | "end_portal_frame" | "end_gateway" | "portal" | "structure_block" | "structure_void" | "jigsaw" | "border_block" | "allow" | "deny") || n.contains("command_block") || n.starts_with("light_block")
+    matches!(
+        n,
+        "bedrock"
+            | "barrier"
+            | "invisible_bedrock"
+            | "end_portal"
+            | "end_portal_frame"
+            | "end_gateway"
+            | "portal"
+            | "structure_block"
+            | "structure_void"
+            | "jigsaw"
+            | "border_block"
+            | "allow"
+            | "deny"
+    ) || n.contains("command_block")
+        || n.starts_with("light_block")
 }
 
 fn keeps_things(name: &str) -> bool {
-    ["chest", "barrel", "furnace", "smoker", "shulker", "hopper", "dispenser", "dropper", "brewing", "bed", "sign", "spawner"].iter().any(|k| name.contains(k))
+    [
+        "chest",
+        "barrel",
+        "furnace",
+        "smoker",
+        "shulker",
+        "hopper",
+        "dispenser",
+        "dropper",
+        "brewing",
+        "bed",
+        "sign",
+        "spawner",
+    ]
+    .iter()
+    .any(|k| name.contains(k))
 }
 
 /// Orientation d'un projectile d'après sa vitesse : (lacet, tangage), en degrés.
@@ -1290,7 +2208,10 @@ fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
     let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt();
     // (convention du jeu pour un projectile : à l'inverse de celle d'une créature, sans quoi
     // la flèche vole la pointe en arrière)
-    (vel.0.atan2(vel.2).to_degrees(), vel.1.atan2(flat).to_degrees())
+    (
+        vel.0.atan2(vel.2).to_degrees(),
+        vel.1.atan2(flat).to_degrees(),
+    )
 }
 
 #[cfg(test)]

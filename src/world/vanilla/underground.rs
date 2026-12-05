@@ -58,25 +58,53 @@ impl Underground {
 /// Blocs (avec leurs états) dont le sous-sol a besoin, à ajouter à la palette.
 pub fn block_specs() -> Vec<String> {
     let mut out: Vec<String> = [
-        "moss_block", "moss_carpet", "azalea", "flowering_azalea", "spore_blossom", "cave_vines", "cave_vines_body_with_berries",
-        "cave_vines_head_with_berries", "big_dripleaf[big_dripleaf_head=0]", "big_dripleaf[big_dripleaf_head=1]",
-        "small_dripleaf_block[upper_block_bit=0]", "small_dripleaf_block[upper_block_bit=1]", "dripstone_block", "sculk",
-        "sculk_sensor", "sculk_shrieker[can_summon=1]", "sculk_catalyst", "amethyst_block", "budding_amethyst", "calcite",
-        "smooth_basalt", "raw_iron_block", "raw_copper_block", "dirt_with_roots", "hanging_roots",
+        "moss_block",
+        "moss_carpet",
+        "azalea",
+        "flowering_azalea",
+        "spore_blossom",
+        "cave_vines",
+        "cave_vines_body_with_berries",
+        "cave_vines_head_with_berries",
+        "big_dripleaf[big_dripleaf_head=0]",
+        "big_dripleaf[big_dripleaf_head=1]",
+        "small_dripleaf_block[upper_block_bit=0]",
+        "small_dripleaf_block[upper_block_bit=1]",
+        "dripstone_block",
+        "sculk",
+        "sculk_sensor",
+        "sculk_shrieker[can_summon=1]",
+        "sculk_catalyst",
+        "amethyst_block",
+        "budding_amethyst",
+        "calcite",
+        "smooth_basalt",
+        "raw_iron_block",
+        "raw_copper_block",
+        "dirt_with_roots",
+        "hanging_roots",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
     for thickness in ["tip", "frustum", "middle", "base"] {
         for hanging in [0, 1] {
-            out.push(format!("pointed_dripstone[dripstone_thickness={},hanging={}]", thickness, hanging));
+            out.push(format!(
+                "pointed_dripstone[dripstone_thickness={},hanging={}]",
+                thickness, hanging
+            ));
         }
     }
     for bits in [1, 2, 4, 8, 16, 32] {
         out.push(format!("glow_lichen[multi_face_direction_bits={}]", bits));
         out.push(format!("sculk_vein[multi_face_direction_bits={}]", bits));
     }
-    for bud in ["small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster"] {
+    for bud in [
+        "small_amethyst_bud",
+        "medium_amethyst_bud",
+        "large_amethyst_bud",
+        "amethyst_cluster",
+    ] {
         for face in FACES {
             out.push(format!("{}[minecraft:block_face={}]", bud, face.3));
         }
@@ -86,11 +114,24 @@ pub fn block_specs() -> Vec<String> {
 
 /// Les six faces : (dx, dy, dz, nom Bedrock, bit de `multi_face_direction_bits` de la face
 /// opposée, celle qui touche le bloc voisin).
-const FACES: [(i32, i32, i32, &str); 6] = [(0, -1, 0, "down"), (0, 1, 0, "up"), (0, 0, -1, "north"), (0, 0, 1, "south"), (-1, 0, 0, "west"), (1, 0, 0, "east")];
+const FACES: [(i32, i32, i32, &str); 6] = [
+    (0, -1, 0, "down"),
+    (0, 1, 0, "up"),
+    (0, 0, -1, "north"),
+    (0, 0, 1, "south"),
+    (-1, 0, 0, "west"),
+    (1, 0, 0, "east"),
+];
 
 /// Tirage reproductible propre à un bloc (0..1).
 fn chance(seed: u64, x: i32, y: i32, z: i32, salt: u64) -> f64 {
-    (mix(seed, x as i64, ((y as i64) << 32) ^ (z as i64 & 0xffff_ffff), salt) >> 11) as f64 / (1u64 << 53) as f64
+    (mix(
+        seed,
+        x as i64,
+        ((y as i64) << 32) ^ (z as i64 & 0xffff_ffff),
+        salt,
+    ) >> 11) as f64
+        / (1u64 << 53) as f64
 }
 
 /// Projection bornée de `v` de [a, b] vers [c, d].
@@ -141,7 +182,10 @@ pub(crate) struct Aquifer<'a> {
 
 impl<'a> Aquifer<'a> {
     pub(crate) fn new(v: &'a Vanilla) -> Aquifer<'a> {
-        Aquifer { v, cells: HashMap::new() }
+        Aquifer {
+            v,
+            cells: HashMap::new(),
+        }
     }
 
     /// Centre et nappe d'une cellule.
@@ -150,27 +194,52 @@ impl<'a> Aquifer<'a> {
             return *c;
         }
         let v = self.v;
-        let h = mix(v.seed, i as i64, ((j as i64) << 32) ^ (k as i64 & 0xffff_ffff), 900);
-        let (x, y, z) = (i * 16 + (h % 10) as i32, j * 12 + ((h >> 8) % 9) as i32, k * 16 + ((h >> 16) % 10) as i32);
-        let surface = v.shape(&v.grid_climate(x.div_euclid(CELL_W) * CELL_W, z.div_euclid(CELL_W) * CELL_W), x, z).height as i32;
+        let h = mix(
+            v.seed,
+            i as i64,
+            ((j as i64) << 32) ^ (k as i64 & 0xffff_ffff),
+            900,
+        );
+        let (x, y, z) = (
+            i * 16 + (h % 10) as i32,
+            j * 12 + ((h >> 8) % 9) as i32,
+            k * 16 + ((h >> 16) % 10) as i32,
+        );
+        let surface = v
+            .shape(
+                &v.grid_climate(x.div_euclid(CELL_W) * CELL_W, z.div_euclid(CELL_W) * CELL_W),
+                x,
+                z,
+            )
+            .height as i32;
         let u = &v.under;
         // Près de la surface, et sous la mer : la nappe de tout le monde, au niveau de la mer
-        let global = Level { y: SEA_LEVEL.min(surface - 1), lava: false };
+        let global = Level {
+            y: SEA_LEVEL.min(surface - 1),
+            lava: false,
+        };
         let level = if y + 12 > surface {
             global
         } else {
             let (fx, fy, fz) = (x as f64, y as f64, z as f64);
             let flood = u.floodedness.sample(fx, fy * 0.67, fz);
             if flood > 0.6 {
-                Level { y: SEA_LEVEL.min(surface - 12), lava: false }
+                Level {
+                    y: SEA_LEVEL.min(surface - 12),
+                    lava: false,
+                }
             } else if flood < 0.15 {
-                Level { y: MIN_Y - 1, lava: false }
+                Level {
+                    y: MIN_Y - 1,
+                    lava: false,
+                }
             } else {
                 // Nappe locale : un niveau par tranche de 40 blocs, ondulé par le bruit
                 let spread = u.spread.sample(fx / 16.0, fy / 40.0, fz / 16.0) * 10.0;
                 let base = y.div_euclid(40) * 40 + 20;
                 let level = (base + (spread / 3.0).floor() as i32 * 3).min(surface - 12);
-                let lava = level < -10 && u.lava.sample(fx / 64.0, fy / 40.0, fz / 64.0).abs() > 0.3;
+                let lava =
+                    level < -10 && u.lava.sample(fx / 64.0, fy / 40.0, fz / 64.0).abs() > 0.3;
                 Level { y: level, lava }
             }
         };
@@ -183,13 +252,19 @@ impl<'a> Aquifer<'a> {
         if y < LAVA_LEVEL {
             return Fill::Lava;
         }
-        let (gi, gj, gk) = ((x - 5).div_euclid(16), (y + 1).div_euclid(12), (z - 5).div_euclid(16));
+        let (gi, gj, gk) = (
+            (x - 5).div_euclid(16),
+            (y + 1).div_euclid(12),
+            (z - 5).div_euclid(16),
+        );
         let mut best = [(i64::MAX, Level { y: 0, lava: false }); 2];
         for i in gi..=gi + 1 {
             for j in gj - 1..=gj + 1 {
                 for k in gk..=gk + 1 {
                     let ((cx, cy, cz), level) = self.cell(i, j, k);
-                    let d = ((cx - x) as i64).pow(2) + ((cy - y) as i64).pow(2) + ((cz - z) as i64).pow(2);
+                    let d = ((cx - x) as i64).pow(2)
+                        + ((cy - y) as i64).pow(2)
+                        + ((cz - z) as i64).pow(2);
                     if d < best[0].0 {
                         best[1] = best[0];
                         best[0] = (d, level);
@@ -225,8 +300,13 @@ impl Veins {
         for i in 0..5 {
             for j in 0..5 {
                 for gy in 0..VEIN_LEVELS {
-                    let (x, y, z) = ((bx + i as i32 * CELL_W) as f64, (VEIN_LOW + gy as i32 * CELL_H) as f64, (bz + j as i32 * CELL_W) as f64);
-                    grid[(i * 5 + j) * VEIN_LEVELS + gy] = v.under.vein_toggle.sample(x * 1.5, y * 1.5, z * 1.5);
+                    let (x, y, z) = (
+                        (bx + i as i32 * CELL_W) as f64,
+                        (VEIN_LOW + gy as i32 * CELL_H) as f64,
+                        (bz + j as i32 * CELL_W) as f64,
+                    );
+                    grid[(i * 5 + j) * VEIN_LEVELS + gy] =
+                        v.under.vein_toggle.sample(x * 1.5, y * 1.5, z * 1.5);
                 }
             }
         }
@@ -239,12 +319,27 @@ impl Veins {
         let gy = (((y - VEIN_LOW) / CELL_H) as usize).min(VEIN_LEVELS - 2);
         let fy = ((y - VEIN_LOW) - gy as i32 * CELL_H) as f64 / CELL_H as f64;
         let g = |i: usize, j: usize, gy: usize| self.grid[(i * 5 + j) * VEIN_LEVELS + gy];
-        let layer = |gy: usize| lerp(fx, lerp(fz, g(i, j, gy), g(i, j + 1, gy)), lerp(fz, g(i + 1, j, gy), g(i + 1, j + 1, gy)));
+        let layer = |gy: usize| {
+            lerp(
+                fx,
+                lerp(fz, g(i, j, gy), g(i, j + 1, gy)),
+                lerp(fz, g(i + 1, j, gy), g(i + 1, j + 1, gy)),
+            )
+        };
         lerp(fy, layer(gy), layer(gy + 1))
     }
 
     /// Bloc de filon à cette position (dans la roche pleine), s'il y en a un.
-    pub(crate) fn block(&self, v: &Vanilla, p: &Palette, lx: usize, y: i32, lz: usize, wx: i32, wz: i32) -> Option<u32> {
+    pub(crate) fn block(
+        &self,
+        v: &Vanilla,
+        p: &Palette,
+        lx: usize,
+        y: i32,
+        lz: usize,
+        wx: i32,
+        wz: i32,
+    ) -> Option<u32> {
         if !(-60..=50).contains(&y) {
             return None;
         }
@@ -272,9 +367,17 @@ impl Veins {
         let k = clamped_map(h, 0.4, 0.6, 0.1, 0.3);
         if chance(v.seed, wx, y, wz, 911) < k && v.under.vein_gap.sample(fx, fy, fz) > -0.3 {
             return Some(if chance(v.seed, wx, y, wz, 912) < 0.02 {
-                named(if copper { "raw_copper_block" } else { "raw_iron_block" })
+                named(if copper {
+                    "raw_copper_block"
+                } else {
+                    "raw_iron_block"
+                })
             } else if copper {
-                if y < 0 { p.copper.1 } else { p.copper.0 }
+                if y < 0 {
+                    p.copper.1
+                } else {
+                    p.copper.0
+                }
             } else {
                 p.iron.1
             });
@@ -342,47 +445,278 @@ impl Vanilla {
     /// Les gisements du jeu (« OrePlacements »).
     fn deposits(&self, p: &Palette) -> Vec<Deposit> {
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.stone);
-        let d = |salt, count, rarity, height, size, discard, what, place| Deposit { salt, count, rarity, height, size, discard, what, place };
+        let d = |salt, count, rarity, height, size, discard, what, place| Deposit {
+            salt,
+            count,
+            rarity,
+            height,
+            size,
+            discard,
+            what,
+            place,
+        };
         use Height::*;
         use What::*;
         use Where::*;
         vec![
             d(1, 7, 0, Uniform(0, 160), 33, 0.0, Rock(p.dirt), Everywhere),
-            d(2, 14, 0, Uniform(MIN_Y, MAX_Y), 33, 0.0, Rock(p.gravel), Everywhere),
-            d(3, 1, 6, Uniform(64, 128), 64, 0.0, Rock(p.granite), Everywhere),
-            d(4, 2, 0, Uniform(0, 60), 64, 0.0, Rock(p.granite), Everywhere),
-            d(5, 1, 6, Uniform(64, 128), 64, 0.0, Rock(p.diorite), Everywhere),
-            d(6, 2, 0, Uniform(0, 60), 64, 0.0, Rock(p.diorite), Everywhere),
-            d(7, 1, 6, Uniform(64, 128), 64, 0.0, Rock(p.andesite), Everywhere),
-            d(8, 2, 0, Uniform(0, 60), 64, 0.0, Rock(p.andesite), Everywhere),
-            d(9, 2, 0, Uniform(MIN_Y, 0), 64, 0.0, Rock(p.tuff), Everywhere),
-            d(10, 30, 0, Uniform(136, MAX_Y), 17, 0.0, Ore(p.coal), Everywhere),
-            d(11, 20, 0, Triangle(0, 192), 17, 0.5, Ore(p.coal), Everywhere),
-            d(12, 90, 0, Triangle(80, 384), 9, 0.0, Ore(p.iron), Everywhere),
-            d(13, 10, 0, Triangle(-24, 56), 9, 0.0, Ore(p.iron), Everywhere),
-            d(14, 10, 0, Uniform(MIN_Y, 72), 4, 0.0, Ore(p.iron), Everywhere),
+            d(
+                2,
+                14,
+                0,
+                Uniform(MIN_Y, MAX_Y),
+                33,
+                0.0,
+                Rock(p.gravel),
+                Everywhere,
+            ),
+            d(
+                3,
+                1,
+                6,
+                Uniform(64, 128),
+                64,
+                0.0,
+                Rock(p.granite),
+                Everywhere,
+            ),
+            d(
+                4,
+                2,
+                0,
+                Uniform(0, 60),
+                64,
+                0.0,
+                Rock(p.granite),
+                Everywhere,
+            ),
+            d(
+                5,
+                1,
+                6,
+                Uniform(64, 128),
+                64,
+                0.0,
+                Rock(p.diorite),
+                Everywhere,
+            ),
+            d(
+                6,
+                2,
+                0,
+                Uniform(0, 60),
+                64,
+                0.0,
+                Rock(p.diorite),
+                Everywhere,
+            ),
+            d(
+                7,
+                1,
+                6,
+                Uniform(64, 128),
+                64,
+                0.0,
+                Rock(p.andesite),
+                Everywhere,
+            ),
+            d(
+                8,
+                2,
+                0,
+                Uniform(0, 60),
+                64,
+                0.0,
+                Rock(p.andesite),
+                Everywhere,
+            ),
+            d(
+                9,
+                2,
+                0,
+                Uniform(MIN_Y, 0),
+                64,
+                0.0,
+                Rock(p.tuff),
+                Everywhere,
+            ),
+            d(
+                10,
+                30,
+                0,
+                Uniform(136, MAX_Y),
+                17,
+                0.0,
+                Ore(p.coal),
+                Everywhere,
+            ),
+            d(
+                11,
+                20,
+                0,
+                Triangle(0, 192),
+                17,
+                0.5,
+                Ore(p.coal),
+                Everywhere,
+            ),
+            d(
+                12,
+                90,
+                0,
+                Triangle(80, 384),
+                9,
+                0.0,
+                Ore(p.iron),
+                Everywhere,
+            ),
+            d(
+                13,
+                10,
+                0,
+                Triangle(-24, 56),
+                9,
+                0.0,
+                Ore(p.iron),
+                Everywhere,
+            ),
+            d(
+                14,
+                10,
+                0,
+                Uniform(MIN_Y, 72),
+                4,
+                0.0,
+                Ore(p.iron),
+                Everywhere,
+            ),
             d(15, 4, 0, Triangle(-64, 32), 9, 0.5, Ore(p.gold), Everywhere),
             d(16, 1, 2, Uniform(-64, -48), 9, 0.5, Ore(p.gold), Everywhere),
             d(17, 50, 0, Uniform(32, 256), 9, 0.0, Ore(p.gold), Badlands),
-            d(18, 4, 0, Uniform(MIN_Y, 15), 8, 0.0, Ore(p.redstone), Everywhere),
-            d(19, 8, 0, Triangle(-96, -32), 8, 0.0, Ore(p.redstone), Everywhere),
-            d(20, 7, 0, Triangle(-144, 16), 4, 0.5, Ore(p.diamond), Everywhere),
-            d(21, 1, 9, Triangle(-144, 16), 12, 0.7, Ore(p.diamond), Everywhere),
-            d(22, 4, 0, Triangle(-144, 16), 8, 1.0, Ore(p.diamond), Everywhere),
-            d(23, 2, 0, Triangle(-32, 32), 7, 0.0, Ore(p.lapis), Everywhere),
-            d(24, 4, 0, Uniform(MIN_Y, 64), 7, 1.0, Ore(p.lapis), Everywhere),
-            d(25, 16, 0, Triangle(-16, 112), 10, 0.0, Ore(p.copper), Everywhere),
-            d(26, 16, 0, Triangle(-16, 112), 20, 0.0, Ore(p.copper), DripstoneCaves),
-            d(27, 100, 0, Triangle(-16, 480), 3, 0.0, Ore((named("emerald_ore"), named("deepslate_emerald_ore"))), Mountains),
+            d(
+                18,
+                4,
+                0,
+                Uniform(MIN_Y, 15),
+                8,
+                0.0,
+                Ore(p.redstone),
+                Everywhere,
+            ),
+            d(
+                19,
+                8,
+                0,
+                Triangle(-96, -32),
+                8,
+                0.0,
+                Ore(p.redstone),
+                Everywhere,
+            ),
+            d(
+                20,
+                7,
+                0,
+                Triangle(-144, 16),
+                4,
+                0.5,
+                Ore(p.diamond),
+                Everywhere,
+            ),
+            d(
+                21,
+                1,
+                9,
+                Triangle(-144, 16),
+                12,
+                0.7,
+                Ore(p.diamond),
+                Everywhere,
+            ),
+            d(
+                22,
+                4,
+                0,
+                Triangle(-144, 16),
+                8,
+                1.0,
+                Ore(p.diamond),
+                Everywhere,
+            ),
+            d(
+                23,
+                2,
+                0,
+                Triangle(-32, 32),
+                7,
+                0.0,
+                Ore(p.lapis),
+                Everywhere,
+            ),
+            d(
+                24,
+                4,
+                0,
+                Uniform(MIN_Y, 64),
+                7,
+                1.0,
+                Ore(p.lapis),
+                Everywhere,
+            ),
+            d(
+                25,
+                16,
+                0,
+                Triangle(-16, 112),
+                10,
+                0.0,
+                Ore(p.copper),
+                Everywhere,
+            ),
+            d(
+                26,
+                16,
+                0,
+                Triangle(-16, 112),
+                20,
+                0.0,
+                Ore(p.copper),
+                DripstoneCaves,
+            ),
+            d(
+                27,
+                100,
+                0,
+                Triangle(-16, 480),
+                3,
+                0.0,
+                Ore((named("emerald_ore"), named("deepslate_emerald_ore"))),
+                Mountains,
+            ),
         ]
     }
 
     /// Pose les gisements qui touchent ce chunk (y compris ceux nés dans les chunks voisins).
-    pub(super) fn deposit_ores(&self, p: &Palette, blocks: &mut [u32], at: &dyn Fn(usize, usize, i32) -> usize, cx: i32, cz: i32, highest: i32) {
+    pub(super) fn deposit_ores(
+        &self,
+        p: &Palette,
+        blocks: &mut [u32],
+        at: &dyn Fn(usize, usize, i32) -> usize,
+        cx: i32,
+        cz: i32,
+        highest: i32,
+    ) {
         let (bx, bz) = (cx * 16, cz * 16);
         let stones = [p.stone, p.granite, p.diorite, p.andesite];
         let deep = [p.deepslate, p.tuff];
-        let rocks = [p.stone, p.deepslate, p.granite, p.diorite, p.andesite, p.tuff];
+        let rocks = [
+            p.stone,
+            p.deepslate,
+            p.granite,
+            p.diorite,
+            p.andesite,
+            p.tuff,
+        ];
         let deposits = self.deposits(p);
         let mut biomes: HashMap<(i32, i32), B> = HashMap::new();
         for dep in &deposits {
@@ -393,11 +727,29 @@ impl Vanilla {
                         continue;
                     }
                     if dep.place != Where::Everywhere {
-                        let center = *biomes.entry((ocx, ocz)).or_insert_with(|| self.surface_biome_at(ocx * 16 + 8, ocz * 16 + 8));
+                        let center = *biomes
+                            .entry((ocx, ocz))
+                            .or_insert_with(|| self.surface_biome_at(ocx * 16 + 8, ocz * 16 + 8));
                         let ok = match dep.place {
-                            Where::Mountains => matches!(center, B::WindsweptHills | B::WindsweptGravellyHills | B::WindsweptForest | B::JaggedPeaks | B::FrozenPeaks | B::StonyPeaks | B::Meadow | B::Grove | B::SnowySlopes | B::CherryGrove),
+                            Where::Mountains => matches!(
+                                center,
+                                B::WindsweptHills
+                                    | B::WindsweptGravellyHills
+                                    | B::WindsweptForest
+                                    | B::JaggedPeaks
+                                    | B::FrozenPeaks
+                                    | B::StonyPeaks
+                                    | B::Meadow
+                                    | B::Grove
+                                    | B::SnowySlopes
+                                    | B::CherryGrove
+                            ),
                             Where::Badlands => center.badlands(),
-                            Where::DripstoneCaves => self.blended_climate(ocx * 16 + 8, ocz * 16 + 8).continentalness > super::DRIPSTONE_CONTINENTALNESS,
+                            Where::DripstoneCaves => {
+                                self.blended_climate(ocx * 16 + 8, ocz * 16 + 8)
+                                    .continentalness
+                                    > super::DRIPSTONE_CONTINENTALNESS
+                            }
                             Where::Everywhere => true,
                         };
                         if !ok {
@@ -405,12 +757,21 @@ impl Vanilla {
                         }
                     }
                     for _ in 0..dep.count {
-                        let (ox, oz) = (ocx * 16 + rng.below(16) as i32, ocz * 16 + rng.below(16) as i32);
+                        let (ox, oz) = (
+                            ocx * 16 + rng.below(16) as i32,
+                            ocz * 16 + rng.below(16) as i32,
+                        );
                         let oy = dep.height.sample(&mut rng);
                         let mut shape = Rng::new(rng.next());
                         // Trop loin de ce chunk, ou au-dessus de toute sa roche : rien à faire ici
                         let reach = dep.size as i32 / 8 + 4;
-                        if !(MIN_Y..=MAX_Y).contains(&oy) || oy - reach > highest || ox + reach < bx || ox - reach > bx + 15 || oz + reach < bz || oz - reach > bz + 15 {
+                        if !(MIN_Y..=MAX_Y).contains(&oy)
+                            || oy - reach > highest
+                            || ox + reach < bx
+                            || ox - reach > bx + 15
+                            || oz + reach < bz
+                            || oz - reach > bz + 15
+                        {
                             continue;
                         }
                         // Forme du gisement (« OreFeature ») : une suite de boules le long d'un segment
@@ -419,15 +780,27 @@ impl Vanilla {
                         let g = size / 8.0;
                         let (x0, x1) = (ox as f64 + f.sin() * g, ox as f64 - f.sin() * g);
                         let (z0, z1) = (oz as f64 + f.cos() * g, oz as f64 - f.cos() * g);
-                        let (y0, y1) = ((oy + shape.below(3) as i32 - 2) as f64, (oy + shape.below(3) as i32 - 2) as f64);
+                        let (y0, y1) = (
+                            (oy + shape.below(3) as i32 - 2) as f64,
+                            (oy + shape.below(3) as i32 - 2) as f64,
+                        );
                         for n in 0..dep.size {
                             let t = n as f64 / size;
                             let (px, py, pz) = (lerp(t, x0, x1), lerp(t, y0, y1), lerp(t, z0, z1));
                             let q = shape.unit() * size / 16.0;
                             let r = (((PI * t).sin() + 1.0) * q + 1.0) / 2.0;
-                            let (lx0, lx1) = (((px - r).floor() as i32).max(bx), ((px + r).floor() as i32).min(bx + 15));
-                            let (lz0, lz1) = (((pz - r).floor() as i32).max(bz), ((pz + r).floor() as i32).min(bz + 15));
-                            let (ly0, ly1) = (((py - r).floor() as i32).max(MIN_Y + 1), ((py + r).floor() as i32).min(MAX_Y));
+                            let (lx0, lx1) = (
+                                ((px - r).floor() as i32).max(bx),
+                                ((px + r).floor() as i32).min(bx + 15),
+                            );
+                            let (lz0, lz1) = (
+                                ((pz - r).floor() as i32).max(bz),
+                                ((pz + r).floor() as i32).min(bz + 15),
+                            );
+                            let (ly0, ly1) = (
+                                ((py - r).floor() as i32).max(MIN_Y + 1),
+                                ((py + r).floor() as i32).min(MAX_Y),
+                            );
                             for wx in lx0..=lx1 {
                                 let dx = (wx as f64 + 0.5 - px) / r;
                                 for wz in lz0..=lz1 {
@@ -449,7 +822,11 @@ impl Vanilla {
                                             What::Ore((_, d)) if deep.contains(&here) => d,
                                             _ => continue,
                                         };
-                                        if dep.discard > 0.0 && chance(self.seed, wx, wy, wz, 1100 + dep.salt) < dep.discard && touches_air(blocks, at, p, lx, wy, lz) {
+                                        if dep.discard > 0.0
+                                            && chance(self.seed, wx, wy, wz, 1100 + dep.salt)
+                                                < dep.discard
+                                            && touches_air(blocks, at, p, lx, wy, lz)
+                                        {
                                             continue;
                                         }
                                         blocks[i] = block;
@@ -465,7 +842,14 @@ impl Vanilla {
 }
 
 /// Ce bloc touche-t-il de l'air (ou un liquide) ? Hors du chunk : supposé plein.
-fn touches_air(blocks: &[u32], at: &dyn Fn(usize, usize, i32) -> usize, p: &Palette, x: usize, y: i32, z: usize) -> bool {
+fn touches_air(
+    blocks: &[u32],
+    at: &dyn Fn(usize, usize, i32) -> usize,
+    p: &Palette,
+    x: usize,
+    y: i32,
+    z: usize,
+) -> bool {
     FACES.iter().any(|(dx, dy, dz, _)| {
         let (nx, ny, nz) = (x as i32 + dx, y + dy, z as i32 + dz);
         if !(0..16).contains(&nx) || !(0..16).contains(&nz) || !(MIN_Y..=MAX_Y).contains(&ny) {
@@ -507,25 +891,46 @@ impl Vanilla {
                 if rng.below(24) != 0 {
                     continue;
                 }
-                let (x, y, z) = (ocx * 16 + rng.below(16) as i32, MIN_Y + 6 + rng.below(89) as i32, ocz * 16 + rng.below(16) as i32);
+                let (x, y, z) = (
+                    ocx * 16 + rng.below(16) as i32,
+                    MIN_Y + 6 + rng.below(89) as i32,
+                    ocz * 16 + rng.below(16) as i32,
+                );
                 let top = self.column_top(x, z);
                 if y > top - 16 {
                     continue;
                 }
-                let open = [(0, 0, 0), (4, 0, 0), (-4, 0, 0), (0, 4, 0), (0, -4, 0), (0, 0, 4), (0, 0, -4)]
-                    .iter()
-                    .any(|(dx, dy, dz)| self.caves(x + dx, y + dy, z + dz, (top - y - dy) as f64) < 0.0);
+                let open = [
+                    (0, 0, 0),
+                    (4, 0, 0),
+                    (-4, 0, 0),
+                    (0, 4, 0),
+                    (0, -4, 0),
+                    (0, 0, 4),
+                    (0, 0, -4),
+                ]
+                .iter()
+                .any(|(dx, dy, dz)| {
+                    self.caves(x + dx, y + dy, z + dz, (top - y - dy) as f64) < 0.0
+                });
                 if open {
                     continue;
                 }
                 let n = 3 + rng.below(2);
                 let points = (0..n)
                     .map(|_| {
-                        let p = (x as f64 + rng.below(5) as f64 - 2.0, y as f64 + rng.below(5) as f64 - 2.0, z as f64 + rng.below(5) as f64 - 2.0);
+                        let p = (
+                            x as f64 + rng.below(5) as f64 - 2.0,
+                            y as f64 + rng.below(5) as f64 - 2.0,
+                            z as f64 + rng.below(5) as f64 - 2.0,
+                        );
                         (p, 1.0 + rng.below(2) as f64)
                     })
                     .collect();
-                out.push(Geode { points, center: (x, y, z) });
+                out.push(Geode {
+                    points,
+                    center: (x, y, z),
+                });
             }
         }
         out
@@ -535,7 +940,15 @@ impl Vanilla {
     fn geode_layer(&self, g: &Geode, x: i32, y: i32, z: i32) -> Layer {
         let (fx, fy, fz) = (x as f64, y as f64, z as f64);
         let r = self.under.geode.sample(fx, fy, fz) * 0.05;
-        let s: f64 = g.points.iter().map(|((px, py, pz), off)| 1.0 / (((fx - px).powi(2) + (fy - py).powi(2) + (fz - pz).powi(2)) + off).sqrt() + r).sum::<f64>() / g.points.len() as f64 * 3.0;
+        let s: f64 = g
+            .points
+            .iter()
+            .map(|((px, py, pz), off)| {
+                1.0 / (((fx - px).powi(2) + (fy - py).powi(2) + (fz - pz).powi(2)) + off).sqrt() + r
+            })
+            .sum::<f64>()
+            / g.points.len() as f64
+            * 3.0;
         let threshold = |layer: f64| 1.0 / layer.sqrt();
         if s >= threshold(GEODE_LAYERS[0]) {
             Layer::Hollow
@@ -556,11 +969,28 @@ impl Vanilla {
     }
 
     /// Pose les géodes qui touchent ce chunk.
-    pub(super) fn place_geodes(&self, p: &Palette, blocks: &mut [u32], at: &dyn Fn(usize, usize, i32) -> usize, cx: i32, cz: i32) {
+    pub(super) fn place_geodes(
+        &self,
+        p: &Palette,
+        blocks: &mut [u32],
+        at: &dyn Fn(usize, usize, i32) -> usize,
+        cx: i32,
+        cz: i32,
+    ) {
         let (bx, bz) = (cx * 16, cz * 16);
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.stone);
-        let (amethyst, budding, calcite, basalt) = (named("amethyst_block"), named("budding_amethyst"), named("calcite"), named("smooth_basalt"));
-        const BUDS: [&str; 4] = ["small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster"];
+        let (amethyst, budding, calcite, basalt) = (
+            named("amethyst_block"),
+            named("budding_amethyst"),
+            named("calcite"),
+            named("smooth_basalt"),
+        );
+        const BUDS: [&str; 4] = [
+            "small_amethyst_bud",
+            "medium_amethyst_bud",
+            "large_amethyst_bud",
+            "amethyst_cluster",
+        ];
         for g in self.geodes_near(cx, cz) {
             let (gx, gy, gz) = g.center;
             for x in (gx - 9).max(bx)..=(gx + 9).min(bx + 15) {
@@ -586,9 +1016,16 @@ impl Vanilla {
                                 let mut out = p.air;
                                 for (dx, dy, dz, face) in FACES {
                                     let (nx, ny, nz) = (x - dx, y - dy, z - dz);
-                                    if self.geode_layer(&g, nx, ny, nz) == Layer::Amethyst && self.budding(nx, ny, nz) && chance(self.seed, x, y, z, 962) < 0.35 {
-                                        let bud = BUDS[(chance(self.seed, x, y, z, 963) * 4.0) as usize % 4];
-                                        out = named(&format!("{}[minecraft:block_face={}]", bud, face));
+                                    if self.geode_layer(&g, nx, ny, nz) == Layer::Amethyst
+                                        && self.budding(nx, ny, nz)
+                                        && chance(self.seed, x, y, z, 962) < 0.35
+                                    {
+                                        let bud = BUDS
+                                            [(chance(self.seed, x, y, z, 963) * 4.0) as usize % 4];
+                                        out = named(&format!(
+                                            "{}[minecraft:block_face={}]",
+                                            bud, face
+                                        ));
                                         break;
                                     }
                                 }
@@ -635,7 +1072,8 @@ impl Ravines {
             if dy <= -0.7 || dx * dx + dz * dz >= 1.0 {
                 return false;
             }
-            let w = self.widths[c.ravine][((y - MIN_Y) as usize).min(self.widths[c.ravine].len() - 1)];
+            let w =
+                self.widths[c.ravine][((y - MIN_Y) as usize).min(self.widths[c.ravine].len() - 1)];
             (dx * dx + dz * dz) * w + dy * dy / 6.0 < 1.0
         })
     }
@@ -650,7 +1088,10 @@ impl Vanilla {
     /// Ravins qui touchent ce chunk.
     pub(crate) fn ravines(&self, cx: i32, cz: i32) -> Ravines {
         let (bx, bz) = (cx * 16, cz * 16);
-        let mut out = Ravines { cuts: Vec::new(), widths: Vec::new() };
+        let mut out = Ravines {
+            cuts: Vec::new(),
+            widths: Vec::new(),
+        };
         for ocx in cx - RAVINE_RANGE..=cx + RAVINE_RANGE {
             for ocz in cz - RAVINE_RANGE..=cz + RAVINE_RANGE {
                 let mut rng = Rng::new(mix(self.seed, ocx as i64, ocz as i64, 950));
@@ -658,7 +1099,11 @@ impl Vanilla {
                     continue;
                 }
                 let index = out.widths.len();
-                let (mut x, mut y, mut z) = ((ocx * 16 + rng.below(16) as i32) as f64, (10 + rng.below(58) as i32) as f64, (ocz * 16 + rng.below(16) as i32) as f64);
+                let (mut x, mut y, mut z) = (
+                    (ocx * 16 + rng.below(16) as i32) as f64,
+                    (10 + rng.below(58) as i32) as f64,
+                    (ocz * 16 + rng.below(16) as i32) as f64,
+                );
                 let mut yaw = rng.unit() * PI * 2.0;
                 let mut pitch = (rng.unit() - 0.5) * 2.0 / 8.0;
                 let thickness = (rng.unit() * 2.0 + rng.unit()) * 2.0;
@@ -693,10 +1138,21 @@ impl Vanilla {
                     if rng.below(4) == 0 {
                         continue;
                     }
-                    if x + r < bx as f64 || x - r > (bx + 16) as f64 || z + r < bz as f64 || z - r > (bz + 16) as f64 {
+                    if x + r < bx as f64
+                        || x - r > (bx + 16) as f64
+                        || z + r < bz as f64
+                        || z - r > (bz + 16) as f64
+                    {
                         continue;
                     }
-                    out.cuts.push(Cut { x, y, z, r, h, ravine: index });
+                    out.cuts.push(Cut {
+                        x,
+                        y,
+                        z,
+                        r,
+                        h,
+                        ravine: index,
+                    });
                 }
             }
         }
@@ -704,13 +1160,28 @@ impl Vanilla {
     }
 
     /// Creuse les ravins de ce chunk ; rend vrai pour les colonnes dont le sol a été entaillé.
-    pub(super) fn carve_ravines(&self, p: &Palette, blocks: &mut [u32], at: &dyn Fn(usize, usize, i32) -> usize, cx: i32, cz: i32, aquifer: &mut Aquifer, ravines: &Ravines) -> bool {
+    pub(super) fn carve_ravines(
+        &self,
+        p: &Palette,
+        blocks: &mut [u32],
+        at: &dyn Fn(usize, usize, i32) -> usize,
+        cx: i32,
+        cz: i32,
+        aquifer: &mut Aquifer,
+        ravines: &Ravines,
+    ) -> bool {
         let (bx, bz) = (cx * 16, cz * 16);
         let mut any = false;
         for c in &ravines.cuts {
-            for x in ((c.x - c.r).floor() as i32).max(bx)..=((c.x + c.r).floor() as i32).min(bx + 15) {
-                for z in ((c.z - c.r).floor() as i32).max(bz)..=((c.z + c.r).floor() as i32).min(bz + 15) {
-                    for y in ((c.y - c.h).floor() as i32).max(MIN_Y + 1)..=((c.y + c.h).floor() as i32).min(MAX_Y) {
+            for x in
+                ((c.x - c.r).floor() as i32).max(bx)..=((c.x + c.r).floor() as i32).min(bx + 15)
+            {
+                for z in
+                    ((c.z - c.r).floor() as i32).max(bz)..=((c.z + c.r).floor() as i32).min(bz + 15)
+                {
+                    for y in ((c.y - c.h).floor() as i32).max(MIN_Y + 1)
+                        ..=((c.y + c.h).floor() as i32).min(MAX_Y)
+                    {
                         let dx = (x as f64 + 0.5 - c.x) / c.r;
                         let dz = (z as f64 + 0.5 - c.z) / c.r;
                         let dy = (y as f64 + 0.5 - c.y) / c.h;
@@ -727,10 +1198,16 @@ impl Vanilla {
                             continue;
                         }
                         // (pas de trou dans le fond de la mer ou d'une rivière : l'eau au-dessus resterait suspendue)
-                        if y < MAX_Y && blocks[at((x - bx) as usize, (z - bz) as usize, y + 1)] == p.water {
+                        if y < MAX_Y
+                            && blocks[at((x - bx) as usize, (z - bz) as usize, y + 1)] == p.water
+                        {
                             continue;
                         }
-                        let fill = if y <= MIN_Y + 8 { Fill::Lava } else { aquifer.fill(x, y, z) };
+                        let fill = if y <= MIN_Y + 8 {
+                            Fill::Lava
+                        } else {
+                            aquifer.fill(x, y, z)
+                        };
                         blocks[i] = match fill {
                             Fill::Air => p.air,
                             Fill::Water => p.water,
@@ -751,7 +1228,16 @@ impl Vanilla {
 impl Vanilla {
     /// Garnit les grottes selon leur biome souterrain. `tops` : sol de chaque colonne,
     /// `climates` : climat de chaque colonne (x * 16 + z).
-    pub(super) fn decorate_caves(&self, p: &Palette, blocks: &mut [u32], at: &dyn Fn(usize, usize, i32) -> usize, cx: i32, cz: i32, tops: &[[i32; 16]; 16], climates: &[super::Climate]) {
+    pub(super) fn decorate_caves(
+        &self,
+        p: &Palette,
+        blocks: &mut [u32],
+        at: &dyn Fn(usize, usize, i32) -> usize,
+        cx: i32,
+        cz: i32,
+        tops: &[[i32; 16]; 16],
+        climates: &[super::Climate],
+    ) {
         let (bx, bz) = (cx * 16, cz * 16);
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.air);
         let solid = |b: u32| b != p.air && b != p.water && b != p.lava;
@@ -782,7 +1268,10 @@ impl Vanilla {
                     let mut walls = 0;
                     for (dx, dz, bit) in [(0i32, 1i32, 4), (-1, 0, 8), (0, -1, 16), (1, 0, 32)] {
                         let (nx, nz) = (x as i32 + dx, z as i32 + dz);
-                        if (0..16).contains(&nx) && (0..16).contains(&nz) && solid(blocks[at(nx as usize, nz as usize, y)]) {
+                        if (0..16).contains(&nx)
+                            && (0..16).contains(&nz)
+                            && solid(blocks[at(nx as usize, nz as usize, y)])
+                        {
                             walls |= bit;
                         }
                     }
@@ -791,18 +1280,39 @@ impl Vanilla {
                     }
                     let mut below = 0;
                     if ceiling {
-                        while below < 12 && y - below - 1 > MIN_Y && blocks[at(x, z, y - below - 1)] == p.air {
+                        while below < 12
+                            && y - below - 1 > MIN_Y
+                            && blocks[at(x, z, y - below - 1)] == p.air
+                        {
                             below += 1;
                         }
                     }
-                    spots.push(Spot { x, z, y, floor, ceiling, walls, below, biome: self.biome_at(c, y, top) });
+                    spots.push(Spot {
+                        x,
+                        z,
+                        y,
+                        floor,
+                        ceiling,
+                        walls,
+                        below,
+                        biome: self.biome_at(c, y, top),
+                    });
                 }
             }
         }
         let (moss, carpet, grass) = (named("moss_block"), named("moss_carpet"), p.short_grass);
-        let (vines, vines_berries, vines_tip_berries) = (named("cave_vines"), named("cave_vines_body_with_berries"), named("cave_vines_head_with_berries"));
+        let (vines, vines_berries, vines_tip_berries) = (
+            named("cave_vines"),
+            named("cave_vines_body_with_berries"),
+            named("cave_vines_head_with_berries"),
+        );
         let dripstone = named("dripstone_block");
-        let pointed = |thickness: &str, hanging: bool| named(&format!("pointed_dripstone[dripstone_thickness={},hanging={}]", thickness, hanging as u8));
+        let pointed = |thickness: &str, hanging: bool| {
+            named(&format!(
+                "pointed_dripstone[dripstone_thickness={},hanging={}]",
+                thickness, hanging as u8
+            ))
+        };
         let sculk = named("sculk");
         let rock_like = |b: u32| solid(b) && b != p.bedrock;
         for s in spots {
@@ -811,12 +1321,32 @@ impl Vanilla {
             if blocks[i] != p.air {
                 continue;
             }
-            let patch = self.under.decor.sample(wx as f64, y as f64 * 1.5, wz as f64);
+            let patch = self
+                .under
+                .decor
+                .sample(wx as f64, y as f64 * 1.5, wz as f64);
             let roll = chance(self.seed, wx, y, wz, 970);
             match s.biome {
                 B::LushCaves => {
                     if s.floor && rock_like(blocks[at(s.x, s.z, y - 1)]) {
-                        let pool = patch < -0.45 && y - 2 > MIN_Y && s.x > 0 && s.x < 15 && s.z > 0 && s.z < 15 && [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| rock_like(blocks[at((s.x as i32 + dx) as usize, (s.z as i32 + dz) as usize, y - 1)])) && rock_like(blocks[at(s.x, s.z, y - 2)]);
+                        let pool = patch < -0.45
+                            && y - 2 > MIN_Y
+                            && s.x > 0
+                            && s.x < 15
+                            && s.z > 0
+                            && s.z < 15
+                            && [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)]
+                                .iter()
+                                .all(|(dx, dz)| {
+                                    rock_like(
+                                        blocks[at(
+                                            (s.x as i32 + dx) as usize,
+                                            (s.z as i32 + dz) as usize,
+                                            y - 1,
+                                        )],
+                                    )
+                                })
+                            && rock_like(blocks[at(s.x, s.z, y - 2)]);
                         if pool {
                             // Mare d'argile : de l'eau dans le sol, de l'argile tout autour
                             blocks[at(s.x, s.z, y - 1)] = p.water;
@@ -825,7 +1355,11 @@ impl Vanilla {
                         }
                         if patch > -0.3 {
                             blocks[at(s.x, s.z, y - 1)] = moss;
-                            let free = (1..=4).take_while(|d| y + d <= MAX_Y && blocks[at(s.x, s.z, y + d - 1)] == p.air).count() as i32;
+                            let free = (1..=4)
+                                .take_while(|d| {
+                                    y + d <= MAX_Y && blocks[at(s.x, s.z, y + d - 1)] == p.air
+                                })
+                                .count() as i32;
                             blocks[i] = if roll < 0.25 {
                                 carpet
                             } else if roll < 0.55 {
@@ -836,14 +1370,19 @@ impl Vanilla {
                                 named("flowering_azalea")
                             } else if roll < 0.64 && free >= 3 {
                                 // Grande dendrelle : une tige, une feuille au sommet
-                                let stem = 1 + (chance(self.seed, wx, y, wz, 971) * (free - 1).min(3) as f64) as i32;
+                                let stem = 1
+                                    + (chance(self.seed, wx, y, wz, 971) * (free - 1).min(3) as f64)
+                                        as i32;
                                 for d in 0..stem {
-                                    blocks[at(s.x, s.z, y + d)] = named("big_dripleaf[big_dripleaf_head=0]");
+                                    blocks[at(s.x, s.z, y + d)] =
+                                        named("big_dripleaf[big_dripleaf_head=0]");
                                 }
-                                blocks[at(s.x, s.z, y + stem)] = named("big_dripleaf[big_dripleaf_head=1]");
+                                blocks[at(s.x, s.z, y + stem)] =
+                                    named("big_dripleaf[big_dripleaf_head=1]");
                                 continue;
                             } else if roll < 0.66 && free >= 2 {
-                                blocks[at(s.x, s.z, y + 1)] = named("small_dripleaf_block[upper_block_bit=1]");
+                                blocks[at(s.x, s.z, y + 1)] =
+                                    named("small_dripleaf_block[upper_block_bit=1]");
                                 named("small_dripleaf_block[upper_block_bit=0]")
                             } else {
                                 p.air
@@ -876,8 +1415,16 @@ impl Vanilla {
                     if s.floor && rock_like(blocks[at(s.x, s.z, y - 1)]) && patch > -0.15 {
                         blocks[at(s.x, s.z, y - 1)] = dripstone;
                         if roll < 0.12 {
-                            let free = (0..6).take_while(|d| y + d < MAX_Y && blocks[at(s.x, s.z, y + d)] == p.air && blocks[at(s.x, s.z, y + d + 1)] == p.air).count() as i32;
-                            let len = (1 + (chance(self.seed, wx, y, wz, 974) * 4.0) as i32).min(free / 2).max(0);
+                            let free = (0..6)
+                                .take_while(|d| {
+                                    y + d < MAX_Y
+                                        && blocks[at(s.x, s.z, y + d)] == p.air
+                                        && blocks[at(s.x, s.z, y + d + 1)] == p.air
+                                })
+                                .count() as i32;
+                            let len = (1 + (chance(self.seed, wx, y, wz, 974) * 4.0) as i32)
+                                .min(free / 2)
+                                .max(0);
                             for (d, b) in dripstone_column(len).into_iter().enumerate() {
                                 blocks[at(s.x, s.z, y + d as i32)] = pointed(b, false);
                             }
@@ -885,7 +1432,9 @@ impl Vanilla {
                     } else if s.ceiling && rock_like(blocks[at(s.x, s.z, y + 1)]) && patch > -0.15 {
                         blocks[at(s.x, s.z, y + 1)] = dripstone;
                         if roll < 0.15 {
-                            let len = (1 + (chance(self.seed, wx, y, wz, 975) * 5.0) as i32).min(s.below / 2).max(1);
+                            let len = (1 + (chance(self.seed, wx, y, wz, 975) * 5.0) as i32)
+                                .min(s.below / 2)
+                                .max(1);
                             for (d, b) in dripstone_column(len).into_iter().enumerate() {
                                 blocks[at(s.x, s.z, y - d as i32)] = pointed(b, true);
                             }
@@ -922,12 +1471,16 @@ impl Vanilla {
                         let bits = if s.ceiling {
                             2
                         } else if s.walls != 0 {
-                            [4, 8, 16, 32].into_iter().find(|b| s.walls & b != 0).unwrap_or(0)
+                            [4, 8, 16, 32]
+                                .into_iter()
+                                .find(|b| s.walls & b != 0)
+                                .unwrap_or(0)
                         } else {
                             0
                         };
                         if bits != 0 {
-                            blocks[i] = named(&format!("glow_lichen[multi_face_direction_bits={}]", bits));
+                            blocks[i] =
+                                named(&format!("glow_lichen[multi_face_direction_bits={}]", bits));
                         }
                     }
                 }
@@ -957,19 +1510,29 @@ mod tests {
     use crate::world::generator::Column;
 
     fn palette() -> (crate::data::GameData, Palette) {
-        let data = crate::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let data = crate::data::GameData::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+        )
+        .unwrap();
         let p = Palette::new(&|n| data.state_from_spec(n));
         (data, p)
     }
 
     /// Nombre de blocs de chaque sorte (nom court) dans ces chunks, sous le sol.
-    fn census(data: &crate::data::GameData, columns: &[(Column, [[i32; 16]; 16])]) -> HashMap<String, usize> {
+    fn census(
+        data: &crate::data::GameData,
+        columns: &[(Column, [[i32; 16]; 16])],
+    ) -> HashMap<String, usize> {
         let mut out = HashMap::new();
         for (c, tops) in columns {
             for x in 0..16 {
                 for z in 0..16 {
                     for y in MIN_Y..tops[x][z] - 6 {
-                        let name = data.block_name(c.get(x, y, z)).unwrap_or("?").trim_start_matches("minecraft:").to_string();
+                        let name = data
+                            .block_name(c.get(x, y, z))
+                            .unwrap_or("?")
+                            .trim_start_matches("minecraft:")
+                            .to_string();
                         *out.entry(name).or_insert(0) += 1;
                     }
                 }
@@ -999,7 +1562,9 @@ mod tests {
     fn underground_has_the_game_features() {
         let (data, p) = palette();
         let v = Vanilla::new(42);
-        let list: Vec<(i32, i32)> = (0..64).map(|i| ((i % 8) * 5 - 20, (i / 8) * 5 - 20)).collect();
+        let list: Vec<(i32, i32)> = (0..64)
+            .map(|i| ((i % 8) * 5 - 20, (i / 8) * 5 - 20))
+            .collect();
         let n = census(&data, &chunks(&v, &p, &list));
         let get = |k: &str| *n.get(k).unwrap_or(&0);
         let mut sorted: Vec<_> = n.iter().collect();
@@ -1007,7 +1572,21 @@ mod tests {
         for (k, c) in sorted.iter().take(60) {
             println!("{:>9} {}", c, k);
         }
-        for ore in ["coal_ore", "iron_ore", "copper_ore", "deepslate_iron_ore", "deepslate_gold_ore", "deepslate_redstone_ore", "deepslate_diamond_ore", "deepslate_lapis_ore", "granite", "diorite", "andesite", "tuff", "gravel"] {
+        for ore in [
+            "coal_ore",
+            "iron_ore",
+            "copper_ore",
+            "deepslate_iron_ore",
+            "deepslate_gold_ore",
+            "deepslate_redstone_ore",
+            "deepslate_diamond_ore",
+            "deepslate_lapis_ore",
+            "granite",
+            "diorite",
+            "andesite",
+            "tuff",
+            "gravel",
+        ] {
             assert!(get(ore) > 0, "pas de {}", ore);
         }
         // Part des grottes noyées, sous la terre ferme seulement
@@ -1029,9 +1608,19 @@ mod tests {
                 }
             }
         }
-        println!("grottes sous la terre ferme : {} blocs d'eau, {} d'air", wet, dry);
-        assert!(get("water") > 1000, "pas de nappes d'eau : {}", get("water"));
-        assert!(get("raw_copper_block") + get("raw_iron_block") > 0, "pas de filon");
+        println!(
+            "grottes sous la terre ferme : {} blocs d'eau, {} d'air",
+            wet, dry
+        );
+        assert!(
+            get("water") > 1000,
+            "pas de nappes d'eau : {}",
+            get("water")
+        );
+        assert!(
+            get("raw_copper_block") + get("raw_iron_block") > 0,
+            "pas de filon"
+        );
         // Du diamant mais rare (de l'ordre de 4 par chunk dans le jeu, une partie fuit l'air)
         let diamonds = get("diamond_ore") + get("deepslate_diamond_ore");
         assert!(diamonds > 64 && diamonds < 64 * 30, "{} diamants", diamonds);
@@ -1043,7 +1632,12 @@ mod tests {
     fn underground_blocks_exist_in_the_game_data() {
         let (data, _) = palette();
         for spec in block_specs() {
-            assert!(data.state_from_spec(&format!("minecraft:{}", spec)).is_some(), "bloc inconnu des données du jeu : {}", spec);
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", spec))
+                    .is_some(),
+                "bloc inconnu des données du jeu : {}",
+                spec
+            );
         }
     }
 
@@ -1052,7 +1646,11 @@ mod tests {
     fn cave_biomes_are_decorated() {
         let (data, p) = palette();
         let v = Vanilla::new(42);
-        let want: [(B, &[&str]); 3] = [(B::LushCaves, &["moss_block", "cave_vines"]), (B::DripstoneCaves, &["dripstone_block", "pointed_dripstone"]), (B::DeepDark, &["sculk"])];
+        let want: [(B, &[&str]); 3] = [
+            (B::LushCaves, &["moss_block", "cave_vines"]),
+            (B::DripstoneCaves, &["dripstone_block", "pointed_dripstone"]),
+            (B::DeepDark, &["sculk"]),
+        ];
         for (biome, blocks) in want {
             let mut found = None;
             'search: for r in 0..100 {
@@ -1067,11 +1665,16 @@ mod tests {
                 }
             }
             let (cx, cz) = found.unwrap_or_else(|| panic!("pas de {:?}", biome));
-            let list: Vec<(i32, i32)> = (-3..=3).flat_map(|a| (-3..=3).map(move |b| (cx + a, cz + b))).collect();
+            let list: Vec<(i32, i32)> = (-3..=3)
+                .flat_map(|a| (-3..=3).map(move |b| (cx + a, cz + b)))
+                .collect();
             let n = census(&data, &chunks(&v, &p, &list));
             for b in blocks {
                 let count = *n.get(*b).unwrap_or(&0);
-                println!("{:?} autour du chunk {} {} : {} {}", biome, cx, cz, count, b);
+                println!(
+                    "{:?} autour du chunk {} {} : {} {}",
+                    biome, cx, cz, count, b
+                );
                 assert!(count > 0, "pas de {} dans {:?}", b, biome);
             }
         }
@@ -1085,7 +1688,11 @@ mod tests {
         let mut geode = None;
         'g: for cx in -20..20 {
             for cz in -20..20 {
-                if let Some(g) = v.geodes_near(cx, cz).into_iter().find(|g| g.center.0.div_euclid(16) == cx && g.center.2.div_euclid(16) == cz) {
+                if let Some(g) = v
+                    .geodes_near(cx, cz)
+                    .into_iter()
+                    .find(|g| g.center.0.div_euclid(16) == cx && g.center.2.div_euclid(16) == cz)
+                {
                     geode = Some((cx, cz, g.center));
                     break 'g;
                 }
@@ -1093,7 +1700,11 @@ mod tests {
         }
         let (cx, cz, (gx, gy, gz)) = geode.expect("aucune géode");
         let c = v.generate(&p, cx, cz);
-        let name = |c: &Column, x: i32, y: i32, z: i32| data.block_name(c.get(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)).unwrap_or("?").to_string();
+        let name = |c: &Column, x: i32, y: i32, z: i32| {
+            data.block_name(c.get(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize))
+                .unwrap_or("?")
+                .to_string()
+        };
         let mut seen = std::collections::HashSet::new();
         for x in (gx - 7).max(cx * 16)..=(gx + 7).min(cx * 16 + 15) {
             for z in (gz - 7).max(cz * 16)..=(gz + 7).min(cz * 16 + 15) {
@@ -1102,7 +1713,11 @@ mod tests {
                 }
             }
         }
-        for b in ["minecraft:amethyst_block", "minecraft:calcite", "minecraft:smooth_basalt"] {
+        for b in [
+            "minecraft:amethyst_block",
+            "minecraft:calcite",
+            "minecraft:smooth_basalt",
+        ] {
             assert!(seen.contains(b), "géode sans {} : {:?}", b, seen);
         }
         let mut ravine = None;
@@ -1146,9 +1761,26 @@ mod stats {
         hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
         cs.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let q = |v: &Vec<f64>, f: f64| v[(v.len() as f64 * f) as usize];
-        println!("humidité 50/80/90/95 : {:.2} {:.2} {:.2} {:.2}", q(&hs, 0.5), q(&hs, 0.8), q(&hs, 0.9), q(&hs, 0.95));
-        println!("continentalité 50/80/90/95 : {:.2} {:.2} {:.2} {:.2}", q(&cs, 0.5), q(&cs, 0.8), q(&cs, 0.9), q(&cs, 0.95));
-        println!("lush {:.1}% drip {:.1}% dark {:.1}%", lush as f64 * 100.0 / n as f64, drip as f64 * 100.0 / n as f64, dark as f64 * 100.0 / n as f64);
+        println!(
+            "humidité 50/80/90/95 : {:.2} {:.2} {:.2} {:.2}",
+            q(&hs, 0.5),
+            q(&hs, 0.8),
+            q(&hs, 0.9),
+            q(&hs, 0.95)
+        );
+        println!(
+            "continentalité 50/80/90/95 : {:.2} {:.2} {:.2} {:.2}",
+            q(&cs, 0.5),
+            q(&cs, 0.8),
+            q(&cs, 0.9),
+            q(&cs, 0.95)
+        );
+        println!(
+            "lush {:.1}% drip {:.1}% dark {:.1}%",
+            lush as f64 * 100.0 / n as f64,
+            drip as f64 * 100.0 / n as f64,
+            dark as f64 * 100.0 / n as f64
+        );
     }
 }
 #[cfg(test)]
@@ -1158,11 +1790,23 @@ mod picture {
     #[test]
     #[ignore]
     fn coupe() {
-        let data = crate::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let data = crate::data::GameData::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+        )
+        .unwrap();
         let p = Palette::new(&|n| data.state_from_spec(n));
-        let seed: u64 = std::env::var("COUPE_GRAINE").ok().and_then(|s| s.parse().ok()).unwrap_or(42);
-        let z: i32 = std::env::var("COUPE_Z").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
-        let x0: i32 = std::env::var("COUPE_X").ok().and_then(|s| s.parse().ok()).unwrap_or(-256);
+        let seed: u64 = std::env::var("COUPE_GRAINE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(42);
+        let z: i32 = std::env::var("COUPE_Z")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8);
+        let x0: i32 = std::env::var("COUPE_X")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(-256);
         let v = Vanilla::new(seed);
         let (w, h) = (512i32, (MAX_Y - MIN_Y + 1) - 100);
         let mut img = vec![0u8; (w * h * 3) as usize];
@@ -1174,7 +1818,10 @@ mod picture {
                     continue;
                 }
                 for y in MIN_Y..MIN_Y + h {
-                    let name = data.block_name(c.get(lx as usize, y, z.rem_euclid(16) as usize)).unwrap_or("?").trim_start_matches("minecraft:");
+                    let name = data
+                        .block_name(c.get(lx as usize, y, z.rem_euclid(16) as usize))
+                        .unwrap_or("?")
+                        .trim_start_matches("minecraft:");
                     let col: [u8; 3] = match name {
                         "air" => [200, 230, 255],
                         "water" => [40, 80, 220],
@@ -1189,7 +1836,9 @@ mod picture {
                         "moss_block" | "moss_carpet" => [80, 160, 40],
                         "dripstone_block" | "pointed_dripstone" => [160, 120, 90],
                         "sculk" | "sculk_vein" => [10, 40, 60],
-                        "calcite" | "amethyst_block" | "budding_amethyst" | "smooth_basalt" => [180, 80, 220],
+                        "calcite" | "amethyst_block" | "budding_amethyst" | "smooth_basalt" => {
+                            [180, 80, 220]
+                        }
                         "bedrock" => [0, 0, 0],
                         n if n.ends_with("_ore") || n.starts_with("raw_") => [255, 220, 0],
                         n if n.contains("leaves") || n.contains("log") => [20, 120, 20],

@@ -20,7 +20,10 @@ fn floats(values: &[f32]) -> Tag {
 fn actor(kind: &str, pos: (f32, f32, f32), yaw: f32, number: u32) -> Vec<(&'static str, Tag)> {
     vec![
         ("identifier", Tag::string(kind)),
-        ("definitions", Tag::List(8, vec![Tag::string(&format!("+{}", kind))])),
+        (
+            "definitions",
+            Tag::List(8, vec![Tag::string(&format!("+{}", kind))]),
+        ),
         ("UniqueID", Tag::Long(actor_unique_id(number))),
         ("Pos", floats(&[pos.0, pos.1, pos.2])),
         ("Rotation", floats(&[yaw, 0.0])),
@@ -74,10 +77,25 @@ pub(super) fn mob_nbt(r: &MobRecord, number: u32) -> Tag {
 }
 
 /// Un objet posé au sol.
-pub(super) fn item_nbt(name: &str, count: u8, damage: u16, pos: (f32, f32, f32), number: u32) -> Tag {
+pub(super) fn item_nbt(
+    name: &str,
+    count: u8,
+    damage: u16,
+    pos: (f32, f32, f32),
+    number: u32,
+) -> Tag {
     let mut t = actor("minecraft:item", pos, 0.0, number);
-    let stack = Tag::compound(vec![("Name", Tag::string(name)), ("Count", Tag::Byte(count as i8)), ("Damage", Tag::Short(damage as i16)), ("WasPickedUp", Tag::Byte(0))]);
-    t.extend([("Item", stack), ("Age", Tag::Short(0)), ("Health", Tag::Short(5))]);
+    let stack = Tag::compound(vec![
+        ("Name", Tag::string(name)),
+        ("Count", Tag::Byte(count as i8)),
+        ("Damage", Tag::Short(damage as i16)),
+        ("WasPickedUp", Tag::Byte(0)),
+    ]);
+    t.extend([
+        ("Item", stack),
+        ("Age", Tag::Short(0)),
+        ("Health", Tag::Short(5)),
+    ]);
     Tag::compound(t)
 }
 
@@ -92,7 +110,14 @@ impl Server {
     /// Tient à jour, dans la base du monde, la copie au format du jeu des entités des régions
     /// en mémoire. Un chunk n'est réécrit que si ses entités ont changé.
     pub(super) fn export_actors(&mut self, live: &HashMap<(i32, i32), Vec<MobRecord>>) {
-        let Some(store) = self.world.db_store().cloned().filter(|s| s.exports_actors()) else { return };
+        let Some(store) = self
+            .world
+            .db_store()
+            .cloned()
+            .filter(|s| s.exports_actors())
+        else {
+            return;
+        };
         // Tout ce qui se trouve dans chaque chunk : (description pour comparer, de quoi l'écrire)
         enum What {
             Mob(MobRecord),
@@ -102,24 +127,46 @@ impl Server {
         let mut found: HashMap<(i32, i32), Vec<(String, What)>> = HashMap::new();
         let regions: Vec<(i32, i32)> = self.mob_store.regions.keys().copied().collect();
         for r in &regions {
-            let stored = self.mob_store.regions.get(r).into_iter().flat_map(|region| region.chunks.values().flatten());
+            let stored = self
+                .mob_store
+                .regions
+                .get(r)
+                .into_iter()
+                .flat_map(|region| region.chunks.values().flatten());
             for record in stored.chain(live.get(r).into_iter().flatten()) {
-                found.entry(chunk_of(record.pos.0, record.pos.2)).or_default().push((record.to_json().to_json(), What::Mob(record.clone())));
+                found
+                    .entry(chunk_of(record.pos.0, record.pos.2))
+                    .or_default()
+                    .push((record.to_json().to_json(), What::Mob(record.clone())));
             }
         }
         let loaded = |pos: (f32, f32, f32)| regions.contains(&region_of(chunk_of(pos.0, pos.2)));
         if let Some(d) = &self.data {
             for g in self.ground.values().filter(|g| loaded(g.body.pos)) {
-                let Some(def) = d.item_by_id(g.item) else { continue };
+                let Some(def) = d.item_by_id(g.item) else {
+                    continue;
+                };
                 // (au dixième de bloc : un objet qui frémit au sol ne fait pas réécrire son chunk)
                 let p = g.body.pos;
-                let text = format!("objet {} {} {} {:.1} {:.1} {:.1}", def.name, g.count, g.damage, p.0, p.1, p.2);
-                found.entry(chunk_of(p.0, p.2)).or_default().push((text, What::Item(def.name.clone(), g.count, g.damage, p)));
+                let text = format!(
+                    "objet {} {} {} {:.1} {:.1} {:.1}",
+                    def.name, g.count, g.damage, p.0, p.1, p.2
+                );
+                found
+                    .entry(chunk_of(p.0, p.2))
+                    .or_default()
+                    .push((text, What::Item(def.name.clone(), g.count, g.damage, p)));
             }
         }
         for b in self.boats.values().filter(|b| loaded(b.pos)) {
-            let text = format!("bateau {} {:.1} {:.1} {:.1} {:.0}", b.wood, b.pos.0, b.pos.1, b.pos.2, b.yaw);
-            found.entry(chunk_of(b.pos.0, b.pos.2)).or_default().push((text, What::Boat(b.wood, b.pos, b.yaw)));
+            let text = format!(
+                "bateau {} {:.1} {:.1} {:.1} {:.0}",
+                b.wood, b.pos.0, b.pos.1, b.pos.2, b.yaw
+            );
+            found
+                .entry(chunk_of(b.pos.0, b.pos.2))
+                .or_default()
+                .push((text, What::Boat(b.wood, b.pos, b.yaw)));
         }
         // Première fois pour une région depuis le démarrage : ses chunks qui portent encore des
         // entités d'un précédent lancement sont à revoir, même s'ils sont vides aujourd'hui.
@@ -132,7 +179,13 @@ impl Server {
             }
         }
         // Les chunks dont les entités ont disparu depuis le dernier passage
-        let gone: Vec<(i32, i32)> = self.mob_store.exported.keys().filter(|c| regions.contains(&region_of(**c)) && !found.contains_key(*c)).copied().collect();
+        let gone: Vec<(i32, i32)> = self
+            .mob_store
+            .exported
+            .keys()
+            .filter(|c| regions.contains(&region_of(**c)) && !found.contains_key(*c))
+            .copied()
+            .collect();
         for chunk in gone {
             found.insert(chunk, Vec::new());
         }
@@ -140,7 +193,11 @@ impl Server {
         let busy: std::collections::HashSet<(i32, i32)> = found.keys().copied().collect();
         for (chunk, mut list) in found {
             list.sort_by(|a, b| a.0.cmp(&b.0));
-            let mark = list.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, (text, _)| text.bytes().chain([0]).fold(h, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)));
+            let mark = list.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, (text, _)| {
+                text.bytes()
+                    .chain([0])
+                    .fold(h, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+            });
             if self.mob_store.exported.get(&chunk) == Some(&mark) {
                 continue;
             }
@@ -151,7 +208,9 @@ impl Server {
                     let number = store.reserve_actors(1);
                     let tag = match what {
                         What::Mob(r) => mob_nbt(r, number),
-                        What::Item(name, count, damage, pos) => item_nbt(name, *count, *damage, *pos, number),
+                        What::Item(name, count, damage, pos) => {
+                            item_nbt(name, *count, *damage, *pos, number)
+                        }
                         What::Boat(wood, pos, yaw) => boat_nbt(*wood, *pos, *yaw, number),
                     };
                     (number, crate::nbt::write_le(&tag))
@@ -174,7 +233,10 @@ impl Server {
                     for cz in r.1 << 5..(r.1 + 1) << 5 {
                         if !busy.contains(&(cx, cz)) && store.has_actors(cx, cz) {
                             if let Err(e) = store.write_actors(cx, cz, &[]) {
-                                warn!("Entités du chunk {} {} non effacées de la base du monde : {}", cx, cz, e);
+                                warn!(
+                                    "Entités du chunk {} {} non effacées de la base du monde : {}",
+                                    cx, cz, e
+                                );
                             }
                         }
                     }
@@ -182,7 +244,10 @@ impl Server {
             }
             for (chunk, actors) in writes {
                 if let Err(e) = store.write_actors(chunk.0, chunk.1, &actors) {
-                    warn!("Entités du chunk {} {} non écrites dans la base du monde : {}", chunk.0, chunk.1, e);
+                    warn!(
+                        "Entités du chunk {} {} non écrites dans la base du monde : {}",
+                        chunk.0, chunk.1, e
+                    );
                 }
             }
         });

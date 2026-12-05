@@ -3,35 +3,35 @@
 //! Chaque sous-module est ré-exporté ici : le reste du serveur écrit `bedrock::play_status(…)`
 //! sans se soucier du fichier où le paquet est défini.
 
-mod ids;
+mod blocks;
+mod chat;
+mod chunk;
 mod codec;
+mod combat;
+mod debug;
+mod drops;
+mod ids;
+mod items;
 mod login;
+mod mobs;
 mod player;
 mod spawn;
-mod chunk;
-mod debug;
 mod state;
-mod chat;
-mod blocks;
-mod items;
-mod combat;
-mod drops;
-mod mobs;
 
-pub use ids::*;
+pub use blocks::*;
+pub use chat::*;
+pub use chunk::*;
 pub use codec::*;
+pub use combat::*;
+pub use debug::*;
+pub use drops::*;
+pub use ids::*;
+pub use items::*;
 pub use login::*;
+pub use mobs::*;
 pub use player::*;
 pub use spawn::*;
-pub use chunk::*;
-pub use debug::*;
 pub use state::*;
-pub use chat::*;
-pub use blocks::*;
-pub use items::*;
-pub use combat::*;
-pub use drops::*;
-pub use mobs::*;
 
 #[cfg(test)]
 mod tests {
@@ -55,7 +55,10 @@ mod tests {
             p.extend_from_slice(&v.to_le_bytes());
         }
         let i = read_input(&p).unwrap();
-        assert_eq!((i.pos, i.pitch, i.yaw, i.head_yaw), ((12.5, -58.38, -3.0), 10.0, 90.0, 90.0));
+        assert_eq!(
+            (i.pos, i.pitch, i.yaw, i.head_yaw),
+            ((12.5, -58.38, -3.0), 10.0, 90.0, 90.0)
+        );
         assert_eq!(read_input(&p[..19]), None);
         p[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
         assert_eq!(read_input(&p), None);
@@ -68,16 +71,29 @@ mod tests {
         let body = remove_actor(-3);
         for id in [ID_REMOVE_ACTOR, 300, 20_000] {
             let usual = encode_batch(&[(ID_MOVE_PLAYER, vec![1, 2]), (id, body.clone())], false);
-            let framed = encode_batch_with(&[(ID_MOVE_PLAYER, vec![1, 2])], &frame_packet(id, &body), false);
+            let framed = encode_batch_with(
+                &[(ID_MOVE_PLAYER, vec![1, 2])],
+                &frame_packet(id, &body),
+                false,
+            );
             assert_eq!(usual, framed);
         }
     }
 
     #[test]
     fn batch_of_several_packets() {
-        let b = encode_batch(&[(ID_MOVE_PLAYER, vec![1, 2]), (ID_REMOVE_ACTOR, remove_actor(-3))], true);
+        let b = encode_batch(
+            &[
+                (ID_MOVE_PLAYER, vec![1, 2]),
+                (ID_REMOVE_ACTOR, remove_actor(-3)),
+            ],
+            true,
+        );
         let pk = decode_batch(&b[1..], true, 1024).unwrap();
-        assert_eq!(pk, vec![(ID_MOVE_PLAYER, vec![1, 2]), (ID_REMOVE_ACTOR, vec![5])]);
+        assert_eq!(
+            pk,
+            vec![(ID_MOVE_PLAYER, vec![1, 2]), (ID_REMOVE_ACTOR, vec![5])]
+        );
     }
 
     #[test]

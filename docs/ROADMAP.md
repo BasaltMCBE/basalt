@@ -11,7 +11,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Compression des paquets
 - [x] Refus propre des clients trop anciens
 - [x] Nom du serveur dans la liste des serveurs
-- [x] Plusieurs versions du jeu en même temps (1.26.60 à la préversion 1.26.70)
+- [x] Plusieurs versions du jeu en même temps (1.26.60 à la préversion 1.26.70), et les versions publiées par bedrock-data sans nouvelle version de Basalt (`versions.max-protocol: auto`)
 - [x] Packs de ressources envoyés aux joueurs, chiffrés ou non (`resource_packs.yml`)
 - [ ] Packs de comportement (addons) : non prévus, la logique se fait dans les plugins
 - [ ] Transfert vers un autre serveur
@@ -64,7 +64,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Forteresses du Nether, vestiges de bastion et portails en ruine du Nether (/locate), fossiles du Nether
 - [x] Monuments océaniques, cabanes de sorcière, trésors enfouis, puits du désert, donjons
 - [x] Épaves, ruines océaniques, igloos, portails en ruine, fossiles et manoirs même sans les plans officiels
-- [ ] Lacs, aquifères, filons géants de fer et de cuivre
+- [x] Sous-sol des versions récentes : aquifères, filons de fer et de cuivre, minerais 1.18+, géodes, ravins, décor des grottes luxuriantes, de concrétions et du deep dark
+- [ ] Lacs de surface
 - [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 
 ## 4. Blocs et physique
@@ -82,16 +83,16 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Feu qui se propage, lave qui brûle, TNT
 - [x] Redstone : poudre, torches, répéteurs, comparateurs, leviers, boutons, plaques de pression, observateurs, lampes, portes, TNT, rails alimentés
 - [x] Pistons et pistons collants (sans animation, sans blocs de slime ni de miel, ils ne poussent pas les blocs à données)
-- [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil, rail détecteur, accord des blocs musicaux
+- [x] Rail détecteur, accord des blocs musicaux
+- [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
-- [x] Stalactites qui poussent, gouttent, tombent ; stalagmites ; colonnes de bulles
+- [x] Stalactites qui poussent, gouttent, tombent ; stalagmites ; colonnes de bulles (qui poussent objets et créatures)
 - [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
 - [x] Entonnoirs (transfert, ramassage, verrou), droppers, distributeurs (objets, TNT, seaux)
 - [ ] Distributeurs : flèches, boules de feu, poudre d'os, armures, bateaux et autres usages particuliers
-- [ ] Crafter : écran pas encore géré
 - [x] Bannières (au sol et au mur, couleur gardée) et têtes (sorte, orientation au sol)
 - [x] Motifs des bannières (métier à tisser), copie de bannière
 - [x] Hache (écorcer, gratter et décirer le cuivre), pelle (chemin, feu de camp éteint), rayon de miel (cire), cuivre qui s'oxyde
@@ -99,7 +100,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Livres écrits (livre et plume) ; lutrin : le livre s'y pose et se reprend
 - [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
 - [x] Magnétite (boussole de magnétite)
-- [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
+- [x] Générateurs d'épreuves (vagues de créatures, récompenses)
+- [ ] Coffres-forts (vault), sable et gravier suspects au pinceau
 
 ## 5. Joueur
 
@@ -133,7 +135,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
 - [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
 - [x] Table de cartographie (agrandir, copier, verrouiller, renommer), wagonnets à coffre, à entonnoir, à TNT, rail détecteur
-- [x] Sac (64 parts, vidé d'un clic dans le vide)
+- [x] Sac (64 parts, vidé d'un clic dans le vide, sac dans un sac)
+- [x] Copie d'un livre écrit et d'une carte à l'établi
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
@@ -144,7 +147,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Plugins à la PocketMine : `plugin.yml`, `src/`, `resources/`, `plugin_data/`, événements seulement
 - [x] Animaux dans les enclos des villages
 - [x] Autres créatures : abeille, allay, renard, ocelot, perroquet, panda, ours polaire, tortue, grenouille et têtard, chameau, tatou, renifleur, chauve-souris, calmars, poissons, dauphin, axolotl, golem de neige, marchand ambulant, évocateur, ravageur, squelette des marais, warden, piglins, hoglin, zoglin, arpenteur, cube de magma, endermite, chevaux squelette et zombie
-- [ ] Créatures encore absentes : gardien et gardien ancien, vex, breeze, shulker, creaking
+- [x] Gardien et gardien ancien, vex, breeze, shulker, creaking
 - [x] Abeilles : ruches et nids adoptés, butinage, retour la nuit et sous la pluie, miel (cisailles, flacon), colère sans feu de camp, pollinisation des cultures
 - [x] Expérience à chaque naissance (une orbe de 1 à 7 points, si un joueur est à 10 blocs)
 - [x] Trident et ses enchantements, noyés armés
@@ -186,8 +189,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Apparition selon la lumière (grottes, torches qui protègent)
 - [x] Créatures aquatiques (poissons, calmars, dauphin, axolotl), apparition calée sur les règles du jeu
 - [x] Warden (onde sonique)
-- [ ] Boss : Ender Dragon, Wither
-- [ ] Raids de pillards
+- [x] Boss : Ender Dragon, Wither
+- [x] Patrouilles et raids de pillards
 - [x] Bateaux à deux places
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
 - [x] Inventaires créés par les plugins (`server.inventory`)

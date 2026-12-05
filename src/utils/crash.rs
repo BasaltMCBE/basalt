@@ -54,17 +54,46 @@ pub fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
 
 /// Le texte du rapport.
 fn report(message: &str, location: &str, thread: &str, backtrace: &str, fatal: bool) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (y, mo, d, h, mi, s) = civil(now);
     let uptime = STARTED.get().map(|t| t.elapsed().as_secs()).unwrap_or(0);
     let mut out = String::new();
     out.push_str("===== Rapport de plantage de Basalt =====\n\n");
-    out.push_str(&format!("Date        : {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC\n", y, mo, d, h, mi, s));
-    out.push_str(&format!("Version     : Basalt {} {}\n", crate::VERSION, option_env!("BASALT_BUILD").unwrap_or("")));
-    out.push_str(&format!("Système     : {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
-    out.push_str(&format!("En marche   : depuis {} h {:02} min {:02} s\n", uptime / 3600, uptime / 60 % 60, uptime % 60));
-    out.push_str(&format!("Gravité     : {}\n", if fatal { "le serveur s'est arrêté" } else { "erreur rattrapée, le serveur a continué (le joueur ou le plugin concerné a été écarté)" }));
-    out.push_str(&format!("\n--- Erreur ---\n{}\n  à : {}\n  fil : {}\n", message, location, thread));
+    out.push_str(&format!(
+        "Date        : {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC\n",
+        y, mo, d, h, mi, s
+    ));
+    out.push_str(&format!(
+        "Version     : Basalt {} {}\n",
+        crate::VERSION,
+        option_env!("BASALT_BUILD").unwrap_or("")
+    ));
+    out.push_str(&format!(
+        "Système     : {} ({})\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    out.push_str(&format!(
+        "En marche   : depuis {} h {:02} min {:02} s\n",
+        uptime / 3600,
+        uptime / 60 % 60,
+        uptime % 60
+    ));
+    out.push_str(&format!(
+        "Gravité     : {}\n",
+        if fatal {
+            "le serveur s'est arrêté"
+        } else {
+            "erreur rattrapée, le serveur a continué (le joueur ou le plugin concerné a été écarté)"
+        }
+    ));
+    out.push_str(&format!(
+        "\n--- Erreur ---\n{}\n  à : {}\n  fil : {}\n",
+        message, location, thread
+    ));
     let context = CONTEXT.try_lock().map(|c| c.clone()).unwrap_or_default();
     if !context.is_empty() {
         out.push_str(&format!("\n--- État du serveur ---\n{}\n", context));
@@ -87,18 +116,36 @@ pub fn install() {
     let _ = STARTED.set(Instant::now());
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let message = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_else(|| "erreur interne sans message".to_string());
-        let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_else(|| "endroit inconnu".to_string());
-        let thread = std::thread::current().name().unwrap_or("sans nom").to_string();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "erreur interne sans message".to_string());
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "endroit inconnu".to_string());
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("sans nom")
+            .to_string();
         // (une rafale d'erreurs identiques ne remplit pas le disque)
         if now.saturating_sub(LAST.swap(now, Ordering::Relaxed)) >= 10 {
             let backtrace = std::backtrace::Backtrace::force_capture().to_string();
             let fatal = FATAL.load(Ordering::Relaxed) == 0 && thread == "main";
             let text = report(&message, &location, &thread, &backtrace, fatal);
             let (y, mo, d, h, mi, s) = civil(now);
-            let path = std::path::Path::new("crashdumps").join(format!("crash-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.txt", y, mo, d, h, mi, s));
-            let written = std::fs::create_dir_all("crashdumps").and_then(|_| std::fs::write(&path, text));
+            let path = std::path::Path::new("crashdumps").join(format!(
+                "crash-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.txt",
+                y, mo, d, h, mi, s
+            ));
+            let written =
+                std::fs::create_dir_all("crashdumps").and_then(|_| std::fs::write(&path, text));
             match written {
                 Ok(()) => eprintln!("\n[ERREUR] Erreur interne : {} ({}). Rapport écrit dans {} — joignez ce fichier pour signaler le problème.", message, location, path.display()),
                 Err(e) => eprintln!("\n[ERREUR] Erreur interne : {} ({}). Rapport non écrit : {}", message, location, e),
@@ -135,8 +182,22 @@ mod tests {
     fn the_report_says_what_happened_and_where() {
         remember("[12:00:00] [INFO] ligne du journal");
         set_context("Joueurs : 3\nMondes : world, lobby".to_string());
-        let text = report("index hors limites", "src/server.rs:42:7", "main", "0: basalt::server::tick", true);
-        for needle in ["Basalt", "index hors limites", "src/server.rs:42:7", "Joueurs : 3", "basalt::server::tick", "ligne du journal", "le serveur s'est arrêté"] {
+        let text = report(
+            "index hors limites",
+            "src/server.rs:42:7",
+            "main",
+            "0: basalt::server::tick",
+            true,
+        );
+        for needle in [
+            "Basalt",
+            "index hors limites",
+            "src/server.rs:42:7",
+            "Joueurs : 3",
+            "basalt::server::tick",
+            "ligne du journal",
+            "le serveur s'est arrêté",
+        ] {
             assert!(text.contains(needle), "« {} » absent du rapport", needle);
         }
     }

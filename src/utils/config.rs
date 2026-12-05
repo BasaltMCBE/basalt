@@ -207,18 +207,62 @@ impl Default for Config {
 /// `server.properties` : les réglages de PocketMine-MP que Basalt reprend, sous le même nom.
 /// (clé du fichier, nom interne : la section et la clé de basalt.yml pour tout le reste).
 const PROPERTIES: &[(&str, &str, &str)] = &[
-    ("motd", "server.name", "Nom du serveur, affiché dans la liste des serveurs du jeu"),
-    ("server-ip", "network.ip", "Adresse d'écoute (0.0.0.0 : toutes les adresses de la machine)"),
-    ("server-port", "network.port", "Port de connexion (TCP, signalisation NetherNet) : à ouvrir dans le pare-feu"),
+    (
+        "motd",
+        "server.name",
+        "Nom du serveur, affiché dans la liste des serveurs du jeu",
+    ),
+    (
+        "server-ip",
+        "network.ip",
+        "Adresse d'écoute (0.0.0.0 : toutes les adresses de la machine)",
+    ),
+    (
+        "server-port",
+        "network.port",
+        "Port de connexion (TCP, signalisation NetherNet) : à ouvrir dans le pare-feu",
+    ),
     ("max-players", "server.max-players", "Places"),
-    ("gamemode", "server.gamemode", "Mode de jeu des nouveaux joueurs : survival, creative, adventure ou spectator"),
-    ("white-list", "players.white-list", "on : seuls les joueurs de white-list.txt (et les opérateurs) entrent"),
-    ("xbox-auth", "players.xbox-auth", "on : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié"),
-    ("pvp", "gameplay.pvp", "on : les joueurs peuvent se blesser entre eux"),
-    ("level-name", "world.name", "Monde principal : son dossier est worlds/<level-name>"),
-    ("level-type", "world.type", "Terrain d'un nouveau monde : vanilla, flat, void, ou plugin:<nom>"),
-    ("level-seed", "world.seed", "Graine d'un nouveau monde : un nombre ou un texte ; vide : au hasard"),
-    ("view-distance", "world.view-distance", "Distance de vue, en chunks (2 à 16)"),
+    (
+        "gamemode",
+        "server.gamemode",
+        "Mode de jeu des nouveaux joueurs : survival, creative, adventure ou spectator",
+    ),
+    (
+        "white-list",
+        "players.white-list",
+        "on : seuls les joueurs de white-list.txt (et les opérateurs) entrent",
+    ),
+    (
+        "xbox-auth",
+        "players.xbox-auth",
+        "on : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié",
+    ),
+    (
+        "pvp",
+        "gameplay.pvp",
+        "on : les joueurs peuvent se blesser entre eux",
+    ),
+    (
+        "level-name",
+        "world.name",
+        "Monde principal : son dossier est worlds/<level-name>",
+    ),
+    (
+        "level-type",
+        "world.type",
+        "Terrain d'un nouveau monde : vanilla, flat, void, ou plugin:<nom>",
+    ),
+    (
+        "level-seed",
+        "world.seed",
+        "Graine d'un nouveau monde : un nombre ou un texte ; vide : au hasard",
+    ),
+    (
+        "view-distance",
+        "world.view-distance",
+        "Distance de vue, en chunks (2 à 16)",
+    ),
 ];
 
 /// Noms des versions précédentes de Basalt (fichier sans sections, puis réglages « à
@@ -272,7 +316,12 @@ const LEGACY: &[(&str, &str)] = &[
 ];
 
 /// Réglages de basalt.yml que le modèle ne montre pas (rares, de diagnostic).
-const HIDDEN: &[&str] = &["world.dir", "debug.probes", "network.identity-domain", "network.identity-cpk-format"];
+const HIDDEN: &[&str] = &[
+    "world.dir",
+    "debug.probes",
+    "network.identity-domain",
+    "network.identity-cpk-format",
+];
 
 /// Nom interne d'une clé lue dans un fichier (PocketMine, ancien Basalt ou déjà interne).
 fn internal(key: &str) -> String {
@@ -422,7 +471,11 @@ fn yml_template() -> String {
     let mut t = YML.to_string();
     t.push_str("\n# Mécaniques du jeu : true (activée) ou false (coupée), pour tout le serveur. Un plugin\n# peut aller plus loin au cas par cas (annuler un dégât, changer un message de mort).\n# (Les coups entre joueurs se règlent avec pvp, dans server.properties.)\ngameplay:\n");
     for (key, doc) in crate::utils::vanilla::MOVED {
-        let default = if key == "keep-inventory" { "false" } else { "true" };
+        let default = if key == "keep-inventory" {
+            "false"
+        } else {
+            "true"
+        };
         t.push_str(&format!("  # {}\n  {}: {}\n", doc, key, default));
     }
     for (key, doc) in crate::utils::vanilla::Vanilla::KEYS {
@@ -491,7 +544,10 @@ fn pairs(text: &str) -> HashMap<String, String> {
             continue;
         }
         if let Some(i) = line.find('=') {
-            map.insert(line[..i].trim().to_string(), line[i + 1..].trim().to_string());
+            map.insert(
+                line[..i].trim().to_string(),
+                line[i + 1..].trim().to_string(),
+            );
         }
     }
     map
@@ -504,7 +560,11 @@ fn flatten(v: &crate::json::Value, prefix: &str, out: &mut HashMap<String, Strin
     match v {
         Value::Obj(fields) => {
             for (k, x) in fields {
-                let key = if prefix.is_empty() { k.clone() } else { format!("{}.{}", prefix, k) };
+                let key = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{}.{}", prefix, k)
+                };
                 flatten(x, &key, out);
             }
         }
@@ -549,7 +609,12 @@ fn truth(v: &str) -> Option<bool> {
 /// guillemets ; une liste (`plugins.trusted`) entre crochets.
 fn yml_value(key: &str, v: &str) -> String {
     if key == "plugins.trusted" || key == "plugins.database-hosts" {
-        let parts: Vec<String> = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+        let parts: Vec<String> = v
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
         return format!("[{}]", parts.join(", "));
     }
     if truth(v).is_some() && !v.trim().chars().all(|c| c.is_ascii_digit()) {
@@ -568,7 +633,12 @@ fn render_yml(values: &HashMap<String, String>) -> String {
         HIDDEN
             .iter()
             .filter(|k| k.split('.').next() == Some(section))
-            .filter_map(|k| values.get(*k).filter(|v| !v.is_empty()).map(|v| format!("  {}: {}\n", &k[section.len() + 1..], yml_value(k, v))))
+            .filter_map(|k| {
+                values
+                    .get(*k)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("  {}: {}\n", &k[section.len() + 1..], yml_value(k, v)))
+            })
             .collect()
     };
     let mut out = String::new();
@@ -605,7 +675,9 @@ fn render_properties(values: &HashMap<String, String>) -> String {
             let name = internal(key);
             if let Some(v) = values.get(&name) {
                 let v = match truth(v) {
-                    Some(b) if default_of(&name) == "on" || default_of(&name) == "off" => if b { "on" } else { "off" }.to_string(),
+                    Some(b) if default_of(&name) == "on" || default_of(&name) == "off" => {
+                        if b { "on" } else { "off" }.to_string()
+                    }
                     _ => v.clone(),
                 };
                 out.push_str(&format!("{}={}\n", key, v));
@@ -624,7 +696,11 @@ fn replace_file(path: &Path, old: Option<&str>, text: &str) {
     if let Some(old) = old {
         for n in 1..100 {
             let mut backup = path.as_os_str().to_owned();
-            backup.push(if n == 1 { ".old".to_string() } else { format!(".old{}", n) });
+            backup.push(if n == 1 {
+                ".old".to_string()
+            } else {
+                format!(".old{}", n)
+            });
             let backup = std::path::PathBuf::from(backup);
             if !backup.exists() {
                 let _ = std::fs::write(&backup, old);
@@ -643,7 +719,11 @@ impl Config {
     /// sont convertis : leurs valeurs passent dans la nouvelle forme, les originaux sont
     /// gardés en `.old`.
     pub fn load(path: &Path) -> Config {
-        let root = path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+        let root = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
         let yml_path = root.join("basalt.yml");
         let vanilla_path = root.join("vanilla.properties");
         let props_text = std::fs::read_to_string(path).ok();
@@ -654,13 +734,19 @@ impl Config {
         if let Some(t) = &yml_text {
             match crate::utils::yaml::parse(t) {
                 Ok(v) => flatten(&v, "", &mut values),
-                Err(e) => warn!("basalt.yml illisible ({}) : valeurs par défaut utilisées pour ses réglages", e),
+                Err(e) => warn!(
+                    "basalt.yml illisible ({}) : valeurs par défaut utilisées pour ses réglages",
+                    e
+                ),
             }
             let known = yml_keys();
             let mut unknown: Vec<&String> = values.keys().filter(|k| !known.contains(k)).collect();
             unknown.sort();
             for k in unknown {
-                warn!("basalt.yml : réglage inconnu « {} », ignoré", crate::log::clean(k, 64));
+                warn!(
+                    "basalt.yml : réglage inconnu « {} », ignoré",
+                    crate::log::clean(k, 64)
+                );
             }
         }
         // server.properties : ses réglages, et ceux qu'un ancien fichier y gardait
@@ -669,18 +755,28 @@ impl Config {
             for (k, v) in pairs(t) {
                 if PROPERTIES.iter().any(|p| p.0 == k) {
                     values.insert(internal(&k), v);
-                } else if LEGACY.iter().any(|l| l.0 == k) || yml_keys().contains(&k) || PROPERTIES.iter().any(|p| p.1 == k) {
+                } else if LEGACY.iter().any(|l| l.0 == k)
+                    || yml_keys().contains(&k)
+                    || PROPERTIES.iter().any(|p| p.1 == k)
+                {
                     legacy = true;
                     values.entry(internal(&k)).or_insert(v);
                 } else {
-                    warn!("server.properties : réglage inconnu « {} », ignoré", crate::log::clean(&k, 64));
+                    warn!(
+                        "server.properties : réglage inconnu « {} », ignoré",
+                        crate::log::clean(&k, 64)
+                    );
                 }
             }
         }
         // vanilla.properties (versions précédentes) : ses mécaniques passent dans basalt.yml
         if let Some(t) = &vanilla_text {
             for (k, v) in pairs(t) {
-                let name = if k == "pvp" { "gameplay.pvp".to_string() } else { format!("gameplay.{}", k) };
+                let name = if k == "pvp" {
+                    "gameplay.pvp".to_string()
+                } else {
+                    format!("gameplay.{}", k)
+                };
                 values.entry(name).or_insert(v);
             }
         }
@@ -695,7 +791,10 @@ impl Config {
         if yml_text.is_none() || legacy || vanilla_text.is_some() {
             replace_file(&yml_path, yml_text.as_deref(), &render_yml(&values));
             if yml_text.is_none() {
-                info!("{} créé : réseau, versions, plugins, API et mécaniques du jeu s'y règlent", yml_path.display());
+                info!(
+                    "{} créé : réseau, versions, plugins, API et mécaniques du jeu s'y règlent",
+                    yml_path.display()
+                );
             }
         }
         if vanilla_text.is_some() {
@@ -707,20 +806,31 @@ impl Config {
         }
 
         let mut c = Config::from_values(&values);
-        let off: Vec<&str> = crate::utils::vanilla::Vanilla::KEYS.iter().map(|k| k.0).filter(|k| c.vanilla.get(k) == Some(false)).collect();
+        let off: Vec<&str> = crate::utils::vanilla::Vanilla::KEYS
+            .iter()
+            .map(|k| k.0)
+            .filter(|k| c.vanilla.get(k) == Some(false))
+            .collect();
         if !off.is_empty() {
-            info!("Mécaniques du jeu coupées (basalt.yml, pvp) : {}", off.join(", "));
+            info!(
+                "Mécaniques du jeu coupées (basalt.yml, pvp) : {}",
+                off.join(", ")
+            );
         }
         c.root = root;
         c.file = Some(path.to_path_buf());
-        let explicit = values.get("world.dir").map(|v| !v.trim().is_empty()).unwrap_or(false);
+        let explicit = values
+            .get("world.dir")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
         if !explicit {
             // Tous les mondes sont rangés au même endroit : worlds/<nom>. Le dossier `world`
             // des versions précédentes y est déplacé, une fois.
             let target = c.root.join("worlds").join(&c.level_name);
             let old = c.root.join("world");
             if old.is_dir() && !target.exists() {
-                let moved = std::fs::create_dir_all(c.root.join("worlds")).and_then(|_| std::fs::rename(&old, &target));
+                let moved = std::fs::create_dir_all(c.root.join("worlds"))
+                    .and_then(|_| std::fs::rename(&old, &target));
                 match moved {
                     Ok(()) => info!("Le monde a été déplacé de {} vers {} : tous les mondes sont désormais rangés dans worlds/", old.display(), target.display()),
                     Err(e) => warn!("Le dossier {} n'a pas pu être déplacé vers {} ({}) : déplacez-le à la main, serveur arrêté", old.display(), target.display(), e),
@@ -745,7 +855,9 @@ impl Config {
         };
         if let Some((prop, name, _)) = PROPERTIES.iter().find(|p| p.1 == key) {
             let value = match truth(value) {
-                Some(b) if matches!(default_of(name), "on" | "off") => if b { "on" } else { "off" }.to_string(),
+                Some(b) if matches!(default_of(name), "on" | "off") => {
+                    if b { "on" } else { "off" }.to_string()
+                }
                 _ => value.to_string(),
             };
             let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -753,7 +865,12 @@ impl Config {
             let mut lines: Vec<String> = text
                 .lines()
                 .map(|line| {
-                    if !line.trim_start().starts_with('#') && line.split_once('=').map(|(k, _)| k.trim() == *prop).unwrap_or(false) {
+                    if !line.trim_start().starts_with('#')
+                        && line
+                            .split_once('=')
+                            .map(|(k, _)| k.trim() == *prop)
+                            .unwrap_or(false)
+                    {
                         found = true;
                         format!("{}={}", prop, value)
                     } else {
@@ -777,7 +894,14 @@ impl Config {
             let trimmed = line.trim();
             if !line.starts_with(' ') && trimmed.ends_with(':') && !trimmed.starts_with('#') {
                 current = trimmed.trim_end_matches(':').to_string();
-            } else if current == section && line.starts_with("  ") && trimmed.split_once(':').map(|(k, _)| k.trim() == name).unwrap_or(false) && !trimmed.starts_with('#') {
+            } else if current == section
+                && line.starts_with("  ")
+                && trimmed
+                    .split_once(':')
+                    .map(|(k, _)| k.trim() == name)
+                    .unwrap_or(false)
+                && !trimmed.starts_with('#')
+            {
                 found = true;
                 lines.push(format!("  {}: {}", name, yml_value(key, value)));
                 continue;
@@ -785,7 +909,12 @@ impl Config {
             lines.push(line.to_string());
         }
         if !found {
-            lines.push(format!("{}:\n  {}: {}", section, name, yml_value(key, value)));
+            lines.push(format!(
+                "{}:\n  {}: {}",
+                section,
+                name,
+                yml_value(key, value)
+            ));
         }
         std::fs::write(&yml, lines.join("\n") + "\n")
     }
@@ -793,7 +922,10 @@ impl Config {
     /// Lit un texte de réglages « clé=valeur » (noms de PocketMine, des versions précédentes
     /// ou noms internes), pour les tests et les outils.
     pub fn parse(text: &str) -> Config {
-        let values: HashMap<String, String> = pairs(text).into_iter().map(|(k, v)| (internal(&k), v)).collect();
+        let values: HashMap<String, String> = pairs(text)
+            .into_iter()
+            .map(|(k, v)| (internal(&k), v))
+            .collect();
         Config::from_values(&values)
     }
 
@@ -807,7 +939,10 @@ impl Config {
         c.language = text_of("server.language", &c.language);
         c.timezone = text_of("server.timezone", &c.timezone);
         c.update_check = on("server.check-updates", true);
-        c.max_memory_mb = map.get("server.max-memory").and_then(|v| v.trim().parse().ok()).unwrap_or(c.max_memory_mb);
+        c.max_memory_mb = map
+            .get("server.max-memory")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(c.max_memory_mb);
         c.ip = text_of("network.ip", &c.ip);
         c.game_version = text_of("versions.game-version", &c.game_version);
         c.gamemode = text_of("server.gamemode", &c.gamemode);
@@ -818,7 +953,10 @@ impl Config {
         c.wall_check = on("players.wall-check", false);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
-        c.api_port = map.get("api.port").and_then(|v| v.parse().ok()).unwrap_or(0);
+        c.api_port = map
+            .get("api.port")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
         if let Some(v) = map.get("api.bind").filter(|v| !v.is_empty()) {
             c.api_bind = v.clone();
         }
@@ -836,7 +974,16 @@ impl Config {
         c.xbox_auth = on("players.xbox-auth", true);
         c.local_bots = on("players.local-bots", false);
         c.bot_key = text_of("players.bot-key", "").trim().to_string();
-        c.experiments = text_of("server.experiments", "").split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty() && e.len() <= 64 && e.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')).take(16).collect();
+        c.experiments = text_of("server.experiments", "")
+            .split(',')
+            .map(|e| e.trim().to_string())
+            .filter(|e| {
+                !e.is_empty()
+                    && e.len() <= 64
+                    && e.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+            .take(16)
+            .collect();
         c.white_list = on("players.white-list", false);
         c.network_compression = on("network.compression", true);
         c.level_type = text_of("world.type", "vanilla");
@@ -848,8 +995,16 @@ impl Config {
         c.plugin_data_dir = text_of("plugins.data-dir", &c.plugin_data_dir);
         // Le monde principal est rangé avec les autres, dans worlds/<level-name>. (Un réglage
         // `world.dir` reste respecté tel quel.)
-        let name: String = text_of("world.name", "world").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-').take(32).collect();
-        c.level_name = if name.is_empty() { "world".to_string() } else { name };
+        let name: String = text_of("world.name", "world")
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+            .take(32)
+            .collect();
+        c.level_name = if name.is_empty() {
+            "world".to_string()
+        } else {
+            name
+        };
         c.world_dir = match map.get("world.dir") {
             Some(dir) if !dir.trim().is_empty() => dir.trim().to_string(),
             _ => format!("worlds/{}", c.level_name),
@@ -859,20 +1014,31 @@ impl Config {
         c.plugin_sandbox = on("plugins.sandbox", true);
         c.plugin_trusted = text_of("plugins.trusted", "");
         c.plugin_database_hosts = text_of("plugins.database-hosts", "");
-        c.plugin_memory_mb = map.get("plugins.memory-mb").and_then(|v| v.parse().ok()).unwrap_or(64);
+        c.plugin_memory_mb = map
+            .get("plugins.memory-mb")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(64);
         macro_rules! num {
             ($key:literal, $field:ident) => {
                 if let Some(v) = map.get($key).filter(|v| !v.trim().is_empty()) {
                     match v.trim().parse() {
                         Ok(n) => c.$field = n,
-                        Err(_) => warn!("Configuration : valeur invalide pour {} : {}", $key, crate::log::clean(v, 32)),
+                        Err(_) => warn!(
+                            "Configuration : valeur invalide pour {} : {}",
+                            $key,
+                            crate::log::clean(v, 32)
+                        ),
                     }
                 }
             };
         }
         num!("network.port", port);
         num!("network.udp-port", nethernet_udp_port);
-        if map.get("network.threads").map(|v| v.trim().eq_ignore_ascii_case("auto")).unwrap_or(false) {
+        if map
+            .get("network.threads")
+            .map(|v| v.trim().eq_ignore_ascii_case("auto"))
+            .unwrap_or(false)
+        {
             c.nethernet_threads = 0;
         } else {
             num!("network.threads", nethernet_threads);
@@ -880,12 +1046,19 @@ impl Config {
         }
         c.public_ip = text_of("network.public-ip", "");
         c.identity_domain = text_of("network.identity-domain", &c.identity_domain);
-        c.identity_cpk_jwk = map.get("network.identity-cpk-format").map(|v| v != "spki").unwrap_or(true);
+        c.identity_cpk_jwk = map
+            .get("network.identity-cpk-format")
+            .map(|v| v != "spki")
+            .unwrap_or(true);
         num!("server.max-players", max_players);
         num!("versions.protocol", protocol);
         num!("versions.min-protocol", min_protocol);
         // « auto » : la plus récente connue, y compris celles publiées depuis par bedrock-data
-        if !map.get("versions.max-protocol").map(|v| v.trim().eq_ignore_ascii_case("auto")).unwrap_or(false) {
+        if !map
+            .get("versions.max-protocol")
+            .map(|v| v.trim().eq_ignore_ascii_case("auto"))
+            .unwrap_or(false)
+        {
             num!("versions.max-protocol", max_protocol);
         }
         if c.min_protocol < crate::versions::MIN_PROTOCOL {
@@ -909,11 +1082,19 @@ impl Config {
         num!("players.max-visible", max_visible);
         num!("players.position-budget", position_budget);
         num!("players.close-range", close_range);
-        c.position_budget = if c.position_budget == 0 { 1_000_000 } else { c.position_budget.clamp(100, 1_000_000) };
+        c.position_budget = if c.position_budget == 0 {
+            1_000_000
+        } else {
+            c.position_budget.clamp(100, 1_000_000)
+        };
         c.close_range = c.close_range.clamp(8, 128);
         c.player_view = c.player_view.clamp(1, 16);
         // 0 : pas de plafond, chacun voit tous les joueurs à portée de vue
-        c.max_visible = if c.max_visible == 0 { usize::MAX } else { c.max_visible.min(500) };
+        c.max_visible = if c.max_visible == 0 {
+            usize::MAX
+        } else {
+            c.max_visible.min(500)
+        };
         c.max_per_ip = c.max_per_ip.max(1);
         c.view_distance = c.view_distance.clamp(2, 16);
         c.tick_distance = c.tick_distance.clamp(4, 12);
@@ -940,17 +1121,46 @@ mod tests {
     #[test]
     fn the_templates_read_back_as_the_defaults() {
         let mut values = HashMap::new();
-        flatten(&crate::utils::yaml::parse(&yml_template()).unwrap(), "", &mut values);
+        flatten(
+            &crate::utils::yaml::parse(&yml_template()).unwrap(),
+            "",
+            &mut values,
+        );
         for (k, v) in pairs(&properties_template()) {
             assert!(PROPERTIES.iter().any(|p| p.0 == k), "{}", k);
             values.insert(internal(&k), v);
         }
         let c = Config::from_values(&values);
         let d = Config::default();
-        assert_eq!((c.port, c.max_players, c.level_type.as_str(), c.plugins_dir.as_str(), c.nethernet_udp_port, c.sub_motd.as_str()), (d.port, d.max_players, "vanilla", "plugins", d.nethernet_udp_port, "Basalt"));
-        assert!(!c.keep_inventory && c.vanilla == crate::utils::vanilla::Vanilla::default() && c.nethernet_threads == 0);
+        assert_eq!(
+            (
+                c.port,
+                c.max_players,
+                c.level_type.as_str(),
+                c.plugins_dir.as_str(),
+                c.nethernet_udp_port,
+                c.sub_motd.as_str()
+            ),
+            (
+                d.port,
+                d.max_players,
+                "vanilla",
+                "plugins",
+                d.nethernet_udp_port,
+                "Basalt"
+            )
+        );
+        assert!(
+            !c.keep_inventory
+                && c.vanilla == crate::utils::vanilla::Vanilla::default()
+                && c.nethernet_threads == 0
+        );
         let known = yml_keys();
-        assert!(known.contains(&"gameplay.hunger".to_string()) && known.contains(&"network.udp-port".to_string()) && !known.contains(&"gameplay.pvp".to_string()));
+        assert!(
+            known.contains(&"gameplay.hunger".to_string())
+                && known.contains(&"network.udp-port".to_string())
+                && !known.contains(&"gameplay.pvp".to_string())
+        );
     }
 
     /// Les anciens fichiers (tout dans server.properties, puis vanilla.properties) sont
@@ -964,21 +1174,67 @@ mod tests {
         std::fs::write(&props, "server-name=Chez moi\nnetwork.port=19200\nlevel-type=flat\nwhite-list=true\nnethernet-udp-port=19300\nplugin-trusted=A,B\nsub-motd=Salut\nweather-cycle=false\n").unwrap();
         std::fs::write(dir.join("vanilla.properties"), "hunger=false\npvp=false\n").unwrap();
         let c = Config::load(&props);
-        assert_eq!((c.server_name.as_str(), c.port, c.level_type.as_str(), c.white_list, c.nethernet_udp_port), ("Chez moi", 19200, "flat", true, 19300));
-        assert_eq!((c.plugin_trusted.as_str(), c.sub_motd.as_str(), c.weather_cycle, c.vanilla.hunger, c.vanilla.pvp), ("A,B", "Salut", false, false, false));
+        assert_eq!(
+            (
+                c.server_name.as_str(),
+                c.port,
+                c.level_type.as_str(),
+                c.white_list,
+                c.nethernet_udp_port
+            ),
+            ("Chez moi", 19200, "flat", true, 19300)
+        );
+        assert_eq!(
+            (
+                c.plugin_trusted.as_str(),
+                c.sub_motd.as_str(),
+                c.weather_cycle,
+                c.vanilla.hunger,
+                c.vanilla.pvp
+            ),
+            ("A,B", "Salut", false, false, false)
+        );
         let text = std::fs::read_to_string(&props).unwrap();
-        assert!(text.contains("motd=Chez moi") && text.contains("white-list=on") && text.contains("pvp=off") && !text.contains("nethernet"), "{}", text);
+        assert!(
+            text.contains("motd=Chez moi")
+                && text.contains("white-list=on")
+                && text.contains("pvp=off")
+                && !text.contains("nethernet"),
+            "{}",
+            text
+        );
         let yml = std::fs::read_to_string(dir.join("basalt.yml")).unwrap();
-        assert!(yml.contains("udp-port: 19300") && yml.contains("trusted: [A, B]") && yml.contains("hunger: false") && yml.contains("weather-cycle: false"), "{}", yml);
-        assert!(dir.join("server.properties.old").is_file() && dir.join("vanilla.properties.old").is_file() && !dir.join("vanilla.properties").exists());
+        assert!(
+            yml.contains("udp-port: 19300")
+                && yml.contains("trusted: [A, B]")
+                && yml.contains("hunger: false")
+                && yml.contains("weather-cycle: false"),
+            "{}",
+            yml
+        );
+        assert!(
+            dir.join("server.properties.old").is_file()
+                && dir.join("vanilla.properties.old").is_file()
+                && !dir.join("vanilla.properties").exists()
+        );
         // Relu tel quel, sans nouvelle conversion
         let again = Config::load(&props);
-        assert_eq!((again.port, again.nethernet_udp_port, again.vanilla.hunger, again.white_list), (19200, 19300, false, true));
+        assert_eq!(
+            (
+                again.port,
+                again.nethernet_udp_port,
+                again.vanilla.hunger,
+                again.white_list
+            ),
+            (19200, 19300, false, true)
+        );
         again.store("players.white-list", "false").unwrap();
         again.store("api.port", "8765").unwrap();
         let after = Config::load(&props);
         assert_eq!((after.white_list, after.api_port), (false, 8765));
-        assert!(std::fs::read_to_string(&props).unwrap().contains("white-list=off"));
+        assert!(std::fs::read_to_string(&props)
+            .unwrap()
+            .contains("white-list=off"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -992,7 +1248,9 @@ pub fn nethernet_threads_for(asked: usize, max_players: usize, cores: usize) -> 
     let wanted = max_players.div_ceil(150).max(1);
     // La moitié des cœurs, ou tous sauf deux (la boucle du jeu et le terrain) s'il y en a
     // assez : à 330 sessions par fil, les fils du réseau ne suivaient plus
-    wanted.min((cores / 2).max(cores.saturating_sub(2)).max(1)).clamp(1, 16)
+    wanted
+        .min((cores / 2).max(cores.saturating_sub(2)).max(1))
+        .clamp(1, 16)
 }
 
 #[cfg(test)]

@@ -24,7 +24,8 @@ impl Server {
         let Some(d) = self.data.clone() else { return };
         let outer = LEAF_BOX + LEAF_REACH as i32;
         let mut leaves: HashMap<(i32, i32, i32), bool> = HashMap::new();
-        let mut reached: std::collections::VecDeque<((i32, i32, i32), u8)> = std::collections::VecDeque::new();
+        let mut reached: std::collections::VecDeque<((i32, i32, i32), u8)> =
+            std::collections::VecDeque::new();
         let air = self.world.air;
         for x in cx - outer..=cx + outer {
             for z in cz - outer..=cz + outer {
@@ -36,7 +37,10 @@ impl Server {
                     match d.block_name(s) {
                         Some(n) if is_log(n) => reached.push_back(((x, y, z), 0)),
                         Some(n) if is_leaves(n) => {
-                            leaves.insert((x, y, z), d.prop(s, "persistent_bit") == Some(Prop::Int(1)));
+                            leaves.insert(
+                                (x, y, z),
+                                d.prop(s, "persistent_bit") == Some(Prop::Int(1)),
+                            );
                         }
                         _ => {}
                     }
@@ -52,7 +56,14 @@ impl Server {
             if dist >= LEAF_REACH {
                 continue;
             }
-            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            for (dx, dy, dz) in [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ] {
                 let p = (x + dx, y + dy, z + dz);
                 if leaves.contains_key(&p) && fed.insert(p) {
                     reached.push_back((p, dist + 1));
@@ -61,7 +72,9 @@ impl Server {
         }
         let tick = self.tick;
         for ((x, y, z), kept) in leaves {
-            let inside = (x - cx).abs() <= LEAF_BOX && (y - cy).abs() <= LEAF_BOX && (z - cz).abs() <= LEAF_BOX;
+            let inside = (x - cx).abs() <= LEAF_BOX
+                && (y - cy).abs() <= LEAF_BOX
+                && (z - cz).abs() <= LEAF_BOX;
             if inside && !kept && !fed.contains(&(x, y, z)) {
                 let wait = 20 + self.mob_rng.below(140) as u64;
                 self.decaying.entry((x, y, z)).or_insert(tick + wait);
@@ -78,7 +91,13 @@ impl Server {
             return;
         }
         let tick = self.tick;
-        let due: Vec<(i32, i32, i32)> = self.decaying.iter().filter(|(_, t)| **t <= tick).map(|(p, _)| *p).take(64).collect();
+        let due: Vec<(i32, i32, i32)> = self
+            .decaying
+            .iter()
+            .filter(|(_, t)| **t <= tick)
+            .map(|(p, _)| *p)
+            .take(64)
+            .collect();
         let Some(d) = self.data.clone() else {
             self.decaying.clear();
             return;
@@ -92,7 +111,10 @@ impl Server {
                 _ => continue,
             };
             if self.plugins.listens("LeavesDecayEvent") {
-                let out = self.fire("LeavesDecayEvent", vec![("block", self.block_json(state, (x, y, z)))]);
+                let out = self.fire(
+                    "LeavesDecayEvent",
+                    vec![("block", self.block_json(state, (x, y, z)))],
+                );
                 if cancelled(&out) {
                     continue;
                 }
@@ -100,12 +122,23 @@ impl Server {
             if !self.world.set(x, y, z, air) {
                 continue;
             }
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, air), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, air),
+                None,
+            );
             let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-            self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32));
+            self.send_near(
+                centre,
+                bedrock::ID_LEVEL_EVENT,
+                &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32),
+            );
             self.support_check((x, y, z));
             // Butin : une pousse (1 sur 20), un ou deux bâtons (1 sur 50), une pomme (chêne, 1 sur 200)
-            let wood = name.trim_start_matches("minecraft:").trim_end_matches("_leaves").to_string();
+            let wood = name
+                .trim_start_matches("minecraft:")
+                .trim_end_matches("_leaves")
+                .to_string();
             let mut loot: Vec<(String, u8)> = Vec::new();
             if self.mob_rng.below(20) == 0 {
                 loot.push((format!("{}_sapling", wood), 1));
@@ -151,7 +184,12 @@ fn support_of(d: &crate::data::GameData, state: u32, name: &str) -> Option<(i32,
         });
     }
     // Échelle, bouton, panneau mural : accrochés à la face cliquée, donc portés par le bloc d'en face
-    if n == "ladder" || n.ends_with("button") || n.ends_with("wall_sign") || n == "wall_banner" || n == "tripwire_hook" {
+    if n == "ladder"
+        || n.ends_with("button")
+        || n.ends_with("wall_sign")
+        || n == "wall_banner"
+        || n == "tripwire_hook"
+    {
         if let Some(Prop::Int(face)) = d.prop(state, "facing_direction") {
             return Some(match face {
                 0 => (0, 1, 0),
@@ -164,10 +202,18 @@ fn support_of(d: &crate::data::GameData, state: u32, name: &str) -> Option<(i32,
         }
     }
     if n.ends_with("lantern") && !n.contains("sea") && !n.contains("jack") {
-        return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) { (0, 1, 0) } else { (0, -1, 0) });
+        return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) {
+            (0, 1, 0)
+        } else {
+            (0, -1, 0)
+        });
     }
     if n == "pointed_dripstone" {
-        return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) { (0, 1, 0) } else { (0, -1, 0) });
+        return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) {
+            (0, 1, 0)
+        } else {
+            (0, -1, 0)
+        });
     }
     if matches!(n, "hanging_roots" | "spore_blossom") {
         return Some((0, 1, 0));
@@ -181,7 +227,9 @@ impl Server {
         if support == self.world.air {
             return false;
         }
-        let Some(name) = d.block_name(support) else { return true };
+        let Some(name) = d.block_name(support) else {
+            return true;
+        };
         // Canne sur canne, cactus sur cactus, moitié haute sur moitié basse
         if name == leaning {
             return true;
@@ -194,41 +242,74 @@ impl Server {
     /// sable pour un cactus, de l'eau au bord pour la canne à sucre, un bloc plein pour une
     /// torche, un rail ou une échelle.
     pub(super) fn can_stand(&self, state: u32, (x, y, z): (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.as_ref() else { return true };
-        let Some(name) = d.block_name(state) else { return true };
+        let Some(d) = self.data.as_ref() else {
+            return true;
+        };
+        let Some(name) = d.block_name(state) else {
+            return true;
+        };
         // Le feu tient sur un sol plein, ou contre un bloc qui brûle (le flanc d'un tronc)
         if self.is_fire(state) {
             return self.fire_holds((x, y, z));
         }
-        let Some(off) = support_of(d, state, name) else { return true };
+        let Some(off) = support_of(d, state, name) else {
+            return true;
+        };
         let at = (x + off.0, y + off.1, z + off.2);
         if !crate::world::World::in_bounds(at.1) {
             return false;
         }
         let under = self.world.get(at.0, at.1, at.2);
-        let ground = d.block_name(under).unwrap_or("").trim_start_matches("minecraft:");
+        let ground = d
+            .block_name(under)
+            .unwrap_or("")
+            .trim_start_matches("minecraft:");
         let n = name.trim_start_matches("minecraft:");
-        let soil = matches!(ground, "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "farmland" | "mycelium" | "moss_block" | "pale_moss_block" | "rooted_dirt" | "mud" | "muddy_mangrove_roots" | "dirt_with_roots");
+        let soil = matches!(
+            ground,
+            "grass_block"
+                | "dirt"
+                | "coarse_dirt"
+                | "podzol"
+                | "farmland"
+                | "mycelium"
+                | "moss_block"
+                | "pale_moss_block"
+                | "rooted_dirt"
+                | "mud"
+                | "muddy_mangrove_roots"
+                | "dirt_with_roots"
+        );
         let sand = matches!(ground, "sand" | "red_sand" | "suspicious_sand");
         // Moitié haute d'une porte ou d'une grande plante : posée par le serveur sur sa moitié basse
         if d.prop(state, "upper_block_bit") == Some(Prop::Int(1)) {
             return true;
         }
         match n {
-            "wheat" | "carrots" | "potatoes" | "beetroot" | "melon_stem" | "pumpkin_stem" | "torchflower_crop" | "pitcher_crop" => ground == "farmland",
+            "wheat" | "carrots" | "potatoes" | "beetroot" | "melon_stem" | "pumpkin_stem"
+            | "torchflower_crop" | "pitcher_crop" => ground == "farmland",
             "nether_wart" => ground == "soul_sand",
             "cactus" => sand || ground == "cactus",
             "reeds" => {
                 // Sur une autre canne, ou sur un sol dont un côté touche l'eau
                 ground == "reeds"
-                    || ((soil || sand) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
-                        let side = self.world.get(at.0 + dx, at.1, at.2 + dz);
-                        d.block_name(side).map(|w| w.contains("water") || w.contains("frosted_ice")).unwrap_or(false) || self.world.is_wet(at.0 + dx, at.1, at.2 + dz)
-                    }))
+                    || ((soil || sand)
+                        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                            let side = self.world.get(at.0 + dx, at.1, at.2 + dz);
+                            d.block_name(side)
+                                .map(|w| w.contains("water") || w.contains("frosted_ice"))
+                                .unwrap_or(false)
+                                || self.world.is_wet(at.0 + dx, at.1, at.2 + dz)
+                        }))
             }
-            "bamboo" | "bamboo_sapling" => soil || sand || matches!(ground, "gravel" | "bamboo" | "bamboo_sapling"),
-            "deadbush" | "dead_bush" => soil || sand || ground.contains("terracotta") || ground == "hardened_clay",
-            "crimson_roots" | "warped_roots" | "crimson_fungus" | "warped_fungus" | "nether_sprouts" => soil || ground.contains("nylium") || ground == "soul_soil",
+            "bamboo" | "bamboo_sapling" => {
+                soil || sand || matches!(ground, "gravel" | "bamboo" | "bamboo_sapling")
+            }
+            "deadbush" | "dead_bush" => {
+                soil || sand || ground.contains("terracotta") || ground == "hardened_clay"
+            }
+            "crimson_roots" | "warped_roots" | "crimson_fungus" | "warped_fungus"
+            | "nether_sprouts" => soil || ground.contains("nylium") || ground == "soul_soil",
             // Champignons : sur tout bloc plein
             _ if n.contains("mushroom") => self.can_support(d, under, name),
             // Fleurs, herbes, fougères, pousses, buissons, pétales : de la terre ou de l'herbe
@@ -240,7 +321,21 @@ impl Server {
                 || n.contains("petals")
                 || n.contains("eyeblossom")
                 || n.ends_with("bush")
-                || matches!(n, "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wither_rose" | "blue_orchid" | "lilac" | "peony" | "pitcher_plant") =>
+                || matches!(
+                    n,
+                    "dandelion"
+                        | "poppy"
+                        | "allium"
+                        | "azure_bluet"
+                        | "oxeye_daisy"
+                        | "cornflower"
+                        | "lily_of_the_valley"
+                        | "wither_rose"
+                        | "blue_orchid"
+                        | "lilac"
+                        | "peony"
+                        | "pitcher_plant"
+                ) =>
             {
                 soil
             }
@@ -252,22 +347,38 @@ impl Server {
     /// l'avant-dernier stade, deux ou trois au dernier) et le buisson repart du stade jeune.
     /// Vrai si le clic a été traité ici.
     pub(super) fn pick_berries(&mut self, addr: &SocketAddr, (x, y, z): (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let state = self.world.get(x, y, z);
         if d.block_name(state) != Some("minecraft:sweet_berry_bush") {
             return false;
         }
         let growth = int_of(&d, state, "growth").unwrap_or(0);
-        let allowed = self.clients.get(addr).map(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()).unwrap_or(false);
+        let allowed = self
+            .clients
+            .get(addr)
+            .map(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+            .unwrap_or(false);
         if growth < 2 || !allowed {
             return false;
         }
         let count = (if growth >= 3 { 2 } else { 1 }) + self.mob_rng.below(2) as u8;
         if let Some(young) = d.with_props(state, &[("growth", Prop::Int(1))]) {
             if self.world.set(x, y, z, young) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, young), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, young),
+                    None,
+                );
                 if let Some(berries) = self.item_id("sweet_berries") {
-                    self.drop_item((x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), (0.0, 0.15, 0.0), berries, count, 10);
+                    self.drop_item(
+                        (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5),
+                        (0.0, 0.15, 0.0),
+                        berries,
+                        count,
+                        10,
+                    );
                 }
             }
         }
@@ -277,16 +388,27 @@ impl Server {
     /// Houe sur de l'herbe, de la terre ou un chemin : la terre est labourée (rien au-dessus
     /// ne doit gêner). Vrai si le clic a été traité ici.
     pub(super) fn till(&mut self, addr: &SocketAddr, (x, y, z): (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let hoe = match self.clients.get(addr) {
-            Some(c) if c.joined && c.dead.is_none() && c.mode.can_build() => d.item_by_id(c.inv.held().id).map(|i| i.name.ends_with("_hoe")).unwrap_or(false) && !c.inv.held().is_empty(),
+            Some(c) if c.joined && c.dead.is_none() && c.mode.can_build() => {
+                d.item_by_id(c.inv.held().id)
+                    .map(|i| i.name.ends_with("_hoe"))
+                    .unwrap_or(false)
+                    && !c.inv.held().is_empty()
+            }
             _ => false,
         };
         if !hoe {
             return false;
         }
         let state = self.world.get(x, y, z);
-        let next = match d.block_name(state).unwrap_or("").trim_start_matches("minecraft:") {
+        let next = match d
+            .block_name(state)
+            .unwrap_or("")
+            .trim_start_matches("minecraft:")
+        {
             "grass_block" | "dirt" | "grass_path" | "dirt_path" => "minecraft:farmland",
             "coarse_dirt" => "minecraft:dirt",
             _ => return false,
@@ -296,9 +418,24 @@ impl Server {
         }
         if let Some(farmland) = d.default_state(next) {
             if self.world.set(x, y, z, farmland) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, farmland), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, farmland),
+                    None,
+                );
                 let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-                self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_PLACE, centre, farmland as i32, "", false, -1));
+                self.send_near(
+                    centre,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound_with(
+                        bedrock::SOUND_PLACE,
+                        centre,
+                        farmland as i32,
+                        "",
+                        false,
+                        -1,
+                    ),
+                );
             }
         }
         true
@@ -310,7 +447,8 @@ impl Server {
     pub(super) fn support_check(&mut self, origin: (i32, i32, i32)) {
         let Some(d) = self.data.clone() else { return };
         let air = self.world.air;
-        let mut queue: std::collections::VecDeque<(i32, i32, i32)> = std::collections::VecDeque::new();
+        let mut queue: std::collections::VecDeque<(i32, i32, i32)> =
+            std::collections::VecDeque::new();
         queue.push_back(origin);
         let mut done = 0;
         while let Some(p) = queue.pop_front() {
@@ -319,7 +457,14 @@ impl Server {
                 break;
             }
             let here = self.world.get(p.0, p.1, p.2);
-            for (dx, dy, dz) in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+            for (dx, dy, dz) in [
+                (0, 1, 0),
+                (0, -1, 0),
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ] {
                 let n = (p.0 + dx, p.1 + dy, p.2 + dz);
                 if !crate::world::World::in_bounds(n.1) {
                     continue;
@@ -328,20 +473,29 @@ impl Server {
                 if state == air {
                     continue;
                 }
-                let Some(name) = d.block_name(state).map(|s| s.to_string()) else { continue };
+                let Some(name) = d.block_name(state).map(|s| s.to_string()) else {
+                    continue;
+                };
                 // Sable, gravier… juste au-dessus : ils se mettent à tomber
                 if dy == 1 && falls(&name) {
                     self.falling.insert(n);
                     continue;
                 }
-                let leans_here = support_of(&d, state, &name).map(|o| (n.0 + o.0, n.1 + o.1, n.2 + o.2) == p).unwrap_or(false);
+                let leans_here = support_of(&d, state, &name)
+                    .map(|o| (n.0 + o.0, n.1 + o.1, n.2 + o.2) == p)
+                    .unwrap_or(false);
                 // Moitié basse dont la moitié haute a disparu
-                let lost_top = dy == -1 && two_halves(&name) && d.prop(state, "upper_block_bit") == Some(Prop::Int(0)) && d.block_name(here) != Some(name.as_str());
+                let lost_top = dy == -1
+                    && two_halves(&name)
+                    && d.prop(state, "upper_block_bit") == Some(Prop::Int(0))
+                    && d.block_name(here) != Some(name.as_str());
                 if !(leans_here && !self.can_support(&d, here, &name)) && !lost_top {
                     continue;
                 }
                 // (une stalactite sans appui tombe, et blesse ce qu'elle frappe)
-                if name == "minecraft:pointed_dripstone" && d.prop(state, "hanging") == Some(Prop::Int(1)) {
+                if name == "minecraft:pointed_dripstone"
+                    && d.prop(state, "hanging") == Some(Prop::Int(1))
+                {
                     self.stalactite_falls(n);
                     continue;
                 }
@@ -350,9 +504,17 @@ impl Server {
                 if !self.world.set(n.0, n.1, n.2, gone) {
                     continue;
                 }
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(n.0, n.1, n.2, gone), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(n.0, n.1, n.2, gone),
+                    None,
+                );
                 let centre = (n.0 as f32 + 0.5, n.1 as f32 + 0.5, n.2 as f32 + 0.5);
-                self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32));
+                self.send_near(
+                    centre,
+                    bedrock::ID_LEVEL_EVENT,
+                    &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32),
+                );
                 // Un seul objet pour un bloc en deux moitiés : celle du bas le rend, sauf si
                 // c'est la casse de la moitié haute qui l'emporte (déjà rendu)
                 let upper = d.prop(state, "upper_block_bit") == Some(Prop::Int(1));
@@ -370,26 +532,44 @@ impl Server {
     /// Ce que rend un bloc qui se casse tout seul (comme cassé à la main).
     pub(super) fn natural_drops(&self, state: u32) -> Vec<(i16, u8)> {
         if let (Some(d), Some(blocks), 2) = (&self.data, &self.blocks, self.items_level) {
-            if let Some((name, block)) = d.block_name(state).and_then(|n| blocks.get(n).map(|b| (n, b))) {
+            if let Some((name, block)) = d
+                .block_name(state)
+                .and_then(|n| blocks.get(n).map(|b| (n, b)))
+            {
                 let hand = VanillaItems::hand();
                 let found: Vec<(i16, u8)> = block
                     .drops(hand.as_ref())
                     .iter()
                     .filter_map(|drop| {
                         // (objet inconnu sous ce nom — la canne à sucre — : celui que rend le bloc)
-                        let id = d.item(&drop.item).map(|i| i.id).or_else(|| d.item_for_block_name(name)).or_else(|| d.drop_for_block(state));
+                        let id = d
+                            .item(&drop.item)
+                            .map(|i| i.id)
+                            .or_else(|| d.item_for_block_name(name))
+                            .or_else(|| d.drop_for_block(state));
                         id.map(|id| (id, drop.count))
                     })
                     .collect();
                 // Herbes, fougères, neige : rien à la main, comme dans le jeu
-                let bare = ["grass", "fern", "snow", "deadbush", "dead_bush", "leaf_litter"].iter().any(|p| name.contains(p));
+                let bare = [
+                    "grass",
+                    "fern",
+                    "snow",
+                    "deadbush",
+                    "dead_bush",
+                    "leaf_litter",
+                ]
+                .iter()
+                .any(|p| name.contains(p));
                 // (butin fixé par un plugin : tel quel, même vide)
                 if !found.is_empty() || bare || crate::block::overrides::has_drops(name) {
                     return found;
                 }
             }
         }
-        self.drop_for(state).map(|i| vec![(i, 1)]).unwrap_or_default()
+        self.drop_for(state)
+            .map(|i| vec![(i, 1)])
+            .unwrap_or_default()
     }
 
     /// Blocs qui tombent (un tick sur deux) : chacun descend d'un bloc tant que rien ne le
@@ -418,7 +598,10 @@ impl Server {
                 continue;
             }
             let under = self.world.get(below.0, below.1, below.2);
-            let soft = self.replaceable(under) || d.block_name(under).map(|n| support_of(&d, under, n).is_some()).unwrap_or(false);
+            let soft = self.replaceable(under)
+                || d.block_name(under)
+                    .map(|n| support_of(&d, under, n).is_some())
+                    .unwrap_or(false);
             if !soft {
                 continue; // posé
             }
@@ -432,8 +615,16 @@ impl Server {
                 continue;
             }
             self.world.set(below.0, below.1, below.2, state);
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(p.0, p.1, p.2, air), None);
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(below.0, below.1, below.2, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(p.0, p.1, p.2, air),
+                None,
+            );
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(below.0, below.1, below.2, state),
+                None,
+            );
             self.falling.insert(below);
             // L'eau et la lave voisines comblent le trou laissé, ou contournent le bloc arrivé
             self.liquid_neighbours(p);
@@ -445,7 +636,13 @@ impl Server {
 
     /// Un bloc vient d'être posé : s'il pèse et que rien ne le porte, il tombera.
     pub(super) fn placed_may_fall(&mut self, pos: (i32, i32, i32), state: u32) {
-        if self.data.as_ref().and_then(|d| d.block_name(state)).map(falls).unwrap_or(false) {
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(falls)
+            .unwrap_or(false)
+        {
             self.falling.insert(pos);
         }
     }
@@ -466,7 +663,11 @@ impl Server {
     pub(super) fn random_ticks(&mut self) {
         let Some(d) = self.data.clone() else { return };
         let mut chunks: HashMap<(i32, i32), i32> = HashMap::new();
-        for c in self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame) {
+        for c in self
+            .clients
+            .values()
+            .filter(|c| c.joined && c.stage == Stage::InGame)
+        {
             let (cx, cz) = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
             for dx in -GROW_RADIUS..=GROW_RADIUS {
                 for dz in -GROW_RADIUS..=GROW_RADIUS {
@@ -509,10 +710,23 @@ impl Server {
             }
             return;
         }
-        let (Some(dirt), Some(grass)) = (d.default_state("minecraft:dirt"), d.default_state("minecraft:grass_block")) else { return };
+        let (Some(dirt), Some(grass)) = (
+            d.default_state("minecraft:dirt"),
+            d.default_state("minecraft:grass_block"),
+        ) else {
+            return;
+        };
         for _ in 0..4 {
-            let p = (x + self.mob_rng.below(3) as i32 - 1, y + self.mob_rng.below(5) as i32 - 3, z + self.mob_rng.below(3) as i32 - 1);
-            if crate::world::World::in_bounds(p.1) && self.world.is_ready(p.0 >> 4, p.2 >> 4) && self.world.get(p.0, p.1, p.2) == dirt && !covered(self, p) {
+            let p = (
+                x + self.mob_rng.below(3) as i32 - 1,
+                y + self.mob_rng.below(5) as i32 - 3,
+                z + self.mob_rng.below(3) as i32 - 1,
+            );
+            if crate::world::World::in_bounds(p.1)
+                && self.world.is_ready(p.0 >> 4, p.2 >> 4)
+                && self.world.get(p.0, p.1, p.2) == dirt
+                && !covered(self, p)
+            {
                 self.grow_to(p, grass);
             }
         }
@@ -522,14 +736,23 @@ impl Server {
     /// a 45 % de chances de devenir un arbre, l'herbe se couvre d'herbes hautes et de fleurs.
     /// Vrai si la poudre a servi (elle est alors consommée, hors créatif).
     pub(super) fn use_bone_meal(&mut self, addr: &SocketAddr, (x, y, z): (i32, i32, i32)) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         if self.held_name(c) != "bone_meal" || !self.cfg.vanilla.bone_meal {
             return false;
         }
         let survival = c.mode.takes_damage();
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let state = self.world.get(x, y, z);
-        let Some(name) = d.block_name(state).map(|n| n.trim_start_matches("minecraft:").to_string()) else { return false };
+        let Some(name) = d
+            .block_name(state)
+            .map(|n| n.trim_start_matches("minecraft:").to_string())
+        else {
+            return false;
+        };
         let air = self.world.air;
         let used = if is_crop(&name) || name == "melon_stem" || name == "pumpkin_stem" {
             let growth = int_of(&d, state, "growth").unwrap_or(7);
@@ -544,18 +767,40 @@ impl Server {
             }
         } else if name.ends_with("_sapling") && !name.contains("bamboo") {
             if self.mob_rng.below(100) < 45 {
-                self.sapling_tick(name.trim_end_matches("_sapling").to_string(), (x, y, z), true);
+                self.sapling_tick(
+                    name.trim_end_matches("_sapling").to_string(),
+                    (x, y, z),
+                    true,
+                );
             }
             true
         } else if name == "grass_block" && crate::world::World::in_bounds(y + 1) {
             // (herbes et fleurs sur l'herbe libre autour, dans un rayon de trois blocs)
-            let tall = d.default_state("minecraft:short_grass").or_else(|| d.default_state("minecraft:tallgrass"));
-            let flowers = [d.default_state("minecraft:dandelion").or_else(|| d.default_state("minecraft:yellow_flower")), d.default_state("minecraft:poppy").or_else(|| d.default_state("minecraft:red_flower"))];
+            let tall = d
+                .default_state("minecraft:short_grass")
+                .or_else(|| d.default_state("minecraft:tallgrass"));
+            let flowers = [
+                d.default_state("minecraft:dandelion")
+                    .or_else(|| d.default_state("minecraft:yellow_flower")),
+                d.default_state("minecraft:poppy")
+                    .or_else(|| d.default_state("minecraft:red_flower")),
+            ];
             for _ in 0..24 {
-                let (px, pz) = (x + self.mob_rng.below(7) as i32 - 3, z + self.mob_rng.below(7) as i32 - 3);
-                let plant = if self.mob_rng.below(8) == 0 { flowers[self.mob_rng.below(2) as usize] } else { tall };
+                let (px, pz) = (
+                    x + self.mob_rng.below(7) as i32 - 3,
+                    z + self.mob_rng.below(7) as i32 - 3,
+                );
+                let plant = if self.mob_rng.below(8) == 0 {
+                    flowers[self.mob_rng.below(2) as usize]
+                } else {
+                    tall
+                };
                 if let Some(plant) = plant {
-                    if self.world.is_ready(px >> 4, pz >> 4) && self.world.get(px, y, pz) == state && self.world.get(px, y + 1, pz) == air && self.mob_rng.below(3) != 0 {
+                    if self.world.is_ready(px >> 4, pz >> 4)
+                        && self.world.get(px, y, pz) == state
+                        && self.world.get(px, y + 1, pz) == air
+                        && self.mob_rng.below(3) != 0
+                    {
                         self.grow_to((px, y + 1, pz), plant);
                     }
                 }
@@ -568,7 +813,15 @@ impl Server {
             return false;
         }
         // (les étincelles vertes de la poudre d'os)
-        self.send_near((x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_BONE_MEAL, (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), 0));
+        self.send_near(
+            (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5),
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(
+                bedrock::LEVEL_EVENT_PARTICLE_BONE_MEAL,
+                (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5),
+                0,
+            ),
+        );
         if survival {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.inv.consume_held();
@@ -592,41 +845,84 @@ impl Server {
         let air = self.world.air;
         let sapling = self.world.get(x, y, z);
         // Quatre pousses de la même essence en carré : le coin nord-ouest du carré
-        let same = |s: &Self, dx: i32, dz: i32| d.block_name(s.world.get(x + dx, y, z + dz)) == d.block_name(sapling);
-        let square = [(0, 0), (-1, 0), (0, -1), (-1, -1)].into_iter().find(|(ox, oz)| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(dx, dz)| same(self, ox + dx, oz + dz)));
+        let same = |s: &Self, dx: i32, dz: i32| {
+            d.block_name(s.world.get(x + dx, y, z + dz)) == d.block_name(sapling)
+        };
+        let square = [(0, 0), (-1, 0), (0, -1), (-1, -1)]
+            .into_iter()
+            .find(|(ox, oz)| {
+                [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .all(|(dx, dz)| same(self, ox + dx, oz + dz))
+            });
         let (wide, corner) = match square {
-            Some((ox, oz)) if matches!(wood.as_str(), "spruce" | "jungle" | "dark_oak" | "pale_oak") => (true, (x + ox, y, z + oz)),
+            Some((ox, oz))
+                if matches!(wood.as_str(), "spruce" | "jungle" | "dark_oak" | "pale_oak") =>
+            {
+                (true, (x + ox, y, z + oz))
+            }
             _ => (false, (x, y, z)),
         };
         // Ce que l'arbre peut remplacer : de l'air, des feuilles, des pousses, des herbes
         let soft = |s: &Self, p: (i32, i32, i32)| {
             let state = s.world.get(p.0, p.1, p.2);
-            state == air || s.replaceable(state) || d.block_name(state).map(|n| n.contains("leaves") || n.contains("sapling")).unwrap_or(false)
+            state == air
+                || s.replaceable(state)
+                || d.block_name(state)
+                    .map(|n| n.contains("leaves") || n.contains("sapling"))
+                    .unwrap_or(false)
         };
         // Il lui faut de la place au-dessus (six blocs libres), et un chunk chargé autour
-        if y + 8 > crate::world::MAX_Y || !(1..=6).all(|dy| soft(self, (corner.0, y + dy, corner.2))) {
+        if y + 8 > crate::world::MAX_Y
+            || !(1..=6).all(|dy| soft(self, (corner.0, y + dy, corner.2)))
+        {
             return;
         }
         let seed = self.mob_rng.below(u32::MAX) as u64;
         let tree = {
             let world = &self.world;
-            crate::world::vanilla::grow_tree(&world.generator().blocks, &wood, wide, corner, seed, &|bx, by, bz| if world.is_ready(bx >> 4, bz >> 4) { world.get(bx, by, bz) } else { u32::MAX })
+            crate::world::vanilla::grow_tree(
+                &world.generator().blocks,
+                &wood,
+                wide,
+                corner,
+                seed,
+                &|bx, by, bz| {
+                    if world.is_ready(bx >> 4, bz >> 4) {
+                        world.get(bx, by, bz)
+                    } else {
+                        u32::MAX
+                    }
+                },
+            )
         };
         let Some(tree) = tree else { return };
         // (un plugin peut s'y opposer : c'est le tronc qui remplace la pousse)
-        let Some(trunk) = tree.iter().find(|b| (b.0, b.1, b.2) == corner).map(|b| b.3) else { return };
+        let Some(trunk) = tree.iter().find(|b| (b.0, b.1, b.2) == corner).map(|b| b.3) else {
+            return;
+        };
         if !self.grow_to(corner, trunk) {
             return;
         }
         // L'arbre ne casse rien : il ne pousse que là où il y a de la place
-        let list: Vec<(i32, i32, i32, u32)> = tree.into_iter().filter(|b| (b.0, b.1, b.2) != corner && self.world.is_ready(b.0 >> 4, b.2 >> 4) && soft(self, (b.0, b.1, b.2))).collect();
+        let list: Vec<(i32, i32, i32, u32)> = tree
+            .into_iter()
+            .filter(|b| {
+                (b.0, b.1, b.2) != corner
+                    && self.world.is_ready(b.0 >> 4, b.2 >> 4)
+                    && soft(self, (b.0, b.1, b.2))
+            })
+            .collect();
         self.set_blocks_from_plugin(list);
     }
 
     /// Change un bloc qui a poussé (les plugins peuvent s'y opposer) et l'annonce à tous.
     pub(super) fn grow_to(&mut self, (x, y, z): (i32, i32, i32), state: u32) -> bool {
         if self.plugins.listens("BlockGrowEvent") {
-            let out = self.fire("BlockGrowEvent", vec![("block", self.block_json(state, (x, y, z)))]);
+            let out = self.fire(
+                "BlockGrowEvent",
+                vec![("block", self.block_json(state, (x, y, z)))],
+            );
             if cancelled(&out) {
                 return false;
             }
@@ -634,7 +930,11 @@ impl Server {
         if !self.world.set(x, y, z, state) {
             return false;
         }
-        self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+        self.broadcast(
+            bedrock::ID_UPDATE_BLOCK,
+            &bedrock::update_block(x, y, z, state),
+            None,
+        );
         true
     }
 
@@ -644,7 +944,13 @@ impl Server {
             for dx in -4..=4 {
                 for dz in -4..=4 {
                     let s = self.world.get(x + dx, y + dy, z + dz);
-                    if s != self.world.air && (d.block_name(s).map(|n| n.contains("water")).unwrap_or(false) || self.world.is_wet(x + dx, y + dy, z + dz)) {
+                    if s != self.world.air
+                        && (d
+                            .block_name(s)
+                            .map(|n| n.contains("water"))
+                            .unwrap_or(false)
+                            || self.world.is_wet(x + dx, y + dy, z + dz))
+                    {
                         return true;
                     }
                 }
@@ -655,8 +961,16 @@ impl Server {
 
     /// Œuf de tortue posé sur le sable : il se fêle peu à peu (la nuit, ou une fois sur 500 le
     /// jour, comme dans le jeu), puis éclot : autant de bébés tortues que d'œufs.
-    fn turtle_egg_tick(&mut self, d: &crate::data::GameData, state: u32, (x, y, z): (i32, i32, i32)) {
-        let on_sand = d.block_name(self.world.get(x, y - 1, z)).map(|n| n.contains("sand")).unwrap_or(false);
+    fn turtle_egg_tick(
+        &mut self,
+        d: &crate::data::GameData,
+        state: u32,
+        (x, y, z): (i32, i32, i32),
+    ) {
+        let on_sand = d
+            .block_name(self.world.get(x, y - 1, z))
+            .map(|n| n.contains("sand"))
+            .unwrap_or(false);
         let time = self.world_time().rem_euclid(24000);
         let night = (13000..23000).contains(&time);
         if !on_sand || !(night || self.mob_rng.below(500) == 0) {
@@ -672,9 +986,24 @@ impl Server {
             _ => None,
         };
         let at = (x as f32 + 0.5, y as f32, z as f32 + 0.5);
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(if next.is_some() { "turtle_egg_crack" } else { "turtle_egg_drop" }, at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(
+                if next.is_some() {
+                    "turtle_egg_crack"
+                } else {
+                    "turtle_egg_drop"
+                },
+                at,
+                "",
+                false,
+                -1,
+            ),
+        );
         if let Some(next) = next {
-            if let Some(s) = d.with_props(state, &[("cracked_state", Prop::Str(next.to_string()))]) {
+            if let Some(s) = d.with_props(state, &[("cracked_state", Prop::Str(next.to_string()))])
+            {
                 self.change_block((x, y, z), s);
             }
             return;
@@ -714,7 +1043,11 @@ impl Server {
     /// Un bloc fond : il devient `state` (eau ou air), montré à tous.
     fn melt_to(&mut self, (x, y, z): (i32, i32, i32), state: u32) {
         if self.world.set(x, y, z, state) {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, state),
+                None,
+            );
             self.liquid_neighbours((x, y, z));
         }
     }
@@ -755,28 +1088,50 @@ impl Server {
                 return self.copper_ageing(d, state, (x, y, z), &short);
             }
             if name.ends_with("_sapling") && !name.contains("bamboo") {
-                return self.sapling_tick(name.trim_start_matches("minecraft:").trim_end_matches("_sapling").to_string(), (x, y, z), false);
+                return self.sapling_tick(
+                    name.trim_start_matches("minecraft:")
+                        .trim_end_matches("_sapling")
+                        .to_string(),
+                    (x, y, z),
+                    false,
+                );
             }
         }
         // Culture créée par un plugin : un stade de plus de temps en temps, jusqu'à maturité
         if let Some((custom, stage)) = crate::block::custom::variant_of(state) {
-            if matches!(custom.variants, crate::block::custom::Variants::Stages(_)) && stage + 1 < custom.variants.count() && self.mob_rng.below(4) == 0 {
+            if matches!(custom.variants, crate::block::custom::Variants::Stages(_))
+                && stage + 1 < custom.variants.count()
+                && self.mob_rng.below(4) == 0
+            {
                 self.grow_to((x, y, z), custom.state(stage + 1));
             }
             return;
         }
-        let Some(name) = d.block_name(state).map(|n| n.trim_start_matches("minecraft:").to_string()) else { return };
+        let Some(name) = d
+            .block_name(state)
+            .map(|n| n.trim_start_matches("minecraft:").to_string())
+        else {
+            return;
+        };
         let int = |key: &str| match d.prop(state, key) {
             Some(Prop::Int(v)) => Some(v),
             _ => None,
         };
-        let above = if y < 319 { self.world.get(x, y + 1, z) } else { air };
+        let above = if y < 319 {
+            self.world.get(x, y + 1, z)
+        } else {
+            air
+        };
         match name.as_str() {
             // Glace et couche de neige : elles fondent près d'une lumière vive (torche à deux
             // blocs, lave, feu de camp…), jamais au soleil — comme dans le jeu
             "ice" | "snow_layer" if self.cfg.vanilla.melting => {
                 if self.bright_block_near((x, y, z)) && self.light_at(x, y, z).block > 11 {
-                    let melted = if name == "ice" { self.world.generator().blocks.water } else { air };
+                    let melted = if name == "ice" {
+                        self.world.generator().blocks.water
+                    } else {
+                        air
+                    };
                     self.melt_to((x, y, z), melted);
                 }
             }
@@ -784,19 +1139,37 @@ impl Server {
             n if is_crop(n) || n == "melon_stem" || n == "pumpkin_stem" => {
                 let growth = int("growth").unwrap_or(7);
                 if growth < 7 && self.cfg.vanilla.crop_growth {
-                    let wet = int_of(d, self.world.get(x, y - 1, z), "moisturized_amount").unwrap_or(0) > 0;
+                    let wet = int_of(d, self.world.get(x, y - 1, z), "moisturized_amount")
+                        .unwrap_or(0)
+                        > 0;
                     if self.mob_rng.below(if wet { 3 } else { 8 }) == 0 {
-                        if let Some(next) = d.with_props(state, &[("growth", Prop::Int(growth + 1))]) {
+                        if let Some(next) =
+                            d.with_props(state, &[("growth", Prop::Int(growth + 1))])
+                        {
                             self.grow_to((x, y, z), next);
                         }
                     }
                 } else if n.ends_with("_stem") && self.mob_rng.below(3) == 0 {
                     // Tige mûre : un fruit sur un bloc de terre voisin, s'il y a la place
-                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)][self.mob_rng.below(4) as usize];
+                    let (dx, dz) =
+                        [(1, 0), (-1, 0), (0, 1), (0, -1)][self.mob_rng.below(4) as usize];
                     let spot = (x + dx, y, z + dz);
-                    let ground = d.block_name(self.world.get(spot.0, y - 1, spot.2)).unwrap_or("").trim_start_matches("minecraft:").to_string();
-                    let fruit = if n == "melon_stem" { "minecraft:melon_block" } else { "minecraft:pumpkin" };
-                    if self.world.get(spot.0, y, spot.2) == air && matches!(ground.as_str(), "grass_block" | "dirt" | "farmland" | "coarse_dirt" | "podzol") {
+                    let ground = d
+                        .block_name(self.world.get(spot.0, y - 1, spot.2))
+                        .unwrap_or("")
+                        .trim_start_matches("minecraft:")
+                        .to_string();
+                    let fruit = if n == "melon_stem" {
+                        "minecraft:melon_block"
+                    } else {
+                        "minecraft:pumpkin"
+                    };
+                    if self.world.get(spot.0, y, spot.2) == air
+                        && matches!(
+                            ground.as_str(),
+                            "grass_block" | "dirt" | "farmland" | "coarse_dirt" | "podzol"
+                        )
+                    {
                         if let Some(block) = d.default_state(fruit) {
                             self.grow_to(spot, block);
                         }
@@ -808,7 +1181,13 @@ impl Server {
                 if above != air {
                     return;
                 }
-                let below = (1..3).take_while(|h| d.block_name(self.world.get(x, y - h, z)).map(|b| b.trim_start_matches("minecraft:") == name).unwrap_or(false)).count();
+                let below = (1..3)
+                    .take_while(|h| {
+                        d.block_name(self.world.get(x, y - h, z))
+                            .map(|b| b.trim_start_matches("minecraft:") == name)
+                            .unwrap_or(false)
+                    })
+                    .count();
                 if below >= 2 {
                     return;
                 }
@@ -817,7 +1196,10 @@ impl Server {
                     if let Some(next) = d.with_props(state, &[("age", Prop::Int(age + 1))]) {
                         self.world.set(x, y, z, next); // (rien à voir : pas d'annonce)
                     }
-                } else if let (Some(young), Some(top)) = (d.with_props(state, &[("age", Prop::Int(0))]), d.default_state(&format!("minecraft:{}", name))) {
+                } else if let (Some(young), Some(top)) = (
+                    d.with_props(state, &[("age", Prop::Int(0))]),
+                    d.default_state(&format!("minecraft:{}", name)),
+                ) {
                     if self.grow_to((x, y + 1, z), top) {
                         self.world.set(x, y, z, young);
                     }
@@ -825,12 +1207,18 @@ impl Server {
             }
             // L'herbe gagne la terre voisine à l'air libre
             "grass_block" => {
-                let spot = (x + self.mob_rng.below(3) as i32 - 1, y + self.mob_rng.below(5) as i32 - 3, z + self.mob_rng.below(3) as i32 - 1);
+                let spot = (
+                    x + self.mob_rng.below(3) as i32 - 1,
+                    y + self.mob_rng.below(5) as i32 - 3,
+                    z + self.mob_rng.below(3) as i32 - 1,
+                );
                 if !crate::world::World::in_bounds(spot.1) || spot.1 >= 319 {
                     return;
                 }
                 let target = self.world.get(spot.0, spot.1, spot.2);
-                if d.block_name(target) == Some("minecraft:dirt") && self.world.get(spot.0, spot.1 + 1, spot.2) == air {
+                if d.block_name(target) == Some("minecraft:dirt")
+                    && self.world.get(spot.0, spot.1 + 1, spot.2) == air
+                {
                     self.grow_to(spot, state);
                 }
             }
@@ -839,16 +1227,23 @@ impl Server {
                 let moist = int("moisturized_amount").unwrap_or(0);
                 if self.water_near(d, (x, y, z)) || self.rained_on((x, y + 1, z)) {
                     if moist < 7 {
-                        if let Some(next) = d.with_props(state, &[("moisturized_amount", Prop::Int(7))]) {
+                        if let Some(next) =
+                            d.with_props(state, &[("moisturized_amount", Prop::Int(7))])
+                        {
                             self.grow_to((x, y, z), next);
                         }
                     }
                 } else if moist > 0 {
-                    if let Some(next) = d.with_props(state, &[("moisturized_amount", Prop::Int(moist - 1))]) {
+                    if let Some(next) =
+                        d.with_props(state, &[("moisturized_amount", Prop::Int(moist - 1))])
+                    {
                         self.grow_to((x, y, z), next);
                     }
                 } else {
-                    let planted = d.block_name(above).map(|n| support_of(d, above, n).is_some()).unwrap_or(false);
+                    let planted = d
+                        .block_name(above)
+                        .map(|n| support_of(d, above, n).is_some())
+                        .unwrap_or(false);
                     if !planted {
                         if let Some(dirt) = d.default_state("minecraft:dirt") {
                             self.grow_to((x, y, z), dirt);
@@ -857,9 +1252,18 @@ impl Server {
                 }
             }
             "sweet_berry_bush" | "nether_wart" => {
-                let key = if name == "nether_wart" { "age" } else { "growth" };
+                let key = if name == "nether_wart" {
+                    "age"
+                } else {
+                    "growth"
+                };
                 let now = int(key).unwrap_or(3);
-                if now < 3 && self.mob_rng.below(if name == "nether_wart" { 10 } else { 5 }) == 0 {
+                if now < 3
+                    && self
+                        .mob_rng
+                        .below(if name == "nether_wart" { 10 } else { 5 })
+                        == 0
+                {
                     if let Some(next) = d.with_props(state, &[(key, Prop::Int(now + 1))]) {
                         self.grow_to((x, y, z), next);
                     }
@@ -874,13 +1278,18 @@ impl Server {
     /// sinon seulement la graine. None : ce n'est pas une culture.
     pub(super) fn crop_loot(&mut self, state: u32, fortune: u8) -> Option<Vec<(i16, u8)>> {
         let d = self.data.clone()?;
-        let name = d.block_name(state)?.trim_start_matches("minecraft:").to_string();
+        let name = d
+            .block_name(state)?
+            .trim_start_matches("minecraft:")
+            .to_string();
         if !is_crop(&name) {
             return None;
         }
         let ripe = d.prop(state, "growth") == Some(Prop::Int(7));
         // (fortune : jusqu'à niveau graines ou légumes de plus)
-        let extra = |s: &mut Server, lo: u32, hi: u32| (lo + s.mob_rng.below(hi + fortune as u32 - lo + 1)) as u8;
+        let extra = |s: &mut Server, lo: u32, hi: u32| {
+            (lo + s.mob_rng.below(hi + fortune as u32 - lo + 1)) as u8
+        };
         let list: Vec<(&str, u8)> = match (name.as_str(), ripe) {
             ("wheat", true) => vec![("wheat", 1), ("wheat_seeds", extra(self, 0, 3))],
             ("wheat", false) => vec![("wheat_seeds", 1)],
@@ -891,7 +1300,12 @@ impl Server {
             ("beetroot", true) => vec![("beetroot", 1), ("beetroot_seeds", extra(self, 1, 4))],
             _ => vec![("beetroot_seeds", 1)],
         };
-        Some(list.into_iter().filter(|(_, n)| *n > 0).filter_map(|(item, n)| self.item_id(item).map(|id| (id, n))).collect())
+        Some(
+            list.into_iter()
+                .filter(|(_, n)| *n > 0)
+                .filter_map(|(item, n)| self.item_id(item).map(|id| (id, n)))
+                .collect(),
+        )
     }
 }
 
@@ -909,10 +1323,32 @@ mod tests {
 
     #[test]
     fn blocks_know_what_holds_them() {
-        assert!(falls("minecraft:sand") && falls("minecraft:white_concrete_powder") && !falls("minecraft:sandstone"));
-        assert!(needs_floor("minecraft:poppy") && needs_floor("minecraft:oak_door") && needs_floor("minecraft:rail") && needs_floor("minecraft:white_carpet"));
-        assert!(!needs_floor("minecraft:oak_trapdoor") && !needs_floor("minecraft:brown_mushroom_block") && !needs_floor("minecraft:stone") && !needs_floor("minecraft:bamboo_planks"));
-        assert!(two_halves("minecraft:spruce_door") && two_halves("minecraft:sunflower") && !two_halves("minecraft:poppy"));
-        assert!(is_log("minecraft:birch_log") && is_leaves("minecraft:azalea_leaves_flowered") && !is_leaves("minecraft:leaf_litter"));
+        assert!(
+            falls("minecraft:sand")
+                && falls("minecraft:white_concrete_powder")
+                && !falls("minecraft:sandstone")
+        );
+        assert!(
+            needs_floor("minecraft:poppy")
+                && needs_floor("minecraft:oak_door")
+                && needs_floor("minecraft:rail")
+                && needs_floor("minecraft:white_carpet")
+        );
+        assert!(
+            !needs_floor("minecraft:oak_trapdoor")
+                && !needs_floor("minecraft:brown_mushroom_block")
+                && !needs_floor("minecraft:stone")
+                && !needs_floor("minecraft:bamboo_planks")
+        );
+        assert!(
+            two_halves("minecraft:spruce_door")
+                && two_halves("minecraft:sunflower")
+                && !two_halves("minecraft:poppy")
+        );
+        assert!(
+            is_log("minecraft:birch_log")
+                && is_leaves("minecraft:azalea_leaves_flowered")
+                && !is_leaves("minecraft:leaf_litter")
+        );
     }
 }

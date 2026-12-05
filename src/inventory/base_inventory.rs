@@ -13,7 +13,10 @@ pub struct BaseInventory {
 impl BaseInventory {
     /// Inventaire vide de `size` cases.
     pub fn new(name: &'static str, size: usize) -> BaseInventory {
-        BaseInventory { name, slots: vec![ItemStack::EMPTY; size] }
+        BaseInventory {
+            name,
+            slots: vec![ItemStack::EMPTY; size],
+        }
     }
 }
 

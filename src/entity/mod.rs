@@ -14,8 +14,8 @@
 
 pub mod custom;
 mod entity;
-pub mod item_physics;
 mod human;
+pub mod item_physics;
 mod living;
 
 pub use self::entity::Entity;
@@ -43,7 +43,12 @@ pub(crate) use extends;
 
 /// Retire ce qui casserait un fichier de sauvegarde ou l'affichage.
 pub fn clean_text(text: &str, max: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -57,7 +62,10 @@ mod tests {
         h.pos = (1.0, 2.0, 3.0);
         h.set_max_health(40.0);
         h.set_health(100.0);
-        assert_eq!((h.health, h.max_health, h.name_tag.as_str()), (40.0, 40.0, "Enzo"));
+        assert_eq!(
+            (h.health, h.max_health, h.name_tag.as_str()),
+            (40.0, 40.0, "Enzo")
+        );
         h.damage(15.0);
         assert_eq!(h.health, 25.0);
         h.heal(1000.0);

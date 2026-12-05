@@ -44,7 +44,18 @@ pub fn falls(name: &str) -> bool {
         return answer;
     }
     let n = name.trim_start_matches("minecraft:");
-    matches!(n, "sand" | "red_sand" | "gravel" | "anvil" | "chipped_anvil" | "damaged_anvil" | "dragon_egg" | "suspicious_sand" | "suspicious_gravel") || n.ends_with("concrete_powder")
+    matches!(
+        n,
+        "sand"
+            | "red_sand"
+            | "gravel"
+            | "anvil"
+            | "chipped_anvil"
+            | "damaged_anvil"
+            | "dragon_egg"
+            | "suspicious_sand"
+            | "suspicious_gravel"
+    ) || n.ends_with("concrete_powder")
 }
 
 /// Blocs posés au sol, qui ne tiennent pas sans bloc dessous.
@@ -53,28 +64,96 @@ pub fn needs_floor(name: &str) -> bool {
         return answer;
     }
     let n = name.trim_start_matches("minecraft:");
-    if n.ends_with("_block") || n.ends_with("_stem") || n.contains("chorus") || n.ends_with("trapdoor") || n.contains("planks") || n.contains("mosaic") {
+    if n.ends_with("_block")
+        || n.ends_with("_stem")
+        || n.contains("chorus")
+        || n.ends_with("trapdoor")
+        || n.contains("planks")
+        || n.contains("mosaic")
+    {
         return false;
     }
     const PARTS: [&str; 20] = [
-        "flower", "sapling", "short_grass", "tall_grass", "fern", "deadbush", "dead_bush", "redstone_wire", "tulip", "mushroom", "petals", "leaf_litter", "dry_grass", "rail", "carpet",
-        "pressure_plate", "candle", "standing_sign", "standing_banner", "eyeblossom",
+        "flower",
+        "sapling",
+        "short_grass",
+        "tall_grass",
+        "fern",
+        "deadbush",
+        "dead_bush",
+        "redstone_wire",
+        "tulip",
+        "mushroom",
+        "petals",
+        "leaf_litter",
+        "dry_grass",
+        "rail",
+        "carpet",
+        "pressure_plate",
+        "candle",
+        "standing_sign",
+        "standing_banner",
+        "eyeblossom",
     ];
     PARTS.iter().any(|p| n.contains(p))
         || (n.ends_with("_door") || n == "wooden_door")
         || matches!(
             n,
-            "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wither_rose" | "blue_orchid" | "wheat" | "carrots" | "potatoes"
-                | "beetroot" | "snow_layer" | "bush" | "firefly_bush" | "wildflowers" | "sweet_berry_bush" | "unpowered_repeater" | "powered_repeater" | "unpowered_comparator"
-                | "powered_comparator" | "reeds" | "cactus" | "cake" | "pitcher_plant" | "lilac" | "rose_bush" | "peony" | "nether_wart" | "crimson_roots" | "warped_roots"
-                | "crimson_fungus" | "warped_fungus" | "nether_sprouts" | "bamboo" | "kelp" | "seagrass"
+            "dandelion"
+                | "poppy"
+                | "allium"
+                | "azure_bluet"
+                | "oxeye_daisy"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "wither_rose"
+                | "blue_orchid"
+                | "wheat"
+                | "carrots"
+                | "potatoes"
+                | "beetroot"
+                | "snow_layer"
+                | "bush"
+                | "firefly_bush"
+                | "wildflowers"
+                | "sweet_berry_bush"
+                | "unpowered_repeater"
+                | "powered_repeater"
+                | "unpowered_comparator"
+                | "powered_comparator"
+                | "reeds"
+                | "cactus"
+                | "cake"
+                | "pitcher_plant"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "nether_wart"
+                | "crimson_roots"
+                | "warped_roots"
+                | "crimson_fungus"
+                | "warped_fungus"
+                | "nether_sprouts"
+                | "bamboo"
+                | "kelp"
+                | "seagrass"
         )
 }
 
 /// Plantes et portes en deux moitiés : celle du bas part si celle du haut disparaît.
 pub fn two_halves(name: &str) -> bool {
     let n = name.trim_start_matches("minecraft:");
-    (n.ends_with("_door") || n == "wooden_door") && !n.ends_with("trapdoor") || matches!(n, "sunflower" | "lilac" | "rose_bush" | "peony" | "tall_grass" | "large_fern" | "pitcher_plant")
+    (n.ends_with("_door") || n == "wooden_door") && !n.ends_with("trapdoor")
+        || matches!(
+            n,
+            "sunflower"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "tall_grass"
+                | "large_fern"
+                | "pitcher_plant"
+        )
 }
 
 #[cfg(test)]
@@ -84,7 +163,11 @@ mod tests {
 
     #[test]
     fn blocks_answer_for_their_behaviour() {
-        assert!(falls("minecraft:sand") && falls("white_concrete_powder") && !falls("minecraft:sandstone"));
+        assert!(
+            falls("minecraft:sand")
+                && falls("white_concrete_powder")
+                && !falls("minecraft:sandstone")
+        );
         assert!(is_crop("minecraft:wheat") && is_crop("carrots") && !is_crop("minecraft:reeds"));
         // Les mêmes réponses par le trait `Block`
         let sand = VanillaBlocks::get("minecraft:sand", None);

@@ -2,20 +2,20 @@
 
 #[macro_use]
 pub mod log;
+pub mod background;
 pub mod config;
-pub mod vanilla;
-pub mod inflate;
-pub mod image;
-pub mod deflate;
-pub mod json;
-pub mod lang;
-pub mod yaml;
 pub mod console;
 pub mod crash;
-pub mod timings;
-pub mod background;
+pub mod deflate;
+pub mod image;
+pub mod inflate;
+pub mod json;
+pub mod lang;
 pub mod pack_crypt;
 pub mod packs;
+pub mod timings;
+pub mod vanilla;
+pub mod yaml;
 
 /// Passe le fil courant en priorité basse (Linux : « nice 10 »). Pour les fils de fond
 /// (terrain, chunks, disque) : quand la machine est chargée, la boucle du jeu et le réseau

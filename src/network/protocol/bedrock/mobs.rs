@@ -28,7 +28,7 @@ pub enum Meta {
 pub fn projectile_metadata(owner: i64) -> Vec<(u32, Meta)> {
     vec![
         (0, Meta::Long(1 << 48)), // a des collisions ; pas de gravité ni d'IA
-        (5, Meta::Long(owner)), // tireur
+        (5, Meta::Long(owner)),   // tireur
         (38, Meta::Float(1.0)),
         (53, Meta::Float(0.25)),
         (54, Meta::Float(0.25)),
@@ -40,7 +40,11 @@ pub fn projectile_metadata(owner: i64) -> Vec<(u32, Meta)> {
 pub fn move_actor_snap(id: i64, pos: (f32, f32, f32), yaw: f32) -> Vec<u8> {
     let mut p = super::move_actor_absolute(id, pos, 0.0, yaw, yaw, false);
     // L'octet des drapeaux suit l'identifiant (entier à taille variable)
-    let flags = p.iter().position(|b| b & 0x80 == 0).map(|i| i + 1).unwrap_or(1);
+    let flags = p
+        .iter()
+        .position(|b| b & 0x80 == 0)
+        .map(|i| i + 1)
+        .unwrap_or(1);
     p[flags] |= 0x02;
     p
 }
@@ -99,7 +103,13 @@ pub const MOB_FLAGS: i64 = (1 << 19) | (1 << 22) | (1 << 34) | (1 << 35) | (1 <<
 /// Données d'entité d'une créature : celles relevées auprès du serveur officiel, avec la
 /// boîte de collision, la variante, la couleur et les indicateurs de cette créature.
 #[allow(clippy::excessive_precision)]
-pub fn mob_metadata(width: f32, height: f32, variant: i32, color: u8, flags: i64) -> Vec<(u32, Meta)> {
+pub fn mob_metadata(
+    width: f32,
+    height: f32,
+    variant: i32,
+    color: u8,
+    flags: i64,
+) -> Vec<(u32, Meta)> {
     let mut list = vec![
         (0, Meta::Long(844476474458112)),
         (1, Meta::Int(1)),
@@ -308,7 +318,10 @@ pub fn mount_attributes(runtime_id: i64, movement: f32, jump: f32) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id as u64);
     // (nom, minimum, maximum, valeur)
-    let list = [("minecraft:movement", 0.0, f32::MAX, movement), ("minecraft:horse.jump_strength", 0.0, 2.0, jump)];
+    let list = [
+        ("minecraft:movement", 0.0, f32::MAX, movement),
+        ("minecraft:horse.jump_strength", 0.0, 2.0, jump),
+    ];
     w.varu32(list.len() as u32);
     for (name, min, max, value) in list {
         w.f32(min);
@@ -367,11 +380,19 @@ pub fn read_move_actor(body: &[u8]) -> Option<(u64, (f32, f32, f32), f32, f32)> 
     let mut pos = 0;
     let id = read_varu64(body, &mut pos)?;
     pos += 1; // drapeaux (au sol, téléportation)
-    let f = |at: usize| body.get(at..at + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let f = |at: usize| {
+        body.get(at..at + 4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
     let (x, y, z) = (f(pos)?, f(pos + 4)?, f(pos + 8)?);
     let angle = |at: usize| body.get(at).map(|b| *b as f32 * 360.0 / 256.0);
     let (pitch, yaw) = (angle(pos + 12)?, angle(pos + 13)?);
-    let sane = x.is_finite() && y.is_finite() && z.is_finite() && x.abs() < 3.0e7 && z.abs() < 3.0e7 && y.abs() < 1.0e5;
+    let sane = x.is_finite()
+        && y.is_finite()
+        && z.is_finite()
+        && x.abs() < 3.0e7
+        && z.abs() < 3.0e7
+        && y.abs() < 1.0e5;
     sane.then_some((id, (x, y, z), pitch, yaw))
 }
 
@@ -407,7 +428,14 @@ pub fn set_actor_property(id: i64, index: u32, value: i32) -> Vec<u8> {
 pub const ID_MOB_EFFECT: u32 = 28;
 pub const EFFECT_ADD: u8 = 1;
 pub const EFFECT_REMOVE: u8 = 3;
-pub fn mob_effect(runtime_id: i64, operation: u8, effect: i32, amplifier: i32, duration: i32, particles: bool) -> Vec<u8> {
+pub fn mob_effect(
+    runtime_id: i64,
+    operation: u8,
+    effect: i32,
+    amplifier: i32,
+    duration: i32,
+    particles: bool,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id as u64);
     w.u8(operation);
@@ -502,7 +530,13 @@ pub const SOUND_LEASH_BREAK: &str = "leashknot.break";
 /// LevelSoundEvent : un son joué à une position, avec la créature qui l'émet (son cri).
 /// Disposition relevée auprès du serveur officiel 1.26.65 : nom du son, position, données
 /// en plus, entité, petit, volume relatif, identifiant unique, puis un octet nul.
-pub fn level_sound(sound: &str, pos: (f32, f32, f32), entity: &str, baby: bool, unique_id: i64) -> Vec<u8> {
+pub fn level_sound(
+    sound: &str,
+    pos: (f32, f32, f32),
+    entity: &str,
+    baby: bool,
+    unique_id: i64,
+) -> Vec<u8> {
     level_sound_with(sound, pos, -1, entity, baby, unique_id)
 }
 
@@ -541,7 +575,14 @@ pub const LEVEL_EVENT_SOUND_ANVIL_BROKEN: i32 = 1020;
 pub const META_EXPERIENCE: u32 = 15;
 
 /// LevelSoundEvent avec sa donnée en plus (un état de bloc pour « place », par exemple).
-pub fn level_sound_with(sound: &str, pos: (f32, f32, f32), data: i32, entity: &str, baby: bool, unique_id: i64) -> Vec<u8> {
+pub fn level_sound_with(
+    sound: &str,
+    pos: (f32, f32, f32),
+    data: i32,
+    entity: &str,
+    baby: bool,
+    unique_id: i64,
+) -> Vec<u8> {
     let mut w = W::default();
     w.string(sound);
     w.f32(pos.0);
@@ -576,7 +617,19 @@ pub const ID_SYNC_ACTOR_PROPERTY: u32 = 165;
 /// SyncActorProperty : annonce au jeu, à l'entrée, la propriété « état » du tatou (déroulé,
 /// enroulé…). Disposition relevée auprès du serveur officiel 1.26.65 (étiquettes NBT du réseau).
 pub fn actor_property_armadillo() -> Vec<u8> {
-    actor_property_enums("minecraft:armadillo", &[("minecraft:armadillo_state", &["unrolled", "rolled_up", "rolled_up_peeking", "rolled_up_relaxing", "rolled_up_unrolling"])])
+    actor_property_enums(
+        "minecraft:armadillo",
+        &[(
+            "minecraft:armadillo_state",
+            &[
+                "unrolled",
+                "rolled_up",
+                "rolled_up_peeking",
+                "rolled_up_relaxing",
+                "rolled_up_unrolling",
+            ],
+        )],
+    )
 }
 
 /// Les autres entités dont l'état passe par des propriétés énumérées, dans l'ordre de leurs
@@ -584,10 +637,31 @@ pub fn actor_property_armadillo() -> Vec<u8> {
 /// le golem de cuivre (son oxydation, ce qu'il fait au coffre). Valeurs des fiches du jeu.
 pub fn actor_properties_more() -> Vec<Vec<u8>> {
     vec![
-        actor_property_enums("minecraft:creaking", &[("minecraft:creaking_state", &["neutral", "hostile_observed", "hostile_unobserved", "twitching", "crumbling"])]),
+        actor_property_enums(
+            "minecraft:creaking",
+            &[(
+                "minecraft:creaking_state",
+                &[
+                    "neutral",
+                    "hostile_observed",
+                    "hostile_unobserved",
+                    "twitching",
+                    "crumbling",
+                ],
+            )],
+        ),
         actor_property_enums(
             "minecraft:copper_golem",
-            &[("minecraft:oxidation_level", &["unoxidized", "exposed", "weathered", "oxidized"]), ("minecraft:chest_interaction", &["none", "take", "take_fail", "put", "put_fail"])],
+            &[
+                (
+                    "minecraft:oxidation_level",
+                    &["unoxidized", "exposed", "weathered", "oxidized"],
+                ),
+                (
+                    "minecraft:chest_interaction",
+                    &["none", "take", "take_fail", "put", "put_fail"],
+                ),
+            ],
         ),
     ]
 }
@@ -628,14 +702,35 @@ mod property_tests {
     #[test]
     fn the_armadillo_state_travels_as_an_integer_property() {
         // entité 5, aucune donnée, une propriété (n° 0, valeur 1 en zigzag), aucune décimale, tick
-        assert_eq!(super::set_actor_property(5, 0, 1), vec![5, 0, 1, 0, 2, 0, 0]);
-        let spawn = super::add_actor_with(5, "minecraft:armadillo", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, (12.0, 12.0), None, None, &[], &[(0, 0)]);
-        assert!(spawn.ends_with(&[0, 1, 0, 0, 0, 0, 0]), "{:?}", &spawn[spawn.len() - 8..]);
+        assert_eq!(
+            super::set_actor_property(5, 0, 1),
+            vec![5, 0, 1, 0, 2, 0, 0]
+        );
+        let spawn = super::add_actor_with(
+            5,
+            "minecraft:armadillo",
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            0.0,
+            (12.0, 12.0),
+            None,
+            None,
+            &[],
+            &[(0, 0)],
+        );
+        assert!(
+            spawn.ends_with(&[0, 1, 0, 0, 0, 0, 0]),
+            "{:?}",
+            &spawn[spawn.len() - 8..]
+        );
     }
 
     #[test]
     fn the_armadillo_property_matches_the_official_server() {
-        let hex: String = super::actor_property_armadillo().iter().map(|b| format!("{:02x}", b)).collect();
+        let hex: String = super::actor_property_armadillo()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
         // (le paquet entier, tel que relevé)
         assert_eq!(hex, "0a00090a70726f706572746965730a020904656e756d080a08756e726f6c6c656409726f6c6c65645f757011726f6c6c65645f75705f7065656b696e6712726f6c6c65645f75705f72656c6178696e6713726f6c6c65645f75705f756e726f6c6c696e6708046e616d65196d696e6563726166743a61726d6164696c6c6f5f73746174650304747970650600080474797065136d696e6563726166743a61726d6164696c6c6f00");
     }
@@ -643,13 +738,45 @@ mod property_tests {
 
 /// AddActor : une créature apparaît chez le joueur.
 #[allow(clippy::too_many_arguments)]
-pub fn add_actor(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f32, f32), yaw: f32, health: (f32, f32), mount: Option<(f32, f32)>, rider: Option<i64>, metadata: &[(u32, Meta)]) -> Vec<u8> {
-    add_actor_with(id, kind, pos, motion, yaw, health, mount, rider, metadata, &[])
+pub fn add_actor(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    yaw: f32,
+    health: (f32, f32),
+    mount: Option<(f32, f32)>,
+    rider: Option<i64>,
+    metadata: &[(u32, Meta)],
+) -> Vec<u8> {
+    add_actor_with(
+        id,
+        kind,
+        pos,
+        motion,
+        yaw,
+        health,
+        mount,
+        rider,
+        metadata,
+        &[],
+    )
 }
 
 /// AddActor, avec des propriétés entières (numéro, valeur) : l'état du tatou.
 #[allow(clippy::too_many_arguments)]
-pub fn add_actor_with(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f32, f32), yaw: f32, health: (f32, f32), mount: Option<(f32, f32)>, rider: Option<i64>, metadata: &[(u32, Meta)], properties: &[(u32, i32)]) -> Vec<u8> {
+pub fn add_actor_with(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    yaw: f32,
+    health: (f32, f32),
+    mount: Option<(f32, f32)>,
+    rider: Option<i64>,
+    metadata: &[(u32, Meta)],
+    properties: &[(u32, i32)],
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari64(id); // identifiant unique
     w.varu64(id as u64); // identifiant d'exécution
@@ -661,9 +788,17 @@ pub fn add_actor_with(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f
     w.f32(yaw);
     w.f32(yaw); // tête
     w.f32(yaw); // corps
-    // Attributs : (nom, minimum, valeur, maximum), comme le serveur officiel
-    // Monture : sa vitesse et la force de son saut (le jeu du cavalier s'en sert pour la diriger)
-    let mut attributes: Vec<(&str, f32, f32, f32)> = vec![("minecraft:health", 0.0, health.0, health.1), ("minecraft:movement", 0.0, mount.map(|m| m.0).unwrap_or(0.25), f32::MAX)];
+                // Attributs : (nom, minimum, valeur, maximum), comme le serveur officiel
+                // Monture : sa vitesse et la force de son saut (le jeu du cavalier s'en sert pour la diriger)
+    let mut attributes: Vec<(&str, f32, f32, f32)> = vec![
+        ("minecraft:health", 0.0, health.0, health.1),
+        (
+            "minecraft:movement",
+            0.0,
+            mount.map(|m| m.0).unwrap_or(0.25),
+            f32::MAX,
+        ),
+    ];
     if let Some((_, jump)) = mount {
         attributes.push(("minecraft:horse.jump_strength", 0.0, jump, 2.0));
     }
@@ -683,7 +818,7 @@ pub fn add_actor_with(id: i64, kind: &str, pos: (f32, f32, f32), motion: (f32, f
         w.vari32(*value);
     }
     w.varu32(0); // propriétés décimales
-    // Liens : le cavalier déjà en selle
+                 // Liens : le cavalier déjà en selle
     match rider {
         Some(r) => {
             w.varu32(1);
@@ -711,14 +846,34 @@ mod tests {
         // Déplacement d'un projectile : drapeau « téléportation » juste après l'identifiant
         let snap = move_actor_snap(300, (1.0, 2.0, 3.0), 0.0);
         assert_eq!(snap[2], 0x02);
-        assert_eq!(&snap[3..], &move_actor_absolute(300, (1.0, 2.0, 3.0), 0.0, 0.0, 0.0, false)[3..]);
+        assert_eq!(
+            &snap[3..],
+            &move_actor_absolute(300, (1.0, 2.0, 3.0), 0.0, 0.0, 0.0, false)[3..]
+        );
         // Lien : monture, cavalier, type, immédiat, à l'initiative du cavalier, rotation
-        assert_eq!(set_actor_link(3, 1, LINK_RIDER, false), vec![6, 2, 1, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(
+            set_actor_link(3, 1, LINK_RIDER, false),
+            vec![6, 2, 1, 0, 1, 0, 0, 0, 0]
+        );
         // AddActor d'une monture : vitesse et saut parmi les attributs, cavalier parmi les liens
-        let p = add_actor(3, "minecraft:horse", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, (20.0, 25.0), Some((0.3, 0.7)), Some(1), &[]);
+        let p = add_actor(
+            3,
+            "minecraft:horse",
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            0.0,
+            (20.0, 25.0),
+            Some((0.3, 0.7)),
+            Some(1),
+            &[],
+        );
         let jump = b"minecraft:horse.jump_strength";
         assert!(p.windows(jump.len()).any(|w| w == jump));
-        assert!(p.ends_with(&[1, 6, 2, 1, 1, 1, 0, 0, 0, 0, 0]), "{:?}", &p[p.len() - 12..]);
+        assert!(
+            p.ends_with(&[1, 6, 2, 1, 1, 1, 0, 0, 0, 0, 0]),
+            "{:?}",
+            &p[p.len() - 12..]
+        );
     }
 
     #[test]
@@ -728,18 +883,40 @@ mod tests {
         write_metadata(&mut w, &[(38, Meta::Float(1.0)), (0, Meta::Long(3 << 48))]);
         assert_eq!(&w.0[..8], &[2, 0x26, 3, 3, 0, 0, 0x80, 0x3f]);
         assert_eq!(&w.0[8..11], &[0, 7, 7]);
-        let p = add_actor(5, "minecraft:cow", (1.0, 2.0, 3.0), (0.0, 0.0, 0.0), 90.0, (10.0, 10.0), None, None, &mob_metadata(0.9, 1.4, 0, 0, MOB_FLAGS));
+        let p = add_actor(
+            5,
+            "minecraft:cow",
+            (1.0, 2.0, 3.0),
+            (0.0, 0.0, 0.0),
+            90.0,
+            (10.0, 10.0),
+            None,
+            None,
+            &mob_metadata(0.9, 1.4, 0, 0, MOB_FLAGS),
+        );
         assert_eq!(&p[..3], &[10, 5, 13]);
-        assert_eq!(&p[p.len() - 4..], &[0, 0, 0, 0], "quatre octets nuls à la fin");
+        assert_eq!(
+            &p[p.len() - 4..],
+            &[0, 0, 0, 0],
+            "quatre octets nuls à la fin"
+        );
         // 69 données d'entité, comme le paquet officiel
         assert_eq!(mob_metadata(0.9, 1.4, 0, 0, MOB_FLAGS).len(), 69);
         // Son relevé auprès du serveur officiel (« disappeared » d'un joueur), à l'identique
         let recorded = "0b64697361707065617265640000003fcdcc8f420000003f01106d696e6563726166743a706c61796572000001000000f0ffffff00";
-        let ours: String = level_sound("disappeared", (0.5, 71.9, 0.5), "minecraft:player", false, -68_719_476_735).iter().map(|b| format!("{:02x}", b)).collect();
+        let ours: String = level_sound(
+            "disappeared",
+            (0.5, 71.9, 0.5),
+            "minecraft:player",
+            false,
+            -68_719_476_735,
+        )
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
         assert_eq!(ours, recorded);
     }
 }
-
 
 #[cfg(test)]
 mod boat_tests {
@@ -753,8 +930,20 @@ mod boat_tests {
         write_metadata(&mut w, &boat_metadata(0));
         let hex: String = w.0.iter().map(|b| format!("{:02x}", b)).collect();
         assert!(hex.starts_with("45000707808080808088800301020250020202000300000004040400050707010701012c010b0202000c0202020d0303000000000e030300000000160000002507070026"), "{}", hex);
-        assert!(hex.contains("510000ff520000005c0707808080808080808004"), "{}", hex);
-        assert!(hex.contains("7700000178030300000000790404880 27b226170706c795f67726176697479".replace(' ', "").as_str()), "{}", hex);
+        assert!(
+            hex.contains("510000ff520000005c0707808080808080808004"),
+            "{}",
+            hex
+        );
+        assert!(
+            hex.contains(
+                "7700000178030300000000790404880 27b226170706c795f67726176697479"
+                    .replace(' ', "")
+                    .as_str()
+            ),
+            "{}",
+            hex
+        );
         assert!(hex.ends_with("8b010707008c01030300008042"), "{}", hex);
         // (paquet relevé : 700 octets, dont 63 avant ces données et 4 après)
         assert_eq!(w.0.len(), 700 - 63 - 4);

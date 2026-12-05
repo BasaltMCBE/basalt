@@ -83,20 +83,46 @@ pub struct PluginHost {
 fn catalog_of(m: &PluginManager) -> Catalog {
     Catalog {
         available: m.available(),
-        plugins: m.plugins.iter().map(|p| (p.manifest.clone(), p.sandboxed())).collect(),
+        plugins: m
+            .plugins
+            .iter()
+            .map(|p| (p.manifest.clone(), p.sandboxed()))
+            .collect(),
         commands: m.commands(),
         permissions: m.permissions(),
-        command_permissions: m.command_decls().into_iter().filter_map(|c| c.permission.clone().map(|p| (c.name.clone(), p))).collect(),
-        command_decls: m.command_decls().into_iter().map(|c| (c.name, c.description, c.usage)).collect(),
+        command_permissions: m
+            .command_decls()
+            .into_iter()
+            .filter_map(|c| c.permission.clone().map(|p| (c.name.clone(), p)))
+            .collect(),
+        command_decls: m
+            .command_decls()
+            .into_iter()
+            .map(|c| (c.name, c.description, c.usage))
+            .collect(),
     }
 }
 
 /// Fil des plugins : il charge les plugins puis traite les demandes du serveur une par une.
-fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb: usize, jobs: Receiver<(u64, Job)>, done: mpsc::Sender<Done>) {
+fn worker(
+    dir: PathBuf,
+    data: PathBuf,
+    sandbox: bool,
+    trusted: String,
+    memory_mb: usize,
+    jobs: Receiver<(u64, Job)>,
+    done: mpsc::Sender<Done>,
+) {
     let mut manager = PluginManager::new(&dir);
     manager.set_data_dir(&data);
     manager.set_sandbox(sandbox, &trusted, memory_mb);
-    let _ = done.send(Done { id: 0, results: Vec::new(), actions: Vec::new(), catalog: Some(catalog_of(&manager)), listening: Vec::new() });
+    let _ = done.send(Done {
+        id: 0,
+        results: Vec::new(),
+        actions: Vec::new(),
+        catalog: Some(catalog_of(&manager)),
+        listening: Vec::new(),
+    });
     while let Ok((id, job)) = jobs.recv() {
         let mut results = Vec::new();
         let mut catalog = None;
@@ -141,7 +167,16 @@ fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb
         manager.clear_world();
         let actions = manager.take_actions();
         let listening = manager.listening();
-        if done.send(Done { id, results, actions, catalog, listening }).is_err() {
+        if done
+            .send(Done {
+                id,
+                results,
+                actions,
+                catalog,
+                listening,
+            })
+            .is_err()
+        {
             break;
         }
     }
@@ -150,13 +185,24 @@ fn worker(dir: PathBuf, data: PathBuf, sandbox: bool, trusted: String, memory_mb
 impl PluginHost {
     /// Lance le fil des plugins. Le serveur ne fait que poster des demandes et lire les réponses.
     /// `dir` : dossier des plugins ; `data` : dossier de leurs données (`plugin_data/`).
-    pub fn new(dir: &Path, data: &Path, sandbox: bool, trusted: &str, memory_mb: usize) -> PluginHost {
+    pub fn new(
+        dir: &Path,
+        data: &Path,
+        sandbox: bool,
+        trusted: &str,
+        memory_mb: usize,
+    ) -> PluginHost {
         let (tx, jobs) = mpsc::sync_channel(QUEUE);
         let (done_tx, rx) = mpsc::channel();
         let (dir, data, trusted) = (dir.to_path_buf(), data.to_path_buf(), trusted.to_string());
-        let spawned = std::thread::Builder::new().name("plugins".into()).spawn(move || worker(dir, data, sandbox, trusted, memory_mb, jobs, done_tx));
+        let spawned = std::thread::Builder::new()
+            .name("plugins".into())
+            .spawn(move || worker(dir, data, sandbox, trusted, memory_mb, jobs, done_tx));
         if let Err(e) = spawned {
-            warn!("Plugins désactivés : fil d'exécution impossible à créer ({})", e);
+            warn!(
+                "Plugins désactivés : fil d'exécution impossible à créer ({})",
+                e
+            );
         }
         let mut host = PluginHost {
             tx,
@@ -183,7 +229,9 @@ impl PluginHost {
         self.pending = self.pending.saturating_sub(1);
         self.actions.extend(d.actions);
         if let Some(c) = d.catalog {
-            self.commands_changed |= c.commands != self.catalog.commands || c.command_decls != self.catalog.command_decls || c.command_permissions != self.catalog.command_permissions;
+            self.commands_changed |= c.commands != self.catalog.commands
+                || c.command_decls != self.catalog.command_decls
+                || c.command_permissions != self.catalog.command_permissions;
             self.catalog = c;
         }
         if d.id != 0 {
@@ -193,7 +241,10 @@ impl PluginHost {
         if self.pending == 0 {
             if let Some(since) = self.late_since.take() {
                 if since.elapsed() > Duration::from_secs(1) {
-                    info!("Les plugins répondent de nouveau (retard de {:.1} s)", since.elapsed().as_secs_f32());
+                    info!(
+                        "Les plugins répondent de nouveau (retard de {:.1} s)",
+                        since.elapsed().as_secs_f32()
+                    );
                 }
             }
         }
@@ -234,7 +285,10 @@ impl PluginHost {
     /// Les plugins prennent du retard : avertit au plus toutes les 10 secondes.
     fn note_late(&mut self) {
         let since = *self.late_since.get_or_insert_with(Instant::now);
-        let quiet = self.last_warning.map(|w| w.elapsed() > Duration::from_secs(10)).unwrap_or(true);
+        let quiet = self
+            .last_warning
+            .map(|w| w.elapsed() > Duration::from_secs(10))
+            .unwrap_or(true);
         if quiet && since.elapsed() >= Duration::from_millis(500) {
             self.last_warning = Some(Instant::now());
             let culprit = lua::current_plugin();
@@ -314,7 +368,10 @@ impl PluginHost {
     /// Charge tous les plugins et attend la fin (avec une limite, voir WAIT_LOAD).
     pub fn load_all(&mut self, info: &Info, constants: &[(&'static str, LVal)]) {
         self.info = info.clone();
-        if self.call(Job::Load(info.clone(), constants.to_vec()), WAIT_LOAD).is_none() {
+        if self
+            .call(Job::Load(info.clone(), constants.to_vec()), WAIT_LOAD)
+            .is_none()
+        {
             warn!("Le chargement des plugins prend plus de {} s : le serveur démarre sans attendre la fin", WAIT_LOAD.as_secs());
         }
     }
@@ -349,7 +406,11 @@ impl PluginHost {
                     let culprit = lua::current_plugin();
                     info!(
                         "Toujours en attente des plugins{} ({} s)…",
-                        if culprit.is_empty() { String::new() } else { format!(" (« {} »)", culprit) },
+                        if culprit.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (« {} »)", culprit)
+                        },
                         started.elapsed().as_secs()
                     );
                 }
@@ -370,9 +431,20 @@ impl PluginHost {
         if !self.hears(event) {
             return Vec::new();
         }
-        let wait = if matches!(event, "login" | "block_break" | "block_click" | "damage" | "death") { WAIT_ANSWER } else { WAIT };
+        let wait = if matches!(
+            event,
+            "login" | "block_break" | "block_click" | "damage" | "death"
+        ) {
+            WAIT_ANSWER
+        } else {
+            WAIT
+        };
         let info = self.job_info();
-        self.call(Job::Event(event.to_string(), args.to_vec(), info, self.tick), wait).unwrap_or_default()
+        self.call(
+            Job::Event(event.to_string(), args.to_vec(), info, self.tick),
+            wait,
+        )
+        .unwrap_or_default()
     }
 
     /// Un plugin écoute-t-il cet événement (forme courte, émise par le serveur) ? (Vrai tant que la
@@ -384,7 +456,9 @@ impl PluginHost {
     /// Minuteries : rien n'est envoyé tant que le fil est occupé (elles se rattrapent ensuite).
     /// Un plugin écoute-t-il cet événement (à la PocketMine) ?
     pub fn listens(&self, event: &str) -> bool {
-        self.listening.iter().any(|k| k.len() > event.len() && k.starts_with(event) && k.as_bytes()[event.len()] == b'#')
+        self.listening.iter().any(|k| {
+            k.len() > event.len() && k.starts_with(event) && k.as_bytes()[event.len()] == b'#'
+        })
     }
 
     /// Événement à la PocketMine : l'état passe d'écouteur en écouteur, par priorité. Renvoie
@@ -394,7 +468,10 @@ impl PluginHost {
             return None;
         }
         let info = self.job_info();
-        let results = self.call(Job::Fire(event.to_string(), state.to_json(), info, self.tick), WAIT_ANSWER)?;
+        let results = self.call(
+            Job::Fire(event.to_string(), state.to_json(), info, self.tick),
+            WAIT_ANSWER,
+        )?;
         match results.first() {
             Some(LVal::Str(s)) => crate::json::parse(s).ok(),
             _ => None,
@@ -425,7 +502,16 @@ impl PluginHost {
         }
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let info = self.job_info();
-        self.call(Job::Command(name.to_string(), args, sender.map(|s| s.to_string()), info, self.tick), WAIT_ANSWER);
+        self.call(
+            Job::Command(
+                name.to_string(),
+                args,
+                sender.map(|s| s.to_string()),
+                info,
+                self.tick,
+            ),
+            WAIT_ANSWER,
+        );
         true
     }
 
@@ -437,12 +523,20 @@ impl PluginHost {
 
     /// Permission exigée par une commande de plugin, d'après son plugin.yml.
     pub fn command_permission(&self, name: &str) -> Option<String> {
-        self.catalog.command_permissions.iter().find(|(c, _)| c == name).map(|(_, p)| p.clone())
+        self.catalog
+            .command_permissions
+            .iter()
+            .find(|(c, _)| c == name)
+            .map(|(_, p)| p.clone())
     }
 
     /// Description et usage d'une commande d'après son plugin.yml.
     pub fn command_decl(&self, name: &str) -> Option<(String, String)> {
-        self.catalog.command_decls.iter().find(|c| c.0 == name).map(|c| (c.1.clone(), c.2.clone()))
+        self.catalog
+            .command_decls
+            .iter()
+            .find(|c| c.0 == name)
+            .map(|c| (c.1.clone(), c.2.clone()))
     }
 
     /// Effets demandés par les plugins depuis le dernier appel.

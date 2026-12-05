@@ -30,6 +30,8 @@ pub struct Book {
     pub title: String,
     pub author: String,
     pub pages: Vec<String>,
+    /// Livre écrit : 0 l'original, 1 sa copie, 2 la copie d'une copie (qui ne se copie plus)
+    pub generation: u8,
 }
 
 /// Première ligne d'un livre rangé dans la description (caractères à usage privé : jamais
@@ -45,21 +47,51 @@ pub const TITLE_MAX: usize = 32;
 
 /// Les lignes de description qui portent ce livre.
 pub fn book_lore(b: &Book) -> Vec<String> {
-    let clip = |s: &str, n: usize| s.chars().filter(|c| *c == '\n' || !c.is_control()).take(n).map(|c| if c == '\n' { NEWLINE } else { c }).collect::<String>();
-    let mut lore = vec![(if b.signed { SIGNED_MARK } else { BOOK_MARK }).to_string(), clip(&b.title, TITLE_MAX), clip(&b.author, NAME_MAX)];
+    let clip = |s: &str, n: usize| {
+        s.chars()
+            .filter(|c| *c == '\n' || !c.is_control())
+            .take(n)
+            .map(|c| if c == '\n' { NEWLINE } else { c })
+            .collect::<String>()
+    };
+    // (une copie porte sa génération après la marque : « signed1 », « signed2 »)
+    let mark = match (b.signed, b.generation) {
+        (false, _) => BOOK_MARK.to_string(),
+        (true, 0) => SIGNED_MARK.to_string(),
+        (true, g) => format!("{SIGNED_MARK}{}", g.min(3)),
+    };
+    let mut lore = vec![mark, clip(&b.title, TITLE_MAX), clip(&b.author, NAME_MAX)];
     lore.extend(b.pages.iter().take(PAGES_MAX).map(|p| clip(p, PAGE_MAX)));
     lore
 }
 
 /// Le livre que portent ces lignes de description, s'il y en a un.
 pub fn read_book(lore: &[String]) -> Option<Book> {
-    let signed = match lore.first().map(|l| l.as_str()) {
-        Some(BOOK_MARK) => false,
-        Some(SIGNED_MARK) => true,
-        _ => return None,
+    let first = lore.first().map(|l| l.as_str()).unwrap_or("");
+    let (signed, generation) = match first {
+        BOOK_MARK => (false, 0),
+        SIGNED_MARK => (true, 0),
+        _ => match first
+            .strip_prefix(SIGNED_MARK)
+            .and_then(|g| g.parse::<u8>().ok())
+        {
+            Some(g) => (true, g.min(3)),
+            None => return None,
+        },
     };
     let line = |i: usize| lore.get(i).cloned().unwrap_or_default();
-    Some(Book { signed, title: line(1), author: line(2), pages: lore.iter().skip(3).take(PAGES_MAX).map(|p| p.replace(NEWLINE, "\n")).collect() })
+    Some(Book {
+        signed,
+        title: line(1),
+        author: line(2),
+        pages: lore
+            .iter()
+            .skip(3)
+            .take(PAGES_MAX)
+            .map(|p| p.replace(NEWLINE, "\n"))
+            .collect(),
+        generation,
+    })
 }
 
 /// Le livre de l'objet qui porte cette étiquette.
@@ -86,7 +118,9 @@ const MAP_MARK: &str = "\u{E000}map ";
 const LODESTONE_MARK: &str = "\u{E000}lodestone ";
 
 pub fn read_lodestone(lore: &[String]) -> Option<i32> {
-    lore.iter().find_map(|l| l.strip_prefix(LODESTONE_MARK)).and_then(|n| n.parse().ok())
+    lore.iter()
+        .find_map(|l| l.strip_prefix(LODESTONE_MARK))
+        .and_then(|n| n.parse().ok())
 }
 
 /// L'étiquette d'une boussole de magnétite qui porte ce numéro de suivi.
@@ -104,7 +138,9 @@ const BUNDLE_MARK: &str = "\u{E000}bundle ";
 
 /// Le numéro de sac rangé dans ces lignes de description.
 pub fn read_bundle(lore: &[String]) -> Option<u32> {
-    lore.iter().find_map(|l| l.strip_prefix(BUNDLE_MARK)).and_then(|n| n.parse().ok())
+    lore.iter()
+        .find_map(|l| l.strip_prefix(BUNDLE_MARK))
+        .and_then(|n| n.parse().ok())
 }
 
 /// L'étiquette d'un sac qui porte ce numéro.
@@ -130,7 +166,9 @@ pub fn bundle_lore(lore: &[String], bundle: u32) -> Vec<String> {
 
 /// Le numéro de carte rangé dans ces lignes de description.
 pub fn read_map(lore: &[String]) -> Option<i64> {
-    lore.iter().find_map(|l| l.strip_prefix(MAP_MARK)).and_then(|n| n.parse().ok())
+    lore.iter()
+        .find_map(|l| l.strip_prefix(MAP_MARK))
+        .and_then(|n| n.parse().ok())
 }
 
 /// L'étiquette d'une carte remplie qui porte ce numéro.
@@ -149,12 +187,23 @@ pub fn map(id: u32) -> Option<i64> {
 
 /// La couleur (0xRRGGBB) rangée dans ces lignes de description.
 pub fn read_color(lore: &[String]) -> Option<u32> {
-    lore.iter().find_map(|l| l.strip_prefix(COLOR_MARK)).and_then(|h| u32::from_str_radix(h, 16).ok()).map(|c| c & 0xffffff)
+    lore.iter()
+        .find_map(|l| l.strip_prefix(COLOR_MARK))
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+        .map(|c| c & 0xffffff)
 }
 
 /// Les lignes de description sans celles que seul Basalt lit.
 pub fn shown_lore(lore: &[String]) -> Vec<String> {
-    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK) && !l.starts_with(BUNDLE_MARK) && !l.starts_with(LODESTONE_MARK)).cloned().collect()
+    lore.iter()
+        .filter(|l| {
+            !l.starts_with(COLOR_MARK)
+                && !l.starts_with(MAP_MARK)
+                && !l.starts_with(BUNDLE_MARK)
+                && !l.starts_with(LODESTONE_MARK)
+        })
+        .cloned()
+        .collect()
 }
 
 /// La couleur de l'objet qui porte cette étiquette.
@@ -173,7 +222,12 @@ pub fn with_color(id: u32, rgb: u32) -> u32 {
 
 /// Le numéro de cette étiquette (0 : ni nom ni description).
 pub fn intern(name: &str, lore: &[String]) -> u32 {
-    let clip = |s: &str| s.chars().filter(|c| !c.is_control()).take(NAME_MAX).collect::<String>();
+    let clip = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(NAME_MAX)
+            .collect::<String>()
+    };
     let name = clip(name.trim());
     // (un livre garde toutes ses pages)
     let lore: Vec<String> = match read_book(lore) {
@@ -183,7 +237,9 @@ pub fn intern(name: &str, lore: &[String]) -> u32 {
     if name.is_empty() && lore.is_empty() {
         return 0;
     }
-    let Ok(mut guard) = TABLE.write() else { return 0 };
+    let Ok(mut guard) = TABLE.write() else {
+        return 0;
+    };
     let (table, index) = &mut *guard;
     let index = index.get_or_insert_with(HashMap::new);
     let key = (name, lore);
@@ -223,9 +279,24 @@ mod tests {
         // Un livre : toutes ses pages, et ses sauts de ligne
         let mut pages: Vec<String> = (0..30).map(|i| format!("page {}", i)).collect();
         pages[0] = "ligne 1\nligne 2".into();
-        let b = super::Book { signed: true, title: "Titre".into(), author: "Steve".into(), pages };
+        let b = super::Book {
+            signed: true,
+            title: "Titre".into(),
+            author: "Steve".into(),
+            pages,
+            generation: 0,
+        };
         let id = super::intern("", &super::book_lore(&b));
         assert_eq!(super::book(id), Some(b.clone()));
+        // Une copie de copie garde sa génération
+        let copy = super::Book {
+            generation: 2,
+            ..b.clone()
+        };
+        assert_eq!(
+            super::book(super::intern("", &super::book_lore(&copy))).map(|b| b.generation),
+            Some(2)
+        );
         assert_eq!(super::read_book(&super::get(id).unwrap().1), Some(b));
         assert_eq!(super::book(a), None);
         let long = super::intern(&"x".repeat(200), &[]);

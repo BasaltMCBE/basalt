@@ -16,7 +16,13 @@ impl NetherNet {
 
     /// Version vide, compilée quand la fonction nethernet est désactivée : le serveur tourne
     /// alors par le transport de test seulement, et toutes ces méthodes ne font rien.
-    pub fn bind(_ip: &str, _port: u16, _public_ip: &str, _domain: &str, _cpk_as_jwk: bool) -> Result<NetherNet, String> {
+    pub fn bind(
+        _ip: &str,
+        _port: u16,
+        _public_ip: &str,
+        _domain: &str,
+        _cpk_as_jwk: bool,
+    ) -> Result<NetherNet, String> {
         Err("Basalt a été compilé sans le transport NetherNet".into())
     }
     pub fn key_fingerprint(&self) -> &str {
@@ -34,7 +40,14 @@ impl NetherNet {
     pub fn backlogs(&self, _floor: usize) -> Vec<(SocketAddr, usize)> {
         Vec::new()
     }
-    pub fn accept(&mut self, _key: SocketAddr, _local_ip: IpAddr, _offer: &str, _cpk: Option<String>, _now: u64) -> Result<(), (u16, &'static str)> {
+    pub fn accept(
+        &mut self,
+        _key: SocketAddr,
+        _local_ip: IpAddr,
+        _offer: &str,
+        _cpk: Option<String>,
+        _now: u64,
+    ) -> Result<(), (u16, &'static str)> {
         Err((503, "NetherNet transport not available"))
     }
     pub fn prepared(&mut self) -> Vec<(SocketAddr, Result<String, (u16, &'static str)>)> {

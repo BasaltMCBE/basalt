@@ -42,7 +42,14 @@ pub const NORTH: usize = 2;
 pub const SOUTH: usize = 3;
 pub const WEST: usize = 4;
 pub const EAST: usize = 5;
-const FACES: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)];
+const FACES: [(i32, i32, i32); 6] = [
+    (0, -1, 0),
+    (0, 1, 0),
+    (0, 0, -1),
+    (0, 0, 1),
+    (-1, 0, 0),
+    (1, 0, 0),
+];
 const SIDES: [usize; 4] = [NORTH, SOUTH, WEST, EAST];
 
 /// Mises à jour traitées au plus par tick (au-delà, le reste attend le tick suivant).
@@ -132,7 +139,10 @@ enum Kind {
 impl Kind {
     /// Le bloc réagit-il à une mise à jour de ses voisins ?
     fn listens(self) -> bool {
-        !matches!(self, Kind::None | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block | Kind::Detector)
+        !matches!(
+            self,
+            Kind::None | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block | Kind::Detector
+        )
     }
 }
 
@@ -149,7 +159,11 @@ pub enum Action {
     /// Une TNT alimentée s'amorce
     Prime(Pos),
     /// Un distributeur (`dropper` faux) ou un dropper lance un objet vers `face`
-    Dispense { pos: Pos, face: usize, dropper: bool },
+    Dispense {
+        pos: Pos,
+        face: usize,
+        dropper: bool,
+    },
     /// Un crafter alimenté fabrique ce que dessine sa grille
     Craft(Pos),
     /// Un bloc musical joue sa note
@@ -157,7 +171,12 @@ pub enum Action {
     /// Une porte, une trappe ou un portillon s'est ouvert ou fermé : son bruit
     Toggled(Pos, u32),
     /// Un piston est sorti (`extended`) ou rentré : ses données à montrer aux joueurs
-    Piston { pos: Pos, face: usize, sticky: bool, extended: bool },
+    Piston {
+        pos: Pos,
+        face: usize,
+        sticky: bool,
+        extended: bool,
+    },
 }
 
 /// Le moteur de redstone d'un monde.
@@ -228,7 +247,12 @@ impl Redstone {
 
     /// Fait avancer la redstone d'un tick. Renvoie les blocs changés (à montrer aux joueurs)
     /// et les actions à mener.
-    pub fn tick(&mut self, world: &mut World, data: &GameData, now: u64) -> (Vec<(i32, i32, i32, u32)>, Vec<Action>) {
+    pub fn tick(
+        &mut self,
+        world: &mut World,
+        data: &GameData,
+        now: u64,
+    ) -> (Vec<(i32, i32, i32, u32)>, Vec<Action>) {
         // Tout bloc changé par le serveur, par n'importe quel chemin (bloc qui perd son appui,
         // explosion, eau qui coule…), est relu ici
         world.track_changes = true;
@@ -266,7 +290,10 @@ impl Redstone {
             self.drain(world, data, now, &mut done);
         }
         self.drain(world, data, now, &mut done);
-        (std::mem::take(&mut self.changed), std::mem::take(&mut self.actions))
+        (
+            std::mem::take(&mut self.changed),
+            std::mem::take(&mut self.actions),
+        )
     }
 
     /// Entités posées sur des blocs : (position du bloc où sont leurs pieds, joueur ou
@@ -293,7 +320,9 @@ impl Redstone {
                 }
                 continue;
             }
-            let Kind::Plate(plate) = self.info(data, s).kind else { continue };
+            let Kind::Plate(plate) = self.info(data, s).kind else {
+                continue;
+            };
             let level = match plate {
                 Plate::Everything => 15 * (*all > 0) as u8,
                 Plate::Mobs => 15 * (*living > 0) as u8,
@@ -305,20 +334,29 @@ impl Redstone {
             }
             self.pressed.insert(*p, now);
             if signal(data, s) != level {
-                if let Some(next) = data.with_props(s, &[("redstone_signal", Prop::Int(level as i32))]) {
+                if let Some(next) =
+                    data.with_props(s, &[("redstone_signal", Prop::Int(level as i32))])
+                {
                     self.set(world, data, now, *p, next);
                 }
             }
         }
         // Relâchées : une seconde sans rien dessus (une demi-seconde pour les plaques à poids)
-        let gone: Vec<Pos> = self.pressed.iter().filter(|(p, _)| !on.contains_key(*p)).map(|(p, t)| (*p, *t)).filter(|(p, t)| {
-            let s = world.get(p.0, p.1, p.2);
-            let wait = match self.info(data, s).kind {
-                Kind::Plate(Plate::Light | Plate::Heavy) => 10,
-                _ => 20,
-            };
-            now >= t + wait
-        }).map(|(p, _)| p).collect();
+        let gone: Vec<Pos> = self
+            .pressed
+            .iter()
+            .filter(|(p, _)| !on.contains_key(*p))
+            .map(|(p, t)| (*p, *t))
+            .filter(|(p, t)| {
+                let s = world.get(p.0, p.1, p.2);
+                let wait = match self.info(data, s).kind {
+                    Kind::Plate(Plate::Light | Plate::Heavy) => 10,
+                    _ => 20,
+                };
+                now >= t + wait
+            })
+            .map(|(p, _)| p)
+            .collect();
         for p in gone {
             self.pressed.remove(&p);
             let s = world.get(p.0, p.1, p.2);
@@ -343,7 +381,10 @@ impl Redstone {
     /// Signal d'un bloc alimenté (pour les entonnoirs verrouillés, les plugins, les tests) :
     /// la plus forte puissance reçue de ses voisins.
     pub fn power_at(&self, world: &World, data: &GameData, pos: Pos) -> u8 {
-        (0..6).map(|f| self.input(world, data, pos, f, false)).max().unwrap_or(0)
+        (0..6)
+            .map(|f| self.input(world, data, pos, f, false))
+            .max()
+            .unwrap_or(0)
     }
 
     // ---- reconnaissance des blocs ------------------------------------------------------
@@ -476,7 +517,9 @@ impl Redstone {
 
     /// Alimenté par n'importe quel côté sauf `except`.
     fn receives(&self, w: &World, data: &GameData, p: Pos, except: Option<usize>) -> bool {
-        (0..6).filter(|f| Some(*f) != except).any(|f| self.input(w, data, p, f, false) > 0)
+        (0..6)
+            .filter(|f| Some(*f) != except)
+            .any(|f| self.input(w, data, p, f, false) > 0)
     }
 
     // ---- poudre -----------------------------------------------------------------------
@@ -487,8 +530,19 @@ impl Redstone {
         let s = w.get(n.0, n.1, n.2);
         let i = self.info(data, s);
         match i.kind {
-            Kind::Wire | Kind::Torch | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Detector | Kind::Block | Kind::Comparator => return true,
-            Kind::Repeater => return diode_output(data, s).map(|o| o == f || o == opposite(f)).unwrap_or(false),
+            Kind::Wire
+            | Kind::Torch
+            | Kind::Lever
+            | Kind::Button
+            | Kind::Plate(_)
+            | Kind::Detector
+            | Kind::Block
+            | Kind::Comparator => return true,
+            Kind::Repeater => {
+                return diode_output(data, s)
+                    .map(|o| o == f || o == opposite(f))
+                    .unwrap_or(false)
+            }
             Kind::Observer => return observer_facing(data, s).map(opposite) == Some(opposite(f)),
             _ => {}
         }
@@ -502,7 +556,11 @@ impl Redstone {
     /// alimente ses quatre côtés (comme dans Bedrock) ; reliée d'un seul côté, elle file
     /// tout droit.
     fn wire_points(&self, w: &World, data: &GameData, p: Pos) -> Vec<usize> {
-        let links: Vec<usize> = SIDES.iter().copied().filter(|f| self.wire_links(w, data, p, *f)).collect();
+        let links: Vec<usize> = SIDES
+            .iter()
+            .copied()
+            .filter(|f| self.wire_links(w, data, p, *f))
+            .collect();
         match links.len() {
             0 => SIDES.to_vec(),
             1 => vec![links[0], opposite(links[0])],
@@ -555,8 +613,21 @@ impl Redstone {
             i += 1;
         }
         // Signal venu d'ailleurs que de la poudre, puis propagation (−1 par bloc)
-        let mut power: Vec<u8> = nodes.iter().map(|p| (0..6).map(|f| self.input(w, data, *p, f, true)).max().unwrap_or(0)).collect();
-        let mut heap: BinaryHeap<(u8, usize)> = power.iter().enumerate().filter(|(_, l)| **l > 1).map(|(i, l)| (*l, i)).collect();
+        let mut power: Vec<u8> = nodes
+            .iter()
+            .map(|p| {
+                (0..6)
+                    .map(|f| self.input(w, data, *p, f, true))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
+        let mut heap: BinaryHeap<(u8, usize)> = power
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| **l > 1)
+            .map(|(i, l)| (*l, i))
+            .collect();
         while let Some((level, i)) = heap.pop() {
             if level != power[i] {
                 continue;
@@ -576,7 +647,9 @@ impl Redstone {
         for (i, p) in nodes.iter().enumerate() {
             let s = w.get(p.0, p.1, p.2);
             if signal(data, s) != power[i] {
-                if let Some(next) = data.with_props(s, &[("redstone_signal", Prop::Int(power[i] as i32))]) {
+                if let Some(next) =
+                    data.with_props(s, &[("redstone_signal", Prop::Int(power[i] as i32))])
+                {
                     self.set(w, data, now, *p, next);
                 }
             }
@@ -636,7 +709,10 @@ impl Redstone {
         for f in 0..6 {
             let n = step(p, f);
             let s = w.get(n.0, n.1, n.2);
-            if self.info(data, s).kind == Kind::Observer && observer_facing(data, s) == Some(opposite(f)) && data.prop(s, "powered_bit") == Some(Prop::Int(0)) {
+            if self.info(data, s).kind == Kind::Observer
+                && observer_facing(data, s) == Some(opposite(f))
+                && data.prop(s, "powered_bit") == Some(Prop::Int(0))
+            {
                 self.plan(now + 2, n);
             }
         }
@@ -717,7 +793,9 @@ impl Redstone {
                 let on = self.receives(w, data, p, None);
                 if let Some(Prop::Int(bit)) = data.prop(s, "rail_data_bit") {
                     if (bit == 1) != on {
-                        if let Some(next) = data.with_props(s, &[("rail_data_bit", Prop::Int(on as i32))]) {
+                        if let Some(next) =
+                            data.with_props(s, &[("rail_data_bit", Prop::Int(on as i32))])
+                        {
                             self.set(w, data, now, p, next);
                         }
                     }
@@ -727,7 +805,9 @@ impl Redstone {
                 let on = self.receives(w, data, p, None);
                 if let Some(Prop::Int(bit)) = data.prop(s, "toggle_bit") {
                     if (bit == 1) != on {
-                        if let Some(next) = data.with_props(s, &[("toggle_bit", Prop::Int(on as i32))]) {
+                        if let Some(next) =
+                            data.with_props(s, &[("toggle_bit", Prop::Int(on as i32))])
+                        {
                             self.set(w, data, now, p, next);
                         }
                     }
@@ -753,7 +833,9 @@ impl Redstone {
                 let Some(f) = facing(data, s) else { return };
                 let base = step(p, opposite(f));
                 let bs = w.get(base.0, base.1, base.2);
-                if !matches!(self.info(data, bs).kind, Kind::Piston(_)) || facing(data, bs) != Some(f) {
+                if !matches!(self.info(data, bs).kind, Kind::Piston(_))
+                    || facing(data, bs) != Some(f)
+                {
                     let air = self.air;
                     self.set(w, data, now, p, air);
                 }
@@ -771,12 +853,22 @@ impl Redstone {
                 if want == lit_torch(data, s) {
                     return;
                 }
-                let name = if want { "minecraft:redstone_torch" } else { "minecraft:unlit_redstone_torch" };
-                let Some(next) = swap_block(data, s, name) else { return };
+                let name = if want {
+                    "minecraft:redstone_torch"
+                } else {
+                    "minecraft:unlit_redstone_torch"
+                };
+                let Some(next) = swap_block(data, s, name) else {
+                    return;
+                };
                 // Grillée à force de clignoter
                 let flips = self.torch_flips.entry(p).or_default();
                 flips.push_back(now);
-                while flips.front().map(|t| now - t > BURNOUT_WINDOW).unwrap_or(false) {
+                while flips
+                    .front()
+                    .map(|t| now - t > BURNOUT_WINDOW)
+                    .unwrap_or(false)
+                {
                     flips.pop_front();
                 }
                 if flips.len() > BURNOUT_TOGGLES && !want {
@@ -810,9 +902,15 @@ impl Redstone {
                 let out = self.comparator_wanted(w, data, p, s);
                 let old = self.comparator_output(data, p, s);
                 self.outputs.insert(p, out);
-                let name = if out > 0 { "minecraft:powered_comparator" } else { "minecraft:unpowered_comparator" };
+                let name = if out > 0 {
+                    "minecraft:powered_comparator"
+                } else {
+                    "minecraft:unpowered_comparator"
+                };
                 let mut next = swap_block(data, s, name).unwrap_or(s);
-                next = data.with_props(next, &[("output_lit_bit", Prop::Int((out > 0) as i32))]).unwrap_or(next);
+                next = data
+                    .with_props(next, &[("output_lit_bit", Prop::Int((out > 0) as i32))])
+                    .unwrap_or(next);
                 if next != s {
                     self.set(w, data, now, p, next);
                 } else if old != out {
@@ -842,7 +940,11 @@ impl Redstone {
             Kind::Dropper | Kind::Dispenser => {
                 if let Some(face) = facing(data, s) {
                     let dropper = self.info(data, s).kind == Kind::Dropper;
-                    self.actions.push(Action::Dispense { pos: p, face, dropper });
+                    self.actions.push(Action::Dispense {
+                        pos: p,
+                        face,
+                        dropper,
+                    });
                 }
             }
             Kind::Wire => self.solve_wires(w, data, now, p),
@@ -884,18 +986,27 @@ impl Redstone {
 
     /// Un répéteur est verrouillé par un répéteur ou un comparateur allumé qui le vise de côté.
     fn repeater_locked(&self, w: &World, data: &GameData, p: Pos, s: u32) -> bool {
-        let Some(out) = diode_output(data, s) else { return false };
-        SIDES.iter().filter(|f| **f != out && **f != opposite(out)).any(|f| {
-            let n = step(p, *f);
-            let ns = w.get(n.0, n.1, n.2);
-            matches!(self.info(data, ns).kind, Kind::Repeater | Kind::Comparator) && powered_name(data, ns) && diode_output(data, ns) == Some(opposite(*f))
-        })
+        let Some(out) = diode_output(data, s) else {
+            return false;
+        };
+        SIDES
+            .iter()
+            .filter(|f| **f != out && **f != opposite(out))
+            .any(|f| {
+                let n = step(p, *f);
+                let ns = w.get(n.0, n.1, n.2);
+                matches!(self.info(data, ns).kind, Kind::Repeater | Kind::Comparator)
+                    && powered_name(data, ns)
+                    && diode_output(data, ns) == Some(opposite(*f))
+            })
     }
 
     /// Sortie voulue d'un comparateur : comparaison (l'arrière s'il est au moins égal aux
     /// côtés) ou soustraction.
     fn comparator_wanted(&self, w: &World, data: &GameData, p: Pos, s: u32) -> u8 {
-        let Some(out) = diode_output(data, s) else { return 0 };
+        let Some(out) = diode_output(data, s) else {
+            return 0;
+        };
         let back = step(p, opposite(out));
         let rear = match container_signal(w, back) {
             Some(level) => level,
@@ -908,7 +1019,9 @@ impl Redstone {
             .map(|f| {
                 let n = step(p, *f);
                 match self.kind_at(w, data, n) {
-                    Kind::Wire | Kind::Repeater | Kind::Comparator | Kind::Block => self.emit(w, data, n, opposite(*f)).0,
+                    Kind::Wire | Kind::Repeater | Kind::Comparator | Kind::Block => {
+                        self.emit(w, data, n, opposite(*f)).0
+                    }
                     _ => 0,
                 }
             })
@@ -948,7 +1061,9 @@ impl Redstone {
         if data.prop(s, "open_bit") == Some(Prop::Int(on as i32)) {
             return;
         }
-        let Some(next) = data.with_props(s, &[("open_bit", Prop::Int(on as i32))]) else { return };
+        let Some(next) = data.with_props(s, &[("open_bit", Prop::Int(on as i32))]) else {
+            return;
+        };
         self.set(w, data, now, p, next);
         if let Some(o) = other {
             let os = w.get(o.0, o.1, o.2);
@@ -992,8 +1107,21 @@ impl Redstone {
         if data.hardness(s).map(|h| h < 0.0).unwrap_or(false)
             || matches!(
                 n,
-                "obsidian" | "crying_obsidian" | "bedrock" | "barrier" | "end_portal_frame" | "end_portal" | "portal" | "end_gateway" | "reinforced_deepslate"
-                    | "respawn_anchor" | "enchanting_table" | "piston_arm_collision" | "sticky_piston_arm_collision" | "moving_block" | "light_block"
+                "obsidian"
+                    | "crying_obsidian"
+                    | "bedrock"
+                    | "barrier"
+                    | "end_portal_frame"
+                    | "end_portal"
+                    | "portal"
+                    | "end_gateway"
+                    | "reinforced_deepslate"
+                    | "respawn_anchor"
+                    | "enchanting_table"
+                    | "piston_arm_collision"
+                    | "sticky_piston_arm_collision"
+                    | "moving_block"
+                    | "light_block"
             )
         {
             return None;
@@ -1011,7 +1139,15 @@ impl Redstone {
         Some(fragile(data, s))
     }
 
-    fn extend(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, face: usize, sticky: bool) {
+    fn extend(
+        &mut self,
+        w: &mut World,
+        data: &GameData,
+        now: u64,
+        p: Pos,
+        face: usize,
+        sticky: bool,
+    ) {
         let mut line = Vec::new();
         let mut cur = step(p, face);
         loop {
@@ -1032,17 +1168,39 @@ impl Redstone {
             let s = w.get(q.0, q.1, q.2);
             self.set(w, data, now, step(*q, face), s);
         }
-        let head = if sticky { "minecraft:sticky_piston_arm_collision" } else { "minecraft:piston_arm_collision" };
-        let Some(head) = data.default_state(head).and_then(|h| data.with_props(h, &[("facing_direction", Prop::Int(face as i32))])) else { return };
+        let head = if sticky {
+            "minecraft:sticky_piston_arm_collision"
+        } else {
+            "minecraft:piston_arm_collision"
+        };
+        let Some(head) = data
+            .default_state(head)
+            .and_then(|h| data.with_props(h, &[("facing_direction", Prop::Int(face as i32))]))
+        else {
+            return;
+        };
         let front = step(p, face);
         if line.is_empty() {
             // (le bloc fragile devant le piston laisse sa place à la tête)
         }
         self.set(w, data, now, front, head);
-        self.actions.push(Action::Piston { pos: p, face, sticky, extended: true });
+        self.actions.push(Action::Piston {
+            pos: p,
+            face,
+            sticky,
+            extended: true,
+        });
     }
 
-    fn retract(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, face: usize, sticky: bool) {
+    fn retract(
+        &mut self,
+        w: &mut World,
+        data: &GameData,
+        now: u64,
+        p: Pos,
+        face: usize,
+        sticky: bool,
+    ) {
         let front = step(p, face);
         let air = self.air;
         self.set(w, data, now, front, air);
@@ -1054,7 +1212,12 @@ impl Redstone {
                 self.set(w, data, now, front, s);
             }
         }
-        self.actions.push(Action::Piston { pos: p, face, sticky, extended: false });
+        self.actions.push(Action::Piston {
+            pos: p,
+            face,
+            sticky,
+            extended: false,
+        });
     }
 }
 
@@ -1062,9 +1225,17 @@ impl Redstone {
 
 fn classify(data: &GameData, state: u32, air: u32) -> Info {
     if state == air {
-        return Info { kind: Kind::None, conductor: false };
+        return Info {
+            kind: Kind::None,
+            conductor: false,
+        };
     }
-    let Some(name) = data.block_name(state) else { return Info { kind: Kind::None, conductor: false } };
+    let Some(name) = data.block_name(state) else {
+        return Info {
+            kind: Kind::None,
+            conductor: false,
+        };
+    };
     let n = name.trim_start_matches("minecraft:");
     let kind = match n {
         "redstone_wire" => Kind::Wire,
@@ -1091,11 +1262,21 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         "stone_pressure_plate" | "polished_blackstone_pressure_plate" => Kind::Plate(Plate::Mobs),
         _ if n.ends_with("pressure_plate") => Kind::Plate(Plate::Everything),
         _ if n.ends_with("_button") => Kind::Button,
-        _ if (n.ends_with("door") || n.ends_with("fence_gate")) && data.prop(state, "open_bit").is_some() => Kind::Opening,
+        _ if (n.ends_with("door") || n.ends_with("fence_gate"))
+            && data.prop(state, "open_bit").is_some() =>
+        {
+            Kind::Opening
+        }
         _ => Kind::None,
     };
     let conductor = match kind {
-        Kind::None | Kind::Lamp | Kind::Tnt | Kind::Note | Kind::Dropper | Kind::Dispenser | Kind::Crafter => conducts(data, state, n),
+        Kind::None
+        | Kind::Lamp
+        | Kind::Tnt
+        | Kind::Note
+        | Kind::Dropper
+        | Kind::Dispenser
+        | Kind::Crafter => conducts(data, state, n),
         _ => false,
     };
     Info { kind, conductor }
@@ -1107,8 +1288,29 @@ fn conducts(data: &GameData, state: u32, n: &str) -> bool {
     if !crate::block::placement::is_full_block(data, state) {
         return false;
     }
-    const NOT: [&str; 10] = ["glass", "ice", "glowstone", "sea_lantern", "beacon", "leaves", "barrier", "slime", "honey_block", "shroomlight"];
-    !NOT.iter().any(|x| n.contains(x)) && !matches!(n, "observer" | "piston" | "sticky_piston" | "redstone_block" | "hopper" | "moving_block" | "light_block")
+    const NOT: [&str; 10] = [
+        "glass",
+        "ice",
+        "glowstone",
+        "sea_lantern",
+        "beacon",
+        "leaves",
+        "barrier",
+        "slime",
+        "honey_block",
+        "shroomlight",
+    ];
+    !NOT.iter().any(|x| n.contains(x))
+        && !matches!(
+            n,
+            "observer"
+                | "piston"
+                | "sticky_piston"
+                | "redstone_block"
+                | "hopper"
+                | "moving_block"
+                | "light_block"
+        )
 }
 
 /// Bloc qu'un piston détruit au lieu de le pousser.
@@ -1116,9 +1318,18 @@ fn fragile(data: &GameData, state: u32) -> bool {
     if crate::block::placement::is_full_block(data, state) {
         return false;
     }
-    let n = data.block_name(state).unwrap_or("").trim_start_matches("minecraft:");
-    const PUSHED: [&str; 9] = ["slab", "stairs", "fence", "_wall", "pane", "bars", "glass", "leaves", "chain"];
-    !PUSHED.iter().any(|x| n.contains(x)) && !matches!(n, "observer" | "piston" | "sticky_piston" | "redstone_block" | "slime" | "honey_block")
+    let n = data
+        .block_name(state)
+        .unwrap_or("")
+        .trim_start_matches("minecraft:");
+    const PUSHED: [&str; 9] = [
+        "slab", "stairs", "fence", "_wall", "pane", "bars", "glass", "leaves", "chain",
+    ];
+    !PUSHED.iter().any(|x| n.contains(x))
+        && !matches!(
+            n,
+            "observer" | "piston" | "sticky_piston" | "redstone_block" | "slime" | "honey_block"
+        )
 }
 
 fn name_is(data: &GameData, s: u32, name: &str) -> bool {
@@ -1137,14 +1348,19 @@ fn lit_torch(data: &GameData, s: u32) -> bool {
 }
 
 fn powered_name(data: &GameData, s: u32) -> bool {
-    data.block_name(s).map(|n| n.starts_with("minecraft:powered_")).unwrap_or(false)
+    data.block_name(s)
+        .map(|n| n.starts_with("minecraft:powered_"))
+        .unwrap_or(false)
 }
 
 /// Même bloc sous un autre nom (répéteur allumé, torche éteinte…), propriétés gardées.
 fn swap_block(data: &GameData, s: u32, name: &str) -> Option<u32> {
     let base = data.default_state(name)?;
     let keys = data.prop_keys(s);
-    let props: Vec<(String, Prop)> = keys.iter().filter_map(|k| data.prop(s, k).map(|v| (k.clone(), v))).collect();
+    let props: Vec<(String, Prop)> = keys
+        .iter()
+        .filter_map(|k| data.prop(s, k).map(|v| (k.clone(), v)))
+        .collect();
     let refs: Vec<(&str, Prop)> = props.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     Some(data.with_props(base, &refs).unwrap_or(base))
 }
@@ -1230,7 +1446,8 @@ mod tests {
     }
 
     fn st(d: &GameData, spec: &str) -> u32 {
-        d.state_from_spec(spec).unwrap_or_else(|| panic!("état inconnu : {}", spec))
+        d.state_from_spec(spec)
+            .unwrap_or_else(|| panic!("état inconnu : {}", spec))
     }
 
     /// Pose un bloc comme le ferait le serveur, puis fait tourner la redstone.
@@ -1252,7 +1469,10 @@ mod tests {
     }
 
     fn name(w: &World, d: &GameData, p: Pos) -> String {
-        d.block_name(w.get(p.0, p.1, p.2)).unwrap_or("?").trim_start_matches("minecraft:").to_string()
+        d.block_name(w.get(p.0, p.1, p.2))
+            .unwrap_or("?")
+            .trim_start_matches("minecraft:")
+            .to_string()
     }
 
     fn sig(w: &World, d: &GameData, p: Pos) -> u8 {
@@ -1264,20 +1484,50 @@ mod tests {
 
     #[test]
     fn a_lever_powers_a_line_of_dust_that_fades() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         for x in 1..=17 {
-            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:redstone_wire");
+            put(
+                &mut w,
+                &mut r,
+                &d,
+                &mut t,
+                (x, Y, 0),
+                "minecraft:redstone_wire",
+            );
         }
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=0]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=0]",
+        );
         assert_eq!(sig(&w, &d, (1, Y, 0)), 0);
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=1]",
+        );
         assert_eq!(sig(&w, &d, (1, Y, 0)), 15);
         assert_eq!(sig(&w, &d, (2, Y, 0)), 14);
         assert_eq!(sig(&w, &d, (15, Y, 0)), 1);
         assert_eq!(sig(&w, &d, (16, Y, 0)), 0);
         // Levier baissé : tout s'éteint
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=0]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=0]",
+        );
         for x in 1..=17 {
             assert_eq!(sig(&w, &d, (x, Y, 0)), 0, "x = {}", x);
         }
@@ -1287,14 +1537,34 @@ mod tests {
     /// explosion…) : la poudre s'éteint quand même. Bug vu en jeu : elle restait allumée.
     #[test]
     fn dust_goes_dark_when_its_source_vanishes_by_any_path() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         for x in 1..=3 {
-            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:redstone_wire");
+            put(
+                &mut w,
+                &mut r,
+                &d,
+                &mut t,
+                (x, Y, 0),
+                "minecraft:redstone_wire",
+            );
         }
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone");
-        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
-        assert_eq!(sig(&w, &d, (1, Y, 0)), 15, "le bloc sous le levier alimente la poudre");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y + 1, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=1]",
+        );
+        assert_eq!(
+            sig(&w, &d, (1, Y, 0)),
+            15,
+            "le bloc sous le levier alimente la poudre"
+        );
         // Le bloc cassé, le levier tombe : deux changements faits directement dans le monde
         let air = w.air;
         w.set(0, Y + 1, 0, air);
@@ -1307,15 +1577,52 @@ mod tests {
 
     #[test]
     fn dust_climbs_steps_and_lights_a_lamp() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Une marche : bloc en (2, Y, 0), poudre dessus
         put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:stone");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (2, Y + 1, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (3, Y + 1, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (4, Y + 1, 0), "minecraft:redstone_lamp");
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y + 1, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (3, Y + 1, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (4, Y + 1, 0),
+            "minecraft:redstone_lamp",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(sig(&w, &d, (1, Y, 0)), 15);
         assert_eq!(sig(&w, &d, (2, Y + 1, 0)), 14);
         assert_eq!(sig(&w, &d, (3, Y + 1, 0)), 13);
@@ -1329,15 +1636,38 @@ mod tests {
 
     #[test]
     fn a_powered_block_turns_its_torch_off_after_two_ticks() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone");
         // Torche contre la face est du bloc : son support est à l'ouest
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_torch[torch_facing_direction=west]");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:redstone_wire");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_torch[torch_facing_direction=west]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:redstone_wire",
+        );
         assert_eq!(sig(&w, &d, (2, Y, 0)), 15);
         // Levier posé sur le bloc : il l'alimente fortement
-        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y + 1, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=1]",
+        );
         assert_eq!(name(&w, &d, (1, Y, 0)), "redstone_torch");
         run(&mut w, &mut r, &d, &mut t, 2);
         assert_eq!(name(&w, &d, (1, Y, 0)), "unlit_redstone_torch");
@@ -1346,14 +1676,44 @@ mod tests {
 
     #[test]
     fn dust_on_a_block_powers_it_weakly() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Poudre qui pointe vers un bloc : le bloc allume une lampe, mais pas une autre poudre
         put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:stone");
-        put(&mut w, &mut r, &d, &mut t, (3, Y, 0), "minecraft:redstone_lamp");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 1), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (3, Y, 0),
+            "minecraft:redstone_lamp",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 1),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(sig(&w, &d, (1, Y, 0)), 15);
         assert_eq!(name(&w, &d, (3, Y, 0)), "lit_redstone_lamp");
         assert_eq!(sig(&w, &d, (2, Y, 1)), 0);
@@ -1361,12 +1721,35 @@ mod tests {
 
     #[test]
     fn a_repeater_waits_its_delay_and_restores_full_power() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Répéteur qui sort vers l'est : son entrée (cardinal_direction) est à l'ouest
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:unpowered_repeater[minecraft:cardinal_direction=west,repeater_delay=3]");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:unpowered_repeater[minecraft:cardinal_direction=west,repeater_delay=3]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:redstone_block",
+        );
         // Délai 4 (8 ticks)
         run(&mut w, &mut r, &d, &mut t, 6);
         assert_eq!(name(&w, &d, (1, Y, 0)), "unpowered_repeater");
@@ -1375,7 +1758,14 @@ mod tests {
         assert_eq!(sig(&w, &d, (2, Y, 0)), 15);
         // Un répéteur ne renvoie rien vers l'arrière
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:air");
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:redstone_wire");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:redstone_wire",
+        );
         assert_eq!(sig(&w, &d, (0, Y, 0)), 0);
         run(&mut w, &mut r, &d, &mut t, 10);
         assert_eq!(name(&w, &d, (1, Y, 0)), "unpowered_repeater");
@@ -1384,22 +1774,63 @@ mod tests {
 
     #[test]
     fn a_comparator_compares_and_subtracts() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Entrée arrière : poudre à 15 - 1 = 14 ; côté : poudre à 15 - 3 = 12
         for x in -2..=-1 {
-            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:redstone_wire");
+            put(
+                &mut w,
+                &mut r,
+                &d,
+                &mut t,
+                (x, Y, 0),
+                "minecraft:redstone_wire",
+            );
         }
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:unpowered_comparator[minecraft:cardinal_direction=west,output_subtract_bit=0]");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (-3, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-3, Y, 0),
+            "minecraft:redstone_block",
+        );
         run(&mut w, &mut r, &d, &mut t, 3);
         assert_eq!(name(&w, &d, (0, Y, 0)), "powered_comparator");
-        assert_eq!(sig(&w, &d, (1, Y, 0)), 14, "le comparateur rend le signal de son entrée");
+        assert_eq!(
+            sig(&w, &d, (1, Y, 0)),
+            14,
+            "le comparateur rend le signal de son entrée"
+        );
         for z in 1..=4 {
-            put(&mut w, &mut r, &d, &mut t, (0, Y, z), "minecraft:redstone_wire");
+            put(
+                &mut w,
+                &mut r,
+                &d,
+                &mut t,
+                (0, Y, z),
+                "minecraft:redstone_wire",
+            );
         }
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 5), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 5),
+            "minecraft:redstone_block",
+        );
         run(&mut w, &mut r, &d, &mut t, 3);
         assert_eq!(sig(&w, &d, (0, Y, 1)), 12);
         assert_eq!(sig(&w, &d, (1, Y, 0)), 14, "14 >= 12 : comparaison passée");
@@ -1411,14 +1842,44 @@ mod tests {
 
     #[test]
     fn a_torch_clock_blinks_then_burns_out() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Torche contre un bloc ; la poudre qu'elle allume revient sur ce bloc et l'éteint
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 1), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 1), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:redstone_wire");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_torch[torch_facing_direction=west]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 1),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 1),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y + 1, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_torch[torch_facing_direction=west]",
+        );
         let mut flips = 0;
         let mut was = name(&w, &d, (1, Y, 0));
         for _ in 0..60 {
@@ -1437,25 +1898,67 @@ mod tests {
 
     #[test]
     fn a_button_opens_an_iron_door_and_it_closes_after() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:iron_door[upper_block_bit=0,open_bit=0]");
-        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:iron_door[upper_block_bit=1,open_bit=0]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:iron_door[upper_block_bit=0,open_bit=0]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y + 1, 0),
+            "minecraft:iron_door[upper_block_bit=1,open_bit=0]",
+        );
         put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:stone");
         // Bouton contre la face est du bloc (face cliquée : est)
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:stone_button[facing_direction=5,button_pressed_bit=1]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:stone_button[facing_direction=5,button_pressed_bit=1]",
+        );
         let open = |w: &World, y: i32| d.prop(w.get(0, y, 0), "open_bit") == Some(Prop::Int(1));
-        assert!(open(&w, Y) && open(&w, Y + 1), "le bouton alimente le bloc, qui ouvre la porte");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:stone_button[facing_direction=5,button_pressed_bit=0]");
+        assert!(
+            open(&w, Y) && open(&w, Y + 1),
+            "le bouton alimente le bloc, qui ouvre la porte"
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:stone_button[facing_direction=5,button_pressed_bit=0]",
+        );
         assert!(!open(&w, Y) && !open(&w, Y + 1));
     }
 
     #[test]
     fn a_powered_tnt_primes() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:tnt");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_wire");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
         w.set(2, Y, 0, st(&d, "minecraft:redstone_block"));
         r.block_changed((2, Y, 0));
         let actions = run(&mut w, &mut r, &d, &mut t, 1);
@@ -1464,32 +1967,89 @@ mod tests {
 
     #[test]
     fn pistons_push_and_sticky_pistons_pull() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Piston tourné vers l'est, deux blocs devant lui
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:sticky_piston[facing_direction=5]");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:oak_planks");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:cobblestone");
-        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:sticky_piston[facing_direction=5]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:oak_planks",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:cobblestone",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(name(&w, &d, (1, Y, 0)), "sticky_piston_arm_collision");
         assert_eq!(name(&w, &d, (2, Y, 0)), "oak_planks");
         assert_eq!(name(&w, &d, (3, Y, 0)), "cobblestone");
         put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:air");
-        assert_eq!(name(&w, &d, (1, Y, 0)), "oak_planks", "le piston collant ramène le bloc");
+        assert_eq!(
+            name(&w, &d, (1, Y, 0)),
+            "oak_planks",
+            "le piston collant ramène le bloc"
+        );
         assert_eq!(name(&w, &d, (2, Y, 0)), "air");
         assert_eq!(name(&w, &d, (3, Y, 0)), "cobblestone");
         // De l'obsidienne bloque le piston
         put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:obsidian");
-        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(name(&w, &d, (1, Y, 0)), "oak_planks");
     }
 
     #[test]
     fn a_broken_piston_loses_its_head() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:piston[facing_direction=1]");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:piston[facing_direction=1]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=1]",
+        );
         assert_eq!(name(&w, &d, (0, Y + 1, 0)), "piston_arm_collision");
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:air");
         assert_eq!(name(&w, &d, (0, Y + 1, 0)), "air");
@@ -1497,28 +2057,67 @@ mod tests {
 
     #[test]
     fn a_piston_pushes_twelve_blocks_but_not_thirteen() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:piston[facing_direction=5]");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:piston[facing_direction=5]",
+        );
         for x in 1..=13 {
             put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:stone");
         }
-        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(name(&w, &d, (1, Y, 0)), "stone", "13 blocs : trop lourd");
         put(&mut w, &mut r, &d, &mut t, (13, Y, 0), "minecraft:air");
         put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:air");
-        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:redstone_block",
+        );
         assert_eq!(name(&w, &d, (1, Y, 0)), "piston_arm_collision");
         assert_eq!(name(&w, &d, (13, Y, 0)), "stone");
     }
 
     #[test]
     fn an_observer_sends_a_pulse() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         // Observateur qui regarde l'est ; il émet vers l'ouest, dans une lampe
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:observer[minecraft:facing_direction=east]");
-        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:redstone_lamp");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:observer[minecraft:facing_direction=east]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:redstone_lamp",
+        );
         run(&mut w, &mut r, &d, &mut t, 10);
         assert_eq!(name(&w, &d, (-1, Y, 0)), "redstone_lamp");
         put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:stone");
@@ -1530,16 +2129,49 @@ mod tests {
 
     #[test]
     fn pressure_plates_press_and_release() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone_pressure_plate");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_lamp");
-        put(&mut w, &mut r, &d, &mut t, (3, Y, 0), "minecraft:light_weighted_pressure_plate");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:stone_pressure_plate",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_lamp",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (3, Y, 0),
+            "minecraft:light_weighted_pressure_plate",
+        );
         // Un objet sur la plaque de pierre : rien ; un joueur : elle s'enfonce
         r.step_on(&mut w, &d, t, &[((0, Y, 0), false)]);
         run(&mut w, &mut r, &d, &mut t, 1);
         assert_eq!(sig(&w, &d, (0, Y, 0)), 0);
-        r.step_on(&mut w, &d, t, &[((0, Y, 0), true), ((3, Y, 0), false), ((3, Y, 0), false), ((3, Y, 0), true)]);
+        r.step_on(
+            &mut w,
+            &d,
+            t,
+            &[
+                ((0, Y, 0), true),
+                ((3, Y, 0), false),
+                ((3, Y, 0), false),
+                ((3, Y, 0), true),
+            ],
+        );
         run(&mut w, &mut r, &d, &mut t, 1);
         assert_eq!(sig(&w, &d, (0, Y, 0)), 15);
         assert_eq!(sig(&w, &d, (3, Y, 0)), 3);
@@ -1555,10 +2187,26 @@ mod tests {
 
     #[test]
     fn a_detector_rail_powers_while_a_cart_is_on_it() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:detector_rail");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_lamp");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:detector_rail",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_lamp",
+        );
         r.step_on(&mut w, &d, t, &[((0, Y, 0), false)]);
         run(&mut w, &mut r, &d, &mut t, 1);
         assert_eq!(name(&w, &d, (1, Y, 0)), "lit_redstone_lamp");
@@ -1571,21 +2219,56 @@ mod tests {
 
     #[test]
     fn a_dropper_fires_once_per_pulse() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
-        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:dropper[facing_direction=1]");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:dropper[facing_direction=1]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_block",
+        );
         let actions = run(&mut w, &mut r, &d, &mut t, 6);
-        assert_eq!(actions, vec![Action::Dispense { pos: (0, Y, 0), face: UP, dropper: true }]);
-        assert!(run(&mut w, &mut r, &d, &mut t, 20).is_empty(), "rien tant que le signal reste");
+        assert_eq!(
+            actions,
+            vec![Action::Dispense {
+                pos: (0, Y, 0),
+                face: UP,
+                dropper: true
+            }]
+        );
+        assert!(
+            run(&mut w, &mut r, &d, &mut t, 20).is_empty(),
+            "rien tant que le signal reste"
+        );
     }
 
     #[test]
     fn a_crafter_crafts_once_per_pulse() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:crafter");
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_block");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_block",
+        );
         let actions = run(&mut w, &mut r, &d, &mut t, 6);
         assert_eq!(actions, vec![Action::Craft((0, Y, 0))]);
         assert!(run(&mut w, &mut r, &d, &mut t, 20).is_empty());
@@ -1595,21 +2278,43 @@ mod tests {
             grid[i] = Some(("minecraft:oak_planks".to_string(), 1));
         }
         let (out, count, used) = d.recipes.find(&grid).expect("une recette");
-        assert_eq!((out.as_str(), count, used.len()), ("minecraft:crafting_table", 1, 4));
+        assert_eq!(
+            (out.as_str(), count, used.len()),
+            ("minecraft:crafting_table", 1, 4)
+        );
     }
 
     #[test]
     fn a_comparator_reads_a_chest() {
-        let Some((mut w, mut r, d)) = setup() else { return };
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
         let mut t = 0;
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:chest");
         let mut chest = crate::tile::ContainerTile::new(crate::block::TileType::Chest);
         use crate::tile::Tile;
         // 64 pierres dans un coffre de 27 cases : 1 + 1/27 × 14 → 1
-        chest.inventory_mut().unwrap().set_item(0, crate::item::ItemStack::new(1, 64, 0));
+        chest
+            .inventory_mut()
+            .unwrap()
+            .set_item(0, crate::item::ItemStack::new(1, 64, 0));
         w.tiles.insert((0, Y, 0), Box::new(chest));
-        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:unpowered_comparator[minecraft:cardinal_direction=west]");
-        put(&mut w, &mut r, &d, &mut t, (2, Y, 0), "minecraft:redstone_wire");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:unpowered_comparator[minecraft:cardinal_direction=west]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:redstone_wire",
+        );
         run(&mut w, &mut r, &d, &mut t, 4);
         assert_eq!(sig(&w, &d, (2, Y, 0)), 1);
     }

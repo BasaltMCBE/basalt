@@ -14,21 +14,72 @@ const SOUND_STOP_RECORD: &str = "stop.record";
 pub(super) fn compost_chance(short: &str) -> Option<u32> {
     let flower = matches!(
         short,
-        "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip" | "pink_tulip" | "oxeye_daisy" | "cornflower"
-            | "lily_of_the_valley" | "sunflower" | "lilac" | "rose_bush" | "peony" | "open_eyeblossom" | "closed_eyeblossom" | "cactus_flower"
+        "dandelion"
+            | "poppy"
+            | "blue_orchid"
+            | "allium"
+            | "azure_bluet"
+            | "red_tulip"
+            | "orange_tulip"
+            | "white_tulip"
+            | "pink_tulip"
+            | "oxeye_daisy"
+            | "cornflower"
+            | "lily_of_the_valley"
+            | "sunflower"
+            | "lilac"
+            | "rose_bush"
+            | "peony"
+            | "open_eyeblossom"
+            | "closed_eyeblossom"
+            | "cactus_flower"
     );
     Some(match short {
-        _ if short.ends_with("_leaves") || short.ends_with("leaves_flowered") || short.ends_with("_sapling") || short.ends_with("_seeds") => 30,
-        "short_grass" | "kelp" | "sweet_berries" | "glow_berries" | "seagrass" | "small_dripleaf_block" | "hanging_roots" | "mangrove_roots" | "moss_carpet" | "pink_petals"
-        | "pitcher_pod" | "mangrove_propagule" | "leaf_litter" | "wildflowers" | "short_dry_grass" | "bush" | "pale_moss_carpet" => 30,
-        "cactus" | "reeds" | "sugar_cane" | "melon_slice" | "vine" | "tall_grass" | "tall_dry_grass" | "dried_kelp_block" | "nether_sprouts" | "twisting_vines" | "weeping_vines"
-        | "glow_lichen" | "firefly_bush" => 50,
+        _ if short.ends_with("_leaves")
+            || short.ends_with("leaves_flowered")
+            || short.ends_with("_sapling")
+            || short.ends_with("_seeds") =>
+        {
+            30
+        }
+        "short_grass"
+        | "kelp"
+        | "sweet_berries"
+        | "glow_berries"
+        | "seagrass"
+        | "small_dripleaf_block"
+        | "hanging_roots"
+        | "mangrove_roots"
+        | "moss_carpet"
+        | "pink_petals"
+        | "pitcher_pod"
+        | "mangrove_propagule"
+        | "leaf_litter"
+        | "wildflowers"
+        | "short_dry_grass"
+        | "bush"
+        | "pale_moss_carpet" => 30,
+        "cactus" | "reeds" | "sugar_cane" | "melon_slice" | "vine" | "tall_grass"
+        | "tall_dry_grass" | "dried_kelp_block" | "nether_sprouts" | "twisting_vines"
+        | "weeping_vines" | "glow_lichen" | "firefly_bush" => 50,
         _ if flower => 65,
-        "apple" | "beetroot" | "carrot" | "potato" | "wheat" | "cocoa_beans" | "fern" | "large_fern" | "waterlily" | "lily_pad" | "melon_block" | "pumpkin" | "carved_pumpkin"
-        | "brown_mushroom" | "red_mushroom" | "sea_pickle" | "nether_wart" | "crimson_fungus" | "warped_fungus" | "crimson_roots" | "warped_roots" | "shroomlight" | "moss_block"
-        | "pale_moss_block" | "azalea" | "big_dripleaf" | "spore_blossom" | "hay_block" => 65,
-        "baked_potato" | "bread" | "cookie" | "brown_mushroom_block" | "red_mushroom_block" | "mushroom_stem" | "nether_wart_block" | "warped_wart_block" | "flowering_azalea"
-        | "torchflower" | "pitcher_plant" => 85,
+        "apple" | "beetroot" | "carrot" | "potato" | "wheat" | "cocoa_beans" | "fern"
+        | "large_fern" | "waterlily" | "lily_pad" | "melon_block" | "pumpkin"
+        | "carved_pumpkin" | "brown_mushroom" | "red_mushroom" | "sea_pickle" | "nether_wart"
+        | "crimson_fungus" | "warped_fungus" | "crimson_roots" | "warped_roots" | "shroomlight"
+        | "moss_block" | "pale_moss_block" | "azalea" | "big_dripleaf" | "spore_blossom"
+        | "hay_block" => 65,
+        "baked_potato"
+        | "bread"
+        | "cookie"
+        | "brown_mushroom_block"
+        | "red_mushroom_block"
+        | "mushroom_stem"
+        | "nether_wart_block"
+        | "warped_wart_block"
+        | "flowering_azalea"
+        | "torchflower"
+        | "pitcher_plant" => 85,
         "cake" | "pumpkin_pie" => 100,
         _ => return None,
     })
@@ -51,21 +102,51 @@ pub(super) fn instrument(below: &str) -> i32 {
         _ if b.ends_with("_wool") => 8,
         _ if b == "sand" || b == "red_sand" || b == "gravel" || b.ends_with("concrete_powder") => 2,
         _ if b.contains("glass") || b == "sea_lantern" || b == "beacon" => 3,
-        _ if b.ends_with("_planks") || b.ends_with("_log") || b.ends_with("_wood") || b.contains("stripped_") || b == "bookshelf" || b == "chest" || b == "crafting_table" || b == "noteblock" || b == "jukebox" => 4,
-        _ if b.contains("stone") || b.contains("deepslate") || b.contains("brick") || b.contains("ore") || b == "netherrack" || b == "obsidian" || b.contains("blackstone") || b.contains("basalt") || b.contains("terracotta") || b.contains("concrete") && !b.ends_with("powder") => 1,
+        _ if b.ends_with("_planks")
+            || b.ends_with("_log")
+            || b.ends_with("_wood")
+            || b.contains("stripped_")
+            || b == "bookshelf"
+            || b == "chest"
+            || b == "crafting_table"
+            || b == "noteblock"
+            || b == "jukebox" =>
+        {
+            4
+        }
+        _ if b.contains("stone")
+            || b.contains("deepslate")
+            || b.contains("brick")
+            || b.contains("ore")
+            || b == "netherrack"
+            || b == "obsidian"
+            || b.contains("blackstone")
+            || b.contains("basalt")
+            || b.contains("terracotta")
+            || b.contains("concrete") && !b.ends_with("powder") =>
+        {
+            1
+        }
         _ => 0,
     }
 }
 
 /// Nom du bruit d'un disque (`music_disc_cat` → `record.cat`).
 pub(super) fn record_sound(disc: &str) -> Option<String> {
-    disc.strip_prefix("music_disc_").map(|n| format!("record.{}", n))
+    disc.strip_prefix("music_disc_")
+        .map(|n| format!("record.{}", n))
 }
 
 impl Server {
     /// L'objet tenu par ce joueur : (nom court, pile, survie). None s'il ne peut rien faire.
-    pub(super) fn holding(&self, addr: &SocketAddr) -> Option<(String, inventory::ItemStack, bool)> {
-        let c = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())?;
+    pub(super) fn holding(
+        &self,
+        addr: &SocketAddr,
+    ) -> Option<(String, inventory::ItemStack, bool)> {
+        let c = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())?;
         Some((self.held_name(c), c.inv.held(), c.mode.takes_damage()))
     }
 
@@ -87,7 +168,9 @@ impl Server {
         if !survival {
             return;
         }
-        let Some(id) = self.item_id(other) else { return };
+        let Some(id) = self.item_id(other) else {
+            return;
+        };
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.replace_held(id);
             c.inv_touched = true;
@@ -116,7 +199,11 @@ impl Server {
     /// Un bruit au centre d'un bloc, pour ceux qui sont autour.
     pub(super) fn sound_at(&mut self, (x, y, z): (i32, i32, i32), sound: &str, data: i32) {
         let at = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(sound, at, data, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound_with(sound, at, data, "", false, -1),
+        );
     }
 
     /// Les données montrées d'un bloc ont changé : chacun les reçoit de nouveau.
@@ -130,9 +217,21 @@ impl Server {
     }
 
     /// Les données de ce bloc, créées au besoin (bloc posé avant cette version).
-    fn holder_at(&mut self, pos: (i32, i32, i32), kind: crate::block::TileType) -> Option<&mut crate::tile::HolderTile> {
-        if self.world.tiles.get(pos).map(|t| t.tile_type() != kind).unwrap_or(true) {
-            self.world.tiles.insert(pos, Box::new(crate::tile::HolderTile::new(kind)));
+    fn holder_at(
+        &mut self,
+        pos: (i32, i32, i32),
+        kind: crate::block::TileType,
+    ) -> Option<&mut crate::tile::HolderTile> {
+        if self
+            .world
+            .tiles
+            .get(pos)
+            .map(|t| t.tile_type() != kind)
+            .unwrap_or(true)
+        {
+            self.world
+                .tiles
+                .insert(pos, Box::new(crate::tile::HolderTile::new(kind)));
         }
         self.world.tiles.get_mut(pos)?.as_holder_mut()
     }
@@ -141,15 +240,36 @@ impl Server {
     fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
         use crate::nbt::Tag;
         let name = self.data.as_ref()?.item_by_id(stack.id)?.name.clone();
-        let mut fields = vec![("Name", Tag::string(&name)), ("Count", Tag::Byte(stack.count.max(1) as i8)), ("Damage", Tag::Short(stack.meta as i16)), ("WasPickedUp", Tag::Byte(0))];
+        let mut fields = vec![
+            ("Name", Tag::string(&name)),
+            ("Count", Tag::Byte(stack.count.max(1) as i8)),
+            ("Damage", Tag::Short(stack.meta as i16)),
+            ("WasPickedUp", Tag::Byte(0)),
+        ];
         // (un livre : ses pages, que le lutrin montre)
         if let Some(b) = crate::item::label::book(stack.label) {
-            let pages: Vec<Tag> = b.pages.iter().map(|p| Tag::compound(vec![("text", Tag::string(p)), ("photoname", Tag::string(""))])).collect();
-            let mut tag = vec![("pages", if pages.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(pages) })];
+            let pages: Vec<Tag> = b
+                .pages
+                .iter()
+                .map(|p| {
+                    Tag::compound(vec![
+                        ("text", Tag::string(p)),
+                        ("photoname", Tag::string("")),
+                    ])
+                })
+                .collect();
+            let mut tag = vec![(
+                "pages",
+                if pages.is_empty() {
+                    Tag::List(10, Vec::new())
+                } else {
+                    Tag::list_of(pages)
+                },
+            )];
             if b.signed {
                 tag.push(("title", Tag::string(&b.title)));
                 tag.push(("author", Tag::string(&b.author)));
-                tag.push(("generation", Tag::Int(0)));
+                tag.push(("generation", Tag::Int(b.generation as i32)));
             }
             fields.push(("tag", Tag::compound(tag)));
         }
@@ -158,10 +278,19 @@ impl Server {
 
     /// Clic droit sur un bloc qui sert sans écran. Vrai si le clic a été pris ici.
     pub(super) fn use_special_block(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let Some(short) = d.block_name(state).map(|n| n.trim_start_matches("minecraft:").to_string()) else { return false };
-        let Some((held, stack, survival)) = self.holding(addr) else { return false };
+        let Some(short) = d
+            .block_name(state)
+            .map(|n| n.trim_start_matches("minecraft:").to_string())
+        else {
+            return false;
+        };
+        let Some((held, stack, survival)) = self.holding(addr) else {
+            return false;
+        };
         match short.as_str() {
             "cauldron" => self.use_cauldron(addr, pos, state, &held, survival),
             "composter" => self.use_composter(addr, pos, state, &held, survival),
@@ -174,7 +303,9 @@ impl Server {
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
             "lodestone" => self.use_lodestone(addr, pos, &held, stack, survival),
             "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
-            "frame" | "glow_frame" if !self.world.structure_frame(pos) => self.use_item_frame(addr, pos, short == "glow_frame", stack, survival),
+            "frame" | "glow_frame" if !self.world.structure_frame(pos) => {
+                self.use_item_frame(addr, pos, short == "glow_frame", stack, survival)
+            }
             _ => false,
         }
     }
@@ -182,8 +313,17 @@ impl Server {
     // --- Chaudron -------------------------------------------------------------------------
 
     /// Seaux d'eau, de lave et de neige poudreuse, seau vide, flacons et bouteilles d'eau.
-    fn use_cauldron(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32, held: &str, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+    fn use_cauldron(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        held: &str,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let level = match d.prop(state, "fill_level") {
             Some(Prop::Int(v)) => v,
             _ => 0,
@@ -193,7 +333,13 @@ impl Server {
             _ => "water".to_string(),
         };
         let set = |s: &mut Self, level: i32, liquid: &str| {
-            let next = d.with_props(state, &[("fill_level", Prop::Int(level)), ("cauldron_liquid", Prop::Str(liquid.to_string()))]);
+            let next = d.with_props(
+                state,
+                &[
+                    ("fill_level", Prop::Int(level)),
+                    ("cauldron_liquid", Prop::Str(liquid.to_string())),
+                ],
+            );
             if let Some(next) = next {
                 s.change_block(pos, next);
             }
@@ -227,7 +373,11 @@ impl Server {
                 true
             }
             "potion" if (liquid == "water" || level == 0) && level < 6 => {
-                let water = self.clients.get(addr).map(|c| c.inv.held().meta == 0).unwrap_or(false);
+                let water = self
+                    .clients
+                    .get(addr)
+                    .map(|c| c.inv.held().meta == 0)
+                    .unwrap_or(false);
                 if !water {
                     return false;
                 }
@@ -244,8 +394,17 @@ impl Server {
 
     /// Un objet compostable le fait monter d'un niveau, selon sa chance ; plein (niveau 8),
     /// il rend une poudre d'os.
-    fn use_composter(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32, held: &str, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+    fn use_composter(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        held: &str,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let level = match d.prop(state, "composter_fill_level") {
             Some(Prop::Int(v)) => v,
             _ => 0,
@@ -267,7 +426,9 @@ impl Server {
         if level == 7 {
             return true; // (il mûrit : rien n'y entre)
         }
-        let Some(chance) = compost_chance(held) else { return false };
+        let Some(chance) = compost_chance(held) else {
+            return false;
+        };
         self.use_one_held(addr, survival);
         // (le premier objet fait toujours monter un composteur vide)
         if level == 0 || self.mob_rng.below(100) < chance {
@@ -288,12 +449,19 @@ impl Server {
             return;
         }
         let tick = self.tick;
-        let ready: Vec<(i32, i32, i32)> = self.composters.iter().filter(|(_, t)| *t <= tick).map(|(p, _)| *p).collect();
+        let ready: Vec<(i32, i32, i32)> = self
+            .composters
+            .iter()
+            .filter(|(_, t)| *t <= tick)
+            .map(|(p, _)| *p)
+            .collect();
         self.composters.retain(|(_, t)| *t > tick);
         let Some(d) = self.data.clone() else { return };
         for pos in ready {
             let state = self.world.get(pos.0, pos.1, pos.2);
-            if d.block_name(state) != Some("minecraft:composter") || d.prop(state, "composter_fill_level") != Some(Prop::Int(7)) {
+            if d.block_name(state) != Some("minecraft:composter")
+                || d.prop(state, "composter_fill_level") != Some(Prop::Int(7))
+            {
                 continue;
             }
             if let Some(next) = d.with_props(state, &[("composter_fill_level", Prop::Int(8))]) {
@@ -306,11 +474,25 @@ impl Server {
     // --- Juke-box --------------------------------------------------------------------------
 
     /// Un disque entre et joue ; un clic sur un juke-box qui joue le fait ressortir.
-    fn use_jukebox(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), held: &str, stack: inventory::ItemStack, survival: bool) -> bool {
-        let inside = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).filter(|s| !s.is_empty());
+    fn use_jukebox(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        held: &str,
+        stack: inventory::ItemStack,
+        survival: bool,
+    ) -> bool {
+        let inside = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .and_then(|i| i.get_item(0))
+            .filter(|s| !s.is_empty());
         if let Some(disc) = inside {
             if let Some(t) = self.holder_at(pos, crate::block::TileType::Jukebox) {
-                t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+                t.inventory_mut()
+                    .map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
                 t.shown.clear();
             }
             self.refresh_decor(pos);
@@ -320,13 +502,17 @@ impl Server {
             self.redstone_changed(pos);
             return true;
         }
-        let Some(sound) = record_sound(held) else { return false };
+        let Some(sound) = record_sound(held) else {
+            return false;
+        };
         let mut one = stack;
         one.count = 1;
         let tag = self.item_tag(&one);
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Jukebox) {
             t.inventory_mut().map(|i| i.set_item(0, one));
-            t.shown = tag.map(|tag| vec![("RecordItem".to_string(), tag)]).unwrap_or_default();
+            t.shown = tag
+                .map(|tag| vec![("RecordItem".to_string(), tag)])
+                .unwrap_or_default();
         }
         self.refresh_decor(pos);
         self.use_one_held(addr, survival);
@@ -338,15 +524,31 @@ impl Server {
     // --- Pot de fleurs ---------------------------------------------------------------------
 
     /// Une plante se pose dans le pot vide ; main vide sur un pot garni, elle revient.
-    fn use_flower_pot(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32, stack: inventory::ItemStack, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
-        let inside = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).filter(|s| !s.is_empty());
+    fn use_flower_pot(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        stack: inventory::ItemStack,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
+        let inside = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .and_then(|i| i.get_item(0))
+            .filter(|s| !s.is_empty());
         if let Some(plant) = inside {
             if !stack.is_empty() {
                 return true; // (le pot est pris : rien ne se passe)
             }
             if let Some(t) = self.holder_at(pos, crate::block::TileType::FlowerPot) {
-                t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+                t.inventory_mut()
+                    .map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
                 t.shown.clear();
             }
             if let Some(next) = d.with_props(state, &[("update_bit", Prop::Int(0))]) {
@@ -359,8 +561,12 @@ impl Server {
         if stack.is_empty() {
             return false;
         }
-        let Some(plant_state) = d.block_for_item(stack.id) else { return false };
-        let Some(plant) = d.block_name(plant_state).map(|n| n.to_string()) else { return false };
+        let Some(plant_state) = d.block_for_item(stack.id) else {
+            return false;
+        };
+        let Some(plant) = d.block_name(plant_state).map(|n| n.to_string()) else {
+            return false;
+        };
         if !pottable(plant.trim_start_matches("minecraft:")) {
             return false;
         }
@@ -374,7 +580,10 @@ impl Server {
             };
             states.push((key, value));
         }
-        let tag = crate::nbt::Tag::Compound(vec![("name".into(), crate::nbt::Tag::string(&plant)), ("states".into(), crate::nbt::Tag::Compound(states))]);
+        let tag = crate::nbt::Tag::Compound(vec![
+            ("name".into(), crate::nbt::Tag::string(&plant)),
+            ("states".into(), crate::nbt::Tag::Compound(states)),
+        ]);
         let mut one = stack;
         one.count = 1;
         if let Some(t) = self.holder_at(pos, crate::block::TileType::FlowerPot) {
@@ -393,11 +602,27 @@ impl Server {
 
     /// Une part de gâteau (2 de faim, 0,4 de satiété) si l'on a faim, ou en créatif ; une
     /// bougie se plante dans un gâteau entier.
-    fn eat_cake(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32, held: &str, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
-        let name = d.block_name(state).unwrap_or("").trim_start_matches("minecraft:").to_string();
+    fn eat_cake(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        held: &str,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
+        let name = d
+            .block_name(state)
+            .unwrap_or("")
+            .trim_start_matches("minecraft:")
+            .to_string();
         // Bougie sur un gâteau entier
-        if name == "cake" && d.prop(state, "bite_counter") == Some(Prop::Int(0)) && (held == "candle" || held.ends_with("_candle")) {
+        if name == "cake"
+            && d.prop(state, "bite_counter") == Some(Prop::Int(0))
+            && (held == "candle" || held.ends_with("_candle"))
+        {
             if let Some(next) = d.default_state(&format!("minecraft:{}_cake", held)) {
                 self.change_block(pos, next);
                 self.sound_at(pos, "cake.add_candle", -1);
@@ -409,7 +634,12 @@ impl Server {
         if held == "flint_and_steel" || held == "fire_charge" {
             return false;
         }
-        let hungry = self.clients.get(addr).and_then(|c| c.data.as_ref()).map(|d| d.food < 20.0).unwrap_or(false);
+        let hungry = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .map(|d| d.food < 20.0)
+            .unwrap_or(false);
         if survival && !hungry {
             return true;
         }
@@ -430,7 +660,12 @@ impl Server {
             let candle = name.trim_end_matches("_cake").to_string();
             if let Some(id) = self.item_id(&candle) {
                 let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.6, pos.2 as f32 + 0.5);
-                self.drop_stack(at, (0.0, 0.15, 0.0), inventory::ItemStack::new(id, 1, 0), 10);
+                self.drop_stack(
+                    at,
+                    (0.0, 0.15, 0.0),
+                    inventory::ItemStack::new(id, 1, 0),
+                    10,
+                );
             }
             if let Some(cake) = d.state_from_spec("minecraft:cake[bite_counter=1]") {
                 self.change_block(pos, cake);
@@ -447,9 +682,23 @@ impl Server {
     // --- Feu de camp -----------------------------------------------------------------------
 
     /// Un aliment cru se pose sur une des quatre places du feu de camp.
-    fn cook_on_campfire(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), stack: inventory::ItemStack, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
-        let Some(short) = d.item_by_id(stack.id).filter(|_| !stack.is_empty()).map(|i| i.name.trim_start_matches("minecraft:").to_string()) else { return false };
+    fn cook_on_campfire(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        stack: inventory::ItemStack,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
+        let Some(short) = d
+            .item_by_id(stack.id)
+            .filter(|_| !stack.is_empty())
+            .map(|i| i.name.trim_start_matches("minecraft:").to_string())
+        else {
+            return false;
+        };
         if !matches!(crate::tile::smelt_result(&short), Some((_, false, true))) {
             return false;
         }
@@ -458,9 +707,18 @@ impl Server {
         let tag = self.item_tag(&one);
         let state = self.world.get(pos.0, pos.1, pos.2);
         let lit = d.prop(state, "extinguished") != Some(Prop::Int(1));
-        let Some(t) = self.holder_at(pos, crate::block::TileType::Campfire) else { return false };
+        let Some(t) = self.holder_at(pos, crate::block::TileType::Campfire) else {
+            return false;
+        };
         t.lit = lit;
-        let Some(slot) = (0..4).find(|i| t.inventory().and_then(|inv| inv.get_item(*i)).map(|s| s.is_empty()).unwrap_or(false)) else { return true };
+        let Some(slot) = (0..4).find(|i| {
+            t.inventory()
+                .and_then(|inv| inv.get_item(*i))
+                .map(|s| s.is_empty())
+                .unwrap_or(false)
+        }) else {
+            return true;
+        };
         t.inventory_mut().map(|i| i.set_item(slot, one));
         t.times[slot] = 0;
         let key = format!("Item{}", slot + 1);
@@ -470,7 +728,11 @@ impl Server {
         }
         self.refresh_decor(pos);
         self.use_one_held(addr, survival);
-        self.sound_at(pos, bedrock::SOUND_PLACE, self.world.get(pos.0, pos.1, pos.2) as i32);
+        self.sound_at(
+            pos,
+            bedrock::SOUND_PLACE,
+            self.world.get(pos.0, pos.1, pos.2) as i32,
+        );
         true
     }
 
@@ -478,16 +740,38 @@ impl Server {
     pub(super) fn campfires_tick(&mut self) {
         let done = std::mem::take(&mut self.world.tiles.cooked);
         for (pos, raw) in done {
-            let short = self.data.as_ref().and_then(|d| d.item_by_id(raw.id)).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+            let short = self
+                .data
+                .as_ref()
+                .and_then(|d| d.item_by_id(raw.id))
+                .map(|i| i.name.trim_start_matches("minecraft:").to_string())
+                .unwrap_or_default();
             if let Some(t) = self.holder_at(pos, crate::block::TileType::Campfire) {
-                let filled: Vec<usize> = (0..4).filter(|i| t.inventory().and_then(|inv| inv.get_item(*i)).map(|s| !s.is_empty()).unwrap_or(false)).collect();
-                t.shown.retain(|(k, _)| k.strip_prefix("Item").and_then(|n| n.parse::<usize>().ok()).map(|n| filled.contains(&(n - 1))).unwrap_or(true));
+                let filled: Vec<usize> = (0..4)
+                    .filter(|i| {
+                        t.inventory()
+                            .and_then(|inv| inv.get_item(*i))
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                t.shown.retain(|(k, _)| {
+                    k.strip_prefix("Item")
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .map(|n| filled.contains(&(n - 1)))
+                        .unwrap_or(true)
+                });
             }
             self.refresh_decor(pos);
             if let Some((cooked, _, _)) = crate::tile::smelt_result(&short) {
                 if let Some(id) = self.item_id(cooked) {
                     let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 1.0, pos.2 as f32 + 0.5);
-                    self.drop_stack(at, (0.0, 0.15, 0.0), inventory::ItemStack::new(id, 1, 0), 10);
+                    self.drop_stack(
+                        at,
+                        (0.0, 0.15, 0.0),
+                        inventory::ItemStack::new(id, 1, 0),
+                        10,
+                    );
                 }
             }
         }
@@ -496,17 +780,27 @@ impl Server {
     /// Briquet ou boule de feu sur un feu de camp éteint, une bougie ou un gâteau à bougie :
     /// ils s'allument. Vrai si c'était le cas.
     pub(super) fn light_block(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.clone() else { return false };
-        let Some((held, _, survival)) = self.holding(addr) else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
+        let Some((held, _, survival)) = self.holding(addr) else {
+            return false;
+        };
         if held != "flint_and_steel" && held != "fire_charge" {
             return false;
         }
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let name = d.block_name(state).unwrap_or("").trim_start_matches("minecraft:").to_string();
+        let name = d
+            .block_name(state)
+            .unwrap_or("")
+            .trim_start_matches("minecraft:")
+            .to_string();
         let next = if name == "campfire" || name == "soul_campfire" {
-            d.with_props(state, &[("extinguished", Prop::Int(0))]).filter(|n| *n != state)
+            d.with_props(state, &[("extinguished", Prop::Int(0))])
+                .filter(|n| *n != state)
         } else if name == "candle" || name.ends_with("_candle") || name.ends_with("candle_cake") {
-            d.with_props(state, &[("lit", Prop::Int(1))]).filter(|n| *n != state)
+            d.with_props(state, &[("lit", Prop::Int(1))])
+                .filter(|n| *n != state)
         } else {
             None
         };
@@ -531,7 +825,13 @@ impl Server {
 
     /// Feu de camp éteint (pelle, eau) ou rallumé : la cuisson s'arrête ou reprend.
     pub(super) fn campfire_lit(&mut self, pos: (i32, i32, i32), lit: bool) {
-        if self.world.tiles.get(pos).map(|t| t.tile_type() == crate::block::TileType::Campfire).unwrap_or(false) {
+        if self
+            .world
+            .tiles
+            .get(pos)
+            .map(|t| t.tile_type() == crate::block::TileType::Campfire)
+            .unwrap_or(false)
+        {
             if let Some(t) = self.holder_at(pos, crate::block::TileType::Campfire) {
                 t.lit = lit;
             }
@@ -558,7 +858,13 @@ impl Server {
     /// La note d'un bloc musical (0 sans données).
     pub(super) fn note_of(&self, pos: (i32, i32, i32)) -> i32 {
         match self.world.tiles.get(pos) {
-            Some(t) if t.tile_type() == crate::block::TileType::Noteblock => t.save_extra().into_iter().find(|(k, _)| *k == "BasaltNumber").and_then(|(_, v)| v.as_i64()).unwrap_or(0) as i32,
+            Some(t) if t.tile_type() == crate::block::TileType::Noteblock => {
+                t.save_extra()
+                    .into_iter()
+                    .find(|(k, _)| *k == "BasaltNumber")
+                    .and_then(|(_, v)| v.as_i64())
+                    .unwrap_or(0) as i32
+            }
             _ => 0,
         }
     }
@@ -569,7 +875,12 @@ impl Server {
             return;
         }
         let below = self.world.get(pos.0, pos.1 - 1, pos.2);
-        let instrument = self.data.as_ref().and_then(|d| d.block_name(below)).map(instrument).unwrap_or(0);
+        let instrument = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(below))
+            .map(instrument)
+            .unwrap_or(0);
         self.sound_at(pos, "note", (instrument << 8) | note.clamp(0, 24));
     }
 
@@ -577,8 +888,22 @@ impl Server {
 
     /// Un livre et plume ou un livre écrit se pose, ouvert, sur un lutrin vide. Lutrin garni :
     /// rien ici, le jeu ouvre lui-même le livre posé.
-    fn put_book_on_lectern(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), held: &str, stack: inventory::ItemStack, survival: bool) -> bool {
-        let has_book = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).map(|s| !s.is_empty()).unwrap_or(false);
+    fn put_book_on_lectern(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        held: &str,
+        stack: inventory::ItemStack,
+        survival: bool,
+    ) -> bool {
+        let has_book = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .and_then(|i| i.get_item(0))
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
         if has_book {
             return true;
         }
@@ -591,7 +916,17 @@ impl Server {
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
             t.inventory_mut().map(|i| i.set_item(0, one));
             t.number = 0;
-            t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(1)), ("totalPages".to_string(), crate::nbt::Tag::Int(crate::item::label::book(one.label).map(|b| b.pages.len().max(1) as i32).unwrap_or(1)))];
+            t.shown = vec![
+                ("hasBook".to_string(), crate::nbt::Tag::Byte(1)),
+                (
+                    "totalPages".to_string(),
+                    crate::nbt::Tag::Int(
+                        crate::item::label::book(one.label)
+                            .map(|b| b.pages.len().max(1) as i32)
+                            .unwrap_or(1),
+                    ),
+                ),
+            ];
             if let Some(tag) = tag {
                 t.shown.push(("book".to_string(), tag));
             }
@@ -607,18 +942,32 @@ impl Server {
     /// « Prendre le livre » de son écran) : le livre lui revient, le lutrin ne casse pas.
     /// Vrai si c'était un tel lutrin.
     pub(super) fn take_lectern_book(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-        if (c.pos.0 - centre.0).powi(2) + (c.pos.1 - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) > 8.0 * 8.0 {
+        if (c.pos.0 - centre.0).powi(2)
+            + (c.pos.1 - centre.1).powi(2)
+            + (c.pos.2 - centre.2).powi(2)
+            > 8.0 * 8.0
+        {
             return false;
         }
         let book = match self.world.tiles.get(pos) {
-            Some(t) if t.tile_type() == crate::block::TileType::Lectern => t.inventory().and_then(|i| i.get_item(0)).filter(|s| !s.is_empty()),
+            Some(t) if t.tile_type() == crate::block::TileType::Lectern => t
+                .inventory()
+                .and_then(|i| i.get_item(0))
+                .filter(|s| !s.is_empty()),
             _ => return false,
         };
         let Some(book) = book else { return false };
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
-            t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+            t.inventory_mut()
+                .map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
             t.number = 0;
             t.shown = vec![("hasBook".to_string(), crate::nbt::Tag::Byte(0))];
         }
@@ -634,10 +983,32 @@ impl Server {
     /// d'après les serveurs existants (page, nombre de pages, position), pas relevée.
     pub(super) fn on_lectern_update(&mut self, addr: &SocketAddr, body: &[u8]) {
         let mut p = 2usize;
-        let (Some(&page), Some(x), Some(y), Some(z)) = (body.first(), bedrock::read_vari32(body, &mut p), bedrock::read_varu32(body, &mut p), bedrock::read_vari32(body, &mut p)) else { return };
+        let (Some(&page), Some(x), Some(y), Some(z)) = (
+            body.first(),
+            bedrock::read_vari32(body, &mut p),
+            bedrock::read_varu32(body, &mut p),
+            bedrock::read_vari32(body, &mut p),
+        ) else {
+            return;
+        };
         let pos = (x, y as i32, z);
-        let near = self.clients.get(addr).map(|c| (c.pos.0 - x as f32).abs() < 8.0 && (c.pos.1 - y as f32).abs() < 8.0 && (c.pos.2 - z as f32).abs() < 8.0).unwrap_or(false);
-        if !near || self.world.tiles.get(pos).map(|t| t.tile_type() != crate::block::TileType::Lectern).unwrap_or(true) {
+        let near = self
+            .clients
+            .get(addr)
+            .map(|c| {
+                (c.pos.0 - x as f32).abs() < 8.0
+                    && (c.pos.1 - y as f32).abs() < 8.0
+                    && (c.pos.2 - z as f32).abs() < 8.0
+            })
+            .unwrap_or(false);
+        if !near
+            || self
+                .world
+                .tiles
+                .get(pos)
+                .map(|t| t.tile_type() != crate::block::TileType::Lectern)
+                .unwrap_or(true)
+        {
             return;
         }
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
@@ -650,8 +1021,22 @@ impl Server {
     // --- Cadres ------------------------------------------------------------------------------
 
     /// Un objet se pose dans un cadre vide ; un cadre garni tourne son objet d'un huitième de tour.
-    fn use_item_frame(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), glow: bool, stack: inventory::ItemStack, survival: bool) -> bool {
-        let filled = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|i| i.get_item(0)).map(|s| !s.is_empty()).unwrap_or(false);
+    fn use_item_frame(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        glow: bool,
+        stack: inventory::ItemStack,
+        survival: bool,
+    ) -> bool {
+        let filled = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.inventory())
+            .and_then(|i| i.get_item(0))
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
         if filled {
             if let Some(t) = self.holder_at(pos, crate::block::TileType::ItemFrame) {
                 t.number = (t.number + 1) % 8;
@@ -671,7 +1056,9 @@ impl Server {
             t.glow = glow;
             t.number = 0;
             t.inventory_mut().map(|i| i.set_item(0, one));
-            t.shown = tag.map(|tag| vec![("Item".to_string(), tag)]).unwrap_or_default();
+            t.shown = tag
+                .map(|tag| vec![("Item".to_string(), tag)])
+                .unwrap_or_default();
         }
         self.refresh_decor(pos);
         self.use_one_held(addr, survival);
@@ -682,18 +1069,32 @@ impl Server {
 
     /// Un joueur frappe un cadre garni : l'objet en tombe. Vrai si c'était un tel cadre.
     pub(super) fn knock_item_frame(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(c) = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()) else { return false };
+        let Some(c) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+        else {
+            return false;
+        };
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-        if (c.pos.0 - centre.0).powi(2) + (c.pos.1 - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) > 8.0 * 8.0 {
+        if (c.pos.0 - centre.0).powi(2)
+            + (c.pos.1 - centre.1).powi(2)
+            + (c.pos.2 - centre.2).powi(2)
+            > 8.0 * 8.0
+        {
             return false;
         }
         let inside = match self.world.tiles.get(pos) {
-            Some(t) if t.tile_type() == crate::block::TileType::ItemFrame => t.inventory().and_then(|i| i.get_item(0)).filter(|s| !s.is_empty()),
+            Some(t) if t.tile_type() == crate::block::TileType::ItemFrame => t
+                .inventory()
+                .and_then(|i| i.get_item(0))
+                .filter(|s| !s.is_empty()),
             _ => return false,
         };
         let Some(item) = inside else { return true };
         if let Some(t) = self.holder_at(pos, crate::block::TileType::ItemFrame) {
-            t.inventory_mut().map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
+            t.inventory_mut()
+                .map(|i| i.set_item(0, inventory::ItemStack::EMPTY));
             t.shown.clear();
             t.number = 0;
         }
@@ -708,14 +1109,25 @@ impl Server {
 
     /// Pierre lumineuse : une charge de plus (quatre au plus). Chargée, au Nether : le point
     /// de réapparition ; ailleurs, elle explose.
-    fn use_respawn_anchor(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32, held: &str, survival: bool) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+    fn use_respawn_anchor(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        held: &str,
+        survival: bool,
+    ) -> bool {
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let charge = match d.prop(state, "respawn_anchor_charge") {
             Some(Prop::Int(v)) => v,
             _ => 0,
         };
         if held == "glowstone" && charge < 4 {
-            if let Some(next) = d.with_props(state, &[("respawn_anchor_charge", Prop::Int(charge + 1))]) {
+            if let Some(next) =
+                d.with_props(state, &[("respawn_anchor_charge", Prop::Int(charge + 1))])
+            {
                 self.change_block(pos, next);
             }
             self.sound_at(pos, "respawn_anchor.charge", -1);
@@ -729,7 +1141,12 @@ impl Server {
         if self.world.generator().kind != crate::world::generator::Kind::Nether {
             let air = self.world.air;
             self.change_block(pos, air);
-            self.explode((pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5), 5.0, None, "death.explosion");
+            self.explode(
+                (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5),
+                5.0,
+                None,
+                "death.explosion",
+            );
             return true;
         }
         let realm = self.realm.clone();
@@ -750,33 +1167,65 @@ impl Server {
 
     /// Le point de réapparition de ce joueur est une ancre chargée dans ce monde-ci ?
     pub(super) fn anchored_here(&self, addr: &SocketAddr) -> bool {
-        let Some(data) = self.clients.get(addr).and_then(|c| c.data.as_ref()) else { return false };
-        let Some((x, y, z)) = data.spawn.filter(|_| data.spawn_world == self.realm) else { return false };
-        let Some(d) = self.data.as_ref() else { return false };
+        let Some(data) = self.clients.get(addr).and_then(|c| c.data.as_ref()) else {
+            return false;
+        };
+        let Some((x, y, z)) = data.spawn.filter(|_| data.spawn_world == self.realm) else {
+            return false;
+        };
+        let Some(d) = self.data.as_ref() else {
+            return false;
+        };
         let state = self.world.get(x, y, z);
-        d.block_name(state) == Some("minecraft:respawn_anchor") && matches!(d.prop(state, "respawn_anchor_charge"), Some(Prop::Int(c)) if c > 0)
+        d.block_name(state) == Some("minecraft:respawn_anchor")
+            && matches!(d.prop(state, "respawn_anchor_charge"), Some(Prop::Int(c)) if c > 0)
     }
 
     /// Réapparition à une ancre : elle perd une charge ; le joueur se tient à côté.
-    pub(super) fn respawn_at_anchor(&mut self, (x, y, z): (i32, i32, i32)) -> Option<(f32, f32, f32)> {
+    pub(super) fn respawn_at_anchor(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<(f32, f32, f32)> {
         let d = self.data.clone()?;
         let state = self.world.get(x, y, z);
         let charge = match d.prop(state, "respawn_anchor_charge") {
-            Some(Prop::Int(c)) if d.block_name(state) == Some("minecraft:respawn_anchor") && c > 0 => c,
+            Some(Prop::Int(c))
+                if d.block_name(state) == Some("minecraft:respawn_anchor") && c > 0 =>
+            {
+                c
+            }
             _ => return None,
         };
-        if let Some(next) = d.with_props(state, &[("respawn_anchor_charge", Prop::Int(charge - 1))]) {
+        if let Some(next) = d.with_props(state, &[("respawn_anchor_charge", Prop::Int(charge - 1))])
+        {
             self.change_block((x, y, z), next);
         }
         self.sound_at((x, y, z), "respawn_anchor.deplete", -1);
         // (une place libre autour, sinon dessus)
         let air = self.world.air;
-        let spot = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
-            .iter()
-            .map(|(dx, dz)| (x + dx, y, z + dz))
-            .find(|p| self.world.get(p.0, p.1, p.2) == air && self.world.get(p.0, p.1 + 1, p.2) == air && self.blocks_movement(self.world.get(p.0, p.1 - 1, p.2)))
-            .unwrap_or((x, y + 1, z));
-        Some((spot.0 as f32 + 0.5, spot.1 as f32 + player_eye_height(), spot.2 as f32 + 0.5))
+        let spot = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+        ]
+        .iter()
+        .map(|(dx, dz)| (x + dx, y, z + dz))
+        .find(|p| {
+            self.world.get(p.0, p.1, p.2) == air
+                && self.world.get(p.0, p.1 + 1, p.2) == air
+                && self.blocks_movement(self.world.get(p.0, p.1 - 1, p.2))
+        })
+        .unwrap_or((x, y + 1, z));
+        Some((
+            spot.0 as f32 + 0.5,
+            spot.1 as f32 + player_eye_height(),
+            spot.2 as f32 + 0.5,
+        ))
     }
 }
 
@@ -786,12 +1235,33 @@ fn pottable(block: &str) -> bool {
         || block.ends_with("_mushroom")
         || block.ends_with("_tulip")
         || block.ends_with("_fungus")
-        || block.ends_with("_roots") && !block.starts_with("mangrove") && !block.starts_with("hanging")
+        || block.ends_with("_roots")
+            && !block.starts_with("mangrove")
+            && !block.starts_with("hanging")
         || matches!(
             block,
-            "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wither_rose" | "fern" | "deadbush"
-                | "cactus" | "bamboo" | "azalea" | "flowering_azalea" | "mangrove_propagule" | "torchflower" | "open_eyeblossom" | "closed_eyeblossom" | "cactus_flower"
-                | "red_flower" | "yellow_flower"
+            "dandelion"
+                | "poppy"
+                | "blue_orchid"
+                | "allium"
+                | "azure_bluet"
+                | "oxeye_daisy"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "wither_rose"
+                | "fern"
+                | "deadbush"
+                | "cactus"
+                | "bamboo"
+                | "azalea"
+                | "flowering_azalea"
+                | "mangrove_propagule"
+                | "torchflower"
+                | "open_eyeblossom"
+                | "closed_eyeblossom"
+                | "cactus_flower"
+                | "red_flower"
+                | "yellow_flower"
         )
 }
 
@@ -813,9 +1283,21 @@ mod tests {
         assert_eq!(instrument("minecraft:stone"), 1);
         assert_eq!(instrument("minecraft:white_wool"), 8);
         assert_eq!(instrument("minecraft:dirt"), 0);
-        assert_eq!(record_sound("music_disc_cat").as_deref(), Some("record.cat"));
-        assert_eq!(record_sound("music_disc_creator_music_box").as_deref(), Some("record.creator_music_box"));
+        assert_eq!(
+            record_sound("music_disc_cat").as_deref(),
+            Some("record.cat")
+        );
+        assert_eq!(
+            record_sound("music_disc_creator_music_box").as_deref(),
+            Some("record.creator_music_box")
+        );
         assert!(record_sound("diamond").is_none());
-        assert!(pottable("oak_sapling") && pottable("red_mushroom") && pottable("crimson_roots") && !pottable("mangrove_roots") && !pottable("stone"));
+        assert!(
+            pottable("oak_sapling")
+                && pottable("red_mushroom")
+                && pottable("crimson_roots")
+                && !pottable("mangrove_roots")
+                && !pottable("stone")
+        );
     }
 }

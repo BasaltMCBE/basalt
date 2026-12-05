@@ -86,7 +86,9 @@ const DEXT: [u8; 30] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
     13,
 ];
-const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+const ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
 
 /// Décode un bloc compressé jusqu'à son symbole de fin.
 fn codes(
@@ -133,7 +135,12 @@ fn codes(
 
 /// Décompresse `data` ; échoue si la sortie dépasse `limit` octets.
 pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
-    let mut b = Bits { data, pos: 0, buf: 0, cnt: 0 };
+    let mut b = Bits {
+        data,
+        pos: 0,
+        buf: 0,
+        cnt: 0,
+    };
     let mut out = Vec::new();
     loop {
         let last = b.bits(1)?;
@@ -148,7 +155,9 @@ pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
                     return Err("bloc stocké invalide");
                 }
                 b.pos += 4;
-                let raw = data.get(b.pos..b.pos + len).ok_or("flux compressé tronqué")?;
+                let raw = data
+                    .get(b.pos..b.pos + len)
+                    .ok_or("flux compressé tronqué")?;
                 if out.len() + len > limit {
                     return Err("données décompressées trop volumineuses");
                 }
@@ -163,7 +172,13 @@ pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
                 for v in l.iter_mut().take(280).skip(256) {
                     *v = 7;
                 }
-                codes(&mut b, &mut out, &Huffman::new(&l), &Huffman::new(&[5u8; 30]), limit)?;
+                codes(
+                    &mut b,
+                    &mut out,
+                    &Huffman::new(&l),
+                    &Huffman::new(&[5u8; 30]),
+                    limit,
+                )?;
             }
             2 => {
                 let nlen = b.bits(5)? as usize + 257;

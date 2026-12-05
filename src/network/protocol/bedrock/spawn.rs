@@ -24,9 +24,9 @@ pub fn resource_packs_info(packs: &[crate::utils::packs::ResourcePack], forced: 
     w.u64(0); // identifiant du modèle de monde (UUID)
     w.u64(0);
     w.string(""); // version du modèle
-    // Nombre de packs : en entier à taille variable. Vérifié auprès du jeu 1.26.65 : écrit
-    // sur deux octets, comme le décrivent les références plus anciennes du protocole, il
-    // décale toute la suite et le jeu coupe (« invalid string », paquet 6).
+                  // Nombre de packs : en entier à taille variable. Vérifié auprès du jeu 1.26.65 : écrit
+                  // sur deux octets, comme le décrivent les références plus anciennes du protocole, il
+                  // décale toute la suite et le jeu coupe (« invalid string », paquet 6).
     w.varu32(packs.len() as u32);
     for pack in packs {
         pack_uuid(&mut w, pack.uuid_bytes().unwrap_or([0; 16]));
@@ -34,7 +34,7 @@ pub fn resource_packs_info(packs: &[crate::utils::packs::ResourcePack], forced: 
         w.u64(pack.data.len() as u64);
         w.string(&pack.key);
         w.string(""); // sous-pack
-        // Identité du contenu : celle du pack quand il est chiffré (le jeu y rattache la clé)
+                      // Identité du contenu : celle du pack quand il est chiffré (le jeu y rattache la clé)
         w.string(if pack.key.is_empty() { "" } else { &pack.uuid });
         w.bool(false); // scripts
         w.bool(false); // pack d'extension
@@ -45,7 +45,11 @@ pub fn resource_packs_info(packs: &[crate::utils::packs::ResourcePack], forced: 
 }
 
 /// Pile de packs de ressources : ceux que le jeu doit appliquer, dans l'ordre.
-pub fn resource_pack_stack(packs: &[crate::utils::packs::ResourcePack], forced: bool, experiments: &[String]) -> Vec<u8> {
+pub fn resource_pack_stack(
+    packs: &[crate::utils::packs::ResourcePack],
+    forced: bool,
+    experiments: &[String],
+) -> Vec<u8> {
     let mut w = W::default();
     w.bool(forced && !packs.is_empty()); // packs obligatoires
     w.varu32(packs.len() as u32); // liste des packs
@@ -244,7 +248,7 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.bool(false); // interactions désactivées
     w.vari32(0); // politique de connexion éditeur
     w.bool(false); // blocs anonymes en monde éditeur
-    // --- fin de LevelSettings ---
+                   // --- fin de LevelSettings ---
 
     w.string(""); // identifiant du niveau
     w.string(s.world_name);
@@ -254,7 +258,7 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.bool(false); // casse de blocs autoritaire
     w.u64(0); // temps courant
     w.vari32(0); // graine d'enchantement
-    // Blocs créés par les plugins : nom, puis déclaration (composants, menu, numéro)
+                 // Blocs créés par les plugins : nom, puis déclaration (composants, menu, numéro)
     w.varu32(s.custom_blocks.len() as u32);
     for (name, definition) in s.custom_blocks {
         w.string(name);
@@ -346,15 +350,27 @@ mod dimension_tests {
     #[test]
     fn a_dimension_change_is_written_like_the_official_server_does() {
         let hex = |b: Vec<u8>| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
-        assert_eq!(hex(super::change_dimension(1, (0.5, 80.0, 0.5), 0)), "020000003f0000a0420000003f000100000000");
-        assert_eq!(hex(super::change_dimension(2, (0.5, 80.0, 0.5), 1)), "040000003f0000a0420000003f000101000000");
+        assert_eq!(
+            hex(super::change_dimension(1, (0.5, 80.0, 0.5), 0)),
+            "020000003f0000a0420000003f000100000000"
+        );
+        assert_eq!(
+            hex(super::change_dimension(2, (0.5, 80.0, 0.5), 1)),
+            "040000003f0000a0420000003f000101000000"
+        );
     }
 }
 
 /// La même annonce, avec la liste des chunks qui viennent d'être envoyés : le serveur
 /// officiel la joint après chaque vague de chunks (nombre sur quatre octets, puis x et z de
 /// chacun), et répète l'annonce à chaque tick avec la position exacte du joueur.
-pub fn chunk_publisher_update_with(x: i32, y: i32, z: i32, radius_blocks: u32, sent: &[(i32, i32)]) -> Vec<u8> {
+pub fn chunk_publisher_update_with(
+    x: i32,
+    y: i32,
+    z: i32,
+    radius_blocks: u32,
+    sent: &[(i32, i32)],
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari32(x);
     w.vari32(y);
@@ -375,8 +391,20 @@ mod publisher_tests {
     #[test]
     fn the_served_zone_is_announced_like_the_official_server_does() {
         let hex = |b: Vec<u8>| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
-        assert_eq!(hex(super::chunk_publisher_update_with(400, -58, 400, 128, &[])), "a00673a006800100000000");
-        assert_eq!(hex(super::chunk_publisher_update_with(6, -58, 6, 128, &[(-3, 2), (3, -2), (0, 0)])), "0c730c800103000000050406030000");
+        assert_eq!(
+            hex(super::chunk_publisher_update_with(400, -58, 400, 128, &[])),
+            "a00673a006800100000000"
+        );
+        assert_eq!(
+            hex(super::chunk_publisher_update_with(
+                6,
+                -58,
+                6,
+                128,
+                &[(-3, 2), (3, -2), (0, 0)]
+            )),
+            "0c730c800103000000050406030000"
+        );
     }
 }
 
@@ -397,11 +425,19 @@ mod pack_info_tests {
     fn packs_are_offered_announced_and_sent() {
         let manifest = br#"{"header":{"name":"Essai","uuid":"0fba4063-dba1-4281-9b89-ff9390653530","version":[1,0,3]}}"#;
         let key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
-        let pack = packs::from_bytes(packs::zip_store(&[("manifest.json", manifest)]), key, "essai.mcpack").unwrap();
+        let pack = packs::from_bytes(
+            packs::zip_store(&[("manifest.json", manifest)]),
+            key,
+            "essai.mcpack",
+        )
+        .unwrap();
         let info = super::resource_packs_info(std::slice::from_ref(&pack), true);
         assert_eq!((info[0], info[21]), (1, 1));
         // Identifiant : deux moitiés retournées ; puis version, taille, clé
-        assert_eq!(&info[22..30], &[0x81, 0x42, 0xa1, 0xdb, 0x63, 0x40, 0xba, 0x0f]);
+        assert_eq!(
+            &info[22..30],
+            &[0x81, 0x42, 0xa1, 0xdb, 0x63, 0x40, 0xba, 0x0f]
+        );
         assert_eq!(&info[38..44], &[5, b'1', b'.', b'0', b'.', b'3']);
         assert_eq!(&info[44..52], &(pack.data.len() as u64).to_le_bytes());
         assert_eq!(info[52] as usize, key.len());
@@ -414,25 +450,43 @@ mod pack_info_tests {
         ask.push(1);
         ask.push(id.len() as u8);
         ask.extend_from_slice(id.as_bytes());
-        assert_eq!(super::read_pack_response(&ask), Some((super::PACKS_SEND, vec![id.clone()])));
+        assert_eq!(
+            super::read_pack_response(&ask),
+            Some((super::PACKS_SEND, vec![id.clone()]))
+        );
         let mut done = vec![0x02, 0x13];
         done.extend_from_slice(b"downloadingfinished");
-        assert_eq!(super::read_pack_response(&done), Some((super::PACKS_HAVE_ALL, vec![])));
+        assert_eq!(
+            super::read_pack_response(&done),
+            Some((super::PACKS_HAVE_ALL, vec![]))
+        );
         // États pas encore relevés : d'après leur rang
-        assert_eq!(super::read_pack_response(&[0x00, 0x00]).map(|r| r.0), Some(super::PACKS_REFUSED));
-        assert_eq!(super::read_pack_response(&[0x03, 0x00]).map(|r| r.0), Some(super::PACKS_COMPLETED));
+        assert_eq!(
+            super::read_pack_response(&[0x00, 0x00]).map(|r| r.0),
+            Some(super::PACKS_REFUSED)
+        );
+        assert_eq!(
+            super::read_pack_response(&[0x03, 0x00]).map(|r| r.0),
+            Some(super::PACKS_COMPLETED)
+        );
         let announce = super::resource_pack_data_info(&pack);
         assert_eq!(announce[0] as usize, id.len());
         assert!(announce.windows(32).any(|w| w == pack.hash));
         let mut request = vec![id.len() as u8];
         request.extend_from_slice(id.as_bytes());
         request.extend_from_slice(&0u32.to_le_bytes());
-        assert_eq!(super::read_pack_chunk_request(&request), Some((id.clone(), 0)));
+        assert_eq!(
+            super::read_pack_chunk_request(&request),
+            Some((id.clone(), 0))
+        );
         let (offset, bytes) = pack.chunk(0).unwrap();
         let chunk = super::resource_pack_chunk_data(&id, 0, offset, bytes);
         assert!(chunk.ends_with(bytes) && chunk.len() > bytes.len() + id.len());
         // La pile reprend les packs dans l'ordre
         let stack = super::resource_pack_stack(std::slice::from_ref(&pack), false, &[]);
-        assert_eq!((stack[0], stack[1], stack[2] as usize), (0, 1, pack.uuid.len()));
+        assert_eq!(
+            (stack[0], stack[1], stack[2] as usize),
+            (0, 1, pack.uuid.len())
+        );
     }
 }

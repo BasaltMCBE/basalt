@@ -15,8 +15,18 @@ pub struct CommandDef {
 }
 
 /// Raccourci pour écrire la table des commandes.
-const fn def(name: &'static str, description: &'static str, usage: &'static str, op: bool) -> CommandDef {
-    CommandDef { name, description, usage, op }
+const fn def(
+    name: &'static str,
+    description: &'static str,
+    usage: &'static str,
+    op: bool,
+) -> CommandDef {
+    CommandDef {
+        name,
+        description,
+        usage,
+        op,
+    }
 }
 
 /// Les commandes du jeu connues du serveur.
@@ -131,7 +141,11 @@ pub fn coordinate(word: &str, here: f32) -> Option<f32> {
 
 /// Trois coordonnées à partir de `args[at]`, relatives à `here` si elles commencent par `~`.
 pub fn position(args: &[String], at: usize, here: (f32, f32, f32)) -> Option<(f32, f32, f32)> {
-    Some((coordinate(args.get(at)?, here.0)?, coordinate(args.get(at + 1)?, here.1)?, coordinate(args.get(at + 2)?, here.2)?))
+    Some((
+        coordinate(args.get(at)?, here.0)?,
+        coordinate(args.get(at + 1)?, here.1)?,
+        coordinate(args.get(at + 2)?, here.2)?,
+    ))
 }
 
 /// Heure du monde demandée par `/time set` : un mot du jeu ou un nombre de ticks.
@@ -143,7 +157,10 @@ pub fn time_of(word: &str) -> Option<i64> {
         "night" => 13000,
         "midnight" => 18000,
         "sunrise" => 23000,
-        other => other.parse::<i64>().ok().filter(|t| (0..=i32::MAX as i64).contains(t))?,
+        other => other
+            .parse::<i64>()
+            .ok()
+            .filter(|t| (0..=i32::MAX as i64).contains(t))?,
     })
 }
 
@@ -153,7 +170,10 @@ mod tests {
 
     #[test]
     fn lines_are_cut_like_the_game_does() {
-        assert_eq!(tokens("tell \"Jean Dupont\"  bonjour à tous"), vec!["tell", "Jean Dupont", "bonjour", "à", "tous"]);
+        assert_eq!(
+            tokens("tell \"Jean Dupont\"  bonjour à tous"),
+            vec!["tell", "Jean Dupont", "bonjour", "à", "tous"]
+        );
         assert_eq!(tokens("  "), Vec::<String>::new());
         assert_eq!(tokens("give Alex \"\" 3"), vec!["give", "Alex", "", "3"]);
     }
@@ -161,7 +181,10 @@ mod tests {
     #[test]
     fn coordinates_can_be_relative() {
         let args: Vec<String> = ["~", "~2", "-7.5"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(position(&args, 0, (1.0, 64.0, 3.0)), Some((1.0, 66.0, -7.5)));
+        assert_eq!(
+            position(&args, 0, (1.0, 64.0, 3.0)),
+            Some((1.0, 66.0, -7.5))
+        );
         assert_eq!(position(&args, 1, (0.0, 0.0, 0.0)), None);
         assert_eq!(coordinate("abc", 0.0), None);
         assert_eq!(coordinate("1e30", 0.0), None);
@@ -172,7 +195,9 @@ mod tests {
         assert_eq!(time_of("night"), Some(13000));
         assert_eq!(time_of("250"), Some(250));
         assert_eq!(time_of("-4"), None);
-        assert!(VanillaCommands::get("gamemode").map(|c| c.op).unwrap_or(false));
+        assert!(VanillaCommands::get("gamemode")
+            .map(|c| c.op)
+            .unwrap_or(false));
         assert!(!VanillaCommands::get("tell").map(|c| c.op).unwrap_or(true));
         // Chaque usage se lit sans perte : au moins une forme, jamais plus de 8
         for c in VanillaCommands::all() {

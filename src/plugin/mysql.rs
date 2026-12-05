@@ -54,10 +54,16 @@ pub fn values(params: &[u8]) -> Result<Vec<Val<'_>>, String> {
             b'i' | b'd' => {
                 let raw: [u8; 8] = params.get(at..at + 8).ok_or_else(bad)?.try_into().unwrap();
                 at += 8;
-                out.push(if kind == b'i' { Val::Int(i64::from_le_bytes(raw)) } else { Val::Num(f64::from_le_bytes(raw)) });
+                out.push(if kind == b'i' {
+                    Val::Int(i64::from_le_bytes(raw))
+                } else {
+                    Val::Num(f64::from_le_bytes(raw))
+                });
             }
             b's' => {
-                let len = u32::from_le_bytes(params.get(at..at + 4).ok_or_else(bad)?.try_into().unwrap()) as usize;
+                let len =
+                    u32::from_le_bytes(params.get(at..at + 4).ok_or_else(bad)?.try_into().unwrap())
+                        as usize;
                 at += 4;
                 out.push(Val::Text(params.get(at..at + len).ok_or_else(bad)?));
                 at += len;
@@ -138,7 +144,10 @@ pub fn interpolate(sql: &[u8], vals: &[Val], no_backslash: bool) -> Result<Vec<u
                 }
                 out.extend_from_slice(&sql[start..i]);
             }
-            b'-' if sql[i..].starts_with(b"-- ") || sql[i..].starts_with(b"--\t") || sql[i..].starts_with(b"--\n") => {
+            b'-' if sql[i..].starts_with(b"-- ")
+                || sql[i..].starts_with(b"--\t")
+                || sql[i..].starts_with(b"--\n") =>
+            {
                 let start = i;
                 while i < sql.len() && sql[i] != b'\n' {
                     i += 1;
@@ -155,7 +164,12 @@ pub fn interpolate(sql: &[u8], vals: &[Val], no_backslash: bool) -> Result<Vec<u
                 out.extend_from_slice(&sql[start..i]);
             }
             b'?' => {
-                let v = vals.get(used).ok_or_else(|| format!("l'instruction attend plus de valeurs que les {} données", vals.len()))?;
+                let v = vals.get(used).ok_or_else(|| {
+                    format!(
+                        "l'instruction attend plus de valeurs que les {} données",
+                        vals.len()
+                    )
+                })?;
                 literal(&mut out, v, no_backslash)?;
                 used += 1;
                 i += 1;
@@ -167,7 +181,10 @@ pub fn interpolate(sql: &[u8], vals: &[Val], no_backslash: bool) -> Result<Vec<u
         }
     }
     if used != vals.len() {
-        return Err(format!("l'instruction attend {used} valeur(s), {} donnée(s)", vals.len()));
+        return Err(format!(
+            "l'instruction attend {used} valeur(s), {} donnée(s)",
+            vals.len()
+        ));
     }
     Ok(out)
 }
@@ -190,7 +207,8 @@ impl<'a> Reader<'a> {
         self.bytes(2).map(|b| u16::from_le_bytes([b[0], b[1]]))
     }
     fn u32(&mut self) -> Option<u32> {
-        self.bytes(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        self.bytes(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
     /// Entier de longueur variable du protocole.
     fn lenenc(&mut self) -> Option<u64> {
@@ -265,15 +283,26 @@ fn scramble(plugin: &[u8], password: &str, nonce: &[u8]) -> Result<Vec<u8>, Stri
 
 impl Conn {
     pub fn connect(cfg: Config) -> Result<Conn, String> {
-        let mut conn = Conn { stream: None, seq: 0, no_backslash: false, in_transaction: false, cfg };
+        let mut conn = Conn {
+            stream: None,
+            seq: 0,
+            no_backslash: false,
+            in_transaction: false,
+            cfg,
+        };
         conn.open()?;
         Ok(conn)
     }
 
     fn open(&mut self) -> Result<(), String> {
         let target = format!("{}:{}", self.cfg.host, self.cfg.port);
-        let addr = (self.cfg.host.as_str(), self.cfg.port).to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| format!("adresse introuvable : {target}"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| format!("connexion à {target} impossible : {e}"))?;
+        let addr = (self.cfg.host.as_str(), self.cfg.port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut a| a.next())
+            .ok_or_else(|| format!("adresse introuvable : {target}"))?;
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+            .map_err(|e| format!("connexion à {target} impossible : {e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_nodelay(true);
@@ -291,14 +320,18 @@ impl Conn {
     fn read(&mut self) -> Result<Vec<u8>, String> {
         let stream = self.stream.as_mut().ok_or("connexion fermée")?;
         let mut head = [0u8; 4];
-        stream.read_exact(&mut head).map_err(|e| format!("connexion perdue : {e}"))?;
+        stream
+            .read_exact(&mut head)
+            .map_err(|e| format!("connexion perdue : {e}"))?;
         let len = head[0] as usize | (head[1] as usize) << 8 | (head[2] as usize) << 16;
         if len == 0xff_ffff {
             return Err("réponse de plus de 16 Mo : ajoutez LIMIT à la requête".into());
         }
         self.seq = head[3].wrapping_add(1);
         let mut body = vec![0u8; len];
-        stream.read_exact(&mut body).map_err(|e| format!("connexion perdue : {e}"))?;
+        stream
+            .read_exact(&mut body)
+            .map_err(|e| format!("connexion perdue : {e}"))?;
         Ok(body)
     }
 
@@ -312,13 +345,18 @@ impl Conn {
         packet.push(self.seq);
         packet.extend_from_slice(body);
         self.seq = self.seq.wrapping_add(1);
-        stream.write_all(&packet).map_err(|e| format!("connexion perdue : {e}"))
+        stream
+            .write_all(&packet)
+            .map_err(|e| format!("connexion perdue : {e}"))
     }
 
     fn handshake(&mut self) -> Result<(), String> {
         let hello = self.read()?;
         if hello.first() == Some(&0xff) {
-            return Err(format!("le serveur refuse la connexion : {}", server_error(&hello)));
+            return Err(format!(
+                "le serveur refuse la connexion : {}",
+                server_error(&hello)
+            ));
         }
         let mut r = Reader(&hello, 0);
         if r.u8() != Some(10) {
@@ -339,7 +377,11 @@ impl Conn {
             let part = r.bytes(more).ok_or(MALFORMED)?;
             nonce.extend_from_slice(&part[..part.len() - 1]); // (terminé par un octet nul)
         }
-        let mut plugin = if caps & 0x80000 != 0 { r.cstr().unwrap_or_else(|| r.rest()).to_vec() } else { b"mysql_native_password".to_vec() };
+        let mut plugin = if caps & 0x80000 != 0 {
+            r.cstr().unwrap_or_else(|| r.rest()).to_vec()
+        } else {
+            b"mysql_native_password".to_vec()
+        };
         if caps & 0x200 == 0 {
             return Err("serveur MySQL trop ancien (protocole 4.1 exigé)".into());
         }
@@ -378,7 +420,9 @@ impl Conn {
                     self.no_backslash = r.u16().unwrap_or(status) & 0x200 != 0;
                     return Ok(());
                 }
-                Some(0xff) => return Err(format!("identification refusée : {}", server_error(&reply))),
+                Some(0xff) => {
+                    return Err(format!("identification refusée : {}", server_error(&reply)))
+                }
                 Some(0xfe) => {
                     let mut r = Reader(&reply, 1);
                     plugin = r.cstr().ok_or(MALFORMED)?.to_vec();
@@ -391,7 +435,8 @@ impl Conn {
                 }
                 // caching_sha2_password : 3, le serveur connaît déjà ce mot de passe ; 4, il le
                 // veut entier — chiffré par sa clé publique, qu'on lui demande
-                Some(0x01) if plugin == b"caching_sha2_password" => match (reply.get(1), key_asked) {
+                Some(0x01) if plugin == b"caching_sha2_password" => match (reply.get(1), key_asked)
+                {
                     (Some(3), false) if reply.len() == 2 => {}
                     (Some(4), false) if reply.len() == 2 => {
                         key_asked = true;
@@ -404,7 +449,8 @@ impl Conn {
                         for (i, b) in plain.iter_mut().enumerate() {
                             *b ^= nonce[i % nonce.len().clamp(1, 20)];
                         }
-                        let sealed = rsa_oaep_sha1(&pem, &plain).ok_or("clé publique du serveur illisible")?;
+                        let sealed = rsa_oaep_sha1(&pem, &plain)
+                            .ok_or("clé publique du serveur illisible")?;
                         key_asked = false;
                         self.write(&sealed)?;
                     }
@@ -565,8 +611,12 @@ impl Conn {
                 let text = std::str::from_utf8(cell).unwrap_or("");
                 // Entiers (TINY, SHORT, LONG, LONGLONG, INT24, YEAR) et nombres à virgule
                 // (FLOAT, DOUBLE, DECIMAL) ; tout le reste est rendu en texte
-                let whole = matches!(kind, 1 | 2 | 3 | 8 | 9 | 13).then(|| text.parse::<i64>().ok()).flatten();
-                let real = matches!(kind, 0 | 1 | 2 | 3 | 4 | 5 | 8 | 9 | 13 | 246).then(|| text.parse::<f64>().ok()).flatten();
+                let whole = matches!(kind, 1 | 2 | 3 | 8 | 9 | 13)
+                    .then(|| text.parse::<i64>().ok())
+                    .flatten();
+                let real = matches!(kind, 0 | 1 | 2 | 3 | 4 | 5 | 8 | 9 | 13 | 246)
+                    .then(|| text.parse::<f64>().ok())
+                    .flatten();
                 match (whole, real) {
                     (Some(i), _) => {
                         out.push(b'i');
@@ -601,13 +651,25 @@ mod tests {
 
     #[test]
     fn values_take_the_place_of_question_marks_safely() {
-        let vals = [Val::Text(b"O'Brien \\ \"x\"\n"), Val::Int(-7), Val::Null, Val::Num(1.5), Val::Text(&[0xff, 0x00])];
+        let vals = [
+            Val::Text(b"O'Brien \\ \"x\"\n"),
+            Val::Int(-7),
+            Val::Null,
+            Val::Num(1.5),
+            Val::Text(&[0xff, 0x00]),
+        ];
         let sql = b"SELECT '?' AS a, `b?` FROM t WHERE n = ? AND i = ? /* ? */ AND z <=> ? AND f = ? AND x = ? -- ?";
         let out = String::from_utf8(interpolate(sql, &vals, false).unwrap()).unwrap();
         assert_eq!(out, "SELECT '?' AS a, `b?` FROM t WHERE n = 'O''Brien \\\\ \\\"x\\\"\\n' AND i = -7 /* ? */ AND z <=> NULL AND f = 1.5e0 AND x = X'ff00' -- ?");
         // Serveur réglé pour lire « \ » tel quel : seul le guillemet est doublé
-        assert_eq!(interpolate(b"?", &[Val::Text(b"a\\'b")], true).unwrap(), b"'a\\''b'");
-        assert_eq!(interpolate(b"'it\\'s ?' ?", &[Val::Int(1)], false).unwrap(), b"'it\\'s ?' 1");
+        assert_eq!(
+            interpolate(b"?", &[Val::Text(b"a\\'b")], true).unwrap(),
+            b"'a\\''b'"
+        );
+        assert_eq!(
+            interpolate(b"'it\\'s ?' ?", &[Val::Int(1)], false).unwrap(),
+            b"'it\\'s ?' 1"
+        );
         assert!(interpolate(b"? ?", &[Val::Int(1)], false).is_err());
         assert!(interpolate(b"SELECT 1", &[Val::Int(1)], false).is_err());
         assert!(interpolate(b"?", &[Val::Num(f64::NAN)], false).is_err());
@@ -618,9 +680,17 @@ mod tests {
         let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let nonce: Vec<u8> = (1..=20).collect();
         // (valeurs calculées à part, avec les formules de la documentation de MySQL)
-        assert_eq!(hex(&scramble(b"mysql_native_password", "secret", &nonce).unwrap()), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f");
-        assert_eq!(hex(&scramble(b"caching_sha2_password", "secret", &nonce).unwrap()), "746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9");
-        assert!(scramble(b"mysql_native_password", "", &nonce).unwrap().is_empty());
+        assert_eq!(
+            hex(&scramble(b"mysql_native_password", "secret", &nonce).unwrap()),
+            "b32bb3a583e1340c0a1108d58b1be49781ad8c2f"
+        );
+        assert_eq!(
+            hex(&scramble(b"caching_sha2_password", "secret", &nonce).unwrap()),
+            "746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9"
+        );
+        assert!(scramble(b"mysql_native_password", "", &nonce)
+            .unwrap()
+            .is_empty());
         assert!(scramble(b"sha256_password", "secret", &nonce).is_err());
     }
 
@@ -644,7 +714,11 @@ mod tests {
             let recv = |s: &mut TcpStream| {
                 let mut head = [0u8; 4];
                 s.read_exact(&mut head).unwrap();
-                let mut body = vec![0u8; head[0] as usize | (head[1] as usize) << 8 | (head[2] as usize) << 16];
+                let mut body =
+                    vec![
+                        0u8;
+                        head[0] as usize | (head[1] as usize) << 8 | (head[2] as usize) << 16
+                    ];
                 s.read_exact(&mut body).unwrap();
                 (head[3], body)
             };
@@ -673,7 +747,10 @@ mod tests {
             send(&mut s, 2, &[0, 0, 0, 2, 0, 0, 0]);
             // 1. une écriture : 3 lignes changées, identifiant 9
             let (seq, q) = recv(&mut s);
-            assert_eq!((seq, q[0], &q[1..]), (0, 3, &b"UPDATE t SET a = 'x''y'"[..]));
+            assert_eq!(
+                (seq, q[0], &q[1..]),
+                (0, 3, &b"UPDATE t SET a = 'x''y'"[..])
+            );
             send(&mut s, 1, &[0, 3, 9, 2, 0, 0, 0]);
             // 2. une lecture : deux colonnes (texte, entier), deux lignes dont une valeur absente
             let (_, q) = recv(&mut s);
@@ -702,16 +779,31 @@ mod tests {
             send(&mut s, 1, &err);
             recv(&mut s); // « au revoir »
         });
-        let mut conn = Conn::connect(Config { host: "127.0.0.1".into(), port, user: "basalt".into(), password: "secret".into(), database: "jeu".into() }).unwrap();
+        let mut conn = Conn::connect(Config {
+            host: "127.0.0.1".into(),
+            port,
+            user: "basalt".into(),
+            password: "secret".into(),
+            database: "jeu".into(),
+        })
+        .unwrap();
         let mut params = vec![b's'];
         params.extend_from_slice(&3u32.to_le_bytes());
         params.extend_from_slice(b"x'y");
         let reply = conn.run(b"UPDATE t SET a = ?", &params).unwrap();
-        assert_eq!((i64::from_le_bytes(reply[1..9].try_into().unwrap()), i64::from_le_bytes(reply[9..17].try_into().unwrap())), (3, 9));
+        assert_eq!(
+            (
+                i64::from_le_bytes(reply[1..9].try_into().unwrap()),
+                i64::from_le_bytes(reply[9..17].try_into().unwrap())
+            ),
+            (3, 9)
+        );
         let reply = conn.run(b"SELECT nom, points FROM t", &[]).unwrap();
         let mut expected = vec![b'R'];
         expected.extend_from_slice(&[0u8; 16]);
-        expected.extend_from_slice(b"\x02\0\0\0\x03\0\0\0nom\x06\0\0\0points\x02\0\0\0s\x05\0\0\0Stevei");
+        expected.extend_from_slice(
+            b"\x02\0\0\0\x03\0\0\0nom\x06\0\0\0points\x02\0\0\0s\x05\0\0\0Stevei",
+        );
         expected.extend_from_slice(&42i64.to_le_bytes());
         expected.extend_from_slice(b"s\x04\0\0\0Alexn");
         assert_eq!(reply, expected);

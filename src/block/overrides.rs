@@ -44,7 +44,9 @@ pub fn set(name: &str, key: &str, value: &str) -> Result<(), String> {
         "false" => Ok(false),
         _ => Err(format!("{} attend true ou false, reçu « {} »", key, value)),
     };
-    let mut table = TABLE.write().map_err(|_| "table des blocs indisponible".to_string())?;
+    let mut table = TABLE
+        .write()
+        .map_err(|_| "table des blocs indisponible".to_string())?;
     let map = table.get_or_insert_with(HashMap::new);
     if key == "reset" {
         map.remove(short(name));
@@ -60,15 +62,25 @@ pub fn set(name: &str, key: &str, value: &str) -> Result<(), String> {
             let mut drops = Vec::new();
             for part in value.split(',').filter(|p| !p.is_empty()) {
                 let (item, count) = part.split_once('=').unwrap_or((part, "1"));
-                let count = count.parse::<u16>().map_err(|_| format!("quantité invalide dans le butin : « {} »", part))?;
+                let count = count
+                    .parse::<u16>()
+                    .map_err(|_| format!("quantité invalide dans le butin : « {} »", part))?;
                 if item.is_empty() || count == 0 || drops.len() >= 16 {
-                    return Err(format!("butin invalide : « {} » (16 objets au plus, quantité d'au moins 1)", part));
+                    return Err(format!(
+                        "butin invalide : « {} » (16 objets au plus, quantité d'au moins 1)",
+                        part
+                    ));
                 }
                 drops.push((item.to_string(), count.min(64) as u8));
             }
             o.drops = Some(drops);
         }
-        _ => return Err(format!("valeur inconnue « {} » (drops, falls, needsFloor, breakable)", key)),
+        _ => {
+            return Err(format!(
+                "valeur inconnue « {} » (drops, falls, needsFloor, breakable)",
+                key
+            ))
+        }
     }
     map.insert(short(name).to_string(), o);
     ANY.store(true, Ordering::Relaxed);
@@ -88,7 +100,10 @@ pub fn of(name: &str) -> Option<BlockOverride> {
     if !ANY.load(Ordering::Relaxed) {
         return None;
     }
-    TABLE.read().ok().and_then(|t| t.as_ref().and_then(|m| m.get(short(name)).cloned()))
+    TABLE
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref().and_then(|m| m.get(short(name)).cloned()))
 }
 
 /// Un plugin a-t-il fixé le butin de ce bloc ?
@@ -99,7 +114,10 @@ pub fn has_drops(name: &str) -> bool {
 /// Le bloc tel que les plugins l'ont modifié ; lui-même s'ils n'y ont pas touché.
 pub fn apply(block: Box<dyn Block>) -> Box<dyn Block> {
     match of(block.name()) {
-        Some(changes) => Box::new(Modified { inner: block, changes }),
+        Some(changes) => Box::new(Modified {
+            inner: block,
+            changes,
+        }),
         None => block,
     }
 }
@@ -124,7 +142,9 @@ impl Block for Modified {
         self.inner.required_tier()
     }
     fn is_breakable(&self) -> bool {
-        self.changes.breakable.unwrap_or_else(|| self.inner.is_breakable())
+        self.changes
+            .breakable
+            .unwrap_or_else(|| self.inner.is_breakable())
     }
     fn is_solid(&self) -> bool {
         self.inner.is_solid()
@@ -148,7 +168,10 @@ impl Block for Modified {
     /// qui permet de récolter le bloc.
     fn drops_with_tool(&self, tool: &dyn Item) -> Vec<Drop> {
         match &self.changes.drops {
-            Some(drops) => drops.iter().map(|(item, count)| Drop::new(item, *count)).collect(),
+            Some(drops) => drops
+                .iter()
+                .map(|(item, count)| Drop::new(item, *count))
+                .collect(),
             None => self.inner.drops_with_tool(tool),
         }
     }
@@ -176,8 +199,18 @@ mod tests {
         assert!(falls("minecraft:end_stone") && !falls("minecraft:red_sand"));
         let stone = VanillaBlocks::get("minecraft:end_stone", Some(3.0));
         assert!(stone.falls());
-        let loot: Vec<(String, u8)> = stone.drops(pickaxe.as_ref()).into_iter().map(|d| (d.item, d.count)).collect();
-        assert_eq!(loot, vec![("minecraft:diamond".to_string(), 2), ("minecraft:ender_pearl".to_string(), 1)]);
+        let loot: Vec<(String, u8)> = stone
+            .drops(pickaxe.as_ref())
+            .into_iter()
+            .map(|d| (d.item, d.count))
+            .collect();
+        assert_eq!(
+            loot,
+            vec![
+                ("minecraft:diamond".to_string(), 2),
+                ("minecraft:ender_pearl".to_string(), 1)
+            ]
+        );
         // Sans l'outil exigé, toujours rien ; incassable, rien non plus
         assert!(stone.drops(hand.as_ref()).is_empty());
         set("end_stone", "breakable", "false").unwrap();
@@ -185,12 +218,20 @@ mod tests {
         // Un bloc plein à qui il faut un sol ; valeurs refusées
         set("purpur_block", "needsFloor", "true").unwrap();
         assert!(needs_floor("minecraft:purpur_block"));
-        assert!(set("end_stone", "falls", "oui").is_err() && set("end_stone", "drops", "diamond=0").is_err() && set("end_stone", "hardness", "1").is_err());
+        assert!(
+            set("end_stone", "falls", "oui").is_err()
+                && set("end_stone", "drops", "diamond=0").is_err()
+                && set("end_stone", "hardness", "1").is_err()
+        );
         // Retour au gabarit
         for name in ["end_stone", "red_sand", "purpur_block"] {
             set(name, "reset", "").unwrap();
         }
-        assert!(!falls("minecraft:end_stone") && falls("minecraft:red_sand") && !needs_floor("minecraft:purpur_block"));
+        assert!(
+            !falls("minecraft:end_stone")
+                && falls("minecraft:red_sand")
+                && !needs_floor("minecraft:purpur_block")
+        );
         assert!(VanillaBlocks::get("end_stone", Some(3.0)).is_breakable());
     }
 }
