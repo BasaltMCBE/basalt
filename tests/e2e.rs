@@ -2083,6 +2083,47 @@ server.registerEvents(L)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Créatures de plugin : elles apparaissent d'elles-mêmes autour du joueur (règle `spawn`),
+/// et leur `onTick` les fait réfléchir chaque seconde.
+#[test]
+fn plugin_creatures_spawn_by_themselves_and_think() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pensee-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("animaux"), "").unwrap();
+    let plugin = r#"
+local dit = false
+server.entities.create("essai:mouton_errant", {
+  looks = "minecraft:sheep", name = "Errant",
+  spawn = { weight = 1000, group = { 1, 2 }, light = "any", maxNearby = 2 },
+  onTick = function(creature)
+    creature:walkTo(creature.x + 3, creature.z)
+    if not dit then
+      dit = true
+      server.broadcast("pense " .. creature:getType())
+    end
+  end,
+})
+"#;
+    write_plugin(&dir, "pensee", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let wanted = b"pense essai:mouton_errant";
+    let mut seen = false;
+    let started = std::time::Instant::now();
+    while !seen && started.elapsed() < Duration::from_secs(15) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
+            seen = body.windows(wanted.len()).any(|w| w == wanted);
+        }
+    }
+    assert!(seen, "une créature du plugin est apparue d'elle-même et a réfléchi");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Monde généré : le joueur apparaît sur la terre ferme, au-dessus du niveau de la mer, et
 /// reçoit des chunks en relief (plusieurs sous-chunks), générés en arrière-plan.
 #[test]

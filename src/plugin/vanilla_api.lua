@@ -904,5 +904,81 @@ function enchantments.enable(...)
 end
 server.enchantments = enchantments
 
+-- ---- Créatures de plugin : apparition naturelle et IA ------------------------------------
+-- server.entities.create(nom, { …,
+--   spawn = { weight = 10, group = { 1, 3 }, light = "dark", biomes = { "plains" }, maxNearby = 4 },
+--   onTick = function(creature) … end })  -- chaque seconde : creature:walkTo(x, z), attack(joueur), calm()
+local thinkers = {}
+local base_entity_create = server.entities.create
+function server.entities.create(name, values)
+  if type(values) == "table" and (values.spawn ~= nil or values.onTick ~= nil) then
+    local rest = {}
+    for k, v in pairs(values) do rest[k] = v end
+    local spawn, think = rest.spawn, rest.onTick
+    rest.spawn, rest.onTick = nil, nil
+    if spawn ~= nil then
+      if type(spawn) ~= "table" then error("spawn attend une table : { weight = 10, light = \"dark\", biomes = { \"plains\" } }", 2) end
+      local parts = {}
+      local function num(key, v)
+        if v == nil then return end
+        if type(v) ~= "number" or v ~= v or v < 0 then error("spawn." .. key .. " attend un nombre positif", 3) end
+        parts[#parts + 1] = key .. "=" .. v
+      end
+      local known = { weight = true, group = true, light = true, biomes = true, maxNearby = true, dimension = true }
+      for k in pairs(spawn) do if not known[k] then error("spawn : réglage inconnu « " .. tostring(k) .. " » (weight, group, light, biomes, maxNearby, dimension)", 2) end end
+      num("weight", spawn.weight)
+      local group = spawn.group
+      if type(group) == "number" then group = { group, group } end
+      if group ~= nil then
+        if type(group) ~= "table" then error("spawn.group : un nombre ou { de, à }", 2) end
+        num("min", group[1]) num("max", group[2] or group[1])
+      end
+      num("max_nearby", spawn.maxNearby)
+      if spawn.light ~= nil then parts[#parts + 1] = "light=" .. s_gsub(tostring(spawn.light), "[;=]", "") end
+      if spawn.dimension ~= nil then parts[#parts + 1] = "dimension=" .. s_gsub(tostring(spawn.dimension), "[;=]", "") end
+      if spawn.biomes ~= nil then
+        local list = type(spawn.biomes) == "table" and spawn.biomes or { spawn.biomes }
+        local names = {}
+        for _, b in ipairs(list) do names[#names + 1] = (s_gsub(tostring(b), "[;=,%s]", "")) end
+        parts[#parts + 1] = "biomes=" .. t_concat(names, ",")
+      end
+      rest._spawn = t_concat(parts, ";")
+    end
+    if think ~= nil then
+      if type(think) ~= "function" then error("onTick attend une fonction", 2) end
+      rest._think = true
+      thinkers[name] = think
+      hook("CreatureTickEvent", function(event)
+        for _, c in ipairs(event:getEntities()) do
+          local fn = thinkers[c.type]
+          if fn then fn(c, event) end
+        end
+      end)
+    end
+    values = rest
+  end
+  base_entity_create(name, values)
+end
+CLASSES.CreatureTickEvent.getEntities = function(self)
+  local out = {}
+  for i, e in ipairs(self._data.entities or {}) do
+    local copy = {}
+    for k, v in pairs(e) do copy[k] = v end
+    out[i] = setmetatable(copy, Creature)
+  end
+  return out
+end
+-- Ordres d'IA : marcher jusqu'à un point, s'en prendre à un joueur (créature hostile), se calmer
+function Creature:walkTo(x, z)
+  if type(x) ~= "number" or type(z) ~= "number" then error("creature:walkTo(x, z)", 2) end
+  modify("mob-act", string.format("%d", self.id), "walk", string.format("%.3f\t%.3f", x, z))
+end
+function Creature:attack(player)
+  local name = type(player) == "table" and player.name or player
+  if type(name) ~= "string" then error("creature:attack(joueur)", 2) end
+  modify("mob-act", string.format("%d", self.id), "attack", (s_gsub(name, "[%c]", "")))
+end
+function Creature:calm() modify("mob-act", string.format("%d", self.id), "calm", "") end
+
 keep.Item, keep.Tile = true, true
 end)()

@@ -7241,6 +7241,9 @@ impl Server {
     pub(super) fn monsters_tick(&mut self) {
         let day_time = self.world_time().rem_euclid(24000);
         let night = (13000..23000).contains(&day_time);
+        // Créatures de plugin : apparition naturelle, et leur IA (CreatureTickEvent)
+        self.plugin_creature_spawns(night);
+        self.plugin_creature_think();
         let players: Vec<(f32, f32, f32, bool)> = self
             .clients
             .values()
@@ -9939,6 +9942,152 @@ impl Server {
         self.fire("CreatureDeathEvent", fields);
     }
 
+    /// Les créatures de plugin qui ont une règle `spawn` apparaissent d'elles-mêmes autour
+    /// des joueurs (de 24 à 48 blocs), une fois par seconde au plus par joueur et par sorte.
+    fn plugin_creature_spawns(&mut self, night: bool) {
+        let rules: Vec<(String, crate::entity::custom::SpawnRule, bool)> =
+            crate::entity::custom::names()
+                .into_iter()
+                .filter_map(|n| {
+                    let (_, def) = crate::entity::custom::find(&n)?;
+                    let hostile = def.hostile.unwrap_or(false);
+                    def.spawn.map(|r| (n, r, hostile))
+                })
+                .collect();
+        if rules.is_empty() {
+            return;
+        }
+        let dimension = match self.world.generator().kind {
+            crate::world::generator::Kind::Nether => "nether",
+            crate::world::generator::Kind::End => "end",
+            _ => "overworld",
+        };
+        let players: Vec<(f32, f32, f32)> = self
+            .clients
+            .values()
+            .filter(|c| {
+                c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator()
+            })
+            .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+            .collect();
+        for (name, rule, hostile) in rules {
+            if (hostile && !self.cfg.spawn_monsters) || (!hostile && !self.cfg.spawn_animals) {
+                continue;
+            }
+            if !rule.dimension.is_empty() && rule.dimension != dimension {
+                continue;
+            }
+            for &(px, py, pz) in &players {
+                if self.mobs.len() >= MAX_MOBS || self.mob_rng.below(1000) >= rule.weight {
+                    continue;
+                }
+                let around = self
+                    .mobs
+                    .values()
+                    .filter(|m| {
+                        m.dead.is_none()
+                            && m.custom
+                                .and_then(crate::entity::custom::get)
+                                .map(|d| d.name == name)
+                                .unwrap_or(false)
+                            && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0
+                    })
+                    .count() as u32;
+                if around >= rule.max_nearby {
+                    continue;
+                }
+                let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
+                let far = 24.0 + self.mob_rng.unit() as f32 * 24.0;
+                let (x, z) = (
+                    (px + angle.cos() * far).floor() as i32,
+                    (pz + angle.sin() * far).floor() as i32,
+                );
+                let Some(y) = self.floor_below(x, py.floor() as i32 + 8, z) else {
+                    continue;
+                };
+                let lit = match rule.light {
+                    1 => self.dark_for_monsters(x, y, z, night),
+                    2 => {
+                        let l = self.light_at(x, y, z);
+                        l.block >= 9 || l.sky_now(night) >= 9
+                    }
+                    _ => true,
+                };
+                if !lit {
+                    continue;
+                }
+                if !rule.biomes.is_empty() {
+                    let biome = self
+                        .world
+                        .generator()
+                        .vanilla()
+                        .map(|v| v.surface_biome_at(x, z).name());
+                    if !biome.map(|b| rule.biomes.iter().any(|r| r == b)).unwrap_or(false) {
+                        continue;
+                    }
+                }
+                let span = rule.group.1 - rule.group.0 + 1;
+                let count = (rule.group.0 + self.mob_rng.below(span)).min(rule.max_nearby - around);
+                for k in 0..count {
+                    let (gx, gz) = if k == 0 {
+                        (x, z)
+                    } else {
+                        (
+                            x + self.mob_rng.below(5) as i32 - 2,
+                            z + self.mob_rng.below(5) as i32 - 2,
+                        )
+                    };
+                    let Some(gy) = self.floor_below(gx, y + 2, gz) else {
+                        continue;
+                    };
+                    let before = self.last_summoned;
+                    let pos = (gx as f32 + 0.5, gy as f32, gz as f32 + 0.5);
+                    if self.summon_mob(&name, pos, false, false).is_err() {
+                        break;
+                    }
+                    // (apparue d'elle-même : elle disparaît loin de tout joueur)
+                    if let Some(id) = self.last_summoned.filter(|id| Some(*id) != before) {
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.natural = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// CreatureTickEvent : une fois par seconde, les créatures de plugin qui ont un `onTick`
+    /// (256 au plus), pour que le plugin décide de ce qu'elles font.
+    fn plugin_creature_think(&mut self) {
+        if !self.plugins.listens("CreatureTickEvent") {
+            return;
+        }
+        let ids: Vec<i64> = self
+            .mobs
+            .iter()
+            .filter(|(_, m)| {
+                m.dead.is_none()
+                    && m.custom
+                        .and_then(crate::entity::custom::get)
+                        .map(|d| d.think)
+                        .unwrap_or(false)
+            })
+            .map(|(id, _)| *id)
+            .take(256)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let list = ids.iter().map(|id| self.mob_json(*id)).collect();
+        self.fire(
+            "CreatureTickEvent",
+            vec![
+                ("entities", Json::Arr(list)),
+                ("world", Json::Str(self.realm.clone())),
+            ],
+        );
+    }
+
     /// Ce qu'un plugin demande pour une créature : la retirer, la tuer, changer sa vie ou
     /// le nom affiché au-dessus d'elle.
     pub(super) fn mob_order(&mut self, id: i64, verb: &str, value: &str) -> Result<(), String> {
@@ -9946,6 +10095,38 @@ impl Server {
             return Err("cette créature n'existe plus".into());
         }
         match verb {
+            // IA sur mesure : marcher vers un point, s'en prendre à un joueur, se calmer
+            "walk" => {
+                let v: Vec<f32> = value
+                    .split('\t')
+                    .filter_map(|n| n.parse::<f32>().ok())
+                    .filter(|n| n.is_finite())
+                    .collect();
+                if let (&[x, z], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                    m.leader = None;
+                    m.attack = None;
+                    m.target = Some((x, z));
+                }
+            }
+            "attack" => {
+                let foe = self
+                    .clients
+                    .iter()
+                    .find(|(_, c)| c.joined && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(value)).unwrap_or(false))
+                    .map(|(a, _)| *a)
+                    .ok_or_else(|| format!("joueur introuvable : {}", value))?;
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.attack = Some(Prey::Player(foe));
+                    m.panic = 0;
+                }
+            }
+            "calm" => {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.attack = None;
+                    m.angry = None;
+                    m.target = None;
+                }
+            }
             "remove" => self.remove_mob(id),
             "kill" => {
                 let at = self.mobs.get(&id).map(|m| m.pos).unwrap_or_default();

@@ -20,3 +20,5 @@ EVENTS.BlockSpreadEvent = { cancellable = true, fields = { { "block", "block" },
 -- Butin d'un coffre de structure (village, temple, épave…), à sa première ouverture :
 -- getLoot()/setLoot(objets), annulé : le coffre reste vide
 EVENTS.LootGenerateEvent = { cancellable = true, fields = { { "lootTable", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "world", "string" } } }
+-- Chaque seconde, les créatures de plugin qui ont un onTick (getEntities())
+EVENTS.CreatureTickEvent = { fields = { { "world", "string" } } }
