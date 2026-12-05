@@ -45,7 +45,7 @@ impl Rng {
     }
     /// Entier dans 0..n
     pub fn below(&mut self, n: u32) -> u32 {
-        ((self.next() >> 32) * n as u64 >> 32) as u32
+        (((self.next() >> 32) * n as u64) >> 32) as u32
     }
     /// Réel dans 0..1
     pub fn unit(&mut self) -> f64 {

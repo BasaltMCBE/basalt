@@ -118,7 +118,7 @@ impl Skin {
             patch: br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#.to_vec(),
             width: 64,
             height: 64,
-            data: std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect(),
+            data: std::iter::repeat_n([0xb0u8, 0xb0, 0xb0, 0xff], 64 * 64).flatten().collect(),
             cape_width: 0,
             cape_height: 0,
             cape: Vec::new(),

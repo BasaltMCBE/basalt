@@ -269,7 +269,7 @@ impl Server {
             }
         }
         // La barre : une fois par seconde, et à chaque changement d'état
-        if tick % 20 == 0 || matches!(raid.state, RaidState::Pause(WAVE_PAUSE) | RaidState::Fight) && raid.viewers.len() != near.len() {
+        if tick.is_multiple_of(20) || matches!(raid.state, RaidState::Pause(WAVE_PAUSE) | RaidState::Fight) && raid.viewers.len() != near.len() {
             let (title, progress) = match raid.state {
                 RaidState::Pause(left) => ("Raid".to_string(), 1.0 - left as f32 / WAVE_PAUSE as f32),
                 RaidState::Fight => {

@@ -534,7 +534,7 @@ impl Server {
 
 /// Texte écrit en hexadécimal (voir `stack_text`).
 fn unhex(hex: &str) -> Option<String> {
-    if hex.len() % 2 != 0 || hex.len() > 64 * 1024 {
+    if !hex.len().is_multiple_of(2) || hex.len() > 64 * 1024 {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();

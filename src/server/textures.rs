@@ -367,7 +367,7 @@ impl Textures {
             }
         }
         if cells.len() > 1 {
-            let rows = (cells.len() + PER_ROW - 1) / PER_ROW;
+            let rows = cells.len().div_ceil(PER_ROW);
             let (w, h) = (PER_ROW * CELL, rows * CELL);
             let mut rgba = vec![0u8; w * h * 4];
             for (i, cell) in cells.iter().enumerate() {

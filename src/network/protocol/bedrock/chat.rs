@@ -94,7 +94,7 @@ fn command_args(usage: &str) -> Overload {
     let mut out: Overload = Vec::new();
     let mut rest = usage;
     while out.len() < 16 {
-        let start = match rest.find(|c| c == '<' || c == '[' || c == '(') {
+        let start = match rest.find(['<', '[', '(']) {
             Some(s) => s,
             None => break,
         };

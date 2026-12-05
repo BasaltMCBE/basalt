@@ -66,7 +66,7 @@ fn lib() -> Option<&'static Lib> {
                 if p.is_null() {
                     return None;
                 }
-                std::mem::transmute(p)
+                std::mem::transmute::<*mut std::ffi::c_void, _>(p)
             }};
         }
         Some(Lib {
@@ -334,7 +334,7 @@ mod tests {
         let reply = run(db, b"SELECT nom, points, taux FROM t", &[], false).unwrap();
         assert!(reply.windows(5).any(|w| w == b"Steve") && reply.ends_with(b"n"));
         // Refus : mauvais nombre de valeurs, deux instructions, sortie du fichier, limite de taille
-        assert!(run(db, b"INSERT INTO t VALUES (?, ?, ?)", &[b'n'], false).is_err());
+        assert!(run(db, b"INSERT INTO t VALUES (?, ?, ?)", b"n", false).is_err());
         assert!(run(db, b"SELECT 1; DROP TABLE t", &[], false).is_err());
         assert!(run(db, b"SELECT 1; -- fin\n", &[], false).is_ok());
         assert!(run(db, b"ATTACH DATABASE '/tmp/autre.db' AS autre", &[], false).is_err());

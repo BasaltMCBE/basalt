@@ -727,7 +727,7 @@ impl Vanilla {
                             continue;
                         }
                         // (pas de trou dans le fond de la mer ou d'une rivière : l'eau au-dessus resterait suspendue)
-                        if y + 1 <= MAX_Y && blocks[at((x - bx) as usize, (z - bz) as usize, y + 1)] == p.water {
+                        if y < MAX_Y && blocks[at((x - bx) as usize, (z - bz) as usize, y + 1)] == p.water {
                             continue;
                         }
                         let fill = if y <= MIN_Y + 8 { Fill::Lava } else { aquifer.fill(x, y, z) };

@@ -729,7 +729,7 @@ impl Vanilla {
 
     /// Climat à un coin de la grille du relief (x et z multiples de CELL_W), en cache.
     fn grid_climate(&self, x: i32, z: i32) -> Climate {
-        let key = self.seed as u64;
+        let key = self.seed;
         let slot = ((x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) as u32 as usize) & ((1 << 13) - 1);
         if let Some(c) = GRID_CLIMATE.with(|g| match g.borrow()[slot] {
             Some((s, gx, gz, c)) if s == key && gx == x && gz == z => Some(c),
@@ -1231,7 +1231,7 @@ impl Vanilla {
                     }
                 }
                 // Neige et glace dans les biomes froids
-                if biome.snowy() && top + 1 <= MAX_Y {
+                if biome.snowy() && top < MAX_Y {
                     if top < SEA_LEVEL {
                         blocks[at(x, z, SEA_LEVEL)] = p.ice;
                     } else if drop <= 5 && blocks[at(x, z, top)] != p.snow && blocks[at(x, z, top)] != named("packed_ice") && blocks[at(x, z, top)] != named("powder_snow") {
@@ -1252,7 +1252,7 @@ impl Vanilla {
                     if blocks[at(x, z, top)] != p.air && blocks[at(x, z, top)] != p.water {
                         continue;
                     }
-                    if top + 1 <= MAX_Y && blocks[at(x, z, top + 1)] == p.snow_layer {
+                    if top < MAX_Y && blocks[at(x, z, top + 1)] == p.snow_layer {
                         blocks[at(x, z, top + 1)] = p.air;
                     }
                     if let Some(floor) = (MIN_Y..top).rev().find(|y| blocks[at(x, z, *y)] != p.air && blocks[at(x, z, *y)] != p.water) {
@@ -1369,7 +1369,7 @@ impl Vanilla {
                             }
                         }
                         // Fleur de cactus, parfois, au sommet
-                        if block == p.cactus && plants.below(6) == 0 && top + tall + 1 <= MAX_Y && blocks[at(x, z, top + tall + 1)] == p.air {
+                        if block == p.cactus && plants.below(6) == 0 && top + tall < MAX_Y && blocks[at(x, z, top + tall + 1)] == p.air {
                             blocks[at(x, z, top + tall + 1)] = named("cactus_flower");
                         }
                     }
@@ -1912,7 +1912,7 @@ impl Vanilla {
             }
             let kind = match biome {
                 B::Forest | B::WindsweptForest => {
-                    if roll % 5 == 0 {
+                    if roll.is_multiple_of(5) {
                         Tree::Birch
                     } else if roll % 10 == 1 {
                         Tree::FancyOak
@@ -1921,7 +1921,7 @@ impl Vanilla {
                     }
                 }
                 B::FlowerForest => {
-                    if roll % 3 == 0 {
+                    if roll.is_multiple_of(3) {
                         Tree::Birch
                     } else {
                         Tree::Oak
@@ -1930,7 +1930,7 @@ impl Vanilla {
                 B::BirchForest => Tree::Birch,
                 B::OldGrowthBirchForest => Tree::TallBirch,
                 B::DarkForest => {
-                    if roll % 6 == 0 {
+                    if roll.is_multiple_of(6) {
                         Tree::Oak
                     } else {
                         Tree::DarkOak
@@ -1939,23 +1939,23 @@ impl Vanilla {
                 B::PaleGarden => Tree::PaleOak,
                 B::Taiga | B::SnowyTaiga | B::Grove => Tree::Spruce,
                 B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga => {
-                    if roll % 3 == 0 {
+                    if roll.is_multiple_of(3) {
                         Tree::Spruce
                     } else {
                         Tree::MegaSpruce
                     }
                 }
                 B::Jungle | B::BambooJungle | B::SparseJungle => {
-                    if roll % 10 == 0 {
+                    if roll.is_multiple_of(10) {
                         Tree::MegaJungle
-                    } else if roll % 3 == 0 {
+                    } else if roll.is_multiple_of(3) {
                         Tree::JungleBush
                     } else {
                         Tree::Jungle
                     }
                 }
                 B::Savanna | B::SavannaPlateau | B::WindsweptSavanna => {
-                    if roll % 5 == 0 {
+                    if roll.is_multiple_of(5) {
                         Tree::Oak
                     } else {
                         Tree::Acacia
@@ -1965,7 +1965,7 @@ impl Vanilla {
                 B::MangroveSwamp => Tree::Mangrove,
                 B::CherryGrove => Tree::Cherry,
                 B::SnowyPlains | B::WindsweptHills | B::WindsweptGravellyHills => {
-                    if roll % 3 == 0 {
+                    if roll.is_multiple_of(3) {
                         Tree::Oak
                     } else {
                         Tree::Spruce
@@ -2021,7 +2021,7 @@ fn vine_towards(named: &dyn Fn(&str) -> u32, dx: i32, dz: i32) -> u32 {
 pub fn grow_tree(p: &Palette, wood: &str, wide: bool, (x, y, z): (i32, i32, i32), seed: u64, get: &dyn Fn(i32, i32, i32) -> u32) -> Option<Vec<(i32, i32, i32, u32)>> {
     let kind = match (wood, wide) {
         ("oak", false) => {
-            if seed % 10 == 0 {
+            if seed.is_multiple_of(10) {
                 Tree::FancyOak
             } else {
                 Tree::Oak

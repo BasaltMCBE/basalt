@@ -14,7 +14,7 @@ pub fn split(message: &[u8]) -> Result<Vec<Vec<u8>>, &'static str> {
     if message.is_empty() {
         return Err("message vide");
     }
-    let count = (message.len() + SEGMENT - 1) / SEGMENT;
+    let count = message.len().div_ceil(SEGMENT);
     if count > MAX_SEGMENTS {
         return Err("message trop volumineux pour NetherNet");
     }

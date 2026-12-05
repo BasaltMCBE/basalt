@@ -147,7 +147,7 @@ impl Recipes {
                 None => continue,
             };
             let (name, count) = match (output.get("id").and_then(|v| v.as_str()), output.get("count").and_then(|v| v.as_f64())) {
-                (Some(n), Some(c)) if c >= 1.0 && c <= 64.0 => (n.to_string(), c as u16),
+                (Some(n), Some(c)) if (1.0..=64.0).contains(&c) => (n.to_string(), c as u16),
                 _ => continue,
             };
             let shape = match (r.get("shape").and_then(|s| s.as_arr()), r.get("input")) {
@@ -164,7 +164,7 @@ impl Recipes {
                         for x in 0..width {
                             match row.get(x) {
                                 None | Some(' ') => cells.push(None),
-                                Some(c) => match keys.iter().find(|(k, _)| k.chars().next() == Some(*c)).and_then(|(_, v)| Ingredient::read(v)) {
+                                Some(c) => match keys.iter().find(|(k, _)| k.starts_with(*c)).and_then(|(_, v)| Ingredient::read(v)) {
                                     Some(i) => cells.push(Some(i)),
                                     None => ok = false,
                                 },
@@ -368,7 +368,7 @@ impl Recipes {
             return None;
         }
         for recipe in recipes {
-            if count == 0 || count % recipe.count != 0 {
+            if count == 0 || !count.is_multiple_of(recipe.count) {
                 continue;
             }
             let times = count / recipe.count;

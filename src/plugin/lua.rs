@@ -225,7 +225,7 @@ macro_rules! sym {
         if p.is_null() {
             return Err(format!("symbole {} absent de la bibliothèque Lua", $name));
         }
-        std::mem::transmute(p)
+        std::mem::transmute::<*mut c_void, _>(p)
     }};
 }
 

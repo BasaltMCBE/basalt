@@ -189,7 +189,7 @@ pub fn synthetic_client_payload(game_version: &str, seed: u64) -> String {
     };
     let std64 = |d: &[u8]| base64_encode(d, false, true);
     // Skin uni (gris clair, opaque)
-    let skin: Vec<u8> = std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect();
+    let skin: Vec<u8> = std::iter::repeat_n([0xb0u8, 0xb0, 0xb0, 0xff], 64 * 64).flatten().collect();
     let patch = std64(br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
     // (mêmes clés que le jeu 1.26.65 sous Windows, relevées par `basalt capture --compare`)
     let profile: Vec<u8> = (0..32u64).map(|i| (seed.wrapping_mul(31).wrapping_add(i).wrapping_mul(0x9e37_79b9) >> 7) as u8).collect();
@@ -272,7 +272,7 @@ pub fn vary_client_payload_with(payload_b64: &str, bump_ids: bool, serial: u8) -
                 None => return false,
             }
         } else {
-            match json[start..].find(|c| c == ',' || c == '}') {
+            match json[start..].find([',', '}']) {
                 Some(e) => start + e,
                 None => return false,
             }

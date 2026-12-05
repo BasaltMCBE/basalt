@@ -405,7 +405,7 @@ mod tests {
         // Toutes les longueurs de copie
         let mut mixed = Vec::new();
         for n in 1..300 {
-            mixed.extend(std::iter::repeat((n % 7) as u8).take(n));
+            mixed.extend(std::iter::repeat_n((n % 7) as u8, n));
             mixed.extend_from_slice(&(n as u32).to_le_bytes());
         }
         round(&mixed);

@@ -307,7 +307,7 @@ pub fn build_server_assertion(
 /// N'accepte que des adresses HTTPS du domaine des services Minecraft.
 fn trusted_url(url: &str) -> Result<(), String> {
     let rest = url.strip_prefix("https://").ok_or_else(|| "adresse non HTTPS refusée".to_string())?;
-    let host = rest.split(|c| c == '/' || c == ':' || c == '?' || c == '#').next().unwrap_or("");
+    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or("");
     let clean = url.len() < 300 && url.bytes().all(|b| b.is_ascii_graphic());
     if !clean || !host.ends_with(TRUSTED_DOMAIN) || url.contains('@') || url.contains('\\') {
         return Err(format!("adresse hors du domaine de confiance : {}", crate::log::clean(url, 100)));
@@ -366,7 +366,7 @@ fn fetch(game_version: &str) -> Result<(KeySet, String), String> {
     let mut cache = format!("{{\"issuer\":\"{}\",\"keys\":[", issuer.replace('"', ""));
     let mut first = true;
     for k in jwks.get("keys").and_then(|k| k.as_arr()).unwrap_or(&[]) {
-        let f = |n: &str| k.get(n).and_then(|v| v.as_str()).unwrap_or("").replace('"', "").replace('\\', "");
+        let f = |n: &str| k.get(n).and_then(|v| v.as_str()).unwrap_or("").replace(['"', '\\'], "");
         if f("kty") != "RSA" {
             continue;
         }

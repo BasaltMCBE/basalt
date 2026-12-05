@@ -123,7 +123,7 @@ fn png(data: &[u8]) -> Option<Image> {
     if !(depth == 8 || (depth < 8 && channels == 1 && [1, 2, 4].contains(&depth))) {
         return None;
     }
-    let row = (w * channels * depth as usize + 7) / 8;
+    let row = (w * channels * depth as usize).div_ceil(8);
     let raw = inflate(packed.get(2..)?, (row + 1) * h + 64).ok()?;
     if raw.len() < (row + 1) * h {
         return None;
