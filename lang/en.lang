@@ -399,6 +399,7 @@ log.{} : jeton signé par une clé inconnue, mise à jour des clés demandée={0
 log.{} : le jeu n'a pas pu lire le paquet {} envoyé par le serveur (type {}, gravité {}) : {}={0}: the game could not read packet {1} sent by the server (type {2}, severity {3}): {4}
 log.{} : lot illisible ({}, {} octets reçus)={0}: unreadable batch ({1}, {2} bytes received)
 log.{} : lot illisible ignoré ({}, {} octets reçus)={0}: unreadable batch ignored ({1}, {2} bytes received)
+log.{} : signalement noté ; le repli pour le paquet {} attend qu'un autre joueur le confirme.={0}: report noted; the fallback for packet {1} is waiting for another player to confirm it.
 log.{} : morceau {} du pack {} demandé, mais il n'existe pas={0}: chunk {1} of pack {2} requested, but it does not exist
 log.{} : offre sans identité Xbox, refusée={0}: offer without Xbox identity, refused
 log.{} : protocole {} refusé (acceptés : {} à {})={0}: protocol {1} refused (accepted: {2} to {3})
