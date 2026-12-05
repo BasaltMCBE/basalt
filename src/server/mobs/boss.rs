@@ -192,7 +192,7 @@ impl Server {
             m.vel = (0.0, 0.0, 0.0);
             m.ext.timer = m.ext.timer.saturating_sub(1);
             m.health = (m.max_health * (1.0 - m.ext.timer as f32 / WITHER_BIRTH as f32 * 2.0 / 3.0)).min(m.max_health);
-            if m.ext.timer % 20 == 0 {
+            if m.ext.timer.is_multiple_of(20) {
                 m.refresh = true;
                 self.boss_bar(m.id);
             }
@@ -205,7 +205,7 @@ impl Server {
             return;
         }
         // Il se soigne d'un point par seconde
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             m.health = (m.health + 1.0).min(m.max_health);
             self.boss_bar(m.id);
         }
@@ -265,7 +265,7 @@ impl Server {
         self.fly_physics(m);
         // Gêné par des blocs : il les casse (sauf l'indestructible)
         let stuck = (m.pos.0 - before.0).abs() + (m.pos.1 - before.1).abs() + (m.pos.2 - before.2).abs() < 0.01 && speed > 0.0;
-        if stuck && self.cfg.mob_griefing && self.tick % 10 == 0 {
+        if stuck && self.cfg.mob_griefing && self.tick.is_multiple_of(10) {
             self.wither_breaks(m.pos);
         }
         // Ses têtes tirent : un crâne par seconde environ, un sur trois bleu (plus lent, plus fort)
@@ -273,7 +273,7 @@ impl Server {
         if let (Some((_, _, p)), 0) = (target, m.bite_in) {
             let aim = (p.0, p.1 + 1.0, p.2);
             if self.clear_shot((m.pos.0, m.pos.1 + 3.0, m.pos.2), aim) {
-                m.bite_in = 20 + self.mob_rng.below(20) as u32;
+                m.bite_in = 20 + self.mob_rng.below(20);
                 let blue = self.mob_rng.below(3) == 0;
                 let kind = if blue { "minecraft:wither_skull_dangerous" } else { "minecraft:wither_skull" };
                 if let Some(shot) = self.mob_shoots(m, kind, aim, 8.0, "le Wither") {
@@ -326,14 +326,14 @@ impl Server {
         let top = self.fountain_top().unwrap_or(62);
         let perch = (0.5, top as f32 + 1.0, 0.5);
         // Les cristaux le soignent (un point toutes les demi-secondes), le plus proche à 32 blocs
-        if m.ext.phase < D_DYING && tick % 10 == 0 {
+        if m.ext.phase < D_DYING && tick.is_multiple_of(10) {
             let crystal = self.mobs.values().filter(|c| c.species == Species::EndCrystal && c.dead.is_none()).map(|c| (c.id, (c.pos.0 - m.pos.0).powi(2) + (c.pos.1 - m.pos.1).powi(2) + (c.pos.2 - m.pos.2).powi(2))).filter(|c| c.1 < 32.0 * 32.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0);
             m.ext.master = crystal;
             if crystal.is_some() && m.health < m.max_health {
                 m.health = (m.health + 1.0).min(m.max_health);
             }
         }
-        if tick % 20 == 0 {
+        if tick.is_multiple_of(20) {
             self.boss_bar(m.id);
         }
         let players: Vec<(SocketAddr, i64, (f32, f32, f32))> = self.clients.iter().filter(|(_, c)| Self::kin_fair(c)).map(|(a, c)| (*a, c.id, (c.pos.0, c.pos.1 - EYE, c.pos.2))).filter(|(_, _, p)| p.0 * p.0 + p.2 * p.2 < 150.0 * 150.0).collect();
@@ -343,7 +343,7 @@ impl Server {
                 m.vel = (0.0, 0.05, 0.0);
                 m.pos.1 += 0.05;
                 let total = if self.kin.fight.killed { 500 } else { 12_000 };
-                if m.ext.phase_ticks % 5 == 0 {
+                if m.ext.phase_ticks.is_multiple_of(5) {
                     let share = total / (DRAGON_DYING as i32 / 5);
                     self.drop_xp((m.pos.0, m.pos.1, m.pos.2), share);
                 }

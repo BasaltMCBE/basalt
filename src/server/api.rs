@@ -66,7 +66,7 @@ pub(super) fn load_token(root: &std::path::Path, file: &str) -> std::io::Result<
     }
     let mut bytes = [0u8; 32];
     if !crate::security::crypto::os_random(&mut bytes) {
-        return Err(std::io::Error::new(std::io::ErrorKind::Other, "pas de source de hasard pour créer le jeton"));
+        return Err(std::io::Error::other("pas de source de hasard pour créer le jeton"));
     }
     let token: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
     std::fs::write(&path, format!("{}\n", token))?;

@@ -477,7 +477,7 @@ fn read_data_3d(data: &[u8]) -> Option<Vec<u8>> {
 /// Ramenés à une valeur par case de 4×4×4, la même sur toute la hauteur.
 fn read_data_2d(data: &[u8]) -> Option<Vec<u8>> {
     let columns = data.get(512..768)?;
-    let mut cells = vec![1u8; 64];
+    let mut cells = [1u8; 64];
     for x in 0..4 {
         for z in 0..4 {
             let biome = columns[(z * 4 + 1) * 16 + x * 4 + 1];

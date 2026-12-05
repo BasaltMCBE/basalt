@@ -2014,7 +2014,7 @@ impl Mob {
     /// l'une des siennes, tirée au sort (`roll` de 0 à 99) : poison, lenteur, dégâts, faiblesse.
     fn potion(&self, roll: u32) -> Option<u16> {
         self.custom_potion.or_else(|| {
-            (self.species == Species::Witch).then(|| match roll {
+            (self.species == Species::Witch).then_some(match roll {
                 0..=39 => 25,
                 40..=64 => 17,
                 65..=84 => 23,
@@ -3595,7 +3595,7 @@ impl Server {
         let before = m.roll;
         if m.roll != 0 && unsafe_spot {
             m.roll = 0;
-        } else if (tick + m.id as u64) % 4 == 0 {
+        } else if (tick + m.id as u64).is_multiple_of(4) {
             let near = |p: (f32, f32, f32)| (p.0 - m.pos.0).abs() <= 7.0 && (p.2 - m.pos.2).abs() <= 7.0 && (p.1 - m.pos.1).abs() <= 2.0;
             if m.roll_foe.map(|a| !self.clients.contains_key(&a)).unwrap_or(false) {
                 m.roll_foe = None;
@@ -3770,7 +3770,7 @@ impl Server {
     /// reste quarante minutes, puis repart. Un seul à la fois.
     pub(super) fn trader_tick(&mut self) {
         let tick = self.tick;
-        if tick % 200 != 0 || !self.cfg.vanilla.trading {
+        if !tick.is_multiple_of(200) || !self.cfg.vanilla.trading {
             return;
         }
         // Départ : lui et ses lamas disparaissent (pas pendant un échange)
@@ -3956,7 +3956,7 @@ impl Server {
                 self.mobs.insert(id, m);
                 // Le lien est redit chaque seconde : un joueur qui vient de la voir apparaître,
                 // ou de voir apparaître son porteur, le reçoit alors
-                if tick.wrapping_add(id as u64) % 20 == 0 {
+                if tick.wrapping_add(id as u64).is_multiple_of(20) {
                     self.send_perch(id, host, seat);
                 }
                 continue;
@@ -4124,7 +4124,7 @@ impl Server {
             let moved = (m.pos.0 - m.sent.0).abs() + (m.pos.1 - m.sent.1).abs() + (m.pos.2 - m.sent.2).abs() > 0.01 || (m.yaw - m.sent_yaw).abs() > 3.0 || (m.tilt - m.sent_tilt).abs() > 3.0;
             // (au-delà de 200 joueurs, une position sur trois : chacune part chez tous ceux qui
             // voient la créature, et le jeu la fait glisser de l'une à l'autre)
-            if moved && (self.clients.len() <= 200 || (self.tick.wrapping_add(m.id as u64)) % 3 == 0) {
+            if moved && (self.clients.len() <= 200 || (self.tick.wrapping_add(m.id as u64)).is_multiple_of(3)) {
                 m.sent = m.pos;
                 m.sent_yaw = m.yaw;
                 m.sent_tilt = m.tilt;
@@ -4361,7 +4361,7 @@ impl Server {
         // illageois ; un peu plus vite qu'elle ne marche, et elle en oublie sa proie
         let (scares, range) = m.species.avoids();
         // (regardé un tick sur cinq : entre deux, elle garde son cap)
-        if !scares.is_empty() && m.asleep.is_none() && !m.tamed && (self.tick + m.id as u64) % 5 == 0 {
+        if !scares.is_empty() && m.asleep.is_none() && !m.tamed && (self.tick + m.id as u64).is_multiple_of(5) {
             let near = self
                 .mobs
                 .values()
@@ -5212,7 +5212,7 @@ impl Server {
                 let floor = if elsewhere && attempt == 0 { self.world.generator().fortress_floor(px.floor() as i32, pz.floor() as i32, pick) } else { None };
                 if let Some((bx, by, bz)) = floor {
                     let d2 = nearest2((bx as f32, by as f32, bz as f32));
-                    if d2 >= 20.0 * 20.0 && d2 <= 72.0 * 72.0 && self.mob_free(bx, by, bz) && self.mob_free(bx, by + 1, bz) && !self.mob_free(bx, by - 1, bz) {
+                    if (20.0 * 20.0..=72.0 * 72.0).contains(&d2) && self.mob_free(bx, by, bz) && self.mob_free(bx, by + 1, bz) && !self.mob_free(bx, by - 1, bz) {
                         spot = Some((bx, by, bz));
                         break;
                     }
@@ -5489,7 +5489,7 @@ impl Server {
             if ready {
                 m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
                 if m.bite_in == 0 {
-                    m.bite_in = (interval + self.mob_rng.below(20) as u32).min(60_000) as _;
+                    m.bite_in = (interval + self.mob_rng.below(20)).min(60_000) as _;
                     self.mob_throws(m, &kind, aim, shot_damage, name);
                 }
                 return Some((ground_speed(attr), range * 0.6));
@@ -5617,7 +5617,7 @@ impl Server {
                     // Comme dans le jeu : il tourne autour d'un point fixé au-dessus de l'endroit
                     // où était sa proie, pas autour d'elle. Ce point n'est repris qu'après chaque
                     // piqué : qui court sort du cercle.
-                    let pause = |s: &mut Self| (200 + s.mob_rng.below(200)) as u32;
+                    let pause = |s: &mut Self| 200 + s.mob_rng.below(200);
                     if m.anchor_y == 0.0 {
                         m.target = Some((p.0, p.2));
                         m.anchor_y = p.1 + 20.0 + self.mob_rng.below(21) as f32;
@@ -5662,7 +5662,7 @@ impl Server {
                             if m.species == Species::Bee {
                                 // Le dard : dix secondes de poison, puis l'abeille meurt
                                 self.give_effect(&a, super::effects::POISON, 0, 200, true);
-                                m.barter = 600 + self.mob_rng.below(600) as u32;
+                                m.barter = 600 + self.mob_rng.below(600);
                                 m.attack = None;
                             }
                         }
@@ -6671,7 +6671,7 @@ impl Server {
         // (toutes les demi-secondes en poursuite, toutes les secondes et demie sinon)
         if m.species.cube() && m.on_ground && !in_water {
             let every = if m.attack.is_some() { 10 } else { 30 };
-            if (m.vel.0 != 0.0 || m.vel.2 != 0.0) && (self.tick + m.id as u64) % every == 0 {
+            if (m.vel.0 != 0.0 || m.vel.2 != 0.0) && (self.tick + m.id as u64).is_multiple_of(every) {
                 // (le cube de magma bondit plus haut)
                 m.vel.1 = if m.species == Species::MagmaCube { 0.42 + 0.1 * m.variant.clamp(1, 4) as f32 } else { 0.42 };
                 m.on_ground = false;
@@ -7080,9 +7080,12 @@ impl Server {
     }
 
     pub(super) fn hit_mob(&mut self, id: i64, from: (f32, f32, f32), damage: f32, by: Attacker) -> bool {
-        // Posée sur un joueur : hors d'atteinte (elle est devant le visage de son porteur)
-        if self.mobs.get(&id).map(|m| m.perched.is_some()).unwrap_or(false) {
-            return false;
+        // Pas une créature (un joueur, par exemple) : le coup n'est pas pour elle. Sans cette
+        // vérification, `kin_damage` répondait « coup absorbé » et un joueur frappé ne
+        // perdait jamais de vie. Posée sur un joueur : hors d'atteinte (devant son visage).
+        match self.mobs.get(&id) {
+            Some(m) if m.perched.is_none() => {}
+            _ => return false,
         }
         let tick = self.tick;
         // Écouteurs : le coup peut être annulé, ou ses dégâts changés
@@ -7917,7 +7920,7 @@ impl Server {
     /// - hoglin : il fuit le champignon biscornu.
     fn special_habits(&mut self, id: i64) {
         let Some(m) = self.mobs.get(&id).cloned() else { return };
-        let second = (self.tick + id.unsigned_abs()) % 20 == 0;
+        let second = (self.tick + id.unsigned_abs()).is_multiple_of(20);
         let near2 = |p: (f32, f32, f32)| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.1).powi(2) + (p.2 - m.pos.2).powi(2);
         match m.species {
             Species::SnowGolem => {
@@ -8267,7 +8270,7 @@ impl Server {
         }
         // Une fois par seconde : les pas de ce qui bouge (joueur qui ne se tient pas accroupi,
         // créature qui marche)
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             let tick = self.tick;
             for (_, at) in &wardens {
                 let near = |p: (f32, f32, f32)| (p.0 - at.0).powi(2) + (p.1 - at.1).powi(2) + (p.2 - at.2).powi(2) < 16.0 * 16.0;
@@ -8366,7 +8369,7 @@ impl Server {
             }
             self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("heartbeat", m.pos, "minecraft:warden", false, id));
         }
-        if (tick + id.unsigned_abs()) % 20 == 0 {
+        if (tick + id.unsigned_abs()).is_multiple_of(20) {
             // La colère retombe d'un point par seconde
             if let Some(w) = self.mobs.get_mut(&id) {
                 for s in w.suspects.iter_mut() {
@@ -8384,7 +8387,7 @@ impl Server {
             };
             self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, m.pos, "minecraft:warden", false, id));
         }
-        if (tick + id.unsigned_abs()) % 120 == 0 {
+        if (tick + id.unsigned_abs()).is_multiple_of(120) {
             let near: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage() && (c.pos.0 - m.pos.0).powi(2) + (c.pos.1 - m.pos.1).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 20.0 * 20.0).map(|(a, _)| *a).collect();
             for a in near {
                 self.give_effect(&a, 30, 0, 260, false);
@@ -9052,7 +9055,7 @@ impl Server {
     /// est reprise et montrée aux autres joueurs.
     pub(super) fn on_rider_move(&mut self, addr: &SocketAddr, body: &[u8]) {
         let Some((runtime, pos, _pitch, yaw)) = bedrock::read_move_actor(body) else { return };
-        if self.cfg.debug && self.tick % 20 == 0 {
+        if self.cfg.debug && self.tick.is_multiple_of(20) {
             info!("[selle] le jeu déplace sa monture {} en {:.2} {:.2} {:.2}", runtime, pos.0, pos.1, pos.2);
         }
         let Some((riding, player)) = self.clients.get(addr).map(|c| (c.riding, c.pos)) else { return };
@@ -9169,7 +9172,7 @@ impl Server {
                 ground
             }
         };
-        if self.cfg.debug && tick % 20 == 0 {
+        if self.cfg.debug && tick.is_multiple_of(20) {
             info!("[selle] cavalier en {:.2} {:.2} {:.2}, monture en y={:.2}", pos.0, pos.1, pos.2, y);
         }
         self.steer_mount(id, (pos.0, y, pos.2), yaw, None);
@@ -9429,7 +9432,7 @@ impl Server {
             }
         }
         // La glace arrivée à son terme redevient de l'eau
-        if tick % 10 == 0 && !self.frost.is_empty() {
+        if tick.is_multiple_of(10) && !self.frost.is_empty() {
             let melted: Vec<(i32, i32, i32)> = self.frost.iter().filter(|(_, until)| **until <= tick).map(|(p, _)| *p).collect();
             for p in melted {
                 self.frost.remove(&p);

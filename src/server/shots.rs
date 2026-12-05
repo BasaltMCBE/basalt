@@ -722,7 +722,7 @@ impl Server {
     pub(super) fn potions_tick(&mut self) {
         use super::effects::{POISON, REGENERATION, WITHER};
         let tick = self.tick;
-        if tick % 20 != 0 {
+        if !tick.is_multiple_of(20) {
             return;
         }
         let sick: Vec<(i64, (f32, f32, f32), Vec<(i32, u8, u64)>)> = self.mobs.values().filter(|m| !m.fx.is_empty() && m.dead.is_none()).map(|m| (m.id, m.pos, m.fx.clone())).collect();
@@ -839,7 +839,7 @@ impl Server {
             let packet = bedrock::move_actor_absolute(id, pos, pitch, yaw, yaw, false);
             let motion = s.kind.contains("thrown_trident").then(|| bedrock::set_actor_motion(id, s.vel));
             // (au-delà de 200 joueurs, une position sur deux)
-            if self.clients.len() > 200 && (self.tick.wrapping_add(id as u64)) % 2 != 0 {
+            if self.clients.len() > 200 && !(self.tick.wrapping_add(id as u64)).is_multiple_of(2) {
                 continue;
             }
             self.send_near(pos, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);

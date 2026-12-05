@@ -240,7 +240,7 @@ impl Redstone {
             self.notify(world, data, now, pos);
         }
         // Les comparateurs relisent les conteneurs derrière eux
-        if now % 4 == 0 && !self.comparators.is_empty() {
+        if now.is_multiple_of(4) && !self.comparators.is_empty() {
             let list: Vec<Pos> = self.comparators.iter().copied().collect();
             for p in list {
                 if self.info(data, world.get(p.0, p.1, p.2)).kind == Kind::Comparator {
@@ -298,7 +298,7 @@ impl Redstone {
                 Plate::Everything => 15 * (*all > 0) as u8,
                 Plate::Mobs => 15 * (*living > 0) as u8,
                 Plate::Light => (*all).min(15) as u8,
-                Plate::Heavy => ((*all + 9) / 10).min(15) as u8,
+                Plate::Heavy => (*all).div_ceil(10).min(15) as u8,
             };
             if level == 0 {
                 continue;

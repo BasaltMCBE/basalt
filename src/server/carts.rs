@@ -386,7 +386,7 @@ impl Server {
     /// Le wagonnet à entonnoir (tous les 4 ticks) : il tire un objet du conteneur au-dessus,
     /// ou avale un objet tombé près de lui. Un rail déclencheur alimenté l'arrête.
     fn hopper_cart(&mut self, id: i64, locked: bool) {
-        if locked || self.tick % 4 != 0 {
+        if locked || !self.tick.is_multiple_of(4) {
             return;
         }
         let Some(k) = self.carts.get(&id).filter(|k| k.kind == CartKind::Hopper) else { return };
@@ -698,7 +698,7 @@ impl Server {
         }
         let mut text = String::new();
         for k in self.carts.values() {
-            text.push_str(&format!("{} {} {} {} {} {}", k.pos.0, k.pos.1, k.pos.2, k.vel.0, k.vel.2, k.kind.word()).trim_end().to_string());
+            text.push_str(format!("{} {} {} {} {} {}", k.pos.0, k.pos.1, k.pos.2, k.vel.0, k.vel.2, k.kind.word()).trim_end());
             for s in &k.items {
                 text.push_str(" ; ");
                 text.push_str(&self.stack_text(s));

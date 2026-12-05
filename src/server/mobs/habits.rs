@@ -211,7 +211,7 @@ impl Server {
             m.ext.aim_at = m.ext.aim_at.filter(|_| m.species.undead() && m.burning);
             return false;
         }
-        if m.ext.aim_at.is_none() || (self.tick + m.id as u64) % 40 == 0 {
+        if m.ext.aim_at.is_none() || (self.tick + m.id as u64).is_multiple_of(40) {
             let (x, y, z) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
             let mut best = None;
             for _ in 0..10 {
@@ -239,7 +239,7 @@ impl Server {
         }
         let Some(d) = self.data.clone() else { return false };
         // (une recherche toutes les dix secondes, dans les chunks autour)
-        if (self.tick + m.id as u64) % 200 == 0 {
+        if (self.tick + m.id as u64).is_multiple_of(200) {
             let egg = |s: u32| d.block_name(s).map(|n| n == "minecraft:turtle_egg").unwrap_or(false);
             let (cx, cz) = ((m.pos.0.floor() as i32) >> 4, (m.pos.2.floor() as i32) >> 4);
             let found = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz))).flat_map(|(x, z)| self.world.find_blocks(x, z, &egg)).filter(|p| (p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2) < 10.0 * 10.0 && (p.1 as f32 - m.pos.1).abs() < 3.0).min_by_key(|p| ((p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2)) as i32);
@@ -494,7 +494,7 @@ impl Server {
                     }
                 }
             }
-            if self.tick % 20 == 0 && self.mob_water(m.pos.0, m.pos.1 + 0.5, m.pos.2) {
+            if self.tick.is_multiple_of(20) && self.mob_water(m.pos.0, m.pos.1 + 0.5, m.pos.2) {
                 self.thorned.push((m.id, 1.0));
             }
         }
@@ -600,7 +600,7 @@ impl Server {
     /// matin pour redevenir visible.
     fn trader_drinks(&mut self, m: &mut Mob) -> bool {
         let night = !self.daytime();
-        if night != m.has_flag(F_INVISIBLE) && (self.tick + m.id as u64) % 100 == 0 {
+        if night != m.has_flag(F_INVISIBLE) && (self.tick + m.id as u64).is_multiple_of(100) {
             m.set_flag(F_INVISIBLE, night);
             self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("drink", m.pos, "minecraft:wandering_trader", false, -1));
         }
@@ -612,7 +612,7 @@ impl Server {
     /// Le loup apprivoisé quémande : tête penchée vers un joueur à huit blocs qui tient un os
     /// ou de la viande.
     fn wolf_begs(&mut self, m: &mut Mob) -> bool {
-        if (self.tick + m.id as u64) % 10 != 0 {
+        if !(self.tick + m.id as u64).is_multiple_of(10) {
             return false;
         }
         const TREATS: [&str; 9] = ["bone", "beef", "cooked_beef", "porkchop", "cooked_porkchop", "chicken", "cooked_chicken", "mutton", "cooked_mutton"];
@@ -633,7 +633,7 @@ impl Server {
         m.ext.timer = m.ext.timer.saturating_sub(1);
         if m.ext.charge > 0 {
             m.ext.charge -= 1;
-            if m.ext.charge % 50 == 0 {
+            if m.ext.charge.is_multiple_of(50) {
                 m.health = (m.health + 1.0).min(m.max_health);
             }
             m.set_flag(F_PLAYING_DEAD, m.ext.charge > 0);

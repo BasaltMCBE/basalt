@@ -266,7 +266,7 @@ impl LuaGenerator {
                     (api.settop)(l, -2);
                     v
                 };
-                let (spacing, separation, salt, reach) = (num("spacing", 32).clamp(1, 4096) as i32, num("separation", 8).max(0) as i32, num("salt", i as i64) as u64, num("reach", 1).clamp(0, 8) as i32);
+                let (spacing, separation, salt, reach) = (num("spacing", 32).clamp(1, 4096) as i32, num("separation", 8).max(0) as i32, num("salt", i) as u64, num("reach", 1).clamp(0, 8) as i32);
                 let (build, check) = (func("build"), func("check"));
                 if build == 0 {
                     (api.close)(l);
@@ -892,10 +892,7 @@ mod tests {
                 assert_eq!(name(col.get(3, -64, 3)), "bedrock");
                 for x in 0..16 {
                     for z in 0..16 {
-                        match name(col.get(x, 62, z)).as_str() {
-                            "water" => water += 1,
-                            _ => {}
-                        }
+                        if name(col.get(x, 62, z)).as_str() == "water" { water += 1 }
                         for y in 60..110 {
                             let n = name(col.get(x, y, z));
                             if n == "grass_block" {

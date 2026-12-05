@@ -294,7 +294,7 @@ impl Server {
         }
         m.target = None;
         m.path.clear();
-        if self.tick.wrapping_add(m.id as u64) % 20 == 0 {
+        if self.tick.wrapping_add(m.id as u64).is_multiple_of(20) {
             let link = bedrock::set_actor_link(v, m.id, bedrock::LINK_RIDER, true);
             let data = bedrock::set_actor_data(m.id, &[(bedrock::META_SEAT_POSITION, bedrock::Meta::Vec3(seat.0, seat.1, seat.2))]);
             self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_LINK, &link);
@@ -723,7 +723,7 @@ impl Server {
         }
         let id = self.add_mob(Species::CopperGolem, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
         if let Some(m) = self.mobs.get_mut(&id) {
-            m.variant = stage as i32;
+            m.variant = stage;
             m.mark = waxed as i32;
             m.tamed = true;
         }
@@ -1207,7 +1207,7 @@ impl Server {
                 }
             }
             if t.total > 0 && t.cooldown_until == 0 {
-                let together = 2 + (t.players.len() as usize).saturating_sub(1);
+                let together = 2 + t.players.len().saturating_sub(1);
                 if t.spawned < t.total && t.alive.len() < together && tick >= t.next && !close.is_empty() && self.mobs.len() < MAX_MOBS {
                     if let Some(id) = self.trial_spawn(pos) {
                         t.alive.push(id);

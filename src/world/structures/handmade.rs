@@ -422,7 +422,7 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
                 let wall = dx.abs() == 3 || dz == 1 || dz == 9 || dy == 0 || dy == 4;
                 let pos = (x + dx, lab + dy, z + dz);
                 if wall {
-                    b.set(pos, if dy == 0 { "stone_bricks" } else { "stone_bricks" });
+                    b.set(pos, "stone_bricks");
                 } else {
                     b.air(pos);
                 }
@@ -439,7 +439,7 @@ pub(super) fn igloo(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) 
     b.set((x - 2, lab + 1, z + 5), "cauldron");
     // Deux cellules au fond, fermées de barreaux
     for (cell, mob) in [(-1, "minecraft:villager"), (1, "minecraft:zombie_villager")] {
-        let cx = x + cell * 1;
+        let cx = x + cell;
         b.set((cx, lab + 1, z + 6), "iron_bars");
         b.set((cx, lab + 2, z + 6), "iron_bars");
         b.mobs.push(((cx, lab + 1, z + 7), mob));
@@ -656,10 +656,10 @@ mod tests {
             for (dx, dz) in ring(r) {
                 let (sx, sz) = match (grid, kind) {
                     (Some((_, spacing, separation, salt, _)), _) => grid_start(v.seed(), dx, dz, spacing, separation, salt),
-                    (None, Kind::BuriedTreasure) if mix(v.seed(), dx as i64, dz as i64, 77_003) % 100 != 0 => continue,
-                    (None, Kind::DesertWell) if mix(v.seed(), dx as i64, dz as i64, 77_004) % 1000 != 0 => continue,
-                    (None, Kind::Dungeon) if mix(v.seed(), dx as i64, dz as i64, 77_005) % 8 != 0 => continue,
-                    (None, Kind::Fossil) if mix(v.seed(), dx as i64, dz as i64, 77_002) % 64 != 0 => continue,
+                    (None, Kind::BuriedTreasure) if !mix(v.seed(), dx as i64, dz as i64, 77_003).is_multiple_of(100) => continue,
+                    (None, Kind::DesertWell) if !mix(v.seed(), dx as i64, dz as i64, 77_004).is_multiple_of(1000) => continue,
+                    (None, Kind::Dungeon) if !mix(v.seed(), dx as i64, dz as i64, 77_005).is_multiple_of(8) => continue,
+                    (None, Kind::Fossil) if !mix(v.seed(), dx as i64, dz as i64, 77_002).is_multiple_of(64) => continue,
                     _ => (dx, dz),
                 };
                 if placed(v, kind, sx, sz).is_none() {

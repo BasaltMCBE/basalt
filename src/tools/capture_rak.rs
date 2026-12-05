@@ -341,7 +341,7 @@ impl RakClient {
             let flags = *d.get(pos)?;
             let reliability = flags >> 5;
             let split = flags & 0x10 != 0;
-            let len = (u16::from_be_bytes([*d.get(pos + 1)?, *d.get(pos + 2)?]) as usize + 7) / 8;
+            let len = (u16::from_be_bytes([*d.get(pos + 1)?, *d.get(pos + 2)?]) as usize).div_ceil(8);
             pos += 3;
             let mut reliable_index = None;
             if matches!(reliability, 2 | 3 | 4 | 6 | 7) {

@@ -167,7 +167,7 @@ impl Server {
             }
             // Une usure par seconde de vol (la solidité l'espace, comme pour une armure)
             let survival = c.mode.takes_damage();
-            if survival && self.cfg.vanilla.durability && tick % 20 == 0 {
+            if survival && self.cfg.vanilla.durability && tick.is_multiple_of(20) {
                 let unbreaking = crate::item::banner::enchants_of(&c.inv.armor.slots[1]).level(crate::item::enchant::UNBREAKING) as u32;
                 if self.mob_rng.below(unbreaking + 1) == 0 {
                     if let Some(c) = self.clients.get_mut(&addr) {

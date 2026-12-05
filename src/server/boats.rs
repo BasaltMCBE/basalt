@@ -237,7 +237,7 @@ impl Server {
         if let Some(old) = old.filter(|_| pos.0.is_finite() && pos.1.is_finite() && pos.2.is_finite()) {
             if !free(self, pos) && free(self, old) {
                 let rider = self.boats.get(&id).and_then(|b| b.rider);
-                if let (Some(addr), true) = (rider, tick % 4 == 0) {
+                if let (Some(addr), true) = (rider, tick.is_multiple_of(4)) {
                     self.teleport(&addr, (old.0 + SEAT.0, old.1 + SEAT.1 + crate::player::EYE_HEIGHT - 1.02, old.2 + SEAT.2));
                 }
                 return true;
@@ -380,7 +380,7 @@ impl Server {
                 }
                 pos.1 += vy;
             }
-            let rowing = ridden && self.tick % 4 == 0;
+            let rowing = ridden && self.tick.is_multiple_of(4);
             let Some(b) = self.boats.get_mut(&id) else { continue };
             // Les rames : elles bougent chez les autres joueurs tant que le bateau avance
             let advanced = ridden && (b.pos.0 - b.sent.0).abs() + (b.pos.2 - b.sent.2).abs() > 0.02;

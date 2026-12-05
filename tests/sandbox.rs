@@ -113,7 +113,7 @@ server.command("sain", function() server.setMotd("vivant") end)
         let start = Instant::now();
         m.run_command(event, &[]);
         let took = start.elapsed().as_millis();
-        assert!(took >= 150 && took < 3000, "{} : interrompu après {} ms", event, took);
+        assert!((150..3000).contains(&took), "{} : interrompu après {} ms", event, took);
     };
     interrupted(&mut m, "boucle");
     interrupted(&mut m, "ruse");
@@ -1056,7 +1056,7 @@ end)
 "#
     );
     let Some((_, mut m, _d)) = run("lente", &code, true) else { return };
-    let motd = |m: &mut PluginManager| m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).last();
+    let motd = |m: &mut PluginManager| m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).next_back();
     let started = std::time::Instant::now();
     m.run_timers(1);
     assert!(started.elapsed() < std::time::Duration::from_millis(250), "le plugin a attendu la base : {:?}", started.elapsed());
@@ -1202,7 +1202,7 @@ return Main
     let decl = m.command_decls().into_iter().find(|c| c.name == "boutique").unwrap();
     assert_eq!(decl.usage, "/boutique <objet:item> [nombre:int] | /boutique <action:ouvrir|fermer> [raison:text] | /boutique <mot:kit> <kit:guerrier|archer> <prix:int>");
     m.run_timers(5);
-    let said = m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).last().unwrap_or_default();
+    let said = m.take_actions().into_iter().filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None }).next_back().unwrap_or_default();
     let decl = m.command_decls().into_iter().find(|c| c.name == "boutique").unwrap();
     assert!(decl.usage.ends_with("<kit:guerrier|mage> <prix:int>"), "les nouveaux choix ne sont pas dans la fiche : {}", decl.usage);
     for wanted in ["load=Boutique 2.1.0", "config=or/3/defaut", "instance=true", "serveur=true", "pas un ecouteur=false", "pas un objet=false", "usage=/boutique <objet:item> [nombre:int] | /boutique <action:ouvrir|fermer> [raison:text] | /boutique <mot:kit> <kit:guerrier|archer> <prix:int>", "base inconnue=false", "kit=30:CONSOLE4", "pas une commande=false", "commande1=CONSOLE:bread:3:integer:nil:nil:2", "commande2=CONSOLE:nil:nil:integer:fermer:plus de pain:4", "tache=3"] {

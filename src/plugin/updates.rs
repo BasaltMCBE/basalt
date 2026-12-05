@@ -139,10 +139,10 @@ fn latest_version(name: &str) -> Option<String> {
 /// `a` est-elle plus récente que `b` ? Les nombres se comparent un à un (1.10 > 1.9) ; à
 /// nombres égaux, une version sans suffixe passe devant sa préversion (1.0.0 > 1.0.0-beta).
 pub fn newer(a: &str, b: &str) -> bool {
-    let a = a.trim_start_matches(|c| c == 'v' || c == 'V');
-    let b = b.trim_start_matches(|c| c == 'v' || c == 'V');
+    let a = a.trim_start_matches(['v', 'V']);
+    let b = b.trim_start_matches(['v', 'V']);
     let parts = |v: &str| -> (Vec<u64>, String) {
-        let (numbers, suffix) = v.split_once(|c| c == '-' || c == '+').unwrap_or((v, ""));
+        let (numbers, suffix) = v.split_once(['-', '+']).unwrap_or((v, ""));
         (numbers.split('.').map(|p| p.trim().parse::<u64>().unwrap_or(0)).collect(), suffix.to_ascii_lowercase())
     };
     let ((mut na, sa), (mut nb, sb)) = (parts(a), parts(b));

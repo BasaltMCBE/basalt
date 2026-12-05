@@ -61,8 +61,8 @@ pub fn add_item_actor_kind(entity_id: i64, item: i16, count: u8, block: u32, met
 /// référence aux tests.
 #[cfg(test)]
 pub fn add_item_actor_recorded() -> Vec<u8> {
-    let pos = (0.7581789493560791, -59.28812789916992, 0.8182617425918579);
-    let motion = (-0.07429742068052292, 0.20000000298023224, -0.054183147847652435);
+    let pos = (0.758_178_95, -59.288_128, 0.818_261_74);
+    let motion = (-0.074_297_42, 0.2, -0.054_183_148);
     let mut p = add_item_actor(34, 3, 1, 2_186_211_206, pos, motion);
     // Identifiant unique d'origine (-85899345913) à la place du nôtre
     let ours = { let mut w = W::default(); w.vari64(item_unique_id(34)); w.0.len() };
@@ -99,8 +99,8 @@ mod tests {
     fn dropped_items_have_the_recorded_layout() {
         // Même objet que dans le relevé du serveur officiel : de la terre (objet 3, bloc
         // 0x0122ef6fc6 en entier variable), à la même position
-        let pos = (0.7581789493560791, -59.28812789916992, 0.8182617425918579);
-        let motion = (-0.07429742068052292, 0.20000000298023224, -0.054183147847652435);
+        let pos = (0.758_178_95, -59.288_128, 0.818_261_74);
+        let motion = (-0.074_297_42, 0.2, -0.054_183_148);
         let p = add_item_actor(34, 3, 1, 2_186_211_206, pos, motion);
         // Après les deux identifiants (ici 2 octets), tout est identique au relevé : objet,
         // position, élan, données d'entité, indicateur de pêche
