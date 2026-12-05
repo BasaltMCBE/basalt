@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Rail détecteur : alimenté tant qu'un wagonnet est dessus (et une seconde après). Crafter : ses cases désactivées sont gardées (`crafters.txt`), les entonnoirs et droppers n'y mettent rien, et remplissent d'abord la case la moins pleine.
 - Redstone : la poudre s'éteint maintenant quand sa source disparaît sans être cassée directement (levier, torche ou bloc de redstone qui tombe faute d'appui, explosion, eau…). Le monde note chaque bloc changé, par n'importe quel chemin, et la redstone les relit tous.
 - Cartes : une carte vierge utilisée devient une carte des 128 × 128 blocs alentour (grille du jeu), dessinée d'après le monde avec les couleurs de la carte du tableau de bord et redessinée toutes les 5 secondes quand on la tient. Gardées dans `maps.txt`.
 - Armures de cuir teintes : une pièce et des teintures à l'établi, couleurs mélangées comme dans le jeu ; la couleur reste avec l'objet dans toutes les sauvegardes.

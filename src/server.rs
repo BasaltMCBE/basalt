@@ -881,6 +881,9 @@ pub struct Server {
     /// Cartes remplies : numéro -> centre
     maps: HashMap<i64, (i32, i32)>,
     maps_dirty: bool,
+    /// Cases désactivées des crafters (un bit par case)
+    crafter_off: HashMap<(i32, i32, i32), u16>,
+    crafters_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
@@ -1377,6 +1380,8 @@ impl Server {
             beacons_dirty: false,
             maps: HashMap::new(),
             maps_dirty: false,
+            crafter_off: HashMap::new(),
+            crafters_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
@@ -9898,6 +9903,8 @@ impl Server {
                 (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
                 (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
                 (Stage::InGame, maps::ID_MAP_REQUEST) => self.on_map_request(&addr, &body),
+                // PlayerToggleCrafterSlotRequest
+                (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
@@ -11136,6 +11143,7 @@ impl Server {
             self.save_carts();
             self.save_beacons();
             self.save_maps();
+            self.save_crafters();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11340,6 +11348,7 @@ impl Server {
         self.load_carts();
         self.load_beacons();
         self.load_maps();
+        self.load_crafters();
         self.load_pairs();
         self.load_weather();
     }
