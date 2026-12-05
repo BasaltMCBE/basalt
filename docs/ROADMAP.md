@@ -86,7 +86,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
-- [ ] Stalactites qui poussent et gouttent, colonnes de bulles
+- [x] Stalactites qui poussent, gouttent, tombent ; stalagmites ; colonnes de bulles
 - [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
 - [x] Entonnoirs (transfert, ramassage, verrou), droppers, distributeurs (objets, TNT, seaux)

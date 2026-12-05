@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- Spéléothèmes : posés sous un bloc ils pendent, dessus ils montent, et chaque colonne prend ses épaisseurs (pointe, tronc, milieu, base ; deux pointes se rejoignent). Une stalactite qui perd son appui tombe, blesse ce qu'elle frappe (selon la hauteur, 40 au plus) et se brise en objets ; tomber sur une stalagmite fait deux fois plus mal. Sous un bloc de spéléothème couvert d'eau, une stalactite s'allonge ou fait pousser une stalagmite, et elle remplit d'eau ou de lave le chaudron dessous.
+- Colonnes de bulles : dans l'eau, au-dessus du sable des âmes (elles montent) ou d'un bloc de magma (elles descendent), posées et retirées quand la source ou l'eau changent.
 - Magnétite : une boussole utilisée dessus devient une boussole de magnétite qui la vise (elle tourne si la magnétite disparaît) ; gardé dans `lodestones.txt`.
 - Lutrin : le livre se reprend (bouton « Prendre le livre » ou un coup sur le lutrin), sans casser le lutrin.
 - Sacs (et sacs de couleur) : on y range des objets depuis l'inventaire, 64 parts au plus (un objet vaut 64 divisé par sa taille de pile) ; utilisés dans le vide, ils se vident devant le joueur. Leur contenu suit le sac partout et est gardé dans `bundles.txt`. Un sac ne se range pas dans un autre.

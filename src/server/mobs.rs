@@ -6828,7 +6828,7 @@ impl Server {
 
     /// Coup porté par un joueur à une créature. Vrai si la cible est une créature.
     /// Dégâts de chute d'une monture : vie retirée, sans recul ni fuite (son cavalier la mène).
-    fn fall_hurt_mob(&mut self, id: i64, damage: f32) {
+    pub(super) fn fall_hurt_mob(&mut self, id: i64, damage: f32) {
         let tick = self.tick;
         let Some(m) = self.mobs.get_mut(&id) else { return };
         if m.dead.is_some() {

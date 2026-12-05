@@ -41,6 +41,10 @@ pub(super) enum Hazard {
     Magma,
     Berries,
     Wall,
+    /// Une stalactite tombée
+    Stalactite,
+    /// La pointe d'une stalagmite, à l'arrivée d'une chute
+    Stalagmite,
 }
 
 /// Boîte d'un joueur : (min, max), d'après la position de ses yeux telle que le jeu l'envoie
