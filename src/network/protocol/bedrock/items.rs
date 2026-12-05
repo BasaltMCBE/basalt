@@ -56,7 +56,10 @@ pub fn block_item_net(w: &mut W, name: &str, id: i16, count: u16, net_id: i32) {
 /// Objet obtenu en cassant un bloc à la main, comme dans le jeu normal : l'herbe donne de la
 /// terre ; la pierre, les pavés et les briques ne donnent rien sans pioche ; le verre se brise.
 pub fn drop_for_block(block: u32) -> Option<i16> {
-    let name = GIVABLE_BLOCKS.iter().find(|(n, _)| block_hash(&format!("minecraft:{}", n)) == block).map(|(n, _)| *n)?;
+    let name = GIVABLE_BLOCKS
+        .iter()
+        .find(|(n, _)| block_hash(&format!("minecraft:{}", n)) == block)
+        .map(|(n, _)| *n)?;
     match name {
         "grass_block" | "dirt" => Some(3),
         "oak_planks" => Some(5),
@@ -66,7 +69,10 @@ pub fn drop_for_block(block: u32) -> Option<i16> {
 
 /// Identifiant réseau du bloc posé par un objet.
 pub fn block_for_item(id: i16) -> Option<u32> {
-    GIVABLE_BLOCKS.iter().find(|(_, i)| *i == id).map(|(n, _)| block_hash(&format!("minecraft:{}", n)))
+    GIVABLE_BLOCKS
+        .iter()
+        .find(|(_, i)| *i == id)
+        .map(|(n, _)| block_hash(&format!("minecraft:{}", n)))
 }
 
 pub const ID_MOB_EQUIPMENT: u32 = 31;
@@ -117,8 +123,8 @@ mod item_tests {
     fn packets_captured_from_the_game_are_understood() {
         // MobEquipment envoyé par le jeu 1.26.65 avec 64 pierres en main, emplacement 0
         let equip = [
-            0x01, 0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0xa1, 0x9c, 0xc4, 0x81, 0x08, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0x00, 0x00, 0x00,
+            0x01, 0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0xa1, 0x9c, 0xc4, 0x81, 0x08, 0x0a, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x00,
         ];
         assert_eq!(read_selected_slot(&equip), Some(0));
         assert_eq!(read_selected_slot(&[1, 2]), None);
@@ -129,7 +135,10 @@ mod item_tests {
         // Les 12 premiers octets de notre pierre sont ceux que le jeu envoie lui-même
         let mut w = W::default();
         block_item(&mut w, "minecraft:stone", 1, 64);
-        assert_eq!(&w.0[..11], &[0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0xa1, 0x9c, 0xc4, 0x81, 0x08]);
+        assert_eq!(
+            &w.0[..11],
+            &[0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0xa1, 0x9c, 0xc4, 0x81, 0x08]
+        );
         assert_eq!(block_for_item(3), Some(block_hash("minecraft:dirt")));
         assert_eq!(block_for_item(999), None);
         assert_eq!(drop_for_block(block_hash("minecraft:grass_block")), Some(3));
@@ -212,16 +221,40 @@ pub const SCREEN_HORSE: u8 = 12;
 /// jeu n'affiche pas l'écran de la monture (et refuse ensuite d'ouvrir le sien). `slots` :
 /// (numéro de case, objet montré, objets acceptés).
 pub const ID_UPDATE_EQUIP: u32 = 81;
-pub fn update_equip(window: u8, unique_id: i64, size: i32, slots: &[(i32, &str, Vec<&str>)]) -> Vec<u8> {
+pub fn update_equip(
+    window: u8,
+    unique_id: i64,
+    size: i32,
+    slots: &[(i32, &str, Vec<&str>)],
+) -> Vec<u8> {
     // `shown` : nom tel quel (« minecraft: » ajouté s'il manque)
     use crate::nbt::Tag;
-    let full = |name: &str| if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
-    let item = |name: &str| Tag::compound(vec![("Aux", Tag::Short(i16::MAX)), ("Name", Tag::string(&full(name)))]);
+    let full = |name: &str| {
+        if name.contains(':') {
+            name.to_string()
+        } else {
+            format!("minecraft:{}", name)
+        }
+    };
+    let item = |name: &str| {
+        Tag::compound(vec![
+            ("Aux", Tag::Short(i16::MAX)),
+            ("Name", Tag::string(&full(name))),
+        ])
+    };
     let list: Vec<Tag> = slots
         .iter()
         .map(|(slot, shown, accepted)| {
             Tag::compound(vec![
-                ("acceptedItems", Tag::list_of(accepted.iter().map(|a| Tag::compound(vec![("slotItem", item(a))])).collect())),
+                (
+                    "acceptedItems",
+                    Tag::list_of(
+                        accepted
+                            .iter()
+                            .map(|a| Tag::compound(vec![("slotItem", item(a))]))
+                            .collect(),
+                    ),
+                ),
                 ("item", item(shown)),
                 ("slotNumber", Tag::Int(*slot)),
             ])
@@ -234,7 +267,10 @@ pub fn update_equip(window: u8, unique_id: i64, size: i32, slots: &[(i32, &str, 
     // inventaire sans case et plante dès qu'on prend un objet, l'écran ouvert.
     w.vari32(size);
     w.vari64(unique_id);
-    w.0.extend_from_slice(&crate::nbt::write_network(&Tag::compound(vec![("slots", Tag::list_of(list))])));
+    w.0.extend_from_slice(&crate::nbt::write_network(&Tag::compound(vec![(
+        "slots",
+        Tag::list_of(list),
+    )])));
     w.0
 }
 
@@ -259,11 +295,27 @@ pub struct TradeOffer {
 /// drapeaux, puis les offres au format NBT réseau.
 pub const ID_UPDATE_TRADE: u32 = 80;
 pub const SCREEN_TRADE: u8 = 15;
-pub fn update_trade(window: u8, tier: i32, villager: i64, player: i64, title: &str, offers: &[TradeOffer]) -> Vec<u8> {
+pub fn update_trade(
+    window: u8,
+    tier: i32,
+    villager: i64,
+    player: i64,
+    title: &str,
+    offers: &[TradeOffer],
+) -> Vec<u8> {
     use crate::nbt::Tag;
     let item = |(name, count): &(String, u8)| {
-        let full = if name.contains(':') { name.clone() } else { format!("minecraft:{}", name) };
-        Tag::compound(vec![("Count", Tag::Byte(*count as i8)), ("Damage", Tag::Short(0)), ("Name", Tag::string(&full)), ("WasPickedUp", Tag::Byte(0))])
+        let full = if name.contains(':') {
+            name.clone()
+        } else {
+            format!("minecraft:{}", name)
+        };
+        Tag::compound(vec![
+            ("Count", Tag::Byte(*count as i8)),
+            ("Damage", Tag::Short(0)),
+            ("Name", Tag::string(&full)),
+            ("WasPickedUp", Tag::Byte(0)),
+        ])
     };
     let recipes: Vec<Tag> = offers
         .iter()
@@ -275,7 +327,10 @@ pub fn update_trade(window: u8, tier: i32, villager: i64, player: i64, title: &s
             fields.extend([
                 ("sell", item(&o.sell)),
                 ("buyCountA", Tag::Int(o.buy_a.1 as i32)),
-                ("buyCountB", Tag::Int(o.buy_b.as_ref().map(|b| b.1 as i32).unwrap_or(0))),
+                (
+                    "buyCountB",
+                    Tag::Int(o.buy_b.as_ref().map(|b| b.1 as i32).unwrap_or(0)),
+                ),
                 ("demand", Tag::Int(0)),
                 ("maxUses", Tag::Int(o.max_uses)),
                 ("netId", Tag::Int(o.net_id)),
@@ -290,7 +345,11 @@ pub fn update_trade(window: u8, tier: i32, villager: i64, player: i64, title: &s
         })
         .collect();
     // Expérience demandée pour chaque niveau (celle du jeu)
-    let tiers: Vec<Tag> = [0, 10, 70, 150, 250].iter().enumerate().map(|(i, xp)| Tag::compound(vec![(["0", "1", "2", "3", "4"][i], Tag::Int(*xp))])).collect();
+    let tiers: Vec<Tag> = [0, 10, 70, 150, 250]
+        .iter()
+        .enumerate()
+        .map(|(i, xp)| Tag::compound(vec![(["0", "1", "2", "3", "4"][i], Tag::Int(*xp))]))
+        .collect();
     let mut w = W::default();
     w.u8(window);
     w.u8(SCREEN_TRADE);
@@ -300,11 +359,14 @@ pub fn update_trade(window: u8, tier: i32, villager: i64, player: i64, title: &s
     w.vari64(player);
     w.string(title);
     w.bool(true); // nouvel écran d'échange
-    // Échanges « d'économie » : ceux des villageois à métier (niveaux, expérience, réassort).
-    // À faux, le jeu les traite comme ceux d'un marchand sans niveau : barre d'expérience
-    // pleine et offres en rouge.
+                  // Échanges « d'économie » : ceux des villageois à métier (niveaux, expérience, réassort).
+                  // À faux, le jeu les traite comme ceux d'un marchand sans niveau : barre d'expérience
+                  // pleine et offres en rouge.
     w.bool(true);
-    w.0.extend_from_slice(&crate::nbt::write_network(&Tag::compound(vec![("Recipes", Tag::list_of(recipes)), ("TierExpRequirements", Tag::list_of(tiers))])));
+    w.0.extend_from_slice(&crate::nbt::write_network(&Tag::compound(vec![
+        ("Recipes", Tag::list_of(recipes)),
+        ("TierExpRequirements", Tag::list_of(tiers)),
+    ])));
     w.0
 }
 
@@ -381,19 +443,44 @@ pub struct SlotRef {
 /// Action d'une demande de déplacement d'objets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StackAction {
-    Take { count: u8, from: SlotRef, to: SlotRef },
-    Place { count: u8, from: SlotRef, to: SlotRef },
-    Swap { a: SlotRef, b: SlotRef },
-    Drop { count: u8, from: SlotRef },
-    Destroy { count: u8, from: SlotRef },
+    Take {
+        count: u8,
+        from: SlotRef,
+        to: SlotRef,
+    },
+    Place {
+        count: u8,
+        from: SlotRef,
+        to: SlotRef,
+    },
+    Swap {
+        a: SlotRef,
+        b: SlotRef,
+    },
+    Drop {
+        count: u8,
+        from: SlotRef,
+    },
+    Destroy {
+        count: u8,
+        from: SlotRef,
+    },
     /// Prise d'un objet dans le menu créatif (numéro de l'objet dans ce menu)
-    CraftCreative { creative_id: u32 },
+    CraftCreative {
+        creative_id: u32,
+    },
     /// Fabrication d'une recette (numéro de la recette dans la liste envoyée au jeu)
-    CraftRecipe { recipe: u32, times: u8 },
+    CraftRecipe {
+        recipe: u32,
+        times: u8,
+    },
     /// Résultat annoncé par le jeu pour la création précédente (voir `StackRequest::created`)
     Results,
     /// Paiement d'une balise : les effets choisis (0 : aucun)
-    Beacon { primary: i32, secondary: i32 },
+    Beacon {
+        primary: i32,
+        secondary: i32,
+    },
     /// Action que le serveur ne gère pas encore (fabrication, etc.)
     Unsupported(u8),
 }
@@ -445,7 +532,12 @@ fn read_slot_ref(d: &[u8], pos: &mut usize) -> Option<SlotRef> {
     let b = d.get(*pos..pos.checked_add(4)?)?;
     let net_id = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     *pos += 4;
-    Some(SlotRef { container, slot, net_id, dynamic })
+    Some(SlotRef {
+        container,
+        slot,
+        net_id,
+        dynamic,
+    })
 }
 
 /// Lit ItemStackRequest. Limites strictes : au plus 16 demandes de 64 actions. Dès qu'une
@@ -524,7 +616,10 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     // sur quatre octets, du nom tapé parmi les textes de la demande.
                     read_varu32(body, &mut pos)?;
                     pos = pos.checked_add(4)?;
-                    StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }
+                    StackAction::CraftRecipe {
+                        recipe: ANVIL_RECIPE,
+                        times: 1,
+                    }
                 }
                 17 => {
                     // Métier à tisser. Relevé du jeu 1.26.65 : le code du dessin (« flw »),
@@ -535,7 +630,11 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     let times = *body.get(pos)?;
                     pos += 1;
                     // (dessin inconnu : numéro 0, que le métier refusera)
-                    StackAction::CraftRecipe { recipe: LOOM_RECIPE - crate::item::banner::index_of(code).unwrap_or(0) as u32, times }
+                    StackAction::CraftRecipe {
+                        recipe: LOOM_RECIPE
+                            - crate::item::banner::index_of(code).unwrap_or(0) as u32,
+                        times,
+                    }
                 }
                 16 => {
                     // Meule. Relevé du jeu 1.26.65 : un entier de quatre octets (le numéro de
@@ -544,7 +643,10 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     let times = *body.get(pos)?;
                     pos += 1;
                     read_vari32(body, &mut pos)?;
-                    StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times }
+                    StackAction::CraftRecipe {
+                        recipe: GRINDSTONE_RECIPE,
+                        times,
+                    }
                 }
                 14 => {
                     let creative_id = read_varu32(body, &mut pos)?;
@@ -565,7 +667,14 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                             _ => continue,
                         };
                         match body.get(p..p + len) {
-                            Some(text) if text.contains(&b':') && text.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b':' | b'_' | b'.')) => {
+                            Some(text)
+                                if text.contains(&b':')
+                                    && text.iter().all(|b| {
+                                        b.is_ascii_lowercase()
+                                            || b.is_ascii_digit()
+                                            || matches!(b, b':' | b'_' | b'.')
+                                    }) =>
+                            {
                                 name = Some(String::from_utf8_lossy(text).to_string());
                                 pos = p + len;
                                 break;
@@ -588,14 +697,29 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                     let extra = read_varu32(body, &mut pos)? as usize;
                     // Données de l'objet : marqueur -1, version, puis un document NBT où la
                     // liste « ench » porte les enchantements (identifiant, niveau)
-                    if let Some(data) = body.get(pos..pos.checked_add(extra)?).filter(|d| d.len() > 3 && d[0] == 0xff && d[1] == 0xff) {
+                    if let Some(data) = body
+                        .get(pos..pos.checked_add(extra)?)
+                        .filter(|d| d.len() > 3 && d[0] == 0xff && d[1] == 0xff)
+                    {
                         let mut at = 0;
                         if let Some(doc) = crate::nbt::read_le(&data[3..], &mut at) {
                             let mut ench = crate::item::Ench(0);
-                            for e in doc.get("ench").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(crate::item::Ench::MAX) {
-                                if let (Some(id @ 0..=125), Some(level @ 1..=31)) = (e.get("id").and_then(|t| t.as_i64()), e.get("lvl").and_then(|t| t.as_i64())) {
+                            for e in doc
+                                .get("ench")
+                                .and_then(|t| t.as_list())
+                                .unwrap_or(&[])
+                                .iter()
+                                .take(crate::item::Ench::MAX)
+                            {
+                                if let (Some(id @ 0..=125), Some(level @ 1..=31)) = (
+                                    e.get("id").and_then(|t| t.as_i64()),
+                                    e.get("lvl").and_then(|t| t.as_i64()),
+                                ) {
                                     // (jamais au-dessus du niveau que le jeu permet)
-                                    let top = crate::item::enchant::ENCHANTS.iter().find(|k| k.0 == id as u8).map(|k| k.2);
+                                    let top = crate::item::enchant::ENCHANTS
+                                        .iter()
+                                        .find(|k| k.0 == id as u8)
+                                        .map(|k| k.2);
                                     if let Some(top) = top {
                                         ench = ench.with(id as u8, (level as u8).min(top));
                                     }
@@ -620,7 +744,15 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
                 break;
             }
         }
-        out.push(StackRequest { id, actions, created, created_count, created_meta, texts: Vec::new(), created_ench });
+        out.push(StackRequest {
+            id,
+            actions,
+            created,
+            created_count,
+            created_meta,
+            texts: Vec::new(),
+            created_ench,
+        });
         if !complete {
             return Some(out); // la suite du paquet n'est plus lisible
         }
@@ -633,8 +765,16 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
         if strings > 0 {
             if let Some(last) = out.last_mut() {
                 for a in last.actions.iter_mut() {
-                    if *a == (StackAction::CraftRecipe { recipe: ANVIL_RECIPE, times: 1 }) {
-                        *a = StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 };
+                    if *a
+                        == (StackAction::CraftRecipe {
+                            recipe: ANVIL_RECIPE,
+                            times: 1,
+                        })
+                    {
+                        *a = StackAction::CraftRecipe {
+                            recipe: ANVIL_RENAME,
+                            times: 1,
+                        };
                     }
                 }
             }
@@ -643,7 +783,8 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
             let len = read_varu32(body, &mut pos)? as usize;
             let text = body.get(pos..pos.checked_add(len)?)?;
             if let Some(last) = out.last_mut() {
-                last.texts.push(String::from_utf8_lossy(&text[..text.len().min(256)]).to_string());
+                last.texts
+                    .push(String::from_utf8_lossy(&text[..text.len().min(256)]).to_string());
             }
             pos += len;
         }
@@ -657,12 +798,19 @@ pub fn read_stack_requests(body: &[u8]) -> Option<Vec<StackRequest>> {
 
 /// Réponse à une demande : `changed` liste les emplacements modifiés sous la forme
 /// (nom de conteneur, numéro, quantité, numéro de pile, usure, nom propre). None : demande refusée.
-pub fn item_stack_response(request: i32, changed: Option<&[(u8, u8, u8, i32, u16, u32)]>) -> Vec<u8> {
+pub fn item_stack_response(
+    request: i32,
+    changed: Option<&[(u8, u8, u8, i32, u16, u32)]>,
+) -> Vec<u8> {
     item_stack_response_in(request, changed, None)
 }
 
 /// Idem, quand la demande touchait un sac : le conteneur 63 porte son numéro.
-pub fn item_stack_response_in(request: i32, changed: Option<&[(u8, u8, u8, i32, u16, u32)]>, bundle: Option<u32>) -> Vec<u8> {
+pub fn item_stack_response_in(
+    request: i32,
+    changed: Option<&[(u8, u8, u8, i32, u16, u32)]>,
+    bundle: Option<u32>,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(1); // une réponse
     let slots = match changed {
@@ -691,7 +839,8 @@ pub fn item_stack_response_in(request: i32, changed: Option<&[(u8, u8, u8, i32, 
             }
             None => w.bool(false), // identifiant dynamique : absent
         }
-        let group: Vec<&(u8, u8, u8, i32, u16, u32)> = slots.iter().filter(|s| s.0 == name).collect();
+        let group: Vec<&(u8, u8, u8, i32, u16, u32)> =
+            slots.iter().filter(|s| s.0 == name).collect();
         w.varu32(group.len() as u32);
         for (_, slot, count, net_id, damage, label) in group {
             w.u8(*slot); // emplacement demandé
@@ -705,11 +854,17 @@ pub fn item_stack_response_in(request: i32, changed: Option<&[(u8, u8, u8, i32, 
             }
             // Nom propre à l'objet (renommé à l'enclume) : comme l'usure, le jeu affiche ce
             // que dit la réponse
-            let custom = if *count > 0 { crate::item::label::get(*label).map(|l| l.0).unwrap_or_default() } else { String::new() };
+            let custom = if *count > 0 {
+                crate::item::label::get(*label)
+                    .map(|l| l.0)
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             w.string(&custom);
             w.bool(false); // version filtrée : absente
-            // Usure de l'objet : le jeu l'affiche telle quelle après la réponse (zéro lui
-            // ferait croire l'objet neuf, et l'enclume ne proposerait plus de le réparer)
+                           // Usure de l'objet : le jeu l'affiche telle quelle après la réponse (zéro lui
+                           // ferait croire l'objet neuf, et l'enclume ne proposerait plus de le réparer)
             w.vari32(if *count > 0 { *damage as i32 } else { 0 });
         }
     }
@@ -728,31 +883,56 @@ mod inventory_tests {
     }
 
     fn hex(text: &str) -> Vec<u8> {
-        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     #[test]
     fn requests_captured_from_the_game_are_understood() {
         // Prendre 4 objets de la barre (emplacement 0, pile n° 6) vers le curseur
-        let take = read_stack_requests(&hex("0155010000041c0000060000003b00000000000000ffffffff")).unwrap();
+        let take = read_stack_requests(&hex("0155010000041c0000060000003b00000000000000ffffffff"))
+            .unwrap();
         assert_eq!(take[0].id, -43);
         assert_eq!(
             take[0].actions,
             vec![StackAction::Take {
                 count: 4,
-                from: SlotRef { container: 28, slot: 0, net_id: 6, dynamic: None },
-                to: SlotRef { container: 59, slot: 0, net_id: 0, dynamic: None }
+                from: SlotRef {
+                    container: 28,
+                    slot: 0,
+                    net_id: 6,
+                    dynamic: None
+                },
+                to: SlotRef {
+                    container: 59,
+                    slot: 0,
+                    net_id: 0,
+                    dynamic: None
+                }
             }]
         );
         // Les déposer dans l'emplacement 3 de la barre
-        let place = read_stack_requests(&hex("0159010101043b0000d5ffffff1c00030000000000ffffffff")).unwrap();
+        let place = read_stack_requests(&hex("0159010101043b0000d5ffffff1c00030000000000ffffffff"))
+            .unwrap();
         assert_eq!(place[0].id, -45);
         assert_eq!(
             place[0].actions,
             vec![StackAction::Place {
                 count: 4,
-                from: SlotRef { container: 59, slot: 0, net_id: -43, dynamic: None },
-                to: SlotRef { container: 28, slot: 3, net_id: 0, dynamic: None }
+                from: SlotRef {
+                    container: 59,
+                    slot: 0,
+                    net_id: -43,
+                    dynamic: None
+                },
+                to: SlotRef {
+                    container: 28,
+                    slot: 3,
+                    net_id: 0,
+                    dynamic: None
+                }
             }]
         );
     }
@@ -782,50 +962,143 @@ mod inventory_tests {
             reqs[0].actions[0],
             StackAction::Take {
                 count: 32,
-                from: SlotRef { container: 28, slot: 0, net_id: 7, dynamic: None },
-                to: SlotRef { container: 59, slot: 0, net_id: 0, dynamic: None }
+                from: SlotRef {
+                    container: 28,
+                    slot: 0,
+                    net_id: 7,
+                    dynamic: None
+                },
+                to: SlotRef {
+                    container: 59,
+                    slot: 0,
+                    net_id: 0,
+                    dynamic: None
+                }
             }
         );
-        assert!(matches!(reqs[0].actions[1], StackAction::Drop { count: 1, .. }));
+        assert!(matches!(
+            reqs[0].actions[1],
+            StackAction::Drop { count: 1, .. }
+        ));
         // action inconnue : signalée, sans lire plus loin
         let unknown = [1u8, 2, 1, 8, 19, 9, 9, 9];
         let reqs = read_stack_requests(&unknown).unwrap();
         assert_eq!(reqs[0].actions, vec![StackAction::Unsupported(19)]);
         // Le métier à tisser (début d'une demande relevée) : le dessin « flw », une fois
         let hex = "01910d010f1103666c7701";
-        let loom: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).chain([0, 0xff, 0xff, 0xff, 0xff]).collect();
+        let loom: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .chain([0, 0xff, 0xff, 0xff, 0xff])
+            .collect();
         let reqs = read_stack_requests(&loom).unwrap();
         let flow = crate::item::banner::index_of("flw").unwrap() as u32;
-        assert_eq!(reqs[0].actions, vec![StackAction::CraftRecipe { recipe: LOOM_RECIPE - flow, times: 1 }]);
+        assert_eq!(
+            reqs[0].actions,
+            vec![StackAction::CraftRecipe {
+                recipe: LOOM_RECIPE - flow,
+                times: 1
+            }]
+        );
         // La meule, telle que le jeu 1.26.65 la demande (relevé ; les douze derniers octets,
         // coupés dans le journal, suivent la forme des autres prises)
         let hex = "019105040e10b9feffff01001214010101176d696e6563726166743a6469616d6f6e645f73776f7264000100002dffff010a000003060044616d61676500000000030a00526570616972436f73740000000000000000000000000001050501320010030000000000013c0032b7feffff3b0000000000000000ffffffff";
-        let grind: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let grind: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         let reqs = read_stack_requests(&grind).unwrap();
-        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: GRINDSTONE_RECIPE, times: 1 });
+        assert_eq!(
+            reqs[0].actions[0],
+            StackAction::CraftRecipe {
+                recipe: GRINDSTONE_RECIPE,
+                times: 1
+            }
+        );
         assert_eq!(reqs[0].actions[1], StackAction::Results);
         assert_eq!(reqs[0].created.as_deref(), Some("minecraft:diamond_sword"));
-        assert_eq!(reqs[0].actions[2], StackAction::Destroy { count: 1, from: SlotRef { container: 50, slot: 16, net_id: 3, dynamic: None } });
-        assert!(matches!(reqs[0].actions[3], StackAction::Take { count: 1, from: SlotRef { container: 60, slot: 50, .. }, .. }));
+        assert_eq!(
+            reqs[0].actions[2],
+            StackAction::Destroy {
+                count: 1,
+                from: SlotRef {
+                    container: 50,
+                    slot: 16,
+                    net_id: 3,
+                    dynamic: None
+                }
+            }
+        );
+        assert!(matches!(
+            reqs[0].actions[3],
+            StackAction::Take {
+                count: 1,
+                from: SlotRef {
+                    container: 60,
+                    slot: 50,
+                    ..
+                },
+                ..
+            }
+        ));
         // Un coffre pris au menu créatif (relevé entier) : l'état du bloc n'est pas une variante
         let hex = "01ed0b030c0ec40b0112140101010f6d696e6563726166743a63686573740401008e8695e40b0a00000000000000000000010000403c003209fdffff3b00000000000000ffffffff";
-        let chest: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let chest: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         let reqs = read_stack_requests(&chest).unwrap();
-        assert_eq!((reqs[0].created.as_deref(), reqs[0].created_meta, reqs[0].created_count), (Some("minecraft:chest"), 0, 1));
+        assert_eq!(
+            (
+                reqs[0].created.as_deref(),
+                reqs[0].created_meta,
+                reqs[0].created_count
+            ),
+            (Some("minecraft:chest"), 0, 1)
+        );
         // Un livre enchanté pris au menu créatif (relevé entier) : tranchant II
         let hex = "01cd07030c0e9c0d011214010101186d696e6563726166743a656e6368616e7465645f626f6f6b000100002bffff010a0000090400656e63680a01000000020200696409000203006c766c020000000000000000000000010000013c003219feffff3b00000000000000ffffffff";
-        let book: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let book: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         let reqs = read_stack_requests(&book).unwrap();
         assert_eq!(reqs[0].created.as_deref(), Some("minecraft:enchanted_book"));
         assert_eq!(crate::item::Ench(reqs[0].created_ench).list(), vec![(9, 2)]);
         // L'enclume où l'on tape « Salut » (relevé entier du jeu 1.26.65)
         let hex = "01b105030d0f0000000000050501000001030000000101013c0032a7feffff0c000200000000010553616c757403000000";
-        let anvil: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let anvil: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         let reqs = read_stack_requests(&anvil).unwrap();
-        assert_eq!(reqs[0].actions[0], StackAction::CraftRecipe { recipe: ANVIL_RENAME, times: 1 });
+        assert_eq!(
+            reqs[0].actions[0],
+            StackAction::CraftRecipe {
+                recipe: ANVIL_RENAME,
+                times: 1
+            }
+        );
         assert_eq!(reqs[0].texts, vec!["Salut".to_string()]);
-        assert_eq!(reqs[0].actions[1], StackAction::Destroy { count: 1, from: SlotRef { container: 0, slot: 1, net_id: 3, dynamic: None } });
-        assert!(matches!(reqs[0].actions[2], StackAction::Place { count: 1, to: SlotRef { container: 12, slot: 2, .. }, .. }));
+        assert_eq!(
+            reqs[0].actions[1],
+            StackAction::Destroy {
+                count: 1,
+                from: SlotRef {
+                    container: 0,
+                    slot: 1,
+                    net_id: 3,
+                    dynamic: None
+                }
+            }
+        );
+        assert!(matches!(
+            reqs[0].actions[2],
+            StackAction::Place {
+                count: 1,
+                to: SlotRef {
+                    container: 12,
+                    slot: 2,
+                    ..
+                },
+                ..
+            }
+        ));
         // trop de demandes, paquet tronqué
         assert_eq!(read_stack_requests(&[200, 1]), None);
         assert_eq!(read_stack_requests(&[1, 2, 1, 0, 0, 5]), None);
@@ -834,7 +1107,14 @@ mod inventory_tests {
 
     #[test]
     fn responses_group_slots_by_container() {
-        let ok = item_stack_response(3, Some(&[(28, 0, 32, 9, 0, 0), (59, 0, 32, 10, 0, 0), (28, 4, 0, 0, 0, 0)]));
+        let ok = item_stack_response(
+            3,
+            Some(&[
+                (28, 0, 32, 9, 0, 0),
+                (59, 0, 32, 10, 0, 0),
+                (28, 4, 0, 0, 0, 0),
+            ]),
+        );
         // 1 réponse, succès, demande 3 (zigzag 6), conteneurs présents, 2 groupes
         assert_eq!(&ok[..5], &[1, 0, 6, 1, 2]);
         let refused = item_stack_response(3, None);
@@ -911,18 +1191,30 @@ fn use_item_at(body: &[u8], mut pos: usize, slots_flag: bool) -> Option<BlockUse
             start -= 1;
         }
         let at = start.checked_sub(12).filter(|a| *a > pos)?;
-        let f = |p: usize| body.get(p..p + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let f = |p: usize| {
+            body.get(p..p + 4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
         clean_click((f(at)?, f(at + 4)?, f(at + 8)?))
     })()
     .unwrap_or((0.5, 0.5, 0.5));
-    Some(BlockUse { action, pos: (x, y, z), face, click })
+    Some(BlockUse {
+        action,
+        pos: (x, y, z),
+        face,
+        click,
+    })
 }
 
 /// Point cliqué plausible (entre 0 et 1), sinon rien.
 fn clean_click(c: (f32, f32, f32)) -> Option<(f32, f32, f32)> {
     let ok = |v: f32| v.is_finite() && (-0.01..=1.01).contains(&v);
     if ok(c.0) && ok(c.1) && ok(c.2) {
-        Some((c.0.clamp(0.0, 1.0), c.1.clamp(0.0, 1.0), c.2.clamp(0.0, 1.0)))
+        Some((
+            c.0.clamp(0.0, 1.0),
+            c.1.clamp(0.0, 1.0),
+            c.2.clamp(0.0, 1.0),
+        ))
     } else {
         None
     }
@@ -951,9 +1243,15 @@ pub fn read_use_item_in_input(body: &[u8], player: (f32, f32, f32)) -> Option<Bl
     scan_use_item(body, player, 32, false)
 }
 
-fn scan_use_item(body: &[u8], player: (f32, f32, f32), from: usize, must_end: bool) -> Option<BlockUse> {
+fn scan_use_item(
+    body: &[u8],
+    player: (f32, f32, f32),
+    from: usize,
+    must_end: bool,
+) -> Option<BlockUse> {
     let f32_at = |at: usize| -> Option<f32> {
-        body.get(at..at + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        body.get(at..at + 4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
     for start in from..body.len().saturating_sub(30) {
         let mut pos = start;
@@ -977,20 +1275,31 @@ fn scan_use_item(body: &[u8], player: (f32, f32, f32), from: usize, must_end: bo
             }
             skip_item(body, &mut pos)?;
             let (px, py, pz) = (f32_at(pos)?, f32_at(pos + 4)?, f32_at(pos + 8)?);
-            let click = clean_click((f32_at(pos + 12)?, f32_at(pos + 16)?, f32_at(pos + 20)?)).unwrap_or((0.5, 0.5, 0.5));
+            let click = clean_click((f32_at(pos + 12)?, f32_at(pos + 16)?, f32_at(pos + 20)?))
+                .unwrap_or((0.5, 0.5, 0.5));
             pos += 24; // position du joueur, puis point cliqué
             read_varu32(body, &mut pos)?; // bloc visé
             let (prediction, cooldown) = (*body.get(pos)?, *body.get(pos + 1)?);
             pos += 2;
-            if (must_end && pos != body.len()) || pos > body.len() || prediction > 1 || cooldown > 1 {
+            if (must_end && pos != body.len()) || pos > body.len() || prediction > 1 || cooldown > 1
+            {
                 return None;
             }
-            let near = (px - player.0).abs() < 3.0 && (py - player.1).abs() < 3.0 && (pz - player.2).abs() < 3.0;
-            let reach = (x as f32 - px).abs() < 9.0 && (y as f32 - py).abs() < 9.0 && (z as f32 - pz).abs() < 9.0;
+            let near = (px - player.0).abs() < 3.0
+                && (py - player.1).abs() < 3.0
+                && (pz - player.2).abs() < 3.0;
+            let reach = (x as f32 - px).abs() < 9.0
+                && (y as f32 - py).abs() < 9.0
+                && (z as f32 - pz).abs() < 9.0;
             if !near || !reach {
                 return None;
             }
-            Some(BlockUse { action, pos: (x, y, z), face, click })
+            Some(BlockUse {
+                action,
+                pos: (x, y, z),
+                face,
+                click,
+            })
         })();
         if attempt.is_some() {
             return attempt;
@@ -1053,7 +1362,17 @@ mod use_item_tests {
             w.vari32(-4);
             w.u8(1);
             w.vari32(0);
-            assert_eq!(read_use_item(&w.0), Some(BlockUse { action: 0, pos: (5, -61, -4), face: 1, click: (0.5, 0.5, 0.5) }), "octet : {}", flag);
+            assert_eq!(
+                read_use_item(&w.0),
+                Some(BlockUse {
+                    action: 0,
+                    pos: (5, -61, -4),
+                    face: 1,
+                    click: (0.5, 0.5, 0.5)
+                }),
+                "octet : {}",
+                flag
+            );
         }
         // Paquet réel du jeu 1.26.65 (main vide, clic sur le bloc (-3, -60, 12), face nord)
         let real: Vec<u8> = (0..102)
@@ -1061,7 +1380,16 @@ mod use_item_tests {
             .map(|i| u8::from_str_radix(&"0000020000020577180200000000000000000000e9443ec01c8569c2fe891b41b036643ec0a0003f00000000b4d1c4f10d0000"[i..i + 2], 16).unwrap())
             .collect();
         // le point cliqué est sur la face nord (z = 0), à mi-hauteur
-        let expected = Some(BlockUse { action: 0, pos: (-3, -60, 12), face: 2, click: (f32::from_le_bytes([0xb0, 0x36, 0x64, 0x3e]), f32::from_le_bytes([0xc0, 0xa0, 0x00, 0x3f]), 0.0) });
+        let expected = Some(BlockUse {
+            action: 0,
+            pos: (-3, -60, 12),
+            face: 2,
+            click: (
+                f32::from_le_bytes([0xb0, 0x36, 0x64, 0x3e]),
+                f32::from_le_bytes([0xc0, 0xa0, 0x00, 0x3f]),
+                0.0,
+            ),
+        });
         assert_eq!(read_use_item(&real), expected);
         assert_eq!(read_use_item_scan(&real, (-2.97, -58.38, 9.72)), expected);
         // un joueur ailleurs dans le monde : la lecture de secours refuse
@@ -1100,7 +1428,10 @@ pub fn item_registry_full(items: &[(&str, i16, i32, Option<&[u8]>)]) -> Vec<u8> 
 
 /// Ajoute des objets à une liste déjà encodée (celle relevée auprès du serveur officiel) :
 /// le nombre en tête est corrigé, les nouveaux objets suivent. None si la liste est illisible.
-pub fn item_registry_append(body: &[u8], items: &[(&str, i16, i32, Option<&[u8]>)]) -> Option<Vec<u8>> {
+pub fn item_registry_append(
+    body: &[u8],
+    items: &[(&str, i16, i32, Option<&[u8]>)],
+) -> Option<Vec<u8>> {
     let mut pos = 0;
     let count = read_varu32(body, &mut pos)?;
     let mut w = W::default();
@@ -1121,7 +1452,9 @@ pub fn item_registry_append(body: &[u8], items: &[(&str, i16, i32, Option<&[u8]>
 /// Disposition, lue dans le relevé : un document NBT `{ idlist: [ { bid, hasspawnegg, id,
 /// rid, summonable } ] }`, le nombre d'entrées juste après le nom de la liste.
 pub fn actor_identifiers_append(body: &[u8], extra: &[(String, i32)]) -> Option<Vec<u8>> {
-    const HEAD: &[u8] = &[0x0a, 0x00, 0x09, 0x06, b'i', b'd', b'l', b'i', b's', b't', 0x0a];
+    const HEAD: &[u8] = &[
+        0x0a, 0x00, 0x09, 0x06, b'i', b'd', b'l', b'i', b's', b't', 0x0a,
+    ];
     if !body.starts_with(HEAD) || body.last() != Some(&0) {
         return None;
     }
@@ -1183,7 +1516,11 @@ fn skip_creative_item(d: &[u8], pos: &mut usize) -> Option<()> {
 /// Disposition du paquet, lue dans le relevé : nombre de groupes, puis pour chacun onglet,
 /// nom et objet-image ; nombre d'objets, puis pour chacun son numéro dans le menu (de 1 en
 /// 1), l'objet et le rang de son groupe.
-pub fn creative_content_append(body: &[u8], groups: &[(u8, String, i16, u32)], items: &[(i16, u32, usize)]) -> Option<Vec<u8>> {
+pub fn creative_content_append(
+    body: &[u8],
+    groups: &[(u8, String, i16, u32)],
+    items: &[(i16, u32, usize)],
+) -> Option<Vec<u8>> {
     let mut pos = 0;
     let group_count = read_varu32(body, &mut pos)?;
     let groups_start = pos;
@@ -1330,21 +1667,46 @@ fn item_label(net_id: i32) -> Option<(String, Vec<String>)> {
 }
 
 /// Idem avec la variante de l'objet (la couleur d'un lit) et son usure (un outil entamé).
-pub fn item_stack_full(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, meta: u16, damage: u16, ench: u64) {
+pub fn item_stack_full(
+    w: &mut W,
+    id: i16,
+    count: u8,
+    net_id: i32,
+    block: u32,
+    meta: u16,
+    damage: u16,
+    ench: u64,
+) {
     item_stack_labeled(w, id, count, net_id, block, meta, damage, ench, None)
 }
 
 /// Idem, avec le nom et la description donnés par un plugin.
 #[allow(clippy::too_many_arguments)]
-pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32, meta: u16, damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) {
+pub fn item_stack_labeled(
+    w: &mut W,
+    id: i16,
+    count: u8,
+    net_id: i32,
+    block: u32,
+    meta: u16,
+    damage: u16,
+    ench: u64,
+    label: Option<&(String, Vec<String>)>,
+) {
     if count == 0 {
         w.0.extend_from_slice(&[0u8; 8]);
         return;
     }
     // (un sac sans numéro reçoit le numéro 0 : le serveur lui en donne un au premier usage)
     let unnumbered;
-    let label = if crate::item::is_bundle(id) && label.map(|l| crate::item::label::read_bundle(&l.1).is_none()).unwrap_or(true) {
-        unnumbered = label.map(|l| (l.0.clone(), crate::item::label::bundle_lore(&l.1, 0))).unwrap_or_else(|| (String::new(), crate::item::label::bundle_lore(&[], 0)));
+    let label = if crate::item::is_bundle(id)
+        && label
+            .map(|l| crate::item::label::read_bundle(&l.1).is_none())
+            .unwrap_or(true)
+    {
+        unnumbered = label
+            .map(|l| (l.0.clone(), crate::item::label::bundle_lore(&l.1, 0)))
+            .unwrap_or_else(|| (String::new(), crate::item::label::bundle_lore(&[], 0)));
         Some(&unnumbered)
     } else {
         label
@@ -1355,7 +1717,8 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     let (meta, repair_cost) = crate::item::work::wire(id, meta);
     // (armure ornée : l'ornement est rangé dans la variante côté serveur, voir `item::trim` ;
     // pour le jeu, la variante vaut 0 et l'ornement est dans les données de l'objet)
-    let trimmed = crate::item::trim::decode(meta).is_some() || (crate::item::banner::is_shield(id) && crate::item::banner::shield_base(meta).is_some());
+    let trimmed = crate::item::trim::decode(meta).is_some()
+        || (crate::item::banner::is_shield(id) && crate::item::banner::shield_base(meta).is_some());
     w.varu32(if trimmed { 0 } else { meta as u32 }); // variante de l'objet
     if net_id != 0 {
         w.bool(true);
@@ -1366,11 +1729,29 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
     w.varu32(block);
     // (bannière : son nombre porte ses motifs, pas des enchantements — voir `item::banner`)
     // (bouclier décoré : sa couleur de fond est dans sa variante, ses motifs dans son nombre)
-    let shield = if crate::item::banner::is_shield(id) { crate::item::banner::shield_base(meta) } else { None };
+    let shield = if crate::item::banner::is_shield(id) {
+        crate::item::banner::shield_base(meta)
+    } else {
+        None
+    };
     let mut extra = if crate::item::banner::is_banner(id) {
-        item_extra_with(damage, 0, label, meta, &crate::item::banner::unpack(ench), None)
+        item_extra_with(
+            damage,
+            0,
+            label,
+            meta,
+            &crate::item::banner::unpack(ench),
+            None,
+        )
     } else if shield.is_some() {
-        item_extra_with(damage, crate::item::banner::shield_enchants(meta).0, label, 0, &crate::item::banner::unpack(ench), shield)
+        item_extra_with(
+            damage,
+            crate::item::banner::shield_enchants(meta).0,
+            label,
+            0,
+            &crate::item::banner::unpack(ench),
+            shield,
+        )
     } else {
         item_extra_full(damage, ench, label, meta)
     };
@@ -1387,7 +1768,9 @@ pub fn item_stack_labeled(w: &mut W, id: i16, count: u8, net_id: i32, block: u32
 fn add_repair_cost(extra: &mut Vec<u8>, cost: u32) {
     if extra.is_empty() {
         // (aucune donnée jusque-là : marqueur, version, document vide, puis les deux listes)
-        *extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+        *extra = vec![
+            0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
     }
     // Le document finit par son octet de fin, suivi des huit octets des deux listes
     let end = extra.len() - 9;
@@ -1411,14 +1794,23 @@ pub fn item_extra(damage: u16, ench: u64) -> Vec<u8> {
 
 /// Idem, avec un nom et des lignes de description : le document « display » du jeu, avec
 /// « Name » (texte) et « Lore » (liste de textes). Le jeu les montre dans l'infobulle.
-pub fn item_extra_labeled(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>) -> Vec<u8> {
+pub fn item_extra_labeled(
+    damage: u16,
+    ench: u64,
+    label: Option<&(String, Vec<String>)>,
+) -> Vec<u8> {
     item_extra_full(damage, ench, label, 0)
 }
 
 /// Idem, avec l'ornement d'armure que porte la variante `meta` (voir `item::trim`) : le
 /// document « Trim » du jeu, avec « Material » et « Pattern » (relevé dans une demande du jeu
 /// 1.26.65 à la table de forgeron).
-pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16) -> Vec<u8> {
+pub fn item_extra_full(
+    damage: u16,
+    ench: u64,
+    label: Option<&(String, Vec<String>)>,
+    meta: u16,
+) -> Vec<u8> {
     item_extra_with(damage, ench, label, meta, &[], None)
 }
 
@@ -1428,11 +1820,25 @@ pub fn item_extra_full(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
 ///
 /// `base` : la couleur de fond de la bannière posée sur un bouclier (« Base », relevé dans
 /// une demande du jeu 1.26.65 à l'établi : « Base », « Damage », « Patterns »).
-pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<String>)>, meta: u16, patterns: &[(u8, u8)], base: Option<u8>) -> Vec<u8> {
+pub fn item_extra_with(
+    damage: u16,
+    ench: u64,
+    label: Option<&(String, Vec<String>)>,
+    meta: u16,
+    patterns: &[(u8, u8)],
+    base: Option<u8>,
+) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
     let charged = crate::item::Ench(ench).charged();
     let trim = crate::item::trim::decode(meta);
-    if damage == 0 && enchants.is_empty() && !charged && label.is_none() && trim.is_none() && patterns.is_empty() && base.is_none() {
+    if damage == 0
+        && enchants.is_empty()
+        && !charged
+        && label.is_none()
+        && trim.is_none()
+        && patterns.is_empty()
+        && base.is_none()
+    {
         return Vec::new();
     }
     let mut out = vec![0xff, 0xff, 0x01];
@@ -1483,7 +1889,7 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
                 }
                 out.push(0x03);
                 text(&mut out, "generation");
-                out.extend_from_slice(&0i32.to_le_bytes());
+                out.extend_from_slice(&(b.generation as i32).to_le_bytes());
                 out.push(0x08);
                 text(&mut out, "xuid");
                 text(&mut out, "");
@@ -1568,7 +1974,10 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
         out.push(0x0a);
         out.extend_from_slice(&(patterns.len() as i32).to_le_bytes());
         for (pattern, color) in patterns {
-            let code = crate::item::banner::PATTERNS.get((*pattern as usize).wrapping_sub(1)).copied().unwrap_or("bo");
+            let code = crate::item::banner::PATTERNS
+                .get((*pattern as usize).wrapping_sub(1))
+                .copied()
+                .unwrap_or("bo");
             named(&mut out, 0x03, b"Color");
             out.extend_from_slice(&(*color as i32).to_le_bytes());
             named(&mut out, 0x08, b"Pattern");
@@ -1605,7 +2014,12 @@ pub fn item_extra_with(damage: u16, ench: u64, label: Option<&(String, Vec<Strin
 }
 
 /// Contenu d'un conteneur : (identifiant d'objet, quantité, numéro de pile, bloc posé).
-pub fn container_items(window: u32, slots: &[Slot], net_ids: bool, f: crate::versions::Features) -> Vec<u8> {
+pub fn container_items(
+    window: u32,
+    slots: &[Slot],
+    net_ids: bool,
+    f: crate::versions::Features,
+) -> Vec<u8> {
     container_items_named(window, 0, slots, net_ids, f)
 }
 
@@ -1621,13 +2035,29 @@ pub const BUNDLE_CONTAINER: u8 = 63;
 
 /// InventoryContent pour le contenu d'un sac (fenêtre du registre, 125), avec le sac
 /// lui-même en dernier.
-pub fn bundle_items(bundle: u32, slots: &[Slot], holder: &Slot, net_ids: bool, f: crate::versions::Features) -> Vec<u8> {
+pub fn bundle_items(
+    bundle: u32,
+    slots: &[Slot],
+    holder: &Slot,
+    net_ids: bool,
+    f: crate::versions::Features,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(125);
     w.varu32(slots.len() as u32);
     for (id, count, net_id, block, meta, damage, ench, own) in slots {
         let label = crate::item::label::get(*own);
-        item_stack_labeled(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench, label.as_ref());
+        item_stack_labeled(
+            &mut w,
+            *id,
+            *count,
+            if net_ids { *net_id } else { 0 },
+            *block,
+            *meta,
+            *damage,
+            *ench,
+            label.as_ref(),
+        );
     }
     w.u8(BUNDLE_CONTAINER);
     if f.editor_migration_version {
@@ -1636,18 +2066,44 @@ pub fn bundle_items(bundle: u32, slots: &[Slot], holder: &Slot, net_ids: bool, f
     w.u32(bundle);
     let (id, count, net_id, block, meta, damage, ench, own) = *holder;
     let label = crate::item::label::get(own);
-    item_stack_labeled(&mut w, id, count, if net_ids { net_id } else { 0 }, block, meta, damage, ench, label.as_ref());
+    item_stack_labeled(
+        &mut w,
+        id,
+        count,
+        if net_ids { net_id } else { 0 },
+        block,
+        meta,
+        damage,
+        ench,
+        label.as_ref(),
+    );
     w.0
 }
 
-pub fn container_items_named(window: u32, name: u8, slots: &[Slot], net_ids: bool, f: crate::versions::Features) -> Vec<u8> {
+pub fn container_items_named(
+    window: u32,
+    name: u8,
+    slots: &[Slot],
+    net_ids: bool,
+    f: crate::versions::Features,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(window);
     w.varu32(slots.len() as u32);
     for (id, count, net_id, block, meta, damage, ench, own) in slots {
         // (le nom donné par un plugin à cette case d'un menu, sinon celui de l'objet lui-même)
         let label = item_label(*net_id).or_else(|| crate::item::label::get(*own));
-        item_stack_labeled(&mut w, *id, *count, if net_ids { *net_id } else { 0 }, *block, *meta, *damage, *ench, label.as_ref());
+        item_stack_labeled(
+            &mut w,
+            *id,
+            *count,
+            if net_ids { *net_id } else { 0 },
+            *block,
+            *meta,
+            *damage,
+            *ench,
+            label.as_ref(),
+        );
     }
     w.u8(name);
     if f.editor_migration_version {
@@ -1666,11 +2122,21 @@ mod data_item_tests {
     #[test]
     fn banner_patterns_are_written_as_the_game_writes_them() {
         let flow = crate::item::banner::index_of("flw").unwrap();
-        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], None).iter().map(|b| format!("{:02x}", b)).collect();
+        let hex: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], None)
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
         assert_eq!(hex, "ffff010a00000908005061747465726e730a01000000030500436f6c6f720f0000000807005061747465726e0300666c7700000000000000000000");
         // Un bouclier décoré porte en plus la couleur de fond, « Base » (relevé à l'établi)
-        let shield: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], Some(4)).iter().map(|b| format!("{:02x}", b)).collect();
-        assert!(shield.starts_with("ffff010a00000304004261736504000000090800506174746572"), "{}", shield);
+        let shield: String = super::item_extra_with(0, 0, None, 0, &[(flow, 15)], Some(4))
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        assert!(
+            shield.starts_with("ffff010a00000304004261736504000000090800506174746572"),
+            "{}",
+            shield
+        );
     }
 
     /// « RepairCost » s'ajoute à la fin du document, avant les deux listes : seul (objet sans
@@ -1680,7 +2146,10 @@ mod data_item_tests {
         let hex = |v: &[u8]| v.iter().map(|b| format!("{:02x}", b)).collect::<String>();
         let mut alone = Vec::new();
         super::add_repair_cost(&mut alone, 3);
-        assert_eq!(hex(&alone), "ffff010a0000030a00526570616972436f737403000000000000000000000000");
+        assert_eq!(
+            hex(&alone),
+            "ffff010a0000030a00526570616972436f737403000000000000000000000000"
+        );
         let mut worn = super::item_extra(7, 0);
         super::add_repair_cost(&mut worn, 1);
         assert_eq!(hex(&worn), "ffff010a000003060044616d61676507000000030a00526570616972436f737401000000000000000000000000");
@@ -1688,14 +2157,23 @@ mod data_item_tests {
 
     #[test]
     fn item_labels_are_written_as_the_game_reads_them() {
-        let label = ("§bÉpée".to_string(), vec!["§7Prix : 10".to_string(), "Clic : acheter".to_string()]);
+        let label = (
+            "§bÉpée".to_string(),
+            vec!["§7Prix : 10".to_string(), "Clic : acheter".to_string()],
+        );
         let extra = super::item_extra_labeled(0, 0, Some(&label));
         assert_eq!(&extra[..3], &[0xff, 0xff, 0x01]);
         let mut pos = 3;
         let doc = crate::nbt::read_le(&extra, &mut pos).expect("document lisible");
         let display = doc.get("display").expect("display");
         assert_eq!(display.get("Name").and_then(|t| t.as_str()), Some("§bÉpée"));
-        let lore: Vec<&str> = display.get("Lore").and_then(|t| t.as_list()).unwrap().iter().filter_map(|t| t.as_str()).collect();
+        let lore: Vec<&str> = display
+            .get("Lore")
+            .and_then(|t| t.as_list())
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.as_str())
+            .collect();
         assert_eq!(lore, vec!["§7Prix : 10", "Clic : acheter"]);
         assert_eq!(&extra[pos..], &[0u8; 8]);
         // la pile numérotée garde son nom dans le contenu d'un conteneur
@@ -1705,10 +2183,16 @@ mod data_item_tests {
         let without = super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, 0)], false, f);
         // … et un objet renommé porte son propre nom, sans rien devoir à sa case
         let own = crate::item::label::intern("Nom", &[]);
-        assert_eq!(super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, own)], false, f).len(), with.len());
+        assert_eq!(
+            super::container_items(1, &[(5, 1, 78, 0, 0, 0, 0, own)], false, f).len(),
+            with.len()
+        );
         assert!(with.len() > without.len());
         super::clear_item_label(77);
-        assert_eq!(super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f), without);
+        assert_eq!(
+            super::container_items(1, &[(5, 1, 77, 0, 0, 0, 0, 0)], false, f),
+            without
+        );
     }
 
     use super::*;
@@ -1739,24 +2223,36 @@ mod creative_tests {
     use super::*;
 
     fn unhex(s: &str) -> Vec<u8> {
-        (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     }
 
     #[test]
     fn plugin_creatures_join_the_list_of_entities() {
         // Une liste d'une entrée, à la manière du relevé ; relue ensuite comme du NBT
-        let one = actor_identifiers_append(&[0x0a, 0x00, 0x09, 0x06, b'i', b'd', b'l', b'i', b's', b't', 0x0a, 0x00, 0x00], &[("minecraft:cow".to_string(), 11)]).unwrap();
+        let one = actor_identifiers_append(
+            &[
+                0x0a, 0x00, 0x09, 0x06, b'i', b'd', b'l', b'i', b's', b't', 0x0a, 0x00, 0x00,
+            ],
+            &[("minecraft:cow".to_string(), 11)],
+        )
+        .unwrap();
         let two = actor_identifiers_append(&one, &[("essai:gardien".to_string(), 10000)]).unwrap();
         // Deux entrées annoncées (zigzag : 4), les deux noms présents, le document refermé
         assert_eq!(two[11], 4);
         let has = |needle: &[u8]| two.windows(needle.len()).any(|w| w == needle);
         assert!(has(b"minecraft:cow") && has(b"essai:gardien") && has(b"summonable"));
-        assert!(two.ends_with(&[b'e', 0x01, 0x00, 0x00]), "la dernière entrée puis le document se ferment");
+        assert!(
+            two.ends_with(&[b'e', 0x01, 0x00, 0x00]),
+            "la dernière entrée puis le document se ferment"
+        );
         // Le numéro 10000, en entier à taille variable zigzag
         assert!(has(&[b'r', b'i', b'd', 0xa0, 0x9c, 0x01]));
         // Ajouter au relevé du serveur officiel garde tout ce qu'il contenait
         if let Ok(real) = std::fs::read("data/2225/packets/actor_identifiers.bin") {
-            let more = actor_identifiers_append(&real, &[("essai:gardien".to_string(), 10000)]).unwrap();
+            let more =
+                actor_identifiers_append(&real, &[("essai:gardien".to_string(), 10000)]).unwrap();
             assert_eq!(more.len(), real.len() + 60);
             assert!(more.windows(13).any(|w| w == b"minecraft:cow"));
         }
@@ -1776,8 +2272,16 @@ mod creative_tests {
         creative_item(&mut w, 5, 0);
         w.varu32(0);
         let menu = w.0;
-        let groups = vec![(3u8, "Gemmes".to_string(), 20000i16, 0u32), (4, String::new(), 0, 0)];
-        let more = creative_content_append(&menu, &groups, &[(20000, 0, 0), (20001, 0, 0), (-9745, 777, 1)]).unwrap();
+        let groups = vec![
+            (3u8, "Gemmes".to_string(), 20000i16, 0u32),
+            (4, String::new(), 0, 0),
+        ];
+        let more = creative_content_append(
+            &menu,
+            &groups,
+            &[(20000, 0, 0), (20001, 0, 0), (-9745, 777, 1)],
+        )
+        .unwrap();
         // Relu : 3 groupes, 4 objets numérotés de 1 à 4, les nôtres rangés dans les nouveaux groupes
         let mut pos = 0;
         assert_eq!(read_varu32(&more, &mut pos), Some(3));
@@ -1785,11 +2289,21 @@ mod creative_tests {
         for _ in 0..3 {
             let category = read_varu32(&more, &mut pos).unwrap();
             let len = read_varu32(&more, &mut pos).unwrap() as usize;
-            names.push((category, String::from_utf8(more[pos..pos + len].to_vec()).unwrap()));
+            names.push((
+                category,
+                String::from_utf8(more[pos..pos + len].to_vec()).unwrap(),
+            ));
             pos += len;
             skip_creative_item(&more, &mut pos).unwrap();
         }
-        assert_eq!(names, vec![(1, "itemGroup.name.planks".to_string()), (3, "Gemmes".to_string()), (4, String::new())]);
+        assert_eq!(
+            names,
+            vec![
+                (1, "itemGroup.name.planks".to_string()),
+                (3, "Gemmes".to_string()),
+                (4, String::new())
+            ]
+        );
         assert_eq!(read_varu32(&more, &mut pos), Some(4));
         let mut rows = Vec::new();
         for _ in 0..4 {
@@ -1798,7 +2312,10 @@ mod creative_tests {
             skip_creative_item(&more, &mut pos).unwrap();
             rows.push((number, id, read_varu32(&more, &mut pos).unwrap()));
         }
-        assert_eq!(rows, vec![(1, 5, 0), (2, 20000, 1), (3, 20001, 1), (4, -9745, 2)]);
+        assert_eq!(
+            rows,
+            vec![(1, 5, 0), (2, 20000, 1), (3, 20001, 1), (4, -9745, 2)]
+        );
         assert_eq!(pos, more.len());
         assert_eq!(creative_content_append(&[0x05], &groups, &[]), None);
     }
@@ -1806,16 +2323,24 @@ mod creative_tests {
     /// Le menu créatif relevé perd les objets désignés, reste lisible, et rien d'autre ne bouge.
     #[test]
     fn the_creative_menu_can_lose_items() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/2225/packets/creative_content.bin");
-        let Ok(body) = std::fs::read(path) else { return };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/2225/packets/creative_content.bin");
+        let Ok(body) = std::fs::read(path) else {
+            return;
+        };
         // (-1160 : l'escalier de laine cyan, dans la liste des objets du jeu)
-        let less = creative_content_without(&body, &|id, _| id == -1160).expect("l'escalier de laine cyan est dans le menu");
+        let less = creative_content_without(&body, &|id, _| id == -1160)
+            .expect("l'escalier de laine cyan est dans le menu");
         assert!(less.len() < body.len());
         // Relu : plus rien à retirer, et un objet de moins exactement
         assert!(creative_content_without(&less, &|id, _| id == -1160).is_none());
         let count = |menu: &[u8]| {
             let seen = std::cell::Cell::new(0);
-            assert!(creative_content_without(menu, &|_, _| { seen.set(seen.get() + 1); false }).is_none());
+            assert!(creative_content_without(menu, &|_, _| {
+                seen.set(seen.get() + 1);
+                false
+            })
+            .is_none());
             seen.get()
         };
         assert_eq!(count(&less) + 1, count(&body));
@@ -1831,20 +2356,47 @@ mod creative_tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].id, -19);
         assert_eq!(r[0].created.as_deref(), Some("minecraft:sand"));
-        assert_eq!(r[0].actions[0], StackAction::CraftCreative { creative_id: 626 });
+        assert_eq!(
+            r[0].actions[0],
+            StackAction::CraftCreative { creative_id: 626 }
+        );
         assert_eq!(r[0].actions[1], StackAction::Results);
         assert_eq!(
             r[0].actions[2],
-            StackAction::Place { count: 64, from: SlotRef { container: 60, slot: 50, net_id: -19, dynamic: None }, to: SlotRef { container: 12, slot: 0, net_id: 0, dynamic: None } }
+            StackAction::Place {
+                count: 64,
+                from: SlotRef {
+                    container: 60,
+                    slot: 50,
+                    net_id: -19,
+                    dynamic: None
+                },
+                to: SlotRef {
+                    container: 12,
+                    slot: 0,
+                    net_id: 0,
+                    dynamic: None
+                }
+            }
         );
         // Clic simple sur la bedrock : prise au curseur
         let bedrock = unhex("011d030c0ed307011214010101116d696e6563726166743a626564726f636b000100fbf9b1ad0f0a00000000000000000000010000403c0032f1ffffff3b00000000000000ffffffff");
         let r = read_stack_requests(&bedrock).unwrap();
         assert_eq!(r[0].created.as_deref(), Some("minecraft:bedrock"));
-        assert!(matches!(r[0].actions[2], StackAction::Take { count: 64, to: SlotRef { container: 59, .. }, .. }));
+        assert!(matches!(
+            r[0].actions[2],
+            StackAction::Take {
+                count: 64,
+                to: SlotRef { container: 59, .. },
+                ..
+            }
+        ));
         // Objet dont l'entier après le nom vaut 2
         let cluster = unhex("0109030c0ec7060112140101011a6d696e6563726166743a616d6574687973745f636c757374657202010082f98cb60c0a00000000000000000000010101403c0032fbffffff0c00000000000000ffffffff");
-        assert_eq!(read_stack_requests(&cluster).unwrap()[0].created.as_deref(), Some("minecraft:amethyst_cluster"));
+        assert_eq!(
+            read_stack_requests(&cluster).unwrap()[0].created.as_deref(),
+            Some("minecraft:amethyst_cluster")
+        );
     }
 }
 
@@ -1855,7 +2407,10 @@ mod grouped_request_tests {
     /// « Tout ramasser » dans un coffre : 27 demandes dans un seul paquet (relevé du jeu 1.26.65).
     #[test]
     fn many_requests_in_one_packet_are_read() {
-        let one: [u8; 25] = [0xe5, 0x02, 1, 0, 0, 2, 7, 0, 0x19, 0x3a, 0xca, 0x9a, 0x3b, 0x3b, 0, 0, 0x3b, 0xca, 0x9a, 0x3b, 0, 0xff, 0xff, 0xff, 0xff];
+        let one: [u8; 25] = [
+            0xe5, 0x02, 1, 0, 0, 2, 7, 0, 0x19, 0x3a, 0xca, 0x9a, 0x3b, 0x3b, 0, 0, 0x3b, 0xca,
+            0x9a, 0x3b, 0, 0xff, 0xff, 0xff, 0xff,
+        ];
         let mut body = vec![27u8];
         for _ in 0..27 {
             body.extend_from_slice(&one);
@@ -1995,16 +2550,30 @@ mod key_drop_tests {
     fn key_drop_sent_by_the_real_game_is_read() {
         // Q avec 60 blocs en main (case 0), relevé dans le journal du serveur avec le jeu 1.26.63
         let h = "a71201011d010000020001000000b8fb3c0000008ded8cdc050a00000000000000000000b8fb3b0000008ded8cdc050a0000000000000000000002000100000000000000000000b8fb010000008ded8cdc050a00000000000000000000";
-        let body: Vec<u8> = (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect();
+        let body: Vec<u8> = (0..h.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+            .collect();
         let id = i16::from_le_bytes([0xb8, 0xfb]);
-        assert_eq!(read_world_drop(&body), Some(WorldDrop { id, count: 1, slot: Some(0) }));
+        assert_eq!(
+            read_world_drop(&body),
+            Some(WorldDrop {
+                id,
+                count: 1,
+                slot: Some(0)
+            })
+        );
         // Ce n'est ni un coup porté ni un bloc posé
         assert!(crate::bedrock::read_attack(&body).is_none());
     }
 
     #[test]
     fn key_drop_is_read_whatever_the_empty_item_looks_like() {
-        let want = WorldDrop { id: 5, count: 1, slot: Some(3) };
+        let want = WorldDrop {
+            id: 5,
+            count: 1,
+            slot: Some(3),
+        };
         assert_eq!(read_world_drop(&packet(&item(0, 0))), Some(want));
         assert_eq!(read_world_drop(&packet(&[0, 0])), Some(want));
         // Un coup porté (type 3) n'est pas un lâcher
@@ -2018,7 +2587,10 @@ mod key_drop_tests {
 mod bucket_transactions {
     use super::*;
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     /// Seau utilisé (paquets relevés en jeu, 1.26.65) : la transaction commence par des

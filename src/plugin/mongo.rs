@@ -49,7 +49,8 @@ impl Doc {
     }
     fn text(mut self, key: &str, v: &str) -> Doc {
         self.key(0x02, key);
-        self.0.extend_from_slice(&(v.len() as i32 + 1).to_le_bytes());
+        self.0
+            .extend_from_slice(&(v.len() as i32 + 1).to_le_bytes());
         self.0.extend_from_slice(v.as_bytes());
         self.0.push(0);
         self
@@ -91,7 +92,10 @@ pub fn field<'a>(doc: &'a [u8], wanted: &str) -> Option<(u8, &'a [u8])> {
         let end = at + doc[at..].iter().position(|b| *b == 0)?;
         let key = &doc[at..end];
         at = end + 1;
-        let int = |at: usize| doc.get(at..at + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap()) as usize);
+        let int = |at: usize| {
+            doc.get(at..at + 4)
+                .map(|b| i32::from_le_bytes(b.try_into().unwrap()) as usize)
+        };
         let size = match kind {
             0x01 | 0x09 | 0x11 | 0x12 => 8,
             0x02 | 0x0d | 0x0e => 4 + int(at)?,
@@ -132,7 +136,8 @@ fn number_field(doc: &[u8], key: &str) -> Option<f64> {
 
 /// Erreur d'une réponse dont « ok » n'est pas 1.
 fn refusal(reply: &[u8]) -> Option<String> {
-    (number_field(reply, "ok") != Some(1.0)).then(|| text_field(reply, "errmsg").unwrap_or_else(|| "commande refusée".into()))
+    (number_field(reply, "ok") != Some(1.0))
+        .then(|| text_field(reply, "errmsg").unwrap_or_else(|| "commande refusée".into()))
 }
 
 /// Les trois messages d'une identification SCRAM, côté client.
@@ -149,48 +154,100 @@ impl Scram {
         let name = user.replace('=', "=3D").replace(',', "=2C");
         let first_bare = format!("n={name},r={nonce}");
         // (SCRAM-SHA-1 de MongoDB : le mot de passe est d'abord mêlé au nom, à l'ancienne)
-        let password = if sha256 { password.to_string() } else { md5(format!("{user}:mongo:{password}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect() };
+        let password = if sha256 {
+            password.to_string()
+        } else {
+            md5(format!("{user}:mongo:{password}").as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
         let first = format!("n,,{first_bare}");
-        (Scram { sha256, first_bare, nonce: nonce.to_string(), password, server_signature: Vec::new() }, first)
+        (
+            Scram {
+                sha256,
+                first_bare,
+                nonce: nonce.to_string(),
+                password,
+                server_signature: Vec::new(),
+            },
+            first,
+        )
     }
 
     /// Réponse au premier message du serveur (« r=…,s=…,i=… ») : la preuve du mot de passe.
     pub fn answer(&mut self, server_first: &str) -> Result<String, String> {
         let part = |key: &str| server_first.split(',').find_map(|p| p.strip_prefix(key));
-        let (Some(nonce), Some(salt), Some(rounds)) = (part("r="), part("s=").and_then(base64_decode), part("i=").and_then(|i| i.parse::<u32>().ok())) else {
+        let (Some(nonce), Some(salt), Some(rounds)) = (
+            part("r="),
+            part("s=").and_then(base64_decode),
+            part("i=").and_then(|i| i.parse::<u32>().ok()),
+        ) else {
             return Err("réponse d'identification illisible".into());
         };
-        if !nonce.starts_with(&self.nonce) || nonce.len() <= self.nonce.len() || !(1..=1_000_000).contains(&rounds) {
+        if !nonce.starts_with(&self.nonce)
+            || nonce.len() <= self.nonce.len()
+            || !(1..=1_000_000).contains(&rounds)
+        {
             return Err("réponse d'identification incohérente".into());
         }
-        let hash: Box<dyn Fn(&[u8]) -> Vec<u8>> = if self.sha256 { Box::new(|d| sha256(d).to_vec()) } else { Box::new(|d| sha1(d).to_vec()) };
+        let hash: Box<dyn Fn(&[u8]) -> Vec<u8>> = if self.sha256 {
+            Box::new(|d| sha256(d).to_vec())
+        } else {
+            Box::new(|d| sha1(d).to_vec())
+        };
         let salted = pbkdf2(&*hash, self.password.as_bytes(), &salt, rounds);
         let client_key = hmac(&*hash, &salted, b"Client Key");
         let without_proof = format!("c=biws,r={nonce}");
         let message = format!("{},{server_first},{without_proof}", self.first_bare);
         let signature = hmac(&*hash, &hash(&client_key), message.as_bytes());
-        let proof: Vec<u8> = client_key.iter().zip(&signature).map(|(a, b)| a ^ b).collect();
-        self.server_signature = hmac(&*hash, &hmac(&*hash, &salted, b"Server Key"), message.as_bytes());
-        Ok(format!("{without_proof},p={}", base64_encode(&proof, false, true)))
+        let proof: Vec<u8> = client_key
+            .iter()
+            .zip(&signature)
+            .map(|(a, b)| a ^ b)
+            .collect();
+        self.server_signature = hmac(
+            &*hash,
+            &hmac(&*hash, &salted, b"Server Key"),
+            message.as_bytes(),
+        );
+        Ok(format!(
+            "{without_proof},p={}",
+            base64_encode(&proof, false, true)
+        ))
     }
 
     /// Le dernier message du serveur (« v=… ») prouve qu'il connaît lui aussi le mot de passe.
     pub fn check(&self, server_final: &str) -> bool {
-        server_final.split(',').find_map(|p| p.strip_prefix("v=")).and_then(base64_decode).map(|v| v == self.server_signature).unwrap_or(false)
+        server_final
+            .split(',')
+            .find_map(|p| p.strip_prefix("v="))
+            .and_then(base64_decode)
+            .map(|v| v == self.server_signature)
+            .unwrap_or(false)
     }
 }
 
 impl Conn {
     pub fn connect(cfg: Config) -> Result<Conn, String> {
-        let mut conn = Conn { stream: None, request: 0, cfg };
+        let mut conn = Conn {
+            stream: None,
+            request: 0,
+            cfg,
+        };
         conn.open()?;
         Ok(conn)
     }
 
     fn open(&mut self) -> Result<(), String> {
         let target = format!("{}:{}", self.cfg.host, self.cfg.port);
-        let addr = (self.cfg.host.as_str(), self.cfg.port).to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| format!("adresse introuvable : {target}"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| format!("connexion à {target} impossible : {e}"))?;
+        let addr = (self.cfg.host.as_str(), self.cfg.port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut a| a.next())
+            .ok_or_else(|| format!("adresse introuvable : {target}"))?;
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+            .map_err(|e| format!("connexion à {target} impossible : {e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_nodelay(true);
@@ -206,7 +263,10 @@ impl Conn {
     /// la connexion est tombée avant toute réponse.
     fn exchange(&mut self, command: &[u8]) -> Result<Vec<u8>, (String, bool)> {
         let lost = |e: std::io::Error| (format!("connexion perdue : {e}"), true);
-        let stream = self.stream.as_mut().ok_or_else(|| ("connexion fermée".to_string(), true))?;
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| ("connexion fermée".to_string(), true))?;
         self.request = self.request.wrapping_add(1);
         let mut out = Vec::with_capacity(command.len() + 21);
         out.extend_from_slice(&(command.len() as i32 + 21).to_le_bytes());
@@ -220,7 +280,9 @@ impl Conn {
         let mut head = [0u8; 16];
         stream.read_exact(&mut head).map_err(lost)?;
         let len = i32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
-        if !(21 + 5..=48 * 1024 * 1024).contains(&len) || i32::from_le_bytes(head[12..16].try_into().unwrap()) != 2013 {
+        if !(21 + 5..=48 * 1024 * 1024).contains(&len)
+            || i32::from_le_bytes(head[12..16].try_into().unwrap()) != 2013
+        {
             self.stream = None;
             return Err(("réponse du serveur illisible".into(), false));
         }
@@ -253,12 +315,18 @@ impl Conn {
     }
 
     fn login(&mut self) -> Result<(), String> {
-        let source = if self.cfg.auth_source.is_empty() { "admin".to_string() } else { self.cfg.auth_source.clone() };
+        let source = if self.cfg.auth_source.is_empty() {
+            "admin".to_string()
+        } else {
+            self.cfg.auth_source.clone()
+        };
         let mut hello = Doc::new().int("hello", 1);
         if !self.cfg.user.is_empty() {
             hello = hello.text("saslSupportedMechs", &format!("{source}.{}", self.cfg.user));
         }
-        let reply = self.ask(hello.text("$db", "admin").done()).map_err(|e| format!("ce serveur ne répond pas comme MongoDB (version 3.6 au moins) : {e}"))?;
+        let reply = self.ask(hello.text("$db", "admin").done()).map_err(|e| {
+            format!("ce serveur ne répond pas comme MongoDB (version 3.6 au moins) : {e}")
+        })?;
         if self.cfg.user.is_empty() {
             return Ok(());
         }
@@ -271,10 +339,22 @@ impl Conn {
         if !os_random(&mut raw) {
             return Err("pas d'aléa disponible pour l'identification".into());
         }
-        let (mut scram, first) = Scram::new(sha256, &self.cfg.user, &self.cfg.password, &base64_encode(&raw, false, true));
+        let (mut scram, first) = Scram::new(
+            sha256,
+            &self.cfg.user,
+            &self.cfg.password,
+            &base64_encode(&raw, false, true),
+        );
         let start = Doc::new()
             .int("saslStart", 1)
-            .text("mechanism", if sha256 { "SCRAM-SHA-256" } else { "SCRAM-SHA-1" })
+            .text(
+                "mechanism",
+                if sha256 {
+                    "SCRAM-SHA-256"
+                } else {
+                    "SCRAM-SHA-1"
+                },
+            )
             .binary("payload", first.as_bytes())
             .doc("options", Doc::new().truth("skipEmptyExchange", true))
             .text("$db", &source);
@@ -286,16 +366,37 @@ impl Conn {
         };
         let conversation = number_field(&reply, "conversationId").unwrap_or(1.0) as i32;
         let answer = scram.answer(&payload(&reply)?)?;
-        let mut reply = self.ask(Doc::new().int("saslContinue", 1).int("conversationId", conversation).binary("payload", answer.as_bytes()).text("$db", &source).done()).map_err(refused)?;
+        let mut reply = self
+            .ask(
+                Doc::new()
+                    .int("saslContinue", 1)
+                    .int("conversationId", conversation)
+                    .binary("payload", answer.as_bytes())
+                    .text("$db", &source)
+                    .done(),
+            )
+            .map_err(refused)?;
         if !scram.check(&payload(&reply)?) {
-            return Err("le serveur n'a pas prouvé qu'il connaît le mot de passe : connexion abandonnée".into());
+            return Err(
+                "le serveur n'a pas prouvé qu'il connaît le mot de passe : connexion abandonnée"
+                    .into(),
+            );
         }
         // (un vieux serveur attend encore un message vide avant de conclure)
         for _ in 0..3 {
             if number_field(&reply, "done") == Some(1.0) {
                 return Ok(());
             }
-            reply = self.ask(Doc::new().int("saslContinue", 1).int("conversationId", conversation).binary("payload", b"").text("$db", &source).done()).map_err(refused)?;
+            reply = self
+                .ask(
+                    Doc::new()
+                        .int("saslContinue", 1)
+                        .int("conversationId", conversation)
+                        .binary("payload", b"")
+                        .text("$db", &source)
+                        .done(),
+                )
+                .map_err(refused)?;
         }
         Err("identification interminable".into())
     }
@@ -303,8 +404,11 @@ impl Conn {
     /// Envoie une commande (un document BSON complet, écrit par le préambule Lua) et rend le
     /// document de réponse. Connexion tombée : une nouvelle, et la commande repart une fois.
     pub fn command(&mut self, command: &[u8]) -> Result<Vec<u8>, String> {
-        let declared = command.get(..4).map(|b| i32::from_le_bytes(b.try_into().unwrap()) as usize);
-        if declared != Some(command.len()) || command.len() < 5 || command.len() > 16 * 1024 * 1024 {
+        let declared = command
+            .get(..4)
+            .map(|b| i32::from_le_bytes(b.try_into().unwrap()) as usize);
+        if declared != Some(command.len()) || command.len() < 5 || command.len() > 16 * 1024 * 1024
+        {
             return Err("commande mal formée ou trop grosse (16 Mo au plus)".into());
         }
         if self.stream.is_none() {
@@ -340,7 +444,9 @@ mod tests {
         assert!(!scram.check("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl85G4="));
         // Un serveur qui ne reprend pas notre aléa est refusé
         let (mut other, _) = Scram::new(true, "user", "pencil", "abc");
-        assert!(other.answer("r=xyz123,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").is_err());
+        assert!(other
+            .answer("r=xyz123,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+            .is_err());
     }
 
     /// L'exemple SCRAM-SHA-1 de la même spécification.
@@ -355,11 +461,25 @@ mod tests {
 
     #[test]
     fn documents_are_written_and_read_back() {
-        let doc = Doc::new().int("saslStart", 1).text("mechanism", "SCRAM-SHA-256").binary("payload", b"abc").doc("options", Doc::new().truth("skip", true)).done();
-        assert_eq!(i32::from_le_bytes(doc[..4].try_into().unwrap()) as usize, doc.len());
-        assert_eq!(text_field(&doc, "mechanism").as_deref(), Some("SCRAM-SHA-256"));
+        let doc = Doc::new()
+            .int("saslStart", 1)
+            .text("mechanism", "SCRAM-SHA-256")
+            .binary("payload", b"abc")
+            .doc("options", Doc::new().truth("skip", true))
+            .done();
+        assert_eq!(
+            i32::from_le_bytes(doc[..4].try_into().unwrap()) as usize,
+            doc.len()
+        );
+        assert_eq!(
+            text_field(&doc, "mechanism").as_deref(),
+            Some("SCRAM-SHA-256")
+        );
         assert_eq!(number_field(&doc, "saslStart"), Some(1.0));
-        assert_eq!(field(&doc, "payload").map(|(k, v)| (k, v[5..].to_vec())), Some((0x05, b"abc".to_vec())));
+        assert_eq!(
+            field(&doc, "payload").map(|(k, v)| (k, v[5..].to_vec())),
+            Some((0x05, b"abc".to_vec()))
+        );
         assert!(field(&doc, "absent").is_none() && refusal(&doc).is_some());
         assert!(refusal(&Doc::new().int("ok", 1).done()).is_none());
     }

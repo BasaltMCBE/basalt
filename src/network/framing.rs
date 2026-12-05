@@ -41,7 +41,11 @@ pub struct Reassembler {
 impl Reassembler {
     /// Recompose les messages découpés, sans dépasser `limit` octets.
     pub fn new(limit: usize) -> Reassembler {
-        Reassembler { buf: Vec::new(), expected: None, limit }
+        Reassembler {
+            buf: Vec::new(),
+            expected: None,
+            limit,
+        }
     }
 
     /// Octets déjà reçus d'un message encore incomplet.
@@ -89,7 +93,10 @@ mod tests {
     fn large_message_roundtrip() {
         let message: Vec<u8> = (0..25_001u32).map(|i| (i % 251) as u8).collect();
         let frames = split(&message).unwrap();
-        assert_eq!(frames.iter().map(|f| f[0]).collect::<Vec<_>>(), vec![2, 1, 0]);
+        assert_eq!(
+            frames.iter().map(|f| f[0]).collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
         let mut r = Reassembler::new(1 << 20);
         assert_eq!(r.push(&frames[0]).unwrap(), None);
         assert_eq!(r.push(&frames[1]).unwrap(), None);
@@ -105,7 +112,10 @@ mod tests {
         let mut r = Reassembler::new(10);
         assert!(r.push(&[]).is_err());
         assert!(Reassembler::new(10).push(&[0]).is_err());
-        assert!(Reassembler::new(10).push(&[0; 12]).is_err(), "limite de taille");
+        assert!(
+            Reassembler::new(10).push(&[0; 12]).is_err(),
+            "limite de taille"
+        );
         let mut r = Reassembler::new(100);
         assert_eq!(r.push(&[3, 1]).unwrap(), None);
         assert!(r.push(&[1, 1]).is_err(), "fragment sauté");

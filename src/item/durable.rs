@@ -52,7 +52,10 @@ mod tests {
         let pickaxe = VanillaItems::get("wooden_pickaxe");
         let sword = VanillaItems::get("iron_sword");
         // Une pioche : un cran en minant, deux en frappant ; une épée, l'inverse
-        assert_eq!((pickaxe.wear(Usage::Mine), pickaxe.wear(Usage::Strike)), (1, 2));
+        assert_eq!(
+            (pickaxe.wear(Usage::Mine), pickaxe.wear(Usage::Strike)),
+            (1, 2)
+        );
         assert_eq!((sword.wear(Usage::Mine), sword.wear(Usage::Strike)), (2, 1));
         // 59 utilisations pour une pioche en bois, puis elle casse
         let mut stack = ItemStack::new(1, 1, 0);
@@ -64,7 +67,11 @@ mod tests {
         assert!(stack.is_empty());
         // Un objet ordinaire ne s'use pas
         let mut bread = ItemStack::new(2, 3, 0);
-        assert!(!apply_wear(&mut bread, VanillaItems::get("bread").as_ref(), Usage::Strike));
+        assert!(!apply_wear(
+            &mut bread,
+            VanillaItems::get("bread").as_ref(),
+            Usage::Strike
+        ));
         assert_eq!((bread.count, bread.damage), (3, 0));
     }
 }

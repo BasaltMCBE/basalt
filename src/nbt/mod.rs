@@ -94,17 +94,29 @@ impl<'a> Reader<'a> {
     }
     fn i16(&mut self) -> Option<i16> {
         let b = self.take(2)?;
-        Some(if self.le { i16::from_le_bytes([b[0], b[1]]) } else { i16::from_be_bytes([b[0], b[1]]) })
+        Some(if self.le {
+            i16::from_le_bytes([b[0], b[1]])
+        } else {
+            i16::from_be_bytes([b[0], b[1]])
+        })
     }
     fn i32(&mut self) -> Option<i32> {
         let b = self.take(4)?;
-        Some(if self.le { i32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { i32::from_be_bytes([b[0], b[1], b[2], b[3]]) })
+        Some(if self.le {
+            i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        } else {
+            i32::from_be_bytes([b[0], b[1], b[2], b[3]])
+        })
     }
     fn i64(&mut self) -> Option<i64> {
         let b = self.take(8)?;
         let mut a = [0u8; 8];
         a.copy_from_slice(b);
-        Some(if self.le { i64::from_le_bytes(a) } else { i64::from_be_bytes(a) })
+        Some(if self.le {
+            i64::from_le_bytes(a)
+        } else {
+            i64::from_be_bytes(a)
+        })
     }
     /// Texte précédé de sa longueur sur 2 octets.
     fn string(&mut self) -> Option<String> {
@@ -181,7 +193,12 @@ impl<'a> Reader<'a> {
 
 /// Lit un document NBT grand-boutiste (racine nommée).
 pub fn read_be(data: &[u8]) -> Option<Tag> {
-    let mut r = Reader { d: data, pos: 0, budget: 4_000_000, le: false };
+    let mut r = Reader {
+        d: data,
+        pos: 0,
+        budget: 4_000_000,
+        le: false,
+    };
     let id = r.u8()?;
     r.string()?;
     r.value(id, 0)
@@ -353,7 +370,12 @@ pub fn write_network(tag: &Tag) -> Vec<u8> {
 impl Tag {
     /// Section : `Tag::compound(vec![("Vie", Tag::Float(20.0))])`.
     pub fn compound(entries: Vec<(&str, Tag)>) -> Tag {
-        Tag::Compound(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        Tag::Compound(
+            entries
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        )
     }
 
     /// Liste de sections.
@@ -422,7 +444,11 @@ fn write_be_value(out: &mut Vec<u8>, tag: &Tag) {
         }
         Tag::Str(s) => write_be_name(out, s),
         Tag::List(elem, items) => {
-            out.push(if items.is_empty() { *elem } else { items[0].id() });
+            out.push(if items.is_empty() {
+                *elem
+            } else {
+                items[0].id()
+            });
             out.extend_from_slice(&(items.len() as i32).to_be_bytes());
             for item in items {
                 write_be_value(out, item);
@@ -472,7 +498,11 @@ fn write_le_value(out: &mut Vec<u8>, tag: &Tag) {
         }
         Tag::Str(s) => write_le_name(out, s),
         Tag::List(elem, items) => {
-            out.push(if items.is_empty() { *elem } else { items[0].id() });
+            out.push(if items.is_empty() {
+                *elem
+            } else {
+                items[0].id()
+            });
             out.extend_from_slice(&(items.len() as i32).to_le_bytes());
             for item in items {
                 write_le_value(out, item);
@@ -512,7 +542,12 @@ pub fn write_le(tag: &Tag) -> Vec<u8> {
 /// Lit un document NBT petit-boutiste à partir de `pos`, qui avance jusqu'à sa fin (les
 /// mondes Bedrock en rangent plusieurs à la suite).
 pub fn read_le(data: &[u8], pos: &mut usize) -> Option<Tag> {
-    let mut r = Reader { d: data, pos: *pos, budget: 4_000_000, le: true };
+    let mut r = Reader {
+        d: data,
+        pos: *pos,
+        budget: 4_000_000,
+        le: true,
+    };
     let id = r.u8()?;
     r.string()?;
     let tag = r.value(id, 0)?;
@@ -534,7 +569,11 @@ fn crc32(data: &[u8]) -> u32 {
     for byte in data {
         crc ^= *byte as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -580,8 +619,14 @@ pub fn load_file(path: &std::path::Path) -> Result<Option<Tag>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let raw = if bytes.starts_with(&[0x1f, 0x8b]) { crate::data::gunzip(&bytes, MAX_FILE).map_err(|e| e.to_string())? } else { bytes };
-    read_be(&raw).map(Some).ok_or_else(|| "fichier NBT illisible".to_string())
+    let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
+        crate::data::gunzip(&bytes, MAX_FILE).map_err(|e| e.to_string())?
+    } else {
+        bytes
+    };
+    read_be(&raw)
+        .map(Some)
+        .ok_or_else(|| "fichier NBT illisible".to_string())
 }
 
 #[cfg(test)]
@@ -623,8 +668,18 @@ mod tests {
             ("XpLevel", Tag::Int(12)),
             ("LastPlayed", Tag::Long(1_795_000_000)),
             ("Flag", Tag::Byte(1)),
-            ("Pos", Tag::List(5, vec![Tag::Float(1.5), Tag::Float(-58.0), Tag::Float(7.0)])),
-            ("Inventory", Tag::list_of(vec![Tag::compound(vec![("Slot", Tag::Byte(3)), ("Name", Tag::string("minecraft:stick")), ("Count", Tag::Byte(64))])])),
+            (
+                "Pos",
+                Tag::List(5, vec![Tag::Float(1.5), Tag::Float(-58.0), Tag::Float(7.0)]),
+            ),
+            (
+                "Inventory",
+                Tag::list_of(vec![Tag::compound(vec![
+                    ("Slot", Tag::Byte(3)),
+                    ("Name", Tag::string("minecraft:stick")),
+                    ("Count", Tag::Byte(64)),
+                ])]),
+            ),
             ("Vide", Tag::list_of(vec![])),
             ("Blocks", Tag::IntArray(vec![1, -2, 3, i32::MIN])),
             ("Gros", Tag::ByteArray(vec![7; 200_000])),
@@ -634,7 +689,10 @@ mod tests {
         // Valeur de contrôle connue de gzip
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
         let packed = gzip(&write_be(&doc));
-        assert_eq!(crate::data::gunzip(&packed, 1 << 24).unwrap(), write_be(&doc));
+        assert_eq!(
+            crate::data::gunzip(&packed, 1 << 24).unwrap(),
+            write_be(&doc)
+        );
 
         let dir = std::env::temp_dir().join(format!("basalt-nbt-test-{}", std::process::id()));
         let path = dir.join("essai.nbt");
@@ -642,7 +700,14 @@ mod tests {
         save_file(&path, &doc).unwrap();
         let back = load_file(&path).unwrap().unwrap();
         assert_eq!(back, doc);
-        assert_eq!((back.str_of("Name"), back.get("Health").and_then(|t| t.as_f32()), back.get("XpLevel").and_then(|t| t.as_i64())), (Some("Enzo"), Some(17.5), Some(12)));
+        assert_eq!(
+            (
+                back.str_of("Name"),
+                back.get("Health").and_then(|t| t.as_f32()),
+                back.get("XpLevel").and_then(|t| t.as_i64())
+            ),
+            (Some("Enzo"), Some(17.5), Some(12))
+        );
         // Un fichier non compressé est accepté aussi ; un fichier abîmé est signalé
         std::fs::write(&path, write_be(&doc)).unwrap();
         assert_eq!(load_file(&path).unwrap().unwrap(), doc);

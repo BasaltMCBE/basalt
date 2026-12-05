@@ -190,7 +190,10 @@ mod tests {
         assert_eq!(set_actor_motion(1, (0.0, 0.5, 0.0)).len(), 1 + 12 + 1);
         assert_eq!(death_info("Mort"), vec![4, b'M', b'o', b'r', b't', 0]);
         // PlayerAction « réapparaître » : identifiant, action (zigzag), puis le reste
-        assert_eq!(read_player_action(&[0x01, 0x0e, 0, 0, 0, 0]), Some((1, ACTION_RESPAWN)));
+        assert_eq!(
+            read_player_action(&[0x01, 0x0e, 0, 0, 0, 0]),
+            Some((1, ACTION_RESPAWN))
+        );
     }
 
     #[test]
@@ -203,7 +206,10 @@ mod tests {
         let other = vec![0x00, 0x02, 0x00, 0x07, 0x01];
         assert_eq!(read_attack(&other), None);
         // Coup tel que le jeu 1.26 l'envoie (relevé) : en-tête avec l'indicateur, cible 1, action 2
-        let real = [0x00, 0x00, 0x03, 0x00, 0x01, 0x02, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let real = [
+            0x00, 0x00, 0x03, 0x00, 0x01, 0x02, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00,
+        ];
         let (target, action) = read_attack(&real).unwrap();
         assert_eq!(target, 1);
         assert!(is_attack(action));

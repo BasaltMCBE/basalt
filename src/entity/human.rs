@@ -17,12 +17,21 @@ pub const MAX_XP_LEVEL: i32 = 24_791;
 impl Human {
     /// Joueur en pleine forme, sans expérience.
     pub fn new(name_tag: &str) -> Human {
-        Human { living: Living::new(name_tag, 20.0), food: 20.0, xp_level: 0, xp_progress: 0.0 }
+        Human {
+            living: Living::new(name_tag, 20.0),
+            food: 20.0,
+            xp_level: 0,
+            xp_progress: 0.0,
+        }
     }
 
     /// Faim, de 0 à 20 (une valeur invalide remet 20).
     pub fn set_food(&mut self, value: f32) {
-        self.food = if value.is_finite() { value.clamp(0.0, 20.0) } else { 20.0 };
+        self.food = if value.is_finite() {
+            value.clamp(0.0, 20.0)
+        } else {
+            20.0
+        };
     }
 
     /// Niveau d'expérience, borné.
@@ -37,7 +46,11 @@ impl Human {
 
     /// Progression vers le niveau suivant, de 0 à 1.
     pub fn set_xp_progress(&mut self, value: f32) {
-        self.xp_progress = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+        self.xp_progress = if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     /// Corrige des valeurs impossibles (lues dans un fichier abîmé, par exemple).

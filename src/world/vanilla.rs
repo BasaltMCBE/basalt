@@ -46,7 +46,11 @@ impl Octaves {
         let mut layers = Vec::new();
         for (i, a) in amps.iter().enumerate() {
             if *a != 0.0 {
-                layers.push((Perlin::new(mix(seed, i as i64, first as i64, salt)), 2f64.powi(first + i as i32), amplitude * a));
+                layers.push((
+                    Perlin::new(mix(seed, i as i64, first as i64, salt)),
+                    2f64.powi(first + i as i32),
+                    amplitude * a,
+                ));
             }
             amplitude *= 0.5;
         }
@@ -55,7 +59,10 @@ impl Octaves {
 
     /// Somme des octaves en ce point.
     fn sample(&self, x: f64, y: f64, z: f64) -> f64 {
-        self.layers.iter().map(|(p, f, a)| p.noise3(x * f, y * f, z * f) * a).sum()
+        self.layers
+            .iter()
+            .map(|(p, f, a)| p.noise3(x * f, y * f, z * f) * a)
+            .sum()
     }
 }
 
@@ -69,10 +76,19 @@ struct Normal {
 impl Normal {
     /// Deux séries d'octaves décalées, mélangées (comme NormalNoise du jeu).
     fn new(seed: u64, salt: u64, first: i32, amps: &[f64]) -> Normal {
-        let nonzero: Vec<usize> = amps.iter().enumerate().filter(|(_, a)| **a != 0.0).map(|(i, _)| i).collect();
+        let nonzero: Vec<usize> = amps
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a != 0.0)
+            .map(|(i, _)| i)
+            .collect();
         let span = (nonzero.last().unwrap_or(&0) - nonzero.first().unwrap_or(&0)) as f64;
         let deviation = 0.1 * (1.0 + 1.0 / (span + 1.0));
-        Normal { a: Octaves::new(seed, salt * 2, first, amps), b: Octaves::new(seed, salt * 2 + 1, first, amps), factor: (1.0 / 6.0) / deviation }
+        Normal {
+            a: Octaves::new(seed, salt * 2, first, amps),
+            b: Octaves::new(seed, salt * 2 + 1, first, amps),
+            factor: (1.0 / 6.0) / deviation,
+        }
     }
 
     /// Valeur du bruit en ce point.
@@ -152,17 +168,50 @@ impl B {
 
     /// Biome sec : il n'y pleut jamais.
     pub fn rainless(self) -> bool {
-        matches!(self, B::Desert | B::Savanna | B::SavannaPlateau | B::WindsweptSavanna | B::Badlands | B::WoodedBadlands | B::ErodedBadlands)
+        matches!(
+            self,
+            B::Desert
+                | B::Savanna
+                | B::SavannaPlateau
+                | B::WindsweptSavanna
+                | B::Badlands
+                | B::WoodedBadlands
+                | B::ErodedBadlands
+        )
     }
 
     /// Biome où il neige (couche de neige au sol, eau gelée en surface).
     pub fn snowy(self) -> bool {
-        matches!(self, B::SnowyPlains | B::SnowyTaiga | B::IceSpikes | B::SnowyBeach | B::Grove | B::SnowySlopes | B::JaggedPeaks | B::FrozenPeaks | B::FrozenRiver | B::FrozenOcean | B::DeepFrozenOcean)
+        matches!(
+            self,
+            B::SnowyPlains
+                | B::SnowyTaiga
+                | B::IceSpikes
+                | B::SnowyBeach
+                | B::Grove
+                | B::SnowySlopes
+                | B::JaggedPeaks
+                | B::FrozenPeaks
+                | B::FrozenRiver
+                | B::FrozenOcean
+                | B::DeepFrozenOcean
+        )
     }
 
     /// Biomes océaniques et badlands (règles de surface particulières).
     pub(super) fn ocean(self) -> bool {
-        matches!(self, B::Ocean | B::DeepOcean | B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean | B::ColdOcean | B::DeepColdOcean | B::FrozenOcean | B::DeepFrozenOcean)
+        matches!(
+            self,
+            B::Ocean
+                | B::DeepOcean
+                | B::WarmOcean
+                | B::LukewarmOcean
+                | B::DeepLukewarmOcean
+                | B::ColdOcean
+                | B::DeepColdOcean
+                | B::FrozenOcean
+                | B::DeepFrozenOcean
+        )
     }
 
     fn badlands(self) -> bool {
@@ -343,41 +392,143 @@ fn erosion_index(e: f64) -> usize {
 }
 
 const OCEANS: [[B; 5]; 2] = [
-    [B::DeepFrozenOcean, B::DeepColdOcean, B::DeepOcean, B::DeepLukewarmOcean, B::WarmOcean],
-    [B::FrozenOcean, B::ColdOcean, B::Ocean, B::LukewarmOcean, B::WarmOcean],
+    [
+        B::DeepFrozenOcean,
+        B::DeepColdOcean,
+        B::DeepOcean,
+        B::DeepLukewarmOcean,
+        B::WarmOcean,
+    ],
+    [
+        B::FrozenOcean,
+        B::ColdOcean,
+        B::Ocean,
+        B::LukewarmOcean,
+        B::WarmOcean,
+    ],
 ];
 const MIDDLE: [[B; 5]; 5] = [
-    [B::SnowyPlains, B::SnowyPlains, B::SnowyPlains, B::SnowyTaiga, B::Taiga],
-    [B::Plains, B::Plains, B::Forest, B::Taiga, B::OldGrowthSpruceTaiga],
-    [B::FlowerForest, B::Plains, B::Forest, B::BirchForest, B::DarkForest],
+    [
+        B::SnowyPlains,
+        B::SnowyPlains,
+        B::SnowyPlains,
+        B::SnowyTaiga,
+        B::Taiga,
+    ],
+    [
+        B::Plains,
+        B::Plains,
+        B::Forest,
+        B::Taiga,
+        B::OldGrowthSpruceTaiga,
+    ],
+    [
+        B::FlowerForest,
+        B::Plains,
+        B::Forest,
+        B::BirchForest,
+        B::DarkForest,
+    ],
     [B::Savanna, B::Savanna, B::Forest, B::Jungle, B::Jungle],
     [B::Desert, B::Desert, B::Desert, B::Desert, B::Desert],
 ];
 const MIDDLE_VARIANT: [[Option<B>; 5]; 5] = [
     [Some(B::IceSpikes), None, Some(B::SnowyTaiga), None, None],
     [None, None, None, None, Some(B::OldGrowthPineTaiga)],
-    [Some(B::SunflowerPlains), None, None, Some(B::OldGrowthBirchForest), Some(B::PaleGarden)],
-    [None, None, Some(B::Plains), Some(B::SparseJungle), Some(B::BambooJungle)],
+    [
+        Some(B::SunflowerPlains),
+        None,
+        None,
+        Some(B::OldGrowthBirchForest),
+        Some(B::PaleGarden),
+    ],
+    [
+        None,
+        None,
+        Some(B::Plains),
+        Some(B::SparseJungle),
+        Some(B::BambooJungle),
+    ],
     [None, None, None, None, None],
 ];
 const PLATEAU: [[B; 5]; 5] = [
-    [B::SnowyPlains, B::SnowyPlains, B::SnowyPlains, B::SnowyTaiga, B::SnowyTaiga],
-    [B::Meadow, B::Meadow, B::Forest, B::Taiga, B::OldGrowthSpruceTaiga],
+    [
+        B::SnowyPlains,
+        B::SnowyPlains,
+        B::SnowyPlains,
+        B::SnowyTaiga,
+        B::SnowyTaiga,
+    ],
+    [
+        B::Meadow,
+        B::Meadow,
+        B::Forest,
+        B::Taiga,
+        B::OldGrowthSpruceTaiga,
+    ],
     [B::Meadow, B::Meadow, B::Meadow, B::Meadow, B::DarkForest],
-    [B::SavannaPlateau, B::SavannaPlateau, B::Forest, B::Forest, B::Jungle],
-    [B::Badlands, B::Badlands, B::Badlands, B::WoodedBadlands, B::WoodedBadlands],
+    [
+        B::SavannaPlateau,
+        B::SavannaPlateau,
+        B::Forest,
+        B::Forest,
+        B::Jungle,
+    ],
+    [
+        B::Badlands,
+        B::Badlands,
+        B::Badlands,
+        B::WoodedBadlands,
+        B::WoodedBadlands,
+    ],
 ];
 const PLATEAU_VARIANT: [[Option<B>; 5]; 5] = [
     [Some(B::IceSpikes), None, None, None, None],
-    [Some(B::CherryGrove), None, Some(B::Meadow), Some(B::Meadow), Some(B::OldGrowthPineTaiga)],
-    [Some(B::CherryGrove), Some(B::CherryGrove), Some(B::Forest), Some(B::BirchForest), None],
+    [
+        Some(B::CherryGrove),
+        None,
+        Some(B::Meadow),
+        Some(B::Meadow),
+        Some(B::OldGrowthPineTaiga),
+    ],
+    [
+        Some(B::CherryGrove),
+        Some(B::CherryGrove),
+        Some(B::Forest),
+        Some(B::BirchForest),
+        None,
+    ],
     [None, None, None, None, None],
-    [Some(B::ErodedBadlands), Some(B::ErodedBadlands), None, None, None],
+    [
+        Some(B::ErodedBadlands),
+        Some(B::ErodedBadlands),
+        None,
+        None,
+        None,
+    ],
 ];
 const SHATTERED: [[Option<B>; 5]; 5] = [
-    [Some(B::WindsweptGravellyHills), Some(B::WindsweptGravellyHills), Some(B::WindsweptHills), Some(B::WindsweptForest), Some(B::WindsweptForest)],
-    [Some(B::WindsweptGravellyHills), Some(B::WindsweptGravellyHills), Some(B::WindsweptHills), Some(B::WindsweptForest), Some(B::WindsweptForest)],
-    [Some(B::WindsweptHills), Some(B::WindsweptHills), Some(B::WindsweptHills), Some(B::WindsweptForest), Some(B::WindsweptForest)],
+    [
+        Some(B::WindsweptGravellyHills),
+        Some(B::WindsweptGravellyHills),
+        Some(B::WindsweptHills),
+        Some(B::WindsweptForest),
+        Some(B::WindsweptForest),
+    ],
+    [
+        Some(B::WindsweptGravellyHills),
+        Some(B::WindsweptGravellyHills),
+        Some(B::WindsweptHills),
+        Some(B::WindsweptForest),
+        Some(B::WindsweptForest),
+    ],
+    [
+        Some(B::WindsweptHills),
+        Some(B::WindsweptHills),
+        Some(B::WindsweptHills),
+        Some(B::WindsweptForest),
+        Some(B::WindsweptForest),
+    ],
     [None, None, None, None, None],
     [None, None, None, None, None],
 ];
@@ -405,7 +556,17 @@ fn surface_biome(c: &Climate) -> B {
             MIDDLE[t][h]
         }
     };
-    let badlands = || if h < 2 { if weird { B::ErodedBadlands } else { B::Badlands } } else { B::WoodedBadlands };
+    let badlands = || {
+        if h < 2 {
+            if weird {
+                B::ErodedBadlands
+            } else {
+                B::Badlands
+            }
+        } else {
+            B::WoodedBadlands
+        }
+    };
     // Terres chaudes et sèches, loin des côtes, peu érodées : badlands plutôt que désert
     let middle_or_badlands = || if t == 4 { badlands() } else { middle() };
     let plateau = || {
@@ -427,7 +588,15 @@ fn surface_biome(c: &Climate) -> B {
         3 => B::StonyPeaks,
         _ => badlands(),
     };
-    let slope = || if t >= 3 { plateau() } else if h <= 1 { B::SnowySlopes } else { B::Grove };
+    let slope = || {
+        if t >= 3 {
+            plateau()
+        } else if h <= 1 {
+            B::SnowySlopes
+        } else {
+            B::Grove
+        }
+    };
     let beach = || match t {
         0 => B::SnowyBeach,
         4 => B::Desert,
@@ -681,7 +850,12 @@ impl Vanilla {
             seed,
             temperature: Normal::new(seed, 1, -10, &[1.5, 0.0, 1.0, 0.0, 0.0, 0.0]),
             humidity: Normal::new(seed, 2, -8, &[1.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
-            continentalness: Normal::new(seed, 3, -9, &[1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0]),
+            continentalness: Normal::new(
+                seed,
+                3,
+                -9,
+                &[1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0],
+            ),
             erosion: Normal::new(seed, 4, -9, &[1.0, 1.0, 0.0, 1.0, 1.0]),
             weirdness: Normal::new(seed, 5, -7, &[1.0, 2.0, 1.0, 0.0, 0.0, 0.0]),
             shift: Normal::new(seed, 6, -3, &[1.0, 1.0, 1.0, 0.0]),
@@ -730,7 +904,8 @@ impl Vanilla {
     /// Climat à un coin de la grille du relief (x et z multiples de CELL_W), en cache.
     fn grid_climate(&self, x: i32, z: i32) -> Climate {
         let key = self.seed;
-        let slot = ((x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) as u32 as usize) & ((1 << 13) - 1);
+        let slot = ((x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) as u32 as usize)
+            & ((1 << 13) - 1);
         if let Some(c) = GRID_CLIMATE.with(|g| match g.borrow()[slot] {
             Some((s, gx, gz, c)) if s == key && gx == x && gz == z => Some(c),
             _ => None,
@@ -746,7 +921,10 @@ impl Vanilla {
     /// la grille (identique au bit près à celui de `generate`).
     fn blended_climate(&self, x: i32, z: i32) -> Climate {
         let (gx, gz) = (x.div_euclid(CELL_W) * CELL_W, z.div_euclid(CELL_W) * CELL_W);
-        let (fx, fz) = ((x - gx) as f64 / CELL_W as f64, (z - gz) as f64 / CELL_W as f64);
+        let (fx, fz) = (
+            (x - gx) as f64 / CELL_W as f64,
+            (z - gz) as f64 / CELL_W as f64,
+        );
         blend(
             &self.grid_climate(gx, gz),
             &self.grid_climate(gx, gz + CELL_W),
@@ -779,11 +957,45 @@ impl Vanilla {
         let e = c.erosion;
         let pv = c.peaks_valleys();
         // Hauteur de base selon la distance à la côte
-        let base = spline(cont, &[(-1.2, 30.0), (-1.05, 42.0), (-0.455, 34.0), (-0.42, 44.0), (-0.19, 50.0), (-0.16, 61.0), (-0.11, 64.0), (0.03, 66.0), (0.3, 72.0), (0.6, 80.0), (1.0, 86.0)]);
+        let base = spline(
+            cont,
+            &[
+                (-1.2, 30.0),
+                (-1.05, 42.0),
+                (-0.455, 34.0),
+                (-0.42, 44.0),
+                (-0.19, 50.0),
+                (-0.16, 61.0),
+                (-0.11, 64.0),
+                (0.03, 66.0),
+                (0.3, 72.0),
+                (0.6, 80.0),
+                (1.0, 86.0),
+            ],
+        );
         let inland = spline(cont, &[(-0.2, 0.0), (-0.11, 0.25), (0.03, 0.6), (0.3, 1.0)]);
         // Montagnes : peu d'érosion et pics hauts, loin des côtes
-        let rugged = spline(e, &[(-0.8, 1.0), (-0.375, 0.65), (-0.2225, 0.3), (0.05, 0.12), (0.45, 0.0)]);
-        let peaks = spline(pv, &[(-1.0, -0.6), (-0.85, -0.45), (-0.6, -0.05), (0.2, 0.25), (0.7, 0.75), (1.0, 1.0)]);
+        let rugged = spline(
+            e,
+            &[
+                (-0.8, 1.0),
+                (-0.375, 0.65),
+                (-0.2225, 0.3),
+                (0.05, 0.12),
+                (0.45, 0.0),
+            ],
+        );
+        let peaks = spline(
+            pv,
+            &[
+                (-1.0, -0.6),
+                (-0.85, -0.45),
+                (-0.6, -0.05),
+                (0.2, 0.25),
+                (0.7, 0.75),
+                (1.0, 1.0),
+            ],
+        );
         let mut height = base + inland * (peaks * (8.0 + rugged * 150.0) + rugged * 25.0);
         // Vallées : rivières creusées juste sous le niveau de la mer
         if pv < -0.6 && cont > -0.19 {
@@ -795,15 +1007,35 @@ impl Vanilla {
         }
         // Plateaux : terres loin des côtes et moyennement érodées
         if cont > 0.3 && (-0.375..0.05).contains(&e) && pv > -0.6 {
-            height += 20.0 * spline(cont, &[(0.3, 0.0), (0.6, 1.0)]) * spline(e, &[(-0.375, 1.0), (0.05, 0.0)]);
+            height += 20.0
+                * spline(cont, &[(0.3, 0.0), (0.6, 1.0)])
+                * spline(e, &[(-0.375, 1.0), (0.05, 0.0)]);
         }
         // Marais : très érodé, tout près du niveau de la mer
         if e > 0.55 && cont > -0.11 {
-            height = lerp(spline(e, &[(0.55, 0.0), (0.7, 1.0)]), height, SEA_LEVEL as f64 + 0.5);
+            height = lerp(
+                spline(e, &[(0.55, 0.0), (0.7, 1.0)]),
+                height,
+                SEA_LEVEL as f64 + 0.5,
+            );
         }
         let factor = 2.0 + 5.0 * (1.0 - rugged * inland);
-        let jagged = if pv > 0.4 && rugged > 0.6 { (pv - 0.4) * rugged * 30.0 * self.jagged.sample(x as f64 * 1500.0 / 4096.0, 0.0, z as f64 * 1500.0 / 4096.0).abs() } else { 0.0 };
-        Shape { height: height.clamp((MIN_Y + 8) as f64, (MAX_Y - 30) as f64), factor, jagged }
+        let jagged = if pv > 0.4 && rugged > 0.6 {
+            (pv - 0.4)
+                * rugged
+                * 30.0
+                * self
+                    .jagged
+                    .sample(x as f64 * 1500.0 / 4096.0, 0.0, z as f64 * 1500.0 / 4096.0)
+                    .abs()
+        } else {
+            0.0
+        };
+        Shape {
+            height: height.clamp((MIN_Y + 8) as f64, (MAX_Y - 30) as f64),
+            factor,
+            jagged,
+        }
     }
 
     /// Densité du relief (positive : plein), sans les grottes.
@@ -830,7 +1062,13 @@ impl Vanilla {
         if top < SEA_LEVEL + 3 {
             return false;
         }
-        [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)].iter().any(|(dx, dz)| [1, 3, 6].iter().any(|d| self.caves(x + dx, top - d, z + dz, *d as f64) < 0.04))
+        [(0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)]
+            .iter()
+            .any(|(dx, dz)| {
+                [1, 3, 6]
+                    .iter()
+                    .any(|d| self.caves(x + dx, top - d, z + dz, *d as f64) < 0.04)
+            })
     }
 
     /// Valeur des grottes (négative : vide). `depth` : profondeur sous le relief prévu.
@@ -847,7 +1085,11 @@ impl Vanilla {
         let mouth = ((8.0 - depth) / 8.0).clamp(0.0, 1.0) * 0.12;
         // (un grain plus fin par-dessus : sans lui, les parois sont des pentes trop régulières)
         let rough = self.noodle_a.sample(fx * 7.0, fy * 5.0, fz * 7.0) * 0.07;
-        let entrance = ENTRANCE_BIAS + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75) + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3 + rough + mouth;
+        let entrance = ENTRANCE_BIAS
+            + self.entrances.sample(fx * 0.75, fy * 0.5, fz * 0.75)
+            + ((30.0 - fy) / 40.0).clamp(0.0, 1.0) * 0.3
+            + rough
+            + mouth;
         open = open.min(entrance);
         // Grandes cavités (« fromage »), seulement en profondeur
         if depth > 10.0 {
@@ -857,8 +1099,12 @@ impl Vanilla {
         // Galeries (« spaghettis ») : là où deux bruits passent tous deux par zéro. Près de la
         // surface, seulement là où le bruit des entrées le permet.
         let rarity = 0.75 + self.spaghetti_rarity.sample(fx * 2.0, fy, fz * 2.0).abs() * 0.5;
-        let a = self.spaghetti_a.sample(fx / rarity, fy / rarity, fz / rarity);
-        let b = self.spaghetti_b.sample(fx / rarity, fy / rarity, fz / rarity);
+        let a = self
+            .spaghetti_a
+            .sample(fx / rarity, fy / rarity, fz / rarity);
+        let b = self
+            .spaghetti_b
+            .sample(fx / rarity, fy / rarity, fz / rarity);
         let spaghetti = a.abs().max(b.abs()) - 0.085;
         if depth > 8.0 || self.entrances.sample(fx, fy, fz) > 0.1 {
             open = open.min(spaghetti);
@@ -866,7 +1112,12 @@ impl Vanilla {
         // (les deux blocs sous la surface ne s'ouvrent que par une entrée ou une galerie)
         // Boyaux étroits (« nouilles »), entre y = -60 et 64
         if (-60..=64).contains(&y) && depth > 8.0 && self.noodle.sample(fx, fy, fz) > 0.0 {
-            let n = self.noodle_a.sample(fx * 2.0, fy * 2.0, fz * 2.0).abs().max(self.noodle_b.sample(fx * 2.0, fy * 2.0, fz * 2.0).abs()) - 0.04;
+            let n = self
+                .noodle_a
+                .sample(fx * 2.0, fy * 2.0, fz * 2.0)
+                .abs()
+                .max(self.noodle_b.sample(fx * 2.0, fy * 2.0, fz * 2.0).abs())
+                - 0.04;
             open = open.min(n);
         }
         open
@@ -897,20 +1148,29 @@ impl Vanilla {
             return self.column_top(x, z);
         }
         let (gx0, gz0) = (x.div_euclid(CELL_W) * CELL_W, z.div_euclid(CELL_W) * CELL_W);
-        let (fx, fz) = ((x - gx0) as f64 / CELL_W as f64, (z - gz0) as f64 / CELL_W as f64);
+        let (fx, fz) = (
+            (x - gx0) as f64 / CELL_W as f64,
+            (z - gz0) as f64 / CELL_W as f64,
+        );
         const OFFSETS: [(i32, i32); 4] = [(0, 0), (CELL_W, 0), (0, CELL_W), (CELL_W, CELL_W)];
         let corners: [Shape; 4] = OFFSETS.map(|(dx, dz)| {
             let (cx, cz) = (gx0 + dx, gz0 + dz);
             self.shape(&self.grid_climate(cx, cz), cx, cz)
         });
-        let top_guess = corners.iter().map(|s| s.height + s.jagged).fold(0.0f64, f64::max) as i32 + 48;
+        let top_guess = corners
+            .iter()
+            .map(|s| s.height + s.jagged)
+            .fold(0.0f64, f64::max) as i32
+            + 48;
         let mut grid: Vec<Option<f64>> = vec![None; GRID_Y];
         let mut density = |gy: usize| -> f64 {
             if let Some(d) = grid[gy] {
                 return d;
             }
             let y = MIN_Y + gy as i32 * CELL_H;
-            let d: [f64; 4] = std::array::from_fn(|k| self.terrain_density(&corners[k], gx0 + OFFSETS[k].0, y, gz0 + OFFSETS[k].1));
+            let d: [f64; 4] = std::array::from_fn(|k| {
+                self.terrain_density(&corners[k], gx0 + OFFSETS[k].0, y, gz0 + OFFSETS[k].1)
+            });
             let v = lerp(fz, lerp(fx, d[0], d[1]), lerp(fx, d[2], d[3]));
             grid[gy] = Some(v);
             v
@@ -929,17 +1189,26 @@ impl Vanilla {
     /// Hauteur du relief naturel d'une colonne, sans l'adaptation autour des structures.
     fn column_top(&self, x: i32, z: i32) -> i32 {
         let (gx0, gz0) = (x.div_euclid(CELL_W) * CELL_W, z.div_euclid(CELL_W) * CELL_W);
-        let (fx, fz) = ((x - gx0) as f64 / CELL_W as f64, (z - gz0) as f64 / CELL_W as f64);
+        let (fx, fz) = (
+            (x - gx0) as f64 / CELL_W as f64,
+            (z - gz0) as f64 / CELL_W as f64,
+        );
         const OFFSETS: [(i32, i32); 4] = [(0, 0), (CELL_W, 0), (0, CELL_W), (CELL_W, CELL_W)];
         let corners: [Shape; 4] = OFFSETS.map(|(dx, dz)| {
             let (cx, cz) = (gx0 + dx, gz0 + dz);
             self.shape(&self.grid_climate(cx, cz), cx, cz)
         });
-        let top_guess = corners.iter().map(|s| s.height + s.jagged).fold(0.0f64, f64::max) as i32 + 48;
+        let top_guess = corners
+            .iter()
+            .map(|s| s.height + s.jagged)
+            .fold(0.0f64, f64::max) as i32
+            + 48;
         let start = (top_guess.min(MAX_Y) - MIN_Y) / CELL_H + 1;
         let density = |gy: i32| {
             let y = MIN_Y + gy * CELL_H;
-            let d: [f64; 4] = std::array::from_fn(|k| self.terrain_density(&corners[k], gx0 + OFFSETS[k].0, y, gz0 + OFFSETS[k].1));
+            let d: [f64; 4] = std::array::from_fn(|k| {
+                self.terrain_density(&corners[k], gx0 + OFFSETS[k].0, y, gz0 + OFFSETS[k].1)
+            });
             lerp(fz, lerp(fx, d[0], d[1]), lerp(fx, d[2], d[3]))
         };
         let mut gy = start.min(GRID_Y as i32 - 1);
@@ -972,7 +1241,18 @@ impl Vanilla {
             for (dx, dz) in ring(r) {
                 let (x, z) = (dx * 16 + 8, dz * 16 + 8);
                 let biome = self.surface_biome_at(x, z);
-                if biome.ocean() || matches!(biome, B::River | B::FrozenRiver | B::JaggedPeaks | B::FrozenPeaks | B::StonyPeaks | B::Swamp | B::MangroveSwamp) {
+                if biome.ocean()
+                    || matches!(
+                        biome,
+                        B::River
+                            | B::FrozenRiver
+                            | B::JaggedPeaks
+                            | B::FrozenPeaks
+                            | B::StonyPeaks
+                            | B::Swamp
+                            | B::MangroveSwamp
+                    )
+                {
                     continue;
                 }
                 let y = self.column_top(x, z);
@@ -993,8 +1273,18 @@ impl Vanilla {
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.air);
 
         // 1. Climat et forme du relief aux coins de la grille (5 × 5 colonnes)
-        let mut shapes = [[Shape { height: 0.0, factor: 1.0, jagged: 0.0 }; 5]; 5];
-        let mut corner_climate = [[Climate { temperature: 0.0, humidity: 0.0, continentalness: 0.0, erosion: 0.0, weirdness: 0.0 }; 5]; 5];
+        let mut shapes = [[Shape {
+            height: 0.0,
+            factor: 1.0,
+            jagged: 0.0,
+        }; 5]; 5];
+        let mut corner_climate = [[Climate {
+            temperature: 0.0,
+            humidity: 0.0,
+            continentalness: 0.0,
+            erosion: 0.0,
+            weirdness: 0.0,
+        }; 5]; 5];
         for (i, row) in shapes.iter_mut().enumerate() {
             for (j, s) in row.iter_mut().enumerate() {
                 let (x, z) = (bx + i as i32 * CELL_W, bz + j as i32 * CELL_W);
@@ -1009,12 +1299,24 @@ impl Vanilla {
         let climate_at = |x: usize, z: usize| -> Climate {
             let (i, j) = (x / 4, z / 4);
             let (fx, fz) = ((x % 4) as f64 / 4.0, (z % 4) as f64 / 4.0);
-            blend(&corner_climate[i][j], &corner_climate[i][j + 1], &corner_climate[i + 1][j], &corner_climate[i + 1][j + 1], fx, fz)
+            blend(
+                &corner_climate[i][j],
+                &corner_climate[i][j + 1],
+                &corner_climate[i + 1][j],
+                &corner_climate[i + 1][j + 1],
+                fx,
+                fz,
+            )
         };
         // 2. Densité du relief et des grottes sur la grille, puis interpolée bloc par bloc
         let mut terrain = vec![0f64; 25 * GRID_Y];
         let mut caves = vec![0f64; 25 * GRID_Y];
-        let top_cell = shapes.iter().flatten().map(|s| s.height + s.jagged).fold(0.0f64, f64::max) as i32 + 48;
+        let top_cell = shapes
+            .iter()
+            .flatten()
+            .map(|s| s.height + s.jagged)
+            .fold(0.0f64, f64::max) as i32
+            + 48;
         let top_gy = (((top_cell.min(MAX_Y) - MIN_Y) / CELL_H) as usize + 1).min(GRID_Y - 1);
         for i in 0..5 {
             for j in 0..5 {
@@ -1039,9 +1341,18 @@ impl Vanilla {
         let column_of = |grid: &[f64], x: usize, z: usize, out: &mut [f64; GRID_Y]| {
             let (i, fx) = (x / 4, (x % 4) as f64 / 4.0);
             let (j, fz) = (z / 4, (z % 4) as f64 / 4.0);
-            let (c00, c01, c10, c11) = ((i * 5 + j) * GRID_Y, (i * 5 + j + 1) * GRID_Y, ((i + 1) * 5 + j) * GRID_Y, ((i + 1) * 5 + j + 1) * GRID_Y);
+            let (c00, c01, c10, c11) = (
+                (i * 5 + j) * GRID_Y,
+                (i * 5 + j + 1) * GRID_Y,
+                ((i + 1) * 5 + j) * GRID_Y,
+                ((i + 1) * 5 + j + 1) * GRID_Y,
+            );
             for gy in 0..GRID_Y {
-                out[gy] = lerp(fx, lerp(fz, grid[c00 + gy], grid[c01 + gy]), lerp(fz, grid[c10 + gy], grid[c11 + gy]));
+                out[gy] = lerp(
+                    fx,
+                    lerp(fz, grid[c00 + gy], grid[c01 + gy]),
+                    lerp(fz, grid[c10 + gy], grid[c11 + gy]),
+                );
             }
         };
         let along = |col: &[f64; GRID_Y], y: i32| -> f64 {
@@ -1056,7 +1367,12 @@ impl Vanilla {
         let pads: Vec<Pad> = super::structures::near(self, p, &self.structures, cx, cz)
             .iter()
             .flat_map(|plan| plan.pads().iter().copied())
-            .filter(|pad| pad.max.0 >= bx - BEARD && pad.min.0 <= bx + 15 + BEARD && pad.max.1 >= bz - BEARD && pad.min.1 <= bz + 15 + BEARD)
+            .filter(|pad| {
+                pad.max.0 >= bx - BEARD
+                    && pad.min.0 <= bx + 15 + BEARD
+                    && pad.max.1 >= bz - BEARD
+                    && pad.min.1 <= bz + 15 + BEARD
+            })
             .collect();
 
         // 3. Roche, eau et lave ; sommet du relief de chaque colonne
@@ -1064,7 +1380,13 @@ impl Vanilla {
         // Colonnes percées par une entrée de grotte : de combien leur sol est descendu
         let mut drops = [[0i32; 16]; 16];
         let mut climates = vec![
-            Climate { temperature: 0.0, humidity: 0.0, continentalness: 0.0, erosion: 0.0, weirdness: 0.0 };
+            Climate {
+                temperature: 0.0,
+                humidity: 0.0,
+                continentalness: 0.0,
+                erosion: 0.0,
+                weirdness: 0.0
+            };
             256
         ];
         let mut biomes = [[B::Plains; 16]; 16];
@@ -1080,7 +1402,11 @@ impl Vanilla {
                 biomes[x][z] = surface_biome(&c);
                 column_of(&terrain, x, z, &mut terrain_col);
                 column_of(&caves, x, z, &mut caves_col);
-                let shaped = if pads.is_empty() { Vec::new() } else { column_pads(&pads, bx + x as i32, bz + z as i32) };
+                let shaped = if pads.is_empty() {
+                    Vec::new()
+                } else {
+                    column_pads(&pads, bx + x as i32, bz + z as i32)
+                };
                 let mut top = MIN_Y;
                 for y in (MIN_Y..=MAX_Y.min(top_cell)).rev() {
                     if along(&terrain_col, y) + beard(&shaped, y) > 0.0 {
@@ -1096,36 +1422,47 @@ impl Vanilla {
                 for y in MIN_Y..=top {
                     let solid = along(&terrain_col, y) + beard(&shaped, y) > 0.0;
                     let shallow = y > top - 8;
-                    let cave = along(&caves_col, y) < 0.0 && !(under_sea && y > top - 5) && (!shallow || (may_breach && y > SEA_LEVEL + 1));
-                    let rock = |rng: &mut Rng| if y < 0 || (y < 8 && (rng.below(8) as i32) > y) { p.deepslate } else { p.stone };
-                    let block = if y == MIN_Y || (y < MIN_Y + 5 && (rng.below(5) as i32) >= y - MIN_Y) {
-                        p.bedrock
-                    } else if !solid || cave {
-                        if y < underground::LAVA_LEVEL {
-                            p.lava
-                        } else if !solid && y <= SEA_LEVEL && !cave {
-                            p.water
-                        } else if cave && y <= SEA_LEVEL.max(top - 12) {
-                            // Grottes : nappes d'eau ou de lave, ou parois entre deux nappes
-                            match aquifer.fill(bx + x as i32, y, bz + z as i32) {
-                                underground::Fill::Air => p.air,
-                                underground::Fill::Water => {
-                                    pooled.push((x, y, z));
-                                    p.water
+                    let cave = along(&caves_col, y) < 0.0
+                        && !(under_sea && y > top - 5)
+                        && (!shallow || (may_breach && y > SEA_LEVEL + 1));
+                    let rock = |rng: &mut Rng| {
+                        if y < 0 || (y < 8 && (rng.below(8) as i32) > y) {
+                            p.deepslate
+                        } else {
+                            p.stone
+                        }
+                    };
+                    let block =
+                        if y == MIN_Y || (y < MIN_Y + 5 && (rng.below(5) as i32) >= y - MIN_Y) {
+                            p.bedrock
+                        } else if !solid || cave {
+                            if y < underground::LAVA_LEVEL {
+                                p.lava
+                            } else if !solid && y <= SEA_LEVEL && !cave {
+                                p.water
+                            } else if cave && y <= SEA_LEVEL.max(top - 12) {
+                                // Grottes : nappes d'eau ou de lave, ou parois entre deux nappes
+                                match aquifer.fill(bx + x as i32, y, bz + z as i32) {
+                                    underground::Fill::Air => p.air,
+                                    underground::Fill::Water => {
+                                        pooled.push((x, y, z));
+                                        p.water
+                                    }
+                                    underground::Fill::Lava => {
+                                        pooled.push((x, y, z));
+                                        p.lava
+                                    }
+                                    underground::Fill::Barrier => rock(&mut rng),
                                 }
-                                underground::Fill::Lava => {
-                                    pooled.push((x, y, z));
-                                    p.lava
-                                }
-                                underground::Fill::Barrier => rock(&mut rng),
+                            } else {
+                                p.air
                             }
                         } else {
-                            p.air
-                        }
-                    } else {
-                        let base = rock(&mut rng);
-                        veins.block(self, p, x, y, z, bx + x as i32, bz + z as i32).unwrap_or(base)
-                    };
+                            let base = rock(&mut rng);
+                            veins
+                                .block(self, p, x, y, z, bx + x as i32, bz + z as i32)
+                                .unwrap_or(base)
+                        };
                     blocks[at(x, z, y)] = block;
                 }
                 for y in (top + 1)..=SEA_LEVEL {
@@ -1134,7 +1471,10 @@ impl Vanilla {
                 // Surface percée par une grotte : le sol de la colonne est le fond de
                 // l'ouverture (herbe, neige et arbres s'y posent), s'il n'est pas trop bas
                 if may_breach && blocks[at(x, z, top)] == p.air {
-                    if let Some(floor) = ((top - 24).max(SEA_LEVEL + 1)..top).rev().find(|y| blocks[at(x, z, *y)] != p.air) {
+                    if let Some(floor) = ((top - 24).max(SEA_LEVEL + 1)..top)
+                        .rev()
+                        .find(|y| blocks[at(x, z, *y)] != p.air)
+                    {
                         drops[x][z] = top - floor;
                         top = floor;
                     }
@@ -1155,7 +1495,16 @@ impl Vanilla {
                 // (la lave contre l'eau ferait de l'obsidienne : séparées aussi)
                 let other = if blocks[i] == p.lava { p.water } else { p.lava };
                 let open = blocks[at(x, z, y - 1)] == p.air
-                    || [(0i32, -1i32, 0i32), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().any(|(dx, dy, dz)| {
+                    || [
+                        (0i32, -1i32, 0i32),
+                        (0, 1, 0),
+                        (1, 0, 0),
+                        (-1, 0, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ]
+                    .iter()
+                    .any(|(dx, dy, dz)| {
                         let (nx, ny, nz) = (x as i32 + dx, y + dy, z as i32 + dz);
                         (0..16).contains(&nx) && (0..16).contains(&nz) && ny <= MAX_Y && {
                             let b = blocks[at(nx as usize, nz as usize, ny)];
@@ -1189,9 +1538,15 @@ impl Vanilla {
                         top
                     }
                 };
-                let steep = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().map(|(dx, dz)| (neighbour(*dx * 2, *dz * 2) - top).abs()).max().unwrap_or(0) >= 4;
+                let steep = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .map(|(dx, dz)| (neighbour(*dx * 2, *dz * 2) - top).abs())
+                    .max()
+                    .unwrap_or(0)
+                    >= 4;
                 let underwater = top < SEA_LEVEL;
-                let (top_block, filler, under) = self.surface_blocks(p, biome, underwater, steep, top, noise, wx, wz);
+                let (top_block, filler, under) =
+                    self.surface_blocks(p, biome, underwater, steep, top, noise, wx, wz);
                 // Dans une entrée de grotte, la terre ne descend pas le long des parois : une
                 // mince couche près de la surface, puis la roche nue, comme dans le jeu
                 let drop = drops[x][z];
@@ -1234,7 +1589,11 @@ impl Vanilla {
                 if biome.snowy() && top < MAX_Y {
                     if top < SEA_LEVEL {
                         blocks[at(x, z, SEA_LEVEL)] = p.ice;
-                    } else if drop <= 5 && blocks[at(x, z, top)] != p.snow && blocks[at(x, z, top)] != named("packed_ice") && blocks[at(x, z, top)] != named("powder_snow") {
+                    } else if drop <= 5
+                        && blocks[at(x, z, top)] != p.snow
+                        && blocks[at(x, z, top)] != named("packed_ice")
+                        && blocks[at(x, z, top)] != named("powder_snow")
+                    {
                         blocks[at(x, z, top + 1)] = p.snow_layer;
                     }
                 }
@@ -1255,7 +1614,10 @@ impl Vanilla {
                     if top < MAX_Y && blocks[at(x, z, top + 1)] == p.snow_layer {
                         blocks[at(x, z, top + 1)] = p.air;
                     }
-                    if let Some(floor) = (MIN_Y..top).rev().find(|y| blocks[at(x, z, *y)] != p.air && blocks[at(x, z, *y)] != p.water) {
+                    if let Some(floor) = (MIN_Y..top)
+                        .rev()
+                        .find(|y| blocks[at(x, z, *y)] != p.air && blocks[at(x, z, *y)] != p.water)
+                    {
                         tops[x][z] = floor;
                     }
                 }
@@ -1269,11 +1631,18 @@ impl Vanilla {
         // 6. Arbres et végétation : ceux des chunks voisins qui débordent ici aussi
         for ncx in (cx - 1)..=(cx + 1) {
             for ncz in (cz - 1)..=(cz + 1) {
-                let own = if (ncx, ncz) == (cx, cz) { Some((&tops, &biomes)) } else { None };
+                let own = if (ncx, ncz) == (cx, cz) {
+                    Some((&tops, &biomes))
+                } else {
+                    None
+                };
                 // Les structures proches du chunk de l'arbre : un arbre qui les gênerait n'est
                 // pas dessiné (dans tous les chunks à la fois, puisque tous font ce calcul)
                 let plans = super::structures::near(self, p, &self.structures, ncx, ncz);
-                let plant_pads: Vec<Pad> = plans.iter().flat_map(|plan| plan.pads().iter().copied()).collect();
+                let plant_pads: Vec<Pad> = plans
+                    .iter()
+                    .flat_map(|plan| plan.pads().iter().copied())
+                    .collect();
                 for plant in self.plants(ncx, ncz, own, &plant_pads) {
                     if plans.iter().any(|plan| plan.blocks_tree(plant.x, plant.z)) {
                         continue;
@@ -1296,7 +1665,10 @@ impl Vanilla {
                 if top < SEA_LEVEL {
                     // Nénuphars à la surface des marais
                     let surface = at(x, z, SEA_LEVEL + 1);
-                    if matches!(biome, B::Swamp | B::MangroveSwamp) && plants.below(10) == 0 && blocks[surface] == p.air {
+                    if matches!(biome, B::Swamp | B::MangroveSwamp)
+                        && plants.below(10) == 0
+                        && blocks[surface] == p.air
+                    {
                         blocks[surface] = named("waterlily");
                     }
                     if blocks[at(x, z, top + 1)] != p.water {
@@ -1308,9 +1680,12 @@ impl Vanilla {
                     let warm = biome == B::WarmOcean;
                     // Récifs de corail des océans chauds : buttes de blocs de corail, coraux et
                     // gorgones au sommet, cornichons de mer
-                    let reef = warm && depth >= 4 && self.patches.sample(wx as f64 * 0.8, 50.0, wz as f64 * 0.8) > 0.05;
+                    let reef = warm
+                        && depth >= 4
+                        && self.patches.sample(wx as f64 * 0.8, 50.0, wz as f64 * 0.8) > 0.05;
                     if reef {
-                        let kind = corals[(mix(self.seed, wx as i64 / 3, wz as i64 / 3, 800) % 5) as usize];
+                        let kind = corals
+                            [(mix(self.seed, wx as i64 / 3, wz as i64 / 3, 800) % 5) as usize];
                         let height = 1 + plants.below(3) as i32;
                         for dy in 1..=height {
                             blocks[at(x, z, top + dy)] = named(&format!("{}_coral_block", kind));
@@ -1333,7 +1708,15 @@ impl Vanilla {
                         }
                         continue;
                     }
-                    let kelp_ok = matches!(biome, B::Ocean | B::DeepOcean | B::ColdOcean | B::DeepColdOcean | B::LukewarmOcean | B::DeepLukewarmOcean);
+                    let kelp_ok = matches!(
+                        biome,
+                        B::Ocean
+                            | B::DeepOcean
+                            | B::ColdOcean
+                            | B::DeepColdOcean
+                            | B::LukewarmOcean
+                            | B::DeepLukewarmOcean
+                    );
                     if kelp_ok && depth >= 4 && roll < 90 {
                         // Laminaires : une colonne qui monte presque jusqu'à la surface
                         let height = (2 + plants.below((depth - 2) as u32) as i32).min(depth - 1);
@@ -1343,14 +1726,21 @@ impl Vanilla {
                     } else if roll < if warm { 450 } else { 300 } {
                         // Herbes marines, parfois hautes (deux blocs)
                         if depth >= 3 && plants.below(4) == 0 {
-                            blocks[at(x, z, top + 1)] = named("seagrass[sea_grass_type=double_bot]");
-                            blocks[at(x, z, top + 2)] = named("seagrass[sea_grass_type=double_top]");
+                            blocks[at(x, z, top + 1)] =
+                                named("seagrass[sea_grass_type=double_bot]");
+                            blocks[at(x, z, top + 2)] =
+                                named("seagrass[sea_grass_type=double_top]");
                         } else {
                             blocks[at(x, z, top + 1)] = named("seagrass");
                         }
                     } else if (warm || biome == B::LukewarmOcean) && roll < 320 {
                         blocks[at(x, z, top + 1)] = named("sea_pickle[cluster_count=1]");
-                    } else if matches!(biome, B::DeepOcean | B::DeepColdOcean | B::DeepLukewarmOcean) && roll < 304 && (ground == p.gravel || ground == p.sand) {
+                    } else if matches!(
+                        biome,
+                        B::DeepOcean | B::DeepColdOcean | B::DeepLukewarmOcean
+                    ) && roll < 304
+                        && (ground == p.gravel || ground == p.sand)
+                    {
                         blocks[at(x, z, top)] = named("magma");
                     }
                     continue;
@@ -1369,7 +1759,11 @@ impl Vanilla {
                             }
                         }
                         // Fleur de cactus, parfois, au sommet
-                        if block == p.cactus && plants.below(6) == 0 && top + tall < MAX_Y && blocks[at(x, z, top + tall + 1)] == p.air {
+                        if block == p.cactus
+                            && plants.below(6) == 0
+                            && top + tall < MAX_Y
+                            && blocks[at(x, z, top + tall + 1)] == p.air
+                        {
                             blocks[at(x, z, top + tall + 1)] = named("cactus_flower");
                         }
                     }
@@ -1381,7 +1775,11 @@ impl Vanilla {
             let (packed, blue) = (named("packed_ice"), named("blue_ice"));
             let up = 4 + plants.below(10) as i32;
             for dy in -6..=up {
-                let r = if dy <= 0 { 6 + dy / 2 } else { (6 * (up - dy) / up).max(0) };
+                let r = if dy <= 0 {
+                    6 + dy / 2
+                } else {
+                    (6 * (up - dy) / up).max(0)
+                };
                 for dx in -r..=r {
                     for dz in -r..=r {
                         if dx * dx + dz * dz > r * r {
@@ -1390,7 +1788,11 @@ impl Vanilla {
                         let (x, z, y) = ((8 + dx) as usize, (8 + dz) as usize, SEA_LEVEL + dy);
                         let i = at(x, z, y);
                         if blocks[i] == p.water || blocks[i] == p.air || blocks[i] == p.ice {
-                            blocks[i] = if dx * dx + dz * dz < 2 && dy < 2 && plants.below(3) == 0 { blue } else { packed };
+                            blocks[i] = if dx * dx + dz * dz < 2 && dy < 2 && plants.below(3) == 0 {
+                                blue
+                            } else {
+                                packed
+                            };
                         }
                     }
                 }
@@ -1403,9 +1805,14 @@ impl Vanilla {
             if top != SEA_LEVEL || top + 4 > MAX_Y {
                 continue;
             }
-            let near_water = [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)].iter().any(|(a, b)| blocks[at(*a, *b, top)] == p.water);
+            let near_water = [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)]
+                .iter()
+                .any(|(a, b)| blocks[at(*a, *b, top)] == p.water);
             let ground = blocks[at(x, z, top)];
-            if near_water && (ground == p.grass || ground == p.sand || ground == p.dirt) && blocks[at(x, z, top + 1)] == p.air {
+            if near_water
+                && (ground == p.grass || ground == p.sand || ground == p.dirt)
+                && blocks[at(x, z, top + 1)] == p.air
+            {
                 for dy in 1..=(1 + plants.below(3) as i32) {
                     blocks[at(x, z, top + dy)] = named("reeds");
                 }
@@ -1420,7 +1827,22 @@ impl Vanilla {
         let plans = super::structures::near(self, p, &self.structures, cx, cz);
         // Arbres du terrain qui poussent dans une structure : abattus avant de la poser
         if plans.iter().any(|plan| !plan.clear_in(cx, cz).is_empty()) {
-            let wood: std::collections::HashSet<u32> = p.named.iter().filter(|(n, _)| n.ends_with("_log") || n.ends_with("_leaves") || n.contains("leaves[")).map(|(_, s)| *s).chain([p.oak_log, p.oak_leaves, p.birch_log, p.birch_leaves, p.spruce_log, p.spruce_leaves]).collect();
+            let wood: std::collections::HashSet<u32> = p
+                .named
+                .iter()
+                .filter(|(n, _)| {
+                    n.ends_with("_log") || n.ends_with("_leaves") || n.contains("leaves[")
+                })
+                .map(|(_, s)| *s)
+                .chain([
+                    p.oak_log,
+                    p.oak_leaves,
+                    p.birch_log,
+                    p.birch_leaves,
+                    p.spruce_log,
+                    p.spruce_leaves,
+                ])
+                .collect();
             for plan in &plans {
                 for (x, z, from) in plan.clear_in(cx, cz) {
                     for y in (*from as i32).max(MIN_Y)..=(*from as i32 + 28).min(MAX_Y) {
@@ -1456,7 +1878,8 @@ impl Vanilla {
         // le sable, ou posés contre un autre bloc de la structure) : s'ils touchent l'eau, ils
         // en sont pleins aussi, comme dans le jeu
         if !touched.is_empty() {
-            let mut wet_set: std::collections::HashSet<(u8, i16, u8)> = wet.iter().copied().collect();
+            let mut wet_set: std::collections::HashSet<(u8, i16, u8)> =
+                wet.iter().copied().collect();
             for _ in 0..4 {
                 let mut added = false;
                 for &(x, y, z) in &touched {
@@ -1468,9 +1891,21 @@ impl Vanilla {
                     if s == p.air || s == p.water {
                         continue;
                     }
-                    let near_water = [(1i32, 0i32, 0i32), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)].iter().any(|(dx, dy, dz)| {
+                    let near_water = [
+                        (1i32, 0i32, 0i32),
+                        (-1, 0, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                        (0, 1, 0),
+                    ]
+                    .iter()
+                    .any(|(dx, dy, dz)| {
                         let (nx, ny, nz) = (x as i32 + dx, yy + dy, z as i32 + dz);
-                        (0..16).contains(&nx) && (0..16).contains(&nz) && ny <= MAX_Y && (blocks[at(nx as usize, nz as usize, ny)] == p.water || wet_set.contains(&(nx as u8, ny as i16, nz as u8)))
+                        (0..16).contains(&nx)
+                            && (0..16).contains(&nz)
+                            && ny <= MAX_Y
+                            && (blocks[at(nx as usize, nz as usize, ny)] == p.water
+                                || wet_set.contains(&(nx as u8, ny as i16, nz as u8)))
                     });
                     if near_water {
                         wet_set.insert((x, y, z));
@@ -1488,16 +1923,41 @@ impl Vanilla {
         // grande herbe dont le bas a été remplacé par un chemin, fleur sur du vide…) : retirées
         if !touched.is_empty() {
             const LOOSE: [&str; 24] = [
-                "short_grass", "tall_grass", "fern", "large_fern", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip",
-                "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower", "lily_of_the_valley", "sunflower", "lilac", "rose_bush", "peony", "reeds", "cactus",
-                "pink_petals", "snow_layer",
+                "short_grass",
+                "tall_grass",
+                "fern",
+                "large_fern",
+                "dandelion",
+                "poppy",
+                "blue_orchid",
+                "allium",
+                "azure_bluet",
+                "red_tulip",
+                "orange_tulip",
+                "white_tulip",
+                "pink_tulip",
+                "oxeye_daisy",
+                "cornflower",
+                "lily_of_the_valley",
+                "sunflower",
+                "lilac",
+                "rose_bush",
+                "peony",
+                "reeds",
+                "cactus",
+                "pink_petals",
+                "snow_layer",
             ];
             let loose: std::collections::HashSet<u32> = p
                 .named
                 .iter()
                 .filter(|(n, _)| {
                     let base = n.split('[').next().unwrap_or(n);
-                    LOOSE.contains(&base) || base.ends_with("_mushroom") || base.ends_with("bush") || base.ends_with("leaf_litter") || base.ends_with("wildflowers")
+                    LOOSE.contains(&base)
+                        || base.ends_with("_mushroom")
+                        || base.ends_with("bush")
+                        || base.ends_with("leaf_litter")
+                        || base.ends_with("wildflowers")
                 })
                 .map(|(_, s)| *s)
                 .chain([p.short_grass, p.dandelion, p.poppy, p.cactus, p.snow_layer])
@@ -1506,7 +1966,8 @@ impl Vanilla {
             // … et celles restées posées sur un bloc de la structure qui n'est pas de l'herbe
             // (herbes, fleurs et feuilles mortes sur les chemins) ; les plantes que la
             // structure pose elle-même (jardinières, champs) restent
-            let placed: std::collections::HashSet<(u8, i16, u8)> = touched.iter().copied().collect();
+            let placed: std::collections::HashSet<(u8, i16, u8)> =
+                touched.iter().copied().collect();
             for (x, y, z) in touched {
                 let own = (x, y, z);
                 let (x, z) = (x as usize, z as usize);
@@ -1514,8 +1975,14 @@ impl Vanilla {
                 while yy <= MAX_Y && yy <= y as i32 + 4 {
                     let i = at(x, z, yy);
                     let below = blocks[at(x, z, yy - 1)];
-                    let on_structure = yy == y as i32 + 1 && below != p.grass && below != p.dirt && below != p.sand;
-                    if !loose.contains(&blocks[i]) || placed.contains(&(own.0, yy as i16, own.2)) || (below != p.air && below != p.water && !on_structure) {
+                    let on_structure = yy == y as i32 + 1
+                        && below != p.grass
+                        && below != p.dirt
+                        && below != p.sand;
+                    if !loose.contains(&blocks[i])
+                        || placed.contains(&(own.0, yy as i16, own.2))
+                        || (below != p.air && below != p.water && !on_structure)
+                    {
                         break;
                     }
                     blocks[i] = p.air;
@@ -1531,20 +1998,34 @@ impl Vanilla {
             let carpets: std::collections::HashSet<u32> = p
                 .named
                 .iter()
-                .filter(|(n, _)| matches!(n.split('[').next().unwrap_or(n), "pink_petals" | "wildflowers" | "leaf_litter"))
+                .filter(|(n, _)| {
+                    matches!(
+                        n.split('[').next().unwrap_or(n),
+                        "pink_petals" | "wildflowers" | "leaf_litter"
+                    )
+                })
                 .map(|(_, s)| *s)
                 .collect();
-            let soil: std::collections::HashSet<u32> = ["podzol", "coarse_dirt", "moss_block", "mud", "rooted_dirt", "mycelium", "farmland"]
-                .iter()
-                .filter_map(|n| p.named.get(*n).copied())
-                .chain([p.grass, p.dirt])
-                .collect();
+            let soil: std::collections::HashSet<u32> = [
+                "podzol",
+                "coarse_dirt",
+                "moss_block",
+                "mud",
+                "rooted_dirt",
+                "mycelium",
+                "farmland",
+            ]
+            .iter()
+            .filter_map(|n| p.named.get(*n).copied())
+            .chain([p.grass, p.dirt])
+            .collect();
             for x in 0..16 {
                 for z in 0..16 {
                     let top = tops[x][z];
                     for y in (top - 4).max(MIN_Y + 1)..=(top + 24).min(MAX_Y) {
                         let i = at(x, z, y);
-                        if carpets.contains(&blocks[i]) && !soil.contains(&blocks[at(x, z, y - 1)]) {
+                        if carpets.contains(&blocks[i]) && !soil.contains(&blocks[at(x, z, y - 1)])
+                        {
                             blocks[i] = p.air;
                         }
                     }
@@ -1578,12 +2059,24 @@ impl Vanilla {
 
     /// Bloc de surface, bloc de dessous, et bloc encore en dessous.
     #[allow(clippy::too_many_arguments)]
-    fn surface_blocks(&self, p: &Palette, biome: B, underwater: bool, steep: bool, top: i32, noise: f64, x: i32, z: i32) -> (u32, u32, u32) {
+    fn surface_blocks(
+        &self,
+        p: &Palette,
+        biome: B,
+        underwater: bool,
+        steep: bool,
+        top: i32,
+        noise: f64,
+        x: i32,
+        z: i32,
+    ) -> (u32, u32, u32) {
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.stone);
         let patch = self.patches.sample(x as f64, 0.0, z as f64);
         if underwater {
             return match biome {
-                B::DeepOcean | B::DeepColdOcean | B::DeepFrozenOcean => (p.gravel, p.gravel, p.stone),
+                B::DeepOcean | B::DeepColdOcean | B::DeepFrozenOcean => {
+                    (p.gravel, p.gravel, p.stone)
+                }
                 B::Swamp => (p.dirt, p.dirt, p.dirt),
                 B::MangroveSwamp => (named("mud"), named("mud"), p.dirt),
                 B::River | B::FrozenRiver => {
@@ -1595,7 +2088,9 @@ impl Vanilla {
                         (p.sand, p.sand, p.sandstone)
                     }
                 }
-                B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean => (p.sand, p.sand, p.sandstone),
+                B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean => {
+                    (p.sand, p.sand, p.sandstone)
+                }
                 _ if biome.badlands() => (named("red_sand"), named("red_sand"), p.stone),
                 _ if top < SEA_LEVEL - 12 => (p.gravel, p.gravel, p.stone),
                 _ => {
@@ -1612,12 +2107,28 @@ impl Vanilla {
             B::SnowyBeach => (p.sand, p.sand, p.sandstone),
             B::StonyShore => (p.stone, p.stone, p.stone),
             B::MushroomFields => (named("mycelium"), p.dirt, p.dirt),
-            B::Badlands | B::ErodedBadlands => (named("red_sand"), named("hardened_clay"), named("hardened_clay")),
+            B::Badlands | B::ErodedBadlands => (
+                named("red_sand"),
+                named("hardened_clay"),
+                named("hardened_clay"),
+            ),
             B::WoodedBadlands => {
                 if top > SEA_LEVEL + 35 {
-                    (if patch > 0.0 { named("coarse_dirt") } else { p.grass }, p.dirt, named("hardened_clay"))
+                    (
+                        if patch > 0.0 {
+                            named("coarse_dirt")
+                        } else {
+                            p.grass
+                        },
+                        p.dirt,
+                        named("hardened_clay"),
+                    )
                 } else {
-                    (named("red_sand"), named("hardened_clay"), named("hardened_clay"))
+                    (
+                        named("red_sand"),
+                        named("hardened_clay"),
+                        named("hardened_clay"),
+                    )
                 }
             }
             B::StonyPeaks => {
@@ -1661,7 +2172,9 @@ impl Vanilla {
                     (p.grass, p.dirt, p.dirt)
                 }
             }
-            B::WindsweptHills | B::WindsweptForest if steep || patch > 0.4 => (p.stone, p.stone, p.stone),
+            B::WindsweptHills | B::WindsweptForest if steep || patch > 0.4 => {
+                (p.stone, p.stone, p.stone)
+            }
             B::WindsweptSavanna if steep || patch > 0.3 => (p.stone, p.stone, p.stone),
             B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga => {
                 if patch > 0.2 {
@@ -1673,7 +2186,9 @@ impl Vanilla {
                 }
             }
             B::MangroveSwamp => (named("mud"), named("mud"), p.dirt),
-            B::Savanna | B::SavannaPlateau if patch > 0.45 => (named("coarse_dirt"), p.dirt, p.dirt),
+            B::Savanna | B::SavannaPlateau if patch > 0.45 => {
+                (named("coarse_dirt"), p.dirt, p.dirt)
+            }
             _ if steep && top > SEA_LEVEL + 60 => (p.stone, p.stone, p.stone),
             _ => {
                 let _ = noise;
@@ -1685,8 +2200,18 @@ impl Vanilla {
     /// Bandes de terre cuite des badlands (couleur selon la hauteur, ondulée par un bruit).
     fn terracotta(&self, p: &Palette, y: i32, x: i32, z: i32) -> u32 {
         const BANDS: [&str; 12] = [
-            "hardened_clay", "orange_terracotta", "hardened_clay", "yellow_terracotta", "hardened_clay", "hardened_clay",
-            "brown_terracotta", "hardened_clay", "red_terracotta", "white_terracotta", "hardened_clay", "light_gray_terracotta",
+            "hardened_clay",
+            "orange_terracotta",
+            "hardened_clay",
+            "yellow_terracotta",
+            "hardened_clay",
+            "hardened_clay",
+            "brown_terracotta",
+            "hardened_clay",
+            "red_terracotta",
+            "white_terracotta",
+            "hardened_clay",
+            "light_gray_terracotta",
         ];
         let shift = (self.badlands_bands.sample(x as f64, 0.0, z as f64) * 4.0).round() as i32;
         let band = BANDS[((y + shift).rem_euclid(BANDS.len() as i32 * 2) / 2) as usize];
@@ -1694,22 +2219,42 @@ impl Vanilla {
     }
 
     /// Plante basse posée sur le sol d'un biome (`roll` : de 0 à 999).
-    fn ground_plant(&self, p: &Palette, biome: B, ground: u32, roll: u32, rng: &mut Rng) -> Option<u32> {
+    fn ground_plant(
+        &self,
+        p: &Palette,
+        biome: B,
+        ground: u32,
+        roll: u32,
+        rng: &mut Rng,
+    ) -> Option<u32> {
         let named = |n: &str| p.named.get(n).copied();
         let flowers = |rng: &mut Rng| {
-            const FLOWERS: [&str; 7] = ["dandelion", "poppy", "azure_bluet", "red_tulip", "oxeye_daisy", "cornflower", "allium"];
+            const FLOWERS: [&str; 7] = [
+                "dandelion",
+                "poppy",
+                "azure_bluet",
+                "red_tulip",
+                "oxeye_daisy",
+                "cornflower",
+                "allium",
+            ];
             let n = FLOWERS[rng.below(FLOWERS.len() as u32) as usize];
             p.named.get(n).copied().or(Some(p.dandelion))
         };
         // Tapis à quatre orientations (pétales de cerisier, feuilles mortes, fleurs sauvages)
         let carpet = |kind: &str, rng: &mut Rng| {
-            let variants: Vec<&&str> = super::generator::EXTRA_BLOCKS.iter().filter(|n| n.starts_with(kind)).collect();
+            let variants: Vec<&&str> = super::generator::EXTRA_BLOCKS
+                .iter()
+                .filter(|n| n.starts_with(kind))
+                .collect();
             named(variants[rng.below(variants.len() as u32) as usize])
         };
         let on_grass = ground == p.grass;
         let red_sand = p.named.get("red_sand").copied().unwrap_or(0);
         match biome {
-            B::Desert | B::Badlands | B::ErodedBadlands | B::WoodedBadlands if ground == p.sand || ground == red_sand => {
+            B::Desert | B::Badlands | B::ErodedBadlands | B::WoodedBadlands
+                if ground == p.sand || ground == red_sand =>
+            {
                 if roll < 6 {
                     Some(p.cactus)
                 } else if roll < 14 {
@@ -1753,7 +2298,14 @@ impl Vanilla {
                     None
                 }
             }
-            B::Forest | B::BirchForest | B::OldGrowthBirchForest | B::DarkForest | B::WindsweptForest | B::PaleGarden if on_grass => {
+            B::Forest
+            | B::BirchForest
+            | B::OldGrowthBirchForest
+            | B::DarkForest
+            | B::WindsweptForest
+            | B::PaleGarden
+                if on_grass =>
+            {
                 let litter = if biome == B::DarkForest { 160 } else { 80 };
                 if roll < litter {
                     carpet("leaf_litter", rng)
@@ -1761,17 +2313,25 @@ impl Vanilla {
                     Some(p.short_grass)
                 } else if roll < litter + 100 {
                     flowers(rng)
-                } else if roll < litter + 140 && matches!(biome, B::BirchForest | B::OldGrowthBirchForest) {
+                } else if roll < litter + 140
+                    && matches!(biome, B::BirchForest | B::OldGrowthBirchForest)
+                {
                     carpet("wildflowers", rng)
                 } else if roll < litter + 108 {
                     named("bush")
                 } else if roll < litter + 112 && biome == B::DarkForest {
-                    named(if rng.below(2) == 0 { "red_mushroom" } else { "brown_mushroom" })
+                    named(if rng.below(2) == 0 {
+                        "red_mushroom"
+                    } else {
+                        "brown_mushroom"
+                    })
                 } else {
                     None
                 }
             }
-            B::WoodedBadlands if on_grass || ground == p.named.get("coarse_dirt").copied().unwrap_or(0) => {
+            B::WoodedBadlands
+                if on_grass || ground == p.named.get("coarse_dirt").copied().unwrap_or(0) =>
+            {
                 if roll < 100 {
                     carpet("leaf_litter", rng)
                 } else if roll < 160 {
@@ -1780,8 +2340,13 @@ impl Vanilla {
                     None
                 }
             }
-            B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga | B::Grove => {
-                if roll < 100 && (on_grass || ground == p.named.get("podzol").copied().unwrap_or(0)) {
+            B::Taiga
+            | B::SnowyTaiga
+            | B::OldGrowthPineTaiga
+            | B::OldGrowthSpruceTaiga
+            | B::Grove => {
+                if roll < 100 && (on_grass || ground == p.named.get("podzol").copied().unwrap_or(0))
+                {
                     named("fern")
                 } else if roll < 110 && biome != B::SnowyTaiga && on_grass {
                     // (comme dans le jeu, les buissons naissent poussés, avec leurs baies : à leur
@@ -1795,7 +2360,12 @@ impl Vanilla {
             }
             B::Jungle | B::SparseJungle | B::BambooJungle if on_grass => {
                 if roll < 250 {
-                    named(if rng.below(4) == 0 { "fern" } else { "short_grass" }).or(Some(p.short_grass))
+                    named(if rng.below(4) == 0 {
+                        "fern"
+                    } else {
+                        "short_grass"
+                    })
+                    .or(Some(p.short_grass))
                 } else if roll < 270 && biome == B::BambooJungle {
                     named("bamboo")
                 } else if roll < 255 {
@@ -1811,7 +2381,9 @@ impl Vanilla {
                     None
                 }
             }
-            B::Swamp | B::MangroveSwamp if on_grass || ground == p.named.get("mud").copied().unwrap_or(0) => {
+            B::Swamp | B::MangroveSwamp
+                if on_grass || ground == p.named.get("mud").copied().unwrap_or(0) =>
+            {
                 if roll < 60 && on_grass {
                     Some(p.short_grass)
                 } else if roll < 70 && on_grass {
@@ -1824,12 +2396,20 @@ impl Vanilla {
             }
             B::MushroomFields => {
                 if roll < 10 {
-                    named(if rng.below(2) == 0 { "red_mushroom" } else { "brown_mushroom" })
+                    named(if rng.below(2) == 0 {
+                        "red_mushroom"
+                    } else {
+                        "brown_mushroom"
+                    })
                 } else {
                     None
                 }
             }
-            B::WindsweptHills | B::WindsweptGravellyHills | B::SnowyPlains if on_grass && roll < 60 => Some(p.short_grass),
+            B::WindsweptHills | B::WindsweptGravellyHills | B::SnowyPlains
+                if on_grass && roll < 60 =>
+            {
+                Some(p.short_grass)
+            }
             _ if on_grass && roll < 2 => named("pumpkin"),
             _ => None,
         }
@@ -1838,7 +2418,13 @@ impl Vanilla {
     /// Arbres (et pics de glace) dont le pied est dans un chunk. `own` : sommets et biomes
     /// déjà calculés quand il s'agit du chunk en cours de génération.
     #[allow(clippy::type_complexity)]
-    fn plants(&self, cx: i32, cz: i32, own: Option<(&[[i32; 16]; 16], &[[B; 16]; 16])>, pads: &[Pad]) -> Vec<Plant> {
+    fn plants(
+        &self,
+        cx: i32,
+        cz: i32,
+        own: Option<(&[[i32; 16]; 16], &[[B; 16]; 16])>,
+        pads: &[Pad],
+    ) -> Vec<Plant> {
         let mut rng = Rng::new(mix(self.seed, cx as i64, cz as i64, 700));
         let center = surface_biome(&self.climate(cx * 16 + 8, cz * 16 + 8));
         // Nombre d'essais par chunk, comme les densités du jeu (à peu près)
@@ -1856,10 +2442,28 @@ impl Vanilla {
             B::Swamp => 3,
             B::MangroveSwamp => 6,
             B::CherryGrove => 4,
-            B::Meadow => if rng.below(4) == 0 { 1 } else { 0 },
+            B::Meadow => {
+                if rng.below(4) == 0 {
+                    1
+                } else {
+                    0
+                }
+            }
             B::WoodedBadlands => 3,
-            B::Plains | B::SunflowerPlains => if rng.below(3) == 0 { 1 } else { 0 },
-            B::SnowyPlains => if rng.below(4) == 0 { 1 } else { 0 },
+            B::Plains | B::SunflowerPlains => {
+                if rng.below(3) == 0 {
+                    1
+                } else {
+                    0
+                }
+            }
+            B::SnowyPlains => {
+                if rng.below(4) == 0 {
+                    1
+                } else {
+                    0
+                }
+            }
             B::IceSpikes => 2,
             _ => 0,
         };
@@ -1872,7 +2476,10 @@ impl Vanilla {
         let tries = if grid { 16 } else { tries };
         for n in 0..tries {
             let (lx, lz) = if grid {
-                ((n % 4) * 4 + rng.below(2) as i32, (n / 4) * 4 + rng.below(2) as i32)
+                (
+                    (n % 4) * 4 + rng.below(2) as i32,
+                    (n / 4) * 4 + rng.below(2) as i32,
+                )
             } else {
                 (rng.below(16) as i32, rng.below(16) as i32)
             };
@@ -1881,24 +2488,43 @@ impl Vanilla {
                 continue;
             }
             // Ailleurs, pas deux troncs collés : au moins deux blocs d'écart
-            if !grid && out.iter().any(|o| (o.x - (cx * 16 + lx)).abs() <= 2 && (o.z - (cz * 16 + lz)).abs() <= 2) {
+            if !grid
+                && out
+                    .iter()
+                    .any(|o| (o.x - (cx * 16 + lx)).abs() <= 2 && (o.z - (cz * 16 + lz)).abs() <= 2)
+            {
                 let _ = rng.next();
                 continue;
             }
             let (x, z) = (cx * 16 + lx, cz * 16 + lz);
             let roll = rng.next();
             let (top, biome) = match own {
-                Some((tops, biomes)) => (tops[lx as usize][lz as usize], biomes[lx as usize][lz as usize]),
+                Some((tops, biomes)) => (
+                    tops[lx as usize][lz as usize],
+                    biomes[lx as usize][lz as usize],
+                ),
                 None => {
                     // Chunk voisin : le biome d'abord, la hauteur seulement si un arbre peut y pousser
                     let biome = self.surface_biome_at(x, z);
-                    if biome.ocean() || matches!(biome, B::River | B::FrozenRiver | B::Beach | B::Desert | B::StonyShore) {
+                    if biome.ocean()
+                        || matches!(
+                            biome,
+                            B::River | B::FrozenRiver | B::Beach | B::Desert | B::StonyShore
+                        )
+                    {
                         continue;
                     }
                     (self.column_top_with(x, z, pads), biome)
                 }
             };
-            if top < SEA_LEVEL - if biome == B::MangroveSwamp { 3 } else { 0 } || top + 32 > MAX_Y || biome.ocean() || matches!(biome, B::River | B::FrozenRiver | B::Beach | B::Desert | B::StonyShore) {
+            if top < SEA_LEVEL - if biome == B::MangroveSwamp { 3 } else { 0 }
+                || top + 32 > MAX_Y
+                || biome.ocean()
+                || matches!(
+                    biome,
+                    B::River | B::FrozenRiver | B::Beach | B::Desert | B::StonyShore
+                )
+            {
                 continue;
             }
             // Pas d'arbre au-dessus d'une entrée de grotte : il flotterait dans le vide. Le
@@ -1907,7 +2533,10 @@ impl Vanilla {
                 continue;
             }
             // … ni dans un ravin
-            if ravines.get_or_insert_with(|| self.ravines(cx, cz)).cuts_ground(x, self.column_top_with(x, z, pads), z) {
+            if ravines
+                .get_or_insert_with(|| self.ravines(cx, cz))
+                .cuts_ground(x, self.column_top_with(x, z, pads), z)
+            {
                 continue;
             }
             let kind = match biome {
@@ -1974,8 +2603,23 @@ impl Vanilla {
                 B::IceSpikes => Tree::IceSpike,
                 _ => Tree::Oak,
             };
-            let bees = matches!(biome, B::Plains | B::SunflowerPlains | B::FlowerForest | B::Meadow | B::Forest | B::BirchForest);
-            out.push(Plant { x, z, ground: top, kind, seed: roll, bees });
+            let bees = matches!(
+                biome,
+                B::Plains
+                    | B::SunflowerPlains
+                    | B::FlowerForest
+                    | B::Meadow
+                    | B::Forest
+                    | B::BirchForest
+            );
+            out.push(Plant {
+                x,
+                z,
+                ground: top,
+                kind,
+                seed: roll,
+                bees,
+            });
         }
         out
     }
@@ -2018,7 +2662,14 @@ fn vine_towards(named: &dyn Fn(&str) -> u32, dx: i32, dz: i32) -> u32 {
 /// `wood` est l'essence (« oak », « spruce »…), `wide` dit si quatre pousses forment un carré
 /// (grands arbres), (x, y, z) la pousse (le coin nord-ouest du carré). `get` lit le monde ;
 /// le résultat liste les blocs que l'arbre pose. `None` : cette essence ne pousse pas ainsi.
-pub fn grow_tree(p: &Palette, wood: &str, wide: bool, (x, y, z): (i32, i32, i32), seed: u64, get: &dyn Fn(i32, i32, i32) -> u32) -> Option<Vec<(i32, i32, i32, u32)>> {
+pub fn grow_tree(
+    p: &Palette,
+    wood: &str,
+    wide: bool,
+    (x, y, z): (i32, i32, i32),
+    seed: u64,
+    get: &dyn Fn(i32, i32, i32) -> u32,
+) -> Option<Vec<(i32, i32, i32, u32)>> {
     let kind = match (wood, wide) {
         ("oak", false) => {
             if seed.is_multiple_of(10) {
@@ -2039,7 +2690,14 @@ pub fn grow_tree(p: &Palette, wood: &str, wide: bool, (x, y, z): (i32, i32, i32)
         ("pale_oak", true) => Tree::PaleOak,
         _ => return None,
     };
-    let plant = Plant { x, z, ground: y - 1, kind, seed, bees: false };
+    let plant = Plant {
+        x,
+        z,
+        ground: y - 1,
+        kind,
+        seed,
+        bees: false,
+    };
     let height = (MAX_Y - MIN_Y + 1) as usize;
     let at = |lx: usize, lz: usize, yy: i32| (lx * 16 + lz) * height + (yy - MIN_Y) as usize;
     let mut out = Vec::new();
@@ -2085,10 +2743,24 @@ struct Plant {
 
 impl Plant {
     /// Dessine la partie de l'arbre qui tombe dans le chunk dont le coin est (bx, bz).
-    fn paint(&self, blocks: &mut [u32], at: impl Fn(usize, usize, i32) -> usize, bx: i32, bz: i32, p: &Palette) {
+    fn paint(
+        &self,
+        blocks: &mut [u32],
+        at: impl Fn(usize, usize, i32) -> usize,
+        bx: i32,
+        bz: i32,
+        p: &Palette,
+    ) {
         let named = |n: &str| p.named.get(n).copied().unwrap_or(p.air);
         let mut rng = Rng::new(self.seed);
-        let soft = [p.air, p.snow_layer, p.short_grass, p.water, named("fern"), named("seagrass")];
+        let soft = [
+            p.air,
+            p.snow_layer,
+            p.short_grass,
+            p.water,
+            named("fern"),
+            named("seagrass"),
+        ];
         // Pose un bloc (seulement sur de l'air, de l'herbe… sauf si `force`) ; vrai si posé
         let mut put = |x: i32, y: i32, z: i32, block: u32, force: bool| -> bool {
             let (lx, lz) = (x - bx, z - bz);
@@ -2103,7 +2775,14 @@ impl Plant {
             false
         };
         let (x, z, base) = (self.x, self.z, self.ground + 1);
-        let blob = |put: &mut dyn FnMut(i32, i32, i32, u32, bool) -> bool, cx: i32, cy: i32, cz: i32, r: i32, h: i32, leaves: u32, rng: &mut Rng| {
+        let blob = |put: &mut dyn FnMut(i32, i32, i32, u32, bool) -> bool,
+                    cx: i32,
+                    cy: i32,
+                    cz: i32,
+                    r: i32,
+                    h: i32,
+                    leaves: u32,
+                    rng: &mut Rng| {
             for dy in 0..h {
                 let rr = if dy == h - 1 { r - 1 } else { r };
                 for dx in -rr..=rr {
@@ -2162,7 +2841,11 @@ impl Plant {
                     for _ in 0..8 {
                         let (dx, dz) = (rng.below(9) as i32 - 4, rng.below(9) as i32 - 4);
                         if dx.abs() == 4 || dz.abs() == 4 {
-                            let vine = vine_towards(&named, -dx.signum() * (dx.abs() == 4) as i32, -dz.signum() * (dx.abs() != 4) as i32);
+                            let vine = vine_towards(
+                                &named,
+                                -dx.signum() * (dx.abs() == 4) as i32,
+                                -dz.signum() * (dx.abs() != 4) as i32,
+                            );
                             for dy in 0..(1 + rng.below(4) as i32) {
                                 put(x + dx, top - 3 - dy, z + dz, vine, false);
                             }
@@ -2178,7 +2861,10 @@ impl Plant {
                 // Grand chêne : tronc haut, branches en diagonale, boules de feuilles au bout
                 let trunk = 8 + rng.below(5) as i32;
                 let top = base + trunk;
-                let ball = |put: &mut dyn FnMut(i32, i32, i32, u32, bool) -> bool, cx: i32, cy: i32, cz: i32| {
+                let ball = |put: &mut dyn FnMut(i32, i32, i32, u32, bool) -> bool,
+                            cx: i32,
+                            cy: i32,
+                            cz: i32| {
                     for dy in 0..4i32 {
                         let r: i32 = if dy == 0 || dy == 3 { 2 } else { 3 };
                         for dx in -r..=r {
@@ -2192,7 +2878,8 @@ impl Plant {
                 };
                 ball(&mut put, x, top - 2, z);
                 for i in 0..(2 + rng.below(2) as i32) {
-                    let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)][rng.below(6) as usize];
+                    let (dx, dz) =
+                        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)][rng.below(6) as usize];
                     let y0 = base + trunk / 2 + i;
                     for k in 1..=3 {
                         put(x + dx * k, y0 + k, z + dz * k, p.oak_log, true);
@@ -2216,7 +2903,11 @@ impl Plant {
                             }
                         }
                     }
-                    r = if r >= 2 + (trunk > 8) as i32 { 1 } else { r + 1 };
+                    r = if r >= 2 + (trunk > 8) as i32 {
+                        1
+                    } else {
+                        r + 1
+                    };
                 }
                 for y in base..top {
                     put(x, y, z, p.spruce_log, true);
@@ -2237,7 +2928,11 @@ impl Plant {
                             }
                         }
                     }
-                    r = if (top - y).rem_euclid(3) == 2 { (r + 1).min(4) } else { r };
+                    r = if (top - y).rem_euclid(3) == 2 {
+                        (r + 1).min(4)
+                    } else {
+                        r
+                    };
                 }
                 for y in base..top {
                     for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -2249,7 +2944,11 @@ impl Plant {
                 }
             }
             Tree::DarkOak | Tree::PaleOak => {
-                let (log, leaves) = if self.kind == Tree::PaleOak { (named("pale_oak_log"), named("pale_oak_leaves")) } else { (named("dark_oak_log"), named("dark_oak_leaves")) };
+                let (log, leaves) = if self.kind == Tree::PaleOak {
+                    (named("pale_oak_log"), named("pale_oak_leaves"))
+                } else {
+                    (named("dark_oak_log"), named("dark_oak_leaves"))
+                };
                 let trunk = 6 + rng.below(3) as i32;
                 let top = base + trunk;
                 for dy in -1..=1 {
@@ -2272,7 +2971,13 @@ impl Plant {
                 // bûches (choisi d'après sa place : le reste de la forêt ne change pas)
                 let h = (x as i64).wrapping_mul(73_856_093) ^ (z as i64).wrapping_mul(19_349_663);
                 if self.kind == Tree::PaleOak && h.rem_euclid(12) == 0 {
-                    put(x, base + 2, z, named("creaking_heart[creaking_heart_state=dormant,natural=1]"), true);
+                    put(
+                        x,
+                        base + 2,
+                        z,
+                        named("creaking_heart[creaking_heart_state=dormant,natural=1]"),
+                        true,
+                    );
                 }
                 // Sur une pente, les colonnes du tronc plus basses descendent jusqu'au sol
                 for (dx, dz) in [(1, 0), (0, 1), (1, 1)] {
@@ -2371,7 +3076,11 @@ impl Plant {
                 for y in base..(base + trunk) {
                     put(x, y, z, log, true);
                 }
-                let branches: &[(i32, i32)] = if rng.below(3) == 0 { &[(1, 0)] } else { &[(1, 0), (-1, 0)] };
+                let branches: &[(i32, i32)] = if rng.below(3) == 0 {
+                    &[(1, 0)]
+                } else {
+                    &[(1, 0), (-1, 0)]
+                };
                 let flip = rng.below(2) == 0;
                 for (bx2, bz2) in branches {
                     let (dx, dz) = if flip { (*bz2, *bx2) } else { (*bx2, *bz2) };
@@ -2415,7 +3124,11 @@ impl Plant {
                 }
             }
             Tree::Mangrove => {
-                let (log, leaves, roots) = (named("mangrove_log"), named("mangrove_leaves"), named("mangrove_roots"));
+                let (log, leaves, roots) = (
+                    named("mangrove_log"),
+                    named("mangrove_leaves"),
+                    named("mangrove_roots"),
+                );
                 let trunk = 6 + rng.below(4) as i32;
                 let lift = 2 + rng.below(2) as i32;
                 let start = base.max(SEA_LEVEL + 1) + lift;
@@ -2423,7 +3136,13 @@ impl Plant {
                 // Racines : de la base du tronc jusqu'au sol, en diagonale
                 for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     for i in 0..=(start - base + 1) {
-                        put(x + dx * (1 + i / 2), start - i, z + dz * (1 + i / 2), roots, false);
+                        put(
+                            x + dx * (1 + i / 2),
+                            start - i,
+                            z + dz * (1 + i / 2),
+                            roots,
+                            false,
+                        );
                     }
                 }
                 blob(&mut put, x, top - 2, z, 3, 3, leaves, &mut rng);
@@ -2456,7 +3175,11 @@ fn ring(r: i32) -> Vec<(i32, i32)> {
 mod tests {
     #[test]
     fn beard_fills_below_and_carves_above_a_piece() {
-        let pads = [Pad { min: (0, 0), max: (8, 8), floor: 70 }];
+        let pads = [Pad {
+            min: (0, 0),
+            max: (8, 8),
+            floor: 70,
+        }];
         let under = column_pads(&pads, 4, 4);
         // Sous la pièce : de la matière jusqu'à son sol, du vide juste au-dessus
         assert!(beard(&under, 70) > 0.4 && beard(&under, 71) < -0.4);
@@ -2493,7 +3216,9 @@ mod tests {
                             }
                             land += 1;
                             // (ouverte : de l'air sur trois blocs sous le niveau prévu du sol)
-                            if (top - 3..=top - 1).all(|y| column.get(lx as usize, y, lz as usize) == p.air) {
+                            if (top - 3..=top - 1)
+                                .all(|y| column.get(lx as usize, y, lz as usize) == p.air)
+                            {
                                 here += 1;
                             }
                         }
@@ -2504,9 +3229,23 @@ mod tests {
             }
         }
         let share = open as f64 / land.max(1) as f64;
-        println!("colonnes ouvertes : {} sur {} ({:.2} %), chunks avec une ouverture : {} sur 432", open, land, share * 100.0, chunks_with);
-        assert!(share > 0.002 && share < 0.06, "{:.2} % de la surface ouverte", share * 100.0);
-        assert!(chunks_with >= 8, "{} chunks avec une ouverture", chunks_with);
+        println!(
+            "colonnes ouvertes : {} sur {} ({:.2} %), chunks avec une ouverture : {} sur 432",
+            open,
+            land,
+            share * 100.0,
+            chunks_with
+        );
+        assert!(
+            share > 0.002 && share < 0.06,
+            "{:.2} % de la surface ouverte",
+            share * 100.0
+        );
+        assert!(
+            chunks_with >= 8,
+            "{} chunks avec une ouverture",
+            chunks_with
+        );
     }
 
     /// Pour regarder une entrée de grotte : coupes verticales du premier chunk percé trouvé
@@ -2526,7 +3265,16 @@ mod tests {
                 for lz in [4usize, 8, 12] {
                     println!("chunk {} {}, z = {}, sol prévu {}", cx, cz, lz, top);
                     for y in (top - 26..=top + 6).rev() {
-                        let row: String = (0..16).map(|lx| match column.get(lx, y, lz) { b if b == p.air => ' ', b if b == p.stone => '#', b if b == p.dirt => 'd', b if b == p.deepslate => 'D', b if b == p.water => '~', _ => 'g' }).collect();
+                        let row: String = (0..16)
+                            .map(|lx| match column.get(lx, y, lz) {
+                                b if b == p.air => ' ',
+                                b if b == p.stone => '#',
+                                b if b == p.dirt => 'd',
+                                b if b == p.deepslate => 'D',
+                                b if b == p.water => '~',
+                                _ => 'g',
+                            })
+                            .collect();
                         println!("{:4} |{}|", y, row);
                     }
                 }
@@ -2551,19 +3299,44 @@ mod tests {
                     for y in (MIN_Y + 8)..(top - 12).min(40) {
                         let empty = column.get(lx as usize, y, lz as usize) == p.air;
                         let guess = v.hollow(x, y, z, top);
-                        if empty { air += 1; found += guess as i32 } else { rock += 1; wrong += guess as i32 }
+                        if empty {
+                            air += 1;
+                            found += guess as i32
+                        } else {
+                            rock += 1;
+                            wrong += guess as i32
+                        }
                     }
                 }
             }
         }
-        println!("vide {} dont trouvé {} ; roche {} dont prise pour du vide {}", air, found, rock, wrong);
-        assert!(air > 500 && found * 100 >= air * 85, "grottes trouvées : {} sur {}", found, air);
-        assert!(wrong * 100 <= rock * 12, "roche prise pour du vide : {} sur {}", wrong, rock);
+        println!(
+            "vide {} dont trouvé {} ; roche {} dont prise pour du vide {}",
+            air, found, rock, wrong
+        );
+        assert!(
+            air > 500 && found * 100 >= air * 85,
+            "grottes trouvées : {} sur {}",
+            found,
+            air
+        );
+        assert!(
+            wrong * 100 <= rock * 12,
+            "roche prise pour du vide : {} sur {}",
+            wrong,
+            rock
+        );
     }
 
     #[test]
     fn biome_tables_follow_the_game() {
-        let c = |t: f64, h: f64, cont: f64, e: f64, w: f64| Climate { temperature: t, humidity: h, continentalness: cont, erosion: e, weirdness: w };
+        let c = |t: f64, h: f64, cont: f64, e: f64, w: f64| Climate {
+            temperature: t,
+            humidity: h,
+            continentalness: cont,
+            erosion: e,
+            weirdness: w,
+        };
         assert_eq!(surface_biome(&c(0.0, 0.0, -0.6, 0.0, 0.0)), B::DeepOcean);
         assert_eq!(surface_biome(&c(0.9, 0.0, -0.3, 0.0, 0.0)), B::WarmOcean);
         assert_eq!(surface_biome(&c(-0.9, 0.0, -0.3, 0.0, 0.0)), B::FrozenOcean);
@@ -2571,9 +3344,15 @@ mod tests {
         assert_eq!(surface_biome(&c(0.0, 0.2, 0.1, 0.3, -0.3)), B::BirchForest);
         assert_eq!(surface_biome(&c(-0.3, -0.9, 0.1, 0.3, -0.3)), B::Plains);
         // Pics : érosion faible, étrangeté qui donne un pic, loin des côtes
-        assert_eq!(surface_biome(&c(-0.9, 0.0, 0.5, -0.9, -0.66)), B::JaggedPeaks);
+        assert_eq!(
+            surface_biome(&c(-0.9, 0.0, 0.5, -0.9, -0.66)),
+            B::JaggedPeaks
+        );
         assert_eq!(surface_biome(&c(0.4, 0.0, 0.5, -0.9, 0.66)), B::StonyPeaks);
-        assert_eq!(surface_biome(&c(0.0, 0.0, -1.1, 0.0, 0.0)), B::MushroomFields);
+        assert_eq!(
+            surface_biome(&c(0.0, 0.0, -1.1, 0.0, 0.0)),
+            B::MushroomFields
+        );
     }
 
     #[test]
@@ -2592,14 +3371,23 @@ mod tests {
         }
         assert!(seen.len() >= 18, "{} biomes : {:?}", seen.len(), seen);
         let land = heights.iter().filter(|h| **h > SEA_LEVEL as f64).count();
-        assert!(land > heights.len() / 4 && land < heights.len() * 9 / 10, "terres : {} / {}", land, heights.len());
+        assert!(
+            land > heights.len() / 4 && land < heights.len() * 9 / 10,
+            "terres : {} / {}",
+            land,
+            heights.len()
+        );
         let max = heights.iter().cloned().fold(0.0, f64::max);
         assert!(max > 150.0, "des montagnes : {}", max);
         // Un chunk : roche-mère, des grottes, la surface au bon endroit
         let col = v.generate(&p, 3, 5);
         assert_eq!(col.get(0, MIN_Y, 0), p.bedrock);
         let (top, _) = v.surface(3 * 16 + 4, 5 * 16 + 7);
-        assert_ne!(col.get(4, top, 7), p.air, "le sommet calculé à part est bien plein");
+        assert_ne!(
+            col.get(4, top, 7),
+            p.air,
+            "le sommet calculé à part est bien plein"
+        );
         assert!(col.biome_ids.is_some());
     }
 
@@ -2614,7 +3402,16 @@ mod tests {
                 seen += plants.len();
                 for (i, a) in plants.iter().enumerate() {
                     for b in &plants[i + 1..] {
-                        assert!((a.x - b.x).abs() >= 3 || (a.z - b.z).abs() >= 3, "{:?} {} {} et {:?} {} {}", a.kind, a.x, a.z, b.kind, b.x, b.z);
+                        assert!(
+                            (a.x - b.x).abs() >= 3 || (a.z - b.z).abs() >= 3,
+                            "{:?} {} {} et {:?} {} {}",
+                            a.kind,
+                            a.x,
+                            a.z,
+                            b.kind,
+                            b.x,
+                            b.z
+                        );
                     }
                 }
             }
@@ -2643,9 +3440,15 @@ mod pictures {
     #[ignore]
     fn vanilla_speed() {
         let v = Vanilla::new(5);
-        let data = crate::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let data = crate::data::GameData::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+        )
+        .unwrap();
         let mut p = Palette::new(&|n| data.state_from_spec(n));
-        if let Ok(t) = crate::world::templates::Templates::load(std::path::Path::new("/tmp/vs/structures"), &|n| data.state_from_spec(n)) {
+        if let Ok(t) = crate::world::templates::Templates::load(
+            std::path::Path::new("/tmp/vs/structures"),
+            &|n| data.state_from_spec(n),
+        ) {
             p = p.with_templates(Some(std::sync::Arc::new(t)));
         }
         let start = std::time::Instant::now();
@@ -2670,13 +3473,34 @@ mod pictures {
     #[test]
     #[ignore]
     fn dump_top() {
-        let data = crate::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let data = crate::data::GameData::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+        )
+        .unwrap();
         let p = Palette::new(&|n| data.state_from_spec(n));
-        let v = Vanilla::new(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345));
-        let (ox, oz) = (std::env::var("CUTX").ok().and_then(|s| s.parse().ok()).unwrap_or(0i32) >> 4, std::env::var("CUTZ").ok().and_then(|s| s.parse().ok()).unwrap_or(0i32) >> 4);
+        let v = Vanilla::new(
+            std::env::var("SEED")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(12345),
+        );
+        let (ox, oz) = (
+            std::env::var("CUTX")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0i32)
+                >> 4,
+            std::env::var("CUTZ")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0i32)
+                >> 4,
+        );
         let mut out = String::new();
         for cz in 0..16 {
-            let row: Vec<Column> = (0..16).map(|cx| v.generate(&p, ox - 8 + cx, oz - 8 + cz)).collect();
+            let row: Vec<Column> = (0..16)
+                .map(|cx| v.generate(&p, ox - 8 + cx, oz - 8 + cz))
+                .collect();
             for z in 0..16 {
                 for col in &row {
                     for x in 0..16 {
@@ -2684,7 +3508,10 @@ mod pictures {
                         while y > MIN_Y && col.get(x, y, z) == p.air {
                             y -= 1;
                         }
-                        let name = data.block_name(col.get(x, y, z)).unwrap_or("?").trim_start_matches("minecraft:");
+                        let name = data
+                            .block_name(col.get(x, y, z))
+                            .unwrap_or("?")
+                            .trim_start_matches("minecraft:");
                         out.push_str(&format!("{}:{} ", name, y));
                     }
                 }
@@ -2698,9 +3525,15 @@ mod pictures {
     #[test]
     #[ignore]
     fn tree_audit() {
-        let data = crate::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let data = crate::data::GameData::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"),
+        )
+        .unwrap();
         let p = Palette::new(&|n| data.state_from_spec(n));
-        let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345);
+        let seed = std::env::var("SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(12345);
         let v = Vanilla::new(seed);
         let mut bad = std::collections::BTreeMap::<String, (usize, String)>::new();
         let mut total = 0;
@@ -2719,15 +3552,33 @@ mod pictures {
                             let above = data.block_name(col.get(x, y + 1, z)).unwrap_or("?");
                             // Bas d'un tronc vertical (au moins 2 blocs) posé sur rien de solide
                             let a2 = data.block_name(col.get(x, y + 2, z)).unwrap_or("?");
-                            let gap = (1..6).find(|d| { let n = data.block_name(col.get(x, y - d, z)).unwrap_or("?"); !n.ends_with("air") }).unwrap_or(9);
+                            let gap = (1..6)
+                                .find(|d| {
+                                    let n = data.block_name(col.get(x, y - d, z)).unwrap_or("?");
+                                    !n.ends_with("air")
+                                })
+                                .unwrap_or(9);
                             let ground = data.block_name(col.get(x, y - gap, z)).unwrap_or("?");
-                            if above.ends_with("_log") && a2.ends_with("_log") && !below.ends_with("_log") && below.ends_with("air") && !ground.contains("leaves") && !ground.ends_with("_log") {
+                            if above.ends_with("_log")
+                                && a2.ends_with("_log")
+                                && !below.ends_with("_log")
+                                && below.ends_with("air")
+                                && !ground.contains("leaves")
+                                && !ground.ends_with("_log")
+                            {
                                 let below = format!("vide de {} puis {}", gap - 1, ground);
                                 total += 1;
-                                let e = bad.entry(format!("{} sur {}", name, below)).or_insert((0, String::new()));
+                                let e = bad
+                                    .entry(format!("{} sur {}", name, below))
+                                    .or_insert((0, String::new()));
                                 e.0 += 1;
                                 if e.1.is_empty() {
-                                    e.1 = format!("{} {} {}", cx * 16 + x as i32, y, cz * 16 + z as i32);
+                                    e.1 = format!(
+                                        "{} {} {}",
+                                        cx * 16 + x as i32,
+                                        y,
+                                        cz * 16 + z as i32
+                                    );
                                 }
                             }
                         }
@@ -2745,9 +3596,17 @@ mod pictures {
     #[test]
     #[ignore]
     fn dump_map() {
-        let v = Vanilla::new(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345));
+        let v = Vanilla::new(
+            std::env::var("SEED")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(12345),
+        );
         let size = 512i32;
-        let step = std::env::var("STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(16i32);
+        let step = std::env::var("STEP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(16i32);
         let mut out = String::new();
         for j in 0..size {
             for i in 0..size {
@@ -2762,7 +3621,16 @@ mod pictures {
         // Coupe : un chunk de 16 de large sur 256 de long, à z = 0
         let p = Palette::new(&|_| None);
         let mut cut = String::new();
-        let (ox, oz) = (std::env::var("CUTX").ok().and_then(|s| s.parse().ok()).unwrap_or(0i32), std::env::var("CUTZ").ok().and_then(|s| s.parse().ok()).unwrap_or(0i32));
+        let (ox, oz) = (
+            std::env::var("CUTX")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0i32),
+            std::env::var("CUTZ")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0i32),
+        );
         for cx in -8..8 {
             let col = v.generate(&p, (ox >> 4) + cx, oz >> 4);
             for x in 0..16 {
@@ -2785,21 +3653,62 @@ mod decorations {
     #[test]
     fn saplings_grow_into_the_trees_of_the_terrain() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
         let p = Palette::new(&|n| data.state_from_spec(n));
         let name = |s: u32| data.block_names.get(&s).cloned().unwrap_or_default();
         let get = |_x: i32, y: i32, _z: i32| if y < 64 { p.grass } else { p.air };
-        for (wood, wide) in [("oak", false), ("birch", false), ("spruce", false), ("acacia", false), ("cherry", false), ("jungle", false), ("jungle", true), ("spruce", true), ("dark_oak", true), ("pale_oak", true)] {
+        for (wood, wide) in [
+            ("oak", false),
+            ("birch", false),
+            ("spruce", false),
+            ("acacia", false),
+            ("cherry", false),
+            ("jungle", false),
+            ("jungle", true),
+            ("spruce", true),
+            ("dark_oak", true),
+            ("pale_oak", true),
+        ] {
             for seed in [1u64, 10, 77] {
-                let tree = grow_tree(&p, wood, wide, (5, 64, -3), seed, &get).unwrap_or_else(|| panic!("{} ne pousse pas", wood));
+                let tree = grow_tree(&p, wood, wide, (5, 64, -3), seed, &get)
+                    .unwrap_or_else(|| panic!("{} ne pousse pas", wood));
                 let logs = tree.iter().filter(|b| name(b.3).ends_with("_log")).count();
                 let leaves = tree.iter().filter(|b| name(b.3).contains("leaves")).count();
-                assert!(logs >= 4 && leaves >= 20, "{} (carré : {}) : {} troncs, {} feuilles", wood, wide, logs, leaves);
-                assert!(tree.iter().any(|b| (b.0, b.1, b.2) == (5, 64, -3) && name(b.3).ends_with("_log")), "{} : le tronc remplace la pousse", wood);
-                assert!(tree.iter().all(|b| b.1 >= 64), "{} : rien sous la pousse", wood);
+                assert!(
+                    logs >= 4 && leaves >= 20,
+                    "{} (carré : {}) : {} troncs, {} feuilles",
+                    wood,
+                    wide,
+                    logs,
+                    leaves
+                );
+                assert!(
+                    tree.iter()
+                        .any(|b| (b.0, b.1, b.2) == (5, 64, -3) && name(b.3).ends_with("_log")),
+                    "{} : le tronc remplace la pousse",
+                    wood
+                );
+                assert!(
+                    tree.iter().all(|b| b.1 >= 64),
+                    "{} : rien sous la pousse",
+                    wood
+                );
                 // Au-dessus du plus haut tronc, il y a des feuilles (la cime n'est pas nue)
-                let top = tree.iter().filter(|b| name(b.3).ends_with("_log")).map(|b| b.1).max().unwrap();
-                assert!(tree.iter().any(|b| b.1 > top && name(b.3).contains("leaves")), "{} (carré : {}) : cime nue", wood, wide);
+                let top = tree
+                    .iter()
+                    .filter(|b| name(b.3).ends_with("_log"))
+                    .map(|b| b.1)
+                    .max()
+                    .unwrap();
+                assert!(
+                    tree.iter()
+                        .any(|b| b.1 > top && name(b.3).contains("leaves")),
+                    "{} (carré : {}) : cime nue",
+                    wood,
+                    wide
+                );
             }
         }
         // Comme dans le jeu, le chêne noir ne pousse pas d'une seule pousse
@@ -2811,9 +3720,19 @@ mod decorations {
     #[test]
     fn decorations_exist_and_appear() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        for n in super::super::generator::EXTRA_BLOCKS.iter().map(|s| s.to_string()).chain(super::super::structures::block_specs()) {
-            assert!(data.state_from_spec(&format!("minecraft:{}", n)).is_some(), "bloc absent du jeu : {}", n);
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
+        for n in super::super::generator::EXTRA_BLOCKS
+            .iter()
+            .map(|s| s.to_string())
+            .chain(super::super::structures::block_specs())
+        {
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", n)).is_some(),
+                "bloc absent du jeu : {}",
+                n
+            );
         }
         let p = Palette::new(&|n| data.state_from_spec(n));
         let v = Vanilla::new(12345);
@@ -2826,9 +3745,24 @@ mod decorations {
                 }
             }
         }
-        let names: std::collections::HashSet<String> = seen.iter().filter_map(|s| data.block_names.get(s).cloned()).collect();
-        for want in ["pink_petals", "leaf_litter", "kelp", "seagrass", "tube_coral_block", "sea_pickle", "packed_ice"] {
-            assert!(names.iter().any(|n| n.ends_with(want)), "aucun bloc {} généré", want);
+        let names: std::collections::HashSet<String> = seen
+            .iter()
+            .filter_map(|s| data.block_names.get(s).cloned())
+            .collect();
+        for want in [
+            "pink_petals",
+            "leaf_litter",
+            "kelp",
+            "seagrass",
+            "tube_coral_block",
+            "sea_pickle",
+            "packed_ice",
+        ] {
+            assert!(
+                names.iter().any(|n| n.ends_with(want)),
+                "aucun bloc {} généré",
+                want
+            );
         }
     }
 }

@@ -146,7 +146,8 @@ fn scalar(text: &str, depth: usize) -> Result<Value, String> {
     if t.starts_with('{') && t.ends_with('}') {
         let mut items = Vec::new();
         for part in split_flow(&t[1..t.len() - 1]) {
-            let (key, value) = split_key(part.trim()).ok_or("section entre accolades mal formée")?;
+            let (key, value) =
+                split_key(part.trim()).ok_or("section entre accolades mal formée")?;
             items.push((key, scalar(value, depth + 1)?));
         }
         return Ok(Value::Obj(items));
@@ -173,7 +174,12 @@ pub fn format_number(n: f64) -> String {
 }
 
 /// Bloc indenté : liste de « - » ou suite de « clé: valeur ».
-fn block(lines: &mut Vec<Line>, pos: &mut usize, indent: usize, depth: usize) -> Result<Value, String> {
+fn block(
+    lines: &mut Vec<Line>,
+    pos: &mut usize,
+    indent: usize,
+    depth: usize,
+) -> Result<Value, String> {
     if depth > MAX_DEPTH {
         return Err("imbrication trop profonde".into());
     }
@@ -190,7 +196,11 @@ fn block(lines: &mut Vec<Line>, pos: &mut usize, indent: usize, depth: usize) ->
                 } else {
                     items.push(Value::Null);
                 }
-            } else if split_key(&rest).is_some() && !rest.starts_with('[') && !rest.starts_with('{') && unquote(&rest).is_none() {
+            } else if split_key(&rest).is_some()
+                && !rest.starts_with('[')
+                && !rest.starts_with('{')
+                && unquote(&rest).is_none()
+            {
                 // « - clé: valeur » : l'élément est une section qui commence sur cette ligne
                 lines[*pos].indent = indent + 2;
                 lines[*pos].text = rest;
@@ -214,7 +224,10 @@ fn block(lines: &mut Vec<Line>, pos: &mut usize, indent: usize, depth: usize) ->
             if *pos < lines.len() && lines[*pos].indent > indent {
                 let inner = lines[*pos].indent;
                 block(lines, pos, inner, depth + 1)?
-            } else if *pos < lines.len() && lines[*pos].indent == indent && is_item(&lines[*pos].text) {
+            } else if *pos < lines.len()
+                && lines[*pos].indent == indent
+                && is_item(&lines[*pos].text)
+            {
                 block(lines, pos, indent, depth + 1)?
             } else {
                 Value::Null
@@ -223,12 +236,18 @@ fn block(lines: &mut Vec<Line>, pos: &mut usize, indent: usize, depth: usize) ->
             scalar(&value, depth).map_err(|e| format!("ligne {} : {}", number, e))?
         };
         if items.iter().any(|(k, _)| *k == key) {
-            return Err(format!("ligne {} : la clé « {} » apparaît deux fois", number, key));
+            return Err(format!(
+                "ligne {} : la clé « {} » apparaît deux fois",
+                number, key
+            ));
         }
         items.push((key, parsed));
     }
     if *pos < lines.len() && lines[*pos].indent > indent {
-        return Err(format!("ligne {} : indentation inattendue", lines[*pos].number));
+        return Err(format!(
+            "ligne {} : indentation inattendue",
+            lines[*pos].number
+        ));
     }
     Ok(Value::Obj(items))
 }
@@ -248,9 +267,16 @@ pub fn parse(text: &str) -> Result<Value, String> {
         }
         let lead = &content[..content.len() - trimmed.len()];
         if lead.contains('\t') {
-            return Err(format!("ligne {} : indentez avec des espaces, pas des tabulations", i + 1));
+            return Err(format!(
+                "ligne {} : indentez avec des espaces, pas des tabulations",
+                i + 1
+            ));
         }
-        lines.push(Line { indent: lead.len(), text: trimmed.to_string(), number: i + 1 });
+        lines.push(Line {
+            indent: lead.len(),
+            text: trimmed.to_string(),
+            number: i + 1,
+        });
         if lines.len() > MAX_LINES {
             return Err("fichier trop long".into());
         }
@@ -262,7 +288,10 @@ pub fn parse(text: &str) -> Result<Value, String> {
     let indent = lines[0].indent;
     let value = block(&mut lines, &mut pos, indent, 0)?;
     if pos < lines.len() {
-        return Err(format!("ligne {} : indentation incohérente", lines[pos].number));
+        return Err(format!(
+            "ligne {} : indentation incohérente",
+            lines[pos].number
+        ));
     }
     Ok(value)
 }
@@ -282,13 +311,31 @@ mod tests {
         assert_eq!(v.get("version"), Some(&Value::Str("1.0".into())));
         assert_eq!(v.get("api"), Some(&Value::Num(1.0)));
         assert_eq!(v.get("main").and_then(|x| x.as_str()), Some("main.lua"));
-        assert_eq!(v.get("authors"), Some(&Value::Arr(vec![Value::Str("Enzo".into()), Value::Str("Jean, dit J".into())])));
-        assert_eq!(v.get("depend").and_then(|d| d.as_arr()).map(|a| a.len()), Some(2));
+        assert_eq!(
+            v.get("authors"),
+            Some(&Value::Arr(vec![
+                Value::Str("Enzo".into()),
+                Value::Str("Jean, dit J".into())
+            ]))
+        );
+        assert_eq!(
+            v.get("depend").and_then(|d| d.as_arr()).map(|a| a.len()),
+            Some(2)
+        );
         let cmd = v.get("commands").and_then(|c| c.get("expulser")).unwrap();
-        assert_eq!(cmd.get("description").and_then(|x| x.as_str()), Some("Expulse un joueur : vite"));
+        assert_eq!(
+            cmd.get("description").and_then(|x| x.as_str()),
+            Some("Expulse un joueur : vite")
+        );
         let perms = v.get("permissions").unwrap();
-        assert_eq!(perms.get("gardien.expulser").and_then(|p| p.get("default")), Some(&Value::Str("op".into())));
-        assert_eq!(perms.get("gardien.voir").and_then(|p| p.get("default")), Some(&Value::Bool(true)));
+        assert_eq!(
+            perms.get("gardien.expulser").and_then(|p| p.get("default")),
+            Some(&Value::Str("op".into()))
+        );
+        assert_eq!(
+            perms.get("gardien.voir").and_then(|p| p.get("default")),
+            Some(&Value::Bool(true))
+        );
         assert_eq!(v.get("vide"), Some(&Value::Null));
     }
 
@@ -298,13 +345,18 @@ mod tests {
         let list = v.get("recompenses").and_then(|r| r.as_arr()).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[1].get("quantite"), Some(&Value::Num(10.0)));
-        assert_eq!(v.get("options").and_then(|o| o.get("pvp")), Some(&Value::Bool(false)));
+        assert_eq!(
+            v.get("options").and_then(|o| o.get("pvp")),
+            Some(&Value::Bool(false))
+        );
     }
 
     #[test]
     fn mistakes_are_reported_with_their_line() {
         assert!(parse("a: 1\n\tb: 2\n").unwrap_err().contains("ligne 2"));
-        assert!(parse("a: 1\nsans deux points\n").unwrap_err().contains("ligne 2"));
+        assert!(parse("a: 1\nsans deux points\n")
+            .unwrap_err()
+            .contains("ligne 2"));
         assert!(parse("a: 1\na: 2\n").unwrap_err().contains("deux fois"));
         assert!(parse("a: 1\n    b: 2\n").unwrap_err().contains("ligne 2"));
         assert!(parse(&"a: [".to_string()).is_ok());

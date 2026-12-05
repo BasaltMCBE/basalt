@@ -34,15 +34,38 @@ pub struct HolderTile {
 
 impl HolderTile {
     pub fn new(kind: TileType) -> HolderTile {
-        let size = if kind == TileType::Campfire { 4 } else if kind == TileType::Noteblock { 0 } else { 1 };
-        HolderTile { kind, inventory: BaseInventory::new("objet posé", size), times: [0; 4], lit: true, number: 0, shown: Vec::new(), cooked: Vec::new(), glow: false }
+        let size = if kind == TileType::Campfire {
+            4
+        } else if kind == TileType::Noteblock {
+            0
+        } else {
+            1
+        };
+        HolderTile {
+            kind,
+            inventory: BaseInventory::new("objet posé", size),
+            times: [0; 4],
+            lit: true,
+            number: 0,
+            shown: Vec::new(),
+            cooked: Vec::new(),
+            glow: false,
+        }
     }
 }
 
 /// Ces données sont-elles celles d'un bloc qui porte des objets à montrer (et non un
 /// conteneur où les entonnoirs puisent) ?
 pub fn holds_display(kind: TileType) -> bool {
-    matches!(kind, TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock | TileType::ItemFrame)
+    matches!(
+        kind,
+        TileType::Jukebox
+            | TileType::Campfire
+            | TileType::FlowerPot
+            | TileType::Lectern
+            | TileType::Noteblock
+            | TileType::ItemFrame
+    )
 }
 
 impl Tile for HolderTile {
@@ -98,9 +121,16 @@ impl Tile for HolderTile {
         std::mem::take(&mut self.cooked)
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        let mut out = vec![("BasaltNumber", Tag::Int(self.number)), ("BasaltLit", Tag::Byte(self.lit as i8)), ("BasaltGlow", Tag::Byte(self.glow as i8))];
+        let mut out = vec![
+            ("BasaltNumber", Tag::Int(self.number)),
+            ("BasaltLit", Tag::Byte(self.lit as i8)),
+            ("BasaltGlow", Tag::Byte(self.glow as i8)),
+        ];
         if self.kind == TileType::Campfire {
-            out.push(("BasaltTimes", Tag::list_of(self.times.iter().map(|t| Tag::Int(*t as i32)).collect())));
+            out.push((
+                "BasaltTimes",
+                Tag::list_of(self.times.iter().map(|t| Tag::Int(*t as i32)).collect()),
+            ));
         }
         if !self.shown.is_empty() {
             out.push(("BasaltShown", Tag::Compound(self.shown.clone())));
@@ -115,7 +145,8 @@ impl Tile for HolderTile {
             "BasaltTimes" => {
                 if let Some(list) = value.as_list() {
                     for (i, t) in list.iter().take(4).enumerate() {
-                        self.times[i] = t.as_i64().unwrap_or(0).clamp(0, CAMPFIRE_COOK as i64) as u32;
+                        self.times[i] =
+                            t.as_i64().unwrap_or(0).clamp(0, CAMPFIRE_COOK as i64) as u32;
                     }
                 }
             }
@@ -174,8 +205,12 @@ mod tests {
     #[test]
     fn a_campfire_cooks_four_things_in_thirty_seconds_while_lit() {
         let mut fire = HolderTile::new(TileType::Campfire);
-        fire.inventory_mut().unwrap().set_item(0, ItemStack::new(3, 1, 1));
-        fire.inventory_mut().unwrap().set_item(2, ItemStack::new(4, 1, 2));
+        fire.inventory_mut()
+            .unwrap()
+            .set_item(0, ItemStack::new(3, 1, 1));
+        fire.inventory_mut()
+            .unwrap()
+            .set_item(2, ItemStack::new(4, 1, 2));
         for _ in 0..CAMPFIRE_COOK - 1 {
             fire.tick(&mut NoNames);
         }
@@ -185,7 +220,10 @@ mod tests {
         assert!(fire.take_cooked().is_empty(), "éteint, rien ne cuit");
         fire.lit = true;
         assert!(fire.tick(&mut NoNames));
-        assert_eq!(fire.take_cooked().iter().map(|s| s.id).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(
+            fire.take_cooked().iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
         assert!(fire.inventory().unwrap().contents().is_empty());
         assert!(holds_display(TileType::Campfire) && !holds_display(TileType::Chest));
     }

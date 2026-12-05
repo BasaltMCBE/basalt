@@ -54,13 +54,22 @@ const SIDE: usize = (2 * REACH + 1) as usize;
 
 /// Lumière à `pos`. `cell` décrit le bloc d'une position ; `top` donne, pour une colonne,
 /// la hauteur du plus haut bloc qui retient la lumière (tout ce qui est au-dessus voit le ciel).
-pub fn light_at(pos: (i32, i32, i32), cell: &dyn Fn(i32, i32, i32) -> Cell, top: &dyn Fn(i32, i32) -> i32) -> Light {
+pub fn light_at(
+    pos: (i32, i32, i32),
+    cell: &dyn Fn(i32, i32, i32) -> Cell,
+    top: &dyn Fn(i32, i32) -> i32,
+) -> Light {
     // Distance (en lumière perdue) depuis `pos`, 255 = pas encore vu
     let mut dist = vec![255u8; SIDE * SIDE * SIDE];
     let index = |p: (i32, i32, i32)| -> Option<usize> {
-        let (dx, dy, dz) = (p.0 - pos.0 + REACH, p.1 - pos.1 + REACH, p.2 - pos.2 + REACH);
+        let (dx, dy, dz) = (
+            p.0 - pos.0 + REACH,
+            p.1 - pos.1 + REACH,
+            p.2 - pos.2 + REACH,
+        );
         let inside = |v: i32| (0..SIDE as i32).contains(&v);
-        (inside(dx) && inside(dy) && inside(dz)).then(|| (dx as usize * SIDE + dy as usize) * SIDE + dz as usize)
+        (inside(dx) && inside(dy) && inside(dz))
+            .then(|| (dx as usize * SIDE + dy as usize) * SIDE + dz as usize)
     };
     let mut tops: std::collections::HashMap<(i32, i32), i32> = std::collections::HashMap::new();
     let mut rings: Vec<Vec<(i32, i32, i32)>> = vec![Vec::new(); REACH as usize];
@@ -92,7 +101,14 @@ pub fn light_at(pos: (i32, i32, i32), cell: &dyn Fn(i32, i32, i32) -> Cell, top:
             if next >= REACH as u8 {
                 continue;
             }
-            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            for (dx, dy, dz) in [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ] {
                 let n = (p.0 + dx, p.1 + dy, p.2 + dz);
                 if let Some(i) = index(n) {
                     if dist[i] > next {
@@ -120,10 +136,17 @@ mod tests {
 
     impl Land {
         fn cell(&self, x: i32, y: i32, z: i32) -> Cell {
-            *self.set.get(&(x, y, z)).unwrap_or(if y <= self.ground { &Cell::OPAQUE } else { &Cell::CLEAR })
+            *self.set.get(&(x, y, z)).unwrap_or(if y <= self.ground {
+                &Cell::OPAQUE
+            } else {
+                &Cell::CLEAR
+            })
         }
         fn top(&self, x: i32, z: i32) -> i32 {
-            (-64..320).rev().find(|y| self.cell(x, *y, z).damp > 0).unwrap_or(-65)
+            (-64..320)
+                .rev()
+                .find(|y| self.cell(x, *y, z).damp > 0)
+                .unwrap_or(-65)
         }
         fn light(&self, pos: (i32, i32, i32)) -> Light {
             light_at(pos, &|x, y, z| self.cell(x, y, z), &|x, z| self.top(x, z))
@@ -137,7 +160,10 @@ mod tests {
 
     #[test]
     fn open_ground_sees_the_whole_sky() {
-        let land = Land { ground: 63, set: HashMap::new() };
+        let land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         assert_eq!(land.light((0, 64, 0)), Light { block: 0, sky: 15 });
         assert_eq!(land.light((0, 64, 0)).level(false), 15);
         // La nuit, il reste 4 : assez sombre pour les monstres
@@ -147,7 +173,10 @@ mod tests {
     #[test]
     fn a_torch_fades_by_one_per_block_and_walls_stop_it() {
         // Une galerie d'un bloc de haut, creusée sous terre le long de x
-        let mut land = Land { ground: 63, set: HashMap::new() };
+        let mut land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         for x in -20..=20 {
             land.set.insert((x, 30, 0), Cell::CLEAR);
         }
@@ -165,7 +194,10 @@ mod tests {
     #[test]
     fn light_goes_around_corners() {
         // Galerie en L : 4 blocs le long de x, puis le long de z
-        let mut land = Land { ground: 63, set: HashMap::new() };
+        let mut land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         for i in 0..=4 {
             land.set.insert((i, 30, 0), Cell::CLEAR);
             land.set.insert((4, 30, i), Cell::CLEAR);
@@ -177,7 +209,10 @@ mod tests {
 
     #[test]
     fn an_opaque_lamp_lights_its_neighbours() {
-        let mut land = Land { ground: 63, set: HashMap::new() };
+        let mut land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         land.set.insert((0, 30, 0), LAMP);
         land.set.insert((1, 30, 0), Cell::CLEAR);
         land.set.insert((2, 30, 0), Cell::CLEAR);
@@ -188,7 +223,10 @@ mod tests {
     #[test]
     fn the_sky_reaches_under_a_roof_from_the_sides() {
         // Un toit de 9 × 9 posé à 3 blocs du sol
-        let mut land = Land { ground: 63, set: HashMap::new() };
+        let mut land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         for x in -4..=4 {
             for z in -4..=4 {
                 land.set.insert((x, 67, z), Cell::OPAQUE);
@@ -201,7 +239,10 @@ mod tests {
 
     #[test]
     fn a_closed_cave_is_dark_and_a_shaft_lets_the_sky_in() {
-        let mut land = Land { ground: 63, set: HashMap::new() };
+        let mut land = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         for x in 0..=6 {
             land.set.insert((x, 40, 0), Cell::CLEAR);
         }
@@ -216,7 +257,10 @@ mod tests {
 
     #[test]
     fn water_and_leaves_dim_the_sky() {
-        let mut land = Land { ground: 59, set: HashMap::new() };
+        let mut land = Land {
+            ground: 59,
+            set: HashMap::new(),
+        };
         // Un bassin de 4 blocs de profondeur (y 60 à 63), très large
         for x in -16..=16 {
             for z in -16..=16 {
@@ -228,7 +272,10 @@ mod tests {
         assert_eq!(land.light((0, 63, 0)).sky, 13);
         assert_eq!(land.light((0, 60, 0)).sky, 7);
         // Sous un feuillage épais et large, on perd 1 par étage de feuilles
-        let mut wood = Land { ground: 63, set: HashMap::new() };
+        let mut wood = Land {
+            ground: 63,
+            set: HashMap::new(),
+        };
         for x in -16..=16 {
             for z in -16..=16 {
                 wood.set.insert((x, 70, z), LEAVES);

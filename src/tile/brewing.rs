@@ -32,7 +32,14 @@ pub struct BrewingTile {
 impl BrewingTile {
     /// Alambic vide.
     pub fn new() -> BrewingTile {
-        BrewingTile { inventory: BaseInventory::new("alambic", 5), brew: 0, fuel: 0, reagent: 0, shown: 255, brewed: false }
+        BrewingTile {
+            inventory: BaseInventory::new("alambic", 5),
+            brew: 0,
+            fuel: 0,
+            reagent: 0,
+            shown: 255,
+            brewed: false,
+        }
     }
 
     /// Ce que devient le flacon de cette case avec l'ingrédient présent.
@@ -71,8 +78,19 @@ impl Tile for BrewingTile {
         let mut changed = false;
         if self.fuel == 0 {
             let powder = self.inventory.slots[4];
-            if !powder.is_empty() && ctx.name_of(powder.id).map(|n| n.trim_start_matches("minecraft:") == "blaze_powder").unwrap_or(false) {
-                self.inventory.set_item(4, ItemStack { count: powder.count - 1, ..powder });
+            if !powder.is_empty()
+                && ctx
+                    .name_of(powder.id)
+                    .map(|n| n.trim_start_matches("minecraft:") == "blaze_powder")
+                    .unwrap_or(false)
+            {
+                self.inventory.set_item(
+                    4,
+                    ItemStack {
+                        count: powder.count - 1,
+                        ..powder
+                    },
+                );
                 self.fuel = FUEL_USES;
                 changed = true;
             }
@@ -95,10 +113,24 @@ impl Tile for BrewingTile {
                     if let Some((id, meta)) = self.result(slot, &*ctx) {
                         let bottle = self.inventory.slots[slot];
                         let net_id = ctx.next_net_id();
-                        self.inventory.set_item(slot, ItemStack { id, meta, net_id, ..bottle });
+                        self.inventory.set_item(
+                            slot,
+                            ItemStack {
+                                id,
+                                meta,
+                                net_id,
+                                ..bottle
+                            },
+                        );
                     }
                 }
-                self.inventory.set_item(0, ItemStack { count: reagent.count - 1, ..reagent });
+                self.inventory.set_item(
+                    0,
+                    ItemStack {
+                        count: reagent.count - 1,
+                        ..reagent
+                    },
+                );
                 self.brewed = true;
             }
             return true;
@@ -113,7 +145,9 @@ impl Tile for BrewingTile {
     }
 
     fn look_change(&mut self) -> Option<(u8, bool)> {
-        let bottles = (1..=3).fold(0u8, |bits, slot| bits | ((!self.inventory.slots[slot].is_empty() as u8) << (slot - 1)));
+        let bottles = (1..=3).fold(0u8, |bits, slot| {
+            bits | ((!self.inventory.slots[slot].is_empty() as u8) << (slot - 1))
+        });
         let brewed = std::mem::take(&mut self.brewed);
         if bottles == self.shown && !brewed {
             return None;
@@ -128,7 +162,10 @@ impl Tile for BrewingTile {
     }
 
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        vec![("CookTime", Tag::Int(self.brew as i32)), ("FuelAmount", Tag::Int(self.fuel as i32))]
+        vec![
+            ("CookTime", Tag::Int(self.brew as i32)),
+            ("FuelAmount", Tag::Int(self.fuel as i32)),
+        ]
     }
 
     /// Relit ces valeurs (bornées au cas où le fichier serait faux). Une préparation

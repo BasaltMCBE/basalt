@@ -124,21 +124,64 @@ const TRIAL_COOLDOWN: u64 = 36_000;
 /// Créature d'un générateur des épreuves, d'après sa place (le jeu en choisit une par salle) :
 /// les monstres des chambres, dont le breeze.
 pub(in crate::server) fn trial_species(pos: (i32, i32, i32)) -> Species {
-    const KINDS: [Species; 11] = [Species::Breeze, Species::Zombie, Species::Skeleton, Species::Spider, Species::CaveSpider, Species::Husk, Species::Stray, Species::Slime, Species::Silverfish, Species::Bogged, Species::Breeze];
-    let h = (pos.0 as i64).wrapping_mul(73_856_093) ^ (pos.1 as i64).wrapping_mul(19_349_663) ^ (pos.2 as i64).wrapping_mul(83_492_791);
+    const KINDS: [Species; 11] = [
+        Species::Breeze,
+        Species::Zombie,
+        Species::Skeleton,
+        Species::Spider,
+        Species::CaveSpider,
+        Species::Husk,
+        Species::Stray,
+        Species::Slime,
+        Species::Silverfish,
+        Species::Bogged,
+        Species::Breeze,
+    ];
+    let h = (pos.0 as i64).wrapping_mul(73_856_093)
+        ^ (pos.1 as i64).wrapping_mul(19_349_663)
+        ^ (pos.2 as i64).wrapping_mul(83_492_791);
     KINDS[h.rem_euclid(KINDS.len() as i64) as usize]
 }
 
 /// Couleur d'un shulker teint : la variante du jeu d'après l'ordre des teintures (blanc 15 … noir 0).
 pub(in crate::server) fn shulker_variant(dye: &str) -> Option<i32> {
-    const COLORS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+    const COLORS: [&str; 16] = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
     let color = dye.strip_suffix("_dye")?;
-    let color = if color == "silver" { "light_gray" } else { color };
-    COLORS.iter().position(|c| *c == color).map(|i| 15 - i as i32)
+    let color = if color == "silver" {
+        "light_gray"
+    } else {
+        color
+    };
+    COLORS
+        .iter()
+        .position(|c| *c == color)
+        .map(|i| 15 - i as i32)
 }
 
 /// Le joueur regarde-t-il ce point ? (de ses yeux, dans un cône d'une soixantaine de degrés)
-pub(in crate::server) fn looks_at(eye: (f32, f32, f32), yaw: f32, pitch: f32, at: (f32, f32, f32)) -> bool {
+pub(in crate::server) fn looks_at(
+    eye: (f32, f32, f32),
+    yaw: f32,
+    pitch: f32,
+    at: (f32, f32, f32),
+) -> bool {
     let (dx, dy, dz) = (at.0 - eye.0, at.1 - eye.1, at.2 - eye.2);
     let d = (dx * dx + dy * dy + dz * dz).sqrt();
     if d < 0.01 {
@@ -218,7 +261,14 @@ impl Server {
                 if self.mob_water(m.pos.0, m.pos.1 + h * 0.9, m.pos.2) {
                     m.ext.timer += 1;
                     if m.ext.timer == 900 {
-                        self.kin.converts.push((m.id, if m.species == Species::Husk { Species::Zombie } else { Species::Drowned }));
+                        self.kin.converts.push((
+                            m.id,
+                            if m.species == Species::Husk {
+                                Species::Zombie
+                            } else {
+                                Species::Drowned
+                            },
+                        ));
                     }
                 } else if m.ext.timer < 600 {
                     m.ext.timer = 0;
@@ -251,7 +301,11 @@ impl Server {
                     m.refresh = true;
                 }
                 // Il se tient au milieu de son bloc, accroché à celui d'en dessous
-                let cell = (m.pos.0.floor() as i32, (m.pos.1 + 0.01).floor() as i32, m.pos.2.floor() as i32);
+                let cell = (
+                    m.pos.0.floor() as i32,
+                    (m.pos.1 + 0.01).floor() as i32,
+                    m.pos.2.floor() as i32,
+                );
                 m.pos = (cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5);
                 m.station = Some((cell.0, cell.1 - 1, cell.2));
                 m.ext.charge = 20 + self.mob_rng.below(40);
@@ -271,15 +325,27 @@ impl Server {
     /// s'il vient d'en descendre (sa monture est morte ou partie).
     fn ride_tick(&mut self, m: &mut Mob) -> bool {
         let Some(v) = m.ext.vehicle else { return false };
-        let mount = self.mobs.get(&v).filter(|o| o.dead.is_none()).map(|o| (o.pos, o.yaw, o.species));
+        let mount = self
+            .mobs
+            .get(&v)
+            .filter(|o| o.dead.is_none())
+            .map(|o| (o.pos, o.yaw, o.species));
         let Some((at, yaw, kind)) = mount else {
             m.ext.vehicle = None;
             m.sent = (f32::MAX, 0.0, 0.0);
-            self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_LINK, &bedrock::set_actor_link(v, m.id, bedrock::LINK_REMOVE, true));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_SET_ACTOR_LINK,
+                &bedrock::set_actor_link(v, m.id, bedrock::LINK_REMOVE, true),
+            );
             return false;
         };
         // Deux places sur le chameau momifié : le premier devant, le second derrière
-        let back = kind == Species::CamelHusk && self.mobs.values().any(|o| o.ext.vehicle == Some(v) && o.id < m.id && o.dead.is_none());
+        let back = kind == Species::CamelHusk
+            && self
+                .mobs
+                .values()
+                .any(|o| o.ext.vehicle == Some(v) && o.id < m.id && o.dead.is_none());
         let seat = match kind {
             Species::CamelHusk => (0.0, 1.905, if back { -0.5 } else { 0.5 }),
             _ => (0.0, 0.925, -0.2),
@@ -296,7 +362,13 @@ impl Server {
         m.path.clear();
         if self.tick.wrapping_add(m.id as u64).is_multiple_of(20) {
             let link = bedrock::set_actor_link(v, m.id, bedrock::LINK_RIDER, true);
-            let data = bedrock::set_actor_data(m.id, &[(bedrock::META_SEAT_POSITION, bedrock::Meta::Vec3(seat.0, seat.1, seat.2))]);
+            let data = bedrock::set_actor_data(
+                m.id,
+                &[(
+                    bedrock::META_SEAT_POSITION,
+                    bedrock::Meta::Vec3(seat.0, seat.1, seat.2),
+                )],
+            );
             self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_LINK, &link);
             self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &data);
         }
@@ -309,7 +381,11 @@ impl Server {
             r.ext.vehicle = Some(vehicle);
             r.ext.ready = true;
         }
-        self.send_to_viewers(rider, bedrock::ID_SET_ACTOR_LINK, &bedrock::set_actor_link(vehicle, rider, bedrock::LINK_RIDER, true));
+        self.send_to_viewers(
+            rider,
+            bedrock::ID_SET_ACTOR_LINK,
+            &bedrock::set_actor_link(vehicle, rider, bedrock::LINK_RIDER, true),
+        );
     }
 
     /// Monture de créatures hostiles (chameau momifié) : elle porte ses cavaliers vers celui
@@ -318,16 +394,29 @@ impl Server {
         if m.rider.is_some() {
             return false;
         }
-        let prey = self.mobs.values().filter(|o| o.ext.vehicle == Some(m.id) && o.dead.is_none()).find_map(|o| match o.attack {
-            Some(Prey::Player(a)) => Some(a),
-            _ => None,
-        });
-        let Some(p) = prey.and_then(|a| self.clients.get(&a)).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)) else { return false };
+        let prey = self
+            .mobs
+            .values()
+            .filter(|o| o.ext.vehicle == Some(m.id) && o.dead.is_none())
+            .find_map(|o| match o.attack {
+                Some(Prey::Player(a)) => Some(a),
+                _ => None,
+            });
+        let Some(p) = prey
+            .and_then(|a| self.clients.get(&a))
+            .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+        else {
+            return false;
+        };
         let (dx, dz) = (p.0 - m.pos.0, p.2 - m.pos.2);
         let d = (dx * dx + dz * dz).sqrt();
         m.yaw = (-dx).atan2(dz).to_degrees().rem_euclid(360.0);
         // (les cavaliers tirent de loin : la monture s'arrête à quelques blocs)
-        let speed = if d > 6.0 { ground_speed(m.movement() * 2.0) } else { 0.0 };
+        let speed = if d > 6.0 {
+            ground_speed(m.movement() * 2.0)
+        } else {
+            0.0
+        };
         m.vel.0 = dx / d.max(0.1) * speed;
         m.vel.2 = dz / d.max(0.1) * speed;
         self.mob_physics(m);
@@ -338,7 +427,12 @@ impl Server {
 
     /// Gardien et grand gardien : leur rayon. Vrai s'ils ont une cible (sinon ils nagent
     /// comme un poisson).
-    pub(super) fn guardian_think(&mut self, m: &mut Mob, speed: f32, players: &[((f32, f32, f32), String)]) {
+    pub(super) fn guardian_think(
+        &mut self,
+        m: &mut Mob,
+        speed: f32,
+        players: &[((f32, f32, f32), String)],
+    ) {
         let Some((damage, sight, name)) = m.hostile() else {
             self.drift(m, speed, players);
             return;
@@ -353,7 +447,11 @@ impl Server {
         };
         // Sa cible, tant qu'il la voit ; sinon le joueur le plus proche qu'il voit
         let mut prey = match m.attack {
-            Some(Prey::Player(a)) => self.clients.get(&a).filter(|c| in_reach(self, c)).map(|c| (a, c.id, chest(c))),
+            Some(Prey::Player(a)) => self
+                .clients
+                .get(&a)
+                .filter(|c| in_reach(self, c))
+                .map(|c| (a, c.id, chest(c))),
             _ => None,
         };
         if prey.is_none() {
@@ -384,11 +482,18 @@ impl Server {
             m.ext.charge = 0;
             m.refresh = true;
         }
-        m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
+        m.yaw = (-(p.0 - m.pos.0))
+            .atan2(p.2 - m.pos.2)
+            .to_degrees()
+            .rem_euclid(360.0);
         // Il charge sans bouger (ou presque), puis frappe
         m.vel = (m.vel.0 * 0.5, m.vel.1 * 0.5, m.vel.2 * 0.5);
         m.ext.charge += 1;
-        let full = if m.species == Species::ElderGuardian { 60 } else { 80 };
+        let full = if m.species == Species::ElderGuardian {
+            60
+        } else {
+            80
+        };
         if m.ext.charge >= full {
             m.ext.charge = 0;
             self.hurt(&a, damage, Cause::Mob(name));
@@ -408,13 +513,26 @@ impl Server {
             .clients
             .iter()
             .filter(|(_, c)| Self::kin_fair(c))
-            .filter(|(_, c)| (c.pos.0 - m.pos.0).powi(2) + (c.pos.1 - EYE - m.pos.1).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 50.0 * 50.0)
-            .filter(|(_, c)| !c.effects.iter().any(|e| e.0 == effects::MINING_FATIGUE && e.1 >= 2 && e.2 > tick + 1200))
+            .filter(|(_, c)| {
+                (c.pos.0 - m.pos.0).powi(2)
+                    + (c.pos.1 - EYE - m.pos.1).powi(2)
+                    + (c.pos.2 - m.pos.2).powi(2)
+                    < 50.0 * 50.0
+            })
+            .filter(|(_, c)| {
+                !c.effects
+                    .iter()
+                    .any(|e| e.0 == effects::MINING_FATIGUE && e.1 >= 2 && e.2 > tick + 1200)
+            })
             .map(|(a, c)| (*a, c.pos))
             .collect();
         for (a, at) in cursed {
             self.give_effect(&a, effects::MINING_FATIGUE, 2, 6000, true);
-            self.send(&a, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_GUARDIAN_CURSE, at, 0));
+            self.send(
+                &a,
+                bedrock::ID_LEVEL_EVENT,
+                &bedrock::level_event(bedrock::LEVEL_EVENT_GUARDIAN_CURSE, at, 0),
+            );
         }
     }
 
@@ -436,7 +554,9 @@ impl Server {
             .iter()
             .filter(|(_, c)| Self::kin_fair(c))
             .map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE + 1.0, c.pos.2)))
-            .filter(|(_, p)| (p.0 - eye.0).powi(2) + (p.1 - eye.1).powi(2) + (p.2 - eye.2).powi(2) < 16.0 * 16.0)
+            .filter(|(_, p)| {
+                (p.0 - eye.0).powi(2) + (p.1 - eye.1).powi(2) + (p.2 - eye.2).powi(2) < 16.0 * 16.0
+            })
             .filter(|(_, p)| self.clear_shot(eye, *p))
             .min_by(|a, b| {
                 let d = |p: &(f32, f32, f32)| (p.0 - eye.0).powi(2) + (p.2 - eye.2).powi(2);
@@ -444,7 +564,10 @@ impl Server {
             });
         m.attack = prey.map(|(a, _)| Prey::Player(a));
         if let Some((a, p)) = prey {
-            m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
+            m.yaw = (-(p.0 - m.pos.0))
+                .atan2(p.2 - m.pos.2)
+                .to_degrees()
+                .rem_euclid(360.0);
             m.ext.peek = 30;
             m.ext.charge = m.ext.charge.saturating_sub(1);
             if m.ext.charge == 0 {
@@ -466,7 +589,10 @@ impl Server {
         }
         if m.ext.peek != m.ext.sent_peek {
             m.ext.sent_peek = m.ext.peek;
-            let data = bedrock::set_actor_data(m.id, &[(bedrock::META_PEEK, bedrock::Meta::Int(m.ext.peek))]);
+            let data = bedrock::set_actor_data(
+                m.id,
+                &[(bedrock::META_PEEK, bedrock::Meta::Int(m.ext.peek))],
+            );
             self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &data);
         }
     }
@@ -474,25 +600,60 @@ impl Server {
     /// Balle de shulker : elle part de sa coquille et suit sa cible.
     fn shulker_bullet(&mut self, m: &Mob, at: SocketAddr, from: (f32, f32, f32)) {
         let start = (from.0, from.1 + 0.6, from.2);
-        if let Some(id) = self.shoot("minecraft:shulker_bullet", start, (0.0, 0.15, 0.0), 4.0, 0.0, 0.0, Some(m.id), "un shulker") {
+        if let Some(id) = self.shoot(
+            "minecraft:shulker_bullet",
+            start,
+            (0.0, 0.15, 0.0),
+            4.0,
+            0.0,
+            0.0,
+            Some(m.id),
+            "un shulker",
+        ) {
             if let Some(s) = self.shots.get_mut(&id) {
                 s.homing = Some(at);
             }
         }
-        self.send_near(from, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("shoot", from, m.sound_id(), false, -1));
+        self.send_near(
+            from,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("shoot", from, m.sound_id(), false, -1),
+        );
     }
 
     /// Le shulker se téléporte sur un bloc libre à huit blocs au plus.
     pub(super) fn shulker_blink(&mut self, m: &mut Mob) -> bool {
-        let (bx, by, bz) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+        let (bx, by, bz) = (
+            m.pos.0.floor() as i32,
+            m.pos.1.floor() as i32,
+            m.pos.2.floor() as i32,
+        );
         for _ in 0..16 {
-            let (x, y, z) = (bx + self.mob_rng.below(17) as i32 - 8, by + self.mob_rng.below(17) as i32 - 8, bz + self.mob_rng.below(17) as i32 - 8);
+            let (x, y, z) = (
+                bx + self.mob_rng.below(17) as i32 - 8,
+                by + self.mob_rng.below(17) as i32 - 8,
+                bz + self.mob_rng.below(17) as i32 - 8,
+            );
             if !crate::world::World::in_bounds(y) || !self.world.is_ready(x >> 4, z >> 4) {
                 continue;
             }
-            let taken = self.mobs.values().any(|o| o.id != m.id && o.dead.is_none() && o.pos.0.floor() as i32 == x && o.pos.1.floor() as i32 == y && o.pos.2.floor() as i32 == z);
-            if !taken && self.mob_free(x, y, z) && !self.mob_free(x, y - 1, z) && !self.is_water(self.world.get(x, y, z)) {
-                self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", m.pos, m.sound_id(), false, -1));
+            let taken = self.mobs.values().any(|o| {
+                o.id != m.id
+                    && o.dead.is_none()
+                    && o.pos.0.floor() as i32 == x
+                    && o.pos.1.floor() as i32 == y
+                    && o.pos.2.floor() as i32 == z
+            });
+            if !taken
+                && self.mob_free(x, y, z)
+                && !self.mob_free(x, y - 1, z)
+                && !self.is_water(self.world.get(x, y, z))
+            {
+                self.send_near(
+                    m.pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("teleport", m.pos, m.sound_id(), false, -1),
+                );
                 m.pos = (x as f32 + 0.5, y as f32, z as f32 + 0.5);
                 m.station = Some((x, y - 1, z));
                 m.sent = (f32::MAX, 0.0, 0.0);
@@ -508,34 +669,66 @@ impl Server {
     /// Le breeze bondit autour de sa proie (« jump_around_target » du jeu).
     fn breeze_hop(&mut self, m: &mut Mob) {
         m.ext.timer = m.ext.timer.saturating_sub(1);
-        let Some(Prey::Player(a)) = m.attack else { return };
+        let Some(Prey::Player(a)) = m.attack else {
+            return;
+        };
         if !m.on_ground || m.ext.timer > 0 || m.knock > 0 {
             return;
         }
-        let Some(p) = self.clients.get(&a).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)) else { return };
+        let Some(p) = self
+            .clients
+            .get(&a)
+            .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+        else {
+            return;
+        };
         // Un point de l'autre côté ou sur le flanc de sa proie, à quelques blocs d'elle
         let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
         let spot = (p.0 + angle.cos() * 4.0, p.2 + angle.sin() * 4.0);
         let (dx, dz) = (spot.0 - m.pos.0, spot.1 - m.pos.2);
         let d = (dx * dx + dz * dz).sqrt().max(0.1);
         let push = (d / 14.0).min(0.6);
-        m.vel = (dx / d * push, 0.65 + self.mob_rng.unit() as f32 * 0.25, dz / d * push);
+        m.vel = (
+            dx / d * push,
+            0.65 + self.mob_rng.unit() as f32 * 0.25,
+            dz / d * push,
+        );
         m.on_ground = false;
         m.ext.timer = 40 + self.mob_rng.below(60);
-        self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("jump", m.pos, m.sound_id(), false, -1));
+        self.send_near(
+            m.pos,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("jump", m.pos, m.sound_id(), false, -1),
+        );
     }
 
     // --- Vex et évocateur ---------------------------------------------------------------
 
     /// L'évocateur appelle trois vex autour de lui (huit au plus alentour). Vrai s'il l'a fait.
     pub(super) fn summon_vexes(&mut self, m: &Mob) -> bool {
-        let near = self.mobs.values().filter(|o| o.species == Species::Vex && o.dead.is_none() && (o.pos.0 - m.pos.0).powi(2) + (o.pos.2 - m.pos.2).powi(2) < 16.0 * 16.0).count();
+        let near = self
+            .mobs
+            .values()
+            .filter(|o| {
+                o.species == Species::Vex
+                    && o.dead.is_none()
+                    && (o.pos.0 - m.pos.0).powi(2) + (o.pos.2 - m.pos.2).powi(2) < 16.0 * 16.0
+            })
+            .count();
         if near >= 8 || self.mobs.len() >= MAX_MOBS {
             return false;
         }
-        self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("prepare.summon", m.pos, m.sound_id(), false, -1));
+        self.send_near(
+            m.pos,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("prepare.summon", m.pos, m.sound_id(), false, -1),
+        );
         for _ in 0..3 {
-            let spot = (m.pos.0 + self.mob_rng.unit() as f32 * 2.0 - 1.0, m.pos.1 + 1.0, m.pos.2 + self.mob_rng.unit() as f32 * 2.0 - 1.0);
+            let spot = (
+                m.pos.0 + self.mob_rng.unit() as f32 * 2.0 - 1.0,
+                m.pos.1 + 1.0,
+                m.pos.2 + self.mob_rng.unit() as f32 * 2.0 - 1.0,
+            );
             let id = self.add_mob(Species::Vex, spot);
             if let Some(v) = self.mobs.get_mut(&id) {
                 v.ext.master = Some(m.id);
@@ -551,23 +744,39 @@ impl Server {
 
     /// Clic sur un bloc avec un œuf d'apparition : la créature naît dessus (sur le bloc visé,
     /// ou dans l'eau visée). Vrai si l'objet tenu en était un.
-    pub(in crate::server) fn use_spawn_egg(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+    pub(in crate::server) fn use_spawn_egg(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+    ) -> bool {
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         let held = self.held_name(c);
-        let Some(species) = Species::from_egg(&held) else { return false };
+        let Some(species) = Species::from_egg(&held) else {
+            return false;
+        };
         let survival = c.mode.takes_damage();
         if self.mobs.len() >= MAX_MOBS {
             return true;
         }
         // (au-dessus du bloc visé, sauf si c'est de l'eau : dedans)
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let y = if self.is_water(state) { pos.1 } else { pos.1 + 1 };
+        let y = if self.is_water(state) {
+            pos.1
+        } else {
+            pos.1 + 1
+        };
         let at = (pos.0 as f32 + 0.5, y as f32, pos.2 as f32 + 0.5);
         let id = self.add_mob(species, at);
         if let Some(m) = self.mobs.get_mut(&id) {
             m.natural = false;
         }
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("spawn", at, species.id(), false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("spawn", at, species.id(), false, -1),
+        );
         if survival {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.inv.consume_held();
@@ -585,7 +794,11 @@ impl Server {
     fn creaking_tick(&mut self, m: &mut Mob) -> bool {
         let day = !(13_000..23_000).contains(&self.world_time().rem_euclid(24_000));
         if let Some(heart) = m.station {
-            let beating = self.world.is_ready(heart.0 >> 4, heart.2 >> 4) && self.block_name_of(self.world.get(heart.0, heart.1, heart.2)).map(|n| n.ends_with("creaking_heart")).unwrap_or(false);
+            let beating = self.world.is_ready(heart.0 >> 4, heart.2 >> 4)
+                && self
+                    .block_name_of(self.world.get(heart.0, heart.1, heart.2))
+                    .map(|n| n.ends_with("creaking_heart"))
+                    .unwrap_or(false);
             if !beating || day {
                 // (cœur cassé : il meurt sans rien laisser ; au jour, il retourne à son cœur)
                 self.thorned.push((m.id, 1.0e6));
@@ -596,12 +809,22 @@ impl Server {
         }
         let eye_of = |c: &Client| (c.pos.0, c.pos.1, c.pos.2);
         let (_, h) = m.size();
-        let body = [(m.pos.0, m.pos.1 + h * 0.85, m.pos.2), (m.pos.0, m.pos.1 + h * 0.4, m.pos.2)];
-        let watched = self.clients.values().filter(|c| Self::kin_fair(c)).any(|c| {
-            let eye = eye_of(c);
-            let d2 = (eye.0 - m.pos.0).powi(2) + (eye.2 - m.pos.2).powi(2);
-            d2 < 32.0 * 32.0 && body.iter().any(|b| looks_at(eye, c.yaw, c.pitch, *b) && self.clear_shot(eye, *b))
-        });
+        let body = [
+            (m.pos.0, m.pos.1 + h * 0.85, m.pos.2),
+            (m.pos.0, m.pos.1 + h * 0.4, m.pos.2),
+        ];
+        let watched = self
+            .clients
+            .values()
+            .filter(|c| Self::kin_fair(c))
+            .any(|c| {
+                let eye = eye_of(c);
+                let d2 = (eye.0 - m.pos.0).powi(2) + (eye.2 - m.pos.2).powi(2);
+                d2 < 32.0 * 32.0
+                    && body
+                        .iter()
+                        .any(|b| looks_at(eye, c.yaw, c.pitch, *b) && self.clear_shot(eye, *b))
+            });
         let hostile = m.attack.is_some();
         m.ext.state = match (hostile, watched) {
             (false, _) => 0,
@@ -617,7 +840,10 @@ impl Server {
         }
         // Trop loin de son cœur : il y retourne
         if let Some(heart) = m.station {
-            let (dx, dz) = (heart.0 as f32 + 0.5 - m.pos.0, heart.2 as f32 + 0.5 - m.pos.2);
+            let (dx, dz) = (
+                heart.0 as f32 + 0.5 - m.pos.0,
+                heart.2 as f32 + 0.5 - m.pos.2,
+            );
             if dx * dx + dz * dz > 32.0 * 32.0 {
                 m.attack = None;
                 m.target = Some((heart.0 as f32 + 0.5, heart.2 as f32 + 0.5));
@@ -629,7 +855,11 @@ impl Server {
     fn send_creaking_state(&mut self, m: &mut Mob) {
         if m.ext.state != m.ext.sent_state {
             m.ext.sent_state = m.ext.state;
-            self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_property(m.id, 0, m.ext.state as i32));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_SET_ACTOR_DATA,
+                &bedrock::set_actor_property(m.id, 0, m.ext.state as i32),
+            );
         }
     }
 
@@ -638,7 +868,11 @@ impl Server {
     /// approche. Le jour, il s'endort.
     fn hearts_tick(&mut self, chunks: &[(i32, i32)]) {
         let Some(d) = self.data.clone() else { return };
-        let is_heart = |s: u32| d.block_name(s).map(|n| n == "minecraft:creaking_heart").unwrap_or(false);
+        let is_heart = |s: u32| {
+            d.block_name(s)
+                .map(|n| n == "minecraft:creaking_heart")
+                .unwrap_or(false)
+        };
         let mut seen = Vec::new();
         for &(cx, cz) in chunks {
             seen.extend(self.world.find_blocks(cx, cz, &is_heart));
@@ -648,33 +882,67 @@ impl Server {
         for heart in seen {
             let state = self.world.get(heart.0, heart.1, heart.2);
             // (il faut deux bûches de chêne pâle dans l'axe : au-dessus et au-dessous)
-            let log = |s: &Self, p: (i32, i32, i32)| s.block_name_of(s.world.get(p.0, p.1, p.2)).map(|n| n.ends_with("pale_oak_log") || n.ends_with("pale_oak_wood")).unwrap_or(false);
-            let alive = log(self, (heart.0, heart.1 - 1, heart.2)) && log(self, (heart.0, heart.1 + 1, heart.2));
-            let wanted = if !alive { "uprooted" } else if night { "awake" } else { "dormant" };
+            let log = |s: &Self, p: (i32, i32, i32)| {
+                s.block_name_of(s.world.get(p.0, p.1, p.2))
+                    .map(|n| n.ends_with("pale_oak_log") || n.ends_with("pale_oak_wood"))
+                    .unwrap_or(false)
+            };
+            let alive = log(self, (heart.0, heart.1 - 1, heart.2))
+                && log(self, (heart.0, heart.1 + 1, heart.2));
+            let wanted = if !alive {
+                "uprooted"
+            } else if night {
+                "awake"
+            } else {
+                "dormant"
+            };
             if let Some(Prop::Str(now)) = d.prop(state, "creaking_heart_state") {
                 if now != wanted {
-                    if let Some(next) = d.with_props(state, &[("creaking_heart_state", Prop::Str(wanted.into()))]) {
+                    if let Some(next) =
+                        d.with_props(state, &[("creaking_heart_state", Prop::Str(wanted.into()))])
+                    {
                         self.change_block(heart, next);
                     }
                 }
             }
             let child = self.kin.hearts.entry(heart).or_insert(None);
-            let living = child.filter(|id| self.mobs.get(id).map(|m| m.dead.is_none()).unwrap_or(false));
+            let living =
+                child.filter(|id| self.mobs.get(id).map(|m| m.dead.is_none()).unwrap_or(false));
             *child = living;
-            if !night || !alive || living.is_some() || !self.cfg.spawn_monsters || self.mobs.len() >= MAX_MOBS {
+            if !night
+                || !alive
+                || living.is_some()
+                || !self.cfg.spawn_monsters
+                || self.mobs.len() >= MAX_MOBS
+            {
                 continue;
             }
-            let near = self.clients.values().filter(|c| Self::kin_fair(c)).any(|c| (c.pos.0 - heart.0 as f32).powi(2) + (c.pos.2 - heart.2 as f32).powi(2) < 32.0 * 32.0);
+            let near = self
+                .clients
+                .values()
+                .filter(|c| Self::kin_fair(c))
+                .any(|c| {
+                    (c.pos.0 - heart.0 as f32).powi(2) + (c.pos.2 - heart.2 as f32).powi(2)
+                        < 32.0 * 32.0
+                });
             if !near {
                 continue;
             }
             for _ in 0..8 {
-                let (x, z) = (heart.0 + self.mob_rng.below(33) as i32 - 16, heart.2 + self.mob_rng.below(33) as i32 - 16);
-                let Some(y) = self.floor_below(x, heart.1 + 8, z) else { continue };
+                let (x, z) = (
+                    heart.0 + self.mob_rng.below(33) as i32 - 16,
+                    heart.2 + self.mob_rng.below(33) as i32 - 16,
+                );
+                let Some(y) = self.floor_below(x, heart.1 + 8, z) else {
+                    continue;
+                };
                 if !self.mob_free(x, y + 2, z) {
                     continue;
                 }
-                let id = self.add_mob(Species::Creaking, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+                let id = self.add_mob(
+                    Species::Creaking,
+                    (x as f32 + 0.5, y as f32, z as f32 + 0.5),
+                );
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.station = Some(heart);
                 }
@@ -689,7 +957,10 @@ impl Server {
     /// Citrouille sculptée posée sur un bloc de cuivre : le bloc devient un coffre en cuivre, et
     /// un golem de cuivre (de la même oxydation) se tient devant. Vrai s'il est né.
     pub(in crate::server) fn try_build_copper_golem(&mut self, (x, y, z): (i32, i32, i32)) -> bool {
-        let name = |s: &Self, p: (i32, i32, i32)| s.block_name_of(s.world.get(p.0, p.1, p.2)).unwrap_or_default();
+        let name = |s: &Self, p: (i32, i32, i32)| {
+            s.block_name_of(s.world.get(p.0, p.1, p.2))
+                .unwrap_or_default()
+        };
         let head = name(self, (x, y, z));
         if head != "minecraft:carved_pumpkin" && head != "minecraft:lit_pumpkin" {
             return false;
@@ -708,8 +979,17 @@ impl Server {
         if self.mobs.len() >= MAX_MOBS {
             return false;
         }
-        let chest = ["copper_chest", "exposed_copper_chest", "weathered_copper_chest", "oxidized_copper_chest"][stage as usize];
-        let chest = if waxed { format!("minecraft:waxed_{}", chest) } else { format!("minecraft:{}", chest) };
+        let chest = [
+            "copper_chest",
+            "exposed_copper_chest",
+            "weathered_copper_chest",
+            "oxidized_copper_chest",
+        ][stage as usize];
+        let chest = if waxed {
+            format!("minecraft:waxed_{}", chest)
+        } else {
+            format!("minecraft:{}", chest)
+        };
         let air = self.world.air;
         self.change_block((x, y, z), air);
         match self.data.as_ref().and_then(|d| d.default_state(&chest)) {
@@ -721,7 +1001,10 @@ impl Server {
             }
             None => self.change_block((x, y - 1, z), air),
         }
-        let id = self.add_mob(Species::CopperGolem, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+        let id = self.add_mob(
+            Species::CopperGolem,
+            (x as f32 + 0.5, y as f32, z as f32 + 0.5),
+        );
         if let Some(m) = self.mobs.get_mut(&id) {
             m.variant = stage;
             m.mark = waxed as i32;
@@ -783,7 +1066,13 @@ impl Server {
         m.ext.goal = None;
         m.ext.timer = 60;
         let opened = self.clients.values().any(|c| c.inv.block_pos == Some(goal));
-        let Some(inv) = self.world.tiles.get_mut(goal).filter(|_| !opened).and_then(|t| t.inventory_mut()) else {
+        let Some(inv) = self
+            .world
+            .tiles
+            .get_mut(goal)
+            .filter(|_| !opened)
+            .and_then(|t| t.inventory_mut())
+        else {
             m.ext.chest = if m.ext.carry.is_some() { 4 } else { 2 };
             self.send_golem_state(m);
             return true;
@@ -791,7 +1080,9 @@ impl Server {
         match m.ext.carry.take() {
             None => {
                 // Il prend la première pile, seize au plus
-                let found = (0..inv.size()).filter_map(|i| inv.get_item(i).filter(|s| !s.is_empty()).map(|s| (i, s))).next();
+                let found = (0..inv.size())
+                    .filter_map(|i| inv.get_item(i).filter(|s| !s.is_empty()).map(|s| (i, s)))
+                    .next();
                 m.ext.chest = match found {
                     Some((i, mut stack)) => {
                         let take = stack.count.min(16);
@@ -809,8 +1100,15 @@ impl Server {
                 // Il complète les piles du même objet, puis la première case vide
                 let max = inv.max_stack();
                 for i in 0..inv.size() {
-                    let Some(mut here) = inv.get_item(i) else { continue };
-                    if !here.is_empty() && here.id == stack.id && here.meta == stack.meta && here.damage == stack.damage && here.count < max {
+                    let Some(mut here) = inv.get_item(i) else {
+                        continue;
+                    };
+                    if !here.is_empty()
+                        && here.id == stack.id
+                        && here.meta == stack.meta
+                        && here.damage == stack.damage
+                        && here.count < max
+                    {
                         let room = (max - here.count).min(stack.count);
                         here.count += room;
                         stack.count -= room;
@@ -821,7 +1119,9 @@ impl Server {
                     }
                 }
                 if stack.count > 0 {
-                    if let Some(i) = (0..inv.size()).find(|i| inv.get_item(*i).map(|s| s.is_empty()).unwrap_or(false)) {
+                    if let Some(i) = (0..inv.size())
+                        .find(|i| inv.get_item(*i).map(|s| s.is_empty()).unwrap_or(false))
+                    {
                         inv.set_item(i, stack);
                         stack.count = 0;
                     }
@@ -834,9 +1134,17 @@ impl Server {
         }
         self.send_golem_state(m);
         if let Some(it) = m.ext.carry.map(|s| s.id) {
-            self.send_to_viewers(m.id, bedrock::ID_MOB_EQUIPMENT, &bedrock::mob_equipment(m.id, (it, 1, 0), 0));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_MOB_EQUIPMENT,
+                &bedrock::mob_equipment(m.id, (it, 1, 0), 0),
+            );
         } else {
-            self.send_to_viewers(m.id, bedrock::ID_MOB_EQUIPMENT, &bedrock::mob_equipment(m.id, (0, 0, 0), 0));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_MOB_EQUIPMENT,
+                &bedrock::mob_equipment(m.id, (0, 0, 0), 0),
+            );
         }
         true
     }
@@ -845,22 +1153,48 @@ impl Server {
     /// a quelque chose ; chargé, le coffre ordinaire le plus proche qui a de la place.
     fn golem_goal(&self, m: &Mob) -> Option<(i32, i32, i32)> {
         let carry = m.ext.carry;
-        let (bx, by, bz) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+        let (bx, by, bz) = (
+            m.pos.0.floor() as i32,
+            m.pos.1.floor() as i32,
+            m.pos.2.floor() as i32,
+        );
         let mut best: Option<((i32, i32, i32), i32)> = None;
         // (un coffre ouvert par un joueur est laissé tranquille)
-        let open: Vec<(i32, i32, i32)> = self.clients.values().filter_map(|c| c.inv.block_pos).collect();
+        let open: Vec<(i32, i32, i32)> = self
+            .clients
+            .values()
+            .filter_map(|c| c.inv.block_pos)
+            .collect();
         for pos in self.world.tiles.positions() {
-            if (pos.1 - by).abs() > 8 || (pos.0 - bx).abs() > 16 || (pos.2 - bz).abs() > 16 || open.contains(&pos) {
+            if (pos.1 - by).abs() > 8
+                || (pos.0 - bx).abs() > 16
+                || (pos.2 - bz).abs() > 16
+                || open.contains(&pos)
+            {
                 continue;
             }
-            let Some(tile) = self.world.tiles.get(pos) else { continue };
-            let Some(name) = self.block_name_of(self.world.get(pos.0, pos.1, pos.2)) else { continue };
+            let Some(tile) = self.world.tiles.get(pos) else {
+                continue;
+            };
+            let Some(name) = self.block_name_of(self.world.get(pos.0, pos.1, pos.2)) else {
+                continue;
+            };
             let copper = name.ends_with("copper_chest");
             let plain = matches!(name.as_str(), "minecraft:chest" | "minecraft:trapped_chest");
-            let Some(inv) = tile.inventory() else { continue };
+            let Some(inv) = tile.inventory() else {
+                continue;
+            };
             let fits = match carry {
                 None => copper && inv.slots().iter().any(|s| !s.is_empty()),
-                Some(stack) => plain && inv.slots().iter().any(|s| s.is_empty() || (s.id == stack.id && s.meta == stack.meta && s.count < inv.max_stack())),
+                Some(stack) => {
+                    plain
+                        && inv.slots().iter().any(|s| {
+                            s.is_empty()
+                                || (s.id == stack.id
+                                    && s.meta == stack.meta
+                                    && s.count < inv.max_stack())
+                        })
+                }
             };
             if !fits {
                 continue;
@@ -877,15 +1211,30 @@ impl Server {
         let state = m.ext.state | (m.ext.chest << 4);
         if state != m.ext.sent_state {
             m.ext.sent_state = state;
-            self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_property(m.id, 0, m.ext.state as i32));
-            self.send_to_viewers(m.id, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_property(m.id, 1, m.ext.chest as i32));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_SET_ACTOR_DATA,
+                &bedrock::set_actor_property(m.id, 0, m.ext.state as i32),
+            );
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_SET_ACTOR_DATA,
+                &bedrock::set_actor_property(m.id, 1, m.ext.chest as i32),
+            );
         }
     }
 
     // --- Ce qu'on leur fait ---------------------------------------------------------------
 
     /// Un clic sur une de ces créatures. Some(vrai) : le clic est traité.
-    pub(super) fn kin_interact(&mut self, addr: &SocketAddr, m: &Mob, held: &str, creative: bool, sneaking: bool) -> Option<bool> {
+    pub(super) fn kin_interact(
+        &mut self,
+        addr: &SocketAddr,
+        m: &Mob,
+        held: &str,
+        creative: bool,
+        sneaking: bool,
+    ) -> Option<bool> {
         let id = m.id;
         let use_held = |s: &mut Self| {
             if !creative {
@@ -899,12 +1248,18 @@ impl Server {
         match m.species {
             // Zombie villageois affaibli (potion de faiblesse) : une pomme d'or le guérit, en
             // trois à cinq minutes
-            Species::ZombieVillager if held == "golden_apple" && m.ext.timer > 0 && m.ext.charge == 0 => {
+            Species::ZombieVillager
+                if held == "golden_apple" && m.ext.timer > 0 && m.ext.charge == 0 =>
+            {
                 if let Some(z) = self.mobs.get_mut(&id) {
                     z.ext.charge = 3600 + self.mob_rng.below(2400);
                 }
                 use_held(self);
-                self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("remedy", m.pos, m.species.id(), m.baby(), -1));
+                self.send_near(
+                    m.pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("remedy", m.pos, m.species.id(), m.baby(), -1),
+                );
                 Some(true)
             }
             Species::Shulker => {
@@ -954,10 +1309,19 @@ impl Server {
                 if held == "shears" && m.rider.is_none() {
                     let harness = self.mobs.get_mut(&id).and_then(|g| {
                         g.saddled = false;
-                        g.items.get_mut(1).and_then(|slot| slot.take()).map(|(name, _)| name)
+                        g.items
+                            .get_mut(1)
+                            .and_then(|slot| slot.take())
+                            .map(|(name, _)| name)
                     })?;
                     if let Some(item) = self.item_id(&harness) {
-                        self.drop_item((m.pos.0, m.pos.1 + 1.0, m.pos.2), (0.0, 0.2, 0.0), item, 1, 10);
+                        self.drop_item(
+                            (m.pos.0, m.pos.1 + 1.0, m.pos.2),
+                            (0.0, 0.2, 0.0),
+                            item,
+                            1,
+                            10,
+                        );
                     }
                     self.show_harness(id);
                     self.mob_changed(id);
@@ -994,7 +1358,19 @@ impl Server {
                             n.custom_hostile = Some(None);
                         }
                     }
-                    self.send_to_viewers(id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, if tamed { bedrock::EVENT_TAME_SUCCESS } else { bedrock::EVENT_TAME_FAIL }, 0));
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_ACTOR_EVENT,
+                        &bedrock::actor_event(
+                            id,
+                            if tamed {
+                                bedrock::EVENT_TAME_SUCCESS
+                            } else {
+                                bedrock::EVENT_TAME_FAIL
+                            },
+                            0,
+                        ),
+                    );
                     self.mob_changed(id);
                     return Some(true);
                 }
@@ -1006,7 +1382,12 @@ impl Server {
                     self.mob_changed(id);
                     return Some(true);
                 }
-                if m.tamed && m.saddled && m.rider.is_none() && !sneaking && !m.species.tempt().contains(&held) {
+                if m.tamed
+                    && m.saddled
+                    && m.rider.is_none()
+                    && !sneaking
+                    && !m.species.tempt().contains(&held)
+                {
                     self.mount_mob(addr, id);
                     return Some(true);
                 }
@@ -1018,8 +1399,17 @@ impl Server {
 
     /// Le harnais du happy ghast, montré aux joueurs (case du corps).
     pub(super) fn show_harness(&mut self, id: i64) {
-        let body = self.mobs.get(&id).and_then(|m| m.body_item().map(|h| h.to_string())).and_then(|h| self.item_id(&h)).map(|i| (i, 1));
-        self.send_to_viewers(id, bedrock::ID_MOB_ARMOR_EQUIPMENT, &bedrock::mob_armor(id, body));
+        let body = self
+            .mobs
+            .get(&id)
+            .and_then(|m| m.body_item().map(|h| h.to_string()))
+            .and_then(|h| self.item_id(&h))
+            .map(|i| (i, 1));
+        self.send_to_viewers(
+            id,
+            bedrock::ID_MOB_ARMOR_EQUIPMENT,
+            &bedrock::mob_armor(id, body),
+        );
     }
 
     /// Les coups reçus par ces créatures : Some(dégâts) à appliquer (changés), ou None si le
@@ -1032,7 +1422,11 @@ impl Server {
             Species::Shulker if peek == 0 => Some(damage * crate::item::armor::armor_factor(20)),
             // Le grinceur né d'un cœur ne meurt pas : il tremble, et son cœur s'agite
             Species::Creaking if heart.is_some() => {
-                self.send_to_viewers(id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, bedrock::EVENT_HURT, 0));
+                self.send_to_viewers(
+                    id,
+                    bedrock::ID_ACTOR_EVENT,
+                    &bedrock::actor_event(id, bedrock::EVENT_HURT, 0),
+                );
                 if let Some(m) = self.mobs.get_mut(&id) {
                     if let Attacker::Player(a) = by {
                         m.attack = Some(Prey::Player(a));
@@ -1041,7 +1435,11 @@ impl Server {
                 }
                 if let Some(h) = heart {
                     let at = (h.0 as f32 + 0.5, h.1 as f32 + 0.5, h.2 as f32 + 0.5);
-                    self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("creaking_heart_hurt", at, "", false, -1));
+                    self.send_near(
+                        at,
+                        bedrock::ID_LEVEL_SOUND_EVENT,
+                        &bedrock::level_sound("creaking_heart_hurt", at, "", false, -1),
+                    );
                     let _ = pos;
                 }
                 None
@@ -1055,14 +1453,32 @@ impl Server {
     /// Après le coup : piquants du gardien, fuite du shulker.
     pub(super) fn kin_hurt(&mut self, id: i64, from: (f32, f32, f32), by: Attacker, dead: bool) {
         let Some(m) = self.mobs.get(&id) else { return };
-        let (species, pos, still, health, max) = (m.species, m.pos, (m.vel.0.abs() + m.vel.2.abs()) < 0.02, m.health, m.max_health);
+        let (species, pos, still, health, max) = (
+            m.species,
+            m.pos,
+            (m.vel.0.abs() + m.vel.2.abs()) < 0.02,
+            m.health,
+            m.max_health,
+        );
         match species {
             // Les piquants : 2 points à qui frappe au corps à corps un gardien immobile
             Species::Guardian | Species::ElderGuardian if still && !dead => {
                 if let Attacker::Player(a) = by {
-                    let close = self.clients.get(&a).map(|c| (c.pos.0 - pos.0).powi(2) + (c.pos.2 - pos.2).powi(2) < 4.0 * 4.0).unwrap_or(false);
+                    let close = self
+                        .clients
+                        .get(&a)
+                        .map(|c| (c.pos.0 - pos.0).powi(2) + (c.pos.2 - pos.2).powi(2) < 4.0 * 4.0)
+                        .unwrap_or(false);
                     if close {
-                        self.hurt(&a, 2.0, Cause::Mob(if species == Species::Guardian { "un gardien" } else { "un grand gardien" }));
+                        self.hurt(
+                            &a,
+                            2.0,
+                            Cause::Mob(if species == Species::Guardian {
+                                "un gardien"
+                            } else {
+                                "un grand gardien"
+                            }),
+                        );
                     }
                 }
             }
@@ -1081,9 +1497,25 @@ impl Server {
         // Villageois tué par un zombie : une fois sur deux (difficulté normale), il se relève
         // en zombie villageois, avec son métier
         if let (true, Species::Villager, Attacker::Mob(o)) = (dead, species, by) {
-            let zombie = self.mobs.get(&o).map(|z| matches!(z.species, Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager)).unwrap_or(false);
+            let zombie = self
+                .mobs
+                .get(&o)
+                .map(|z| {
+                    matches!(
+                        z.species,
+                        Species::Zombie
+                            | Species::Husk
+                            | Species::Drowned
+                            | Species::ZombieVillager
+                    )
+                })
+                .unwrap_or(false);
             if zombie && self.mob_rng.below(2) == 0 {
-                let (job, baby) = self.mobs.get(&id).map(|v| (v.variant, v.baby())).unwrap_or((0, false));
+                let (job, baby) = self
+                    .mobs
+                    .get(&id)
+                    .map(|v| (v.variant, v.baby()))
+                    .unwrap_or((0, false));
                 let z = self.add_mob(Species::ZombieVillager, pos);
                 if let Some(zm) = self.mobs.get_mut(&z) {
                     zm.variant = job;
@@ -1118,7 +1550,11 @@ impl Server {
     pub(in crate::server) fn kin_world_tick(&mut self) {
         if self.tick % 20 == 11 {
             let mut chunks: Vec<(i32, i32)> = Vec::new();
-            for c in self.clients.values().filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none()) {
+            for c in self
+                .clients
+                .values()
+                .filter(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none())
+            {
                 let (cx, cz) = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
                 for dx in -2..=2 {
                     for dz in -2..=2 {
@@ -1140,7 +1576,14 @@ impl Server {
         // Changements d'espèce : le zombie villageois guéri redevient villageois (avec son
         // métier), le zombie noyé devient noyé, le zombie momifié zombie
         for (id, into) in std::mem::take(&mut self.kin.converts) {
-            let Some((pos, variant, age, yaw, natural)) = self.mobs.get(&id).filter(|z| z.dead.is_none()).map(|z| (z.pos, z.variant, z.age, z.yaw, z.natural)) else { continue };
+            let Some((pos, variant, age, yaw, natural)) = self
+                .mobs
+                .get(&id)
+                .filter(|z| z.dead.is_none())
+                .map(|z| (z.pos, z.variant, z.age, z.yaw, z.natural))
+            else {
+                continue;
+            };
             self.remove_mob(id);
             let v = self.add_mob(into, pos);
             if let Some(vm) = self.mobs.get_mut(&v) {
@@ -1158,7 +1601,11 @@ impl Server {
                 Species::Drowned => "convert_to_drowned",
                 _ => "convert_to_zombie",
             };
-            self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, pos, into.id(), false, -1));
+            self.send_near(
+                pos,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(sound, pos, into.id(), false, -1),
+            );
         }
         if self.tick % 20 == 5 {
             self.fight_tick();
@@ -1171,19 +1618,37 @@ impl Server {
     /// provisions, et se reposent trente minutes.
     fn trials_tick(&mut self, chunks: &[(i32, i32)]) {
         let Some(d) = self.data.clone() else { return };
-        let is_spawner = |s: u32| d.block_name(s).map(|n| n == "minecraft:trial_spawner").unwrap_or(false);
+        let is_spawner = |s: u32| {
+            d.block_name(s)
+                .map(|n| n == "minecraft:trial_spawner")
+                .unwrap_or(false)
+        };
         let mut found = Vec::new();
         for &(cx, cz) in chunks {
             found.extend(self.world.find_blocks(cx, cz, &is_spawner));
         }
         // (un générateur loin de tout joueur garde son état, mais n'est plus regardé)
-        self.kin.trials.retain(|p, t| found.contains(p) || !t.alive.is_empty() || t.cooldown_until > 0);
+        self.kin
+            .trials
+            .retain(|p, t| found.contains(p) || !t.alive.is_empty() || t.cooldown_until > 0);
         let tick = self.tick;
         for pos in found {
             let centre = (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5);
-            let close: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| Self::kin_fair(c)).filter(|(_, c)| (c.pos.0 - centre.0).powi(2) + (c.pos.1 - EYE - centre.1).powi(2) + (c.pos.2 - centre.2).powi(2) < TRIAL_RANGE * TRIAL_RANGE).map(|(a, _)| *a).collect();
+            let close: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| Self::kin_fair(c))
+                .filter(|(_, c)| {
+                    (c.pos.0 - centre.0).powi(2)
+                        + (c.pos.1 - EYE - centre.1).powi(2)
+                        + (c.pos.2 - centre.2).powi(2)
+                        < TRIAL_RANGE * TRIAL_RANGE
+                })
+                .map(|(a, _)| *a)
+                .collect();
             let mut t = self.kin.trials.get(&pos).cloned().unwrap_or_default();
-            t.alive.retain(|id| self.mobs.get(id).map(|m| m.dead.is_none()).unwrap_or(false));
+            t.alive
+                .retain(|id| self.mobs.get(id).map(|m| m.dead.is_none()).unwrap_or(false));
             // État du bloc : 0 en attente, 1 joueurs repérés, 2 vague en cours, 4 récompense, 5 repos
             let state = if t.cooldown_until > tick {
                 5
@@ -1208,7 +1673,12 @@ impl Server {
             }
             if t.total > 0 && t.cooldown_until == 0 {
                 let together = 2 + t.players.len().saturating_sub(1);
-                if t.spawned < t.total && t.alive.len() < together && tick >= t.next && !close.is_empty() && self.mobs.len() < MAX_MOBS {
+                if t.spawned < t.total
+                    && t.alive.len() < together
+                    && tick >= t.next
+                    && !close.is_empty()
+                    && self.mobs.len() < MAX_MOBS
+                {
                     if let Some(id) = self.trial_spawn(pos) {
                         t.alive.push(id);
                         t.spawned += 1;
@@ -1243,8 +1713,13 @@ impl Server {
     fn trial_spawn(&mut self, pos: (i32, i32, i32)) -> Option<i64> {
         let species = trial_species(pos);
         for _ in 0..10 {
-            let (x, z) = (pos.0 + self.mob_rng.below(9) as i32 - 4, pos.2 + self.mob_rng.below(9) as i32 - 4);
-            let Some(y) = self.floor_below(x, pos.1 + 3, z) else { continue };
+            let (x, z) = (
+                pos.0 + self.mob_rng.below(9) as i32 - 4,
+                pos.2 + self.mob_rng.below(9) as i32 - 4,
+            );
+            let Some(y) = self.floor_below(x, pos.1 + 3, z) else {
+                continue;
+            };
             if (x, y, z) == pos || (x, y - 1, z) == pos {
                 continue;
             }
@@ -1258,8 +1733,15 @@ impl Server {
                 }
             }
             let dim = self.world.generator().kind.dimension() as u8;
-            if !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) {
-                self.send_near(at, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at, "minecraft:trial_spawner_detection"));
+            if !self
+                .refused_extras
+                .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT)
+            {
+                self.send_near(
+                    at,
+                    bedrock::ID_SPAWN_PARTICLE_EFFECT,
+                    &bedrock::spawn_particle_effect(dim, at, "minecraft:trial_spawner_detection"),
+                );
             }
             return Some(id);
         }
@@ -1268,7 +1750,14 @@ impl Server {
 
     /// La récompense d'une vague : une clé des épreuves par joueur, et des provisions.
     fn trial_reward(&mut self, at: (f32, f32, f32), players: usize) {
-        const LOOT: [(&str, u8, u8); 6] = [("emerald", 2, 4), ("arrow", 4, 8), ("bread", 1, 3), ("cooked_chicken", 1, 3), ("honey_bottle", 1, 2), ("baked_potato", 1, 3)];
+        const LOOT: [(&str, u8, u8); 6] = [
+            ("emerald", 2, 4),
+            ("arrow", 4, 8),
+            ("bread", 1, 3),
+            ("cooked_chicken", 1, 3),
+            ("honey_bottle", 1, 2),
+            ("baked_potato", 1, 3),
+        ];
         let top = (at.0, at.1 + 1.2, at.2);
         for _ in 0..players {
             if let Some(key) = self.item_id("trial_key") {
@@ -1277,16 +1766,29 @@ impl Server {
             let (name, lo, hi) = LOOT[self.mob_rng.below(LOOT.len() as u32) as usize];
             if let Some(item) = self.item_id(name) {
                 let n = lo + self.mob_rng.below((hi - lo + 1) as u32) as u8;
-                let vel = ((self.mob_rng.unit() as f32 - 0.5) * 0.2, 0.25, (self.mob_rng.unit() as f32 - 0.5) * 0.2);
+                let vel = (
+                    (self.mob_rng.unit() as f32 - 0.5) * 0.2,
+                    0.25,
+                    (self.mob_rng.unit() as f32 - 0.5) * 0.2,
+                );
                 self.drop_item(top, vel, item, n, 10);
             }
         }
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("trial_spawner.eject_item", at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("trial_spawner.eject_item", at, "", false, -1),
+        );
     }
 
     /// Ghast desséché dans l'eau (tick aléatoire) : il se réhydrate d'un cran ; au quatrième,
     /// un petit happy ghast en sort.
-    pub(in crate::server) fn dried_ghast_tick(&mut self, d: &crate::data::GameData, state: u32, (x, y, z): (i32, i32, i32)) {
+    pub(in crate::server) fn dried_ghast_tick(
+        &mut self,
+        d: &crate::data::GameData,
+        state: u32,
+        (x, y, z): (i32, i32, i32),
+    ) {
         if !self.world.is_wet(x, y, z) {
             return;
         }
@@ -1295,7 +1797,8 @@ impl Server {
             _ => 0,
         };
         if level < 3 {
-            if let Some(next) = d.with_props(state, &[("rehydration_level", Prop::Int(level + 1))]) {
+            if let Some(next) = d.with_props(state, &[("rehydration_level", Prop::Int(level + 1))])
+            {
                 self.change_block((x, y, z), next);
             }
             return;
@@ -1303,7 +1806,10 @@ impl Server {
         let water = self.world.generator().blocks.water;
         self.change_block((x, y, z), water);
         if self.mobs.len() < MAX_MOBS {
-            let id = self.add_mob(Species::HappyGhast, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
+            let id = self.add_mob(
+                Species::HappyGhast,
+                (x as f32 + 0.5, y as f32, z as f32 + 0.5),
+            );
             if let Some(m) = self.mobs.get_mut(&id) {
                 // (« ageable » de sa fiche : vingt minutes pour grandir)
                 m.age = -GROW_TICKS;
@@ -1340,7 +1846,9 @@ mod tests {
     #[test]
     fn trial_spawners_keep_their_creature_and_breezes_appear() {
         assert_eq!(trial_species((10, 20, 30)), trial_species((10, 20, 30)));
-        let breezes = (0..200).filter(|i| trial_species((*i * 7, -20, i * 13)) == Species::Breeze).count();
+        let breezes = (0..200)
+            .filter(|i| trial_species((*i * 7, -20, i * 13)) == Species::Breeze)
+            .count();
         assert!(breezes > 0);
     }
 }

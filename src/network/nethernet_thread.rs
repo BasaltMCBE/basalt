@@ -26,7 +26,13 @@ use super::nethernet::NetherNet;
 use crate::transport::NetEvent;
 
 enum Command {
-    Accept { key: SocketAddr, local_ip: IpAddr, offer: String, cpk: Option<String>, now: u64 },
+    Accept {
+        key: SocketAddr,
+        local_ip: IpAddr,
+        offer: String,
+        cpk: Option<String>,
+        now: u64,
+    },
     Send(SocketAddr, Vec<u8>),
     /// Paquets déjà mis en forme, à emballer en un lot (et compresser) sur ce fil plutôt que
     /// sur celui du jeu : compresser le lot de chaque joueur à chaque tick coûtait cher
@@ -89,7 +95,8 @@ impl NetherNetHandle {
         let mut siblings: Vec<NetherNet> = Vec::new();
         let mut reader = None;
         if threads > 1 {
-            let made: Result<Vec<NetherNet>, String> = (1..threads).map(|_| net.sibling()).collect();
+            let made: Result<Vec<NetherNet>, String> =
+                (1..threads).map(|_| net.sibling()).collect();
             match made.and_then(|list| net.external_reads().map(|socket| (list, socket))) {
                 Ok((list, socket)) => {
                     siblings = list;
@@ -108,21 +115,47 @@ impl NetherNetHandle {
             let late: Slow = Arc::new(Mutex::new(HashMap::new()));
             slow.push(late.clone());
             let (tx, inbox) = mpsc::channel::<Command>();
-            let (out, routes) = (outbox.clone(), if shared { Some(routes.clone()) } else { None });
-            let name = if shared { format!("nethernet-{}", index) } else { "nethernet".to_string() };
-            if let Ok(h) = std::thread::Builder::new().name(name).spawn(move || run(&mut instance, inbox, out, index, routes, late)) {
+            let (out, routes) = (
+                outbox.clone(),
+                if shared { Some(routes.clone()) } else { None },
+            );
+            let name = if shared {
+                format!("nethernet-{}", index)
+            } else {
+                "nethernet".to_string()
+            };
+            if let Ok(h) = std::thread::Builder::new()
+                .name(name)
+                .spawn(move || run(&mut instance, inbox, out, index, routes, late))
+            {
                 commands.push(tx);
                 handles.push(h);
             }
         }
         if let Some(socket) = reader {
             let (senders, routes, stop) = (commands.clone(), routes.clone(), stop.clone());
-            if let Ok(h) = std::thread::Builder::new().name("nethernet-lecture".into()).spawn(move || read_loop(socket, senders, routes, stop)) {
+            if let Ok(h) = std::thread::Builder::new()
+                .name("nethernet-lecture".into())
+                .spawn(move || read_loop(socket, senders, routes, stop))
+            {
                 handles.push(h);
             }
-            info!("NetherNet : sessions réparties sur {} fils (même port)", commands.len());
+            info!(
+                "NetherNet : sessions réparties sur {} fils (même port)",
+                commands.len()
+            );
         }
-        NetherNetHandle { commands, outputs, threads: handles, stop, peers: HashMap::new(), shard_of: HashMap::new(), prepared: Vec::new(), fingerprint, slow }
+        NetherNetHandle {
+            commands,
+            outputs,
+            threads: handles,
+            stop,
+            peers: HashMap::new(),
+            shard_of: HashMap::new(),
+            prepared: Vec::new(),
+            fingerprint,
+            slow,
+        }
     }
 
     /// Canal du fil qui tient cette session.
@@ -146,7 +179,14 @@ impl NetherNetHandle {
 
     /// Confie l'offre au fil le moins chargé. Un refus arrive ensuite par `prepared`, comme
     /// une réponse.
-    pub fn accept(&mut self, key: SocketAddr, local_ip: IpAddr, offer: &str, cpk: Option<String>, now: u64) -> Result<(), (u16, &'static str)> {
+    pub fn accept(
+        &mut self,
+        key: SocketAddr,
+        local_ip: IpAddr,
+        offer: &str,
+        cpk: Option<String>,
+        now: u64,
+    ) -> Result<(), (u16, &'static str)> {
         let mut load = vec![0usize; self.commands.len()];
         for i in self.shard_of.values() {
             if let Some(n) = load.get_mut(*i) {
@@ -157,10 +197,23 @@ impl NetherNetHandle {
         // sait qu'une session est déjà en cours pour elle)
         let shard = match self.shard_of.get(&key) {
             Some(i) => *i,
-            None => load.iter().enumerate().min_by_key(|(_, n)| **n).map(|(i, _)| i).ok_or((503, "server busy"))?,
+            None => load
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, n)| **n)
+                .map(|(i, _)| i)
+                .ok_or((503, "server busy"))?,
         };
         let channel = self.commands.get(shard).ok_or((503, "server busy"))?;
-        channel.send(Command::Accept { key, local_ip, offer: offer.to_string(), cpk, now }).map_err(|_| (503, "server busy"))?;
+        channel
+            .send(Command::Accept {
+                key,
+                local_ip,
+                offer: offer.to_string(),
+                cpk,
+                now,
+            })
+            .map_err(|_| (503, "server busy"))?;
         self.shard_of.insert(key, shard);
         Ok(())
     }
@@ -274,7 +327,12 @@ impl NetherNetHandle {
 
 /// Fil de lecture (plusieurs fils) : relève les datagrammes et les remet au fil qui tient la
 /// session de leur expéditeur, ou à tous si cette origine n'est pas encore connue.
-fn read_loop(socket: std::net::UdpSocket, shards: Vec<Sender<Command>>, routes: Routes, stop: Arc<AtomicBool>) {
+fn read_loop(
+    socket: std::net::UdpSocket,
+    shards: Vec<Sender<Command>>,
+    routes: Routes,
+    stop: Arc<AtomicBool>,
+) {
     let mut buf = [0u8; 2048];
     while !stop.load(Ordering::Relaxed) {
         // (lecture bloquante, 50 ms au plus : le temps de voir une demande d'arrêt. Une
@@ -306,7 +364,14 @@ impl Drop for NetherNetHandle {
 }
 
 /// Boucle du fil NetherNet.
-fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, index: usize, routes: Option<Routes>, slow: Slow) {
+fn run(
+    net: &mut NetherNet,
+    inbox: Receiver<Command>,
+    outbox: Sender<Output>,
+    index: usize,
+    routes: Option<Routes>,
+    slow: Slow,
+) {
     let mut known: HashMap<SocketAddr, Option<String>> = HashMap::new();
     let mut slow_at = Instant::now();
     // Le tour précédent a laissé des ordres en attente
@@ -315,7 +380,8 @@ fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, in
     // Bilan toutes les 5 s (au-delà de 50 sessions) : ordres traités, tours où il en restait
     // (le fil prend du retard), tour le plus long, et l'état des sessions
     let mut report_at = Instant::now();
-    let (mut orders, mut full_turns, mut turns, mut worst_turn) = (0u64, 0u64, 0u64, Duration::ZERO);
+    let (mut orders, mut full_turns, mut turns, mut worst_turn) =
+        (0u64, 0u64, 0u64, Duration::ZERO);
     loop {
         let turn_start = Instant::now();
         let mut busy = false;
@@ -425,9 +491,22 @@ fn run(net: &mut NetherNet, inbox: Receiver<Command>, outbox: Sender<Output>, in
 }
 
 /// Exécute un ordre. Faux : il faut s'arrêter.
-fn apply(net: &mut NetherNet, cmd: Command, outbox: &Sender<Output>, events: &mut Vec<NetEvent>, index: usize, routes: Option<&Routes>) -> bool {
+fn apply(
+    net: &mut NetherNet,
+    cmd: Command,
+    outbox: &Sender<Output>,
+    events: &mut Vec<NetEvent>,
+    index: usize,
+    routes: Option<&Routes>,
+) -> bool {
     match cmd {
-        Command::Accept { key, local_ip, offer, cpk, now } => {
+        Command::Accept {
+            key,
+            local_ip,
+            offer,
+            cpk,
+            now,
+        } => {
             if let Err(e) = net.accept(key, local_ip, &offer, cpk, now) {
                 let _ = outbox.send(Output::Prepared(key, Err(e)));
             }
@@ -435,7 +514,8 @@ fn apply(net: &mut NetherNet, cmd: Command, outbox: &Sender<Output>, events: &mu
         Command::Send(key, message) => net.send(&key, &message),
         Command::SendFramed(key, framed, compression) => {
             let batch = {
-                let _t = crate::timings::scope("NetherNet (fil à part) — mise en lot et compression");
+                let _t =
+                    crate::timings::scope("NetherNet (fil à part) — mise en lot et compression");
                 crate::network::protocol::bedrock::encode_batch_with(&[], &framed, compression)
             };
             // (NetherNet transporte les lots sans leur octet 0xfe de tête)

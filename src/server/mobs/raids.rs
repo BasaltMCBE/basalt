@@ -36,12 +36,20 @@ const RAID_LIMIT: u64 = 108_000;
 /// des fiches du jeu) : les zombies s'en prennent aux villageois, aux marchands et aux golems,
 /// les squelettes aux golems, les illageois aux villageois, aux marchands et aux golems.
 pub(in crate::server) fn mob_foes(s: Species, raiding: bool) -> &'static [Species] {
-    const VILLAGE: &[Species] = &[Species::Villager, Species::WanderingTrader, Species::IronGolem];
+    const VILLAGE: &[Species] = &[
+        Species::Villager,
+        Species::WanderingTrader,
+        Species::IronGolem,
+    ];
     match s {
         _ if raiding => VILLAGE,
         Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager => VILLAGE,
         Species::Vindicator | Species::Pillager | Species::Evoker | Species::Ravager => VILLAGE,
-        Species::Skeleton | Species::Stray | Species::Bogged | Species::WitherSkeleton | Species::Parched => &[Species::IronGolem],
+        Species::Skeleton
+        | Species::Stray
+        | Species::Bogged
+        | Species::WitherSkeleton
+        | Species::Parched => &[Species::IronGolem],
         _ => &[],
     }
 }
@@ -59,7 +67,11 @@ const WAVES: [(Species, [u8; 8]); 5] = [
 /// Créatures d'une vague : (espèce, nombre).
 pub(in crate::server) fn wave_mobs(wave: u32) -> Vec<(Species, u8)> {
     let i = wave.clamp(1, 7) as usize;
-    WAVES.iter().map(|(s, n)| (*s, n[i])).filter(|(_, n)| *n > 0).collect()
+    WAVES
+        .iter()
+        .map(|(s, n)| (*s, n[i]))
+        .filter(|(_, n)| *n > 0)
+        .collect()
 }
 
 /// Vagues d'un raid de ce niveau (présage 1 à 5) : une de plus au-delà du premier niveau.
@@ -142,18 +154,33 @@ impl Server {
             .values()
             .filter(|m| m.species == Species::Villager && m.dead.is_none())
             .filter_map(|m| m.home)
-            .filter(|h| (h.0 - pos.0).powi(2) + (h.2 - pos.2).powi(2) < 48.0 * 48.0 && (h.1 - pos.1).abs() < 24.0)
+            .filter(|h| {
+                (h.0 - pos.0).powi(2) + (h.2 - pos.2).powi(2) < 48.0 * 48.0
+                    && (h.1 - pos.1).abs() < 24.0
+            })
             .collect();
         if homes.is_empty() {
             return None;
         }
         let n = homes.len() as f32;
-        Some((homes.iter().map(|h| h.0).sum::<f32>() / n, homes.iter().map(|h| h.1).sum::<f32>() / n, homes.iter().map(|h| h.2).sum::<f32>() / n))
+        Some((
+            homes.iter().map(|h| h.0).sum::<f32>() / n,
+            homes.iter().map(|h| h.1).sum::<f32>() / n,
+            homes.iter().map(|h| h.2).sum::<f32>() / n,
+        ))
     }
 
     /// Un raid en cours sur ce point (les villageois s'y cachent, les pillards y vont).
     pub(in crate::server) fn raid_at(&self, pos: (f32, f32, f32)) -> Option<u32> {
-        self.kin.raids.iter().find(|r| !matches!(r.state, RaidState::Over(..)) && (r.centre.0 - pos.0).powi(2) + (r.centre.2 - pos.2).powi(2) < RAID_RADIUS * RAID_RADIUS).map(|r| r.id)
+        self.kin
+            .raids
+            .iter()
+            .find(|r| {
+                !matches!(r.state, RaidState::Over(..))
+                    && (r.centre.0 - pos.0).powi(2) + (r.centre.2 - pos.2).powi(2)
+                        < RAID_RADIUS * RAID_RADIUS
+            })
+            .map(|r| r.id)
     }
 
     /// Le joueur a bu une fiole sinistre de cette variante (0 à 4) : mauvais présage.
@@ -165,10 +192,18 @@ impl Server {
     /// raid fini, le raid commence (ou le raid voisin monte d'un niveau).
     fn omens_tick(&mut self) {
         let tick = self.tick;
-        let players: Vec<(SocketAddr, (f32, f32, f32))> = self.clients.iter().filter(|(_, c)| Self::kin_fair(c)).map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE, c.pos.2))).collect();
+        let players: Vec<(SocketAddr, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| Self::kin_fair(c))
+            .map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE, c.pos.2)))
+            .collect();
         for (a, pos) in players {
             let omen = self.effect_level(&a, BAD_OMEN);
-            if omen == 0 || !self.cfg.vanilla.raids || self.kin.omens.pending.iter().any(|p| p.0 == a) {
+            if omen == 0
+                || !self.cfg.vanilla.raids
+                || self.kin.omens.pending.iter().any(|p| p.0 == a)
+            {
                 continue;
             }
             if self.village_near(pos).is_none() {
@@ -176,23 +211,50 @@ impl Server {
             }
             self.clear_effects(&a, Some(BAD_OMEN));
             self.give_effect(&a, RAID_OMEN, omen - 1, RAID_OMEN_TICKS, true);
-            self.kin.omens.pending.push((a, omen, tick + RAID_OMEN_TICKS, pos));
+            self.kin
+                .omens
+                .pending
+                .push((a, omen, tick + RAID_OMEN_TICKS, pos));
         }
-        let due: Vec<(SocketAddr, i32, u64, (f32, f32, f32))> = self.kin.omens.pending.iter().filter(|p| p.2 <= tick).cloned().collect();
+        let due: Vec<(SocketAddr, i32, u64, (f32, f32, f32))> = self
+            .kin
+            .omens
+            .pending
+            .iter()
+            .filter(|p| p.2 <= tick)
+            .cloned()
+            .collect();
         self.kin.omens.pending.retain(|p| p.2 > tick);
         for (a, level, _, pos) in due {
             // (le joueur parti ou mort entre-temps : rien)
-            let Some(c) = self.clients.get(&a).filter(|c| Self::kin_fair(c)) else { continue };
+            let Some(c) = self.clients.get(&a).filter(|c| Self::kin_fair(c)) else {
+                continue;
+            };
             let here = (c.pos.0, c.pos.1 - EYE, c.pos.2);
-            let at = if self.village_near(here).is_some() { here } else { pos };
-            let Some(centre) = self.village_near(at) else { continue };
+            let at = if self.village_near(here).is_some() {
+                here
+            } else {
+                pos
+            };
+            let Some(centre) = self.village_near(at) else {
+                continue;
+            };
             self.start_raid(centre, level, Some(a));
         }
     }
 
     /// Commence un raid sur ce village (ou fait monter d'un niveau celui qui y est déjà).
-    pub(in crate::server) fn start_raid(&mut self, centre: (f32, f32, f32), level: i32, by: Option<SocketAddr>) -> u32 {
-        if let Some(r) = self.kin.raids.iter_mut().find(|r| !matches!(r.state, RaidState::Over(..)) && (r.centre.0 - centre.0).powi(2) + (r.centre.2 - centre.2).powi(2) < RAID_VIEW * RAID_VIEW) {
+    pub(in crate::server) fn start_raid(
+        &mut self,
+        centre: (f32, f32, f32),
+        level: i32,
+        by: Option<SocketAddr>,
+    ) -> u32 {
+        if let Some(r) = self.kin.raids.iter_mut().find(|r| {
+            !matches!(r.state, RaidState::Over(..))
+                && (r.centre.0 - centre.0).powi(2) + (r.centre.2 - centre.2).powi(2)
+                    < RAID_VIEW * RAID_VIEW
+        }) {
             r.level = (r.level + level).min(5);
             if let Some(a) = by.filter(|a| !r.heroes.contains(a)) {
                 r.heroes.push(a);
@@ -220,14 +282,42 @@ impl Server {
     fn raid_step(&mut self, raid: &mut Raid) -> bool {
         let tick = self.tick;
         // Les pillards encore en vie et pas trop loin (un pillard égaré quitte le raid)
-        raid.raiders.retain(|id| self.mobs.get(id).map(|m| m.dead.is_none() && (m.pos.0 - raid.centre.0).powi(2) + (m.pos.2 - raid.centre.2).powi(2) < 112.0 * 112.0).unwrap_or(false));
-        let near: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.stage == Stage::InGame).filter(|(_, c)| (c.pos.0 - raid.centre.0).powi(2) + (c.pos.2 - raid.centre.2).powi(2) < RAID_VIEW * RAID_VIEW).map(|(a, _)| *a).collect();
+        raid.raiders.retain(|id| {
+            self.mobs
+                .get(id)
+                .map(|m| {
+                    m.dead.is_none()
+                        && (m.pos.0 - raid.centre.0).powi(2) + (m.pos.2 - raid.centre.2).powi(2)
+                            < 112.0 * 112.0
+                })
+                .unwrap_or(false)
+        });
+        let near: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.stage == Stage::InGame)
+            .filter(|(_, c)| {
+                (c.pos.0 - raid.centre.0).powi(2) + (c.pos.2 - raid.centre.2).powi(2)
+                    < RAID_VIEW * RAID_VIEW
+            })
+            .map(|(a, _)| *a)
+            .collect();
         for a in &near {
-            if !raid.heroes.contains(a) && self.clients.get(a).map(Self::kin_fair).unwrap_or(false) {
+            if !raid.heroes.contains(a) && self.clients.get(a).map(Self::kin_fair).unwrap_or(false)
+            {
                 raid.heroes.push(*a);
             }
         }
-        let villagers = self.mobs.values().filter(|m| m.species == Species::Villager && m.dead.is_none() && (m.pos.0 - raid.centre.0).powi(2) + (m.pos.2 - raid.centre.2).powi(2) < RAID_RADIUS * RAID_RADIUS).count();
+        let villagers = self
+            .mobs
+            .values()
+            .filter(|m| {
+                m.species == Species::Villager
+                    && m.dead.is_none()
+                    && (m.pos.0 - raid.centre.0).powi(2) + (m.pos.2 - raid.centre.2).powi(2)
+                        < RAID_RADIUS * RAID_RADIUS
+            })
+            .count();
         match raid.state {
             RaidState::Pause(left) => {
                 if near.is_empty() || villagers == 0 {
@@ -241,7 +331,10 @@ impl Server {
                 }
             }
             RaidState::Fight => {
-                if villagers == 0 || tick.saturating_sub(raid.started) > RAID_LIMIT || (near.is_empty() && raid.raiders.is_empty()) {
+                if villagers == 0
+                    || tick.saturating_sub(raid.started) > RAID_LIMIT
+                    || (near.is_empty() && raid.raiders.is_empty())
+                {
                     raid.state = RaidState::Over(false, 100);
                 } else if raid.raiders.is_empty() {
                     raid.state = if raid.wave >= raid.waves() {
@@ -269,16 +362,38 @@ impl Server {
             }
         }
         // La barre : une fois par seconde, et à chaque changement d'état
-        if tick.is_multiple_of(20) || matches!(raid.state, RaidState::Pause(WAVE_PAUSE) | RaidState::Fight) && raid.viewers.len() != near.len() {
+        if tick.is_multiple_of(20)
+            || matches!(raid.state, RaidState::Pause(WAVE_PAUSE) | RaidState::Fight)
+                && raid.viewers.len() != near.len()
+        {
             let (title, progress) = match raid.state {
-                RaidState::Pause(left) => ("Raid".to_string(), 1.0 - left as f32 / WAVE_PAUSE as f32),
+                RaidState::Pause(left) => {
+                    ("Raid".to_string(), 1.0 - left as f32 / WAVE_PAUSE as f32)
+                }
                 RaidState::Fight => {
-                    let alive: f32 = raid.raiders.iter().filter_map(|id| self.mobs.get(id)).map(|m| m.health.max(0.0)).sum();
+                    let alive: f32 = raid
+                        .raiders
+                        .iter()
+                        .filter_map(|id| self.mobs.get(id))
+                        .map(|m| m.health.max(0.0))
+                        .sum();
                     let left = raid.raiders.len();
-                    let title = if left <= 2 { format!("Raid - Pillards restants : {}", left) } else { "Raid".to_string() };
+                    let title = if left <= 2 {
+                        format!("Raid - Pillards restants : {}", left)
+                    } else {
+                        "Raid".to_string()
+                    };
                     (title, (alive / raid.wave_health.max(1.0)).clamp(0.0, 1.0))
                 }
-                RaidState::Over(won, _) => (if won { "Raid - Victoire" } else { "Raid - Défaite" }.to_string(), if won { 0.0 } else { 1.0 }),
+                RaidState::Over(won, _) => (
+                    if won {
+                        "Raid - Victoire"
+                    } else {
+                        "Raid - Défaite"
+                    }
+                    .to_string(),
+                    if won { 0.0 } else { 1.0 },
+                ),
             };
             for a in raid.viewers.clone() {
                 if !near.contains(&a) {
@@ -299,7 +414,9 @@ impl Server {
         if self.refused_extras.contains(&bedrock::ID_BOSS_EVENT) {
             return;
         }
-        let Some(id) = self.clients.get(a).map(|c| c.id) else { return };
+        let Some(id) = self.clients.get(a).map(|c| c.id) else {
+            return;
+        };
         let packet = match show {
             Some((title, progress)) => bedrock::boss_show(id, title, progress, 2),
             None => bedrock::boss_hide(id),
@@ -313,18 +430,30 @@ impl Server {
         let mobs = wave_mobs(if bonus { 7 } else { raid.wave });
         let spot = self.raid_spot(raid.centre);
         for a in raid.viewers.clone() {
-            self.send(&a, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("raid.horn", spot, "", false, -1));
+            self.send(
+                &a,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("raid.horn", spot, "", false, -1),
+            );
         }
         raid.wave_health = 0.0;
         let mut first = true;
         for (species, count) in mobs {
             for _ in 0..count {
-                let at = (spot.0 + self.mob_rng.unit() as f32 * 4.0 - 2.0, spot.1, spot.2 + self.mob_rng.unit() as f32 * 4.0 - 2.0);
+                let at = (
+                    spot.0 + self.mob_rng.unit() as f32 * 4.0 - 2.0,
+                    spot.1,
+                    spot.2 + self.mob_rng.unit() as f32 * 4.0 - 2.0,
+                );
                 let id = self.add_mob(species, at);
                 // Un ravageur des dernières vagues porte un cavalier
                 let rider = match (species, raid.wave) {
                     (Species::Ravager, 5) => Some(Species::Pillager),
-                    (Species::Ravager, w) if w >= 6 => Some(if bonus { Species::Evoker } else { Species::Vindicator }),
+                    (Species::Ravager, w) if w >= 6 => Some(if bonus {
+                        Species::Evoker
+                    } else {
+                        Species::Vindicator
+                    }),
                     _ => None,
                 };
                 let mut ids = vec![id];
@@ -351,8 +480,15 @@ impl Server {
     fn raid_spot(&mut self, centre: (f32, f32, f32)) -> (f32, f32, f32) {
         for tries in 0..24 {
             let a = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
-            let r = if tries < 16 { 24.0 + self.mob_rng.unit() as f32 * 12.0 } else { 8.0 + self.mob_rng.unit() as f32 * 8.0 };
-            let (x, z) = ((centre.0 + a.cos() * r).floor() as i32, (centre.2 + a.sin() * r).floor() as i32);
+            let r = if tries < 16 {
+                24.0 + self.mob_rng.unit() as f32 * 12.0
+            } else {
+                8.0 + self.mob_rng.unit() as f32 * 8.0
+            };
+            let (x, z) = (
+                (centre.0 + a.cos() * r).floor() as i32,
+                (centre.2 + a.sin() * r).floor() as i32,
+            );
             if let Some(y) = self.surface_y(x, z, centre.1 as i32) {
                 return (x as f32 + 0.5, y as f32, z as f32 + 0.5);
             }
@@ -373,13 +509,22 @@ impl Server {
     /// marchands voisins, ou marche vers le village. None : rien à faire (il se promène).
     pub(super) fn raider_think(&mut self, m: &mut Mob) -> Option<(f32, f32)> {
         // (hors raid : seulement la créature qui l'a frappé, un golem de fer par exemple)
-        let centre = m.ext.raid.and_then(|raid| self.kin.raids.iter().find(|r| r.id == raid)).map(|r| r.centre);
+        let centre = m
+            .ext
+            .raid
+            .and_then(|raid| self.kin.raids.iter().find(|r| r.id == raid))
+            .map(|r| r.centre);
         let foes = mob_foes(m.species, centre.is_some());
         if centre.is_none() && m.ext.foe.is_none() && foes.is_empty() {
             return None;
         }
         let flat2 = |p: (f32, f32, f32)| (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2);
-        let foe = m.ext.foe.and_then(|f| self.mobs.get(&f)).filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0).map(|f| (f.id, f.pos, f.size()));
+        let foe = m
+            .ext
+            .foe
+            .and_then(|f| self.mobs.get(&f))
+            .filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0)
+            .map(|f| (f.id, f.pos, f.size()));
         let foe = foe.or_else(|| {
             if foes.is_empty() || self.mob_rng.below(10) != 0 {
                 return None;
@@ -420,7 +565,10 @@ impl Server {
             let eye = (m.pos.0, m.pos.1 + height * 0.85, m.pos.2);
             let aim = (p.0, p.1 + 0.9, p.2);
             if d2 < range * range && self.clear_shot(eye, aim) {
-                m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
+                m.yaw = (-(p.0 - m.pos.0))
+                    .atan2(p.2 - m.pos.2)
+                    .to_degrees()
+                    .rem_euclid(360.0);
                 if m.bite_in == 0 {
                     m.bite_in = interval as _;
                     self.mob_throws(m, &kind, aim, damage, name);
@@ -431,9 +579,17 @@ impl Server {
         }
         let damage = m.hostile().map(|h| h.0).unwrap_or(0.0);
         let reach = 1.2 + width / 2.0;
-        if d2 < reach * reach && (p.1 - m.pos.1).abs() < height.max(1.8) && m.bite_in == 0 && damage > 0.0 {
+        if d2 < reach * reach
+            && (p.1 - m.pos.1).abs() < height.max(1.8)
+            && m.bite_in == 0
+            && damage > 0.0
+        {
             m.bite_in = 20;
-            self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0));
+            self.send_to_viewers(
+                m.id,
+                bedrock::ID_ACTOR_EVENT,
+                &bedrock::actor_event(m.id, bedrock::EVENT_ARM_SWING, 0),
+            );
             self.hit_mob(fid, m.pos, damage, Attacker::Mob(m.id));
         }
         Some((ground_speed(attr * m.species.chase()), reach * 0.6))
@@ -452,10 +608,19 @@ impl Server {
             return;
         }
         self.kin.omens.next_patrol = tick + 12_000 + self.mob_rng.below(1200) as u64;
-        if self.world_time() / 24_000 < 5 || self.mob_rng.below(5) != 0 || self.mobs.len() + 5 >= MAX_MOBS || !self.cfg.vanilla.patrols {
+        if self.world_time() / 24_000 < 5
+            || self.mob_rng.below(5) != 0
+            || self.mobs.len() + 5 >= MAX_MOBS
+            || !self.cfg.vanilla.patrols
+        {
             return;
         }
-        let players: Vec<(f32, f32, f32)> = self.clients.values().filter(|c| Self::kin_fair(c)).map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2)).collect();
+        let players: Vec<(f32, f32, f32)> = self
+            .clients
+            .values()
+            .filter(|c| Self::kin_fair(c))
+            .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+            .collect();
         if players.is_empty() {
             return;
         }
@@ -465,15 +630,24 @@ impl Server {
         }
         let a = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
         let r = 24.0 + self.mob_rng.unit() as f32 * 24.0;
-        let (x, z) = ((p.0 + a.cos() * r).floor() as i32, (p.2 + a.sin() * r).floor() as i32);
-        let Some(y) = self.surface_y(x, z, p.1 as i32) else { return };
+        let (x, z) = (
+            (p.0 + a.cos() * r).floor() as i32,
+            (p.2 + a.sin() * r).floor() as i32,
+        );
+        let Some(y) = self.surface_y(x, z, p.1 as i32) else {
+            return;
+        };
         // (en plein air seulement : rien au-dessus)
         if (y + 1..y + 24).any(|yy| !self.mob_free(x, yy, z)) {
             return;
         }
         let count = 2 + self.mob_rng.below(4) as usize;
         for i in 0..count {
-            let at = (x as f32 + 0.5 + self.mob_rng.unit() as f32 * 3.0 - 1.5, y as f32, z as f32 + 0.5 + self.mob_rng.unit() as f32 * 3.0 - 1.5);
+            let at = (
+                x as f32 + 0.5 + self.mob_rng.unit() as f32 * 3.0 - 1.5,
+                y as f32,
+                z as f32 + 0.5 + self.mob_rng.unit() as f32 * 3.0 - 1.5,
+            );
             let id = self.add_mob(Species::Pillager, at);
             if let Some(m) = self.mobs.get_mut(&id) {
                 m.natural = true;
@@ -489,7 +663,12 @@ impl Server {
         }
         if let Some(item) = self.item_id("minecraft:ominous_bottle") {
             let level = self.mob_rng.below(5) as i32;
-            self.drop_stack((m.pos.0, m.pos.1 + 0.5, m.pos.2), (0.0, 0.2, 0.0), inventory::ItemStack::new(item, 1, level), 10);
+            self.drop_stack(
+                (m.pos.0, m.pos.1 + 0.5, m.pos.2),
+                (0.0, 0.2, 0.0),
+                inventory::ItemStack::new(item, 1, level),
+                10,
+            );
         }
     }
 }

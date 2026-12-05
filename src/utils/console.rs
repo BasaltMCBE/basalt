@@ -28,7 +28,12 @@ struct State {
     browsing: Option<usize>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { interactive: false, buffer: String::new(), history: Vec::new(), browsing: None });
+static STATE: Mutex<State> = Mutex::new(State {
+    interactive: false,
+    buffer: String::new(),
+    history: Vec::new(),
+    browsing: None,
+});
 /// Couleurs acceptées par la console (réglé par `init`).
 static COLORS: AtomicBool = AtomicBool::new(false);
 
@@ -210,7 +215,9 @@ impl Decoder {
                         keys.extend(text.chars().map(Key::Char));
                         self.pending.clear();
                     }
-                    Err(e) if e.error_len().is_some() || self.pending.len() > 4 => self.pending.clear(),
+                    Err(e) if e.error_len().is_some() || self.pending.len() > 4 => {
+                        self.pending.clear()
+                    }
                     Err(_) => {} // caractère incomplet : on attend la suite
                 }
             }
@@ -349,7 +356,16 @@ mod platform {
         ospeed: u32,
     }
     #[cfg(not(target_os = "macos"))]
-    const BLANK: Termios = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, line: 0, cc: [0; 32], ispeed: 0, ospeed: 0 };
+    const BLANK: Termios = Termios {
+        iflag: 0,
+        oflag: 0,
+        cflag: 0,
+        lflag: 0,
+        line: 0,
+        cc: [0; 32],
+        ispeed: 0,
+        ospeed: 0,
+    };
     #[cfg(not(target_os = "macos"))]
     type Flag = u32;
     #[cfg(not(target_os = "macos"))]
@@ -376,7 +392,15 @@ mod platform {
         ospeed: u64,
     }
     #[cfg(target_os = "macos")]
-    const BLANK: Termios = Termios { iflag: 0, oflag: 0, cflag: 0, lflag: 0, cc: [0; 20], ispeed: 0, ospeed: 0 };
+    const BLANK: Termios = Termios {
+        iflag: 0,
+        oflag: 0,
+        cflag: 0,
+        lflag: 0,
+        cc: [0; 20],
+        ispeed: 0,
+        ospeed: 0,
+    };
     #[cfg(target_os = "macos")]
     type Flag = u64;
     #[cfg(target_os = "macos")]
@@ -416,7 +440,10 @@ mod platform {
                 raw_input = unsafe { tcsetattr(0, 0, &t) } == 0;
             }
         }
-        Terminal { colors: out_tty && !dumb, raw_input }
+        Terminal {
+            colors: out_tty && !dumb,
+            raw_input,
+        }
     }
 
     /// Remet le terminal comme il était.
@@ -459,14 +486,21 @@ mod platform {
 
     /// Active les couleurs, l'UTF-8 et la lecture touche par touche sous Windows.
     pub fn enable() -> Terminal {
-        let mut terminal = Terminal { colors: false, raw_input: false };
+        let mut terminal = Terminal {
+            colors: false,
+            raw_input: false,
+        };
         unsafe {
             let output = GetStdHandle(STD_OUTPUT);
             let mut out_mode = 0u32;
             if GetConsoleMode(output, &mut out_mode) != 0 {
                 // Couleurs et effacement de ligne (séquences ANSI), accents en UTF-8
                 SetConsoleOutputCP(65001);
-                if SetConsoleMode(output, out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 {
+                if SetConsoleMode(
+                    output,
+                    out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+                ) != 0
+                {
                     terminal.colors = true;
                     if let Ok(mut saved) = SAVED.lock() {
                         saved.1 = Some(out_mode);
@@ -478,7 +512,9 @@ mod platform {
             if terminal.colors && GetConsoleMode(input, &mut in_mode) != 0 {
                 SetConsoleCP(65001);
                 // Touche par touche, sans écho ; Ctrl+C garde son effet ; flèches en séquences ANSI
-                let raw = (in_mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_PROCESSED_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
+                let raw = (in_mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT))
+                    | ENABLE_PROCESSED_INPUT
+                    | ENABLE_VIRTUAL_TERMINAL_INPUT;
                 if SetConsoleMode(input, raw) != 0 {
                     terminal.raw_input = true;
                     if let Ok(mut saved) = SAVED.lock() {
@@ -511,7 +547,10 @@ mod platform {
 
     /// Systèmes sans gestion du terminal : texte simple.
     pub fn enable() -> Terminal {
-        Terminal { colors: false, raw_input: false }
+        Terminal {
+            colors: false,
+            raw_input: false,
+        }
     }
 
     pub fn restore() {}
@@ -531,18 +570,32 @@ mod tests {
     }
 
     fn type_all(state: &mut State, bytes: &[u8]) -> Vec<String> {
-        keys_of(bytes).into_iter().filter_map(|k| feed(state, k)).collect()
+        keys_of(bytes)
+            .into_iter()
+            .filter_map(|k| feed(state, k))
+            .collect()
     }
 
     #[test]
     fn keystrokes_become_commands() {
-        let mut s = State { interactive: true, buffer: String::new(), history: Vec::new(), browsing: None };
+        let mut s = State {
+            interactive: true,
+            buffer: String::new(),
+            history: Vec::new(),
+            browsing: None,
+        };
         // Texte, accents (plusieurs octets), retour arrière, Entrée sous Windows (\r\n) et sous Linux (\n)
-        assert_eq!(type_all(&mut s, "whitelist add Zoé".as_bytes()), Vec::<String>::new());
+        assert_eq!(
+            type_all(&mut s, "whitelist add Zoé".as_bytes()),
+            Vec::<String>::new()
+        );
         assert_eq!(s.buffer, "whitelist add Zoé");
         assert_eq!(type_all(&mut s, &[0x7f, 0x08]), Vec::<String>::new());
         assert_eq!(s.buffer, "whitelist add Z");
-        assert_eq!(type_all(&mut s, b"ed\r\n"), vec!["whitelist add Zed".to_string()]);
+        assert_eq!(
+            type_all(&mut s, b"ed\r\n"),
+            vec!["whitelist add Zed".to_string()]
+        );
         assert_eq!(s.buffer, "");
         assert_eq!(type_all(&mut s, b"list\n"), vec!["list".to_string()]);
         // Entrée seule : rien ; Ctrl+U efface la saisie
@@ -560,10 +613,16 @@ mod tests {
         assert_eq!(s.buffer, "");
         // Une commande répétée n'encombre pas l'historique ; la saisie est bornée
         type_all(&mut s, b"list\rlist\r");
-        assert_eq!(s.history, vec!["whitelist add Zed".to_string(), "list".to_string()]);
+        assert_eq!(
+            s.history,
+            vec!["whitelist add Zed".to_string(), "list".to_string()]
+        );
         type_all(&mut s, &vec![b'a'; 2000]);
         assert_eq!(s.buffer.len(), MAX_LINE);
         // Octets invalides : ignorés sans rien casser
-        assert_eq!(keys_of(&[0xff, 0xfe, b'o', b'k']), vec![Key::Char('o'), Key::Char('k')]);
+        assert_eq!(
+            keys_of(&[0xff, 0xfe, b'o', b'k']),
+            vec![Key::Char('o'), Key::Char('k')]
+        );
     }
 }

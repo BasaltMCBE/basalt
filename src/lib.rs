@@ -44,14 +44,14 @@ pub mod tile;
 pub mod tools;
 pub mod world;
 
+#[cfg(feature = "nethernet")]
+pub use network::nethernet_client;
 pub use network::protocol::{self, bedrock, versions};
 pub use network::{framing, nethernet, signaling, transport};
 pub use plugin::lua;
-pub use security::{auth, crypto};
 #[cfg(feature = "nethernet")]
 pub use security::identity;
-#[cfg(feature = "nethernet")]
-pub use network::nethernet_client;
+pub use security::{auth, crypto};
 pub use utils::{background, config, console, inflate, json, lang, log, timings, yaml};
 
 /// Numéro de version : celui que la publication GitHub inscrit d'après l'étiquette (v0.0.7 ->

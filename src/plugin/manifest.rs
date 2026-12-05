@@ -62,26 +62,49 @@ fn text(v: Option<&Value>, max: usize) -> Option<String> {
         Value::Bool(b) => b.to_string(),
         _ => return None,
     };
-    Some(s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string())
+    Some(
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(max)
+            .collect::<String>()
+            .trim()
+            .to_string(),
+    )
 }
 
 /// Liste de textes : `[a, b]`, une liste à tirets, ou un seul texte.
 fn list(v: Option<&Value>) -> Vec<String> {
     match v {
-        Some(Value::Arr(items)) => items.iter().filter_map(|i| text(Some(i), 64)).filter(|s| !s.is_empty()).take(32).collect(),
-        Some(other) => text(Some(other), 64).filter(|s| !s.is_empty()).into_iter().collect(),
+        Some(Value::Arr(items)) => items
+            .iter()
+            .filter_map(|i| text(Some(i), 64))
+            .filter(|s| !s.is_empty())
+            .take(32)
+            .collect(),
+        Some(other) => text(Some(other), 64)
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect(),
         None => Vec::new(),
     }
 }
 
 /// Nom de plugin : lettres, chiffres, `_` et `-`, 32 caractères au plus.
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// Nom de permission ou de commande : minuscules, chiffres, `.`, `_`, `-`.
 fn valid_node(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
 impl Manifest {
@@ -110,19 +133,43 @@ impl Manifest {
         }
         let name = text(doc.get("name"), 64).ok_or("« name » manquant")?;
         if !valid_name(&name) {
-            return Err(format!("« name: {} » invalide (lettres, chiffres, _ et - ; 32 caractères au plus)", name));
+            return Err(format!(
+                "« name: {} » invalide (lettres, chiffres, _ et - ; 32 caractères au plus)",
+                name
+            ));
         }
-        let version = text(doc.get("version"), 32).filter(|v| !v.is_empty()).ok_or("« version » manquant")?;
-        let main = text(doc.get("main"), 128).unwrap_or_else(|| "main.lua".to_string()).replace('\\', "/");
-        if main.is_empty() || main.starts_with('/') || main.contains("..") || main.contains(':') || !main.ends_with(".lua") {
-            return Err(format!("« main: {} » invalide : un fichier .lua du dossier du plugin est attendu", main));
+        let version = text(doc.get("version"), 32)
+            .filter(|v| !v.is_empty())
+            .ok_or("« version » manquant")?;
+        let main = text(doc.get("main"), 128)
+            .unwrap_or_else(|| "main.lua".to_string())
+            .replace('\\', "/");
+        if main.is_empty()
+            || main.starts_with('/')
+            || main.contains("..")
+            || main.contains(':')
+            || !main.ends_with(".lua")
+        {
+            return Err(format!(
+                "« main: {} » invalide : un fichier .lua du dossier du plugin est attendu",
+                main
+            ));
         }
         let api = match doc.get("api") {
             None => API_VERSION,
             Some(Value::Num(n)) if n.fract() == 0.0 => *n as i64,
             Some(Value::Arr(items)) => {
                 // Liste de versions acceptées : il suffit que la nôtre y soit
-                let wanted: Vec<i64> = items.iter().filter_map(|i| if let Value::Num(n) = i { Some(*n as i64) } else { None }).collect();
+                let wanted: Vec<i64> = items
+                    .iter()
+                    .filter_map(|i| {
+                        if let Value::Num(n) = i {
+                            Some(*n as i64)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
                 if wanted.contains(&API_VERSION) {
                     API_VERSION
                 } else {
@@ -132,7 +179,10 @@ impl Manifest {
             Some(_) => return Err("« api » doit être un nombre entier".into()),
         };
         if api != API_VERSION {
-            return Err(format!("écrit pour l'interface {} alors que ce serveur propose la {}", api, API_VERSION));
+            return Err(format!(
+                "écrit pour l'interface {} alors que ce serveur propose la {}",
+                api, API_VERSION
+            ));
         }
         let mut authors = list(doc.get("authors"));
         if let Some(a) = text(doc.get("author"), 64).filter(|a| !a.is_empty()) {
@@ -149,7 +199,10 @@ impl Manifest {
                 let permission = text(body.get("permission"), 64).filter(|p| !p.is_empty());
                 if let Some(p) = &permission {
                     if !valid_node(p) {
-                        return Err(format!("commande « {} » : permission « {} » invalide", name, p));
+                        return Err(format!(
+                            "commande « {} » : permission « {} » invalide",
+                            name, p
+                        ));
                     }
                 }
                 commands.push(CommandDecl {
@@ -165,7 +218,10 @@ impl Manifest {
             for (raw, body) in items.iter().take(256) {
                 let name = raw.trim().to_lowercase();
                 if !valid_node(&name) {
-                    return Err(format!("permission « {} » : nom invalide (minuscules, chiffres et points)", raw));
+                    return Err(format!(
+                        "permission « {} » : nom invalide (minuscules, chiffres et points)",
+                        raw
+                    ));
                 }
                 let default = match body.get("default") {
                     None => PermDefault::Op,
@@ -180,14 +236,22 @@ impl Manifest {
                     },
                     Some(_) => return Err(format!("permission « {} » : « default » invalide", name)),
                 };
-                permissions.push(PermDecl { name, description: text(body.get("description"), 128).unwrap_or_default(), default });
+                permissions.push(PermDecl {
+                    name,
+                    description: text(body.get("description"), 128).unwrap_or_default(),
+                    default,
+                });
             }
         }
         // Une commande peut citer une permission non déclarée : elle est alors réservée aux opérateurs
         for c in &commands {
             if let Some(p) = &c.permission {
                 if !permissions.iter().any(|d| d.name == *p) {
-                    permissions.push(PermDecl { name: p.clone(), description: String::new(), default: PermDefault::Op });
+                    permissions.push(PermDecl {
+                        name: p.clone(),
+                        description: String::new(),
+                        default: PermDefault::Op,
+                    });
                 }
             }
         }
@@ -210,7 +274,11 @@ impl Manifest {
 /// Ordre de chargement : chaque plugin après ceux dont il dépend. Renvoie les indices dans
 /// l'ordre, et pour chaque plugin écarté la raison (dépendance absente, boucle).
 pub fn load_order(manifests: &[Manifest]) -> (Vec<usize>, Vec<(usize, String)>) {
-    let index = |name: &str| manifests.iter().position(|m| m.name.eq_ignore_ascii_case(name));
+    let index = |name: &str| {
+        manifests
+            .iter()
+            .position(|m| m.name.eq_ignore_ascii_case(name))
+    };
     let mut rejected: Vec<(usize, String)> = Vec::new();
     let mut alive: Vec<bool> = vec![true; manifests.len()];
     // Les dépendances absentes écartent le plugin, et par ricochet ceux qui en dépendent
@@ -242,10 +310,14 @@ pub fn load_order(manifests: &[Manifest]) -> (Vec<usize>, Vec<(usize, String)>) 
             if !alive[i] || done[i] {
                 continue;
             }
-            let ready = m.depend.iter().chain(m.softdepend.iter()).all(|d| match index(d) {
-                Some(j) => !alive[j] || done[j] || j == i,
-                None => true,
-            });
+            let ready = m
+                .depend
+                .iter()
+                .chain(m.softdepend.iter())
+                .all(|d| match index(d) {
+                    Some(j) => !alive[j] || done[j] || j == i,
+                    None => true,
+                });
             if ready {
                 done[i] = true;
                 order.push(i);
@@ -273,25 +345,51 @@ mod tests {
     #[test]
     fn a_full_manifest_is_understood() {
         let m = Manifest::parse(SAMPLE).unwrap();
-        assert_eq!((m.name.as_str(), m.version.as_str(), m.main.as_str(), m.api), ("Gardien", "1.2.0", "src/main.lua", 1));
+        assert_eq!(
+            (m.name.as_str(), m.version.as_str(), m.main.as_str(), m.api),
+            ("Gardien", "1.2.0", "src/main.lua", 1)
+        );
         assert_eq!(m.authors, vec!["Enzo".to_string(), "Lea".to_string()]);
-        assert_eq!((m.depend.clone(), m.softdepend.clone()), (vec!["Economie".to_string()], vec!["Monde".to_string()]));
-        assert_eq!(m.commands[0].permission.as_deref(), Some("gardien.expulser"));
+        assert_eq!(
+            (m.depend.clone(), m.softdepend.clone()),
+            (vec!["Economie".to_string()], vec!["Monde".to_string()])
+        );
+        assert_eq!(
+            m.commands[0].permission.as_deref(),
+            Some("gardien.expulser")
+        );
         assert_eq!(m.commands[0].usage, "/expulser <joueur>");
         // permission déclarée, et permission seulement citée par une commande (réservée aux opérateurs)
         assert_eq!(m.permissions[0].default, PermDefault::Everyone);
-        assert_eq!((m.permissions[1].name.as_str(), m.permissions[1].default), ("gardien.expulser", PermDefault::Op));
+        assert_eq!(
+            (m.permissions[1].name.as_str(), m.permissions[1].default),
+            ("gardien.expulser", PermDefault::Op)
+        );
     }
 
     #[test]
     fn bad_manifests_are_refused_with_a_reason() {
         assert!(Manifest::parse("version: 1").unwrap_err().contains("name"));
-        assert!(Manifest::parse("name: Mon Plugin\nversion: 1").unwrap_err().contains("invalide"));
+        assert!(Manifest::parse("name: Mon Plugin\nversion: 1")
+            .unwrap_err()
+            .contains("invalide"));
         assert!(Manifest::parse("name: A").unwrap_err().contains("version"));
-        assert!(Manifest::parse("name: A\nversion: 1\nmain: ../../autre.lua").unwrap_err().contains("main"));
-        assert!(Manifest::parse("name: A\nversion: 1\nmain: C:/x.lua").unwrap_err().contains("main"));
-        assert!(Manifest::parse("name: A\nversion: 1\napi: 99").unwrap_err().contains("interface"));
-        assert!(Manifest::parse("name: A\nversion: 1\npermissions:\n  a.b:\n    default: parfois").unwrap_err().contains("default"));
+        assert!(
+            Manifest::parse("name: A\nversion: 1\nmain: ../../autre.lua")
+                .unwrap_err()
+                .contains("main")
+        );
+        assert!(Manifest::parse("name: A\nversion: 1\nmain: C:/x.lua")
+            .unwrap_err()
+            .contains("main"));
+        assert!(Manifest::parse("name: A\nversion: 1\napi: 99")
+            .unwrap_err()
+            .contains("interface"));
+        assert!(
+            Manifest::parse("name: A\nversion: 1\npermissions:\n  a.b:\n    default: parfois")
+                .unwrap_err()
+                .contains("default")
+        );
         assert!(Manifest::parse("name: A\nversion: 1\napi: [1, 2]").is_ok());
     }
 
@@ -303,11 +401,25 @@ mod tests {
             m.softdepend = soft.iter().map(|s| s.to_string()).collect();
             m
         };
-        let all = vec![mk("A", &["B"], &[]), mk("B", &[], &["C"]), mk("C", &[], &[]), mk("D", &["Absent"], &[]), mk("E", &["D"], &[]), mk("X", &["Y"], &[]), mk("Y", &["X"], &[])];
+        let all = vec![
+            mk("A", &["B"], &[]),
+            mk("B", &[], &["C"]),
+            mk("C", &[], &[]),
+            mk("D", &["Absent"], &[]),
+            mk("E", &["D"], &[]),
+            mk("X", &["Y"], &[]),
+            mk("Y", &["X"], &[]),
+        ];
         let (order, rejected) = load_order(&all);
         let names: Vec<&str> = order.iter().map(|i| all[*i].name.as_str()).collect();
         assert_eq!(names, vec!["C", "B", "A"]);
-        let why = |n: &str| rejected.iter().find(|(i, _)| all[*i].name == n).map(|(_, w)| w.clone()).unwrap();
+        let why = |n: &str| {
+            rejected
+                .iter()
+                .find(|(i, _)| all[*i].name == n)
+                .map(|(_, w)| w.clone())
+                .unwrap()
+        };
         assert!(why("D").contains("Absent"));
         assert!(why("E").contains("D"));
         assert!(why("X").contains("boucle") && why("Y").contains("boucle"));

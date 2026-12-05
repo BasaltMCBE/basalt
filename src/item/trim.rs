@@ -7,7 +7,26 @@
 //! variante vaut 0.
 
 /// Les motifs du jeu, dans un ordre qui ne doit plus changer (il est enregistré)
-pub const PATTERNS: [&str; 18] = ["sentry", "dune", "coast", "wild", "ward", "eye", "vex", "tide", "snout", "rib", "spire", "wayfinder", "shaper", "silence", "raiser", "host", "flow", "bolt"];
+pub const PATTERNS: [&str; 18] = [
+    "sentry",
+    "dune",
+    "coast",
+    "wild",
+    "ward",
+    "eye",
+    "vex",
+    "tide",
+    "snout",
+    "rib",
+    "spire",
+    "wayfinder",
+    "shaper",
+    "silence",
+    "raiser",
+    "host",
+    "flow",
+    "bolt",
+];
 /// Les matières du jeu, dans un ordre qui ne doit plus changer : (nom dans l'ornement, objet)
 pub const MATERIALS: [(&str, &str); 11] = [
     ("quartz", "quartz"),
@@ -54,7 +73,9 @@ pub fn material_of(item: &str) -> Option<usize> {
 
 /// Cette pièce reçoit-elle un ornement ? Casque, plastron, jambières, bottes.
 pub fn trimmable(item: &str) -> bool {
-    ["_helmet", "_chestplate", "_leggings", "_boots"].iter().any(|t| item.ends_with(t))
+    ["_helmet", "_chestplate", "_leggings", "_boots"]
+        .iter()
+        .any(|t| item.ends_with(t))
 }
 
 #[cfg(test)]
@@ -75,12 +96,29 @@ mod tests {
         for meta in [0u16, 1, 15, 42, 0x4000, 32767, 0xffff] {
             assert_eq!(decode(meta), None, "{}", meta);
         }
-        assert_eq!((pattern_of("sentry_armor_trim_smithing_template"), pattern_of("netherite_upgrade_smithing_template")), (Some(0), None));
-        assert_eq!((material_of("netherite_ingot"), material_of("stick")), (Some(2), None));
-        assert!(trimmable("diamond_helmet") && trimmable("turtle_helmet") && !trimmable("diamond_pickaxe"));
+        assert_eq!(
+            (
+                pattern_of("sentry_armor_trim_smithing_template"),
+                pattern_of("netherite_upgrade_smithing_template")
+            ),
+            (Some(0), None)
+        );
+        assert_eq!(
+            (material_of("netherite_ingot"), material_of("stick")),
+            (Some(2), None)
+        );
+        assert!(
+            trimmable("diamond_helmet")
+                && trimmable("turtle_helmet")
+                && !trimmable("diamond_pickaxe")
+        );
         // Sur le réseau : la variante vaut 0, et l'objet porte le document « Trim »
         let wire = crate::bedrock::item_extra_full(0, 0, None, encode(0, 2));
-        assert!(wire.windows(4).any(|w| w == b"Trim") && wire.windows(6).any(|w| w == b"sentry") && wire.windows(9).any(|w| w == b"netherite"));
+        assert!(
+            wire.windows(4).any(|w| w == b"Trim")
+                && wire.windows(6).any(|w| w == b"sentry")
+                && wire.windows(9).any(|w| w == b"netherite")
+        );
         assert!(crate::bedrock::item_extra_full(0, 0, None, 3).is_empty());
     }
 }

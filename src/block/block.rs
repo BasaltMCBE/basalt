@@ -22,7 +22,14 @@ pub struct BlockProps {
 impl BlockProps {
     /// Valeurs d'un bloc ordinaire de dureté donnée, quand les données du jeu manquent.
     pub fn plain(hardness: f32) -> BlockProps {
-        BlockProps { hardness, blast_resistance: hardness.max(0.0), light: 0, flammability: 0, friction: 0.6, opacity: 1.0 }
+        BlockProps {
+            hardness,
+            blast_resistance: hardness.max(0.0),
+            light: 0,
+            flammability: 0,
+            friction: 0.6,
+            opacity: 1.0,
+        }
     }
 }
 
@@ -42,14 +49,37 @@ pub struct BaseBlock {
 
 impl BaseBlock {
     /// Bloc décrit par les propriétés des données du jeu.
-    pub fn with_props(name: &str, props: BlockProps, tool: ToolType, required_tier: Option<ToolTier>) -> BaseBlock {
-        BaseBlock { props, ..BaseBlock::new(name, props.hardness, tool, required_tier) }
+    pub fn with_props(
+        name: &str,
+        props: BlockProps,
+        tool: ToolType,
+        required_tier: Option<ToolTier>,
+    ) -> BaseBlock {
+        BaseBlock {
+            props,
+            ..BaseBlock::new(name, props.hardness, tool, required_tier)
+        }
     }
 
     /// Valeurs communes d'un bloc ; le préfixe minecraft: est ajouté s'il manque.
-    pub fn new(name: &str, hardness: f32, tool: ToolType, required_tier: Option<ToolTier>) -> BaseBlock {
-        let name = if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
-        BaseBlock { name, hardness, props: BlockProps::plain(hardness), tool, required_tier }
+    pub fn new(
+        name: &str,
+        hardness: f32,
+        tool: ToolType,
+        required_tier: Option<ToolTier>,
+    ) -> BaseBlock {
+        let name = if name.contains(':') {
+            name.to_string()
+        } else {
+            format!("minecraft:{}", name)
+        };
+        BaseBlock {
+            name,
+            hardness,
+            props: BlockProps::plain(hardness),
+            tool,
+            required_tier,
+        }
     }
 }
 
@@ -63,7 +93,11 @@ pub struct Drop {
 impl Drop {
     /// Objet obtenu en cassant un bloc.
     pub fn new(item: &str, count: u8) -> Drop {
-        let item = if item.contains(':') { item.to_string() } else { format!("minecraft:{}", item) };
+        let item = if item.contains(':') {
+            item.to_string()
+        } else {
+            format!("minecraft:{}", item)
+        };
         Drop { item, count }
     }
 }
@@ -267,7 +301,13 @@ pub trait Block {
     fn can_harvest(&self, tool: &dyn Item) -> bool {
         match self.required_tier() {
             None => true,
-            Some(needed) => tool.tool_type() == self.tool_type() && tool.tool_tier().map(|t| t.harvest_level() >= needed.harvest_level()).unwrap_or(false),
+            Some(needed) => {
+                tool.tool_type() == self.tool_type()
+                    && tool
+                        .tool_tier()
+                        .map(|t| t.harvest_level() >= needed.harvest_level())
+                        .unwrap_or(false)
+            }
         }
     }
 

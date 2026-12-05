@@ -44,8 +44,16 @@ fn short(name: &str) -> &str {
 /// Change une valeur d'un objet. `key` : `food`, `saturation`, `leftover`, `durability`,
 /// `attackDamage` ; `reset` rend l'objet au gabarit. Erreur en clair si la valeur ne va pas.
 pub fn set(name: &str, key: &str, value: &str) -> Result<(), String> {
-    let number = || value.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| format!("{} attend un nombre positif, reçu « {} »", key, value));
-    let mut table = TABLE.write().map_err(|_| "table des objets indisponible".to_string())?;
+    let number = || {
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or_else(|| format!("{} attend un nombre positif, reçu « {} »", key, value))
+    };
+    let mut table = TABLE
+        .write()
+        .map_err(|_| "table des objets indisponible".to_string())?;
     let map = table.get_or_insert_with(HashMap::new);
     if key == "reset" {
         map.remove(short(name));
@@ -60,7 +68,12 @@ pub fn set(name: &str, key: &str, value: &str) -> Result<(), String> {
         "attackDamage" => o.attack_damage = Some(number()?.min(1000.0) as f32),
         // Le nom vit autant que le serveur : une poignée d'octets par modification
         "leftover" => o.leftover = Some(Box::leak(short(value).to_string().into_boxed_str())),
-        _ => return Err(format!("valeur inconnue « {} » (food, saturation, leftover, durability, attackDamage)", key)),
+        _ => {
+            return Err(format!(
+                "valeur inconnue « {} » (food, saturation, leftover, durability, attackDamage)",
+                key
+            ))
+        }
     }
     map.insert(short(name).to_string(), o);
     ANY.store(true, Ordering::Relaxed);
@@ -80,9 +93,15 @@ pub fn apply(item: Box<dyn Item>) -> Box<dyn Item> {
     if !ANY.load(Ordering::Relaxed) {
         return item;
     }
-    let found = TABLE.read().ok().and_then(|t| t.as_ref().and_then(|m| m.get(item.short_name()).cloned()));
+    let found = TABLE
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref().and_then(|m| m.get(item.short_name()).cloned()));
     match found {
-        Some(changes) => Box::new(Modified { inner: item, changes }),
+        Some(changes) => Box::new(Modified {
+            inner: item,
+            changes,
+        }),
         None => item,
     }
 }
@@ -101,7 +120,9 @@ impl Item for Modified {
         self.inner.max_stack_size()
     }
     fn max_durability(&self) -> u32 {
-        self.changes.durability.unwrap_or_else(|| self.inner.max_durability())
+        self.changes
+            .durability
+            .unwrap_or_else(|| self.inner.max_durability())
     }
     /// Un objet rendu durable par un plugin s'use d'un cran par usage.
     fn wear(&self, usage: Usage) -> u16 {
@@ -120,7 +141,9 @@ impl Item for Modified {
         self.inner.mining_efficiency(block_tool)
     }
     fn attack_damage(&self) -> f32 {
-        self.changes.attack_damage.unwrap_or_else(|| self.inner.attack_damage())
+        self.changes
+            .attack_damage
+            .unwrap_or_else(|| self.inner.attack_damage())
     }
     fn armor_points(&self) -> u8 {
         self.inner.armor_points()
@@ -137,7 +160,11 @@ impl Item for Modified {
                 Some(name) => Some(name),
                 None => f.leftover,
             },
-            eat_ticks: if f.eat_ticks == 0 { EAT_TICKS } else { f.eat_ticks },
+            eat_ticks: if f.eat_ticks == 0 {
+                EAT_TICKS
+            } else {
+                f.eat_ticks
+            },
             ..f
         })
     }
@@ -154,25 +181,40 @@ mod tests {
     #[test]
     fn plugins_change_what_an_item_answers() {
         // (objets que les autres tests n'interrogent pas : la table est commune)
-        assert_eq!(VanillaItems::get("tropical_fish").food().map(|f| f.hunger), Some(1));
+        assert_eq!(
+            VanillaItems::get("tropical_fish").food().map(|f| f.hunger),
+            Some(1)
+        );
         set("minecraft:tropical_fish", "food", "12").unwrap();
         set("tropical_fish", "leftover", "minecraft:bone").unwrap();
         let fish = VanillaItems::get("minecraft:tropical_fish").food().unwrap();
-        assert_eq!((fish.hunger, fish.saturation, fish.leftover), (12, 0.2, Some("bone")));
+        assert_eq!(
+            (fish.hunger, fish.saturation, fish.leftover),
+            (12, 0.2, Some("bone"))
+        );
         // Une houe en pierre qui casse au troisième usage ; un bâton rendu durable
         set("stone_hoe", "durability", "3").unwrap();
         set("stone_hoe", "attackDamage", "9.5").unwrap();
         let hoe = VanillaItems::get("stone_hoe");
         assert_eq!((hoe.max_durability(), hoe.attack_damage()), (3, 9.5));
         let mut stack = ItemStack::new(1, 1, 0);
-        assert!(!apply_wear(&mut stack, hoe.as_ref(), Usage::Mine) && !apply_wear(&mut stack, hoe.as_ref(), Usage::Mine));
+        assert!(
+            !apply_wear(&mut stack, hoe.as_ref(), Usage::Mine)
+                && !apply_wear(&mut stack, hoe.as_ref(), Usage::Mine)
+        );
         assert!(apply_wear(&mut stack, hoe.as_ref(), Usage::Mine));
         // Valeurs refusées, sans rien changer
-        assert!(set("stone_hoe", "durability", "beaucoup").is_err() && set("stone_hoe", "couleur", "1").is_err());
+        assert!(
+            set("stone_hoe", "durability", "beaucoup").is_err()
+                && set("stone_hoe", "couleur", "1").is_err()
+        );
         // Retour au gabarit
         set("tropical_fish", "reset", "").unwrap();
         set("stone_hoe", "reset", "").unwrap();
-        assert_eq!(VanillaItems::get("tropical_fish").food().map(|f| f.hunger), Some(1));
+        assert_eq!(
+            VanillaItems::get("tropical_fish").food().map(|f| f.hunger),
+            Some(1)
+        );
         assert_eq!(VanillaItems::get("stone_hoe").max_durability(), 131);
     }
 }

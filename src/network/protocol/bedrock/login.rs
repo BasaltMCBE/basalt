@@ -63,7 +63,9 @@ pub struct Login {
 
 /// Texte non vide d'un champ JSON.
 pub(crate) fn text(v: Option<&Value>) -> Option<String> {
-    v.and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string())
+    v.and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
 }
 
 /// Lit le paquet Login. Les signatures ne sont pas vérifiées ici : le pseudo et
@@ -74,13 +76,18 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
     let protocol = i32::from_be_bytes([proto[0], proto[1], proto[2], proto[3]]);
     let mut pos = 4;
     let len = read_varu32(body, &mut pos).ok_or("login tronqué")? as usize;
-    let data = body.get(pos..pos.checked_add(len).ok_or("login tronqué")?).ok_or("login tronqué")?;
+    let data = body
+        .get(pos..pos.checked_add(len).ok_or("login tronqué")?)
+        .ok_or("login tronqué")?;
 
     let le32 = |d: &[u8], at: usize| -> Option<usize> {
-        d.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        d.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
     };
     let chain_len = le32(data, 0).ok_or("login tronqué")?;
-    let chain = data.get(4..4usize.checked_add(chain_len).ok_or("login tronqué")?).ok_or("login tronqué")?;
+    let chain = data
+        .get(4..4usize.checked_add(chain_len).ok_or("login tronqué")?)
+        .ok_or("login tronqué")?;
     let at = 4 + chain_len;
     let client_len = le32(data, at).ok_or("login tronqué")?;
     let client = data
@@ -119,16 +126,22 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
             xuid = xuid
                 .or_else(|| text(extra.and_then(|e| e.get("XUID"))))
                 .or_else(|| text(p.get("xid")));
-            stated = stated.or_else(|| text(extra.and_then(|e| e.get("identity")))).or_else(|| text(p.get("leguuid")));
+            stated = stated
+                .or_else(|| text(extra.and_then(|e| e.get("identity"))))
+                .or_else(|| text(p.get("leguuid")));
         }
     }
 
     let mut game_version = String::new();
     let mut language = String::new();
-    let client_jwt = std::str::from_utf8(client).map_err(|_| "login : UTF-8 invalide")?.to_string();
+    let client_jwt = std::str::from_utf8(client)
+        .map_err(|_| "login : UTF-8 invalide")?
+        .to_string();
     if let Some(p) = json::jwt_payload(&client_jwt) {
         game_version = text(p.get("GameVersion")).unwrap_or_default();
-        language = text(p.get("LanguageCode")).map(|l| crate::lang::normalize(&l)).unwrap_or_default();
+        language = text(p.get("LanguageCode"))
+            .map(|l| crate::lang::normalize(&l))
+            .unwrap_or_default();
         name = name.or_else(|| text(p.get("ThirdPartyName")));
     }
 
@@ -139,7 +152,11 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
     Ok(Login {
         protocol,
         name,
-        uuid: stated.as_deref().and_then(parse_uuid).or_else(|| xuid.as_deref().filter(|x| !x.is_empty()).map(crate::crypto::player_uuid)),
+        uuid: stated.as_deref().and_then(parse_uuid).or_else(|| {
+            xuid.as_deref()
+                .filter(|x| !x.is_empty())
+                .map(crate::crypto::player_uuid)
+        }),
         xuid: crate::log::clean(&xuid.unwrap_or_default(), 32),
         game_version: crate::log::clean(&game_version, 24),
         language,

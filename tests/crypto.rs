@@ -7,7 +7,9 @@ fn hex(s: &str) -> Vec<u8> {
     if s == "-" {
         return Vec::new();
     }
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
 }
 
 #[test]
@@ -27,18 +29,34 @@ fn matches_openssl() {
             }
             "ec" => {
                 let key = EcKey::from_spki(&hex(f[1])).unwrap();
-                assert_eq!(key.verify_sha384(&hex(f[2]), &hex(f[3])), f[4] == "1", "ligne {}", n + 1);
+                assert_eq!(
+                    key.verify_sha384(&hex(f[2]), &hex(f[3])),
+                    f[4] == "1",
+                    "ligne {}",
+                    n + 1
+                );
                 ec += 1;
             }
             "rsa" => {
                 let key = RsaKey::new(&hex(f[1]), &hex(f[2])).unwrap();
-                assert_eq!(key.verify_sha256(&hex(f[3]), &hex(f[4])), f[5] == "1", "ligne {}", n + 1);
+                assert_eq!(
+                    key.verify_sha256(&hex(f[3]), &hex(f[4])),
+                    f[5] == "1",
+                    "ligne {}",
+                    n + 1
+                );
                 rsa += 1;
             }
             other => panic!("type de vecteur inconnu : {}", other),
         }
     }
-    assert!(hashes >= 32 && ec >= 24 && rsa >= 8, "{} {} {}", hashes, ec, rsa);
+    assert!(
+        hashes >= 32 && ec >= 24 && rsa >= 8,
+        "{} {} {}",
+        hashes,
+        ec,
+        rsa
+    );
 }
 
 #[test]

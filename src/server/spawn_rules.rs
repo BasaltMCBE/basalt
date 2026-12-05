@@ -85,18 +85,33 @@ impl SpawnRules {
             return None;
         }
         let mut docs: Vec<(String, String)> = Vec::new();
-        let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         entries.sort();
         for path in entries {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
             // (fichiers raisonnables seulement : 8 Mo au plus)
-            if std::fs::metadata(&path).map(|m| !m.is_file() || m.len() > 8 * 1024 * 1024).unwrap_or(true) {
+            if std::fs::metadata(&path)
+                .map(|m| !m.is_file() || m.len() > 8 * 1024 * 1024)
+                .unwrap_or(true)
+            {
                 continue;
             }
-            let Ok(raw) = std::fs::read(&path) else { continue };
+            let Ok(raw) = std::fs::read(&path) else {
+                continue;
+            };
             if name.ends_with(".brarchive") {
                 match brarchive(&raw) {
-                    Some(list) => docs.extend(list.into_iter().filter(|(n, _)| n.ends_with(".json"))),
+                    Some(list) => {
+                        docs.extend(list.into_iter().filter(|(n, _)| n.ends_with(".json")))
+                    }
                     None => warn!("Règles d'apparition : archive {} illisible", name),
                 }
             } else if name.ends_with(".json") {
@@ -122,15 +137,28 @@ impl SpawnRules {
             }
         }
         if rules.is_empty() {
-            warn!("Règles d'apparition : aucune règle lisible dans {} ; valeurs de Basalt gardées", dir.display());
+            warn!(
+                "Règles d'apparition : aucune règle lisible dans {} ; valeurs de Basalt gardées",
+                dir.display()
+            );
             return None;
         }
-        let tags = biome_tags(&crate::data::data_file(data, "biome_definitions.nbt")).unwrap_or_default();
+        let tags =
+            biome_tags(&crate::data::data_file(data, "biome_definitions.nbt")).unwrap_or_default();
         if tags.is_empty() {
             warn!("Règles d'apparition : étiquettes des biomes introuvables (data/biome_definitions.nbt) ; valeurs de Basalt gardées");
             return None;
         }
-        info!("Règles d'apparition : {} créatures lues depuis {}{}", rules.len(), dir.display(), if bad > 0 { format!(" ({} fichiers illisibles)", bad) } else { String::new() });
+        info!(
+            "Règles d'apparition : {} créatures lues depuis {}{}",
+            rules.len(),
+            dir.display(),
+            if bad > 0 {
+                format!(" ({} fichiers illisibles)", bad)
+            } else {
+                String::new()
+            }
+        );
         Some(SpawnRules { rules, tags })
     }
 
@@ -141,19 +169,35 @@ impl SpawnRules {
 
     /// Créatures qu'une règle de `id` peut faire apparaître à sa place (`permute_type`)
     pub fn permuted(&self, id: &str) -> Vec<String> {
-        self.rules.get(id).map(|list| list.iter().flat_map(|r| r.permute.iter().filter_map(|(_, t)| t.clone())).collect()).unwrap_or_default()
+        self.rules
+            .get(id)
+            .map(|list| {
+                list.iter()
+                    .flat_map(|r| r.permute.iter().filter_map(|(_, t)| t.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// La première condition de `id` qui vaut ici (biome, lieu, hauteur).
     pub fn matching(&self, id: &str, biome: B, place: Place, y: i32) -> Option<&Rule> {
-        let tags = self.tags.get(&format!("minecraft:{}", bedrock_biome(biome)));
+        let tags = self
+            .tags
+            .get(&format!("minecraft:{}", bedrock_biome(biome)));
         self.rules.get(id)?.iter().find(|r| {
             let at = match place {
                 Place::Surface => r.surface,
                 Place::Underground => r.underground,
                 Place::Water => r.underwater,
             };
-            at && r.height.map(|(lo, hi)| (lo..=hi).contains(&y)).unwrap_or(true) && r.filter.as_ref().map(|f| passes(f, tags, biome)).unwrap_or(true)
+            at && r
+                .height
+                .map(|(lo, hi)| (lo..=hi).contains(&y))
+                .unwrap_or(true)
+                && r.filter
+                    .as_ref()
+                    .map(|f| passes(f, tags, biome))
+                    .unwrap_or(true)
         })
     }
 }
@@ -192,7 +236,10 @@ fn parse_filter(v: &Value, depth: u32) -> Filter {
             if let Some(l) = v.get("none_of") {
                 return Filter::NoneOf(list(l));
             }
-            let eq = !matches!(v.get("operator").and_then(|o| o.as_str()), Some("!=" | "<>" | "not"));
+            let eq = !matches!(
+                v.get("operator").and_then(|o| o.as_str()),
+                Some("!=" | "<>" | "not")
+            );
             match v.get("test").and_then(|t| t.as_str()) {
                 Some("has_biome_tag") => match v.get("value").and_then(|t| t.as_str()) {
                     Some(tag) => Filter::Tag(tag.to_string(), eq),
@@ -213,27 +260,47 @@ fn parse_filter(v: &Value, depth: u32) -> Filter {
 fn parse_file(text: &str) -> Option<(String, Vec<Rule>)> {
     let doc = crate::json::parse(text).ok()?;
     let root = doc.get("minecraft:spawn_rules")?;
-    let id = root.get("description")?.get("identifier")?.as_str()?.to_string();
+    let id = root
+        .get("description")?
+        .get("identifier")?
+        .as_str()?
+        .to_string();
     let mut list = Vec::new();
-    for c in root.get("conditions").and_then(|c| c.as_arr()).unwrap_or(&[]) {
+    for c in root
+        .get("conditions")
+        .and_then(|c| c.as_arr())
+        .unwrap_or(&[])
+    {
         let num = |v: Option<&Value>| v.and_then(|n| n.as_f64());
-        let weight = num(c.get("minecraft:weight").and_then(|w| w.get("default"))).unwrap_or(0.0).max(0.0) as u32;
+        let weight = num(c.get("minecraft:weight").and_then(|w| w.get("default")))
+            .unwrap_or(0.0)
+            .max(0.0) as u32;
         // (`herd` : un objet, ou une liste de variantes de mêmes tailles)
-        let herd_of = |h: &Value| Some((num(h.get("min_size"))?.max(1.0) as u32, num(h.get("max_size"))?.max(1.0) as u32));
+        let herd_of = |h: &Value| {
+            Some((
+                num(h.get("min_size"))?.max(1.0) as u32,
+                num(h.get("max_size"))?.max(1.0) as u32,
+            ))
+        };
         let herd = match c.get("minecraft:herd") {
             Some(Value::Arr(items)) => items.first().and_then(herd_of),
             Some(h) => herd_of(h),
             None => None,
         }
         .map(|(lo, hi)| (lo.min(16), hi.max(lo).min(16)));
-        let height = c.get("minecraft:height_filter").and_then(|h| Some((num(h.get("min"))? as i32, num(h.get("max"))? as i32)));
+        let height = c
+            .get("minecraft:height_filter")
+            .and_then(|h| Some((num(h.get("min"))? as i32, num(h.get("max"))? as i32)));
         let density = c.get("minecraft:density_limit");
         let permute = match c.get("minecraft:permute_type") {
             Some(Value::Arr(items)) => items
                 .iter()
                 .map(|p| {
                     // (« minecraft:pillager<événement> » : l'événement n'est pas suivi)
-                    let kind = p.get("entity_type").and_then(|t| t.as_str()).map(|t| t.split('<').next().unwrap_or(t).to_string());
+                    let kind = p
+                        .get("entity_type")
+                        .and_then(|t| t.as_str())
+                        .map(|t| t.split('<').next().unwrap_or(t).to_string());
                     (num(p.get("weight")).unwrap_or(0.0).max(0.0) as u32, kind)
                 })
                 .collect(),
@@ -247,8 +314,12 @@ fn parse_file(text: &str) -> Option<(String, Vec<Rule>)> {
             underground: c.get("minecraft:spawns_underground").is_some(),
             underwater: c.get("minecraft:spawns_underwater").is_some(),
             height,
-            density_surface: density.and_then(|d| num(d.get("surface"))).map(|n| n.max(0.0) as u32),
-            density_underground: density.and_then(|d| num(d.get("underground"))).map(|n| n.max(0.0) as u32),
+            density_surface: density
+                .and_then(|d| num(d.get("surface")))
+                .map(|n| n.max(0.0) as u32),
+            density_underground: density
+                .and_then(|d| num(d.get("underground")))
+                .map(|n| n.max(0.0) as u32),
             permute,
         });
     }
@@ -260,7 +331,10 @@ fn parse_file(text: &str) -> Option<(String, Vec<Rule>)> {
 /// octet, le nom, et en fin d'entrée position et taille sur 4 octets chacune), puis les
 /// données.
 fn brarchive(d: &[u8]) -> Option<Vec<(String, String)>> {
-    let u32_at = |p: usize| d.get(p..p + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let u32_at = |p: usize| {
+        d.get(p..p + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
     let n = u32_at(8)?;
     if n > 100_000 {
         return None;
@@ -270,7 +344,9 @@ fn brarchive(d: &[u8]) -> Option<Vec<(String, String)>> {
     for i in 0..n {
         let e = 16 + i * 256;
         let len = *d.get(e)? as usize;
-        let name = std::str::from_utf8(d.get(e + 1..e + 1 + len.min(247))?).ok()?.to_string();
+        let name = std::str::from_utf8(d.get(e + 1..e + 1 + len.min(247))?)
+            .ok()?
+            .to_string();
         let (off, size) = (u32_at(e + 248)?, u32_at(e + 252)?);
         let body = d.get(base + off..base.checked_add(off)?.checked_add(size)?)?;
         if let Ok(text) = std::str::from_utf8(body) {
@@ -286,7 +362,12 @@ fn biome_tags(path: &Path) -> Option<HashMap<String, Vec<String>>> {
     let raw = std::fs::read(path).ok()?;
     let data = crate::data::gunzip(&raw, 16 * 1024 * 1024).ok()?;
     let root = crate::nbt::read_be(&data)?;
-    let strings: Vec<&str> = root.get("biomeStringList")?.as_list()?.iter().filter_map(|t| t.as_str()).collect();
+    let strings: Vec<&str> = root
+        .get("biomeStringList")?
+        .as_list()?
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
     let index = |t: &crate::nbt::Tag| -> Option<usize> {
         match t {
             crate::nbt::Tag::Short(v) => Some(*v as u16 as usize),
@@ -297,8 +378,20 @@ fn biome_tags(path: &Path) -> Option<HashMap<String, Vec<String>>> {
     };
     let mut out = HashMap::new();
     for b in root.get("biomeData")?.as_list()? {
-        let Some(name) = b.get("index").and_then(index).and_then(|i| strings.get(i)) else { continue };
-        let tags = b.get("data").and_then(|d| d.get("tags")).and_then(|t| t.get("tags")).and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(index).filter_map(|i| strings.get(i)).map(|s| s.to_string()).collect();
+        let Some(name) = b.get("index").and_then(index).and_then(|i| strings.get(i)) else {
+            continue;
+        };
+        let tags = b
+            .get("data")
+            .and_then(|d| d.get("tags"))
+            .and_then(|t| t.get("tags"))
+            .and_then(|t| t.as_list())
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(index)
+            .filter_map(|i| strings.get(i))
+            .map(|s| s.to_string())
+            .collect();
         out.insert(name.to_string(), tags);
     }
     Some(out)
@@ -338,28 +431,74 @@ mod tests {
     fn rules_are_read_and_filtered_by_biome_tags() {
         let text = r#"{"format_version":"1.8.0","minecraft:spawn_rules":{"description":{"identifier":"minecraft:wolf","population_control":"animal"},"conditions":[{"minecraft:spawns_on_surface":{},"minecraft:weight":{"default":8},"minecraft:herd":{"min_size":4,"max_size":4},"minecraft:permute_type":[{"weight":95},{"weight":5,"entity_type":"minecraft:fox<minecraft:born>"}],"minecraft:biome_filter":{"all_of":[{"test":"has_biome_tag","operator":"==","value":"taiga"},{"test":"has_biome_tag","operator":"!=","value":"mega"}]}}]}}"#;
         let (id, list) = parse_file(text).unwrap();
-        assert_eq!((id.as_str(), list.len(), list[0].weight, list[0].herd), ("minecraft:wolf", 1, 8, Some((4, 4))));
-        assert_eq!(list[0].permute, vec![(95, None), (5, Some("minecraft:fox".to_string()))]);
+        assert_eq!(
+            (id.as_str(), list.len(), list[0].weight, list[0].herd),
+            ("minecraft:wolf", 1, 8, Some((4, 4)))
+        );
+        assert_eq!(
+            list[0].permute,
+            vec![(95, None), (5, Some("minecraft:fox".to_string()))]
+        );
         let mut tags = HashMap::new();
-        tags.insert("minecraft:taiga".to_string(), vec!["animal".to_string(), "taiga".to_string()]);
-        tags.insert("minecraft:mega_taiga".to_string(), vec!["taiga".to_string(), "mega".to_string()]);
+        tags.insert(
+            "minecraft:taiga".to_string(),
+            vec!["animal".to_string(), "taiga".to_string()],
+        );
+        tags.insert(
+            "minecraft:mega_taiga".to_string(),
+            vec!["taiga".to_string(), "mega".to_string()],
+        );
         let mut rules = HashMap::new();
         rules.insert(id, list);
         let r = SpawnRules { rules, tags };
-        assert!(r.matching("minecraft:wolf", B::Taiga, Place::Surface, 70).is_some());
-        assert!(r.matching("minecraft:wolf", B::OldGrowthPineTaiga, Place::Surface, 70).is_none());
-        assert!(r.matching("minecraft:wolf", B::Taiga, Place::Underground, 70).is_none());
-        assert!(r.matching("minecraft:wolf", B::Plains, Place::Surface, 70).is_none());
-        assert_eq!(r.permuted("minecraft:wolf"), vec!["minecraft:fox".to_string()]);
+        assert!(r
+            .matching("minecraft:wolf", B::Taiga, Place::Surface, 70)
+            .is_some());
+        assert!(r
+            .matching("minecraft:wolf", B::OldGrowthPineTaiga, Place::Surface, 70)
+            .is_none());
+        assert!(r
+            .matching("minecraft:wolf", B::Taiga, Place::Underground, 70)
+            .is_none());
+        assert!(r
+            .matching("minecraft:wolf", B::Plains, Place::Surface, 70)
+            .is_none());
+        assert_eq!(
+            r.permuted("minecraft:wolf"),
+            vec!["minecraft:fox".to_string()]
+        );
     }
 
     #[test]
     fn biome_tags_come_from_the_shipped_data() {
-        let tags = biome_tags(Path::new("data/biome_definitions.nbt")).expect("data/biome_definitions.nbt");
+        let tags = biome_tags(Path::new("data/biome_definitions.nbt"))
+            .expect("data/biome_definitions.nbt");
         assert!(tags["minecraft:plains"].iter().any(|t| t == "animal"));
         // Chaque biome de Basalt a son nom dans les données du jeu
-        for b in [B::Ocean, B::Plains, B::WindsweptHills, B::Swamp, B::SnowyPlains, B::MushroomFields, B::DarkForest, B::SnowyTaiga, B::Badlands, B::WoodedBadlands, B::ErodedBadlands, B::IceSpikes, B::OldGrowthSpruceTaiga, B::CherryGrove, B::PaleGarden, B::DeepDark, B::Meadow] {
-            assert!(tags.contains_key(&format!("minecraft:{}", bedrock_biome(b))), "{:?}", b);
+        for b in [
+            B::Ocean,
+            B::Plains,
+            B::WindsweptHills,
+            B::Swamp,
+            B::SnowyPlains,
+            B::MushroomFields,
+            B::DarkForest,
+            B::SnowyTaiga,
+            B::Badlands,
+            B::WoodedBadlands,
+            B::ErodedBadlands,
+            B::IceSpikes,
+            B::OldGrowthSpruceTaiga,
+            B::CherryGrove,
+            B::PaleGarden,
+            B::DeepDark,
+            B::Meadow,
+        ] {
+            assert!(
+                tags.contains_key(&format!("minecraft:{}", bedrock_biome(b))),
+                "{:?}",
+                b
+            );
         }
     }
 
@@ -373,6 +512,9 @@ mod tests {
         let body = b"{}";
         d[16 + 252..16 + 256].copy_from_slice(&(body.len() as u32).to_le_bytes());
         d.extend_from_slice(body);
-        assert_eq!(brarchive(&d), Some(vec![("cow.json".to_string(), "{}".to_string())]));
+        assert_eq!(
+            brarchive(&d),
+            Some(vec![("cow.json".to_string(), "{}".to_string())])
+        );
     }
 }

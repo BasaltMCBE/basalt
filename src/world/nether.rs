@@ -17,7 +17,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::generator::{mix, Biome, Column, Palette, Perlin, Rng, NETHER_CRIMSON, NETHER_DELTAS, NETHER_SOUL_VALLEY, NETHER_WARPED, NETHER_WASTES, SECTIONS};
+use super::generator::{
+    mix, Biome, Column, Palette, Perlin, Rng, NETHER_CRIMSON, NETHER_DELTAS, NETHER_SOUL_VALLEY,
+    NETHER_WARPED, NETHER_WASTES, SECTIONS,
+};
 use super::structures::{Loot, D};
 use super::{MAX_Y, MIN_Y};
 
@@ -79,7 +82,9 @@ pub struct Complex {
 impl Complex {
     /// Ce point est-il dans une pièce de la structure ?
     pub fn contains(&self, x: i32, y: i32, z: i32) -> bool {
-        self.boxes.iter().any(|b| x >= b[0] && y >= b[1] && z >= b[2] && x <= b[3] && y <= b[4] && z <= b[5])
+        self.boxes
+            .iter()
+            .any(|b| x >= b[0] && y >= b[1] && z >= b[2] && x <= b[3] && y <= b[4] && z <= b[5])
     }
 }
 
@@ -94,13 +99,22 @@ pub struct Nether {
 
 impl Nether {
     pub fn new(seed: u64) -> Nether {
-        Nether { seed, shape: Perlin::new(seed ^ 0x4e45), patch: Perlin::new(seed ^ 0x534f), climate: Perlin::new(seed ^ 0x4249), plans: Mutex::new(HashMap::new()) }
+        Nether {
+            seed,
+            shape: Perlin::new(seed ^ 0x4e45),
+            patch: Perlin::new(seed ^ 0x534f),
+            climate: Perlin::new(seed ^ 0x4249),
+            plans: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Biome à cet endroit : de grandes régions, tirées de deux bruits lents.
     pub fn biome(&self, x: i32, z: i32) -> u8 {
         let n = &self.climate;
-        let (t, h) = (n.noise2(x as f64 / 230.0, z as f64 / 230.0), n.noise2(x as f64 / 230.0 + 500.0, z as f64 / 230.0 - 300.0));
+        let (t, h) = (
+            n.noise2(x as f64 / 230.0, z as f64 / 230.0),
+            n.noise2(x as f64 / 230.0 + 500.0, z as f64 / 230.0 - 300.0),
+        );
         match (t, h) {
             (t, h) if t > 0.18 && h > 0.0 => NETHER_CRIMSON,
             (t, _) if t > 0.18 => NETHER_DELTAS,
@@ -118,14 +132,24 @@ impl Nether {
         }
         let (wx, wz, yf) = (x as f64, z as f64, y as f64);
         let edge = ((20.0 - yf) / 20.0).max(0.0) + ((yf - 104.0) / 20.0).max(0.0);
-        let density = self.shape.noise3(wx / 56.0, yf / 30.0, wz / 56.0) + 0.45 * self.shape.noise3(wx / 21.0, yf / 14.0, wz / 21.0) + edge * 1.6 - 0.05;
+        let density = self.shape.noise3(wx / 56.0, yf / 30.0, wz / 56.0)
+            + 0.45 * self.shape.noise3(wx / 21.0, yf / 14.0, wz / 21.0)
+            + edge * 1.6
+            - 0.05;
         density > 0.0
     }
 
     /// Premier sol au-dessus de la lave en (x, z), entre `from` et 110, avec trois blocs
     /// d'air au-dessus : la hauteur où l'on s'y tient.
     pub fn floor(&self, x: i32, z: i32, from: i32) -> Option<i32> {
-        (from.max(32)..110).find(|y| self.solid(x, *y, z) && !self.solid(x, y + 1, z) && !self.solid(x, y + 2, z) && !self.solid(x, y + 3, z)).map(|y| y + 1)
+        (from.max(32)..110)
+            .find(|y| {
+                self.solid(x, *y, z)
+                    && !self.solid(x, y + 1, z)
+                    && !self.solid(x, y + 2, z)
+                    && !self.solid(x, y + 3, z)
+            })
+            .map(|y| y + 1)
     }
 
     /// Génère un chunk du Nether.
@@ -134,8 +158,17 @@ impl Nether {
         let mut blocks = vec![b.air; 16 * 16 * height];
         let at = |x: usize, z: usize, y: i32| (x * 16 + z) * height + (y - MIN_Y) as usize;
         let n = |name: &str| b.named.get(name).copied().unwrap_or(b.stone);
-        let (rack, glow, quartz, gold, debris, magma, gravel) = (n("netherrack"), n("glowstone"), n("quartz_ore"), n("nether_gold_ore"), n("ancient_debris"), n("magma"), b.gravel);
-        let (soul_sand, soul_soil, basalt, blackstone) = (n("soul_sand"), n("soul_soil"), n("basalt"), n("blackstone"));
+        let (rack, glow, quartz, gold, debris, magma, gravel) = (
+            n("netherrack"),
+            n("glowstone"),
+            n("quartz_ore"),
+            n("nether_gold_ore"),
+            n("ancient_debris"),
+            n("magma"),
+            b.gravel,
+        );
+        let (soul_sand, soul_soil, basalt, blackstone) =
+            (n("soul_sand"), n("soul_soil"), n("basalt"), n("blackstone"));
         // La forme de la caverne, avec deux colonnes de marge : les grands champignons
         // débordent sur les colonnes voisines, il faut connaître leur sol
         const M: i32 = 2;
@@ -150,7 +183,14 @@ impl Nether {
             }
         }
         // Le premier sol au-dessus de la lave, avec au moins trois blocs d'air dessus
-        let floor_of = |x: i32, z: i32| (32..110usize).find(|y| solid[cell(x, z, *y)] && !solid[cell(x, z, *y + 1)] && !solid[cell(x, z, *y + 2)] && !solid[cell(x, z, *y + 3)]);
+        let floor_of = |x: i32, z: i32| {
+            (32..110usize).find(|y| {
+                solid[cell(x, z, *y)]
+                    && !solid[cell(x, z, *y + 1)]
+                    && !solid[cell(x, z, *y + 2)]
+                    && !solid[cell(x, z, *y + 3)]
+            })
+        };
         let roll_at = |wx: i32, wz: i32, salt: u64| mix(self.seed, wx as i64, wz as i64, salt);
         for x in 0..16usize {
             for z in 0..16usize {
@@ -165,7 +205,10 @@ impl Nether {
                     let roll = mix(self.seed, bx as i64, bz as i64, y as u64) % 1000;
                     let floor = here(y) && y < 127 && !here(y + 1);
                     let under = here(y) && y < 126 && !floor && !here(y + 2);
-                    let block = if y == 0 || y == 127 || (!(4..=123).contains(&y) && roll.is_multiple_of(3)) {
+                    let block = if y == 0
+                        || y == 127
+                        || (!(4..=123).contains(&y) && roll.is_multiple_of(3))
+                    {
                         b.bedrock
                     } else if !here(y) {
                         // (mer de lave au fond ; grappes de pierre lumineuse sous les plafonds)
@@ -251,16 +294,24 @@ impl Nether {
                     for tz in z as i32 - M..=z as i32 + M {
                         let (wtx, wtz) = (cx * 16 + tx, cz * 16 + tz);
                         let kind = self.biome(wtx, wtz);
-                        if !matches!(kind, NETHER_CRIMSON | NETHER_WARPED) || roll_at(wtx, wtz, 21) % 42 != 0 {
+                        if !matches!(kind, NETHER_CRIMSON | NETHER_WARPED)
+                            || roll_at(wtx, wtz, 21) % 42 != 0
+                        {
                             continue;
                         }
                         let Some(f) = floor_of(tx, tz) else { continue };
-                        let room = (f + 1..126).take_while(|y| !solid[cell(tx, tz, *y)]).count();
+                        let room = (f + 1..126)
+                            .take_while(|y| !solid[cell(tx, tz, *y)])
+                            .count();
                         let tall = (4 + roll_at(wtx, wtz, 22) % 6) as usize;
                         if room < tall + 4 {
                             continue;
                         }
-                        let (stem, cap) = if kind == NETHER_CRIMSON { (n("crimson_stem"), n("nether_wart_block")) } else { (n("warped_stem"), n("warped_wart_block")) };
+                        let (stem, cap) = if kind == NETHER_CRIMSON {
+                            (n("crimson_stem"), n("nether_wart_block"))
+                        } else {
+                            (n("warped_stem"), n("warped_wart_block"))
+                        };
                         let (dx, dz) = ((tx - x as i32).abs(), (tz - z as i32).abs());
                         let top = f + tall;
                         if dx == 0 && dz == 0 {
@@ -272,10 +323,17 @@ impl Nether {
                         }
                         // (chapeau : large de 5 en bas, de 3 au sommet, coins arrondis)
                         for (layer, radius) in [(top - 1, 2), (top, 2), (top + 1, 1)] {
-                            if dx.max(dz) <= radius && !(dx == radius && dz == radius && radius == 2) && (layer != top - 1 || dx.max(dz) == 2) {
+                            if dx.max(dz) <= radius
+                                && !(dx == radius && dz == radius && radius == 2)
+                                && (layer != top - 1 || dx.max(dz) == 2)
+                            {
                                 let slot = at(x, z, layer as i32);
                                 if blocks[slot] == b.air {
-                                    blocks[slot] = if roll_at(bx, bz, layer as u64 + 40) % 9 == 0 { n("shroomlight") } else { cap };
+                                    blocks[slot] = if roll_at(bx, bz, layer as u64 + 40) % 9 == 0 {
+                                        n("shroomlight")
+                                    } else {
+                                        cap
+                                    };
                                 }
                             }
                         }
@@ -284,7 +342,9 @@ impl Nether {
             }
         }
         // Fossiles de la vallée des âmes : un squelette d'os à moitié enfoui
-        if self.biome(cx * 16 + 8, cz * 16 + 8) == NETHER_SOUL_VALLEY && roll_at(cx, cz, 0x666f) % 4 == 0 {
+        if self.biome(cx * 16 + 8, cz * 16 + 8) == NETHER_SOUL_VALLEY
+            && roll_at(cx, cz, 0x666f) % 4 == 0
+        {
             if let Some(f) = floor_of(8, 8) {
                 for ((x, y, z), name) in fossil(&mut Rng::new(roll_at(cx, cz, 0x6670)), f as i32) {
                     blocks[at(x as usize, z as usize, y)] = n(name);
@@ -295,11 +355,26 @@ impl Nether {
         let mut chests = Vec::new();
         let mut spawners = Vec::new();
         for plan in self.near(b, cx, cz) {
-            for &(x, y, z, s) in plan.blocks.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]) {
+            for &(x, y, z, s) in plan
+                .blocks
+                .get(&(cx, cz))
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+            {
                 blocks[at(x as usize, z as usize, y as i32)] = s;
             }
-            chests.extend_from_slice(plan.chests.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]));
-            spawners.extend_from_slice(plan.spawners.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[]));
+            chests.extend_from_slice(
+                plan.chests
+                    .get(&(cx, cz))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
+            );
+            spawners.extend_from_slice(
+                plan.spawners
+                    .get(&(cx, cz))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
+            );
         }
         let mut column = Column::from_blocks(&blocks, b.air, Biome::Desert);
         column.chests = chests;
@@ -312,7 +387,10 @@ impl Nether {
     fn start(&self, rx: i32, rz: i32) -> (i32, i32) {
         let mut r = Rng::new(mix(self.seed, rx as i64, rz as i64, SALT));
         let range = (SPACING - SEPARATION) as u32;
-        (rx * SPACING + r.below(range) as i32, rz * SPACING + r.below(range) as i32)
+        (
+            rx * SPACING + r.below(range) as i32,
+            rz * SPACING + r.below(range) as i32,
+        )
     }
 
     /// Ce qui se bâtit à partir de ce chunk de départ, et où (même calcul que le plan, sans
@@ -327,7 +405,12 @@ impl Nether {
         if self.biome(x, z) == NETHER_DELTAS {
             return None;
         }
-        let kind = [Bastion::Housing, Bastion::Stables, Bastion::Treasure, Bastion::Bridge][r.below(4) as usize];
+        let kind = [
+            Bastion::Housing,
+            Bastion::Stables,
+            Bastion::Treasure,
+            Bastion::Bridge,
+        ][r.below(4) as usize];
         // (posé sur le premier sol au-dessus de la lave, ou enfoui dans la roche)
         let y = self.floor(x, z, 33).filter(|y| *y <= 80).unwrap_or(40);
         Some((Site::Bastion(kind), (x, y, z)))
@@ -364,10 +447,19 @@ impl Nether {
 
     /// Le plan qui part de ce chunk, sur la grille des portails ou sur l'autre.
     fn plan(&self, p: &Palette, portal: bool, sx: i32, sz: i32) -> Arc<Complex> {
-        if let Some(c) = self.plans.lock().ok().and_then(|m| m.get(&(portal, sx, sz)).cloned()) {
+        if let Some(c) = self
+            .plans
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&(portal, sx, sz)).cloned())
+        {
             return c;
         }
-        let c = Arc::new(if portal { self.build_at(p, sx, sz, Site::RuinedPortal, self.portal_site(sx, sz)) } else { self.build(p, sx, sz) });
+        let c = Arc::new(if portal {
+            self.build_at(p, sx, sz, Site::RuinedPortal, self.portal_site(sx, sz))
+        } else {
+            self.build(p, sx, sz)
+        });
         if let Ok(mut m) = self.plans.lock() {
             if m.len() >= CACHE {
                 m.clear();
@@ -381,28 +473,49 @@ impl Nether {
     fn portal_start(&self, rx: i32, rz: i32) -> (i32, i32) {
         let mut r = Rng::new(mix(self.seed, rx as i64, rz as i64, PORTAL_SALT));
         let range = (PORTAL_SPACING - PORTAL_SEPARATION) as u32;
-        (rx * PORTAL_SPACING + r.below(range) as i32, rz * PORTAL_SPACING + r.below(range) as i32)
+        (
+            rx * PORTAL_SPACING + r.below(range) as i32,
+            rz * PORTAL_SPACING + r.below(range) as i32,
+        )
     }
 
     /// Où se pose le portail en ruine qui part de ce chunk : comme dans le jeu, à une hauteur
     /// tirée entre 32 et 100, puis descendu jusqu'au premier sol ; sur la lave s'il n'y en a pas.
     pub fn portal_site(&self, sx: i32, sz: i32) -> (i32, i32, i32) {
         let mut r = Rng::new(mix(self.seed, sx as i64, sz as i64, PORTAL_SALT + 1));
-        let (x, z) = (sx * 16 + 4 + r.below(8) as i32, sz * 16 + 4 + r.below(8) as i32);
+        let (x, z) = (
+            sx * 16 + 4 + r.below(8) as i32,
+            sz * 16 + 4 + r.below(8) as i32,
+        );
         let from = 32 + r.below(69) as i32;
-        let y = (32..=from).rev().find(|y| self.solid(x, *y, z) && !self.solid(x, y + 1, z)).map(|y| y + 1).unwrap_or(32);
+        let y = (32..=from)
+            .rev()
+            .find(|y| self.solid(x, *y, z) && !self.solid(x, y + 1, z))
+            .map(|y| y + 1)
+            .unwrap_or(32);
         (x, y, z)
     }
 
     /// Le plan de la structure qui part de ce chunk (vide s'il n'y a rien).
     pub fn build(&self, p: &Palette, sx: i32, sz: i32) -> Complex {
-        let Some((site, at)) = self.site(sx, sz) else { return Complex::default() };
+        let Some((site, at)) = self.site(sx, sz) else {
+            return Complex::default();
+        };
         self.build_at(p, sx, sz, site, at)
     }
 
     /// Bâtit cette structure en `at` (le chunk de départ fixe le tirage).
     fn build_at(&self, p: &Palette, sx: i32, sz: i32, site: Site, at: (i32, i32, i32)) -> Complex {
-        let mut b = Builder { p, n: self, blocks: HashMap::new(), chests: Vec::new(), spawners: Vec::new(), mobs: Vec::new(), boxes: Vec::new(), floors: Vec::new() };
+        let mut b = Builder {
+            p,
+            n: self,
+            blocks: HashMap::new(),
+            chests: Vec::new(),
+            spawners: Vec::new(),
+            mobs: Vec::new(),
+            boxes: Vec::new(),
+            floors: Vec::new(),
+        };
         let mut rng = Rng::new(mix(self.seed, sx as i64, sz as i64, 0x6e65_7468));
         match site {
             Site::Fortress => fortress(&mut b, &mut rng, at),
@@ -412,22 +525,37 @@ impl Nether {
             Site::Bastion(Bastion::Bridge) => bridge(&mut b, &mut rng, at),
             Site::RuinedPortal => ruined_portal(&mut b, &mut rng, at),
         }
-        let mut out = Complex { site: Some((site, at)), boxes: b.boxes, floors: b.floors, ..Complex::default() };
-        let key = |x: i32, y: i32, z: i32| ((x >> 4, z >> 4), ((x & 15) as u8, y as i16, (z & 15) as u8));
+        let mut out = Complex {
+            site: Some((site, at)),
+            boxes: b.boxes,
+            floors: b.floors,
+            ..Complex::default()
+        };
+        let key =
+            |x: i32, y: i32, z: i32| ((x >> 4, z >> 4), ((x & 15) as u8, y as i16, (z & 15) as u8));
         for ((x, y, z), s) in b.blocks {
             let (chunk, (lx, ly, lz)) = key(x, y, z);
             out.blocks.entry(chunk).or_default().push((lx, ly, lz, s));
         }
         for ((x, y, z), loot) in b.chests {
             let (chunk, (lx, ly, lz)) = key(x, y, z);
-            out.chests.entry(chunk).or_default().push((lx, ly, lz, loot));
+            out.chests
+                .entry(chunk)
+                .or_default()
+                .push((lx, ly, lz, loot));
         }
         for ((x, y, z), mob) in b.spawners {
             let (chunk, (lx, ly, lz)) = key(x, y, z);
-            out.spawners.entry(chunk).or_default().push((lx, ly, lz, mob));
+            out.spawners
+                .entry(chunk)
+                .or_default()
+                .push((lx, ly, lz, mob));
         }
         for (pos, mob) in b.mobs {
-            out.mobs.entry((pos.0 >> 4, pos.2 >> 4)).or_default().push((pos, mob));
+            out.mobs
+                .entry((pos.0 >> 4, pos.2 >> 4))
+                .or_default()
+                .push((pos, mob));
         }
         out
     }
@@ -435,19 +563,37 @@ impl Nether {
     /// Les habitants des bastions posés dans ce chunk (piglins, brutes, hoglins) : le serveur
     /// les fait apparaître quand un joueur découvre le chunk.
     pub fn mobs(&self, p: &Palette, cx: i32, cz: i32) -> Vec<((i32, i32, i32), &'static str)> {
-        self.near(p, cx, cz).iter().flat_map(|c| c.mobs.get(&(cx, cz)).cloned().unwrap_or_default()).collect()
+        self.near(p, cx, cz)
+            .iter()
+            .flat_map(|c| c.mobs.get(&(cx, cz)).cloned().unwrap_or_default())
+            .collect()
     }
 
     /// La forteresse dont une pièce contient ce point, s'il y en a une.
     pub fn fortress_at(&self, p: &Palette, x: i32, y: i32, z: i32) -> Option<Arc<Complex>> {
-        self.near(p, x >> 4, z >> 4).into_iter().find(|c| matches!(c.site, Some((Site::Fortress, _))) && c.contains(x, y, z))
+        self.near(p, x >> 4, z >> 4)
+            .into_iter()
+            .find(|c| matches!(c.site, Some((Site::Fortress, _))) && c.contains(x, y, z))
     }
 
     /// Un sol de forteresse proche de (x, z) où faire naître une de ses créatures (`pick`
     /// choisit lequel), s'il y a une forteresse à moins de 100 blocs environ.
-    pub fn fortress_floor(&self, p: &Palette, x: i32, z: i32, pick: u32) -> Option<(i32, i32, i32)> {
-        let plan = self.near(p, x >> 4, z >> 4).into_iter().find(|c| matches!(c.site, Some((Site::Fortress, _))))?;
-        let close: Vec<&(i32, i32, i32)> = plan.floors.iter().filter(|f| (f.0 - x).abs() <= 64 && (f.2 - z).abs() <= 64).collect();
+    pub fn fortress_floor(
+        &self,
+        p: &Palette,
+        x: i32,
+        z: i32,
+        pick: u32,
+    ) -> Option<(i32, i32, i32)> {
+        let plan = self
+            .near(p, x >> 4, z >> 4)
+            .into_iter()
+            .find(|c| matches!(c.site, Some((Site::Fortress, _))))?;
+        let close: Vec<&(i32, i32, i32)> = plan
+            .floors
+            .iter()
+            .filter(|f| (f.0 - x).abs() <= 64 && (f.2 - z).abs() <= 64)
+            .collect();
         (!close.is_empty()).then(|| *close[pick as usize % close.len()])
     }
 
@@ -469,7 +615,9 @@ impl Nether {
                         continue;
                     }
                     let (sx, sz) = self.start(rx0 + dx, rz0 + dz);
-                    let Some((site, at)) = self.site(sx, sz) else { continue };
+                    let Some((site, at)) = self.site(sx, sz) else {
+                        continue;
+                    };
                     if (site == Site::Fortress) != fortress {
                         continue;
                     }
@@ -487,7 +635,10 @@ impl Nether {
 impl Nether {
     /// Le portail en ruine le plus proche de (x, z) (cherché dans les 25 cases de 640 blocs autour).
     pub fn locate_portal(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
-        let (rx0, rz0) = ((x >> 4).div_euclid(PORTAL_SPACING), (z >> 4).div_euclid(PORTAL_SPACING));
+        let (rx0, rz0) = (
+            (x >> 4).div_euclid(PORTAL_SPACING),
+            (z >> 4).div_euclid(PORTAL_SPACING),
+        );
         let dist = |p: &(i32, i32, i32)| ((p.0 - x) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
         (-2..=2i32)
             .flat_map(|dx| (-2..=2i32).map(move |dz| (dx, dz)))
@@ -504,7 +655,11 @@ impl Nether {
 /// de magma et de lave, avec un bloc d'or et un coffre.
 fn ruined_portal(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) {
     let giant = rng.below(20) == 0;
-    let (w, h) = if giant { (6 + rng.below(3) as i32, 8 + rng.below(3) as i32) } else { (4, 5) };
+    let (w, h) = if giant {
+        (6 + rng.below(3) as i32, 8 + rng.below(3) as i32)
+    } else {
+        (4, 5)
+    };
     let along_x = rng.below(2) == 0;
     let lying = !giant && rng.below(8) == 0;
     let reach = if giant { 40 } else { 20 };
@@ -565,14 +720,25 @@ fn ruined_portal(b: &mut Builder, rng: &mut Rng, (x, y, z): (i32, i32, i32)) {
                 }
                 continue;
             }
-            b.set(pos, if rng.below(100) < 12 { "crying_obsidian" } else { "obsidian" });
+            b.set(
+                pos,
+                if rng.below(100) < 12 {
+                    "crying_obsidian"
+                } else {
+                    "obsidian"
+                },
+            );
         }
     }
     // Le bloc d'or et le coffre, posés sur un socle intact
     b.set((x - 3, y - 1, z - 3), "blackstone");
     b.set((x - 3, y, z - 3), "gold_block");
     b.set((x + 3, y - 1, z + 3), "blackstone");
-    b.chest((x + 3, y, z + 3), DIRS[rng.below(4) as usize], Loot::RuinedPortal);
+    b.chest(
+        (x + 3, y, z + 3),
+        DIRS[rng.below(4) as usize],
+        Loot::RuinedPortal,
+    );
 }
 
 /// Un fossile de la vallée des âmes, au milieu d'un chunk (x, z locaux) posé sur le sol en
@@ -582,7 +748,11 @@ pub(crate) fn fossil(rng: &mut Rng, floor: i32) -> Vec<((i32, i32, i32), &'stati
     let sink = rng.below(3) as i32;
     let along_x = rng.below(2) == 0;
     let spine = |i: i32, side: i32| if along_x { (i, side) } else { (side, i) };
-    let (axis, across) = if along_x { ("bone_block[pillar_axis=x]", "bone_block[pillar_axis=z]") } else { ("bone_block[pillar_axis=z]", "bone_block[pillar_axis=x]") };
+    let (axis, across) = if along_x {
+        ("bone_block[pillar_axis=x]", "bone_block[pillar_axis=z]")
+    } else {
+        ("bone_block[pillar_axis=z]", "bone_block[pillar_axis=x]")
+    };
     if rng.below(3) == 0 {
         // Un crâne : un bloc creux de 4 × 4 × 4, les orbites ouvertes
         for i in 0..4 {
@@ -666,7 +836,10 @@ impl Builder<'_> {
     }
     /// Le bloc posé ici par la structure, s'il y en a un.
     fn has(&self, pos: (i32, i32, i32)) -> bool {
-        self.blocks.get(&pos).map(|s| *s != self.p.air).unwrap_or(false)
+        self.blocks
+            .get(&pos)
+            .map(|s| *s != self.p.air)
+            .unwrap_or(false)
     }
     /// Un pilier qui descend de `top` jusqu'à la roche (à travers la lave).
     fn pillar(&mut self, x: i32, top: i32, z: i32, name: &str) {
@@ -677,7 +850,10 @@ impl Builder<'_> {
         }
     }
     fn chest(&mut self, pos: (i32, i32, i32), front: D, loot: Loot) {
-        self.set(pos, &format!("chest[minecraft:cardinal_direction={}]", front.name()));
+        self.set(
+            pos,
+            &format!("chest[minecraft:cardinal_direction={}]", front.name()),
+        );
         self.chests.push((pos, loot));
     }
     fn spawner(&mut self, pos: (i32, i32, i32), mob: &'static str) {
@@ -685,7 +861,14 @@ impl Builder<'_> {
         self.spawners.push((pos, mob));
     }
     fn room(&mut self, a: (i32, i32, i32), c: (i32, i32, i32)) {
-        self.boxes.push([a.0.min(c.0), a.1.min(c.1), a.2.min(c.2), a.0.max(c.0), a.1.max(c.1), a.2.max(c.2)]);
+        self.boxes.push([
+            a.0.min(c.0),
+            a.1.min(c.1),
+            a.2.min(c.2),
+            a.0.max(c.0),
+            a.1.max(c.1),
+            a.2.max(c.2),
+        ]);
     }
 }
 
@@ -757,10 +940,16 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
         order.push(next);
         links.push((from, next));
     }
-    let degree = |links: &[((i32, i32), (i32, i32))], n: (i32, i32)| links.iter().filter(|(a, c)| *a == n || *c == n).count();
+    let degree = |links: &[((i32, i32), (i32, i32))], n: (i32, i32)| {
+        links.iter().filter(|(a, c)| *a == n || *c == n).count()
+    };
     // 2. Le château : trois ou quatre salles voisines, loin du départ ; la plus reculée
     // abrite les verrues
-    let far = *order.iter().skip(1).max_by_key(|n| (n.0.abs() + n.1.abs(), degree(&links, **n))).unwrap_or(&(0, 0));
+    let far = *order
+        .iter()
+        .skip(1)
+        .max_by_key(|n| (n.0.abs() + n.1.abs(), degree(&links, **n)))
+        .unwrap_or(&(0, 0));
     if far != (0, 0) {
         let mut castle = vec![far];
         let want = 3 + rng.below(2) as usize;
@@ -768,7 +957,13 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
         while i < castle.len() && castle.len() < want {
             let at = castle[i];
             for (a, c) in &links {
-                let other = if *a == at { *c } else if *c == at { *a } else { continue };
+                let other = if *a == at {
+                    *c
+                } else if *c == at {
+                    *a
+                } else {
+                    continue;
+                };
                 if other != (0, 0) && !castle.contains(&other) && castle.len() < want {
                     castle.push(other);
                 }
@@ -778,7 +973,11 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
         for n in &castle {
             kind.insert(*n, Node::Hall);
         }
-        let wart = castle.iter().copied().find(|n| degree(&links, *n) == 1).unwrap_or(far);
+        let wart = castle
+            .iter()
+            .copied()
+            .find(|n| degree(&links, *n) == 1)
+            .unwrap_or(far);
         kind.insert(wart, Node::Wart);
     }
     // 3. Les trônes des blazes : au bout des ponts (un ou deux)
@@ -798,7 +997,10 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
             for d in DIRS {
                 let (dx, dz) = d.step();
                 let next = (n.0 + dx, n.1 + dz);
-                if next.0.abs() <= CELLS + 1 && next.1.abs() <= CELLS + 1 && !kind.contains_key(&next) {
+                if next.0.abs() <= CELLS + 1
+                    && next.1.abs() <= CELLS + 1
+                    && !kind.contains_key(&next)
+                {
                     kind.insert(next, Node::Throne);
                     order.push(next);
                     links.push((n, next));
@@ -849,12 +1051,28 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                     let side = off.abs() == 2;
                     for h in 1..=4 {
                         let window = side && t % 4 == 2 && (2..=3).contains(&h);
-                        b.set((x, y + h, z), if !side { "air" } else if window { "nether_brick_fence" } else { "nether_brick" });
+                        b.set(
+                            (x, y + h, z),
+                            if !side {
+                                "air"
+                            } else if window {
+                                "nether_brick_fence"
+                            } else {
+                                "nether_brick"
+                            },
+                        );
                     }
                     b.set((x, y + 5, z), "nether_brick");
                 } else {
                     b.set((x, y - 1, z), "nether_brick");
-                    b.set((x, y + 1, z), if off.abs() == 2 { "nether_brick_fence" } else { "air" });
+                    b.set(
+                        (x, y + 1, z),
+                        if off.abs() == 2 {
+                            "nether_brick_fence"
+                        } else {
+                            "air"
+                        },
+                    );
                     for h in 2..=4 {
                         b.set((x, y + h, z), "air");
                     }
@@ -873,7 +1091,11 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
             let t = 7 + rng.below(6) as i32;
             let side = if rng.below(2) == 0 { 1 } else { -1 };
             let (x, z) = along(from, d, t, side);
-            b.chest((x, y + 1, z), d.turn(if side == 1 { 3 } else { 1 }), Loot::NetherFortress);
+            b.chest(
+                (x, y + 1, z),
+                d.turn(if side == 1 { 3 } else { 1 }),
+                Loot::NetherFortress,
+            );
             chests += 1;
         }
     }
@@ -882,14 +1104,27 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
         let (cx, cz) = centre(n);
         let node = kind[&n];
         let h = node.half();
-        let open: Vec<D> = links.iter().filter_map(|(a, c)| if *a == n { Some(dir_between(n, *c)) } else if *c == n { Some(dir_between(n, *a)) } else { None }).collect();
+        let open: Vec<D> = links
+            .iter()
+            .filter_map(|(a, c)| {
+                if *a == n {
+                    Some(dir_between(n, *c))
+                } else if *c == n {
+                    Some(dir_between(n, *a))
+                } else {
+                    None
+                }
+            })
+            .collect();
         // (le mur ou le bord de ce côté est-il ouvert sur un lien, à cet endroit ?)
-        let gap = |dx: i32, dz: i32, width: i32| open.iter().any(|d| match d {
-            D::E => dx == h && dz.abs() <= width,
-            D::W => dx == -h && dz.abs() <= width,
-            D::S => dz == h && dx.abs() <= width,
-            D::N => dz == -h && dx.abs() <= width,
-        });
+        let gap = |dx: i32, dz: i32, width: i32| {
+            open.iter().any(|d| match d {
+                D::E => dx == h && dz.abs() <= width,
+                D::W => dx == -h && dz.abs() <= width,
+                D::S => dz == h && dx.abs() <= width,
+                D::N => dz == -h && dx.abs() <= width,
+            })
+        };
         match node {
             Node::Crossing | Node::Throne => {
                 b.fill((cx - h, y - 1, cz - h), (cx + h, y, cz + h), "nether_brick");
@@ -903,13 +1138,26 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                 }
                 if node == Node::Throne {
                     // L'estrade : deux marches, le générateur au sommet, une couronne de barrières
-                    b.fill((cx - 2, y + 1, cz - 2), (cx + 2, y + 1, cz + 2), "nether_brick");
-                    b.fill((cx - 1, y + 2, cz - 1), (cx + 1, y + 2, cz + 1), "nether_brick");
+                    b.fill(
+                        (cx - 2, y + 1, cz - 2),
+                        (cx + 2, y + 1, cz + 2),
+                        "nether_brick",
+                    );
+                    b.fill(
+                        (cx - 1, y + 2, cz - 1),
+                        (cx + 1, y + 2, cz + 1),
+                        "nether_brick",
+                    );
                     b.spawner((cx, y + 3, cz), "minecraft:blaze");
                     for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
                         b.set((cx + dx, y + 3, cz + dz), "nether_brick_fence");
                     }
-                    b.floors.extend([(cx + 3, y + 1, cz), (cx - 3, y + 1, cz), (cx, y + 1, cz + 3), (cx, y + 1, cz - 3)]);
+                    b.floors.extend([
+                        (cx + 3, y + 1, cz),
+                        (cx - 3, y + 1, cz),
+                        (cx, y + 1, cz + 3),
+                        (cx, y + 1, cz - 3),
+                    ]);
                 } else {
                     b.floors.push((cx, y + 1, cz));
                     // (un bout de pont brisé vers une direction sans lien, de temps en temps)
@@ -925,7 +1173,14 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                                 }
                                 let (x, z) = along((cx, cz), d, t, off);
                                 b.set((x, y, z), "nether_brick");
-                                b.set((x, y + 1, z), if off.abs() == 2 { "nether_brick_fence" } else { "air" });
+                                b.set(
+                                    (x, y + 1, z),
+                                    if off.abs() == 2 {
+                                        "nether_brick_fence"
+                                    } else {
+                                        "air"
+                                    },
+                                );
                                 for hh in 2..=4 {
                                     b.set((x, y + hh, z), "air");
                                 }
@@ -938,7 +1193,11 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
             Node::Hall | Node::Wart => {
                 let top = if node == Node::Wart { 8 } else { 6 };
                 b.fill((cx - h, y, cz - h), (cx + h, y, cz + h), "nether_brick");
-                b.fill((cx - h, y + top, cz - h), (cx + h, y + top, cz + h), "nether_brick");
+                b.fill(
+                    (cx - h, y + top, cz - h),
+                    (cx + h, y + top, cz + h),
+                    "nether_brick",
+                );
                 for dx in -h..=h {
                     for dz in -h..=h {
                         let wall = dx.abs() == h || dz.abs() == h;
@@ -947,7 +1206,10 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                                 "air"
                             } else if gap(dx, dz, 1) && hh <= 4 {
                                 "air"
-                            } else if (2..=3).contains(&hh) && (dx.abs() == 2 || dz.abs() == 2) && !(dx.abs() == h && dz.abs() == h) {
+                            } else if (2..=3).contains(&hh)
+                                && (dx.abs() == 2 || dz.abs() == 2)
+                                && !(dx.abs() == h && dz.abs() == h)
+                            {
                                 "nether_brick_fence"
                             } else {
                                 "nether_brick"
@@ -966,12 +1228,20 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                                     b.set((x, y + 1, z), "nether_brick");
                                 } else {
                                     b.set((x, y + 1, z), "soul_sand");
-                                    b.set((x, y + 2, z), if rng.below(3) == 0 { "nether_wart[age=3]" } else { "nether_wart" });
+                                    b.set(
+                                        (x, y + 2, z),
+                                        if rng.below(3) == 0 {
+                                            "nether_wart[age=3]"
+                                        } else {
+                                            "nether_wart"
+                                        },
+                                    );
                                 }
                             }
                         }
                     }
-                    b.floors.extend([(cx, y + 1, cz), (cx + 3, y + 1, cz), (cx - 3, y + 1, cz)]);
+                    b.floors
+                        .extend([(cx, y + 1, cz), (cx + 3, y + 1, cz), (cx - 3, y + 1, cz)]);
                 } else {
                     b.floors.push((cx, y + 1, cz));
                     // (une salle sur trois garde un coffre dans un coin)
@@ -980,7 +1250,10 @@ fn fortress(b: &mut Builder, rng: &mut Rng, (fx, y, fz): (i32, i32, i32)) {
                         chests += 1;
                     }
                 }
-                b.room((cx - h + 1, y + 1, cz - h + 1), (cx + h - 1, y + top - 1, cz + h - 1));
+                b.room(
+                    (cx - h + 1, y + 1, cz - h + 1),
+                    (cx + h - 1, y + top - 1, cz + h - 1),
+                );
             }
         }
     }
@@ -1067,7 +1340,11 @@ fn housing(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
             for dx in -4i32..=4 {
                 for dz in -4i32..=4 {
                     if dx.abs() == 4 || dz.abs() == 4 {
-                        b.fill((ux + dx, fy, uz + dz), (ux + dx, fy + 4, uz + dz), "polished_blackstone_bricks");
+                        b.fill(
+                            (ux + dx, fy, uz + dz),
+                            (ux + dx, fy + 4, uz + dz),
+                            "polished_blackstone_bricks",
+                        );
                     }
                 }
             }
@@ -1084,7 +1361,10 @@ fn housing(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
                 b.mobs.push(((ux, fy, uz), "minecraft:piglin"));
             }
         }
-        b.room((cx - H + 1, fy, cz - H + 1), (cx + H - 1, fy + 4, cz + H - 1));
+        b.room(
+            (cx - H + 1, fy, cz - H + 1),
+            (cx + H - 1, fy + 4, cz + H - 1),
+        );
     }
     // Les rampes de la cour : du rez-de-chaussée au premier, du premier au second
     for k in 0..6 {
@@ -1105,15 +1385,28 @@ fn stables(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     const HX: i32 = 20;
     const HZ: i32 = 13;
     foundations(b, (cx - HX, cz - HZ), (cx + HX, cz + HZ), y - 4);
-    shell(b, rng, (cx - HX, y - 1, cz - HZ), (cx + HX, y + 14, cz + HZ));
+    shell(
+        b,
+        rng,
+        (cx - HX, y - 1, cz - HZ),
+        (cx + HX, y + 14, cz + HZ),
+    );
     for off in -1..=1 {
         b.fill((cx - HX, y, cz + off), (cx - HX, y + 3, cz + off), "air");
         b.fill((cx + HX, y, cz + off), (cx + HX, y + 3, cz + off), "air");
     }
     for side in [-1, 1] {
         // L'enclos : deux blocs plus bas que l'allée, sur de la terre des âmes
-        let (z0, z1) = if side < 0 { (cz - HZ + 2, cz - 5) } else { (cz + 5, cz + HZ - 2) };
-        b.fill((cx - HX + 3, y - 3, z0), (cx + HX - 3, y - 3, z1), "soul_soil");
+        let (z0, z1) = if side < 0 {
+            (cz - HZ + 2, cz - 5)
+        } else {
+            (cz + 5, cz + HZ - 2)
+        };
+        b.fill(
+            (cx - HX + 3, y - 3, z0),
+            (cx + HX - 3, y - 3, z1),
+            "soul_soil",
+        );
         b.fill((cx - HX + 3, y - 2, z0), (cx + HX - 3, y - 1, z1), "air");
         for i in 0..3 {
             let x = cx - 12 + i * 12;
@@ -1121,7 +1414,11 @@ fn stables(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
         }
         // (un coffre dans un coin de l'enclos, une fois sur deux)
         if rng.below(2) == 0 {
-            b.chest((cx - HX + 3, y - 2, if side < 0 { z0 } else { z1 }), if side < 0 { D::S } else { D::N }, Loot::BastionHoglinStable);
+            b.chest(
+                (cx - HX + 3, y - 2, if side < 0 { z0 } else { z1 }),
+                if side < 0 { D::S } else { D::N },
+                Loot::BastionHoglinStable,
+            );
         }
         b.room((cx - HX + 3, y - 2, z0), (cx + HX - 3, y + 8, z1));
     }
@@ -1134,7 +1431,10 @@ fn stables(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     b.chest((cx + HX - 2, y, cz + 2), D::W, Loot::BastionHoglinStable);
     for i in 0..2 {
         let x = cx - HX + 4 + rng.below((2 * HX - 8) as u32) as i32;
-        b.set((x, y + 13, cz + if i == 0 { -HZ } else { HZ }), "gold_block");
+        b.set(
+            (x, y + 13, cz + if i == 0 { -HZ } else { HZ }),
+            "gold_block",
+        );
     }
     b.room((cx - HX + 1, y, cz - 3), (cx + HX - 1, y + 12, cz + 3));
     for x in [cx - 8, cx, cx + 8] {
@@ -1160,7 +1460,13 @@ fn treasure(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
             } else if ring <= 7 {
                 // L'estrade, pleine, de six blocs de haut
                 for h in -1..=5 {
-                    let name = if h == 5 && ring <= 1 { "gilded_blackstone" } else if ring == 7 { brick(rng) } else { "polished_blackstone_bricks" };
+                    let name = if h == 5 && ring <= 1 {
+                        "gilded_blackstone"
+                    } else if ring == 7 {
+                        brick(rng)
+                    } else {
+                        "polished_blackstone_bricks"
+                    };
                     b.set((x, y + h, z), name);
                 }
             } else {
@@ -1185,7 +1491,10 @@ fn treasure(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     }
     b.set((cx + 10, y + 5, cz + H - 1), "air");
     for h in 0..=5 {
-        b.set((cx + 10, y + h, cz + H - 1), &format!("ladder[facing_direction={}]", D::N.facing()));
+        b.set(
+            (cx + 10, y + h, cz + H - 1),
+            &format!("ladder[facing_direction={}]", D::N.facing()),
+        );
     }
     // Le trésor : de l'or aux quatre coins, le coffre au centre, l'autre près d'un générateur
     let top = y + 6;
@@ -1198,14 +1507,25 @@ fn treasure(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     b.spawner((cx - 4, top, cz - 4), "minecraft:magma_cube");
     b.spawner((cx - 4, top, cz + 4), "minecraft:magma_cube");
     for i in 0..6 {
-        b.set((cx - H + 1 + rng.below(2 * H as u32 - 1) as i32, y + 10 + i, cz - H), "gold_block");
+        b.set(
+            (
+                cx - H + 1 + rng.below(2 * H as u32 - 1) as i32,
+                y + 10 + i,
+                cz - H,
+            ),
+            "gold_block",
+        );
     }
     for (dx, dz) in [(-3, 0), (3, 0), (0, -3), (0, 3)] {
-        b.mobs.push(((cx + dx, top, cz + dz), "minecraft:piglin_brute"));
+        b.mobs
+            .push(((cx + dx, top, cz + dz), "minecraft:piglin_brute"));
     }
     b.mobs.push(((cx, y, cz + 15), "minecraft:piglin"));
     b.mobs.push(((cx + 15, y + 6, cz), "minecraft:piglin"));
-    b.room((cx - H + 1, y, cz - H + 1), (cx + H - 1, y + 23, cz + H - 1));
+    b.room(
+        (cx - H + 1, y, cz - H + 1),
+        (cx + H - 1, y + 23, cz + H - 1),
+    );
 }
 
 /// Pont : une passerelle de 60 blocs au-dessus du vide, un palier à un bout et une tour de
@@ -1244,9 +1564,23 @@ fn bridge(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     }
     // La tour de garde : 11 × 11, deux niveaux, ouverte vers le pont
     let tower = along(start, d, 66, 0);
-    shell(b, rng, (tower.0 - 5, y - 1, tower.1 - 5), (tower.0 + 5, y + 12, tower.1 + 5));
-    b.fill((tower.0 - 4, y + 5, tower.1 - 4), (tower.0 + 4, y + 5, tower.1 + 4), "polished_blackstone_bricks");
-    foundations(b, (tower.0 - 5, tower.1 - 5), (tower.0 + 5, tower.1 + 5), y - 2);
+    shell(
+        b,
+        rng,
+        (tower.0 - 5, y - 1, tower.1 - 5),
+        (tower.0 + 5, y + 12, tower.1 + 5),
+    );
+    b.fill(
+        (tower.0 - 4, y + 5, tower.1 - 4),
+        (tower.0 + 4, y + 5, tower.1 + 4),
+        "polished_blackstone_bricks",
+    );
+    foundations(
+        b,
+        (tower.0 - 5, tower.1 - 5),
+        (tower.0 + 5, tower.1 + 5),
+        y - 2,
+    );
     for off in -1..=1 {
         let (x, z) = along(tower, d, -5, off);
         b.fill((x, y, z), (x, y + 2, z), "air");
@@ -1257,7 +1591,10 @@ fn bridge(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
     let (ax, az) = along(tower, d, 2, -3);
     b.chest((ax, y, az), side, Loot::BastionBridge);
     b.set((tower.0, y + 13, tower.1), "gold_block");
-    b.room((tower.0 - 4, y, tower.1 - 4), (tower.0 + 4, y + 11, tower.1 + 4));
+    b.room(
+        (tower.0 - 4, y, tower.1 - 4),
+        (tower.0 + 4, y + 11, tower.1 + 4),
+    );
     let (x0, z0) = along(start, d, 0, -2);
     let (x1, z1) = along(start, d, 60, 2);
     b.room((x0, y, z0), (x1, y + 4, z1));
@@ -1265,7 +1602,8 @@ fn bridge(b: &mut Builder, rng: &mut Rng, (cx, y, cz): (i32, i32, i32)) {
         let (x, z) = along(start, d, t, 0);
         b.mobs.push(((x, y, z), "minecraft:piglin"));
     }
-    b.mobs.push(((tower.0, y, tower.1), "minecraft:piglin_brute"));
+    b.mobs
+        .push(((tower.0, y, tower.1), "minecraft:piglin_brute"));
 }
 
 /// Tous les états de blocs que le Nether emploie (en plus de ceux du terrain).
@@ -1308,7 +1646,12 @@ mod tests {
     use super::*;
 
     fn data() -> crate::data::GameData {
-        crate::data::GameData::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").as_path()).unwrap()
+        crate::data::GameData::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("data")
+                .as_path(),
+        )
+        .unwrap()
     }
 
     fn palette() -> Palette {
@@ -1318,14 +1661,27 @@ mod tests {
 
     /// Le premier départ de cette sorte autour de l'origine.
     fn first(n: &Nether, want: impl Fn(Site) -> bool) -> (i32, i32) {
-        (0..30i32).flat_map(|r| (-r..=r).flat_map(move |a| (-r..=r).map(move |c| (a, c))).filter(move |(a, c)| a.abs().max(c.abs()) == r)).map(|(a, c)| n.start(a, c)).find(|(sx, sz)| n.site(*sx, *sz).map(|(s, _)| want(s)).unwrap_or(false)).expect("aucune structure de cette sorte")
+        (0..30i32)
+            .flat_map(|r| {
+                (-r..=r)
+                    .flat_map(move |a| (-r..=r).map(move |c| (a, c)))
+                    .filter(move |(a, c)| a.abs().max(c.abs()) == r)
+            })
+            .map(|(a, c)| n.start(a, c))
+            .find(|(sx, sz)| n.site(*sx, *sz).map(|(s, _)| want(s)).unwrap_or(false))
+            .expect("aucune structure de cette sorte")
     }
 
     #[test]
     fn every_nether_block_exists_in_the_game_data() {
         let data = data();
         for spec in block_specs() {
-            assert!(data.state_from_spec(&format!("minecraft:{}", spec)).is_some(), "{}", spec);
+            assert!(
+                data.state_from_spec(&format!("minecraft:{}", spec))
+                    .is_some(),
+                "{}",
+                spec
+            );
         }
     }
 
@@ -1356,7 +1712,12 @@ mod tests {
         }
         // (deux sur cinq, trois sur cinq moins les deltas)
         assert!(forts > 150 && forts < 300, "{} forteresses", forts);
-        assert!(bastions > 200, "{} bastions ({} cases vides)", bastions, none);
+        assert!(
+            bastions > 200,
+            "{} bastions ({} cases vides)",
+            bastions,
+            none
+        );
         assert_eq!(kinds.len(), 4);
     }
 
@@ -1367,33 +1728,75 @@ mod tests {
             let n = Nether::new(seed);
             let (sx, sz) = first(&n, |s| s == Site::Fortress);
             let plan = n.build(&p, sx, sz);
-            let Some((Site::Fortress, (fx, y, fz))) = plan.site else { panic!() };
-            let all: Vec<(i32, i32, i32, u32)> = plan.blocks.iter().flat_map(|((cx, cz), v)| v.iter().map(move |(x, yy, z, s)| (cx * 16 + *x as i32, *yy as i32, cz * 16 + *z as i32, *s))).collect();
+            let Some((Site::Fortress, (fx, y, fz))) = plan.site else {
+                panic!()
+            };
+            let all: Vec<(i32, i32, i32, u32)> = plan
+                .blocks
+                .iter()
+                .flat_map(|((cx, cz), v)| {
+                    v.iter().map(move |(x, yy, z, s)| {
+                        (cx * 16 + *x as i32, *yy as i32, cz * 16 + *z as i32, *s)
+                    })
+                })
+                .collect();
             let count = |name: &str| all.iter().filter(|b| b.3 == p.named[name]).count();
-            assert!(count("nether_brick") > 1500, "{} briques", count("nether_brick"));
+            assert!(
+                count("nether_brick") > 1500,
+                "{} briques",
+                count("nether_brick")
+            );
             assert!(count("nether_brick_fence") > 50);
-            assert!(count("soul_sand") >= 20 && count("nether_wart") + count("nether_wart[age=3]") >= 20, "jardin de verrues");
+            assert!(
+                count("soul_sand") >= 20
+                    && count("nether_wart") + count("nether_wart[age=3]") >= 20,
+                "jardin de verrues"
+            );
             let spawners: Vec<_> = plan.spawners.values().flatten().collect();
-            assert!(!spawners.is_empty() && spawners.len() <= 3 && spawners.iter().all(|s| s.3 == "minecraft:blaze"));
+            assert!(
+                !spawners.is_empty()
+                    && spawners.len() <= 3
+                    && spawners.iter().all(|s| s.3 == "minecraft:blaze")
+            );
             let chests: Vec<_> = plan.chests.values().flatten().collect();
             assert!(chests.len() >= 2 && chests.iter().all(|c| c.3 == Loot::NetherFortress));
             // Chaque coffre est bien posé là où il est déclaré
             for ((cx, cz), list) in &plan.chests {
                 for c in list {
-                    let s = all.iter().find(|b| (b.0, b.1, b.2) == (cx * 16 + c.0 as i32, c.1 as i32, cz * 16 + c.2 as i32)).map(|b| b.3);
+                    let s = all
+                        .iter()
+                        .find(|b| {
+                            (b.0, b.1, b.2)
+                                == (cx * 16 + c.0 as i32, c.1 as i32, cz * 16 + c.2 as i32)
+                        })
+                        .map(|b| b.3);
                     assert!(s.is_some() && s != Some(p.air));
                 }
             }
             // Le départ est un carrefour, sur lequel on peut marcher ; les créatures y naissent
-            assert_eq!(plan.blocks[&(fx >> 4, fz >> 4)].iter().find(|b| (b.0 as i32, b.1 as i32, b.2 as i32) == (fx & 15, y, fz & 15)).map(|b| b.3), Some(p.named["nether_brick"]));
+            assert_eq!(
+                plan.blocks[&(fx >> 4, fz >> 4)]
+                    .iter()
+                    .find(|b| (b.0 as i32, b.1 as i32, b.2 as i32) == (fx & 15, y, fz & 15))
+                    .map(|b| b.3),
+                Some(p.named["nether_brick"])
+            );
             assert!(plan.contains(fx, y + 1, fz) && !plan.contains(fx, y + 30, fz));
             assert!(plan.floors.len() > 20);
             // Elle tient dans sa portée
             for (cx, cz) in plan.blocks.keys() {
-                assert!((cx - sx).abs() <= REACH && (cz - sz).abs() <= REACH, "chunk {} {} hors de portée", cx, cz);
+                assert!(
+                    (cx - sx).abs() <= REACH && (cz - sz).abs() <= REACH,
+                    "chunk {} {} hors de portée",
+                    cx,
+                    cz
+                );
             }
             // Ses piliers descendent jusqu'à la roche
-            let pillar = all.iter().filter(|b| b.1 < y - 3 && b.3 == p.named["nether_brick"]).count();
+            let pillar = all
+                .iter()
+                .filter(|b| b.1 < y - 3 && b.3 == p.named["nether_brick"])
+                .count();
             assert!(pillar > 20);
         }
     }
@@ -1402,7 +1805,12 @@ mod tests {
     fn each_bastion_has_its_loot_gold_and_dwellers() {
         let p = palette();
         let n = Nether::new(5);
-        for kind in [Bastion::Housing, Bastion::Stables, Bastion::Treasure, Bastion::Bridge] {
+        for kind in [
+            Bastion::Housing,
+            Bastion::Stables,
+            Bastion::Treasure,
+            Bastion::Bridge,
+        ] {
             let (sx, sz) = first(&n, |s| s == Site::Bastion(kind));
             let plan = n.build(&p, sx, sz);
             let chests: Vec<Loot> = plan.chests.values().flatten().map(|c| c.3).collect();
@@ -1412,24 +1820,54 @@ mod tests {
                 Bastion::Treasure => Loot::BastionTreasure,
                 Bastion::Bridge => Loot::BastionBridge,
             };
-            assert!(!chests.is_empty() && chests.iter().all(|c| *c == want), "{:?} : {:?}", kind, chests);
-            let gold = plan.blocks.values().flatten().filter(|b| b.3 == p.named["gold_block"]).count();
+            assert!(
+                !chests.is_empty() && chests.iter().all(|c| *c == want),
+                "{:?} : {:?}",
+                kind,
+                chests
+            );
+            let gold = plan
+                .blocks
+                .values()
+                .flatten()
+                .filter(|b| b.3 == p.named["gold_block"])
+                .count();
             assert!(gold >= 1, "{:?} sans or", kind);
             let mobs: Vec<&str> = plan.mobs.values().flatten().map(|m| m.1).collect();
-            assert!(mobs.contains(&"minecraft:piglin_brute"), "{:?} sans brute", kind);
+            assert!(
+                mobs.contains(&"minecraft:piglin_brute"),
+                "{:?} sans brute",
+                kind
+            );
             if kind == Bastion::Stables {
                 assert!(mobs.iter().filter(|m| **m == "minecraft:hoglin").count() >= 4);
             }
             if kind == Bastion::Treasure {
-                assert_eq!(plan.spawners.values().flatten().filter(|s| s.3 == "minecraft:magma_cube").count(), 2);
+                assert_eq!(
+                    plan.spawners
+                        .values()
+                        .flatten()
+                        .filter(|s| s.3 == "minecraft:magma_cube")
+                        .count(),
+                    2
+                );
                 assert!(plan.blocks.values().flatten().any(|b| b.3 == p.lava));
             }
             for (cx, cz) in plan.blocks.keys() {
-                assert!((cx - sx).abs() <= REACH && (cz - sz).abs() <= REACH, "{:?} : chunk {} {} hors de portée", kind, cx, cz);
+                assert!(
+                    (cx - sx).abs() <= REACH && (cz - sz).abs() <= REACH,
+                    "{:?} : chunk {} {} hors de portée",
+                    kind,
+                    cx,
+                    cz
+                );
             }
             // Les habitants sont rangés dans le chunk où ils se tiennent, et le serveur les y trouve
             let (mx, my, mz) = plan.mobs.values().flatten().next().unwrap().0;
-            assert!(n.mobs(&p, mx >> 4, mz >> 4).iter().any(|m| m.0 == (mx, my, mz)));
+            assert!(n
+                .mobs(&p, mx >> 4, mz >> 4)
+                .iter()
+                .any(|m| m.0 == (mx, my, mz)));
         }
     }
 
@@ -1438,16 +1876,26 @@ mod tests {
         let p = palette();
         let n = Nether::new(77);
         let (sx, sz) = first(&n, |s| s == Site::Fortress);
-        let Some((_, (fx, y, fz))) = n.site(sx, sz) else { panic!() };
+        let Some((_, (fx, y, fz))) = n.site(sx, sz) else {
+            panic!()
+        };
         let column = n.column(&p, fx >> 4, fz >> 4);
-        assert_eq!(column.get((fx & 15) as usize, y, (fz & 15) as usize), p.named["nether_brick"]);
-        assert_eq!(column.get((fx & 15) as usize, y + 2, (fz & 15) as usize), p.air);
+        assert_eq!(
+            column.get((fx & 15) as usize, y, (fz & 15) as usize),
+            p.named["nether_brick"]
+        );
+        assert_eq!(
+            column.get((fx & 15) as usize, y + 2, (fz & 15) as usize),
+            p.air
+        );
         assert!(n.fortress_at(&p, fx, y + 1, fz).is_some());
         assert!(n.fortress_floor(&p, fx + 5, fz, 3).is_some());
         let found = n.locate(true, fx + 40, fz - 30).unwrap();
         assert_eq!((found.0, found.2), (fx, fz));
         let (bx, bz) = first(&n, |s| matches!(s, Site::Bastion(_)));
-        let Some((_, at)) = n.site(bx, bz) else { panic!() };
+        let Some((_, at)) = n.site(bx, bz) else {
+            panic!()
+        };
         let near = n.locate(false, at.0, at.2).unwrap();
         assert_eq!(near, at);
     }
@@ -1455,7 +1903,11 @@ mod tests {
     #[test]
     fn ruined_portals_stand_in_the_nether_with_their_chest() {
         let p = palette();
-        let (obsidian, crying, gold) = (p.named["obsidian"], p.named["crying_obsidian"], p.named["gold_block"]);
+        let (obsidian, crying, gold) = (
+            p.named["obsidian"],
+            p.named["crying_obsidian"],
+            p.named["gold_block"],
+        );
         for seed in [1u64, 42, 777] {
             let n = Nether::new(seed);
             let (sx, sz) = n.portal_start(0, 0);
@@ -1475,7 +1927,9 @@ mod tests {
                             for ly in y - 1..y + 12 {
                                 let s = column.get(lx, ly, lz);
                                 frame += (s == obsidian || s == crying) as usize;
-                                found_gold |= s == gold && (cx * 16 + lx as i32, ly, cz * 16 + lz as i32) == (x - 3, y, z - 3);
+                                found_gold |= s == gold
+                                    && (cx * 16 + lx as i32, ly, cz * 16 + lz as i32)
+                                        == (x - 3, y, z - 3);
                             }
                         }
                     }
@@ -1484,7 +1938,11 @@ mod tests {
             }
             assert!(frame >= 6, "graine {} : {} blocs d'obsidienne", seed, frame);
             assert!(found_gold, "graine {} : pas d'or", seed);
-            assert!(loot.contains(&Loot::RuinedPortal), "graine {} : pas de coffre", seed);
+            assert!(
+                loot.contains(&Loot::RuinedPortal),
+                "graine {} : pas de coffre",
+                seed
+            );
             // /locate le retrouve, de près comme de loin
             assert_eq!(n.locate_portal(x + 30, z - 20), Some((x, y, z)));
             assert!(n.locate_portal(x + 3000, z + 3000).is_some());
@@ -1495,15 +1953,24 @@ mod tests {
     fn soul_valleys_have_fossils() {
         let p = palette();
         let n = Nether::new(3);
-        let bone = [p.named["bone_block"], p.named["bone_block[pillar_axis=x]"], p.named["bone_block[pillar_axis=z]"]];
+        let bone = [
+            p.named["bone_block"],
+            p.named["bone_block[pillar_axis=x]"],
+            p.named["bone_block[pillar_axis=z]"],
+        ];
         let mut found = 0;
         'search: for cx in -40..40 {
             for cz in -40..40 {
-                if n.biome(cx * 16 + 8, cz * 16 + 8) != NETHER_SOUL_VALLEY || !mix(3, cx as i64, cz as i64, 0x666f).is_multiple_of(4) {
+                if n.biome(cx * 16 + 8, cz * 16 + 8) != NETHER_SOUL_VALLEY
+                    || !mix(3, cx as i64, cz as i64, 0x666f).is_multiple_of(4)
+                {
                     continue;
                 }
                 let column = n.column(&p, cx, cz);
-                let bones = (0..16).flat_map(|x| (0..16).flat_map(move |z| (32..120).map(move |y| (x, y, z)))).filter(|(x, y, z)| bone.contains(&column.get(*x, *y, *z))).count();
+                let bones = (0..16)
+                    .flat_map(|x| (0..16).flat_map(move |z| (32..120).map(move |y| (x, y, z))))
+                    .filter(|(x, y, z)| bone.contains(&column.get(*x, *y, *z)))
+                    .count();
                 if bones > 6 {
                     found += 1;
                     if found >= 2 {

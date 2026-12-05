@@ -19,7 +19,10 @@ mod player_windows;
 pub mod transaction;
 
 pub use self::base_inventory::BaseInventory;
-pub use self::containers::{ArmorInventory, ChestInventory, CraftingGrid, CraftingResultInventory, FurnaceInventory, PlayerCursorInventory, PlayerOffHandInventory};
+pub use self::containers::{
+    ArmorInventory, ChestInventory, CraftingGrid, CraftingResultInventory, FurnaceInventory,
+    PlayerCursorInventory, PlayerOffHandInventory,
+};
 pub use self::inventory::Inventory;
 pub use self::player_inventory::{HeldSlot, PlayerInventory, HOTBAR_SIZE};
 pub use self::player_windows::{PlayerWindows, ENDER_SLOTS};
@@ -51,16 +54,37 @@ mod tests {
         inv.add(1, 64);
         let original = inv.main.slots[0].net_id;
         // prendre la moitié au curseur : nouvelle pile, nouveau numéro
-        assert!(inv.apply(Action::Move { count: 32, from: (P, 0), to: (C, 0) }).is_some());
-        assert_eq!((inv.main.slots[0].count, inv.cursor.slots[0].count), (32, 32));
+        assert!(inv
+            .apply(Action::Move {
+                count: 32,
+                from: (P, 0),
+                to: (C, 0)
+            })
+            .is_some());
+        assert_eq!(
+            (inv.main.slots[0].count, inv.cursor.slots[0].count),
+            (32, 32)
+        );
         assert_ne!(inv.cursor.slots[0].net_id, original);
         // la déposer ailleurs en entier : le numéro suit la pile
         let cursor_id = inv.cursor.slots[0].net_id;
-        assert!(inv.apply(Action::Move { count: 32, from: (C, 0), to: (P, 20) }).is_some());
+        assert!(inv
+            .apply(Action::Move {
+                count: 32,
+                from: (C, 0),
+                to: (P, 20)
+            })
+            .is_some());
         assert!(inv.cursor.slots[0].is_empty());
         assert_eq!(inv.main.slots[20].net_id, cursor_id);
         // fusionner dans la première pile
-        assert!(inv.apply(Action::Move { count: 32, from: (P, 20), to: (P, 0) }).is_some());
+        assert!(inv
+            .apply(Action::Move {
+                count: 32,
+                from: (P, 20),
+                to: (P, 0)
+            })
+            .is_some());
         assert_eq!(inv.main.slots[0].count, 64);
         assert!(inv.main.slots[20].is_empty());
     }
@@ -72,16 +96,57 @@ mod tests {
         inv.add(3, 5);
         let before = inv.main.slots.clone();
         // plus d'objets qu'il n'y en a, pile d'un autre objet, emplacement inexistant, conteneur absent
-        assert!(inv.apply(Action::Move { count: 11, from: (P, 0), to: (P, 5) }).is_none());
-        assert!(inv.apply(Action::Move { count: 1, from: (P, 0), to: (P, 1) }).is_none());
-        assert!(inv.apply(Action::Move { count: 1, from: (P, 0), to: (P, 99) }).is_none());
-        assert!(inv.apply(Action::Move { count: 1, from: (P, 0), to: (Target::Block, 0) }).is_none());
-        assert!(inv.apply(Action::Remove { count: 20, from: (P, 0) }).is_none());
-        assert!(inv.apply(Action::Move { count: 0, from: (P, 0), to: (P, 5) }).is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 11,
+                from: (P, 0),
+                to: (P, 5)
+            })
+            .is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 1,
+                from: (P, 0),
+                to: (P, 1)
+            })
+            .is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 1,
+                from: (P, 0),
+                to: (P, 99)
+            })
+            .is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 1,
+                from: (P, 0),
+                to: (Target::Block, 0)
+            })
+            .is_none());
+        assert!(inv
+            .apply(Action::Remove {
+                count: 20,
+                from: (P, 0)
+            })
+            .is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 0,
+                from: (P, 0),
+                to: (P, 5)
+            })
+            .is_none());
         assert_eq!(inv.main.slots, before);
         // dépassement de la taille d'une pile
         inv.add(1, 118);
-        assert!(inv.apply(Action::Move { count: 10, from: (P, 0), to: (P, 2) }).is_none());
+        assert!(inv
+            .apply(Action::Move {
+                count: 10,
+                from: (P, 0),
+                to: (P, 2)
+            })
+            .is_none());
     }
 
     #[test]
@@ -89,9 +154,19 @@ mod tests {
         let mut inv = PlayerWindows::new();
         inv.add(1, 2);
         inv.add(3, 7);
-        assert!(inv.apply(Action::Swap { a: (P, 0), b: (P, 1) }).is_some());
+        assert!(inv
+            .apply(Action::Swap {
+                a: (P, 0),
+                b: (P, 1)
+            })
+            .is_some());
         assert_eq!((inv.main.slots[0].id, inv.main.slots[1].id), (3, 1));
-        assert!(inv.apply(Action::Remove { count: 7, from: (P, 0) }).is_some());
+        assert!(inv
+            .apply(Action::Remove {
+                count: 7,
+                from: (P, 0)
+            })
+            .is_some());
         assert!(inv.main.slots[0].is_empty());
         inv.selected = 1;
         assert_eq!(inv.held().id, 1);
@@ -151,8 +226,20 @@ mod tests {
         // … et ces règles valent aussi pour les demandes du jeu
         let mut w = PlayerWindows::new();
         w.add(1, 4);
-        assert!(w.apply(Action::Move { count: 1, from: (Target::Player, 0), to: (Target::Craft, 20) }).is_none());
-        assert!(w.apply(Action::Move { count: 1, from: (Target::Player, 0), to: (Target::Craft, 30) }).is_some());
+        assert!(w
+            .apply(Action::Move {
+                count: 1,
+                from: (Target::Player, 0),
+                to: (Target::Craft, 20)
+            })
+            .is_none());
+        assert!(w
+            .apply(Action::Move {
+                count: 1,
+                from: (Target::Player, 0),
+                to: (Target::Craft, 30)
+            })
+            .is_some());
         assert_eq!((w.main.slots[0].count, w.craft.slots[30].count), (3, 1));
     }
 }

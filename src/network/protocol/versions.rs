@@ -8,10 +8,7 @@
 /// Les versions d'avant la 1.26.60 (2168 = 1.26.40, 2169 = 1.26.45, 2193 = 1.26.50) ne sont
 /// plus acceptées : la 1.26.60 a changé l'écriture des objets, des données d'entité et de
 /// plusieurs paquets, et seuls les formats 1.26.60 et plus ont été relevés.
-pub const KNOWN: &[(i32, &str)] = &[
-    (2225, "1.26.60"),
-    (2259, "1.26.70 (préversion)"),
-];
+pub const KNOWN: &[(i32, &str)] = &[(2225, "1.26.60"), (2259, "1.26.70 (préversion)")];
 
 /// Plus ancien et plus récent protocole dont l'encodage est connu.
 pub const MIN_PROTOCOL: i32 = 2225;
@@ -33,15 +30,27 @@ pub struct Published {
 pub fn discover(data: &std::path::Path) -> Vec<Published> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(data).into_iter().flatten().flatten() {
-        let Ok(protocol) = entry.file_name().to_string_lossy().parse::<i32>() else { continue };
-        let Ok(bds) = std::fs::read_to_string(entry.path().join("bedrock-data.txt")) else { continue };
+        let Ok(protocol) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        let Ok(bds) = std::fs::read_to_string(entry.path().join("bedrock-data.txt")) else {
+            continue;
+        };
         let game: Vec<&str> = bds.trim().split('.').take(3).collect();
         if game.len() < 3 || game.iter().any(|p| p.parse::<u32>().is_err()) {
             continue;
         }
         let preview = entry.path().join("preview").exists();
-        let name = format!("{}{}", game.join("."), if preview { " (préversion)" } else { "" });
-        out.push(Published { protocol, name, preview });
+        let name = format!(
+            "{}{}",
+            game.join("."),
+            if preview { " (préversion)" } else { "" }
+        );
+        out.push(Published {
+            protocol,
+            name,
+            preview,
+        });
     }
     out.sort_by_key(|p| p.protocol);
     out
@@ -57,12 +66,20 @@ pub fn published() -> &'static [Published] {
 /// plus récent publié par bedrock-data (son encodage est alors supposé identique : voir
 /// `newer_than_known`).
 pub fn max_protocol() -> i32 {
-    published().iter().map(|p| p.protocol).max().unwrap_or(MAX_PROTOCOL).max(MAX_PROTOCOL)
+    published()
+        .iter()
+        .map(|p| p.protocol)
+        .max()
+        .unwrap_or(MAX_PROTOCOL)
+        .max(MAX_PROTOCOL)
 }
 
 /// Protocoles publiés par bedrock-data plus récents que ceux dont l'encodage est connu.
 pub fn newer_than_known() -> Vec<&'static Published> {
-    published().iter().filter(|p| p.protocol > MAX_PROTOCOL).collect()
+    published()
+        .iter()
+        .filter(|p| p.protocol > MAX_PROTOCOL)
+        .collect()
 }
 
 /// Nom de la version correspondant à un protocole : celui de la liste ci-dessus ou de
@@ -78,10 +95,24 @@ fn name_in(published: &'static [Published], protocol: i32) -> &'static str {
     if let Some(p) = published.iter().find(|p| p.protocol == protocol) {
         return &p.name;
     }
-    let known = KNOWN.iter().rev().find(|(p, _)| *p <= protocol).map(|(p, n)| (*p, *n));
-    let found = published.iter().rev().find(|p| p.protocol <= protocol).map(|p| (p.protocol, p.name.as_str()));
+    let known = KNOWN
+        .iter()
+        .rev()
+        .find(|(p, _)| *p <= protocol)
+        .map(|(p, n)| (*p, *n));
+    let found = published
+        .iter()
+        .rev()
+        .find(|p| p.protocol <= protocol)
+        .map(|p| (p.protocol, p.name.as_str()));
     match (known, found) {
-        (Some(k), Some(f)) => if f.0 > k.0 { f.1 } else { k.1 },
+        (Some(k), Some(f)) => {
+            if f.0 > k.0 {
+                f.1
+            } else {
+                k.1
+            }
+        }
         (Some(k), None) => k.1,
         (None, Some(f)) => f.1,
         (None, None) => "inconnue",
@@ -152,7 +183,11 @@ mod tests {
     fn versions_published_by_bedrock_data_are_found() {
         let dir = std::env::temp_dir().join(format!("basalt-versions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (proto, bds, preview) in [("2225", "1.26.66.1", false), ("2290", "1.26.80.2", false), ("2301", "1.26.90.20", true)] {
+        for (proto, bds, preview) in [
+            ("2225", "1.26.66.1", false),
+            ("2290", "1.26.80.2", false),
+            ("2301", "1.26.90.20", true),
+        ] {
             std::fs::create_dir_all(dir.join(proto)).unwrap();
             std::fs::write(dir.join(proto).join("bedrock-data.txt"), bds).unwrap();
             if preview {
@@ -164,7 +199,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("autre")).unwrap();
         let found: &'static [Published] = Box::leak(discover(&dir).into_boxed_slice());
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(found.iter().map(|p| p.protocol).collect::<Vec<_>>(), vec![2225, 2290, 2301]);
+        assert_eq!(
+            found.iter().map(|p| p.protocol).collect::<Vec<_>>(),
+            vec![2225, 2290, 2301]
+        );
         assert_eq!(found[2].name, "1.26.90 (préversion)");
         assert!(found[2].preview && !found[1].preview);
         // Le nom du code l'emporte pour un protocole qu'il connaît

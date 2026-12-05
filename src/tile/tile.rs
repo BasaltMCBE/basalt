@@ -133,7 +133,13 @@ impl ContainerTile {
             TileType::ShulkerBox => ("boîte de Shulker", 27),
             _ => ("coffre", 27),
         };
-        ContainerTile { kind, inventory: BaseInventory::new(label, size), pair: None, read: (None, None), alone: false }
+        ContainerTile {
+            kind,
+            inventory: BaseInventory::new(label, size),
+            pair: None,
+            read: (None, None),
+            alone: false,
+        }
     }
 }
 
@@ -215,7 +221,11 @@ impl SignTile {
 
     /// Quatre lignes au plus, sans caractères de contrôle.
     pub fn set_text(&mut self, text: &str) {
-        let lines: Vec<String> = text.lines().take(4).map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect()).collect();
+        let lines: Vec<String> = text
+            .lines()
+            .take(4)
+            .map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect())
+            .collect();
         self.text = lines.join("\n");
     }
 }
@@ -314,13 +324,33 @@ impl Tile for BeehiveTile {
         false
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        let list: Vec<Tag> = self.bees.iter().map(|(t, n)| Tag::compound(vec![("Ticks", Tag::Int(*t as i32)), ("Nectar", Tag::Byte(*n as i8))])).collect();
-        vec![("BasaltBees", if list.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(list) })]
+        let list: Vec<Tag> = self
+            .bees
+            .iter()
+            .map(|(t, n)| {
+                Tag::compound(vec![
+                    ("Ticks", Tag::Int(*t as i32)),
+                    ("Nectar", Tag::Byte(*n as i8)),
+                ])
+            })
+            .collect();
+        vec![(
+            "BasaltBees",
+            if list.is_empty() {
+                Tag::List(10, Vec::new())
+            } else {
+                Tag::list_of(list)
+            },
+        )]
     }
     fn load_extra(&mut self, key: &str, value: &Tag) {
         if key == "BasaltBees" {
             for bee in value.as_list().unwrap_or(&[]).iter().take(HIVE_ROOM) {
-                let ticks = bee.get("Ticks").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 24_000) as u32;
+                let ticks = bee
+                    .get("Ticks")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 24_000) as u32;
                 let nectar = bee.get("Nectar").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
                 self.bees.push((ticks, nectar));
             }
@@ -359,7 +389,10 @@ impl Tile for SkullTile {
         "Skull"
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        vec![("SkullType", Tag::Byte(self.kind)), ("Rotation", Tag::Float(self.rot as f32 * 22.5))]
+        vec![
+            ("SkullType", Tag::Byte(self.kind)),
+            ("Rotation", Tag::Float(self.rot as f32 * 22.5)),
+        ]
     }
     fn load_extra(&mut self, key: &str, value: &Tag) {
         match key {
@@ -422,7 +455,9 @@ impl Tile for BannerTile {
         match key {
             "Base" => self.base = value.as_i64().unwrap_or(0).clamp(0, 15) as i32,
             "Type" => self.kind = value.as_i64().unwrap_or(0).clamp(0, 1) as i32,
-            "Patterns" if value.as_list().map(|l| l.len() <= 16).unwrap_or(false) => self.patterns = Some(value.clone()),
+            "Patterns" if value.as_list().map(|l| l.len() <= 16).unwrap_or(false) => {
+                self.patterns = Some(value.clone())
+            }
             _ => {}
         }
     }
@@ -467,16 +502,29 @@ impl Tile for GenericTile {
 /// n'a rien à retenir.
 pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
     Some(match kind {
-        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper | TileType::Crafter => Box::new(ContainerTile::new(kind)),
+        TileType::Chest
+        | TileType::Barrel
+        | TileType::ShulkerBox
+        | TileType::Hopper
+        | TileType::Dispenser
+        | TileType::Dropper
+        | TileType::Crafter => Box::new(ContainerTile::new(kind)),
         TileType::BrewingStand => Box::new(super::brewing::BrewingTile::new()),
-        TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => Box::new(super::furnace::FurnaceTile::new(kind)),
+        TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => {
+            Box::new(super::furnace::FurnaceTile::new(kind))
+        }
         TileType::Sign => Box::new(SignTile::new()),
         TileType::Bed => Box::new(BedTile::default()),
         TileType::Beehive => Box::new(BeehiveTile::default()),
         TileType::Skull => Box::new(SkullTile::default()),
         TileType::Banner => Box::new(BannerTile::default()),
         TileType::EnderChest => Box::new(GenericTile { kind }),
-        TileType::Jukebox | TileType::Campfire | TileType::FlowerPot | TileType::Lectern | TileType::Noteblock | TileType::ItemFrame => Box::new(super::holder::HolderTile::new(kind)),
+        TileType::Jukebox
+        | TileType::Campfire
+        | TileType::FlowerPot
+        | TileType::Lectern
+        | TileType::Noteblock
+        | TileType::ItemFrame => Box::new(super::holder::HolderTile::new(kind)),
         TileType::Other => return None,
     })
 }
@@ -525,8 +573,18 @@ pub(super) fn type_from(name: &str) -> Option<TileType> {
         TileType::Beehive,
         TileType::Skull,
         TileType::Banner,
-        TileType::Chest, TileType::Barrel, TileType::ShulkerBox, TileType::EnderChest, TileType::Furnace, TileType::BlastFurnace, TileType::Smoker,
-        TileType::Hopper, TileType::Dispenser, TileType::Dropper, TileType::BrewingStand, TileType::Sign,
+        TileType::Chest,
+        TileType::Barrel,
+        TileType::ShulkerBox,
+        TileType::EnderChest,
+        TileType::Furnace,
+        TileType::BlastFurnace,
+        TileType::Smoker,
+        TileType::Hopper,
+        TileType::Dispenser,
+        TileType::Dropper,
+        TileType::BrewingStand,
+        TileType::Sign,
     ];
     ALL.iter().copied().find(|k| type_name(*k) == name)
 }

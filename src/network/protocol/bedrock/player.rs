@@ -15,20 +15,38 @@ pub struct Input {
 /// vecteur de déplacement (2), rotation de la tête (1). Refuse les valeurs aberrantes.
 pub fn read_input(body: &[u8]) -> Option<Input> {
     let f = |at: usize| -> Option<f32> {
-        body.get(at..at + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        body.get(at..at + 4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
     let (pitch, yaw, x, y, z) = (f(0)?, f(4)?, f(8)?, f(12)?, f(16)?);
     let head_yaw = f(28).unwrap_or(yaw);
-    let sane = x.is_finite() && y.is_finite() && z.is_finite() && x.abs() < 3.0e7 && z.abs() < 3.0e7 && y.abs() < 1.0e5;
+    let sane = x.is_finite()
+        && y.is_finite()
+        && z.is_finite()
+        && x.abs() < 3.0e7
+        && z.abs() < 3.0e7
+        && y.abs() < 1.0e5;
     if !sane {
         return None;
     }
     let angle = |a: f32| if a.is_finite() { a % 360.0 } else { 0.0 };
-    Some(Input { pitch: angle(pitch).max(-90.0).min(90.0), yaw: angle(yaw), pos: (x, y, z), head_yaw: angle(head_yaw) })
+    Some(Input {
+        pitch: angle(pitch).max(-90.0).min(90.0),
+        yaw: angle(yaw),
+        pos: (x, y, z),
+        head_yaw: angle(head_yaw),
+    })
 }
 
 /// Déplace un joueur chez un client. `teleport` : repositionnement imposé par le serveur.
-pub fn move_player(id: i64, pos: (f32, f32, f32), pitch: f32, yaw: f32, head_yaw: f32, teleport: bool) -> Vec<u8> {
+pub fn move_player(
+    id: i64,
+    pos: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    head_yaw: f32,
+    teleport: bool,
+) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(id as u64);
     w.f32(pos.0);
@@ -51,7 +69,14 @@ pub fn move_player(id: i64, pos: (f32, f32, f32), pitch: f32, yaw: f32, head_yaw
 /// Téléporte le joueur lui-même, dans le format de sa version. À partir du protocole 2225
 /// (1.26.60), relevé auprès du serveur officiel 1.26.65 (commande tp) : après la monture, un
 /// octet de présence précède les données de téléportation (cause, type de la source).
-pub fn teleport_player(protocol: i32, id: i64, pos: (f32, f32, f32), pitch: f32, yaw: f32, head_yaw: f32) -> Vec<u8> {
+pub fn teleport_player(
+    protocol: i32,
+    id: i64,
+    pos: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    head_yaw: f32,
+) -> Vec<u8> {
     if protocol < 2225 {
         return move_player(id, pos, pitch, yaw, head_yaw, true);
     }
@@ -75,7 +100,18 @@ pub fn teleport_player(protocol: i32, id: i64, pos: (f32, f32, f32), pitch: f32,
 
 /// Fait apparaître un autre joueur chez un client.
 /// `held` : objet tenu en main (identifiant, quantité, bloc associé) ; quantité 0 : main vide.
-pub fn add_player(uuid: &[u8; 16], name: &str, id: i64, pos: (f32, f32, f32), pitch: f32, yaw: f32, head_yaw: f32, gamemode: i32, flags: i64, held: (i16, u8, u32)) -> Vec<u8> {
+pub fn add_player(
+    uuid: &[u8; 16],
+    name: &str,
+    id: i64,
+    pos: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    head_yaw: f32,
+    gamemode: i32,
+    flags: i64,
+    held: (i16, u8, u32),
+) -> Vec<u8> {
     let mut w = W::default();
     w.0.extend_from_slice(uuid);
     w.string(name);
@@ -118,8 +154,8 @@ pub fn add_player(uuid: &[u8; 16], name: &str, id: i64, pos: (f32, f32, f32), pi
     w.0.extend_from_slice(&id.to_le_bytes()); // capacités : joueur concerné
     w.u8(1); // permissions : membre
     w.u8(0); // permissions de commande
-    // Une couche de capacités, la couche de base, copiée du paquet officiel : toutes les
-    // capacités définies, valeurs d'un joueur ordinaire, vitesses de vol et de marche
+             // Une couche de capacités, la couche de base, copiée du paquet officiel : toutes les
+             // capacités définies, valeurs d'un joueur ordinaire, vitesses de vol et de marche
     w.u8(1);
     w.0.extend_from_slice(&1u16.to_le_bytes());
     w.u32(0x000f_ffff);
@@ -128,12 +164,12 @@ pub fn add_player(uuid: &[u8; 16], name: &str, id: i64, pos: (f32, f32, f32), pi
     w.f32(1.0);
     w.f32(0.1);
     w.varu32(0); // liens
-    // Un octet nul suit les liens dans le paquet du serveur officiel 1.26.65 (relevé par
-    // l'outil de capture) : sans lui, le jeu répond « invalid string ».
+                 // Un octet nul suit les liens dans le paquet du serveur officiel 1.26.65 (relevé par
+                 // l'outil de capture) : sans lui, le jeu répond « invalid string ».
     w.u8(0);
     w.string(""); // identifiant d'appareil
-    // Plateforme : 8, la valeur envoyée par le serveur officiel pour un joueur Windows. Le jeu
-    // vérifie cette valeur ; « inconnue » (-1) n'a jamais été vue acceptée.
+                  // Plateforme : 8, la valeur envoyée par le serveur officiel pour un joueur Windows. Le jeu
+                  // vérifie cette valeur ; « inconnue » (-1) n'a jamais été vue acceptée.
     w.i32(8);
     w.0
 }
@@ -250,7 +286,17 @@ pub fn mob_equipment_full(id: i64, held: super::Slot, slot: u8, window: u8) -> V
     let mut w = W::default();
     w.varu64(id as u64);
     let label = crate::item::label::get(held.7);
-    super::item_stack_labeled(&mut w, held.0, held.1, 0, held.3, held.4, held.5, held.6, label.as_ref());
+    super::item_stack_labeled(
+        &mut w,
+        held.0,
+        held.1,
+        0,
+        held.3,
+        held.4,
+        held.5,
+        held.6,
+        label.as_ref(),
+    );
     w.u8(slot); // case de l'inventaire
     w.u8(slot); // case de la barre
     w.u8(window);
@@ -294,17 +340,29 @@ pub fn relay_arm_swing(body: &[u8], id: i64) -> Option<Vec<u8>> {
 /// octets, un indicateur, puis si l'indicateur vaut 1 un mot en minuscules (« interact »,
 /// « build »), et un dernier octet nul.
 pub fn swing_tail_ok(tail: &[u8]) -> bool {
-    let Some(value) = tail.get(..4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { return false };
+    let Some(value) = tail
+        .get(..4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    else {
+        return false;
+    };
     if !value.is_finite() {
         return false;
     }
     match tail.get(4) {
         Some(0) => tail[5..].iter().all(|b| *b == 0) && tail.len() <= 6,
         Some(1) => {
-            let Some(len) = tail.get(5).map(|l| *l as usize) else { return false };
-            let Some(word) = tail.get(6..6 + len) else { return false };
+            let Some(len) = tail.get(5).map(|l| *l as usize) else {
+                return false;
+            };
+            let Some(word) = tail.get(6..6 + len) else {
+                return false;
+            };
             let rest = &tail[6 + len..];
-            (1..=24).contains(&len) && word.iter().all(|b| b.is_ascii_lowercase() || *b == b'_') && rest.len() <= 1 && rest.iter().all(|b| *b == 0)
+            (1..=24).contains(&len)
+                && word.iter().all(|b| b.is_ascii_lowercase() || *b == b'_')
+                && rest.len() <= 1
+                && rest.iter().all(|b| *b == 0)
         }
         _ => false,
     }
@@ -442,7 +500,10 @@ mod swing_tests {
     fn a_critical_hit_has_the_shape_of_a_real_swing() {
         // Bras levé relevé d'un vrai jeu : 01 0e 00000000 01 06 « attack » 00 — après la
         // précision vient un dernier octet, la main. Le coup critique le porte aussi.
-        assert_eq!(super::animate_critical(14), vec![4, 14, 0, 0, 0x80, 0x41, 0, 0]);
+        assert_eq!(
+            super::animate_critical(14),
+            vec![4, 14, 0, 0, 0x80, 0x41, 0, 0]
+        );
         assert_eq!(super::animate_wake(14, &[]), vec![3, 14, 0, 0, 0, 0, 0, 0]);
         // Voile de la corne : « goat_horn », 140 ticks (zigzag : 280, sur deux octets)
         let veil = super::item_cooldown("goat_horn", 140);
@@ -453,7 +514,11 @@ mod swing_tests {
 
     #[test]
     fn only_the_shape_of_the_game_is_relayed() {
-        let hex = |h: &str| -> Vec<u8> { (0..h.len() / 2).map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap()).collect() };
+        let hex = |h: &str| -> Vec<u8> {
+            (0..h.len() / 2)
+                .map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap())
+                .collect()
+        };
         // Relevés du jeu 1.26.65 : « interact » et « build »
         assert!(super::relay_arm_swing(&hex("0105000000000108696e74657261637400"), 9).is_some());
         assert!(super::relay_arm_swing(&hex("01030000000001056275696c6400"), 9).is_some());
@@ -487,7 +552,14 @@ pub fn animate_wake(id: i64, tail: &[u8]) -> Vec<u8> {
 
 /// Déplace une entité (ici un autre joueur) chez un client : position absolue et angles
 /// arrondis sur un octet. `pos` est la position des yeux pour un joueur.
-pub fn move_actor_absolute(id: i64, pos: (f32, f32, f32), pitch: f32, yaw: f32, head_yaw: f32, on_ground: bool) -> Vec<u8> {
+pub fn move_actor_absolute(
+    id: i64,
+    pos: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    head_yaw: f32,
+    on_ground: bool,
+) -> Vec<u8> {
     // Un tour complet tient sur 256 valeurs
     let angle = |a: f32| ((a.rem_euclid(360.0) / 360.0 * 256.0) as u32 & 0xff) as u8;
     let mut w = W::default();
@@ -517,11 +589,15 @@ mod add_player_tests {
     fn teleport_matches_the_official_server() {
         // MovePlayer relevé auprès du serveur officiel 1.26.65 : « tp » vers 5 -59 5, joueur n°38
         let recorded: [u8; 38] = [
-            0x26, 0x00, 0x00, 0xb0, 0x40, 0x1c, 0x85, 0x65, 0xc2, 0x00, 0x00, 0xb0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0x02, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x26, 0x00, 0x00, 0xb0, 0x40, 0x1c, 0x85, 0x65, 0xc2, 0x00, 0x00, 0xb0, 0x40, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x00,
         ];
         let y = f32::from_le_bytes([0x1c, 0x85, 0x65, 0xc2]);
-        assert_eq!(teleport_player(2225, 38, (5.5, y, 5.5), 0.0, 0.0, 0.0), recorded.to_vec());
+        assert_eq!(
+            teleport_player(2225, 38, (5.5, y, 5.5), 0.0, 0.0, 0.0),
+            recorded.to_vec()
+        );
     }
 
     /// La liste des joueurs suit la disposition relevée : en-tête de joueur, skin, puis fin.
@@ -576,12 +652,24 @@ mod add_player_tests {
     #[test]
     fn an_arm_swing_is_relayed_under_the_real_identity() {
         // Paquet du jeu 1.26.65 : geste « attack » annoncé pour le joueur 1
-        let from_game = [0x01, 0x01, 0, 0, 0, 0, 0x01, 0x06, b'a', b't', b't', b'a', b'c', b'k', 0x00];
+        let from_game = [
+            0x01, 0x01, 0, 0, 0, 0, 0x01, 0x06, b'a', b't', b't', b'a', b'c', b'k', 0x00,
+        ];
         let relayed = relay_arm_swing(&from_game, 300).unwrap();
-        assert_eq!(&relayed[..3], &[0x01, 0xac, 0x02], "geste, puis l'identifiant 300 écrit par le serveur");
+        assert_eq!(
+            &relayed[..3],
+            &[0x01, 0xac, 0x02],
+            "geste, puis l'identifiant 300 écrit par le serveur"
+        );
         assert_eq!(&relayed[3..], &from_game[2..]);
-        assert!(relay_arm_swing(&[0x04, 0x01, 0, 0], 300).is_none(), "autre chose qu'un geste du bras");
-        assert!(relay_arm_swing(&[1u8; 200], 300).is_none(), "paquet trop long");
+        assert!(
+            relay_arm_swing(&[0x04, 0x01, 0, 0], 300).is_none(),
+            "autre chose qu'un geste du bras"
+        );
+        assert!(
+            relay_arm_swing(&[1u8; 200], 300).is_none(),
+            "paquet trop long"
+        );
         assert!(relay_arm_swing(&[], 300).is_none());
     }
 
@@ -607,7 +695,18 @@ mod add_player_tests {
     fn add_player_is_laid_out_like_the_official_one() {
         let mut uuid = [0u8; 16];
         uuid.copy_from_slice(&OFFICIAL_HEAD[..16]);
-        let ours = add_player(&uuid, "TemoinTest1", 1, (0.5, 71.0, 0.5), 0.0, 0.0, 0.0, 5, super::super::REMOTE_PLAYER_FLAGS, (0, 0, 0));
+        let ours = add_player(
+            &uuid,
+            "TemoinTest1",
+            1,
+            (0.5, 71.0, 0.5),
+            0.0,
+            0.0,
+            0.0,
+            5,
+            super::super::REMOTE_PLAYER_FLAGS,
+            (0, 0, 0),
+        );
         // Tout le début est identique, à l'octet près ; seul le nombre de données diffère
         // (le serveur officiel en envoie 80, trois suffisent)
         assert_eq!(&ours[..75], &OFFICIAL_HEAD[..75]);
@@ -618,9 +717,17 @@ mod add_player_tests {
         // Fin officielle : propriétés (0, 0), capacités, liens, octet nul, appareil, plateforme
         let t = OFFICIAL_TAIL;
         assert_eq!(&t[..2], &[0, 0]);
-        assert_eq!((t[10], t[11], t[12]), (1, 0, 2), "permissions, puis deux couches de 22 octets");
+        assert_eq!(
+            (t[10], t[11], t[12]),
+            (1, 0, 2),
+            "permissions, puis deux couches de 22 octets"
+        );
         let after_layers = 13 + 2 * 22;
-        assert_eq!(&t[after_layers..after_layers + 3], &[0, 0, 32], "liens, octet nul, longueur de l'identifiant d'appareil");
+        assert_eq!(
+            &t[after_layers..after_layers + 3],
+            &[0, 0, 32],
+            "liens, octet nul, longueur de l'identifiant d'appareil"
+        );
         assert_eq!(&t[t.len() - 4..], &[8, 0, 0, 0]);
         // La nôtre suit le même ordre : une seule couche (la couche de base, identique à
         // l'officielle) et pas d'identifiant d'appareil
@@ -628,7 +735,11 @@ mod add_player_tests {
         let base_layer = &t[13 + 22..13 + 44];
         assert_eq!(&ours[n - 42..n - 40], &[0, 0], "propriétés");
         assert_eq!(&ours[n - 40..n - 32], &1i64.to_le_bytes());
-        assert_eq!(&ours[n - 32..n - 29], &[1, 0, 1], "permissions, puis une couche");
+        assert_eq!(
+            &ours[n - 32..n - 29],
+            &[1, 0, 1],
+            "permissions, puis une couche"
+        );
         assert_eq!(&ours[n - 29..n - 7], base_layer);
         assert_eq!(&ours[n - 7..], &[0, 0, 0, 8, 0, 0, 0]);
     }

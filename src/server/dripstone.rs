@@ -49,7 +49,8 @@ impl Server {
             return None;
         }
         let state = self.world.get(p.0, p.1, p.2);
-        (d.block_name(state) == Some("minecraft:pointed_dripstone")).then(|| d.prop(state, "hanging") == Some(Prop::Int(1)))
+        (d.block_name(state) == Some("minecraft:pointed_dripstone"))
+            .then(|| d.prop(state, "hanging") == Some(Prop::Int(1)))
     }
 
     /// Bloc plein (qui porte un spéléothème) ?
@@ -58,7 +59,11 @@ impl Server {
     }
 
     /// La colonne de même sens qui passe par `p`, de sa base (accrochée) à sa pointe.
-    fn drip_column(&self, d: &crate::data::GameData, p: (i32, i32, i32)) -> Option<(Vec<(i32, i32, i32)>, bool)> {
+    fn drip_column(
+        &self,
+        d: &crate::data::GameData,
+        p: (i32, i32, i32),
+    ) -> Option<(Vec<(i32, i32, i32)>, bool)> {
         let hanging = self.drip_at(d, p)?;
         let towards_base = if hanging { 1 } else { -1 };
         let mut base = p;
@@ -86,7 +91,9 @@ impl Server {
     pub(super) fn shape_dripstone(&mut self, p: (i32, i32, i32)) {
         let Some(d) = self.data.clone() else { return };
         for q in [p, (p.0, p.1 + 1, p.2), (p.0, p.1 - 1, p.2)] {
-            let Some((column, hanging)) = self.drip_column(&d, q) else { continue };
+            let Some((column, hanging)) = self.drip_column(&d, q) else {
+                continue;
+            };
             let tip = *column.last().unwrap_or(&q);
             let beyond = (tip.0, tip.1 + if hanging { -1 } else { 1 }, tip.2);
             let merged = self.drip_at(&d, beyond) == Some(!hanging);
@@ -97,9 +104,16 @@ impl Server {
                 if d.prop(state, "dripstone_thickness") == Some(Prop::Str(want.to_string())) {
                     continue;
                 }
-                if let Some(next) = d.with_props(state, &[("dripstone_thickness", Prop::Str(want.to_string()))]) {
+                if let Some(next) = d.with_props(
+                    state,
+                    &[("dripstone_thickness", Prop::Str(want.to_string()))],
+                ) {
                     if self.world.set(at.0, at.1, at.2, next) {
-                        self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(at.0, at.1, at.2, next), None);
+                        self.broadcast(
+                            bedrock::ID_UPDATE_BLOCK,
+                            &bedrock::update_block(at.0, at.1, at.2, next),
+                            None,
+                        );
                     }
                 }
             }
@@ -116,13 +130,21 @@ impl Server {
         let up_ok = self.holds_drip(above) || self.drip_at(&d, above) == Some(true);
         let down_ok = self.holds_drip(below) || self.drip_at(&d, below) == Some(false);
         // (face du dessous cliquée : on veut le pendre ; sinon il monte s'il le peut)
-        let hanging = if face == 0 { up_ok || !down_ok } else { !down_ok && up_ok };
+        let hanging = if face == 0 {
+            up_ok || !down_ok
+        } else {
+            !down_ok && up_ok
+        };
         if !(if hanging { up_ok } else { down_ok }) {
             return;
         }
         if let Some(next) = d.with_props(state, &[("hanging", Prop::Int(hanging as i32))]) {
             if next != state && self.world.set(p.0, p.1, p.2, next) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(p.0, p.1, p.2, next), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(p.0, p.1, p.2, next),
+                    None,
+                );
             }
         }
         self.shape_dripstone(p);
@@ -143,25 +165,53 @@ impl Server {
         }
         for p in &column {
             if self.world.set(p.0, p.1, p.2, air) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(p.0, p.1, p.2, air), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(p.0, p.1, p.2, air),
+                    None,
+                );
             }
         }
         // Où elle arrive : le premier bloc plein sous sa pointe
         let tip = *column.last().unwrap_or(&top);
         let mut land = tip.1;
-        while land - 1 > crate::world::MIN_Y && tip.1 - land < 384 && self.replaceable(self.world.get(tip.0, land - 1, tip.2)) {
+        while land - 1 > crate::world::MIN_Y
+            && tip.1 - land < 384
+            && self.replaceable(self.world.get(tip.0, land - 1, tip.2))
+        {
             land -= 1;
         }
         let height = tip.1 - land;
         let damage = stalactite_damage(height);
         let (x0, z0) = (tip.0 as f32, tip.2 as f32);
-        let inside = |p: (f32, f32, f32), feet: f32| p.0 >= x0 - 0.3 && p.0 <= x0 + 1.3 && p.2 >= z0 - 0.3 && p.2 <= z0 + 1.3 && feet >= land as f32 - 0.5 && feet <= tip.1 as f32;
+        let inside = |p: (f32, f32, f32), feet: f32| {
+            p.0 >= x0 - 0.3
+                && p.0 <= x0 + 1.3
+                && p.2 >= z0 - 0.3
+                && p.2 <= z0 + 1.3
+                && feet >= land as f32 - 0.5
+                && feet <= tip.1 as f32
+        };
         if damage > 0.0 {
-            let struck: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.dead.is_none() && inside(c.pos, c.pos.1 - crate::player::EYE_HEIGHT)).map(|(a, _)| *a).collect();
+            let struck: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| {
+                    c.joined
+                        && c.dead.is_none()
+                        && inside(c.pos, c.pos.1 - crate::player::EYE_HEIGHT)
+                })
+                .map(|(a, _)| *a)
+                .collect();
             for a in struck {
                 self.hurt(&a, damage, Cause::Block(contact::Hazard::Stalactite));
             }
-            let mobs: Vec<i64> = self.mobs.iter().filter(|(_, m)| m.dead.is_none() && inside(m.pos, m.pos.1)).map(|(id, _)| *id).collect();
+            let mobs: Vec<i64> = self
+                .mobs
+                .iter()
+                .filter(|(_, m)| m.dead.is_none() && inside(m.pos, m.pos.1))
+                .map(|(id, _)| *id)
+                .collect();
             for id in mobs {
                 self.fall_hurt_mob(id, damage);
             }
@@ -169,9 +219,18 @@ impl Server {
         // Elle se brise en objets là où elle arrive
         let at = (tip.0 as f32 + 0.5, land as f32 + 0.2, tip.2 as f32 + 0.5);
         if let Some(item) = self.item_id("pointed_dripstone") {
-            self.drop_stack(at, (0.0, 0.1, 0.0), inventory::ItemStack::new(item, column.len().min(64) as u8, 0), 10);
+            self.drop_stack(
+                at,
+                (0.0, 0.1, 0.0),
+                inventory::ItemStack::new(item, column.len().min(64) as u8, 0),
+                10,
+            );
         }
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("pointed_dripstone.land", at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("pointed_dripstone.land", at, "", false, -1),
+        );
         for p in &column {
             self.liquid_neighbours(*p);
         }
@@ -181,21 +240,35 @@ impl Server {
 
     /// Le joueur qui retombe en `feet` arrive-t-il sur la pointe d'une stalagmite ?
     pub(super) fn on_stalagmite(&self, feet: (f32, f32, f32)) -> bool {
-        let Some(d) = self.data.as_ref() else { return false };
-        let p = (feet.0.floor() as i32, (feet.1 - 0.1).floor() as i32, feet.2.floor() as i32);
+        let Some(d) = self.data.as_ref() else {
+            return false;
+        };
+        let p = (
+            feet.0.floor() as i32,
+            (feet.1 - 0.1).floor() as i32,
+            feet.2.floor() as i32,
+        );
         let state = self.world.get(p.0, p.1, p.2);
-        d.block_name(state) == Some("minecraft:pointed_dripstone") && d.prop(state, "hanging") == Some(Prop::Int(0)) && d.prop(state, "dripstone_thickness") == Some(Prop::Str("tip".into()))
+        d.block_name(state) == Some("minecraft:pointed_dripstone")
+            && d.prop(state, "hanging") == Some(Prop::Int(0))
+            && d.prop(state, "dripstone_thickness") == Some(Prop::Str("tip".into()))
     }
 
     /// Tirage au hasard sur un spéléothème : la pointe d'une stalactite goutte dans un
     /// chaudron, et la racine d'une stalactite sous un bloc de spéléothème mouillé la fait
     /// pousser.
     pub(super) fn dripstone_tick(&mut self, d: &crate::data::GameData, p: (i32, i32, i32)) {
-        let Some((column, true)) = self.drip_column(d, p) else { return };
+        let Some((column, true)) = self.drip_column(d, p) else {
+            return;
+        };
         let (root, tip) = (column[0], *column.last().unwrap_or(&p));
         let holder = (root.0, root.1 + 1, root.2);
         let fluid = self.world.get(holder.0, holder.1 + 1, holder.2);
-        let fluid = d.block_name(fluid).map(|n| n.trim_start_matches("minecraft:").trim_start_matches("flowing_").to_string());
+        let fluid = d.block_name(fluid).map(|n| {
+            n.trim_start_matches("minecraft:")
+                .trim_start_matches("flowing_")
+                .to_string()
+        });
         // Gouttes : un chaudron sous la pointe se remplit
         if p == tip {
             let chance = match fluid.as_deref() {
@@ -211,18 +284,29 @@ impl Server {
         if p != root || self.mob_rng.below(1000) >= 11 {
             return;
         }
-        if d.block_name(self.world.get(holder.0, holder.1, holder.2)) != Some("minecraft:dripstone_block") || fluid.as_deref() != Some("water") {
+        if d.block_name(self.world.get(holder.0, holder.1, holder.2))
+            != Some("minecraft:dripstone_block")
+            || fluid.as_deref() != Some("water")
+        {
             return;
         }
         let below_tip = (tip.0, tip.1 - 1, tip.2);
-        if column.len() < MAX_GROWTH && crate::world::World::in_bounds(below_tip.1) && self.world.get(below_tip.0, below_tip.1, below_tip.2) == self.world.air {
+        if column.len() < MAX_GROWTH
+            && crate::world::World::in_bounds(below_tip.1)
+            && self.world.get(below_tip.0, below_tip.1, below_tip.2) == self.world.air
+        {
             self.grow_drip(below_tip, true);
             return;
         }
         // Trop longue : une stalagmite pousse sous elle (au plus 10 blocs plus bas)
         let mut y = below_tip.1;
-        while y > below_tip.1 - 10 && crate::world::World::in_bounds(y - 1) && self.world.get(tip.0, y, tip.2) == self.world.air {
-            if self.holds_drip((tip.0, y - 1, tip.2)) || self.drip_at(d, (tip.0, y - 1, tip.2)) == Some(false) {
+        while y > below_tip.1 - 10
+            && crate::world::World::in_bounds(y - 1)
+            && self.world.get(tip.0, y, tip.2) == self.world.air
+        {
+            if self.holds_drip((tip.0, y - 1, tip.2))
+                || self.drip_at(d, (tip.0, y - 1, tip.2)) == Some(false)
+            {
                 self.grow_drip((tip.0, y, tip.2), false);
                 return;
             }
@@ -232,10 +316,24 @@ impl Server {
 
     fn grow_drip(&mut self, at: (i32, i32, i32), hanging: bool) {
         let Some(d) = self.data.clone() else { return };
-        let Some(base) = d.default_state("minecraft:pointed_dripstone") else { return };
-        let Some(state) = d.with_props(base, &[("hanging", Prop::Int(hanging as i32)), ("dripstone_thickness", Prop::Str("tip".into()))]) else { return };
+        let Some(base) = d.default_state("minecraft:pointed_dripstone") else {
+            return;
+        };
+        let Some(state) = d.with_props(
+            base,
+            &[
+                ("hanging", Prop::Int(hanging as i32)),
+                ("dripstone_thickness", Prop::Str("tip".into())),
+            ],
+        ) else {
+            return;
+        };
         if self.world.set(at.0, at.1, at.2, state) {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(at.0, at.1, at.2, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(at.0, at.1, at.2, state),
+                None,
+            );
             self.shape_dripstone(at);
         }
     }
@@ -272,7 +370,13 @@ impl Server {
             if next == level {
                 return;
             }
-            if let Some(full) = d.with_props(state, &[("fill_level", Prop::Int(next)), ("cauldron_liquid", Prop::Str(want.to_string()))]) {
+            if let Some(full) = d.with_props(
+                state,
+                &[
+                    ("fill_level", Prop::Int(next)),
+                    ("cauldron_liquid", Prop::Str(want.to_string())),
+                ],
+            ) {
                 self.change_block(p, full);
             }
             return;
@@ -281,12 +385,36 @@ impl Server {
 
     // --- Colonnes de bulles -------------------------------------------------------------------
 
+    /// Colonne de bulles dans cet état de bloc : Some(true) si elle tire vers le fond (magma),
+    /// Some(false) si elle pousse vers la surface (sable des âmes).
+    pub(super) fn bubble_drag(&self, state: u32) -> Option<bool> {
+        let d = self.data.as_ref()?;
+        if d.block_name(state)? != "minecraft:bubble_column" {
+            return None;
+        }
+        Some(matches!(d.prop(state, "drag_down"), Some(Prop::Int(v)) if v != 0))
+    }
+
     /// Ce changement en `p` peut-il toucher une colonne de bulles ?
     pub(super) fn bubble_relevant(&self, p: (i32, i32, i32)) -> bool {
-        let Some(d) = self.data.as_ref() else { return false };
-        [p, (p.0, p.1 + 1, p.2), (p.0, p.1 - 1, p.2)].iter().any(|q| {
-            crate::world::World::in_bounds(q.1) && matches!(d.block_name(self.world.get(q.0, q.1, q.2)), Some("minecraft:bubble_column" | "minecraft:soul_sand" | "minecraft:magma"))
-        }) || (self.is_water_source(self.world.get(p.0, p.1, p.2)) && crate::world::World::in_bounds(p.1 - 1) && matches!(d.block_name(self.world.get(p.0, p.1 - 1, p.2)), Some("minecraft:soul_sand" | "minecraft:magma")))
+        let Some(d) = self.data.as_ref() else {
+            return false;
+        };
+        [p, (p.0, p.1 + 1, p.2), (p.0, p.1 - 1, p.2)]
+            .iter()
+            .any(|q| {
+                crate::world::World::in_bounds(q.1)
+                    && matches!(
+                        d.block_name(self.world.get(q.0, q.1, q.2)),
+                        Some("minecraft:bubble_column" | "minecraft:soul_sand" | "minecraft:magma")
+                    )
+            })
+            || (self.is_water_source(self.world.get(p.0, p.1, p.2))
+                && crate::world::World::in_bounds(p.1 - 1)
+                && matches!(
+                    d.block_name(self.world.get(p.0, p.1 - 1, p.2)),
+                    Some("minecraft:soul_sand" | "minecraft:magma")
+                ))
     }
 
     /// Un bloc a changé en `p` : les colonnes de bulles qui passent par là sont refaites.
@@ -299,28 +427,39 @@ impl Server {
         // Le pied de la colonne : on descend dans l'eau jusqu'à ce qui la porte
         let mut y = p.1;
         let mut steps = 0;
-        while steps < 384 && crate::world::World::in_bounds(y - 1) && column(self, (p.0, y - 1, p.2)) {
+        while steps < 384
+            && crate::world::World::in_bounds(y - 1)
+            && column(self, (p.0, y - 1, p.2))
+        {
             y -= 1;
             steps += 1;
         }
         if !crate::world::World::in_bounds(y - 1) {
             return;
         }
-        let source = d.block_name(self.world.get(p.0, y - 1, p.2)).map(|n| n.to_string());
+        let source = d
+            .block_name(self.world.get(p.0, y - 1, p.2))
+            .map(|n| n.to_string());
         let drag = match source.as_deref() {
             Some("minecraft:soul_sand") => Some(0),
             Some("minecraft:magma") => Some(1),
             _ => None,
         };
         let water = self.world.generator().blocks.water;
-        let bubble = d.default_state("minecraft:bubble_column").and_then(|b| drag.and_then(|v| d.with_props(b, &[("drag_down", Prop::Int(v))])));
+        let bubble = d
+            .default_state("minecraft:bubble_column")
+            .and_then(|b| drag.and_then(|v| d.with_props(b, &[("drag_down", Prop::Int(v))])));
         // On remonte : de l'eau devient colonne, ou une colonne sans source redevient eau
         let mut steps = 0;
         while steps < 384 && crate::world::World::in_bounds(y) && column(self, (p.0, y, p.2)) {
             let here = self.world.get(p.0, y, p.2);
             let want = bubble.unwrap_or(water);
             if here != want && self.world.set(p.0, y, p.2, want) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(p.0, y, p.2, want), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(p.0, y, p.2, want),
+                    None,
+                );
             }
             y += 1;
             steps += 1;
@@ -334,7 +473,11 @@ mod tests {
 
     #[test]
     fn dripstone_columns_thicken_towards_their_base() {
-        let shape = |len| (0..len).map(|k| thickness(len, k, false)).collect::<Vec<_>>();
+        let shape = |len| {
+            (0..len)
+                .map(|k| thickness(len, k, false))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(shape(1), ["tip"]);
         assert_eq!(shape(2), ["tip", "frustum"]);
         assert_eq!(shape(4), ["tip", "frustum", "middle", "base"]);

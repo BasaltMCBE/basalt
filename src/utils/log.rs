@@ -36,13 +36,19 @@ pub fn init_file() {
                 *slot = Some(f);
             }
         }
-        Err(e) => write(Level::Warn, &format!("Journal sur disque indisponible : {}", e)),
+        Err(e) => write(
+            Level::Warn,
+            &format!("Journal sur disque indisponible : {}", e),
+        ),
     }
 }
 
 /// Écrit un message dans la console et dans le fichier.
 pub fn write(level: Level, msg: &str) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     let secs = (now + utc_offset(now) as i64).rem_euclid(86_400);
     // Heure en gris ; niveau en couleur ; le texte d'un avertissement ou d'une erreur aussi
     // (la ligne dans la langue du serveur, si elle a une traduction ; les relevés de paquets,
@@ -54,16 +60,33 @@ pub fn write(level: Level, msg: &str) {
         // (le retrait d'une ligne d'aide est gardé : la traduction se cherche sans lui)
         let indent = &msg[..msg.len() - msg.trim_start().len()];
         let text = crate::lang::console(msg);
-        translated = if indent.is_empty() || text == msg { text } else { format!("{}{}", indent, text) };
+        translated = if indent.is_empty() || text == msg {
+            text
+        } else {
+            format!("{}{}", indent, text)
+        };
         translated.as_str()
     };
     let english = crate::lang::console_translated();
     let (label, color, text_color) = match level {
         Level::Info => ("INFO", "\x1b[36m", ""),
-        Level::Warn => (if english { "WARNING" } else { "ATTENTION" }, "\x1b[1;33m", "\x1b[33m"),
-        Level::Error => (if english { "ERROR" } else { "ERREUR" }, "\x1b[1;31m", "\x1b[31m"),
+        Level::Warn => (
+            if english { "WARNING" } else { "ATTENTION" },
+            "\x1b[1;33m",
+            "\x1b[33m",
+        ),
+        Level::Error => (
+            if english { "ERROR" } else { "ERREUR" },
+            "\x1b[1;31m",
+            "\x1b[31m",
+        ),
     };
-    let time = format!("[{:02}:{:02}:{:02}]", secs / 3600, secs / 60 % 60, secs % 60);
+    let time = format!(
+        "[{:02}:{:02}:{:02}]",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    );
     // L'écriture (fichier et console) se fait sur un fil à part : un terminal ou un disque
     // lent ne retarde pas le serveur. L'ordre des lignes est conservé.
     let msg = msg.to_string();
@@ -84,7 +107,14 @@ fn emit(time: &str, label: &str, color: &str, text_color: &str, msg: &str) {
         }
     }
     let line = if crate::console::colors() {
-        format!("\x1b[90m{}\x1b[0m {}[{}]\x1b[0m {}{}\x1b[0m", time, color, label, text_color, strip_game_colors(msg))
+        format!(
+            "\x1b[90m{}\x1b[0m {}[{}]\x1b[0m {}{}\x1b[0m",
+            time,
+            color,
+            label,
+            text_color,
+            strip_game_colors(msg)
+        )
     } else {
         format!("{} [{}] {}", time, label, msg)
     };
@@ -167,7 +197,10 @@ fn parse_zone(text: &str) -> Option<i32> {
     };
     let (h, m) = match rest.split_once(':') {
         Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
-        None if rest.len() == 4 => (rest[..2].parse::<i32>().ok()?, rest[2..].parse::<i32>().ok()?),
+        None if rest.len() == 4 => (
+            rest[..2].parse::<i32>().ok()?,
+            rest[2..].parse::<i32>().ok()?,
+        ),
         None => (rest.parse::<i32>().ok()?, 0),
     };
     if !(0..=14).contains(&h) || !(0..60).contains(&m) {
@@ -210,7 +243,15 @@ fn system_offset(_now: i64) -> Option<i32> {
     extern "system" {
         fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
     }
-    let mut info = TimeZoneInformation { bias: 0, standard_name: [0; 32], standard_date: SystemTime16([0; 8]), standard_bias: 0, daylight_name: [0; 32], daylight_date: SystemTime16([0; 8]), daylight_bias: 0 };
+    let mut info = TimeZoneInformation {
+        bias: 0,
+        standard_name: [0; 32],
+        standard_date: SystemTime16([0; 8]),
+        standard_bias: 0,
+        daylight_name: [0; 32],
+        daylight_date: SystemTime16([0; 8]),
+        daylight_bias: 0,
+    };
     // 0 : pas d'heure d'été ; 1 : heure d'hiver ; 2 : heure d'été ; autre : échec
     let state = unsafe { GetTimeZoneInformation(&mut info) };
     let extra = match state {
@@ -236,7 +277,11 @@ fn system_offset(now: i64) -> Option<i32> {
     extern "C" {
         fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     }
-    let mut tm = Tm { fields: [0; 9], gmtoff: 0, zone: std::ptr::null() };
+    let mut tm = Tm {
+        fields: [0; 9],
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
     let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
     ok.then_some(tm.gmtoff as i32)
 }
@@ -265,7 +310,10 @@ mod zone_tests {
 
     #[test]
     fn the_system_offset_is_sane() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
         let off = system_offset(now).unwrap_or(0);
         assert!((-14 * 3600..=14 * 3600).contains(&off));
     }

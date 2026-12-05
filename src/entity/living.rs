@@ -16,18 +16,30 @@ const MIN_HEALTH: f32 = 0.0;
 impl Living {
     /// Créature en pleine santé.
     pub fn new(name_tag: &str, max_health: f32) -> Living {
-        Living { entity: Entity::new(name_tag), health: max_health, max_health }
+        Living {
+            entity: Entity::new(name_tag),
+            health: max_health,
+            max_health,
+        }
     }
 
     /// Vie maximale, de 1 à 1024 ; la vie actuelle ne la dépasse pas.
     pub fn set_max_health(&mut self, value: f32) {
-        self.max_health = if value.is_finite() { value.clamp(1.0, 1024.0) } else { 20.0 };
+        self.max_health = if value.is_finite() {
+            value.clamp(1.0, 1024.0)
+        } else {
+            20.0
+        };
         self.health = self.health.min(self.max_health);
     }
 
     /// Vie, bornée par le maximum.
     pub fn set_health(&mut self, value: f32) {
-        self.health = if value.is_finite() { value.clamp(MIN_HEALTH, self.max_health) } else { self.max_health };
+        self.health = if value.is_finite() {
+            value.clamp(MIN_HEALTH, self.max_health)
+        } else {
+            self.max_health
+        };
     }
 
     /// Soigne d'une quantité positive.

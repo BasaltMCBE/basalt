@@ -63,7 +63,11 @@ impl BlockNames {
         for (key, value) in props {
             wanted.iter_mut().find(|(k, _)| *k == key)?.1 = value;
         }
-        self.states.get(name)?.iter().copied().find(|s| self.props.get(s) == Some(&wanted))
+        self.states
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|s| self.props.get(s) == Some(&wanted))
     }
 }
 
@@ -77,7 +81,13 @@ fn split_spec(spec: &str) -> (&str, Vec<(&str, Prop)>) {
         .split(',')
         .filter_map(|kv| {
             let (k, v) = kv.split_once('=')?;
-            Some((k.trim(), v.trim().parse::<i32>().map(Prop::Int).unwrap_or_else(|_| Prop::Str(v.trim().trim_matches('"').to_string()))))
+            Some((
+                k.trim(),
+                v.trim()
+                    .parse::<i32>()
+                    .map(Prop::Int)
+                    .unwrap_or_else(|_| Prop::Str(v.trim().trim_matches('"').to_string())),
+            ))
         })
         .collect();
     (name, props)
@@ -117,7 +127,10 @@ pub fn gunzip(data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
     let flags = data[3];
     let mut pos = 10;
     if flags & 4 != 0 {
-        let extra = u16::from_le_bytes([*data.get(pos).ok_or("gzip tronqué")?, *data.get(pos + 1).ok_or("gzip tronqué")?]) as usize;
+        let extra = u16::from_le_bytes([
+            *data.get(pos).ok_or("gzip tronqué")?,
+            *data.get(pos + 1).ok_or("gzip tronqué")?,
+        ]) as usize;
         pos += 2 + extra;
     }
     for bit in [8u8, 16] {
@@ -141,7 +154,12 @@ pub fn newest_published(dir: &Path) -> Option<(i32, std::path::PathBuf)> {
     std::fs::read_dir(dir)
         .ok()?
         .flatten()
-        .filter_map(|e| Some((e.file_name().to_string_lossy().parse::<i32>().ok()?, e.path())))
+        .filter_map(|e| {
+            Some((
+                e.file_name().to_string_lossy().parse::<i32>().ok()?,
+                e.path(),
+            ))
+        })
         .filter(|(_, p)| p.join("item_palette.json").is_file() && !p.join("preview").exists())
         .max_by_key(|(proto, _)| *proto)
 }
@@ -166,7 +184,8 @@ fn read_json(dir: &Path, name: &str) -> Result<Value, String> {
 }
 
 fn read_nbt(dir: &Path, name: &str) -> Result<Tag, String> {
-    let raw = gunzip(&read_file(dir, name)?, 64 * 1024 * 1024).map_err(|e| format!("{} : {}", name, e))?;
+    let raw = gunzip(&read_file(dir, name)?, 64 * 1024 * 1024)
+        .map_err(|e| format!("{} : {}", name, e))?;
     nbt::read_be(&raw).ok_or_else(|| format!("{} : NBT illisible", name))
 }
 
@@ -184,25 +203,41 @@ impl GameData {
     pub fn load(dir: &Path) -> Result<GameData, String> {
         // --- objets ---
         let palette = read_json(dir, "item_palette.json")?;
-        let list = palette.get("items").and_then(|v| v.as_arr()).ok_or("item_palette.json : liste « items » absente")?;
+        let list = palette
+            .get("items")
+            .and_then(|v| v.as_arr())
+            .ok_or("item_palette.json : liste « items » absente")?;
         let components = read_nbt(dir, "item_components.nbt").ok();
         // Les tailles de pile que le jeu donne (les règles du serveur servent pour le reste)
         if let Some(Tag::Compound(all)) = components.as_ref() {
             crate::item::set_game_stack_sizes(all.iter().filter_map(|(name, c)| {
-                let size = c.get("components")?.get("item_properties")?.get("max_stack_size")?.as_int()?;
+                let size = c
+                    .get("components")?
+                    .get("item_properties")?
+                    .get("max_stack_size")?
+                    .as_int()?;
                 (1..=64).contains(&size).then(|| (name.clone(), size as u8))
             }));
         }
         let mut items = Vec::with_capacity(list.len());
         for entry in list {
-            let name = entry.get("name").and_then(|v| v.as_str()).ok_or("item_palette.json : objet sans nom")?;
+            let name = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or("item_palette.json : objet sans nom")?;
             let id = num(entry.get("id")).ok_or("item_palette.json : objet sans identifiant")?;
             if !(-32768.0..=32767.0).contains(&id) {
-                return Err(format!("item_palette.json : identifiant hors limites pour {}", name));
+                return Err(format!(
+                    "item_palette.json : identifiant hors limites pour {}",
+                    name
+                ));
             }
             let based = matches!(entry.get("component_based"), Some(Value::Bool(true)));
             let comp = if based {
-                components.as_ref().and_then(|c| c.get(name)).map(nbt::write_network)
+                components
+                    .as_ref()
+                    .and_then(|c| c.get(name))
+                    .map(nbt::write_network)
             } else {
                 None
             };
@@ -213,18 +248,31 @@ impl GameData {
                 components: comp,
             });
         }
-        let item_by_name = items.iter().enumerate().map(|(i, it)| (it.name.clone(), i)).collect();
+        let item_by_name = items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.name.clone(), i))
+            .collect();
         let item_by_id = items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
 
         // --- blocs ---
         let blocks = read_nbt(dir, "block_palette.nbt")?;
-        let list = blocks.get("blocks").and_then(|t| t.as_list()).ok_or("block_palette.nbt : liste « blocks » absente")?;
+        let list = blocks
+            .get("blocks")
+            .and_then(|t| t.as_list())
+            .ok_or("block_palette.nbt : liste « blocks » absente")?;
         let mut block_states: HashMap<String, Vec<u32>> = HashMap::new();
         let mut block_names = HashMap::with_capacity(list.len());
         let mut state_props: HashMap<u32, Vec<(String, Prop)>> = HashMap::new();
         for entry in list {
-            let name = entry.get("name").and_then(|t| t.as_str()).ok_or("block_palette.nbt : bloc sans nom")?;
-            let id = entry.get("network_id").and_then(|t| t.as_int()).ok_or("block_palette.nbt : bloc sans identifiant")? as u32;
+            let name = entry
+                .get("name")
+                .and_then(|t| t.as_str())
+                .ok_or("block_palette.nbt : bloc sans nom")?;
+            let id = entry
+                .get("network_id")
+                .and_then(|t| t.as_int())
+                .ok_or("block_palette.nbt : bloc sans identifiant")? as u32;
             block_states.entry(name.to_string()).or_default().push(id);
             block_names.insert(id, name.to_string());
             if let Some(Tag::Compound(states)) = entry.get("states") {
@@ -247,7 +295,9 @@ impl GameData {
         if let Ok(Value::Obj(pairs)) = read_json(dir, "block_id_to_item_id_map.json") {
             for (block, item) in pairs {
                 if let Value::Str(item) = item {
-                    item_to_block.entry(item.clone()).or_insert_with(|| block.clone());
+                    item_to_block
+                        .entry(item.clone())
+                        .or_insert_with(|| block.clone());
                     block_to_item.insert(block, item);
                 }
             }
@@ -260,7 +310,11 @@ impl GameData {
             for (block, props) in pairs {
                 if let Some(h) = num(props.get("hardness")) {
                     hardness.insert(block.clone(), h as f32);
-                    let get = |key: &str, default: f64| num(props.get(key)).filter(|v| v.is_finite()).unwrap_or(default);
+                    let get = |key: &str, default: f64| {
+                        num(props.get(key))
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(default)
+                    };
                     block_props.insert(
                         block,
                         crate::block::BlockProps {
@@ -276,10 +330,14 @@ impl GameData {
             }
         }
 
-        let entity_identifiers = read_nbt(dir, "entity_identifiers.nbt").ok().map(|t| nbt::write_network(&t));
+        let entity_identifiers = read_nbt(dir, "entity_identifiers.nbt")
+            .ok()
+            .map(|t| nbt::write_network(&t));
 
         // --- recettes ---
-        let recipes = read_json(dir, "recipes.json").map(|doc| Recipes::parse(&doc)).unwrap_or_default();
+        let recipes = read_json(dir, "recipes.json")
+            .map(|doc| Recipes::parse(&doc))
+            .unwrap_or_default();
 
         Ok(GameData {
             recipes,
@@ -323,7 +381,11 @@ impl GameData {
 
     /// Objet par son nom, avec ou sans le préfixe « minecraft: ».
     pub fn item(&self, name: &str) -> Option<&ItemDef> {
-        let full = if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
+        let full = if name.contains(':') {
+            name.to_string()
+        } else {
+            format!("minecraft:{}", name)
+        };
         self.item_by_name.get(&full).map(|i| &self.items[*i])
     }
 
@@ -345,7 +407,13 @@ impl GameData {
 
     /// Ajoute un bloc créé par un plugin : ses états (le premier est celui par défaut), ses
     /// propriétés, et l'objet du même nom qui le pose.
-    pub fn add_block(&mut self, name: &str, states: &[u32], props: crate::block::BlockProps, item_id: i16) {
+    pub fn add_block(
+        &mut self,
+        name: &str,
+        states: &[u32],
+        props: crate::block::BlockProps,
+        item_id: i16,
+    ) {
         if let Some(old) = self.block_states.insert(name.to_string(), states.to_vec()) {
             for s in old {
                 self.block_names.remove(&s);
@@ -356,7 +424,12 @@ impl GameData {
         }
         self.hardness.insert(name.to_string(), props.hardness);
         self.props.insert(name.to_string(), props);
-        self.add_item(ItemDef { name: name.to_string(), id: item_id, version: 2, components: None });
+        self.add_item(ItemDef {
+            name: name.to_string(),
+            id: item_id,
+            version: 2,
+            components: None,
+        });
     }
 
     /// Retire des blocs créés par les plugins, avec leurs objets.
@@ -369,15 +442,35 @@ impl GameData {
             self.props.remove(name);
         }
         self.items.retain(|i| !names.contains(&i.name));
-        self.item_by_name = self.items.iter().enumerate().map(|(i, it)| (it.name.clone(), i)).collect();
-        self.item_by_id = self.items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
+        self.item_by_name = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.name.clone(), i))
+            .collect();
+        self.item_by_id = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.id, i))
+            .collect();
     }
 
     /// Retire les objets créés par les plugins (identifiants à partir de `from`).
     pub fn remove_items_from(&mut self, from: i16) {
         self.items.retain(|i| i.id < from);
-        self.item_by_name = self.items.iter().enumerate().map(|(i, it)| (it.name.clone(), i)).collect();
-        self.item_by_id = self.items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
+        self.item_by_name = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.name.clone(), i))
+            .collect();
+        self.item_by_id = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.id, i))
+            .collect();
     }
 
     /// Objet d'après son identifiant numérique.
@@ -387,17 +480,26 @@ impl GameData {
 
     /// Identifiant réseau de l'état par défaut d'un bloc.
     pub fn default_state(&self, block: &str) -> Option<u32> {
-        self.block_states.get(block).and_then(|s| s.first().copied())
+        self.block_states
+            .get(block)
+            .and_then(|s| s.first().copied())
     }
 
     /// Valeur d'une propriété de cet état de bloc.
     pub fn prop(&self, state: u32, key: &str) -> Option<Prop> {
-        self.state_props.get(&state)?.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        self.state_props
+            .get(&state)?
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
     }
 
     /// Noms des propriétés de cet état de bloc.
     pub fn prop_keys(&self, state: u32) -> Vec<String> {
-        self.state_props.get(&state).map(|p| p.iter().map(|(k, _)| k.clone()).collect()).unwrap_or_default()
+        self.state_props
+            .get(&state)
+            .map(|p| p.iter().map(|(k, _)| k.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Le même bloc avec quelques propriétés changées (porte ouverte, bûche couchée…).
@@ -408,7 +510,11 @@ impl GameData {
         for (key, value) in changes {
             wanted.iter_mut().find(|(k, _)| k == key)?.1 = value.clone();
         }
-        self.block_states.get(name)?.iter().copied().find(|s| self.state_props.get(s) == Some(&wanted))
+        self.block_states
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|s| self.state_props.get(s) == Some(&wanted))
     }
 
     /// L'état d'un autre bloc (`minecraft:stripped_oak_log`…) qui garde les propriétés que
@@ -439,7 +545,11 @@ impl GameData {
     pub fn block_names_for_plugins(&self) -> BlockNames {
         BlockNames {
             names: self.block_names.clone(),
-            defaults: self.block_states.iter().filter_map(|(n, s)| s.first().map(|d| (n.clone(), *d))).collect(),
+            defaults: self
+                .block_states
+                .iter()
+                .filter_map(|(n, s)| s.first().map(|d| (n.clone(), *d)))
+                .collect(),
             states: self.block_states.clone(),
             props: self.state_props.clone(),
         }
@@ -447,7 +557,10 @@ impl GameData {
 
     /// Tous les blocs : (nom, nombre d'états, état par défaut).
     pub fn block_list(&self) -> Vec<(&str, usize, u32)> {
-        self.block_states.iter().filter_map(|(n, s)| s.first().map(|d| (n.as_str(), s.len(), *d))).collect()
+        self.block_states
+            .iter()
+            .filter_map(|(n, s)| s.first().map(|d| (n.as_str(), s.len(), *d)))
+            .collect()
     }
 
     /// Nom du bloc d'un état (« minecraft:stone »).
@@ -458,7 +571,11 @@ impl GameData {
     /// Bloc posé par un objet (identifiant réseau de son état par défaut), s'il en pose un.
     pub fn block_for_item(&self, id: i16) -> Option<u32> {
         let item = self.item_by_id(id)?;
-        let block = self.item_to_block.get(&item.name).map(|s| s.as_str()).unwrap_or(item.name.as_str());
+        let block = self
+            .item_to_block
+            .get(&item.name)
+            .map(|s| s.as_str())
+            .unwrap_or(item.name.as_str());
         // Objets dont le bloc porte un autre nom (la canne à sucre pose des « reeds »)
         self.default_state(block).or_else(|| {
             let other = match item.name.trim_start_matches("minecraft:") {
@@ -479,7 +596,10 @@ impl GameData {
                 "oak_sign" => "standing_sign",
                 "dark_oak_sign" => "darkoak_standing_sign",
                 other if other.ends_with("_sign") && !other.ends_with("_hanging_sign") => {
-                    return self.default_state(&format!("minecraft:{}_standing_sign", other.trim_end_matches("_sign")));
+                    return self.default_state(&format!(
+                        "minecraft:{}_standing_sign",
+                        other.trim_end_matches("_sign")
+                    ));
                 }
                 "glow_berries" => "cave_vines",
                 "cocoa_beans" => "cocoa",
@@ -499,33 +619,56 @@ impl GameData {
         let dropped = match short {
             "grass_block" | "grass_path" | "farmland" | "mycelium" | "podzol" => "minecraft:dirt",
             "stone" => "minecraft:cobblestone",
-            "bedrock" | "air" | "fire" | "water" | "lava" | "flowing_water" | "flowing_lava" => return None,
+            "bedrock" | "air" | "fire" | "water" | "lava" | "flowing_water" | "flowing_lava" => {
+                return None
+            }
             "standing_banner" | "wall_banner" => "minecraft:banner",
             "standing_sign" | "wall_sign" => "minecraft:oak_sign",
             "darkoak_standing_sign" | "darkoak_wall_sign" => "minecraft:dark_oak_sign",
-            n if n.ends_with("_standing_sign") || (n.ends_with("_wall_sign") && !n.ends_with("hanging_sign")) => {
-                let wood = n.trim_end_matches("_standing_sign").trim_end_matches("_wall_sign");
+            n if n.ends_with("_standing_sign")
+                || (n.ends_with("_wall_sign") && !n.ends_with("hanging_sign")) =>
+            {
+                let wood = n
+                    .trim_end_matches("_standing_sign")
+                    .trim_end_matches("_wall_sign");
                 return self.item(&format!("{}_sign", wood)).map(|i| i.id);
             }
             // (un four allumé rend un four)
             "lit_furnace" => "minecraft:furnace",
             "lit_blast_furnace" => "minecraft:blast_furnace",
             "lit_smoker" => "minecraft:smoker",
-            _ if short.ends_with("glass") || short.ends_with("glass_pane") || short.ends_with("leaves") => return None,
-            _ => self.block_to_item.get(name).map(|s| s.as_str()).unwrap_or(name),
+            _ if short.ends_with("glass")
+                || short.ends_with("glass_pane")
+                || short.ends_with("leaves") =>
+            {
+                return None
+            }
+            _ => self
+                .block_to_item
+                .get(name)
+                .map(|s| s.as_str())
+                .unwrap_or(name),
         };
         self.item(dropped).map(|i| i.id)
     }
 
     /// Objet correspondant à un bloc d'après son nom (le nom de l'objet diffère parfois).
     pub fn item_for_block_name(&self, name: &str) -> Option<i16> {
-        let item = self.block_to_item.get(name).map(|s| s.as_str()).unwrap_or(name);
+        let item = self
+            .block_to_item
+            .get(name)
+            .map(|s| s.as_str())
+            .unwrap_or(name);
         self.item(item).map(|i| i.id)
     }
 
     /// Registre de tous les blocs du jeu, avec leurs propriétés.
     pub fn block_registry(&self) -> crate::block::BlockRegistry {
-        crate::block::BlockRegistry::new(self.props.iter().map(|(name, props)| (name.clone(), *props)))
+        crate::block::BlockRegistry::new(
+            self.props
+                .iter()
+                .map(|(name, props)| (name.clone(), *props)),
+        )
     }
 
     /// Propriétés physiques d'un bloc (lumière émise, opacité…), par son nom complet.
@@ -554,9 +697,19 @@ mod tests {
         assert_eq!(d.item("stone").map(|i| i.id), Some(1));
         assert_eq!(d.item("minecraft:diamond_pickaxe").map(|i| i.id), Some(320));
         // l'identifiant réseau du fichier est bien le hachage que le serveur calcule
-        assert_eq!(d.default_state("minecraft:stone"), Some(crate::bedrock::block_hash("minecraft:stone")));
-        assert_eq!(d.block_name(crate::bedrock::block_hash("minecraft:air")), Some("minecraft:air"));
-        assert!(d.entity_identifiers.as_ref().map(|e| e.len() > 1000).unwrap_or(false));
+        assert_eq!(
+            d.default_state("minecraft:stone"),
+            Some(crate::bedrock::block_hash("minecraft:stone"))
+        );
+        assert_eq!(
+            d.block_name(crate::bedrock::block_hash("minecraft:air")),
+            Some("minecraft:air")
+        );
+        assert!(d
+            .entity_identifiers
+            .as_ref()
+            .map(|e| e.len() > 1000)
+            .unwrap_or(false));
         assert!(d.items.iter().filter(|i| i.components.is_some()).count() > 50);
     }
 
@@ -567,21 +720,50 @@ mod tests {
     fn stack_sizes_follow_the_game() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let components = read_nbt(&dir, "item_components.nbt").expect("item_components.nbt");
-        let Tag::Compound(all) = &components else { panic!("item_components.nbt : racine inattendue") };
+        let Tag::Compound(all) = &components else {
+            panic!("item_components.nbt : racine inattendue")
+        };
         let _ = data();
         let mut faux = Vec::new();
         for (name, c) in all {
-            let Some(size) = c.get("components").and_then(|c| c.get("item_properties")).and_then(|p| p.get("max_stack_size")).and_then(|s| s.as_int()) else { continue };
+            let Some(size) = c
+                .get("components")
+                .and_then(|c| c.get("item_properties"))
+                .and_then(|p| p.get("max_stack_size"))
+                .and_then(|s| s.as_int())
+            else {
+                continue;
+            };
             let short = name.strip_prefix("minecraft:").unwrap_or(name);
-            assert_eq!(crate::item::VanillaItems::get(name).max_stack_size() as i32, size, "{} : taille de pile du jeu non suivie", name);
+            assert_eq!(
+                crate::item::VanillaItems::get(name).max_stack_size() as i32,
+                size,
+                "{} : taille de pile du jeu non suivie",
+                name
+            );
             if crate::item::stack_rule(short) as i32 != size {
-                faux.push(format!("{} ({} dans le jeu, {} par les règles)", short, size, crate::item::stack_rule(short)));
+                faux.push(format!(
+                    "{} ({} dans le jeu, {} par les règles)",
+                    short,
+                    size,
+                    crate::item::stack_rule(short)
+                ));
             }
         }
-        assert!(faux.is_empty(), "règles de taille de pile à corriger : {}", faux.join(", "));
-        assert_eq!(crate::item::VanillaItems::get("wind_charge").max_stack_size(), 64);
+        assert!(
+            faux.is_empty(),
+            "règles de taille de pile à corriger : {}",
+            faux.join(", ")
+        );
+        assert_eq!(
+            crate::item::VanillaItems::get("wind_charge").max_stack_size(),
+            64
+        );
         assert_eq!(crate::item::VanillaItems::get("bundle").max_stack_size(), 1);
-        assert_eq!(crate::item::VanillaItems::get("iron_spear").max_stack_size(), 1);
+        assert_eq!(
+            crate::item::VanillaItems::get("iron_spear").max_stack_size(),
+            1
+        );
     }
 
     #[test]
@@ -592,16 +774,35 @@ mod tests {
         assert_eq!(d.block_for_item(1), Some(stone));
         assert_eq!(d.drop_for_block(grass), d.item("dirt").map(|i| i.id));
         assert_eq!(d.drop_for_block(stone), d.item("cobblestone").map(|i| i.id));
-        assert_eq!(d.drop_for_block(d.default_state("minecraft:glass").unwrap()), None);
+        assert_eq!(
+            d.drop_for_block(d.default_state("minecraft:glass").unwrap()),
+            None
+        );
         // un four allumé, tourné à l'est, existe et rend un four éteint
         for base in ["furnace", "blast_furnace", "smoker"] {
-            let lit = d.state_from_spec(&format!("minecraft:lit_{}[minecraft:cardinal_direction=east]", base)).expect(base);
-            assert_eq!(d.prop(lit, "minecraft:cardinal_direction"), Some(Prop::Str("east".into())));
-            assert_eq!(d.drop_for_block(lit), d.item(base).map(|i| i.id), "{}", base);
+            let lit = d
+                .state_from_spec(&format!(
+                    "minecraft:lit_{}[minecraft:cardinal_direction=east]",
+                    base
+                ))
+                .expect(base);
+            assert_eq!(
+                d.prop(lit, "minecraft:cardinal_direction"),
+                Some(Prop::Str("east".into()))
+            );
+            assert_eq!(
+                d.drop_for_block(lit),
+                d.item(base).map(|i| i.id),
+                "{}",
+                base
+            );
         }
         // une porte : le bloc et l'objet portent des noms différents
         let door = d.item("acacia_door").unwrap().id;
-        assert_eq!(d.block_name(d.block_for_item(door).unwrap()), Some("minecraft:acacia_door"));
+        assert_eq!(
+            d.block_name(d.block_for_item(door).unwrap()),
+            Some("minecraft:acacia_door")
+        );
         // un objet qui n'est pas un bloc ne pose rien
         assert_eq!(d.block_for_item(d.item("stick").unwrap().id), None);
         assert!(d.hardness(stone).unwrap() > 1.0);
@@ -632,6 +833,10 @@ mod tests {
     #[test]
     fn gzip_errors_are_reported() {
         assert!(gunzip(&[1, 2, 3], 100).is_err());
-        assert!(gunzip(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8], 100).is_err());
+        assert!(gunzip(
+            &[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+            100
+        )
+        .is_err());
     }
 }

@@ -62,14 +62,26 @@ pub struct LocalServer {
 impl LocalServer {
     /// Transport fermé : c'est le cas normal, hors des tests.
     pub fn off() -> LocalServer {
-        LocalServer { listener: None, conns: HashMap::new(), max_sessions: 0, traffic: Traffic::default(), status: String::new() }
+        LocalServer {
+            listener: None,
+            conns: HashMap::new(),
+            max_sessions: 0,
+            traffic: Traffic::default(),
+            status: String::new(),
+        }
     }
 
     /// Ouvre le transport de test sur un port libre de cette machine.
     pub fn bind_local(max_sessions: usize) -> std::io::Result<LocalServer> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
-        Ok(LocalServer { listener: Some(listener), conns: HashMap::new(), max_sessions, traffic: Traffic::default(), status: String::new() })
+        Ok(LocalServer {
+            listener: Some(listener),
+            conns: HashMap::new(),
+            max_sessions,
+            traffic: Traffic::default(),
+            status: String::new(),
+        })
     }
 
     /// Adresse d'écoute, si le transport est ouvert.
@@ -94,11 +106,24 @@ impl LocalServer {
                 match listener.accept() {
                     Ok((stream, addr)) => {
                         // Cette machine seulement, et pas au-delà du nombre de places
-                        if !addr.ip().is_loopback() || self.conns.len() >= self.max_sessions || stream.set_nonblocking(true).is_err() {
+                        if !addr.ip().is_loopback()
+                            || self.conns.len() >= self.max_sessions
+                            || stream.set_nonblocking(true).is_err()
+                        {
                             continue;
                         }
                         let _ = stream.set_nodelay(true);
-                        self.conns.insert(addr, Conn { stream, inbuf: Vec::new(), outbuf: Vec::new(), max_packet: MAX_PACKET_LOGIN, close_at: None, aborted: None });
+                        self.conns.insert(
+                            addr,
+                            Conn {
+                                stream,
+                                inbuf: Vec::new(),
+                                outbuf: Vec::new(),
+                                max_packet: MAX_PACKET_LOGIN,
+                                close_at: None,
+                                aborted: None,
+                            },
+                        );
                         events.push(NetEvent::Connected(addr));
                     }
                     Err(_) => break,
@@ -144,7 +169,12 @@ impl LocalServer {
             let mut at = 0;
             let mut fault = None;
             while c.inbuf.len() - at >= 4 {
-                let len = u32::from_le_bytes([c.inbuf[at], c.inbuf[at + 1], c.inbuf[at + 2], c.inbuf[at + 3]]) as usize;
+                let len = u32::from_le_bytes([
+                    c.inbuf[at],
+                    c.inbuf[at + 1],
+                    c.inbuf[at + 2],
+                    c.inbuf[at + 3],
+                ]) as usize;
                 if len == 0 || len > c.max_packet {
                     fault = Some("paquet trop gros");
                     break;
@@ -160,7 +190,8 @@ impl LocalServer {
                     // Demande d'état : réponse immédiate, sans passer par le serveur
                     let mut reply = vec![0x1c];
                     reply.extend_from_slice(self.status.as_bytes());
-                    c.outbuf.extend_from_slice(&(reply.len() as u32).to_le_bytes());
+                    c.outbuf
+                        .extend_from_slice(&(reply.len() as u32).to_le_bytes());
                     c.outbuf.extend_from_slice(&reply);
                 } else {
                     events.push(NetEvent::Packet(*addr, message));
@@ -189,7 +220,8 @@ impl LocalServer {
     /// Met un message en attente d'envoi (il part au prochain `flush`).
     pub fn send(&mut self, addr: &SocketAddr, payload: &[u8]) {
         if let Some(c) = self.conns.get_mut(addr) {
-            c.outbuf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            c.outbuf
+                .extend_from_slice(&(payload.len() as u32).to_le_bytes());
             c.outbuf.extend_from_slice(payload);
             self.traffic.datagrams_out += 1;
             self.traffic.bytes_out += payload.len() as u64;
@@ -259,7 +291,10 @@ impl LocalClient {
     pub fn connect(server: SocketAddr) -> std::io::Result<LocalClient> {
         let stream = TcpStream::connect(server)?;
         let _ = stream.set_nodelay(true);
-        Ok(LocalClient { stream, pending: Vec::new() })
+        Ok(LocalClient {
+            stream,
+            pending: Vec::new(),
+        })
     }
 
     /// Envoie un message (un lot avec son octet 0xfe, ou la demande d'état 0x01).
@@ -282,7 +317,12 @@ impl LocalClient {
         let mut chunk = [0u8; 16 * 1024];
         loop {
             if self.pending.len() >= 4 {
-                let len = u32::from_le_bytes([self.pending[0], self.pending[1], self.pending[2], self.pending[3]]) as usize;
+                let len = u32::from_le_bytes([
+                    self.pending[0],
+                    self.pending[1],
+                    self.pending[2],
+                    self.pending[3],
+                ]) as usize;
                 if self.pending.len() >= 4 + len {
                     let message = self.pending[4..4 + len].to_vec();
                     self.pending.drain(..4 + len);
@@ -293,11 +333,16 @@ impl LocalClient {
             if left.is_zero() {
                 return Ok(None);
             }
-            self.stream.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+            self.stream
+                .set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
             match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
                 Ok(n) => self.pending.extend_from_slice(&chunk[..n]),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) => {}
                 Err(e) => return Err(e),
             }
         }
@@ -337,11 +382,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(got.as_deref(), Some(&big[..]));
-        assert_eq!(client.recv(Duration::from_secs(2)).unwrap().unwrap(), b"\x1cMCPE;essai".to_vec());
+        assert_eq!(
+            client.recv(Duration::from_secs(2)).unwrap().unwrap(),
+            b"\x1cMCPE;essai".to_vec()
+        );
         // Du serveur vers le joueur
         server.send(&peer.unwrap(), &[0xfe, 1, 2, 3]);
         server.flush();
-        assert_eq!(client.recv(Duration::from_secs(2)).unwrap().unwrap(), vec![0xfe, 1, 2, 3]);
+        assert_eq!(
+            client.recv(Duration::from_secs(2)).unwrap().unwrap(),
+            vec![0xfe, 1, 2, 3]
+        );
         // Une longueur absurde ferme la liaison, avec sa raison
         client.send_raw(&[0xff, 0xff, 0xff, 0x7f, 0]).unwrap();
         let mut reason = None;

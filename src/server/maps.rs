@@ -52,18 +52,28 @@ impl Server {
     /// Clic dans le vide avec une carte vierge : elle devient une carte de l'endroit. Vrai si
     /// l'objet tenu était une carte vierge.
     pub(super) fn use_empty_map(&mut self, addr: &SocketAddr) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         let held = self.held_name(c);
         if held != "empty_map" && held != "map" {
             return false;
         }
         let (pos, survival) = (c.pos, c.mode.takes_damage());
-        let Some(filled) = self.item_id("filled_map") else { return true };
+        let Some(filled) = self.item_id("filled_map") else {
+            return true;
+        };
         if self.maps.len() >= MAX_MAPS {
             return true;
         }
         let id = self.maps.keys().max().copied().unwrap_or(0) + 1;
-        self.maps.insert(id, MapInfo { centre: map_centre(pos.0.floor() as i32, pos.2.floor() as i32, 0), scale: 0 });
+        self.maps.insert(
+            id,
+            MapInfo {
+                centre: map_centre(pos.0.floor() as i32, pos.2.floor() as i32, 0),
+                scale: 0,
+            },
+        );
         self.maps_dirty = true;
         let mut map = inventory::ItemStack::new(filled, 1, 0);
         map.label = crate::item::label::with_map(0, id);
@@ -82,8 +92,16 @@ impl Server {
     /// un pixel tous les 2^échelle blocs, ombré selon la pente vers le nord.
     pub(super) fn draw_map(&self, centre: (i32, i32), scale: u8) -> Vec<u32> {
         let mut pixels = vec![0u32; (SIDE * SIDE) as usize];
-        let Some(data) = self.data.clone() else { return pixels };
-        let real = self.map_colours.lock().ok().and_then(|g| g.clone()).map(|l| l.colours.clone()).unwrap_or_default();
+        let Some(data) = self.data.clone() else {
+            return pixels;
+        };
+        let real = self
+            .map_colours
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|l| l.colours.clone())
+            .unwrap_or_default();
         let view = self.world.view();
         let step = 1i32 << scale.min(4);
         let half = SIDE * step / 2;
@@ -94,14 +112,21 @@ impl Server {
         for pz in 0..SIDE {
             for px in 0..SIDE {
                 let (bx, bz) = (x0 + px * step, z0 + pz * step);
-                let column = chunks.entry((bx >> 4, bz >> 4)).or_insert_with(|| view.surface(bx >> 4, bz >> 4));
-                let Some((state, y)) = column.as_ref().and_then(|c| c.get(((bz & 15) * 16 + (bx & 15)) as usize).copied()) else {
+                let column = chunks
+                    .entry((bx >> 4, bz >> 4))
+                    .or_insert_with(|| view.surface(bx >> 4, bz >> 4));
+                let Some((state, y)) = column
+                    .as_ref()
+                    .and_then(|c| c.get(((bz & 15) * 16 + (bx & 15)) as usize).copied())
+                else {
                     above[px as usize] = None;
                     continue;
                 };
                 let base = *colours.entry(state).or_insert_with(|| {
                     let name = data.block_name(state).unwrap_or("");
-                    real.get(name.trim_start_matches("minecraft:")).copied().unwrap_or_else(|| map::colour(name))
+                    real.get(name.trim_start_matches("minecraft:"))
+                        .copied()
+                        .unwrap_or_else(|| map::colour(name))
                 });
                 let shade: u32 = match above[px as usize] {
                     Some(n) if y > n => 114,
@@ -110,14 +135,17 @@ impl Server {
                 };
                 above[px as usize] = Some(y);
                 let c = base.map(|v| (v as u32 * shade / 100).min(255));
-                pixels[(pz * SIDE + px) as usize] = c[0] | (c[1] << 8) | (c[2] << 16) | (0xff << 24);
+                pixels[(pz * SIDE + px) as usize] =
+                    c[0] | (c[1] << 8) | (c[2] << 16) | (0xff << 24);
             }
         }
         pixels
     }
 
     pub(super) fn send_map(&mut self, addr: &SocketAddr, id: i64) {
-        let Some(m) = self.maps.get(&id).copied() else { return };
+        let Some(m) = self.maps.get(&id).copied() else {
+            return;
+        };
         // (une carte verrouillée garde le dessin d'alors : celui qui est gardé)
         let pixels = match self.map_locked.get(&id) {
             Some(p) => p.clone(),
@@ -129,7 +157,9 @@ impl Server {
     /// Le jeu demande le contenu d'une carte.
     pub(super) fn on_map_request(&mut self, addr: &SocketAddr, body: &[u8]) {
         let mut p = 0;
-        let Some(raw) = bedrock::read_varu64(body, &mut p) else { return };
+        let Some(raw) = bedrock::read_varu64(body, &mut p) else {
+            return;
+        };
         // (entier signé en zigzag)
         let id = ((raw >> 1) as i64) ^ -((raw & 1) as i64);
         self.send_map(addr, id);
@@ -140,7 +170,12 @@ impl Server {
         if self.maps.is_empty() || self.tick % 100 != 50 {
             return;
         }
-        let holders: Vec<(SocketAddr, i64)> = self.clients.iter().filter(|(_, c)| c.joined).filter_map(|(a, c)| crate::item::label::map(c.inv.held().label).map(|m| (*a, m))).collect();
+        let holders: Vec<(SocketAddr, i64)> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined)
+            .filter_map(|(a, c)| crate::item::label::map(c.inv.held().label).map(|m| (*a, m)))
+            .collect();
         for (addr, id) in holders {
             self.send_map(&addr, id);
         }
@@ -151,7 +186,20 @@ impl Server {
         if !std::mem::take(&mut self.maps_dirty) {
             return;
         }
-        let text: String = self.maps.iter().map(|(id, m)| format!("{} {} {} {} {}\n", id, m.centre.0, m.centre.1, m.scale, self.map_locked.contains_key(id) as u8)).collect();
+        let text: String = self
+            .maps
+            .iter()
+            .map(|(id, m)| {
+                format!(
+                    "{} {} {} {} {}\n",
+                    id,
+                    m.centre.0,
+                    m.centre.1,
+                    m.scale,
+                    self.map_locked.contains_key(id) as u8
+                )
+            })
+            .collect();
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("maps.txt");
         if let Err(e) = std::fs::write(&path, text) {
             warn!("{} : {}", path.display(), e);
@@ -159,16 +207,29 @@ impl Server {
     }
 
     pub(super) fn load_maps(&mut self) {
-        let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("maps.txt")) else { return };
+        let Ok(text) =
+            std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("maps.txt"))
+        else {
+            return;
+        };
         let mut locked_ids = Vec::new();
         for line in text.lines().take(MAX_MAPS) {
-            let n: Vec<i64> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            let n: Vec<i64> = line
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect();
             let (id, x, z, scale, locked) = match n[..] {
                 [id, x, z] => (id, x, z, 0, 0),
                 [id, x, z, s, l] => (id, x, z, s.clamp(0, 4), l),
                 _ => continue,
             };
-            self.maps.insert(id, MapInfo { centre: (x as i32, z as i32), scale: scale as u8 });
+            self.maps.insert(
+                id,
+                MapInfo {
+                    centre: (x as i32, z as i32),
+                    scale: scale as u8,
+                },
+            );
             if locked != 0 {
                 locked_ids.push(id);
             }

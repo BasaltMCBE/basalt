@@ -45,33 +45,53 @@ impl Updates {
     /// Lance une vérification des plugins (nom, version installée), si aucune n'est en cours.
     pub fn check(&self, plugins: Vec<(String, String)>) {
         {
-            let Ok(mut running) = self.running.lock() else { return };
+            let Ok(mut running) = self.running.lock() else {
+                return;
+            };
             if *running {
                 return;
             }
             *running = true;
         }
         let (found, running) = (self.found.clone(), self.running.clone());
-        let spawned = std::thread::Builder::new().name("plugin-updates".into()).spawn(move || {
-            let mut updates = Vec::new();
-            for (name, installed) in plugins {
-                // (un plugin absent du catalogue, ou le site injoignable : rien à signaler)
-                let Some(latest) = latest_version(&name) else { continue };
-                if newer(&latest, &installed) {
-                    updates.push(Update { url: format!("{}/plugins.html?nom={}", CATALOGUE, name), name, installed, latest });
+        let spawned = std::thread::Builder::new()
+            .name("plugin-updates".into())
+            .spawn(move || {
+                let mut updates = Vec::new();
+                for (name, installed) in plugins {
+                    // (un plugin absent du catalogue, ou le site injoignable : rien à signaler)
+                    let Some(latest) = latest_version(&name) else {
+                        continue;
+                    };
+                    if newer(&latest, &installed) {
+                        updates.push(Update {
+                            url: format!("{}/plugins.html?nom={}", CATALOGUE, name),
+                            name,
+                            installed,
+                            latest,
+                        });
+                    }
                 }
-            }
-            if let Ok(mut f) = found.lock() {
-                let before: Vec<String> = f.iter().map(|u| format!("{} {}", u.name, u.latest)).collect();
-                for u in updates.iter().filter(|u| !before.contains(&format!("{} {}", u.name, u.latest))) {
-                    info!("Mise à jour disponible : {} {} (installé : {}) — {}", u.name, u.latest, u.installed, u.url);
+                if let Ok(mut f) = found.lock() {
+                    let before: Vec<String> = f
+                        .iter()
+                        .map(|u| format!("{} {}", u.name, u.latest))
+                        .collect();
+                    for u in updates
+                        .iter()
+                        .filter(|u| !before.contains(&format!("{} {}", u.name, u.latest)))
+                    {
+                        info!(
+                            "Mise à jour disponible : {} {} (installé : {}) — {}",
+                            u.name, u.latest, u.installed, u.url
+                        );
+                    }
+                    *f = updates;
                 }
-                *f = updates;
-            }
-            if let Ok(mut r) = running.lock() {
-                *r = false;
-            }
-        });
+                if let Ok(mut r) = running.lock() {
+                    *r = false;
+                }
+            });
         if spawned.is_err() {
             if let Ok(mut r) = self.running.lock() {
                 *r = false;
@@ -104,8 +124,24 @@ pub fn check_basalt() {
 /// L'étiquette de la dernière version de Basalt publiée sur GitHub.
 fn latest_basalt() -> Option<String> {
     let out = Command::new("curl")
-        .args(["--fail", "--silent", "--proto", "=https", "--max-time", "15", "--max-filesize", "1048576", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: basalt"])
-        .arg(format!("https://api.github.com/repos/{}/releases/latest", DEPOT))
+        .args([
+            "--fail",
+            "--silent",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "1048576",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: basalt",
+        ])
+        .arg(format!(
+            "https://api.github.com/repos/{}/releases/latest",
+            DEPOT
+        ))
         .output()
         .ok()?;
     if !out.status.success() {
@@ -113,16 +149,37 @@ fn latest_basalt() -> Option<String> {
     }
     let doc: Value = json::parse(std::str::from_utf8(&out.stdout).ok()?).ok()?;
     let tag = doc.get("tag_name").and_then(|v| v.as_str())?;
-    (!tag.is_empty() && tag.len() <= 40 && tag.chars().all(|c| c.is_ascii_alphanumeric() || ".-+_".contains(c))).then(|| tag.to_string())
+    (!tag.is_empty()
+        && tag.len() <= 40
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-+_".contains(c)))
+    .then(|| tag.to_string())
 }
 
 /// La dernière version validée d'un plugin sur le catalogue, s'il y est.
 fn latest_version(name: &str) -> Option<String> {
-    if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         return None;
     }
     let out = Command::new("curl")
-        .args(["--fail", "--silent", "--proto", "=https", "--max-time", "15", "--max-filesize", "1048576", "-H", "Accept: application/json"])
+        .args([
+            "--fail",
+            "--silent",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "1048576",
+            "-H",
+            "Accept: application/json",
+        ])
         .arg(format!("{}/api/plugins/{}", CATALOGUE, name))
         .output()
         .ok()?;
@@ -131,7 +188,10 @@ fn latest_version(name: &str) -> Option<String> {
     }
     let doc: Value = json::parse(std::str::from_utf8(&out.stdout).ok()?).ok()?;
     // (le catalogue ne distingue pas la casse : on vérifie que c'est bien le même plugin)
-    let same = doc.get("nom").and_then(|v| v.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(name));
+    let same = doc
+        .get("nom")
+        .and_then(|v| v.as_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(name));
     let version = doc.get("version").and_then(|v| v.as_str())?;
     (same && !version.is_empty() && version.len() <= 32).then(|| version.to_string())
 }
@@ -143,7 +203,13 @@ pub fn newer(a: &str, b: &str) -> bool {
     let b = b.trim_start_matches(['v', 'V']);
     let parts = |v: &str| -> (Vec<u64>, String) {
         let (numbers, suffix) = v.split_once(['-', '+']).unwrap_or((v, ""));
-        (numbers.split('.').map(|p| p.trim().parse::<u64>().unwrap_or(0)).collect(), suffix.to_ascii_lowercase())
+        (
+            numbers
+                .split('.')
+                .map(|p| p.trim().parse::<u64>().unwrap_or(0))
+                .collect(),
+            suffix.to_ascii_lowercase(),
+        )
     };
     let ((mut na, sa), (mut nb, sb)) = (parts(a), parts(b));
     let longest = na.len().max(nb.len());

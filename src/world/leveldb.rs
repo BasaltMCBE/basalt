@@ -43,7 +43,11 @@ fn crc_table() -> &'static [u32; 256] {
         for (i, slot) in t.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { (c >> 1) ^ 0x82f6_3b78 } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    (c >> 1) ^ 0x82f6_3b78
+                } else {
+                    c >> 1
+                };
             }
             *slot = c;
         }
@@ -130,7 +134,9 @@ fn split(ikey: &[u8]) -> Option<(&[u8], u64, u8)> {
 /// Ordre des clés internes : par clé, puis de la plus récente à la plus ancienne.
 fn cmp_internal(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     match (split(a), split(b)) {
-        (Some((ka, sa, ta)), Some((kb, sb, tb))) => ka.cmp(kb).then(((sb << 8) | tb as u64).cmp(&((sa << 8) | ta as u64))),
+        (Some((ka, sa, ta)), Some((kb, sb, tb))) => ka
+            .cmp(kb)
+            .then(((sb << 8) | tb as u64).cmp(&((sa << 8) | ta as u64))),
         _ => a.cmp(b),
     }
 }
@@ -156,7 +162,10 @@ fn unsnappy(d: &[u8]) -> Option<Vec<u8>> {
                     let extra = len - 59;
                     let bytes = d.get(pos..pos + extra)?;
                     pos += extra;
-                    len = bytes.iter().rev().fold(0usize, |acc, b| (acc << 8) | *b as usize);
+                    len = bytes
+                        .iter()
+                        .rev()
+                        .fold(0usize, |acc, b| (acc << 8) | *b as usize);
                 }
                 let len = len + 1;
                 out.extend_from_slice(d.get(pos..pos.checked_add(len)?)?);
@@ -206,8 +215,11 @@ fn log_records(data: &[u8]) -> Vec<Vec<u8>> {
             if kind == 0 && len == 0 {
                 break; // fin de bloc remplie de zéros
             }
-            let Some(body) = block.get(pos + 7..pos + 7 + len) else { break };
-            let crc = u32::from_le_bytes([block[pos], block[pos + 1], block[pos + 2], block[pos + 3]]);
+            let Some(body) = block.get(pos + 7..pos + 7 + len) else {
+                break;
+            };
+            let crc =
+                u32::from_le_bytes([block[pos], block[pos + 1], block[pos + 2], block[pos + 3]]);
             pos += 7 + len;
             if mask(crc32c(&[&[kind], body])) != crc {
                 // Enregistrement abîmé (coupure pendant une écriture) : ce qui suit est perdu
@@ -345,7 +357,8 @@ fn read_block(file: &mut std::fs::File, offset: u64, size: u64) -> Result<Vec<u8
         return Err("bloc trop grand".into());
     }
     let mut raw = vec![0u8; size as usize + 5];
-    file.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| e.to_string())?;
     file.read_exact(&mut raw).map_err(|e| e.to_string())?;
     let (body, trailer) = raw.split_at(size as usize);
     let crc = u32::from_le_bytes([trailer[1], trailer[2], trailer[3], trailer[4]]);
@@ -355,7 +368,8 @@ fn read_block(file: &mut std::fs::File, offset: u64, size: u64) -> Result<Vec<u8
     match trailer[0] {
         NONE => Ok(body.to_vec()),
         SNAPPY => unsnappy(body).ok_or_else(|| "bloc snappy illisible".to_string()),
-        ZLIB => crate::utils::inflate::inflate(body.get(2..).unwrap_or(&[]), MAX_BLOCK).map_err(|e| e.to_string()),
+        ZLIB => crate::utils::inflate::inflate(body.get(2..).unwrap_or(&[]), MAX_BLOCK)
+            .map_err(|e| e.to_string()),
         ZLIB_RAW => crate::utils::inflate::inflate(body, MAX_BLOCK).map_err(|e| e.to_string()),
         other => Err(format!("compression inconnue ({})", other)),
     }
@@ -366,18 +380,29 @@ fn handle(d: &[u8], pos: &mut usize) -> Option<(u64, u64)> {
 }
 
 impl Table {
-    fn open(path: PathBuf, level: u32, number: u64, smallest: Vec<u8>, largest: Vec<u8>) -> Result<Table, String> {
+    fn open(
+        path: PathBuf,
+        level: u32,
+        number: u64,
+        smallest: Vec<u8>,
+        largest: Vec<u8>,
+    ) -> Result<Table, String> {
         use std::io::{Read, Seek, SeekFrom};
-        let mut file = std::fs::File::open(&path).map_err(|e| format!("{} : {}", path.display(), e))?;
+        let mut file =
+            std::fs::File::open(&path).map_err(|e| format!("{} : {}", path.display(), e))?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         if size < 48 {
             return Err(format!("{} : table tronquée", path.display()));
         }
         let mut footer = [0u8; 48];
-        file.seek(SeekFrom::Start(size - 48)).map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(size - 48))
+            .map_err(|e| e.to_string())?;
         file.read_exact(&mut footer).map_err(|e| e.to_string())?;
         if u64_at(&footer, 40) != Some(TABLE_MAGIC) {
-            return Err(format!("{} : ce n'est pas une table LevelDB", path.display()));
+            return Err(format!(
+                "{} : ce n'est pas une table LevelDB",
+                path.display()
+            ));
         }
         let mut pos = 0;
         let _meta = handle(&footer, &mut pos).ok_or("pied de table illisible")?;
@@ -389,16 +414,35 @@ impl Table {
             let (o, s) = handle(&value, &mut p).ok_or("index de table illisible")?;
             index.push((key, o, s));
         }
-        Ok(Table { level, number, size, smallest, largest, path, index })
+        Ok(Table {
+            level,
+            number,
+            size,
+            smallest,
+            largest,
+            path,
+            index,
+        })
     }
 }
 
 /// Écrit une table à partir d'entrées triées (clés internes). Renvoie sa taille.
-fn write_table(path: &Path, entries: &[(Vec<u8>, Vec<u8>)], compress: bool) -> std::io::Result<u64> {
+fn write_table(
+    path: &Path,
+    entries: &[(Vec<u8>, Vec<u8>)],
+    compress: bool,
+) -> std::io::Result<u64> {
     let mut out: Vec<u8> = Vec::new();
     let mut index: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let emit = |out: &mut Vec<u8>, block: Vec<u8>, may_compress: bool| -> Vec<u8> {
-        let packed = if may_compress { Some(crate::utils::deflate::deflate(&block, crate::utils::deflate::Level::Fast)) } else { None };
+        let packed = if may_compress {
+            Some(crate::utils::deflate::deflate(
+                &block,
+                crate::utils::deflate::Level::Fast,
+            ))
+        } else {
+            None
+        };
         let (body, kind) = match packed {
             Some(p) if p.len() < block.len() - block.len() / 8 => (p, ZLIB_RAW),
             _ => (block, NONE),
@@ -465,7 +509,18 @@ impl Db {
 
     /// Ouvre la base de ce dossier, créée si elle n'existe pas.
     pub fn open(dir: &Path) -> Result<Db, String> {
-        let mut db = Db { dir: dir.to_path_buf(), tables: Vec::new(), mem: BTreeMap::new(), next_file: 2, last_seq: 0, manifest: 0, old_logs: Vec::new(), cache: HashMap::new(), cache_bytes: 0, compress: true };
+        let mut db = Db {
+            dir: dir.to_path_buf(),
+            tables: Vec::new(),
+            mem: BTreeMap::new(),
+            next_file: 2,
+            last_seq: 0,
+            manifest: 0,
+            old_logs: Vec::new(),
+            cache: HashMap::new(),
+            cache_bytes: 0,
+            compress: true,
+        };
         let current = match std::fs::read_to_string(dir.join("CURRENT")) {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -492,7 +547,10 @@ impl Db {
                     1 => {
                         let name = sized(&record, &mut pos).ok_or_else(bad)?;
                         if name != COMPARATOR.as_bytes() {
-                            return Err(format!("ordre de tri inconnu : {}", String::from_utf8_lossy(name)));
+                            return Err(format!(
+                                "ordre de tri inconnu : {}",
+                                String::from_utf8_lossy(name)
+                            ));
                         }
                     }
                     2 => log_number = varint(&record, &mut pos).ok_or_else(bad)?,
@@ -521,8 +579,13 @@ impl Db {
             }
         }
         for (number, (level, smallest, largest)) in files {
-            let path = [format!("{:06}.ldb", number), format!("{:06}.sst", number)].iter().map(|n| dir.join(n)).find(|p| p.exists()).ok_or_else(|| format!("table {:06} absente", number))?;
-            db.tables.push(Table::open(path, level, number, smallest, largest)?);
+            let path = [format!("{:06}.ldb", number), format!("{:06}.sst", number)]
+                .iter()
+                .map(|n| dir.join(n))
+                .find(|p| p.exists())
+                .ok_or_else(|| format!("table {:06} absente", number))?;
+            db.tables
+                .push(Table::open(path, level, number, smallest, largest)?);
             db.next_file = db.next_file.max(number + 1);
         }
         // Journaux : les dernières écritures du jeu, pas encore rangées dans une table
@@ -531,7 +594,12 @@ impl Db {
             .flatten()
             .filter_map(|e| {
                 let path = e.path();
-                let number = path.file_name()?.to_str()?.strip_suffix(".log")?.parse::<u64>().ok()?;
+                let number = path
+                    .file_name()?
+                    .to_str()?
+                    .strip_suffix(".log")?
+                    .parse::<u64>()
+                    .ok()?;
                 Some((number, path))
             })
             .collect();
@@ -551,15 +619,23 @@ impl Db {
 
     /// Rejoue un lot d'écritures du journal.
     fn replay(&mut self, batch: &[u8]) {
-        let (Some(seq), Some(count)) = (u64_at(batch, 0), u32_at(batch, 8)) else { return };
+        let (Some(seq), Some(count)) = (u64_at(batch, 0), u32_at(batch, 8)) else {
+            return;
+        };
         let mut pos = 12;
         for _ in 0..count {
-            let Some(kind) = batch.get(pos).copied() else { return };
+            let Some(kind) = batch.get(pos).copied() else {
+                return;
+            };
             pos += 1;
-            let Some(key) = sized(batch, &mut pos) else { return };
+            let Some(key) = sized(batch, &mut pos) else {
+                return;
+            };
             match kind {
                 TYPE_VALUE => {
-                    let Some(value) = sized(batch, &mut pos) else { return };
+                    let Some(value) = sized(batch, &mut pos) else {
+                        return;
+                    };
                     self.mem.insert(key.to_vec(), Some(value.to_vec()));
                 }
                 _ => {
@@ -590,10 +666,13 @@ impl Db {
     /// Cherche une clé dans une table : `Some(None)` si elle y est marquée supprimée.
     fn get_in(&mut self, table: usize, key: &[u8]) -> Option<Option<Vec<u8>>> {
         let target = internal(key, u64::MAX >> 8, TYPE_VALUE);
-        let at = self.tables[table].index.partition_point(|(last, _, _)| cmp_internal(last, &target) == std::cmp::Ordering::Less);
+        let at = self.tables[table].index.partition_point(|(last, _, _)| {
+            cmp_internal(last, &target) == std::cmp::Ordering::Less
+        });
         let (_, offset, size) = self.tables[table].index.get(at)?.clone();
         let block = self.block(table, offset, size).ok()?;
-        let i = block.partition_point(|(k, _)| cmp_internal(k, &target) == std::cmp::Ordering::Less);
+        let i =
+            block.partition_point(|(k, _)| cmp_internal(k, &target) == std::cmp::Ordering::Less);
         let (found, value) = block.get(i)?;
         let (user, _, kind) = split(found)?;
         if user != key {
@@ -609,8 +688,15 @@ impl Db {
         }
         // Niveau 0 : les tables se chevauchent, la plus récente gagne. Ensuite, une table au
         // plus par niveau peut contenir la clé.
-        let mut order: Vec<usize> = (0..self.tables.len()).filter(|i| self.tables[*i].covers(key)).collect();
-        order.sort_by_key(|i| (self.tables[*i].level, std::cmp::Reverse(self.tables[*i].number)));
+        let mut order: Vec<usize> = (0..self.tables.len())
+            .filter(|i| self.tables[*i].covers(key))
+            .collect();
+        order.sort_by_key(|i| {
+            (
+                self.tables[*i].level,
+                std::cmp::Reverse(self.tables[*i].number),
+            )
+        });
         for table in order {
             if let Some(found) = self.get_in(table, key) {
                 return found;
@@ -638,7 +724,9 @@ impl Db {
         for t in 0..self.tables.len() {
             for b in 0..self.tables[t].index.len() {
                 let (_, offset, size) = self.tables[t].index[b].clone();
-                let Ok(block) = self.block(t, offset, size) else { continue };
+                let Ok(block) = self.block(t, offset, size) else {
+                    continue;
+                };
                 for (ikey, _) in block.iter() {
                     if let Some((user, seq, kind)) = split(ikey) {
                         let newer = all.get(user).map(|(s, _)| seq >= *s).unwrap_or(true);
@@ -652,7 +740,10 @@ impl Db {
         for (key, value) in &self.mem {
             all.insert(key.clone(), (u64::MAX, value.is_some()));
         }
-        all.into_iter().filter(|(_, (_, live))| *live).map(|(k, _)| k).collect()
+        all.into_iter()
+            .filter(|(_, (_, live))| *live)
+            .map(|(k, _)| k)
+            .collect()
     }
 
     /// Range les écritures en attente dans une nouvelle table, puis réécrit le MANIFEST.
@@ -686,7 +777,8 @@ impl Db {
         let path = self.dir.join(format!("{:06}.ldb", number));
         write_table(&path, &entries, self.compress)?;
         let (smallest, largest) = (entries[0].0.clone(), entries[entries.len() - 1].0.clone());
-        let table = Table::open(path, 0, number, smallest, largest).map_err(std::io::Error::other)?;
+        let table =
+            Table::open(path, 0, number, smallest, largest).map_err(std::io::Error::other)?;
         self.tables.push(table);
         Ok(())
     }
@@ -696,21 +788,33 @@ impl Db {
     /// la clé).
     fn merge_level0(&mut self) -> std::io::Result<()> {
         let mut newest: BTreeMap<Vec<u8>, (u64, u8, Vec<u8>)> = BTreeMap::new();
-        let level0: Vec<usize> = (0..self.tables.len()).filter(|i| self.tables[*i].level == 0).collect();
+        let level0: Vec<usize> = (0..self.tables.len())
+            .filter(|i| self.tables[*i].level == 0)
+            .collect();
         for t in &level0 {
             for b in 0..self.tables[*t].index.len() {
                 let (_, offset, size) = self.tables[*t].index[b].clone();
-                let block = self.block(*t, offset, size).map_err(std::io::Error::other)?;
+                let block = self
+                    .block(*t, offset, size)
+                    .map_err(std::io::Error::other)?;
                 for (ikey, value) in block.iter() {
-                    let Some((user, seq, kind)) = split(ikey) else { continue };
+                    let Some((user, seq, kind)) = split(ikey) else {
+                        continue;
+                    };
                     if newest.get(user).map(|(s, _, _)| seq > *s).unwrap_or(true) {
                         newest.insert(user.to_vec(), (seq, kind, value.clone()));
                     }
                 }
             }
         }
-        let entries: Vec<(Vec<u8>, Vec<u8>)> = newest.into_iter().map(|(key, (seq, kind, value))| (internal(&key, seq, kind), value)).collect();
-        let old: Vec<PathBuf> = level0.iter().map(|t| self.tables[*t].path.clone()).collect();
+        let entries: Vec<(Vec<u8>, Vec<u8>)> = newest
+            .into_iter()
+            .map(|(key, (seq, kind, value))| (internal(&key, seq, kind), value))
+            .collect();
+        let old: Vec<PathBuf> = level0
+            .iter()
+            .map(|t| self.tables[*t].path.clone())
+            .collect();
         self.tables.retain(|t| t.level != 0);
         self.cache.clear();
         self.cache_bytes = 0;
@@ -792,12 +896,20 @@ mod tests {
         // « aaaaaaaaaa » : un littéral « a », puis une copie de 9 octets à distance 1
         let packed = [10u8, 0, b'a', (9 - 4) << 2 | 1, 1];
         assert_eq!(unsnappy(&packed).unwrap(), b"aaaaaaaaaa");
-        assert!(unsnappy(&[10, 0, b'a']).is_none(), "longueur annoncée non atteinte");
+        assert!(
+            unsnappy(&[10, 0, b'a']).is_none(),
+            "longueur annoncée non atteinte"
+        );
     }
 
     #[test]
     fn long_records_are_split_across_blocks_and_read_back() {
-        let records = vec![vec![1u8; 10], vec![2u8; 70_000], Vec::new(), vec![3u8; BLOCK_SIZE - 7]];
+        let records = vec![
+            vec![1u8; 10],
+            vec![2u8; 70_000],
+            Vec::new(),
+            vec![3u8; BLOCK_SIZE - 7],
+        ];
         let log = write_log(&records);
         assert_eq!(log_records(&log), records);
         // Une fin de fichier abîmée ne fait perdre que ce qui la suit
@@ -814,7 +926,8 @@ mod tests {
             let mut db = Db::open(&dir).unwrap();
             db.compress = compress;
             let key = |i: u32| format!("cle-{:05}", i).into_bytes();
-            let value = |i: u32, round: u32| vec![(i % 251) as u8 ^ round as u8; 40 + (i % 900) as usize];
+            let value =
+                |i: u32, round: u32| vec![(i % 251) as u8 ^ round as u8; 40 + (i % 900) as usize];
             // Plusieurs séries d'écritures : chaque `flush` ajoute une table, jusqu'à la fusion
             for round in 0..14 {
                 for i in (0..3000).filter(|i| i % 14 >= round % 14 || round == 0) {
@@ -823,13 +936,25 @@ mod tests {
                 db.delete(&key(round));
                 db.flush().unwrap();
             }
-            assert!(db.tables.iter().filter(|t| t.level == 0).count() <= MAX_LEVEL0, "les tables de niveau 0 sont fondues");
+            assert!(
+                db.tables.iter().filter(|t| t.level == 0).count() <= MAX_LEVEL0,
+                "les tables de niveau 0 sont fondues"
+            );
             drop(db);
             let mut db = Db::open(&dir).unwrap();
             for i in 0..3000u32 {
-                let last = (0..14).filter(|round| i % 14 >= round % 14 || *round == 0).max().unwrap();
+                let last = (0..14)
+                    .filter(|round| i % 14 >= round % 14 || *round == 0)
+                    .max()
+                    .unwrap();
                 let expected = if i < 14 { None } else { Some(value(i, last)) };
-                assert_eq!(db.get(&key(i)), expected, "clé {} (compression {})", i, compress);
+                assert_eq!(
+                    db.get(&key(i)),
+                    expected,
+                    "clé {} (compression {})",
+                    i,
+                    compress
+                );
             }
             assert_eq!(db.get(b"absente"), None);
             assert_eq!(db.keys().len(), 3000 - 14);
@@ -876,7 +1001,8 @@ mod tests {
     #[ignore]
     fn cross_check_with_the_reference_implementation() {
         let key = |i: u32| format!("k{:06}", i).into_bytes();
-        let value = |i: u32| format!("valeur-{}-{}", i, "x".repeat((i % 300) as usize)).into_bytes();
+        let value =
+            |i: u32| format!("valeur-{}-{}", i, "x".repeat((i % 300) as usize)).into_bytes();
         if let Ok(dir) = std::env::var("BASALT_LDB_WRITE") {
             let dir = PathBuf::from(dir);
             let _ = std::fs::remove_dir_all(&dir);

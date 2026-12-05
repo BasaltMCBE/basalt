@@ -81,7 +81,10 @@ impl Realm {
             decaying: HashMap::new(),
             orbs: HashMap::new(),
             thorned: Vec::new(),
-            weather: weather::Weather { sky: weather::Sky::Clear, until: tick + 12_000 },
+            weather: weather::Weather {
+                sky: weather::Sky::Clear,
+                until: tick + 12_000,
+            },
             bolts: Vec::new(),
             boats: HashMap::new(),
             boats_dirty: false,
@@ -105,7 +108,11 @@ impl Realm {
 
 /// Un nom de monde : lettres, chiffres, tiret et souligné, 32 au plus (c'est aussi un nom de dossier).
 pub(super) fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 impl Server {
@@ -117,8 +124,43 @@ impl Server {
             ($($field:ident),*) => { $( swap(&mut self.$field, &mut r.$field); )* };
         }
         each!(
-            clients, npcs, mobs, mob_store, mob_chunks, knots, spits, mobs_dirty, ground, time_base, bed_colors, falling, fires, tnt, shots, booms, decaying, orbs, thorned, weather, bolts, boats, boats_dirty,
-            lids, hooks, pairs, frost, releases, open_doors, world, spawn, liquids, redstone, pistons, losses_told, time_frozen, do_weather
+            clients,
+            npcs,
+            mobs,
+            mob_store,
+            mob_chunks,
+            knots,
+            spits,
+            mobs_dirty,
+            ground,
+            time_base,
+            bed_colors,
+            falling,
+            fires,
+            tnt,
+            shots,
+            booms,
+            decaying,
+            orbs,
+            thorned,
+            weather,
+            bolts,
+            boats,
+            boats_dirty,
+            lids,
+            hooks,
+            pairs,
+            frost,
+            releases,
+            open_doors,
+            world,
+            spawn,
+            liquids,
+            redstone,
+            pistons,
+            losses_told,
+            time_frozen,
+            do_weather
         );
     }
 
@@ -127,7 +169,9 @@ impl Server {
         if self.realm == name {
             return true;
         }
-        let Some(mut target) = self.realms.remove(name) else { return false };
+        let Some(mut target) = self.realms.remove(name) else {
+            return false;
+        };
         // (ce que le serveur tient passe dans `target`, qui devient le rangement du monde quitté)
         self.swap_realm(&mut target);
         let left = std::mem::replace(&mut self.realm, name.to_string());
@@ -137,7 +181,11 @@ impl Server {
 
     /// Entre dans le monde du joueur de cette adresse (le monde principal pour une connexion nouvelle).
     pub(super) fn enter_home(&mut self, addr: &SocketAddr) {
-        let home = self.homes.get(addr).cloned().unwrap_or_else(|| self.main_realm.clone());
+        let home = self
+            .homes
+            .get(addr)
+            .cloned()
+            .unwrap_or_else(|| self.main_realm.clone());
         if !self.enter(&home) {
             let main = self.main_realm.clone();
             self.enter(&main);
@@ -151,7 +199,13 @@ impl Server {
 
     /// Les mondes ouverts : le principal d'abord, puis les autres par ordre alphabétique.
     pub(super) fn world_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.realms.keys().cloned().chain(std::iter::once(self.realm.clone())).filter(|n| *n != self.main_realm).collect();
+        let mut names: Vec<String> = self
+            .realms
+            .keys()
+            .cloned()
+            .chain(std::iter::once(self.realm.clone()))
+            .filter(|n| *n != self.main_realm)
+            .collect();
         names.sort_unstable();
         names.insert(0, self.main_realm.clone());
         names
@@ -169,26 +223,43 @@ impl Server {
 
     /// Un joueur, quel que soit son monde.
     pub(super) fn client_anywhere(&self, addr: &SocketAddr) -> Option<&Client> {
-        self.clients.get(addr).or_else(|| self.realms.values().find_map(|r| r.clients.get(addr)))
+        self.clients
+            .get(addr)
+            .or_else(|| self.realms.values().find_map(|r| r.clients.get(addr)))
     }
 
     pub(super) fn client_mut_anywhere(&mut self, addr: &SocketAddr) -> Option<&mut Client> {
         if self.clients.contains_key(addr) {
             return self.clients.get_mut(addr);
         }
-        self.realms.values_mut().find_map(|r| r.clients.get_mut(addr))
+        self.realms
+            .values_mut()
+            .find_map(|r| r.clients.get_mut(addr))
     }
 
     /// Tous les joueurs de tous les mondes, avec le nom de leur monde.
     pub(super) fn everyone(&self) -> Vec<(&str, &SocketAddr, &Client)> {
-        let here = self.clients.iter().map(|(a, c)| (self.realm.as_str(), a, c));
-        let elsewhere = self.realms.iter().flat_map(|(name, r)| r.clients.iter().map(move |(a, c)| (name.as_str(), a, c)));
+        let here = self
+            .clients
+            .iter()
+            .map(|(a, c)| (self.realm.as_str(), a, c));
+        let elsewhere = self
+            .realms
+            .iter()
+            .flat_map(|(name, r)| r.clients.iter().map(move |(a, c)| (name.as_str(), a, c)));
         here.chain(elsewhere).collect()
     }
 
     /// Un paquet pour tous les joueurs en jeu, dans tous les mondes (tchat, annonces).
     pub(super) fn broadcast_all(&mut self, id: u32, body: &[u8]) {
-        let targets: Vec<SocketAddr> = self.everyone().into_iter().filter(|(_, _, c)| c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL).map(|(_, a, _)| *a).collect();
+        let targets: Vec<SocketAddr> = self
+            .everyone()
+            .into_iter()
+            .filter(|(_, _, c)| {
+                c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL
+            })
+            .map(|(_, a, _)| *a)
+            .collect();
         for addr in targets {
             self.send(&addr, id, body);
         }
@@ -196,7 +267,15 @@ impl Server {
 
     /// Le monde où se trouve ce joueur (pseudo), s'il est en ligne.
     pub(super) fn world_of_player(&self, player: &str) -> Option<String> {
-        self.everyone().into_iter().find(|(_, _, c)| c.name.as_deref().map(|n| n.eq_ignore_ascii_case(player)).unwrap_or(false)).map(|(w, _, _)| w.to_string())
+        self.everyone()
+            .into_iter()
+            .find(|(_, _, c)| {
+                c.name
+                    .as_deref()
+                    .map(|n| n.eq_ignore_ascii_case(player))
+                    .unwrap_or(false)
+            })
+            .map(|(w, _, _)| w.to_string())
     }
 
     /// Entre dans le monde de ce joueur. Faux s'il n'est pas en ligne.
@@ -209,20 +288,37 @@ impl Server {
 
     /// Où se trouve ce joueur en jeu : son monde et sa position.
     pub(super) fn locate_player(&self, player: &str) -> Option<(String, (f32, f32, f32))> {
-        self.everyone().into_iter().find(|(_, _, c)| c.joined && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(player)).unwrap_or(false)).map(|(w, _, c)| (w.to_string(), c.pos))
+        self.everyone()
+            .into_iter()
+            .find(|(_, _, c)| {
+                c.joined
+                    && c.name
+                        .as_deref()
+                        .map(|n| n.eq_ignore_ascii_case(player))
+                        .unwrap_or(false)
+            })
+            .map(|(w, _, c)| (w.to_string(), c.pos))
     }
 
     /// Le monde où se trouve cette créature, et on y entre.
     /// Identifiants des créatures des autres mondes.
     pub(super) fn realms_mob_ids(&self) -> Vec<i64> {
-        self.realms.values().flat_map(|r| r.mobs.keys().copied()).collect()
+        self.realms
+            .values()
+            .flat_map(|r| r.mobs.keys().copied())
+            .collect()
     }
 
     pub(super) fn enter_mob(&mut self, id: i64) {
         if self.mobs.contains_key(&id) {
             return;
         }
-        if let Some(w) = self.realms.iter().find(|(_, r)| r.mobs.contains_key(&id)).map(|(n, _)| n.clone()) {
+        if let Some(w) = self
+            .realms
+            .iter()
+            .find(|(_, r)| r.mobs.contains_key(&id))
+            .map(|(n, _)| n.clone())
+        {
             self.enter(&w);
         }
     }
@@ -233,7 +329,10 @@ impl Server {
         if self.npcs.contains_key(&key) {
             return Some(self.realm.clone());
         }
-        self.realms.iter().find(|(_, r)| r.npcs.contains_key(&key)).map(|(n, _)| n.clone())
+        self.realms
+            .iter()
+            .find(|(_, r)| r.npcs.contains_key(&key))
+            .map(|(n, _)| n.clone())
     }
 
     /// Le terrain des autres mondes que le principal, pour les plugins.
@@ -243,14 +342,24 @@ impl Server {
         let mut cache = self.mob_snaps.borrow_mut();
         if cache.0 != self.tick || cache.1.is_empty() {
             let mut all = vec![(self.realm.clone(), Self::mob_snaps(&self.mobs))];
-            all.extend(self.realms.iter().filter(|(n, _)| **n != self.realm).map(|(n, r)| (n.clone(), Self::mob_snaps(&r.mobs))));
+            all.extend(
+                self.realms
+                    .iter()
+                    .filter(|(n, _)| **n != self.realm)
+                    .map(|(n, r)| (n.clone(), Self::mob_snaps(&r.mobs))),
+            );
             *cache = (self.tick, Arc::new(all));
         }
         cache.1.clone()
     }
 
     pub(super) fn other_views(&self) -> Vec<(String, crate::world::WorldView)> {
-        let mut views: Vec<(String, crate::world::WorldView)> = self.realms.iter().filter(|(n, _)| **n != self.main_realm).map(|(n, r)| (n.clone(), r.world.view())).collect();
+        let mut views: Vec<(String, crate::world::WorldView)> = self
+            .realms
+            .iter()
+            .filter(|(n, _)| **n != self.main_realm)
+            .map(|(n, r)| (n.clone(), r.world.view()))
+            .collect();
         if self.realm != self.main_realm {
             views.push((self.realm.clone(), self.world.view()));
         }
@@ -267,26 +376,46 @@ impl Server {
 
     /// Ouvre un monde : celui du dossier `worlds/<nom>`, créé s'il n'existe pas (avec ce type
     /// de terrain et cette graine, sinon ceux de server.properties). Vrai s'il vient d'être créé.
-    pub(super) fn load_realm(&mut self, name: &str, kind: Option<&str>, seed: Option<&str>) -> Result<bool, String> {
+    pub(super) fn load_realm(
+        &mut self,
+        name: &str,
+        kind: Option<&str>,
+        seed: Option<&str>,
+    ) -> Result<bool, String> {
         if !valid_name(name) {
             return Err("un nom de monde se compose de lettres, de chiffres, de « - » et de « _ » (32 au plus)".into());
         }
-        if self.world_names().iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+        {
             return Err(format!("le monde « {} » est déjà ouvert", name));
         }
         if self.realms.len() + 1 >= MAX_WORLDS {
-            return Err(format!("{} mondes sont déjà ouverts, c'est le maximum", MAX_WORLDS));
+            return Err(format!(
+                "{} mondes sont déjà ouverts, c'est le maximum",
+                MAX_WORLDS
+            ));
         }
         if let Some(k) = kind {
-            if !matches!(k, "vanilla" | "flat" | "void" | "nether" | "end") && !k.starts_with("plugin:") {
-                return Err("type de terrain inconnu : vanilla, flat, void, nether, end ou plugin:<nom>".into());
+            if !matches!(k, "vanilla" | "flat" | "void" | "nether" | "end")
+                && !k.starts_with("plugin:")
+            {
+                return Err(
+                    "type de terrain inconnu : vanilla, flat, void, nether, end ou plugin:<nom>"
+                        .into(),
+                );
             }
         }
         self.unpack_worlds();
         let dir = self.cfg.root.join(WORLDS_DIR).join(name);
         let created = !dir.join("level.dat").exists() && !dir.join("level.nbt").exists();
         let back = self.realm.clone();
-        self.realms.insert(name.to_string(), Realm::empty(dir.to_string_lossy().into_owned(), self.tick));
+        self.realms.insert(
+            name.to_string(),
+            Realm::empty(dir.to_string_lossy().into_owned(), self.tick),
+        );
         self.enter(name);
         // (le type et la graine demandés ne valent que pour la création de ce monde)
         let (old_kind, old_seed) = (self.cfg.level_type.clone(), self.cfg.level_seed.clone());
@@ -307,39 +436,77 @@ impl Server {
     /// chacune devient un dossier du même nom, et l'archive est gardée sous `.importe`.
     pub(super) fn unpack_worlds(&mut self) {
         let root = self.cfg.root.join(WORLDS_DIR);
-        let Ok(list) = std::fs::read_dir(&root) else { return };
+        let Ok(list) = std::fs::read_dir(&root) else {
+            return;
+        };
         for path in list.flatten().map(|e| e.path()) {
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
             if !path.is_file() || (ext != "mcworld" && ext != "zip") {
                 continue;
             }
-            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(32).collect();
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name: String = stem
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .take(32)
+                .collect();
             let target = root.join(&name);
             if name.is_empty() || target.exists() {
                 continue;
             }
-            let done = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| crate::utils::pack_crypt::zip_entries(&bytes)).and_then(|entries| {
-                // (certaines archives rangent le monde dans un sous-dossier : on part de level.dat)
-                let prefix = entries.iter().map(|(n, _)| n.replace('\\', "/")).find(|n| n == "level.dat" || n.ends_with("/level.dat")).map(|n| n[..n.len() - "level.dat".len()].to_string()).ok_or("pas de level.dat dans l'archive")?;
-                for (entry, bytes) in &entries {
-                    let entry = entry.replace('\\', "/");
-                    let Some(inside) = entry.strip_prefix(&prefix) else { continue };
-                    if inside.is_empty() || inside.ends_with('/') || inside.split('/').any(|part| part == ".." || part.is_empty() || part.contains(':')) {
-                        continue;
+            let done = std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| crate::utils::pack_crypt::zip_entries(&bytes))
+                .and_then(|entries| {
+                    // (certaines archives rangent le monde dans un sous-dossier : on part de level.dat)
+                    let prefix = entries
+                        .iter()
+                        .map(|(n, _)| n.replace('\\', "/"))
+                        .find(|n| n == "level.dat" || n.ends_with("/level.dat"))
+                        .map(|n| n[..n.len() - "level.dat".len()].to_string())
+                        .ok_or("pas de level.dat dans l'archive")?;
+                    for (entry, bytes) in &entries {
+                        let entry = entry.replace('\\', "/");
+                        let Some(inside) = entry.strip_prefix(&prefix) else {
+                            continue;
+                        };
+                        if inside.is_empty()
+                            || inside.ends_with('/')
+                            || inside
+                                .split('/')
+                                .any(|part| part == ".." || part.is_empty() || part.contains(':'))
+                        {
+                            continue;
+                        }
+                        let file = target.join(inside);
+                        if let Some(parent) = file.parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                        }
+                        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
                     }
-                    let file = target.join(inside);
-                    if let Some(parent) = file.parent() {
-                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    }
-                    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-                }
-                Ok(())
-            });
+                    Ok(())
+                });
             match done {
                 Ok(()) => {
                     let _ = std::fs::rename(&path, path.with_extension(format!("{}.importe", ext)));
-                    info!("Monde du jeu déballé : {} -> worlds/{}", path.display(), name);
+                    info!(
+                        "Monde du jeu déballé : {} -> worlds/{}",
+                        path.display(),
+                        name
+                    );
                 }
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&target);
@@ -352,9 +519,16 @@ impl Server {
     /// Ouvre au démarrage les mondes rangés dans `worlds/`.
     pub(super) fn autoload_realms(&mut self) {
         self.unpack_worlds();
-        let Ok(list) = std::fs::read_dir(self.cfg.root.join(WORLDS_DIR)) else { return };
+        let Ok(list) = std::fs::read_dir(self.cfg.root.join(WORLDS_DIR)) else {
+            return;
+        };
         let main = self.main_realm.clone();
-        let mut names: Vec<String> = list.flatten().filter(|e| e.path().join("level.dat").exists() || e.path().join("level.nbt").exists()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| valid_name(n) && !n.eq_ignore_ascii_case(&main)).collect();
+        let mut names: Vec<String> = list
+            .flatten()
+            .filter(|e| e.path().join("level.dat").exists() || e.path().join("level.nbt").exists())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| valid_name(n) && !n.eq_ignore_ascii_case(&main))
+            .collect();
         names.sort_unstable();
         for name in names {
             match self.load_realm(&name, None, None) {
@@ -366,7 +540,13 @@ impl Server {
 
     /// Ferme un monde : ses joueurs passent dans le monde principal, il est enregistré, puis oublié.
     pub(super) fn unload_realm(&mut self, name: &str) -> Result<(), String> {
-        let Some(found) = self.world_names().into_iter().find(|n| n.eq_ignore_ascii_case(name)) else { return Err(format!("le monde « {} » n'est pas ouvert", name)) };
+        let Some(found) = self
+            .world_names()
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(name))
+        else {
+            return Err(format!("le monde « {} » n'est pas ouvert", name));
+        };
         if found == self.main_realm {
             return Err("le monde principal ne se ferme pas".into());
         }
@@ -404,9 +584,25 @@ impl Server {
     /// Fait passer un joueur en jeu dans un autre monde ouvert, à cet endroit (hauteur des
     /// yeux) ou au point d'apparition de ce monde. Le serveur doit être dans le monde du
     /// joueur ; il est dans le monde d'arrivée au retour. Faux si rien n'a changé.
-    pub(super) fn move_player(&mut self, addr: &SocketAddr, to: &str, at: Option<(f32, f32, f32)>) -> bool {
-        let Some(to) = self.world_names().into_iter().find(|n| n.eq_ignore_ascii_case(to)) else { return false };
-        if !self.clients.get(addr).map(|c| c.joined && c.stage == Stage::InGame).unwrap_or(false) {
+    pub(super) fn move_player(
+        &mut self,
+        addr: &SocketAddr,
+        to: &str,
+        at: Option<(f32, f32, f32)>,
+    ) -> bool {
+        let Some(to) = self
+            .world_names()
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(to))
+        else {
+            return false;
+        };
+        if !self
+            .clients
+            .get(addr)
+            .map(|c| c.joined && c.stage == Stage::InGame)
+            .unwrap_or(false)
+        {
             return false;
         }
         if to == self.realm {
@@ -421,25 +617,61 @@ impl Server {
         self.drop_hook(addr);
         let old_sky = self.weather.sky;
         let old_dimension = self.world.generator().kind.dimension();
-        let Some((id, from)) = self.clients.get(addr).map(|c| (c.id, c.pos)) else { return false };
+        let Some((id, from)) = self.clients.get(addr).map(|c| (c.id, c.pos)) else {
+            return false;
+        };
         // Les autres ne le voient plus
-        let watchers: Vec<SocketAddr> = self.clients.iter_mut().filter(|(a, _)| *a != addr).filter_map(|(a, c)| c.visible.remove(&id).then_some(*a)).collect();
+        let watchers: Vec<SocketAddr> = self
+            .clients
+            .iter_mut()
+            .filter(|(a, _)| *a != addr)
+            .filter_map(|(a, c)| c.visible.remove(&id).then_some(*a))
+            .collect();
         let gone = bedrock::remove_actor(id);
         for w in watchers {
             self.send(&w, bedrock::ID_REMOVE_ACTOR, &gone);
         }
         // Et lui ne voit plus rien de ce monde : tout ce qui s'y trouve près de lui est retiré de son écran
-        let near = |p: (f32, f32, f32)| (p.0 - from.0).powi(2) + (p.2 - from.2).powi(2) < 160.0 * 160.0;
-        let mut seen: Vec<i64> = self.clients.get(addr).map(|c| c.visible.iter().chain(c.mobs_seen.iter()).chain(c.items_seen.iter()).copied().collect()).unwrap_or_default();
-        seen.extend(self.orbs.keys().chain(self.shots.keys()).chain(self.tnt.keys()).copied());
+        let near =
+            |p: (f32, f32, f32)| (p.0 - from.0).powi(2) + (p.2 - from.2).powi(2) < 160.0 * 160.0;
+        let mut seen: Vec<i64> = self
+            .clients
+            .get(addr)
+            .map(|c| {
+                c.visible
+                    .iter()
+                    .chain(c.mobs_seen.iter())
+                    .chain(c.items_seen.iter())
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        seen.extend(
+            self.orbs
+                .keys()
+                .chain(self.shots.keys())
+                .chain(self.tnt.keys())
+                .copied(),
+        );
         seen.extend(self.hooks.values().map(|h| h.id));
-        seen.extend(self.clients.values().filter(|c| c.id != id && near(c.pos)).map(|c| c.id));
+        seen.extend(
+            self.clients
+                .values()
+                .filter(|c| c.id != id && near(c.pos))
+                .map(|c| c.id),
+        );
         seen.sort_unstable();
         seen.dedup();
         for entity in seen.into_iter().take(4096) {
-            self.send(addr, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(entity));
+            self.send(
+                addr,
+                bedrock::ID_REMOVE_ACTOR,
+                &bedrock::remove_actor(entity),
+            );
         }
-        let Some(mut c) = self.clients.remove(addr) else { return false };
+        let Some(mut c) = self.clients.remove(addr) else {
+            return false;
+        };
         // 2. Il entre dans l'autre
         self.homes.insert(*addr, to.clone());
         self.enter(&to);
@@ -461,7 +693,12 @@ impl Server {
         for set in [&mut c.visible, &mut c.items_seen, &mut c.mobs_seen] {
             set.clear();
         }
-        for set in [&mut c.beds_seen, &mut c.pairs_seen, &mut c.pairs_stale, &mut c.decor_seen] {
+        for set in [
+            &mut c.beds_seen,
+            &mut c.pairs_seen,
+            &mut c.pairs_stale,
+            &mut c.decor_seen,
+        ] {
             set.clear();
         }
         // Le terrain : tout est à renvoyer. Les chunks de l'ancien monde encore en cours
@@ -491,12 +728,29 @@ impl Server {
         if dimension != old_dimension {
             static SCREEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let screen = SCREEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.send(addr, bedrock::ID_CHANGE_DIMENSION, &bedrock::change_dimension(dimension, pos, screen));
+            self.send(
+                addr,
+                bedrock::ID_CHANGE_DIMENSION,
+                &bedrock::change_dimension(dimension, pos, screen),
+            );
         }
         self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
-        self.send(addr, bedrock::ID_CHUNK_PUBLISHER_UPDATE, &bedrock::chunk_publisher_update(pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32, (radius as u32 + 1) * 16));
+        self.send(
+            addr,
+            bedrock::ID_CHUNK_PUBLISHER_UPDATE,
+            &bedrock::chunk_publisher_update(
+                pos.0.floor() as i32,
+                pos.1.floor() as i32,
+                pos.2.floor() as i32,
+                (radius as u32 + 1) * 16,
+            ),
+        );
         // L'heure et le temps qu'il fait ici
-        self.send(addr, bedrock::ID_SET_TIME, &bedrock::set_time(self.world_time().rem_euclid(i32::MAX as i64) as i32));
+        self.send(
+            addr,
+            bedrock::ID_SET_TIME,
+            &bedrock::set_time(self.world_time().rem_euclid(i32::MAX as i64) as i32),
+        );
         for packet in weather::packets(old_sky, self.weather.sky) {
             self.send(addr, bedrock::ID_LEVEL_EVENT, &packet);
         }
@@ -510,15 +764,36 @@ impl Server {
         let usage = "§cUsage : /world list | /world load <nom> [vanilla|flat|void|nether|end] [graine] | /world unload <nom> | /world tp <nom> [joueur]";
         match args.first().copied().unwrap_or("") {
             "list" | "" => {
-                let counts: HashMap<String, usize> = self.everyone().into_iter().filter(|(_, _, c)| c.joined).fold(HashMap::new(), |mut m, (w, _, _)| {
-                    *m.entry(w.to_string()).or_insert(0) += 1;
-                    m
-                });
-                let lines: Vec<String> = self.world_names().into_iter().map(|n| format!("{}{} ({} joueur(s))", n, if n == self.main_realm { " [principal]" } else { "" }, counts.get(&n).copied().unwrap_or(0))).collect();
+                let counts: HashMap<String, usize> = self
+                    .everyone()
+                    .into_iter()
+                    .filter(|(_, _, c)| c.joined)
+                    .fold(HashMap::new(), |mut m, (w, _, _)| {
+                        *m.entry(w.to_string()).or_insert(0) += 1;
+                        m
+                    });
+                let lines: Vec<String> = self
+                    .world_names()
+                    .into_iter()
+                    .map(|n| {
+                        format!(
+                            "{}{} ({} joueur(s))",
+                            n,
+                            if n == self.main_realm {
+                                " [principal]"
+                            } else {
+                                ""
+                            },
+                            counts.get(&n).copied().unwrap_or(0)
+                        )
+                    })
+                    .collect();
                 format!("Mondes ouverts : {}", lines.join(", "))
             }
             "load" | "create" => {
-                let Some(name) = args.get(1) else { return usage.into() };
+                let Some(name) = args.get(1) else {
+                    return usage.into();
+                };
                 match self.load_realm(name, args.get(2).copied(), args.get(3).copied()) {
                     Ok(true) => format!("Monde « {} » créé et ouvert", name),
                     Ok(false) => format!("Monde « {} » ouvert", name),
@@ -526,14 +801,18 @@ impl Server {
                 }
             }
             "unload" => {
-                let Some(name) = args.get(1) else { return usage.into() };
+                let Some(name) = args.get(1) else {
+                    return usage.into();
+                };
                 match self.unload_realm(name) {
                     Ok(()) => format!("Monde « {} » enregistré et fermé", name),
                     Err(e) => format!("§c{}", e),
                 }
             }
             "tp" => {
-                let Some(name) = args.get(1) else { return usage.into() };
+                let Some(name) = args.get(1) else {
+                    return usage.into();
+                };
                 // Le joueur nommé, sinon celui qui tape la commande
                 let who = match (args.get(2), sender) {
                     (Some(player), _) => {
@@ -546,13 +825,21 @@ impl Server {
                         self.enter_home(&addr);
                         Some(addr)
                     }
-                    (None, None) => return "§cDepuis la console, précisez le joueur : /world tp <nom> <joueur>".into(),
+                    (None, None) => {
+                        return "§cDepuis la console, précisez le joueur : /world tp <nom> <joueur>"
+                            .into()
+                    }
                 };
-                let moved = who.map(|addr| self.move_player(&addr, name, None)).unwrap_or(false);
+                let moved = who
+                    .map(|addr| self.move_player(&addr, name, None))
+                    .unwrap_or(false);
                 if moved {
                     format!("Téléporté dans le monde « {} »", name)
                 } else {
-                    format!("§cLe monde « {} » n'est pas ouvert (voir /world list)", name)
+                    format!(
+                        "§cLe monde « {} » n'est pas ouvert (voir /world list)",
+                        name
+                    )
                 }
             }
             _ => usage.into(),
@@ -567,9 +854,18 @@ mod tests {
     #[test]
     fn command_answers_share_one_look() {
         assert_eq!(Server::styled("Bloc placé"), "§a» §r§fBloc placé");
-        assert_eq!(Server::styled("§cJoueur introuvable : Bob"), "§c» §r§cJoueur introuvable : Bob");
-        assert_eq!(Server::styled("§cUsage : /world list"), "§e» §r§7Usage : §f/world list");
-        assert_eq!(Server::styled("§7Point de réapparition défini"), "§7» §r§7Point de réapparition défini");
+        assert_eq!(
+            Server::styled("§cJoueur introuvable : Bob"),
+            "§c» §r§cJoueur introuvable : Bob"
+        );
+        assert_eq!(
+            Server::styled("§cUsage : /world list"),
+            "§e» §r§7Usage : §f/world list"
+        );
+        assert_eq!(
+            Server::styled("§7Point de réapparition défini"),
+            "§7» §r§7Point de réapparition défini"
+        );
         // Déjà mis en forme : laissé tel quel
         assert_eq!(Server::styled("§a» §r§fBloc placé"), "§a» §r§fBloc placé");
     }
@@ -577,6 +873,13 @@ mod tests {
     #[test]
     fn world_names_are_safe_folder_names() {
         assert!(valid_name("lobby") && valid_name("Mini-Jeu_2") && valid_name("a"));
-        assert!(!valid_name("") && !valid_name("../secret") && !valid_name("mon monde") && !valid_name("a/b") && !valid_name(&"x".repeat(33)) && !valid_name("monde.old"));
+        assert!(
+            !valid_name("")
+                && !valid_name("../secret")
+                && !valid_name("mon monde")
+                && !valid_name("a/b")
+                && !valid_name(&"x".repeat(33))
+                && !valid_name("monde.old")
+        );
     }
 }

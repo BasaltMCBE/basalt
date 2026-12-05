@@ -17,8 +17,8 @@ use crate::crypto::{os_random, sha256};
 use crate::json::base64_encode;
 
 const SPKI_PREFIX: [u8; 24] = [
-    0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00,
-    0x22, 0x03, 0x62, 0x00, 0x04,
+    0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b,
+    0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00, 0x04,
 ];
 
 pub struct ServerIdentity {
@@ -41,16 +41,24 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     if !t.len().is_multiple_of(2) {
         return None;
     }
-    (0..t.len() / 2).map(|i| u8::from_str_radix(t.get(2 * i..2 * i + 2)?, 16).ok()).collect()
+    (0..t.len() / 2)
+        .map(|i| u8::from_str_radix(t.get(2 * i..2 * i + 2)?, 16).ok())
+        .collect()
 }
 
 impl ServerIdentity {
     /// Charge la clé du serveur, ou la crée au premier démarrage.
-    pub fn load_or_generate(path: &Path, domain: &str, cpk_as_jwk: bool) -> Result<ServerIdentity, String> {
+    pub fn load_or_generate(
+        path: &Path,
+        domain: &str,
+        cpk_as_jwk: bool,
+    ) -> Result<ServerIdentity, String> {
         let key = match std::fs::read_to_string(path) {
             Ok(text) => {
-                let secret = unhex(&text).ok_or_else(|| format!("{} : contenu illisible", path.display()))?;
-                SigningKey::from_slice(&secret).map_err(|_| format!("{} : clé invalide", path.display()))?
+                let secret = unhex(&text)
+                    .ok_or_else(|| format!("{} : contenu illisible", path.display()))?;
+                SigningKey::from_slice(&secret)
+                    .map_err(|_| format!("{} : clé invalide", path.display()))?
             }
             Err(_) => {
                 let mut found = None;
@@ -60,11 +68,15 @@ impl ServerIdentity {
                         return Err("aucune source d'aléa disponible sur ce système".into());
                     }
                     if let Ok(k) = SigningKey::from_slice(&secret) {
-                        std::fs::write(path, hex(&secret)).map_err(|e| format!("{} : {}", path.display(), e))?;
+                        std::fs::write(path, hex(&secret))
+                            .map_err(|e| format!("{} : {}", path.display(), e))?;
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt;
-                            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                            let _ = std::fs::set_permissions(
+                                path,
+                                std::fs::Permissions::from_mode(0o600),
+                            );
                         }
                         found = Some(k);
                         break;
@@ -92,7 +104,13 @@ impl ServerIdentity {
             format!("\"{}\"", base64_encode(&spki, false, true))
         };
         let spki_b64 = base64_encode(&spki, false, true);
-        Ok(ServerIdentity { key, cpk, domain: domain.to_string(), fingerprint: hex(&sha256(&spki)[..8]), spki_b64 })
+        Ok(ServerIdentity {
+            key,
+            cpk,
+            domain: domain.to_string(),
+            fingerprint: hex(&sha256(&spki)[..8]),
+            spki_b64,
+        })
     }
 
     /// Signe un message en ES384 : renvoie r || s (96 octets).

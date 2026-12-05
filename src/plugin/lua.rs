@@ -41,7 +41,12 @@ extern "C" {
 }
 
 /// Allocateur donné à Lua : compte la mémoire du plugin et refuse au-delà de sa limite.
-pub(crate) unsafe extern "C" fn limited_alloc(ud: *mut c_void, ptr: *mut c_void, osize: usize, nsize: usize) -> *mut c_void {
+pub(crate) unsafe extern "C" fn limited_alloc(
+    ud: *mut c_void,
+    ptr: *mut c_void,
+    osize: usize,
+    nsize: usize,
+) -> *mut c_void {
     let mem = &mut *(ud as *mut MemState);
     let old = if ptr.is_null() { 0 } else { osize };
     if nsize == 0 {
@@ -50,7 +55,11 @@ pub(crate) unsafe extern "C" fn limited_alloc(ud: *mut c_void, ptr: *mut c_void,
         return std::ptr::null_mut();
     }
     if nsize > old {
-        let cap = if nsize <= 65_536 { mem.limit + MEM_MARGIN } else { mem.limit };
+        let cap = if nsize <= 65_536 {
+            mem.limit + MEM_MARGIN
+        } else {
+            mem.limit
+        };
         if mem.used - old.min(mem.used) + nsize > cap {
             return std::ptr::null_mut();
         }
@@ -188,7 +197,8 @@ pub(crate) struct Api {
     pub(crate) newstate_alloc: unsafe extern "C" fn(Alloc, *mut c_void) -> L,
     pub(crate) sethook: unsafe extern "C" fn(L, Option<Hook>, c_int, c_int),
     pub(crate) error: unsafe extern "C-unwind" fn(L) -> c_int,
-    pub(crate) loadbufferx: unsafe extern "C" fn(L, *const c_char, usize, *const c_char, *const c_char) -> c_int,
+    pub(crate) loadbufferx:
+        unsafe extern "C" fn(L, *const c_char, usize, *const c_char, *const c_char) -> c_int,
     pub(crate) openlibs: unsafe extern "C" fn(L),
     pub(crate) close: unsafe extern "C" fn(L),
     pub(crate) loadfilex: unsafe extern "C" fn(L, *const c_char, *const c_char) -> c_int,
@@ -249,7 +259,10 @@ impl Api {
             let mut h = std::ptr::null_mut();
             // D'abord la bibliothèque livrée à côté du serveur (rien à installer sur la
             // machine), puis celle du système
-            if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            if let Some(dir) = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            {
                 for name in dl::NAMES {
                     let path = dir.join(name.trim_end_matches('\0'));
                     if !path.is_file() {
@@ -349,7 +362,12 @@ impl LVal {
             Value::Num(n) => LVal::Num(*n),
             Value::Str(s) => LVal::Str(s.clone()),
             Value::Arr(items) => LVal::List(items.iter().map(LVal::from_json).collect()),
-            Value::Obj(items) => LVal::Obj(items.iter().map(|(k, v)| (k.clone(), LVal::from_json(v))).collect()),
+            Value::Obj(items) => LVal::Obj(
+                items
+                    .iter()
+                    .map(|(k, v)| (k.clone(), LVal::from_json(v)))
+                    .collect(),
+            ),
         }
     }
 }
@@ -628,8 +646,16 @@ impl Db {
             Db::Sqlite(handle) => super::sqlite::run(*handle, a, b, false),
             Db::Remote(tx) => {
                 let (to, from) = std::sync::mpsc::channel();
-                match tx.send(DbRequest { a: a.to_vec(), b: b.to_vec(), reply: DbReply::Wait(to) }) {
-                    Ok(()) => return from.recv().unwrap_or_else(|_| "Econnexion fermée".as_bytes().to_vec()),
+                match tx.send(DbRequest {
+                    a: a.to_vec(),
+                    b: b.to_vec(),
+                    reply: DbReply::Wait(to),
+                }) {
+                    Ok(()) => {
+                        return from
+                            .recv()
+                            .unwrap_or_else(|_| "Econnexion fermée".as_bytes().to_vec())
+                    }
                     Err(_) => Err("connexion fermée".to_string()),
                 }
             }
@@ -646,16 +672,31 @@ impl Ctx {
     /// Range une action, dans le monde visé s'il y en a un.
     fn push_in_world(&mut self, action: Action) {
         let target = std::mem::take(&mut self.target);
-        self.actions.push(if target.is_empty() { action } else { Action::In(target, Box::new(action)) });
+        self.actions.push(if target.is_empty() {
+            action
+        } else {
+            Action::In(target, Box::new(action))
+        });
     }
 
     /// La vue du monde visé (le principal par défaut).
     fn view(&mut self) -> Option<crate::world::WorldView> {
         let target = std::mem::take(&mut self.target);
-        if target.is_empty() || self.info.worlds.first().map(|w| w.eq_ignore_ascii_case(&target)).unwrap_or(false) {
+        if target.is_empty()
+            || self
+                .info
+                .worlds
+                .first()
+                .map(|w| w.eq_ignore_ascii_case(&target))
+                .unwrap_or(false)
+        {
             return self.info.world.clone();
         }
-        self.info.others.iter().find(|(n, _)| n.eq_ignore_ascii_case(&target)).map(|(_, v)| v.clone())
+        self.info
+            .others
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&target))
+            .map(|(_, v)| v.clone())
     }
 }
 
@@ -731,14 +772,20 @@ unsafe extern "C" fn l_command(l: L) -> c_int {
     if (c.api.type_)(l, 2) == T_FUNCTION {
         if let (Some(name), Some(f)) = (arg_str(c, l, 1), arg_fn(c, l, 2)) {
             let name = name.trim_start_matches('/').to_lowercase();
-            let desc = c.declared.iter().find(|d| d.name == name).map(|d| d.description.clone()).unwrap_or_default();
+            let desc = c
+                .declared
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| d.description.clone())
+                .unwrap_or_default();
             c.commands.push((name, desc, f));
             return 0;
         }
     }
     match (arg_str(c, l, 1), arg_str(c, l, 2), arg_fn(c, l, 3)) {
         (Some(name), Some(desc), Some(f)) => {
-            c.commands.push((name.trim_start_matches('/').to_lowercase(), desc, f));
+            c.commands
+                .push((name.trim_start_matches('/').to_lowercase(), desc, f));
             0
         }
         _ => bad_call(c, "server.command(nom, description, fonction)"),
@@ -752,7 +799,12 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
     let name = text(1).trim_start_matches('/').to_lowercase();
-    if name.is_empty() || name.len() > 32 || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
         return bad_call(c, "commande : nom fait de lettres, chiffres, _ et -");
     }
     let (description, usage, permission, default) = (text(2), text(3), text(4), text(5));
@@ -766,7 +818,12 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
         c.code_perms.push((permission.clone(), default));
     }
     c.cmd_stamp += 1;
-    let decl = CommandDecl { name: name.clone(), description, usage, permission: (!permission.is_empty()).then_some(permission) };
+    let decl = CommandDecl {
+        name: name.clone(),
+        description,
+        usage,
+        permission: (!permission.is_empty()).then_some(permission),
+    };
     match c.declared.iter_mut().find(|d| d.name == name) {
         Some(existing) => *existing = decl,
         None => c.declared.push(decl),
@@ -782,7 +839,11 @@ unsafe fn add_timer(l: L, repeat: bool) -> c_int {
     match arg_fn(c, l, 2) {
         Some(f) if ok != 0 && ticks >= 1 => {
             let ticks = ticks as u64;
-            c.timers.push(Timer { at: c.tick + ticks, every: if repeat { ticks } else { 0 }, func: f });
+            c.timers.push(Timer {
+                at: c.tick + ticks,
+                every: if repeat { ticks } else { 0 },
+                func: f,
+            });
             0
         }
         _ => bad_call(c, "server.afterSeconds/everySeconds(secondes, fonction)"),
@@ -804,7 +865,12 @@ unsafe extern "C" fn l_modify(l: L) -> c_int {
     if c.actions.len() >= 4096 {
         return 0;
     }
-    match (arg_str(c, l, 1), arg_str(c, l, 2), arg_str(c, l, 3), arg_str(c, l, 4)) {
+    match (
+        arg_str(c, l, 1),
+        arg_str(c, l, 2),
+        arg_str(c, l, 3),
+        arg_str(c, l, 4),
+    ) {
         (Some(kind), Some(name), Some(key), Some(value)) => {
             let action = Action::Modify(c.name.clone(), kind, name, key, value);
             c.push_in_world(action)
@@ -898,11 +964,34 @@ unsafe extern "C" fn l_mobs(l: L) -> c_int {
     let main = c.info.worlds.first().cloned().unwrap_or_default();
     let wanted = if world.is_empty() { main } else { world };
     let mut out = String::new();
-    if let Some((_, mobs)) = c.info.mobs.iter().find(|(n, _)| n.eq_ignore_ascii_case(&wanted)) {
+    if let Some((_, mobs)) = c
+        .info
+        .mobs
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(&wanted))
+    {
         for m in mobs {
             use std::fmt::Write;
-            let name: String = m.name.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
-            let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", m.id, m.custom.as_deref().unwrap_or(m.looks), m.looks, m.custom.is_some() as u8, m.pos.0, m.pos.1, m.pos.2, m.health, m.max_health, m.baby as u8, name);
+            let name: String = m
+                .name
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                m.id,
+                m.custom.as_deref().unwrap_or(m.looks),
+                m.looks,
+                m.custom.is_some() as u8,
+                m.pos.0,
+                m.pos.1,
+                m.pos.2,
+                m.health,
+                m.max_health,
+                m.baby as u8,
+                name
+            );
         }
     }
     (c.api.pushlstring)(l, out.as_ptr() as *const c_char, out.len());
@@ -1017,7 +1106,12 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
         },
         "gamemode" => match arg_num(c, l, 3) {
             Some(v) if [0.0, 1.0, 2.0, 3.0].contains(&v) => LVal::Num(v),
-            _ => return bad_call(c, "joueur:setGamemode(0 à 3) : 0 survie, 1 créatif, 2 aventure, 3 spectateur"),
+            _ => {
+                return bad_call(
+                    c,
+                    "joueur:setGamemode(0 à 3) : 0 survie, 1 créatif, 2 aventure, 3 spectateur",
+                )
+            }
         },
         "health" | "max_health" | "food" | "xp_level" | "xp_progress" => match arg_num(c, l, 3) {
             Some(v) => LVal::Num(v),
@@ -1025,7 +1119,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
         },
         _ => return 0,
     };
-    if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata).iter_mut().find(|p| p.name == name) {
+    if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+        .iter_mut()
+        .find(|p| p.name == name)
+    {
         match (key.as_str(), &value) {
             ("display", LVal::Str(s)) => p.display_name = s.clone(),
             ("tag", LVal::Str(s)) => p.name_tag = s.clone(),
@@ -1059,7 +1156,9 @@ const MAX_WRITE: usize = 1_000_000;
 
 /// Coordonnée entière, dans les limites du monde.
 unsafe fn arg_int(c: &Ctx, l: L, i: c_int) -> Option<i32> {
-    arg_num(c, l, i).filter(|v| v.abs() < 3.0e7).map(|v| v.floor() as i32)
+    arg_num(c, l, i)
+        .filter(|v| v.abs() < 3.0e7)
+        .map(|v| v.floor() as i32)
 }
 
 /// `server._block(x, y, z)` : état du bloc (entier), ou nil hors d'un appel.
@@ -1092,9 +1191,13 @@ unsafe extern "C" fn l_blocks(l: L) -> c_int {
     let (x1, x2) = (v[0].min(v[3]), v[0].max(v[3]));
     let (y1, y2) = (v[1].min(v[4]), v[1].max(v[4]));
     let (z1, z2) = (v[2].min(v[5]), v[2].max(v[5]));
-    let volume = (x2 as i64 - x1 as i64 + 1) * (y2 as i64 - y1 as i64 + 1) * (z2 as i64 - z1 as i64 + 1);
+    let volume =
+        (x2 as i64 - x1 as i64 + 1) * (y2 as i64 - y1 as i64 + 1) * (z2 as i64 - z1 as i64 + 1);
     if volume > MAX_READ {
-        return bad_call(c, "world:getBlocks : volume trop grand (1 000 000 blocs au plus)");
+        return bad_call(
+            c,
+            "world:getBlocks : volume trop grand (1 000 000 blocs au plus)",
+        );
     }
     let w = match c.view() {
         Some(w) => w,
@@ -1142,7 +1245,10 @@ unsafe extern "C" fn l_setblocks(l: L) -> c_int {
             }
         }
         if list.len() >= MAX_WRITE {
-            return bad_call(c, "world:setBlocks : trop de blocs d'un coup (1 000 000 au plus)");
+            return bad_call(
+                c,
+                "world:setBlocks : trop de blocs d'un coup (1 000 000 au plus)",
+            );
         }
         let fits = |v: i64| v.abs() < 30_000_000;
         if fits(q[0]) && fits(q[1]) && fits(q[2]) && (0..=u32::MAX as i64).contains(&q[3]) {
@@ -1161,8 +1267,17 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
         None => return 0,
     };
     let bare = name.split('[').next().unwrap_or("");
-    let full = if bare.contains(':') { name } else { format!("minecraft:{}", name) };
-    match c.info.blocks.as_ref().and_then(|b| b.state_from_spec(&full)) {
+    let full = if bare.contains(':') {
+        name
+    } else {
+        format!("minecraft:{}", name)
+    };
+    match c
+        .info
+        .blocks
+        .as_ref()
+        .and_then(|b| b.state_from_spec(&full))
+    {
         Some(s) => {
             (c.api.pushinteger)(l, s as i64);
             1
@@ -1205,8 +1320,19 @@ unsafe fn keep_db(c: &mut Ctx, l: L, db: Db) -> c_int {
 }
 
 unsafe fn too_many_dbs(c: &Ctx, l: L) -> Option<c_int> {
-    (c.dbs.iter().filter(|d| !matches!(d, Db::Closed)).count() >= super::sqlite::MAX_OPEN)
-        .then(|| push_bytes(c, l, format!("E{} bases ouvertes au plus par plugin : fermez-en une (db:close())", super::sqlite::MAX_OPEN).as_bytes()))
+    (c.dbs.iter().filter(|d| !matches!(d, Db::Closed)).count() >= super::sqlite::MAX_OPEN).then(
+        || {
+            push_bytes(
+                c,
+                l,
+                format!(
+                    "E{} bases ouvertes au plus par plugin : fermez-en une (db:close())",
+                    super::sqlite::MAX_OPEN
+                )
+                .as_bytes(),
+            )
+        },
+    )
 }
 
 /// server._sqlopen(chemin) : ouvre une base SQLite. Rend « H » et son numéro, ou « E » et
@@ -1228,14 +1354,22 @@ unsafe extern "C" fn l_sql_open(l: L) -> c_int {
 unsafe extern "C" fn l_mysql_open(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
-    let cfg = super::mysql::Config { host: text(1), port: text(2).parse().unwrap_or(3306), user: text(3), password: text(4), database: text(5) };
+    let cfg = super::mysql::Config {
+        host: text(1),
+        port: text(2).parse().unwrap_or(3306),
+        user: text(3),
+        password: text(4),
+        database: text(5),
+    };
     if let Some(refusal) = too_many_dbs(c, l) {
         return refusal;
     }
     if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
         return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
     }
-    match super::mysql::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+    match super::mysql::Conn::connect(cfg)
+        .and_then(|conn| remote_db(Box::new(conn), c.db_done.clone()))
+    {
         Ok(db) => keep_db(c, l, db),
         Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
     }
@@ -1246,14 +1380,22 @@ unsafe extern "C" fn l_mysql_open(l: L) -> c_int {
 unsafe extern "C" fn l_mongo_open(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
-    let cfg = super::mongo::Config { host: text(1), port: text(2).parse().unwrap_or(27017), user: text(3), password: text(4), auth_source: text(5) };
+    let cfg = super::mongo::Config {
+        host: text(1),
+        port: text(2).parse().unwrap_or(27017),
+        user: text(3),
+        password: text(4),
+        auth_source: text(5),
+    };
     if let Some(refusal) = too_many_dbs(c, l) {
         return refusal;
     }
     if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
         return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
     }
-    match super::mongo::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+    match super::mongo::Conn::connect(cfg)
+        .and_then(|conn| remote_db(Box::new(conn), c.db_done.clone()))
+    {
         Ok(db) => keep_db(c, l, db),
         Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
     }
@@ -1264,7 +1406,10 @@ unsafe extern "C" fn l_mongo_open(l: L) -> c_int {
 /// le document de commande et la réponse le document rendu. « E » et la raison en cas d'erreur.
 unsafe extern "C" fn l_sql_run(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     let (a, b) = (arg_bytes(c, l, 2), arg_bytes(c, l, 3));
     let reply = match slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
         Some(db) => db.run_now(a, b),
@@ -1278,11 +1423,20 @@ unsafe extern "C" fn l_sql_run(l: L) -> c_int {
 /// et la raison. Une base locale (SQLite) n'a pas de fil : rend « S », à exécuter sur place.
 unsafe extern "C" fn l_db_submit(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     let (a, b) = (arg_bytes(c, l, 2).to_vec(), arg_bytes(c, l, 3).to_vec());
     let ticket = c.db_ticket + 1;
     let sent = match slot.checked_sub(1).and_then(|s| c.dbs.get(s)) {
-        Some(Db::Remote(tx)) => tx.send(DbRequest { a, b, reply: DbReply::Later(ticket) }).map_err(|_| "Econnexion fermée"),
+        Some(Db::Remote(tx)) => tx
+            .send(DbRequest {
+                a,
+                b,
+                reply: DbReply::Later(ticket),
+            })
+            .map_err(|_| "Econnexion fermée"),
         Some(Db::Sqlite(_)) => Err("S"),
         _ => Err("Ecette base est fermée"),
     };
@@ -1317,7 +1471,9 @@ unsafe extern "C" fn l_db_take(l: L) -> c_int {
 unsafe extern "C" fn l_hooks(l: L) -> c_int {
     let c = ctx(l);
     if c.run_ref == 0 {
-        if let (Some(run), Some(poll), Some(adopt)) = (arg_fn(c, l, 1), arg_fn(c, l, 2), arg_fn(c, l, 3)) {
+        if let (Some(run), Some(poll), Some(adopt)) =
+            (arg_fn(c, l, 1), arg_fn(c, l, 2), arg_fn(c, l, 3))
+        {
             c.run_ref = run;
             c.poll_ref = poll;
             c.adopt_ref = adopt;
@@ -1328,7 +1484,10 @@ unsafe extern "C" fn l_hooks(l: L) -> c_int {
 
 unsafe extern "C" fn l_sql_close(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     if let Some(db) = slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
         db.close();
     }
@@ -1339,7 +1498,11 @@ unsafe extern "C" fn l_sql_close(l: L) -> c_int {
 /// compte), pour mesurer une durée ou découper un long travail en tranches.
 unsafe extern "C" fn l_millis(l: L) -> c_int {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0;
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
     (ctx(l).api.pushnumber)(l, ms);
     1
 }
@@ -1352,7 +1515,12 @@ unsafe extern "C" fn l_block_name(l: L) -> c_int {
     if ok == 0 {
         return 0;
     }
-    match c.info.blocks.as_ref().and_then(|b| b.names.get(&(state as u32))) {
+    match c
+        .info
+        .blocks
+        .as_ref()
+        .and_then(|b| b.names.get(&(state as u32)))
+    {
         Some(n) => {
             (c.api.pushlstring)(l, n.as_ptr() as *const c_char, n.len());
             1
@@ -1360,7 +1528,6 @@ unsafe extern "C" fn l_block_name(l: L) -> c_int {
         None => 0,
     }
 }
-
 
 /// `server._pdo(pseudo, action, …)` : message, téléportation, sauvegarde.
 unsafe extern "C" fn l_pdo(l: L) -> c_int {
@@ -1381,17 +1548,31 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             (Some(x), Some(y), Some(z)) => {
                 // Le plugin donne les pieds ; le serveur place les yeux au-dessus
                 let eye = y as f32 + crate::player::EYE_HEIGHT;
-                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata).iter_mut().find(|p| p.name == name) {
+                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+                    .iter_mut()
+                    .find(|p| p.name == name)
+                {
                     p.pos = (x as f32, eye, z as f32);
                 }
-                c.actions.push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
+                c.actions
+                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
             }
             _ => return bad_call(c, "joueur:teleport(x, y, z)"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
-        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
-            let text: String = arg_str(c, l, 3).unwrap_or_default().chars().filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control()).take(1024).collect();
-            let numbers: Vec<f64> = (4..=8).map_while(|i| arg_num(c, l, i)).filter(|n| n.is_finite()).collect();
+        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
+        | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
+        | "resetskin" | "part" | "unpart" | "noparts" => {
+            let text: String = arg_str(c, l, 3)
+                .unwrap_or_default()
+                .chars()
+                .filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control())
+                .take(1024)
+                .collect();
+            let numbers: Vec<f64> = (4..=8)
+                .map_while(|i| arg_num(c, l, i))
+                .filter(|n| n.is_finite())
+                .collect();
             c.actions.push(Action::PlayerFx(name, verb, text, numbers))
         }
         "give" => match arg_str(c, l, 3) {
@@ -1431,7 +1612,12 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
     if c.actions.len() >= 4096 {
         return 0;
     }
-    let name = arg_str(c, l, 1).map(|n| n.chars().filter(|c| !c.is_control()).take(32).collect::<String>());
+    let name = arg_str(c, l, 1).map(|n| {
+        n.chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect::<String>()
+    });
     let n = |i| arg_num(c, l, i).map(|v| v as f32);
     let order = match (verb, name) {
         ("spawn", Some(name)) => match (n(2), n(3), n(4)) {
@@ -1439,7 +1625,9 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             _ => return bad_call(c, "server.spawnNpc(nom, x, y, z)"),
         },
         ("walk", Some(name)) => match (n(2), n(3)) {
-            (Some(vx), Some(vz)) => NpcOrder::Walk(name, vx.clamp(-20.0, 20.0), vz.clamp(-20.0, 20.0)),
+            (Some(vx), Some(vz)) => {
+                NpcOrder::Walk(name, vx.clamp(-20.0, 20.0), vz.clamp(-20.0, 20.0))
+            }
             _ => return bad_call(c, "server.walkNpc(nom, vx, vz)"),
         },
         ("teleport", Some(name)) => match (n(2), n(3), n(4)) {
@@ -1447,7 +1635,14 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             _ => return bad_call(c, "server.teleportNpc(nom, x, y, z)"),
         },
         ("look", Some(name)) => match (n(2), n(3)) {
-            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(name, yaw, pitch.filter(|p| p.is_finite()).unwrap_or(0.0).clamp(-90.0, 90.0)),
+            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(
+                name,
+                yaw,
+                pitch
+                    .filter(|p| p.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(-90.0, 90.0),
+            ),
             _ => return bad_call(c, "server.lookNpc(nom, direction, inclinaison)"),
         },
         ("remove", Some(name)) => NpcOrder::Remove(name),
@@ -1506,7 +1701,11 @@ impl Plugin {
 
     /// Arme les limites pour l'appel qui suit.
     fn arm(&self, budget_ms: u64) {
-        let deadline = if self.mem.is_null() { u64::MAX } else { now_ms() + budget_ms };
+        let deadline = if self.mem.is_null() {
+            u64::MAX
+        } else {
+            now_ms() + budget_ms
+        };
         DEADLINE_MS.with(|d| d.set(deadline));
         CURRENT_MEM.with(|m| m.set(self.mem));
         set_current(&self.name);
@@ -1600,7 +1799,14 @@ impl Plugin {
                 self.push(v);
             }
             self.arm(CALL_BUDGET_MS);
-            let status = (a.pcallk)(self.state, args.len() as c_int + (run != 0) as c_int, 1, 0, 0, std::ptr::null());
+            let status = (a.pcallk)(
+                self.state,
+                args.len() as c_int + (run != 0) as c_int,
+                1,
+                0,
+                0,
+                std::ptr::null(),
+            );
             self.disarm();
             let res = if status != 0 {
                 let text = self.error_text();
@@ -1674,7 +1880,10 @@ pub struct PluginManager {
 /// Dossier des données quand le serveur n'en donne pas (tests) : à côté du dossier des
 /// plugins, `<dossier>-data`.
 fn default_data_dir(plugins: &Path) -> PathBuf {
-    let name = plugins.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "plugins".into());
+    let name = plugins
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "plugins".into());
     plugins.with_file_name(format!("{}-data", name))
 }
 
@@ -1690,7 +1899,10 @@ fn adopt_old_data(root: &Path, data: &Path) {
         .into_iter()
         .filter(|p| p.is_file())
         .filter(|p| {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             name == "config.yml" || name.ends_with(".data")
         })
         .collect();
@@ -1699,8 +1911,15 @@ fn adopt_old_data(root: &Path, data: &Path) {
     }
     for f in old {
         let target = data.join(f.file_name().unwrap());
-        if std::fs::rename(&f, &target).or_else(|_| std::fs::copy(&f, &target).map(|_| ())).is_ok() {
-            info!("Données de plugin déplacées : {} -> {}", f.display(), target.display());
+        if std::fs::rename(&f, &target)
+            .or_else(|_| std::fs::copy(&f, &target).map(|_| ()))
+            .is_ok()
+        {
+            info!(
+                "Données de plugin déplacées : {} -> {}",
+                f.display(),
+                target.display()
+            );
         }
     }
 }
@@ -1715,7 +1934,15 @@ impl PluginManager {
                 None
             }
         };
-        PluginManager { api, dir: dir.to_path_buf(), data_dir: default_data_dir(dir), plugins: Vec::new(), sandbox: true, trusted: Vec::new(), memory_limit: 64 * 1024 * 1024 }
+        PluginManager {
+            api,
+            dir: dir.to_path_buf(),
+            data_dir: default_data_dir(dir),
+            plugins: Vec::new(),
+            sandbox: true,
+            trusted: Vec::new(),
+            memory_limit: 64 * 1024 * 1024,
+        }
     }
 
     /// Dossier des données des plugins (`plugin_data/` à côté de server.properties).
@@ -1727,7 +1954,11 @@ impl PluginManager {
     /// dispensés, `memory_mb` plafonne la mémoire de chaque plugin protégé.
     pub fn set_sandbox(&mut self, sandbox: bool, trusted: &str, memory_mb: usize) {
         self.sandbox = sandbox;
-        self.trusted = trusted.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        self.trusted = trusted
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         self.memory_limit = memory_mb.clamp(4, 4096) * 1024 * 1024;
     }
 
@@ -1747,14 +1978,22 @@ impl PluginManager {
         // fichiers par défaut dans resources/. Les formes d'avant sont refusées, avec la marche
         // à suivre.
         let mut found: Vec<Found> = Vec::new();
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
         entries.sort();
         const LAYOUT: &str = "attendu : plugins/<Nom>/plugin.yml, plugins/<Nom>/src/main.lua et, au besoin, plugins/<Nom>/resources/ (voir docs/PLUGINS.md)";
         for p in entries {
-            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if p.is_file() {
                 if p.extension().map(|x| x == "lua").unwrap_or(false) {
-                    error!("Plugin {} non chargé : un plugin n'est plus un simple fichier .lua — {}", stem, LAYOUT);
+                    error!(
+                        "Plugin {} non chargé : un plugin n'est plus un simple fichier .lua — {}",
+                        stem, LAYOUT
+                    );
                 }
                 continue;
             }
@@ -1764,7 +2003,10 @@ impl PluginManager {
             if !p.join("plugin.yml").is_file() {
                 let has_code = p.join("main.lua").is_file() || p.join("src").is_dir();
                 if has_code {
-                    error!("Plugin {} non chargé : plugin.yml manquant — {}", stem, LAYOUT);
+                    error!(
+                        "Plugin {} non chargé : plugin.yml manquant — {}",
+                        stem, LAYOUT
+                    );
                 }
                 continue;
             }
@@ -1782,12 +2024,20 @@ impl PluginManager {
                         if p.join(&m.main).is_file() {
                             error!("Plugin {} non chargé : le code doit être dans src/ (déplacez {} dans src/{}, et les modules avec lui) — {}", m.name, m.main, m.main, LAYOUT);
                         } else {
-                            error!("Plugin {} : fichier principal « src/{} » introuvable", m.name, m.main);
+                            error!(
+                                "Plugin {} : fichier principal « src/{} » introuvable",
+                                m.name, m.main
+                            );
                         }
                         continue;
                     }
                     let data = self.data_dir.join(&m.name);
-                    Found { manifest: m, dir: p.clone(), script, data }
+                    Found {
+                        manifest: m,
+                        dir: p.clone(),
+                        script,
+                        data,
+                    }
                 }
                 Err(e) => {
                     error!("Plugin {} : plugin.yml refusé — {}", stem, e);
@@ -1795,11 +2045,22 @@ impl PluginManager {
                 }
             };
             if !manifest::valid_name(&candidate.manifest.name) {
-                error!("Plugin {} : nom invalide (lettres, chiffres, _ et - seulement)", candidate.manifest.name);
+                error!(
+                    "Plugin {} : nom invalide (lettres, chiffres, _ et - seulement)",
+                    candidate.manifest.name
+                );
                 continue;
             }
-            if found.iter().any(|f| f.manifest.name.eq_ignore_ascii_case(&candidate.manifest.name)) {
-                error!("Plugin {} : un autre plugin porte déjà ce nom, celui de {} est ignoré", candidate.manifest.name, p.display());
+            if found.iter().any(|f| {
+                f.manifest
+                    .name
+                    .eq_ignore_ascii_case(&candidate.manifest.name)
+            }) {
+                error!(
+                    "Plugin {} : un autre plugin porte déjà ce nom, celui de {} est ignoré",
+                    candidate.manifest.name,
+                    p.display()
+                );
                 continue;
             }
             found.push(candidate);
@@ -1814,19 +2075,32 @@ impl PluginManager {
             let f = &found[i];
             let name = f.manifest.name.clone();
             // Une dépendance qui a échoué au chargement entraîne ceux qui en ont besoin
-            if let Some(missing) = f.manifest.depend.iter().find(|d| !self.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(d))) {
-                error!("Plugin {} non chargé : sa dépendance « {} » n'a pas pu être chargée", name, missing);
+            if let Some(missing) = f
+                .manifest
+                .depend
+                .iter()
+                .find(|d| !self.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(d)))
+            {
+                error!(
+                    "Plugin {} non chargé : sa dépendance « {} » n'a pas pu être chargée",
+                    name, missing
+                );
                 continue;
             }
             match self.load_one(api, f, info, constants) {
                 Ok(p) => {
-                    let label = if f.manifest.version == "0" { name.clone() } else { format!("{} v{}", name, f.manifest.version) };
+                    let label = if f.manifest.version == "0" {
+                        name.clone()
+                    } else {
+                        format!("{} v{}", name, f.manifest.version)
+                    };
                     if p.sandboxed() {
                         info!("Plugin chargé : {} (protégé)", label);
                     } else {
                         warn!("Plugin chargé : {} — SANS protection : il a les mêmes droits que le serveur", label);
                     }
-                    let handled: Vec<String> = unsafe { (*p.ctx).commands.iter().map(|c| c.0.clone()).collect() };
+                    let handled: Vec<String> =
+                        unsafe { (*p.ctx).commands.iter().map(|c| c.0.clone()).collect() };
                     for c in &f.manifest.commands {
                         if !handled.contains(&c.name) {
                             warn!("[{}] la commande « {} » est annoncée dans plugin.yml mais le plugin ne la traite pas", name, c.name);
@@ -1853,11 +2127,18 @@ impl PluginManager {
         unsafe {
             let protected = self.sandbox && !self.trusted.iter().any(|t| t == name);
             let mem = if protected {
-                Box::into_raw(Box::new(MemState { used: 0, limit: self.memory_limit }))
+                Box::into_raw(Box::new(MemState {
+                    used: 0,
+                    limit: self.memory_limit,
+                }))
             } else {
                 std::ptr::null_mut()
             };
-            let state = if protected { (api.newstate_alloc)(limited_alloc, mem as *mut c_void) } else { (api.newstate)() };
+            let state = if protected {
+                (api.newstate_alloc)(limited_alloc, mem as *mut c_void)
+            } else {
+                (api.newstate)()
+            };
             if state.is_null() {
                 if !mem.is_null() {
                     drop(Box::from_raw(mem));
@@ -1888,7 +2169,15 @@ impl PluginManager {
                 wrap: 0,
                 declared: found.manifest.commands.clone(),
             }));
-            let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
+            let plugin = Plugin {
+                name: name.to_string(),
+                manifest: found.manifest.clone(),
+                api,
+                state,
+                ctx,
+                mem,
+                strikes: std::cell::Cell::new(0),
+            };
 
             (api.createtable)(state, 0, 24);
             let funcs: [(&str, CFn); 40] = [
@@ -1950,9 +2239,23 @@ impl PluginManager {
                 ("version", LVal::Str(m.version.clone())),
                 ("description", LVal::Str(m.description.clone())),
                 ("website", LVal::Str(m.website.clone())),
-                ("authors", LVal::List(m.authors.iter().map(|a| LVal::Str(a.clone())).collect())),
-                ("depend", LVal::List(m.depend.iter().map(|a| LVal::Str(a.clone())).collect())),
-                ("commands", LVal::List(m.commands.iter().map(|c| LVal::Str(c.name.clone())).collect())),
+                (
+                    "authors",
+                    LVal::List(m.authors.iter().map(|a| LVal::Str(a.clone())).collect()),
+                ),
+                (
+                    "depend",
+                    LVal::List(m.depend.iter().map(|a| LVal::Str(a.clone())).collect()),
+                ),
+                (
+                    "commands",
+                    LVal::List(
+                        m.commands
+                            .iter()
+                            .map(|c| LVal::Str(c.name.clone()))
+                            .collect(),
+                    ),
+                ),
             ]));
             (api.setfield)(state, -2, "plugin\0".as_ptr() as *const c_char);
             (api.setglobal)(state, "server\0".as_ptr() as *const c_char);
@@ -1969,7 +2272,11 @@ impl PluginManager {
                     }
                     t
                 };
-                for (path, global) in [(found.dir.join("src"), "__basalt_src\0"), (found.dir.join("resources"), "__basalt_res\0"), (found.data.clone(), "__basalt_data\0")] {
+                for (path, global) in [
+                    (found.dir.join("src"), "__basalt_src\0"),
+                    (found.dir.join("resources"), "__basalt_res\0"),
+                    (found.data.clone(), "__basalt_data\0"),
+                ] {
                     let text = slash(&path);
                     (api.pushlstring)(state, text.as_ptr() as *const c_char, text.len());
                     (api.setglobal)(state, global.as_ptr() as *const c_char);
@@ -1978,7 +2285,13 @@ impl PluginManager {
                 (api.pushboolean)(state, protected as c_int);
                 (api.setglobal)(state, "__basalt_protected\0".as_ptr() as *const c_char);
                 plugin.arm(LOAD_BUDGET_MS);
-                let failed = (api.loadbufferx)(state, SANDBOX.as_ptr() as *const c_char, SANDBOX.len(), "=preambule\0".as_ptr() as *const c_char, "t\0".as_ptr() as *const c_char) != 0
+                let failed = (api.loadbufferx)(
+                    state,
+                    SANDBOX.as_ptr() as *const c_char,
+                    SANDBOX.len(),
+                    "=preambule\0".as_ptr() as *const c_char,
+                    "t\0".as_ptr() as *const c_char,
+                ) != 0
                     || (api.pcallk)(state, 0, 0, 0, 0, std::ptr::null()) != 0;
                 plugin.disarm();
                 if failed {
@@ -1989,9 +2302,14 @@ impl PluginManager {
                 // 8 = contrôle toutes les N instructions
                 (api.sethook)(state, Some(watchdog), 8, 10_000);
             }
-            let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "chemin invalide")?;
+            let cpath =
+                CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "chemin invalide")?;
             // Mode « t » : du texte Lua seulement, jamais de code compilé
-            let mode = if protected { "t\0".as_ptr() as *const c_char } else { std::ptr::null() };
+            let mode = if protected {
+                "t\0".as_ptr() as *const c_char
+            } else {
+                std::ptr::null()
+            };
             if (api.loadfilex)(state, cpath.as_ptr(), mode) != 0 {
                 return Err(plugin.error_text());
             }
@@ -2114,7 +2432,11 @@ impl PluginManager {
                 }
                 p.call(t.func, &[]);
                 if t.every > 0 {
-                    keep.push(Timer { at: tick + t.every, every: t.every, func: t.func });
+                    keep.push(Timer {
+                        at: tick + t.every,
+                        every: t.every,
+                        func: t.func,
+                    });
                 } else {
                     unsafe { (p.api.unref)(p.state, REGISTRY, t.func) };
                 }
@@ -2147,7 +2469,9 @@ impl PluginManager {
             let found = unsafe { (*p.ctx).commands.iter().find(|c| c.0 == name).map(|c| c.2) };
             if let Some(f) = found {
                 let list = LVal::List(args.iter().map(|a| LVal::Str(a.to_string())).collect());
-                let who = sender.map(|s| LVal::Player(s.to_string())).unwrap_or(LVal::Nil);
+                let who = sender
+                    .map(|s| LVal::Player(s.to_string()))
+                    .unwrap_or(LVal::Nil);
                 p.call(f, &[list, who]);
                 return true;
             }
@@ -2178,17 +2502,26 @@ impl PluginManager {
 
     /// Change chaque fois qu'un plugin inscrit une commande ou en refait la fiche.
     pub fn commands_stamp(&self) -> u64 {
-        self.plugins.iter().map(|p| unsafe { (*p.ctx).cmd_stamp }).sum()
+        self.plugins
+            .iter()
+            .map(|p| unsafe { (*p.ctx).cmd_stamp })
+            .sum()
     }
 
     /// Fiches des commandes des plugins : celles des plugin.yml et celles écrites dans le code.
     pub fn command_decls(&self) -> Vec<CommandDecl> {
-        self.plugins.iter().flat_map(|p| unsafe { (*p.ctx).declared.iter().cloned() }).collect()
+        self.plugins
+            .iter()
+            .flat_map(|p| unsafe { (*p.ctx).declared.iter().cloned() })
+            .collect()
     }
 
     /// Permission exigée par une commande de plugin.
     pub fn command_permission(&self, command: &str) -> Option<String> {
-        self.command_decls().into_iter().find(|c| c.name == command).and_then(|c| c.permission)
+        self.command_decls()
+            .into_iter()
+            .find(|c| c.name == command)
+            .and_then(|c| c.permission)
     }
 
     /// Récupère les actions demandées par les plugins depuis le dernier appel.

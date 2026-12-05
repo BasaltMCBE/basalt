@@ -41,7 +41,11 @@ const ORB_PULL: f32 = 7.0;
 const ORB_TAKE: f32 = 1.1;
 
 /// Plantes qui s'étoffent quand on en repose une au même endroit (jusqu'à quatre).
-const GROWING: [&str; 3] = ["minecraft:pink_petals", "minecraft:wildflowers", "minecraft:leaf_litter"];
+const GROWING: [&str; 3] = [
+    "minecraft:pink_petals",
+    "minecraft:wildflowers",
+    "minecraft:leaf_litter",
+];
 
 /// Points d'expérience pour passer du niveau `level` au suivant (règle du jeu).
 pub(super) fn xp_to_next(level: i32) -> i32 {
@@ -54,17 +58,24 @@ pub(super) fn xp_to_next(level: i32) -> i32 {
 
 /// Ajoute des points à (niveau, progression de 0 à 1) et renvoie le nouvel état.
 pub(super) fn add_xp(mut level: i32, progress: f32, points: i32) -> (i32, f32) {
-    let mut have = (progress.clamp(0.0, 1.0) * xp_to_next(level) as f32).round() as i64 + points.max(0) as i64;
+    let mut have =
+        (progress.clamp(0.0, 1.0) * xp_to_next(level) as f32).round() as i64 + points.max(0) as i64;
     while level < crate::entity::MAX_XP_LEVEL && have >= xp_to_next(level) as i64 {
         have -= xp_to_next(level) as i64;
         level += 1;
     }
-    (level, (have as f32 / xp_to_next(level) as f32).clamp(0.0, 0.999))
+    (
+        level,
+        (have as f32 / xp_to_next(level) as f32).clamp(0.0, 0.999),
+    )
 }
 
 /// Expérience que rend un minerai cassé à la main : (minimum, maximum).
 pub(super) fn ore_xp(block: &str) -> Option<(u32, u32)> {
-    let short = block.trim_start_matches("minecraft:").trim_start_matches("deepslate_").trim_start_matches("lit_");
+    let short = block
+        .trim_start_matches("minecraft:")
+        .trim_start_matches("deepslate_")
+        .trim_start_matches("lit_");
     Some(match short {
         "coal_ore" => (0, 2),
         "diamond_ore" | "emerald_ore" => (3, 7),
@@ -95,17 +106,48 @@ impl Server {
         // Repas dont le clic de fin n'est pas venu (dernier aliment de la pile : le jeu n'a
         // plus rien à annoncer) : conclu ici, un peu après sa durée normale
         let tick = self.tick;
-        let eaters: Vec<(SocketAddr, u64)> = self.clients.iter().filter_map(|(a, c)| c.eating.map(|t| (*a, tick.saturating_sub(t)))).collect();
-        let late: Vec<SocketAddr> = eaters.into_iter().filter(|(a, since)| *since >= self.held_food(a).map(|(_, f)| f.eat_ticks as u64).unwrap_or(crate::item::EAT_TICKS as u64) + EAT_LATE).map(|(a, _)| a).collect();
+        let eaters: Vec<(SocketAddr, u64)> = self
+            .clients
+            .iter()
+            .filter_map(|(a, c)| c.eating.map(|t| (*a, tick.saturating_sub(t))))
+            .collect();
+        let late: Vec<SocketAddr> = eaters
+            .into_iter()
+            .filter(|(a, since)| {
+                *since
+                    >= self
+                        .held_food(a)
+                        .map(|(_, f)| f.eat_ticks as u64)
+                        .unwrap_or(crate::item::EAT_TICKS as u64)
+                        + EAT_LATE
+            })
+            .map(|(a, _)| a)
+            .collect();
         for a in late {
             self.finish_meal(&a);
         }
         // Écouteurs : la fatigue qui s'apprête à coûter un point peut être annulée (pas de faim)
         let mut spared: HashSet<SocketAddr> = HashSet::new();
         if self.plugins.listens("PlayerExhaustEvent") {
-            let tired: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage() && c.exhaustion >= EXHAUSTION_STEP).map(|(a, _)| *a).collect();
+            let tired: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| {
+                    c.joined
+                        && c.dead.is_none()
+                        && c.mode.takes_damage()
+                        && c.exhaustion >= EXHAUSTION_STEP
+                })
+                .map(|(a, _)| *a)
+                .collect();
             for a in tired {
-                let out = self.fire("PlayerExhaustEvent", vec![("player", self.name_json(&a)), ("amount", Json::Num(EXHAUSTION_STEP as f64))]);
+                let out = self.fire(
+                    "PlayerExhaustEvent",
+                    vec![
+                        ("player", self.name_json(&a)),
+                        ("amount", Json::Num(EXHAUSTION_STEP as f64)),
+                    ],
+                );
                 if cancelled(&out) {
                     spared.insert(a);
                 }
@@ -182,9 +224,15 @@ impl Server {
     pub(super) fn eat_in_air(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
         let debug = self.cfg.debug;
-        let Some((name, food)) = self.held_food(addr) else { return false };
+        let Some((name, food)) = self.held_food(addr) else {
+            return false;
+        };
         let least = (food.eat_ticks as u64).saturating_sub(EAT_EARLY);
-        let since = self.clients.get(addr).and_then(|c| c.eating).map(|t| tick.saturating_sub(t));
+        let since = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.eating)
+            .map(|t| tick.saturating_sub(t));
         match since {
             // Clic répété trop tôt : le repas en cours continue
             Some(t) if t < least => return true,
@@ -193,16 +241,25 @@ impl Server {
             None => {}
         }
         // … et un autre commence, s'il reste de quoi manger et de l'appétit
-        let again = self.held_food(addr).map(|(_, food)| food.always_edible).and_then(|always| {
-            let c = self.clients.get(addr)?;
-            let hungry = c.data.as_ref().map(|d| d.food < 20.0).unwrap_or(false);
-            (!c.mode.takes_damage() || hungry || always).then_some(())
-        });
+        let again = self
+            .held_food(addr)
+            .map(|(_, food)| food.always_edible)
+            .and_then(|always| {
+                let c = self.clients.get(addr)?;
+                let hungry = c.data.as_ref().map(|d| d.food < 20.0).unwrap_or(false);
+                (!c.mode.takes_damage() || hungry || always).then_some(())
+            });
         if let Some(c) = self.clients.get_mut(addr) {
             c.eating = again.map(|_| tick);
         }
         if debug {
-            info!("{} : repas de {} — clic précédent {:?} ticks plus tôt, nouveau repas : {}", addr, name, since, again.is_some());
+            info!(
+                "{} : repas de {} — clic précédent {:?} ticks plus tôt, nouveau repas : {}",
+                addr,
+                name,
+                since,
+                again.is_some()
+            );
         }
         true
     }
@@ -210,7 +267,10 @@ impl Server {
     /// L'aliment tenu en main par un joueur en vie : son nom et ce que le gabarit `Food` en
     /// dit (ce qu'il nourrit, sa durée, ce qu'il laisse). None si l'objet ne se mange pas.
     fn held_food(&self, addr: &SocketAddr) -> Option<(String, crate::item::FoodValues)> {
-        let c = self.clients.get(addr).filter(|c| c.joined && c.dead.is_none())?;
+        let c = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none())?;
         let held = c.inv.held();
         if held.is_empty() {
             return None;
@@ -223,22 +283,38 @@ impl Server {
     /// Fruit de chorus mangé : le joueur est emporté au hasard jusqu'à huit blocs alentour,
     /// sur un sol libre (seize essais, comme dans le jeu ; il reste sur place si aucun ne va).
     pub(super) fn chorus_teleport(&mut self, addr: &SocketAddr) {
-        let Some(from) = self.clients.get(addr).map(|c| c.pos) else { return };
+        let Some(from) = self.clients.get(addr).map(|c| c.pos) else {
+            return;
+        };
         let feet = (from.0, from.1 - player_eye_height(), from.2);
         for _ in 0..16 {
             let x = (feet.0 + self.mob_rng.below(17) as f32 - 8.0).floor() as i32;
             let z = (feet.2 + self.mob_rng.below(17) as f32 - 8.0).floor() as i32;
             let top = (feet.1 + 8.0).floor() as i32;
             // Le premier sol en descendant, avec deux blocs libres au-dessus
-            let landing = (((feet.1 - 8.0).floor() as i32).max(crate::world::MIN_Y)..=top).rev().find(|&y| {
-                let free = |y: i32| !self.blocks_movement(self.world.get(x, y, z));
-                self.blocks_movement(self.world.get(x, y - 1, z)) && free(y) && free(y + 1)
-            });
+            let landing = (((feet.1 - 8.0).floor() as i32).max(crate::world::MIN_Y)..=top)
+                .rev()
+                .find(|&y| {
+                    let free = |y: i32| !self.blocks_movement(self.world.get(x, y, z));
+                    self.blocks_movement(self.world.get(x, y - 1, z)) && free(y) && free(y + 1)
+                });
             let Some(y) = landing else { continue };
-            let to = (x as f32 + 0.5, y as f32 + player_eye_height(), z as f32 + 0.5);
-            self.send_near(from, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", from, "", false, -1));
+            let to = (
+                x as f32 + 0.5,
+                y as f32 + player_eye_height(),
+                z as f32 + 0.5,
+            );
+            self.send_near(
+                from,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("teleport", from, "", false, -1),
+            );
             self.teleport(addr, to);
-            self.send_near(to, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", to, "", false, -1));
+            self.send_near(
+                to,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("teleport", to, "", false, -1),
+            );
             if let Some(c) = self.clients.get_mut(addr) {
                 c.fall_peak = None;
             }
@@ -251,8 +327,17 @@ impl Server {
         let tick = self.tick;
         // Relâché alors que le repas était fini (dernier aliment de la pile : le jeu n'envoie
         // pas d'autre clic) : il compte
-        let least = self.held_food(addr).map(|(_, f)| (f.eat_ticks as u64).saturating_sub(EAT_EARLY)).unwrap_or(crate::item::EAT_TICKS as u64);
-        if self.clients.get(addr).and_then(|c| c.eating).map(|t| tick.saturating_sub(t) >= least).unwrap_or(false) {
+        let least = self
+            .held_food(addr)
+            .map(|(_, f)| (f.eat_ticks as u64).saturating_sub(EAT_EARLY))
+            .unwrap_or(crate::item::EAT_TICKS as u64);
+        if self
+            .clients
+            .get(addr)
+            .and_then(|c| c.eating)
+            .map(|t| tick.saturating_sub(t) >= least)
+            .unwrap_or(false)
+        {
             return self.finish_meal(addr);
         }
         if let Some(c) = self.clients.get_mut(addr) {
@@ -267,12 +352,22 @@ impl Server {
         if let Some(c) = self.clients.get_mut(addr) {
             c.eating = None;
         }
-        let Some((name, meal)) = self.held_food(addr) else { return };
+        let Some((name, meal)) = self.held_food(addr) else {
+            return;
+        };
         let (food, saturation) = (meal.hunger as f32, meal.saturation);
         // Écouteurs : le repas peut être refusé (le jeu, qui l'a déjà mimé, retrouve son état)
         if self.plugins.listens("PlayerItemConsumeEvent") {
-            let item = self.clients.get(addr).map(|c| c.inv.held()).map(|h| self.stack_json(&h, 1)).unwrap_or(Json::Null);
-            let out = self.fire("PlayerItemConsumeEvent", vec![("player", self.name_json(addr)), ("item", item)]);
+            let item = self
+                .clients
+                .get(addr)
+                .map(|c| c.inv.held())
+                .map(|h| self.stack_json(&h, 1))
+                .unwrap_or(Json::Null);
+            let out = self.fire(
+                "PlayerItemConsumeEvent",
+                vec![("player", self.name_json(addr)), ("item", item)],
+            );
             if cancelled(&out) {
                 self.send_attributes(addr, false);
                 self.send_inventory(addr);
@@ -280,13 +375,19 @@ impl Server {
             }
         }
         // Ce que le repas fait en plus de nourrir : la potion bue, et les aliments à effets du jeu
-        let variant = self.clients.get(addr).map(|c| c.inv.held().meta).unwrap_or(0);
+        let variant = self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.held().meta)
+            .unwrap_or(0);
         let short = name.trim_start_matches("minecraft:").to_string();
         let luck = self.mob_rng.below(100);
         let doses: Vec<(i32, i32, u32)> = match short.as_str() {
             "potion" => crate::item::potion::potion_effects(variant).to_vec(),
             "golden_apple" => vec![(10, 1, 100), (22, 0, 2400)],
-            "enchanted_golden_apple" => vec![(10, 1, 400), (22, 3, 2400), (11, 0, 6000), (12, 0, 6000)],
+            "enchanted_golden_apple" => {
+                vec![(10, 1, 400), (22, 3, 2400), (11, 0, 6000), (12, 0, 6000)]
+            }
             "rotten_flesh" if luck < 80 => vec![(17, 0, 600)],
             "chicken" if luck < 30 => vec![(17, 0, 600)],
             "spider_eye" => vec![(19, 0, 100)],
@@ -294,7 +395,9 @@ impl Server {
             "pufferfish" => vec![(17, 2, 300), (19, 1, 1200), (9, 0, 300)],
             _ => Vec::new(),
         };
-        let Some(c) = self.clients.get_mut(addr) else { return };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
         let survival = c.mode.takes_damage();
         if survival {
             c.inv.consume_held();
@@ -333,9 +436,14 @@ impl Server {
     /// et à ceux qui le voient, c'est ce qui fait le bruit et les miettes.
     pub(super) fn relay_eating(&mut self, addr: &SocketAddr, body: &[u8]) {
         let mut pos = 0;
-        let (Some(_), Some(event)) = (bedrock::read_varu64(body, &mut pos), body.get(pos).copied()) else { return };
+        let (Some(_), Some(event)) = (bedrock::read_varu64(body, &mut pos), body.get(pos).copied())
+        else {
+            return;
+        };
         pos += 1;
-        let Some(data) = bedrock::read_vari32(body, &mut pos) else { return };
+        let Some(data) = bedrock::read_vari32(body, &mut pos) else {
+            return;
+        };
         if event != bedrock::EVENT_EATING {
             return;
         }
@@ -344,7 +452,12 @@ impl Server {
             _ => return,
         };
         let packet = bedrock::actor_event(id, bedrock::EVENT_EATING, data);
-        let to: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let to: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for a in to {
             self.send(&a, bedrock::ID_ACTOR_EVENT, &packet);
         }
@@ -362,25 +475,42 @@ impl Server {
         let tick = self.tick;
         let block = match self.clients.get_mut(addr) {
             // (quatre fois par seconde au plus)
-            Some(c) if c.joined && c.dead.is_none() && tick.saturating_sub(c.hit_sound_at) >= 4 => match c.mining {
-                Some(p) => {
-                    c.hit_sound_at = tick;
-                    p
+            Some(c) if c.joined && c.dead.is_none() && tick.saturating_sub(c.hit_sound_at) >= 4 => {
+                match c.mining {
+                    Some(p) => {
+                        c.hit_sound_at = tick;
+                        p
+                    }
+                    None => return,
                 }
-                None => return,
-            },
+            }
             _ => return,
         };
         let state = self.world.get(block.0, block.1, block.2);
-        let centre = (block.0 as f32 + 0.5, block.1 as f32 + 0.5, block.2 as f32 + 0.5);
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with("hit", centre, state as i32, "", false, -1));
+        let centre = (
+            block.0 as f32 + 0.5,
+            block.1 as f32 + 0.5,
+            block.2 as f32 + 0.5,
+        );
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound_with("hit", centre, state as i32, "", false, -1),
+        );
     }
 
     /// Le rot de fin de repas, pour le joueur et ceux qui le voient.
     fn burp(&mut self, addr: &SocketAddr) {
-        let Some((id, at)) = self.clients.get(addr).map(|c| (c.id, c.pos)) else { return };
+        let Some((id, at)) = self.clients.get(addr).map(|c| (c.id, c.pos)) else {
+            return;
+        };
         let packet = bedrock::level_sound(bedrock::SOUND_BURP, at, "", false, -1);
-        let to: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let to: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for a in to {
             self.send(&a, bedrock::ID_LEVEL_SOUND_EVENT, &packet);
         }
@@ -394,11 +524,21 @@ impl Server {
         // Écouteurs : gain annulé ou modifié
         let mut points = points;
         if self.plugins.listens("PlayerExperienceChangeEvent") {
-            let out = self.fire("PlayerExperienceChangeEvent", vec![("player", self.name_json(addr)), ("amount", Json::Num(points as f64))]);
+            let out = self.fire(
+                "PlayerExperienceChangeEvent",
+                vec![
+                    ("player", self.name_json(addr)),
+                    ("amount", Json::Num(points as f64)),
+                ],
+            );
             if cancelled(&out) {
                 return;
             }
-            if let Some(n) = out.as_ref().and_then(|v| v.get("amount")).and_then(|n| n.as_f64()) {
+            if let Some(n) = out
+                .as_ref()
+                .and_then(|v| v.get("amount"))
+                .and_then(|n| n.as_f64())
+            {
                 points = n.clamp(0.0, 1.0e6) as i32;
             }
             if points <= 0 {
@@ -421,10 +561,18 @@ impl Server {
         };
         self.sync_attributes(addr);
         // Le tintement de l'orbe, et la fanfare d'un niveau gagné
-        self.send(addr, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ORB, at, 0));
+        self.send(
+            addr,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ORB, at, 0),
+        );
         if let Some(level) = levelled {
             let pitch = 0x1000_0000 * (level.min(30) / 5);
-            self.send(addr, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_LEVELUP, at, pitch, "", false, -1));
+            self.send(
+                addr,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound_with(bedrock::SOUND_LEVELUP, at, pitch, "", false, -1),
+            );
         }
     }
 
@@ -435,34 +583,84 @@ impl Server {
             return;
         }
         if self.orbs.len() >= MAX_ORBS {
-            if let Some(oldest) = self.orbs.iter().min_by_key(|(_, o)| o.born).map(|(id, _)| *id) {
+            if let Some(oldest) = self
+                .orbs
+                .iter()
+                .min_by_key(|(_, o)| o.born)
+                .map(|(id, _)| *id)
+            {
                 self.remove_orb(oldest);
             }
         }
         let id = self.next_id;
         self.next_id += 1;
-        let packet = bedrock::add_actor(id, "minecraft:xp_orb", at, (0.0, 0.2, 0.0), 0.0, (1.0, 1.0), None, None, &[(bedrock::META_EXPERIENCE, bedrock::Meta::Int(value))]);
+        let packet = bedrock::add_actor(
+            id,
+            "minecraft:xp_orb",
+            at,
+            (0.0, 0.2, 0.0),
+            0.0,
+            (1.0, 1.0),
+            None,
+            None,
+            &[(bedrock::META_EXPERIENCE, bedrock::Meta::Int(value))],
+        );
         let seen: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 48.0 * 48.0)
+            .filter(|(_, c)| {
+                c.joined
+                    && c.stage == Stage::InGame
+                    && (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 48.0 * 48.0
+            })
             .map(|(a, _)| *a)
             .collect();
         for a in &seen {
             self.send(a, bedrock::ID_ADD_ACTOR, &packet);
         }
-        self.orbs.insert(id, Orb { pos: at, value, born: self.tick, seen });
+        self.orbs.insert(
+            id,
+            Orb {
+                pos: at,
+                value,
+                born: self.tick,
+                seen,
+            },
+        );
     }
 
     /// Raccommodage : l'expérience ramassée répare d'abord un objet usé qui porte cet
     /// enchantement (en main, en seconde main ou sur soi), deux points d'usure par point
     /// d'expérience. Rend l'expérience qui reste.
     fn mend(&mut self, addr: &SocketAddr, value: i32) -> i32 {
-        let Some(c) = self.clients.get_mut(addr).filter(|c| c.joined && c.mode.takes_damage()) else { return value };
+        let Some(c) = self
+            .clients
+            .get_mut(addr)
+            .filter(|c| c.joined && c.mode.takes_damage())
+        else {
+            return value;
+        };
         let held = (c.inv.selected as usize).min(8);
-        let worn = |s: &&mut inventory::ItemStack| !s.is_empty() && s.damage > 0 && crate::item::banner::enchants_of(s).level(crate::item::enchant::MENDING) > 0;
-        let (main, armor, offhand) = (&mut c.inv.main.slots, &mut c.inv.armor.slots, &mut c.inv.offhand.slots);
-        let Some(stack) = main.iter_mut().skip(held).take(1).chain(armor.iter_mut()).chain(offhand.iter_mut()).find(worn) else { return value };
+        let worn = |s: &&mut inventory::ItemStack| {
+            !s.is_empty()
+                && s.damage > 0
+                && crate::item::banner::enchants_of(s).level(crate::item::enchant::MENDING) > 0
+        };
+        let (main, armor, offhand) = (
+            &mut c.inv.main.slots,
+            &mut c.inv.armor.slots,
+            &mut c.inv.offhand.slots,
+        );
+        let Some(stack) = main
+            .iter_mut()
+            .skip(held)
+            .take(1)
+            .chain(armor.iter_mut())
+            .chain(offhand.iter_mut())
+            .find(worn)
+        else {
+            return value;
+        };
         let repaired = (stack.damage as i32).min(value * 2);
         stack.damage -= repaired as u16;
         c.inv_touched = true;
@@ -489,7 +687,12 @@ impl Server {
             return;
         }
         let tick = self.tick;
-        let players: Vec<(SocketAddr, (f32, f32, f32))> = self.clients.iter().filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage()).map(|(a, c)| (*a, (c.pos.0, c.pos.1 - 0.9, c.pos.2))).collect();
+        let players: Vec<(SocketAddr, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.dead.is_none() && c.mode.takes_damage())
+            .map(|(a, c)| (*a, (c.pos.0, c.pos.1 - 0.9, c.pos.2)))
+            .collect();
         let mut gone: Vec<i64> = Vec::new();
         let mut taken: Vec<(i64, SocketAddr, i32)> = Vec::new();
         let mut moved: Vec<(i64, (f32, f32, f32), Vec<SocketAddr>)> = Vec::new();
@@ -503,15 +706,27 @@ impl Server {
             if age < 10 {
                 continue;
             }
-            let dist = |p: &(f32, f32, f32)| ((p.0 - orb.pos.0).powi(2) + (p.1 - orb.pos.1).powi(2) + (p.2 - orb.pos.2).powi(2)).sqrt();
-            let Some((who, target)) = players.iter().min_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1))) else { continue };
+            let dist = |p: &(f32, f32, f32)| {
+                ((p.0 - orb.pos.0).powi(2) + (p.1 - orb.pos.1).powi(2) + (p.2 - orb.pos.2).powi(2))
+                    .sqrt()
+            };
+            let Some((who, target)) = players
+                .iter()
+                .min_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1)))
+            else {
+                continue;
+            };
             let d = dist(target);
             if d <= ORB_TAKE {
                 taken.push((*id, *who, orb.value));
             } else if d <= ORB_PULL {
                 // De plus en plus vite en approchant
                 let step = (0.25 + (ORB_PULL - d) * 0.08).min(d);
-                orb.pos = (orb.pos.0 + (target.0 - orb.pos.0) / d * step, orb.pos.1 + (target.1 - orb.pos.1) / d * step, orb.pos.2 + (target.2 - orb.pos.2) / d * step);
+                orb.pos = (
+                    orb.pos.0 + (target.0 - orb.pos.0) / d * step,
+                    orb.pos.1 + (target.1 - orb.pos.1) / d * step,
+                    orb.pos.2 + (target.2 - orb.pos.2) / d * step,
+                );
                 moved.push((*id, orb.pos, orb.seen.clone()));
             }
         }
@@ -535,9 +750,13 @@ impl Server {
     /// joueur et ceux qui sont autour. La durée des fissures suit la dureté du bloc (sans
     /// tenir compte de l'outil : le jeu, lui, casse le bloc au bon moment).
     pub(super) fn on_mining(&mut self, addr: &SocketAddr, body: &[u8]) {
-        let Some(actions) = bedrock::read_block_actions(body) else { return };
+        let Some(actions) = bedrock::read_block_actions(body) else {
+            return;
+        };
         let (me, survival) = match self.clients.get(addr) {
-            Some(c) if c.joined && c.dead.is_none() && c.mode.can_build() => (c.pos, c.mode.takes_damage()),
+            Some(c) if c.joined && c.dead.is_none() && c.mode.can_build() => {
+                (c.pos, c.mode.takes_damage())
+            }
             _ => return,
         };
         let tick = self.tick;
@@ -548,18 +767,31 @@ impl Server {
                     if self.take_lectern_book(addr, (x, y, z)) {
                         continue;
                     }
-                    if !survival || (x as f32 - me.0).abs() > 8.0 || (y as f32 - me.1).abs() > 8.0 || (z as f32 - me.2).abs() > 8.0 {
+                    if !survival
+                        || (x as f32 - me.0).abs() > 8.0
+                        || (y as f32 - me.1).abs() > 8.0
+                        || (z as f32 - me.2).abs() > 8.0
+                    {
                         continue;
                     }
                     let state = self.world.get(x, y, z);
                     // Durée d'après la dureté du bloc et l'outil tenu (le bon outil va plus
                     // vite ; sans l'outil exigé, bien plus lentement)
-                    let held = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| !h.is_empty());
-                    let tool = match held.and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id))) {
+                    let held = self
+                        .clients
+                        .get(addr)
+                        .map(|c| c.inv.held())
+                        .filter(|h| !h.is_empty());
+                    let tool = match held
+                        .and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id)))
+                    {
                         Some(def) => VanillaItems::get(&def.name),
                         None => VanillaItems::hand(),
                     };
-                    let seconds = self.block_at_state(state).map(|b| b.break_time(tool.as_ref())).unwrap_or(1.5);
+                    let seconds = self
+                        .block_at_state(state)
+                        .map(|b| b.break_time(tool.as_ref()))
+                        .unwrap_or(1.5);
                     if !seconds.is_finite() || seconds <= 0.0 {
                         continue;
                     }
@@ -567,22 +799,39 @@ impl Server {
                     // Un autre bloc était en cours : ses fissures s'effacent
                     if let Some(c) = self.clients.get_mut(addr) {
                         // (un nouveau bloc : l'horloge de minage repart)
-                        if c.mining != Some((x, y, z)) || c.mining_since.map(|(at, _)| at != (x, y, z)).unwrap_or(true) {
+                        if c.mining != Some((x, y, z))
+                            || c.mining_since
+                                .map(|(at, _)| at != (x, y, z))
+                                .unwrap_or(true)
+                        {
                             c.mining_since = Some(((x, y, z), Instant::now()));
                         }
                     }
-                    let before = self.clients.get_mut(addr).and_then(|c| c.mining.replace((x, y, z)));
+                    let before = self
+                        .clients
+                        .get_mut(addr)
+                        .and_then(|c| c.mining.replace((x, y, z)));
                     if let Some(p) = before.filter(|p| *p != (x, y, z)) {
                         let at = (p.0 as f32, p.1 as f32, p.2 as f32);
-                        self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_STOP_BREAK, at, 0));
+                        self.send_near(
+                            at,
+                            bedrock::ID_LEVEL_EVENT,
+                            &bedrock::level_event(bedrock::LEVEL_EVENT_STOP_BREAK, at, 0),
+                        );
                     }
-                    Some((bedrock::LEVEL_EVENT_START_BREAK, (x, y, z), (65535.0 / ticks) as i32))
+                    Some((
+                        bedrock::LEVEL_EVENT_START_BREAK,
+                        (x, y, z),
+                        (65535.0 / ticks) as i32,
+                    ))
                 }
                 18 => {
                     // (éclats sur un bloc dont le début n'a pas été annoncé : le minage est
                     // compté à partir de maintenant, pour ne pas refuser un joueur honnête)
                     if let Some(c) = self.clients.get_mut(addr) {
-                        let close = (x as f32 - me.0).abs() <= 8.0 && (y as f32 - me.1).abs() <= 8.0 && (z as f32 - me.2).abs() <= 8.0;
+                        let close = (x as f32 - me.0).abs() <= 8.0
+                            && (y as f32 - me.1).abs() <= 8.0
+                            && (z as f32 - me.2).abs() <= 8.0;
                         if survival && close && c.mining != Some((x, y, z)) {
                             c.mining = Some((x, y, z));
                             c.mining_since = Some(((x, y, z), Instant::now()));
@@ -590,7 +839,10 @@ impl Server {
                     }
                     // Éclats : quatre fois par seconde au plus
                     let due = match self.clients.get_mut(addr) {
-                        Some(c) if c.mining == Some((x, y, z)) && tick.saturating_sub(c.punched_at) >= 5 => {
+                        Some(c)
+                            if c.mining == Some((x, y, z))
+                                && tick.saturating_sub(c.punched_at) >= 5 =>
+                        {
                             c.punched_at = tick;
                             true
                         }
@@ -600,14 +852,30 @@ impl Server {
                         continue;
                     }
                     let state = self.world.get(x, y, z);
-                    Some((bedrock::LEVEL_EVENT_PUNCH, (x, y, z), (state as i32) | ((face & 7) << 24)))
+                    Some((
+                        bedrock::LEVEL_EVENT_PUNCH,
+                        (x, y, z),
+                        (state as i32) | ((face & 7) << 24),
+                    ))
                 }
-                1 | 2 => self.clients.get_mut(addr).and_then(|c| c.mining.take()).map(|p| (bedrock::LEVEL_EVENT_STOP_BREAK, p, 0)),
+                1 | 2 => self
+                    .clients
+                    .get_mut(addr)
+                    .and_then(|c| c.mining.take())
+                    .map(|p| (bedrock::LEVEL_EVENT_STOP_BREAK, p, 0)),
                 _ => None,
             };
             if let Some((event, (x, y, z), data)) = event {
-                let at = if event == bedrock::LEVEL_EVENT_PUNCH { (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5) } else { (x as f32, y as f32, z as f32) };
-                self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(event, at, data));
+                let at = if event == bedrock::LEVEL_EVENT_PUNCH {
+                    (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5)
+                } else {
+                    (x as f32, y as f32, z as f32)
+                };
+                self.send_near(
+                    at,
+                    bedrock::ID_LEVEL_EVENT,
+                    &bedrock::level_event(event, at, data),
+                );
             }
         }
     }
@@ -617,7 +885,14 @@ impl Server {
         let to: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && (c.pos.0 - at.0).powi(2) + (c.pos.1 - at.1).powi(2) + (c.pos.2 - at.2).powi(2) < 32.0 * 32.0)
+            .filter(|(_, c)| {
+                c.joined
+                    && c.stage == Stage::InGame
+                    && (c.pos.0 - at.0).powi(2)
+                        + (c.pos.1 - at.1).powi(2)
+                        + (c.pos.2 - at.2).powi(2)
+                        < 32.0 * 32.0
+            })
             .map(|(a, _)| *a)
             .collect();
         for a in to {
@@ -636,7 +911,9 @@ impl Server {
             return false;
         }
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let name = match d.block_name(state) {
             Some(n) if GROWING.contains(&n) => n,
             _ => return false,
@@ -650,17 +927,36 @@ impl Server {
         };
         match grown {
             Some(next) if self.world.set(pos.0, pos.1, pos.2, next) => {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, next), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(pos.0, pos.1, pos.2, next),
+                    None,
+                );
                 if let Some(c) = self.clients.get_mut(addr) {
                     if c.mode.takes_damage() {
                         c.inv.consume_held();
                         c.inv_touched = true;
                     }
                 }
-                self.send_near((pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5), bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_PLACE, (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5), next as i32, "", false, -1));
+                self.send_near(
+                    (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5),
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound_with(
+                        bedrock::SOUND_PLACE,
+                        (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5),
+                        next as i32,
+                        "",
+                        false,
+                        -1,
+                    ),
+                );
             }
             // Touffe déjà complète : rien ne change, le jeu retrouve le bloc tel qu'il est
-            _ => self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, state)),
+            _ => self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, state),
+            ),
         }
         self.send_inventory(addr);
         true
@@ -672,19 +968,28 @@ impl Server {
     /// remplace revient dans la main. Le jeu le fait de son côté ; sans cela le serveur la
     /// croyait toujours dans la barre d'objets. Vrai si l'objet tenu était une armure.
     pub(super) fn equip_held(&mut self, addr: &SocketAddr) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         let at = match self.clients.get_mut(addr) {
             Some(c) if c.joined && c.dead.is_none() => {
                 let slot = (c.inv.selected as usize).min(8);
                 let held = c.inv.main.slots[slot];
-                let Some(def) = d.item_by_id(held.id).filter(|_| held.count == 1) else { return false };
+                let Some(def) = d.item_by_id(held.id).filter(|_| held.count == 1) else {
+                    return false;
+                };
                 let name = def.name.trim_start_matches("minecraft:");
                 // (le jeu répète le clic, et peut avoir envoyé sa propre demande pour ce geste :
                 // une pièce qui vient de changer n'est pas échangée une seconde fois)
-                let wearable = name.ends_with("_helmet") || name.ends_with("_chestplate") || name == "elytra" || name.ends_with("_leggings") || name.ends_with("_boots");
+                let wearable = name.ends_with("_helmet")
+                    || name.ends_with("_chestplate")
+                    || name == "elytra"
+                    || name.ends_with("_leggings")
+                    || name.ends_with("_boots");
                 // (…mais seulement si cette demande a vraiment changé l'armure : refusée, elle
                 // laissait la pièce en main, visible sur le joueur sans le protéger)
-                let asked = self.tick.saturating_sub(c.armor_asked_at) < 6 && [0, 1, 2, 3].map(|i| c.inv.armor.slots[i].id) != c.armor_before;
+                let asked = self.tick.saturating_sub(c.armor_asked_at) < 6
+                    && [0, 1, 2, 3].map(|i| c.inv.armor.slots[i].id) != c.armor_before;
                 if wearable && (self.tick.saturating_sub(c.armor_at) < 6 || asked) {
                     return true;
                 }
@@ -727,11 +1032,18 @@ impl Server {
             Some(c) if c.joined && c.mode.takes_damage() => {
                 let slot = (c.inv.selected as usize).min(8);
                 let mut held = c.inv.main.slots[slot];
-                let Some(def) = d.item_by_id(held.id).filter(|_| !held.is_empty()) else { return };
+                let Some(def) = d.item_by_id(held.id).filter(|_| !held.is_empty()) else {
+                    return;
+                };
                 let item = VanillaItems::get(&def.name);
                 let before = held;
                 // Solidité : une usure sur (niveau + 1) seulement
-                if self.mob_rng.below(crate::item::banner::enchants_of(&held).level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0 {
+                if self.mob_rng.below(
+                    crate::item::banner::enchants_of(&held).level(crate::item::enchant::UNBREAKING)
+                        as u32
+                        + 1,
+                ) != 0
+                {
                     return;
                 }
                 let broke = crate::item::apply_wear(&mut held, item.as_ref(), usage);
@@ -747,7 +1059,11 @@ impl Server {
         self.send_inventory(addr);
         if let Some(at) = broke {
             self.show_held(addr);
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(bedrock::SOUND_BREAK, at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(bedrock::SOUND_BREAK, at, "", false, -1),
+            );
         }
     }
 
@@ -763,7 +1079,10 @@ impl Server {
         }
         let tick = self.tick;
         let other = self.bed_other_half(self.world.get(pos.0, pos.1, pos.2), pos);
-        let taken = self.clients.iter().any(|(a, c)| a != addr && c.sleeping.is_some() && (c.sleeping == Some(pos) || c.sleeping == other)) || self.mob_sleeps_in(pos) || other.map(|o| self.mob_sleeps_in(o)).unwrap_or(false);
+        let taken = self.clients.iter().any(|(a, c)| {
+            a != addr && c.sleeping.is_some() && (c.sleeping == Some(pos) || c.sleeping == other)
+        }) || self.mob_sleeps_in(pos)
+            || other.map(|o| self.mob_sleeps_in(o)).unwrap_or(false);
         match self.clients.get_mut(addr) {
             Some(c) if c.joined && c.dead.is_none() && !c.mode.is_spectator() => {
                 if let Some(d) = c.data.as_mut() {
@@ -784,7 +1103,10 @@ impl Server {
         }
         if self.plugins.listens("PlayerBedEnterEvent") {
             let bed = self.block_json(self.world.get(pos.0, pos.1, pos.2), pos);
-            let out = self.fire("PlayerBedEnterEvent", vec![("player", self.name_json(addr)), ("bed", bed)]);
+            let out = self.fire(
+                "PlayerBedEnterEvent",
+                vec![("player", self.name_json(addr)), ("bed", bed)],
+            );
             if cancelled(&out) {
                 return;
             }
@@ -799,16 +1121,33 @@ impl Server {
 
     /// Annonce au joueur et à ceux qui le voient s'il dort (et dans quel lit).
     fn show_sleep(&mut self, addr: &SocketAddr) {
-        let Some((id, bed)) = self.clients.get(addr).map(|c| (c.id, c.sleeping)) else { return };
+        let Some((id, bed)) = self.clients.get(addr).map(|c| (c.id, c.sleeping)) else {
+            return;
+        };
         let (x, y, z) = bed.unwrap_or((0, 0, 0));
-        let mut data = vec![(bedrock::META_PLAYER_FLAGS, bedrock::Meta::Byte(if bed.is_some() { bedrock::PLAYER_FLAG_SLEEP } else { 0 })), (bedrock::META_BED_POSITION, bedrock::Meta::Pos(x, y, z))];
+        let mut data = vec![
+            (
+                bedrock::META_PLAYER_FLAGS,
+                bedrock::Meta::Byte(if bed.is_some() {
+                    bedrock::PLAYER_FLAG_SLEEP
+                } else {
+                    0
+                }),
+            ),
+            (bedrock::META_BED_POSITION, bedrock::Meta::Pos(x, y, z)),
+        ];
         if bed.is_none() {
             // Debout : le jeu retrouve la boîte d'un joueur levé (couché, elle est toute petite)
             data.push((53, bedrock::Meta::Float(0.6)));
             data.push((54, bedrock::Meta::Float(1.8)));
         }
         let packet = bedrock::set_actor_data(id, &data);
-        let mut to: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let mut to: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         to.push(*addr);
         for a in to {
             self.send(&a, bedrock::ID_SET_ACTOR_DATA, &packet);
@@ -826,14 +1165,22 @@ impl Server {
         };
         if let (Some(pos), true) = (bed, self.plugins.listens("PlayerBedLeaveEvent")) {
             let block = self.block_json(self.world.get(pos.0, pos.1, pos.2), pos);
-            self.fire("PlayerBedLeaveEvent", vec![("player", self.name_json(addr)), ("bed", block)]);
+            self.fire(
+                "PlayerBedLeaveEvent",
+                vec![("player", self.name_json(addr)), ("bed", block)],
+            );
         }
         self.show_sleep(addr);
         // L'animation du lever : sans elle le jeu garde la posture et la taille du dormeur
         // (il se met à ramper dès qu'il avance)
         if !self.animate_refused {
             let packet = bedrock::animate_wake(id, &tail);
-            let mut to: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&id)).map(|(a, _)| *a).collect();
+            let mut to: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.visible.contains(&id))
+                .map(|(a, _)| *a)
+                .collect();
             to.push(*addr);
             for a in to {
                 self.send(&a, bedrock::ID_ANIMATE, &packet);
@@ -845,7 +1192,12 @@ impl Server {
     /// au matin, tout le monde se lève.
     pub(super) fn sleep_tick(&mut self) {
         let tick = self.tick;
-        let sleepers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.sleeping.is_some()).map(|(a, _)| *a).collect();
+        let sleepers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.sleeping.is_some())
+            .map(|(a, _)| *a)
+            .collect();
         if sleepers.is_empty() {
             return;
         }
@@ -857,13 +1209,21 @@ impl Server {
             return;
         }
         // Tous les joueurs en jeu (hors spectateurs et morts) doivent être couchés
-        let everyone = self.clients.values().filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator()).all(|c| c.sleeping.is_some() && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS);
+        let everyone = self
+            .clients
+            .values()
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+            .all(|c| c.sleeping.is_some() && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS);
         if !everyone {
             return;
         }
         let morning = (now.div_euclid(24_000) + 1) * 24_000;
         self.time_base += morning - now;
-        self.broadcast(bedrock::ID_SET_TIME, &bedrock::set_time(morning as i32), None);
+        self.broadcast(
+            bedrock::ID_SET_TIME,
+            &bedrock::set_time(morning as i32),
+            None,
+        );
         for a in sleepers {
             // (une nuit dormie : les phantoms le laissent tranquille trois jours de plus)
             if let Some(c) = self.clients.get_mut(&a) {
@@ -878,11 +1238,26 @@ impl Server {
         // (un lit ne vaut que dans son monde : mort ailleurs, on revient au point d'apparition
         // de ce monde-là, et le lit reste valable chez lui)
         let (realm, main) = (self.realm.clone(), self.main_realm.clone());
-        let bed = self.clients.get(addr).and_then(|c| c.data.as_ref()).filter(|d| if d.spawn_world.is_empty() { realm == main } else { d.spawn_world == realm }).and_then(|d| d.spawn);
+        let bed = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .filter(|d| {
+                if d.spawn_world.is_empty() {
+                    realm == main
+                } else {
+                    d.spawn_world == realm
+                }
+            })
+            .and_then(|d| d.spawn);
         if let Some((x, y, z)) = bed {
             let state = self.world.get(x, y, z);
             if self.data.as_ref().and_then(|d| d.block_name(state)) == Some("minecraft:bed") {
-                return (x as f32 + 0.5, y as f32 + 0.5625 + player_eye_height(), z as f32 + 0.5);
+                return (
+                    x as f32 + 0.5,
+                    y as f32 + 0.5625 + player_eye_height(),
+                    z as f32 + 0.5,
+                );
             }
             if let Some(at) = self.respawn_at_anchor((x, y, z)) {
                 return at;
@@ -890,7 +1265,10 @@ impl Server {
             if let Some(d) = self.clients.get_mut(addr).and_then(|c| c.data.as_mut()) {
                 d.spawn = None;
             }
-            self.reply(Some(*addr), "§7Votre lit ou votre ancre a disparu, ou est déchargée");
+            self.reply(
+                Some(*addr),
+                "§7Votre lit ou votre ancre a disparu, ou est déchargée",
+            );
         }
         self.spawn_point()
     }
@@ -903,7 +1281,17 @@ mod tests {
     #[test]
     fn experience_follows_the_game_levels() {
         // 7 points pour le premier niveau, 9 pour le deuxième
-        assert_eq!((xp_to_next(0), xp_to_next(1), xp_to_next(15), xp_to_next(16), xp_to_next(30), xp_to_next(31)), (7, 9, 37, 42, 112, 121));
+        assert_eq!(
+            (
+                xp_to_next(0),
+                xp_to_next(1),
+                xp_to_next(15),
+                xp_to_next(16),
+                xp_to_next(30),
+                xp_to_next(31)
+            ),
+            (7, 9, 37, 42, 112, 121)
+        );
         assert_eq!(add_xp(0, 0.0, 7).0, 1);
         let (level, progress) = add_xp(0, 0.0, 10);
         assert_eq!(level, 1);
@@ -921,12 +1309,18 @@ mod tests {
     #[test]
     fn food_and_ores_are_known() {
         let food = |name: &str| VanillaItems::get(name).food();
-        assert_eq!(food("minecraft:bread").map(|f| (f.hunger, f.saturation, f.always_edible)), Some((5, 6.0, false)));
+        assert_eq!(
+            food("minecraft:bread").map(|f| (f.hunger, f.saturation, f.always_edible)),
+            Some((5, 6.0, false))
+        );
         assert_eq!(food("golden_apple").map(|f| f.always_edible), Some(true));
         assert!(food("minecraft:stone").is_none());
         assert_eq!(ore_xp("minecraft:deepslate_diamond_ore"), Some((3, 7)));
         assert_eq!(ore_xp("minecraft:iron_ore"), None);
-        assert_eq!(food("minecraft:rabbit_stew").and_then(|f| f.leftover), Some("bowl"));
+        assert_eq!(
+            food("minecraft:rabbit_stew").and_then(|f| f.leftover),
+            Some("bowl")
+        );
         assert_eq!(food("dried_kelp").map(|f| f.eat_ticks), Some(16));
     }
 }

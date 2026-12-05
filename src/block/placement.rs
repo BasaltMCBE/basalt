@@ -101,7 +101,11 @@ pub fn stair_of(data: &GameData, state: u32) -> Option<(u8, bool, String)> {
 /// Règle du jeu : un escalier perpendiculaire devant donne un coin extérieur, un escalier
 /// perpendiculaire derrière un coin intérieur. Le jeu ne note que les coins « droits » : un
 /// coin gauche s'écrit comme le coin droit de l'escalier tourné d'un quart de tour à gauche.
-pub fn stair_shape(facing: u8, top: bool, at: &dyn Fn(i32, i32) -> Option<(u8, bool)>) -> (u8, &'static str) {
+pub fn stair_shape(
+    facing: u8,
+    top: bool,
+    at: &dyn Fn(i32, i32) -> Option<(u8, bool)>,
+) -> (u8, &'static str) {
     let near = |face: u8| {
         let (dx, dz) = step(face);
         at(dx, dz)
@@ -111,22 +115,38 @@ pub fn stair_shape(facing: u8, top: bool, at: &dyn Fn(i32, i32) -> Option<(u8, b
     let free = |face: u8| !matches!(near(face), Some((g, t)) if g == facing && t == top);
     if let Some((g, t)) = near(facing) {
         if t == top && perpendicular(g) && free(opposite(g)) {
-            return if g == left_of(facing) { (left_of(facing), "outer_right") } else { (facing, "outer_right") };
+            return if g == left_of(facing) {
+                (left_of(facing), "outer_right")
+            } else {
+                (facing, "outer_right")
+            };
         }
     }
     if let Some((g, t)) = near(opposite(facing)) {
         if t == top && perpendicular(g) && free(g) {
-            return if g == left_of(facing) { (left_of(facing), "inner_right") } else { (facing, "inner_right") };
+            return if g == left_of(facing) {
+                (left_of(facing), "inner_right")
+            } else {
+                (facing, "inner_right")
+            };
         }
     }
     (facing, "none")
 }
 
 /// État qu'un escalier doit prendre compte tenu de ses voisins (None : inchangé ou pas un escalier).
-pub fn settled_stair(data: &GameData, state: u32, at: &dyn Fn(i32, i32) -> Option<(u8, bool)>) -> Option<u32> {
+pub fn settled_stair(
+    data: &GameData,
+    state: u32,
+    at: &dyn Fn(i32, i32) -> Option<(u8, bool)>,
+) -> Option<u32> {
     let (facing, top, corner) = stair_of(data, state)?;
     // Un coin déjà formé a pu être noté tourné d'un quart de tour : les deux lectures sont essayées
-    let candidates = if corner == "none" { vec![facing] } else { vec![facing, right_of(facing)] };
+    let candidates = if corner == "none" {
+        vec![facing]
+    } else {
+        vec![facing, right_of(facing)]
+    };
     let mut best = (facing, "none");
     for f in candidates {
         let shape = stair_shape(f, top, at);
@@ -141,7 +161,13 @@ pub fn settled_stair(data: &GameData, state: u32, at: &dyn Fn(i32, i32) -> Optio
         SOUTH => 2,
         _ => 3,
     };
-    let new = data.with_props(state, &[("weirdo_direction", Prop::Int(direction)), ("minecraft:corner", Prop::Str(best.1.to_string()))])?;
+    let new = data.with_props(
+        state,
+        &[
+            ("weirdo_direction", Prop::Int(direction)),
+            ("minecraft:corner", Prop::Str(best.1.to_string())),
+        ],
+    )?;
     if new == state {
         None
     } else {
@@ -165,14 +191,19 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
             "minecraft:cardinal_direction" => {
                 // Enclume : posée en travers du regard, sa longueur de gauche à droite (un quart
                 // de tour, comme dans le jeu ; face au joueur, elle pointait vers lui)
-                let dir = if (short.ends_with("door") && !short.ends_with("trapdoor")) || short.ends_with("anvil") {
+                let dir = if (short.ends_with("door") && !short.ends_with("trapdoor"))
+                    || short.ends_with("anvil")
+                {
                     right_of(looks)
                 } else if short.ends_with("fence_gate") {
                     looks
                 } else {
                     opposite(looks)
                 };
-                changes.push(("minecraft:cardinal_direction", Prop::Str(word(dir).to_string())));
+                changes.push((
+                    "minecraft:cardinal_direction",
+                    Prop::Str(word(dir).to_string()),
+                ));
             }
             // Escalier : monte dans le sens du regard (0 est, 1 ouest, 2 sud, 3 nord)
             "weirdo_direction" => {
@@ -185,7 +216,10 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
                 changes.push(("weirdo_direction", Prop::Int(v)));
             }
             "upside_down_bit" => changes.push(("upside_down_bit", Prop::Int(top as i32))),
-            "minecraft:vertical_half" => changes.push(("minecraft:vertical_half", Prop::Str(if top { "top" } else { "bottom" }.to_string()))),
+            "minecraft:vertical_half" => changes.push((
+                "minecraft:vertical_half",
+                Prop::Str(if top { "top" } else { "bottom" }.to_string()),
+            )),
             // Bûche, pilier : couché selon la face cliquée
             "pillar_axis" => {
                 let axis = match p.face {
@@ -239,7 +273,11 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
                 changes.push(("torch_facing_direction", Prop::Str(v.to_string())));
             }
             "lever_direction" => {
-                let along = if looks == NORTH || looks == SOUTH { "north_south" } else { "east_west" };
+                let along = if looks == NORTH || looks == SOUTH {
+                    "north_south"
+                } else {
+                    "east_west"
+                };
                 let v = match p.face {
                     UP => format!("up_{}", along),
                     DOWN => format!("down_{}", along),
@@ -261,7 +299,10 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
 /// None pour les autres blocs.
 pub fn facing_player(data: &GameData, state: u32, looks: u8, pitch: f32) -> Option<u32> {
     let name = data.block_name(state)?.trim_start_matches("minecraft:");
-    if !matches!(name, "piston" | "sticky_piston" | "observer" | "dispenser" | "dropper") {
+    if !matches!(
+        name,
+        "piston" | "sticky_piston" | "observer" | "dispenser" | "dropper"
+    ) {
         return None;
     }
     let toward = if pitch > 50.0 {
@@ -275,7 +316,13 @@ pub fn facing_player(data: &GameData, state: u32, looks: u8, pitch: f32) -> Opti
         // L'observateur regarde dans le sens du joueur : sa sortie est tournée vers lui
         // (supposé d'après Java, à vérifier en jeu)
         let away = opposite(toward);
-        return data.with_props(state, &[("minecraft:facing_direction", Prop::Str(word(away).to_string()))]);
+        return data.with_props(
+            state,
+            &[(
+                "minecraft:facing_direction",
+                Prop::Str(word(away).to_string()),
+            )],
+        );
     }
     data.with_props(state, &[("facing_direction", Prop::Int(toward as i32))])
 }
@@ -306,7 +353,10 @@ pub fn toggled(data: &GameData, state: u32) -> Option<(u32, Toggle)> {
         return Some((next, Toggle::Stay));
     }
     if let Some(Prop::Int(sub)) = data.prop(state, "output_subtract_bit") {
-        let next = data.with_props(state, &[("output_subtract_bit", Prop::Int((sub == 0) as i32))])?;
+        let next = data.with_props(
+            state,
+            &[("output_subtract_bit", Prop::Int((sub == 0) as i32))],
+        )?;
         return Some((next, Toggle::Stay));
     }
     if let Some(Prop::Int(0)) = data.prop(state, "button_pressed_bit") {
@@ -319,12 +369,23 @@ pub fn toggled(data: &GameData, state: u32) -> Option<(u32, Toggle)> {
 /// Portillon qu'on ouvre : il pivote toujours en s'éloignant du joueur. S'il est tourné
 /// vers lui, il se retourne (même axe, sens opposé) avant de s'ouvrir.
 pub fn gate_away(data: &GameData, state: u32, looks: u8) -> u32 {
-    let gate = data.block_name(state).map(|n| n.ends_with("fence_gate")).unwrap_or(false);
+    let gate = data
+        .block_name(state)
+        .map(|n| n.ends_with("fence_gate"))
+        .unwrap_or(false);
     if !gate || data.prop(state, "open_bit") != Some(Prop::Int(1)) {
         return state;
     }
     match data.prop(state, "minecraft:cardinal_direction") {
-        Some(Prop::Str(dir)) if dir == word(opposite(looks)) => data.with_props(state, &[("minecraft:cardinal_direction", Prop::Str(word(looks).to_string()))]).unwrap_or(state),
+        Some(Prop::Str(dir)) if dir == word(opposite(looks)) => data
+            .with_props(
+                state,
+                &[(
+                    "minecraft:cardinal_direction",
+                    Prop::Str(word(looks).to_string()),
+                )],
+            )
+            .unwrap_or(state),
         _ => state,
     }
 }
@@ -343,15 +404,28 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let data = GameData::load(&dir).unwrap();
         let gate = data.default_state("minecraft:fence_gate").unwrap();
-        let north = data.with_props(gate, &[("minecraft:cardinal_direction", Prop::Str("north".into())), ("open_bit", Prop::Int(1))]).unwrap();
+        let north = data
+            .with_props(
+                gate,
+                &[
+                    ("minecraft:cardinal_direction", Prop::Str("north".into())),
+                    ("open_bit", Prop::Int(1)),
+                ],
+            )
+            .unwrap();
         // Joueur qui regarde vers le sud, portillon tourné vers le nord : il se retourne
         let turned = gate_away(&data, north, SOUTH);
-        assert_eq!(data.prop(turned, "minecraft:cardinal_direction"), Some(Prop::Str("south".into())));
+        assert_eq!(
+            data.prop(turned, "minecraft:cardinal_direction"),
+            Some(Prop::Str("south".into()))
+        );
         assert_eq!(data.prop(turned, "open_bit"), Some(Prop::Int(1)));
         // Même sens, ou de côté : inchangé ; portillon fermé : inchangé
         assert_eq!(gate_away(&data, north, NORTH), north);
         assert_eq!(gate_away(&data, north, EAST), north);
-        let closed = data.with_props(north, &[("open_bit", Prop::Int(0))]).unwrap();
+        let closed = data
+            .with_props(north, &[("open_bit", Prop::Int(0))])
+            .unwrap();
         assert_eq!(gate_away(&data, closed, SOUTH), closed);
     }
 
@@ -360,20 +434,65 @@ mod tests {
         // Seul : droit
         assert_eq!(stair_shape(NORTH, false, &|_, _| None), (NORTH, "none"));
         // Escalier perpendiculaire devant (au nord), montant vers l'est : coin extérieur droit
-        let front_east = |dx: i32, dz: i32| if (dx, dz) == (0, -1) { Some((EAST, false)) } else { None };
-        assert_eq!(stair_shape(NORTH, false, &front_east), (NORTH, "outer_right"));
+        let front_east = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, -1) {
+                Some((EAST, false))
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            stair_shape(NORTH, false, &front_east),
+            (NORTH, "outer_right")
+        );
         // Le même montant vers l'ouest : coin extérieur gauche, noté tourné d'un quart de tour
-        let front_west = |dx: i32, dz: i32| if (dx, dz) == (0, -1) { Some((WEST, false)) } else { None };
-        assert_eq!(stair_shape(NORTH, false, &front_west), (WEST, "outer_right"));
+        let front_west = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, -1) {
+                Some((WEST, false))
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            stair_shape(NORTH, false, &front_west),
+            (WEST, "outer_right")
+        );
         // Escalier perpendiculaire derrière (au sud) : coin intérieur
-        let back_east = |dx: i32, dz: i32| if (dx, dz) == (0, 1) { Some((EAST, false)) } else { None };
-        assert_eq!(stair_shape(NORTH, false, &back_east), (NORTH, "inner_right"));
-        let back_west = |dx: i32, dz: i32| if (dx, dz) == (0, 1) { Some((WEST, false)) } else { None };
+        let back_east = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, 1) {
+                Some((EAST, false))
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            stair_shape(NORTH, false, &back_east),
+            (NORTH, "inner_right")
+        );
+        let back_west = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, 1) {
+                Some((WEST, false))
+            } else {
+                None
+            }
+        };
         assert_eq!(stair_shape(NORTH, false, &back_west), (WEST, "inner_right"));
         // Pas de coin avec un escalier à l'envers, ni avec un escalier dans le même axe
-        let upside_down = |dx: i32, dz: i32| if (dx, dz) == (0, -1) { Some((EAST, true)) } else { None };
+        let upside_down = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, -1) {
+                Some((EAST, true))
+            } else {
+                None
+            }
+        };
         assert_eq!(stair_shape(NORTH, false, &upside_down), (NORTH, "none"));
-        let same_axis = |dx: i32, dz: i32| if (dx, dz) == (0, -1) { Some((SOUTH, false)) } else { None };
+        let same_axis = |dx: i32, dz: i32| {
+            if (dx, dz) == (0, -1) {
+                Some((SOUTH, false))
+            } else {
+                None
+            }
+        };
         assert_eq!(stair_shape(NORTH, false, &same_axis), (NORTH, "none"));
         // Pas de coin si la rangée continue déjà de ce côté
         let row = |dx: i32, dz: i32| match (dx, dz) {
@@ -434,7 +553,11 @@ pub fn link_of(data: &GameData, state: u32) -> Option<Link> {
         return Some(Link::Wall);
     }
     data.prop(state, "minecraft:connection_east")?;
-    Some(if name.contains("fence") { Link::Fence(name.contains("nether_brick")) } else { Link::Pane })
+    Some(if name.contains("fence") {
+        Link::Fence(name.contains("nether_brick"))
+    } else {
+        Link::Pane
+    })
 }
 
 /// Bloc plein, contre lequel une barrière ou un muret s'appuie. Les blocs qui ne remplissent
@@ -448,39 +571,168 @@ pub fn is_full_block(data: &GameData, state: u32) -> bool {
         return false;
     }
     const PARTIAL: &[&str] = &[
-        "stairs", "slab", "fence", "wall", "pane", "bars", "door", "sign", "torch", "lantern", "carpet", "button", "lever", "plate", "rail", "bed",
-        "chest", "banner", "pot", "head", "skull", "candle", "cake", "ladder", "vine", "chain", "anvil", "cauldron", "hopper", "brewing", "enchanting",
-        "lectern", "grindstone", "bell", "campfire", "scaffolding", "snow_layer", "leaves", "cactus", "web", "sapling", "coral", "kelp", "seagrass",
-        "pickle", "cluster", "bud", "dripstone", "azalea", "mushroom", "flower", "grass", "fern", "bush", "petals", "litter", "lily", "roots",
-        "sprouts", "wart", "crop", "stem", "poppy", "dandelion", "allium", "bluet", "tulip", "daisy", "cornflower", "rose", "torchflower",
-        "pitcher", "peony", "lilac", "sunflower", "eyeblossom", "deadbush", "hanging", "spore", "frogspawn", "tripwire", "redstone_wire",
-        "repeater", "comparator", "daylight", "flower_pot", "end_portal", "nether_portal", "portal", "string",
+        "stairs",
+        "slab",
+        "fence",
+        "wall",
+        "pane",
+        "bars",
+        "door",
+        "sign",
+        "torch",
+        "lantern",
+        "carpet",
+        "button",
+        "lever",
+        "plate",
+        "rail",
+        "bed",
+        "chest",
+        "banner",
+        "pot",
+        "head",
+        "skull",
+        "candle",
+        "cake",
+        "ladder",
+        "vine",
+        "chain",
+        "anvil",
+        "cauldron",
+        "hopper",
+        "brewing",
+        "enchanting",
+        "lectern",
+        "grindstone",
+        "bell",
+        "campfire",
+        "scaffolding",
+        "snow_layer",
+        "leaves",
+        "cactus",
+        "web",
+        "sapling",
+        "coral",
+        "kelp",
+        "seagrass",
+        "pickle",
+        "cluster",
+        "bud",
+        "dripstone",
+        "azalea",
+        "mushroom",
+        "flower",
+        "grass",
+        "fern",
+        "bush",
+        "petals",
+        "litter",
+        "lily",
+        "roots",
+        "sprouts",
+        "wart",
+        "crop",
+        "stem",
+        "poppy",
+        "dandelion",
+        "allium",
+        "bluet",
+        "tulip",
+        "daisy",
+        "cornflower",
+        "rose",
+        "torchflower",
+        "pitcher",
+        "peony",
+        "lilac",
+        "sunflower",
+        "eyeblossom",
+        "deadbush",
+        "hanging",
+        "spore",
+        "frogspawn",
+        "tripwire",
+        "redstone_wire",
+        "repeater",
+        "comparator",
+        "daylight",
+        "flower_pot",
+        "end_portal",
+        "nether_portal",
+        "portal",
+        "string",
     ];
     if PARTIAL.iter().any(|p| name.contains(p)) {
-        return name.ends_with("mushroom_block") || name == "mushroom_stem" || name == "grass_block";
+        return name.ends_with("mushroom_block")
+            || name == "mushroom_stem"
+            || name == "grass_block";
     }
-    !matches!(name, "wheat" | "carrots" | "potatoes" | "beetroot" | "sugar_cane" | "farmland" | "grass_path" | "end_rod" | "chorus_plant" | "chorus_flower" | "conduit" | "beacon")
+    !matches!(
+        name,
+        "wheat"
+            | "carrots"
+            | "potatoes"
+            | "beetroot"
+            | "sugar_cane"
+            | "farmland"
+            | "grass_path"
+            | "end_rod"
+            | "chorus_plant"
+            | "chorus_flower"
+            | "conduit"
+            | "beacon"
+    )
 }
 
 /// L'état d'un bloc qui se relie, d'après ses voisins. `at(dx, dy, dz)` donne l'état d'un
 /// voisin. None si le bloc ne se relie pas ou que son état ne change pas.
 pub fn linked_state(data: &GameData, state: u32, at: &dyn Fn(i32, i32, i32) -> u32) -> Option<u32> {
     let link = link_of(data, state)?;
-    let gate = |s: u32| data.block_name(s).map(|n| n.contains("fence_gate")).unwrap_or(false);
+    let gate = |s: u32| {
+        data.block_name(s)
+            .map(|n| n.contains("fence_gate"))
+            .unwrap_or(false)
+    };
     let joins = |s: u32| -> bool {
         let other = link_of(data, s);
         match link {
-            Link::Fence(nether) => other == Some(Link::Fence(nether)) || gate(s) || is_full_block(data, s),
-            Link::Wall | Link::Pane => matches!(other, Some(Link::Wall) | Some(Link::Pane)) || gate(s) || is_full_block(data, s),
+            Link::Fence(nether) => {
+                other == Some(Link::Fence(nether)) || gate(s) || is_full_block(data, s)
+            }
+            Link::Wall | Link::Pane => {
+                matches!(other, Some(Link::Wall) | Some(Link::Pane))
+                    || gate(s)
+                    || is_full_block(data, s)
+            }
         }
     };
     // Est, nord, sud, ouest
-    let sides = [("east", (1, 0)), ("north", (0, -1)), ("south", (0, 1)), ("west", (-1, 0))];
-    let linked: Vec<bool> = sides.iter().map(|(_, (dx, dz))| joins(at(*dx, 0, *dz))).collect();
+    let sides = [
+        ("east", (1, 0)),
+        ("north", (0, -1)),
+        ("south", (0, 1)),
+        ("west", (-1, 0)),
+    ];
+    let linked: Vec<bool> = sides
+        .iter()
+        .map(|(_, (dx, dz))| joins(at(*dx, 0, *dz)))
+        .collect();
     let new = match link {
         Link::Fence(_) | Link::Pane => {
-            let changes: Vec<(String, Prop)> = sides.iter().zip(&linked).map(|((side, _), on)| (format!("minecraft:connection_{}", side), Prop::Int(*on as i32))).collect();
-            let refs: Vec<(&str, Prop)> = changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            let changes: Vec<(String, Prop)> = sides
+                .iter()
+                .zip(&linked)
+                .map(|((side, _), on)| {
+                    (
+                        format!("minecraft:connection_{}", side),
+                        Prop::Int(*on as i32),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&str, Prop)> = changes
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect();
             data.with_props(state, &refs)?
         }
         Link::Wall => {
@@ -488,13 +740,25 @@ pub fn linked_state(data: &GameData, state: u32, at: &dyn Fn(i32, i32, i32) -> u
             let covered = is_full_block(data, above);
             let height = if covered { "tall" } else { "short" };
             // Poteau, sauf pour un muret droit (deux côtés opposés seulement) dégagé au-dessus
-            let straight = (linked[0] && linked[3] && !linked[1] && !linked[2]) || (linked[1] && linked[2] && !linked[0] && !linked[3]);
+            let straight = (linked[0] && linked[3] && !linked[1] && !linked[2])
+                || (linked[1] && linked[2] && !linked[0] && !linked[3]);
             let above_wall = link_of(data, above) == Some(Link::Wall);
             let post = !straight || above_wall;
-            let mut changes: Vec<(String, Prop)> =
-                sides.iter().zip(&linked).map(|((side, _), on)| (format!("wall_connection_type_{}", side), Prop::Str(if *on { height } else { "none" }.to_string()))).collect();
+            let mut changes: Vec<(String, Prop)> = sides
+                .iter()
+                .zip(&linked)
+                .map(|((side, _), on)| {
+                    (
+                        format!("wall_connection_type_{}", side),
+                        Prop::Str(if *on { height } else { "none" }.to_string()),
+                    )
+                })
+                .collect();
             changes.push(("wall_post_bit".to_string(), Prop::Int(post as i32)));
-            let refs: Vec<(&str, Prop)> = changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            let refs: Vec<(&str, Prop)> = changes
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect();
             data.with_props(state, &refs)?
         }
     };
@@ -510,25 +774,43 @@ mod link_tests {
     }
 
     /// Petit monde : des blocs posés par position, de l'air ailleurs.
-    fn around<'a>(d: &'a GameData, blocks: &'a [((i32, i32, i32), &'a str)]) -> impl Fn((i32, i32, i32)) -> u32 + 'a {
+    fn around<'a>(
+        d: &'a GameData,
+        blocks: &'a [((i32, i32, i32), &'a str)],
+    ) -> impl Fn((i32, i32, i32)) -> u32 + 'a {
         let air = d.default_state("minecraft:air").unwrap();
-        move |p| blocks.iter().find(|(q, _)| *q == p).map(|(_, n)| d.state_from_spec(&format!("minecraft:{}", n)).unwrap()).unwrap_or(air)
+        move |p| {
+            blocks
+                .iter()
+                .find(|(q, _)| *q == p)
+                .map(|(_, n)| d.state_from_spec(&format!("minecraft:{}", n)).unwrap())
+                .unwrap_or(air)
+        }
     }
 
-    fn settled(d: &GameData, blocks: &[((i32, i32, i32), &str)], at: (i32, i32, i32)) -> Vec<(String, String)> {
+    fn settled(
+        d: &GameData,
+        blocks: &[((i32, i32, i32), &str)],
+        at: (i32, i32, i32),
+    ) -> Vec<(String, String)> {
         let get = around(d, blocks);
         let here = get(at);
-        let state = linked_state(d, here, &|dx, dy, dz| get((at.0 + dx, at.1 + dy, at.2 + dz))).unwrap_or(here);
+        let state = linked_state(d, here, &|dx, dy, dz| {
+            get((at.0 + dx, at.1 + dy, at.2 + dz))
+        })
+        .unwrap_or(here);
         let mut keys = d.prop_keys(state);
         keys.sort();
-        keys.into_iter().map(|k| {
-            let v = match d.prop(state, &k) {
-                Some(Prop::Int(i)) => i.to_string(),
-                Some(Prop::Str(s)) => s,
-                None => String::new(),
-            };
-            (k.trim_start_matches("minecraft:").to_string(), v)
-        }).collect()
+        keys.into_iter()
+            .map(|k| {
+                let v = match d.prop(state, &k) {
+                    Some(Prop::Int(i)) => i.to_string(),
+                    Some(Prop::Str(s)) => s,
+                    None => String::new(),
+                };
+                (k.trim_start_matches("minecraft:").to_string(), v)
+            })
+            .collect()
     }
 
     fn has(props: &[(String, String)], key: &str, value: &str) -> bool {
@@ -539,21 +821,77 @@ mod link_tests {
     fn fences_walls_and_panes_link_to_their_neighbours() {
         let Some(d) = data() else { return };
         // Barrière entre une barrière (est) et un bloc de pierre (nord) ; rien au sud ni à l'ouest
-        let p = settled(&d, &[((0, 0, 0), "oak_fence"), ((1, 0, 0), "spruce_fence"), ((0, 0, -1), "stone"), ((-1, 0, 0), "nether_brick_fence")], (0, 0, 0));
-        assert!(has(&p, "connection_east", "1") && has(&p, "connection_north", "1"), "{:?}", p);
-        assert!(has(&p, "connection_south", "0") && has(&p, "connection_west", "0"), "la barrière du Nether ne se lie pas au bois : {:?}", p);
+        let p = settled(
+            &d,
+            &[
+                ((0, 0, 0), "oak_fence"),
+                ((1, 0, 0), "spruce_fence"),
+                ((0, 0, -1), "stone"),
+                ((-1, 0, 0), "nether_brick_fence"),
+            ],
+            (0, 0, 0),
+        );
+        assert!(
+            has(&p, "connection_east", "1") && has(&p, "connection_north", "1"),
+            "{:?}",
+            p
+        );
+        assert!(
+            has(&p, "connection_south", "0") && has(&p, "connection_west", "0"),
+            "la barrière du Nether ne se lie pas au bois : {:?}",
+            p
+        );
         // Muret droit : pas de poteau ; avec un bloc posé dessus : côtés hauts
-        let walls = [((0, 0, 0), "cobblestone_wall"), ((1, 0, 0), "cobblestone_wall"), ((-1, 0, 0), "stone")];
+        let walls = [
+            ((0, 0, 0), "cobblestone_wall"),
+            ((1, 0, 0), "cobblestone_wall"),
+            ((-1, 0, 0), "stone"),
+        ];
         let p = settled(&d, &walls, (0, 0, 0));
-        assert!(has(&p, "wall_connection_type_east", "short") && has(&p, "wall_connection_type_west", "short") && has(&p, "wall_post_bit", "0"), "{:?}", p);
-        let covered = [((0, 0, 0), "cobblestone_wall"), ((1, 0, 0), "cobblestone_wall"), ((0, 1, 0), "stone")];
+        assert!(
+            has(&p, "wall_connection_type_east", "short")
+                && has(&p, "wall_connection_type_west", "short")
+                && has(&p, "wall_post_bit", "0"),
+            "{:?}",
+            p
+        );
+        let covered = [
+            ((0, 0, 0), "cobblestone_wall"),
+            ((1, 0, 0), "cobblestone_wall"),
+            ((0, 1, 0), "stone"),
+        ];
         let p = settled(&d, &covered, (0, 0, 0));
-        assert!(has(&p, "wall_connection_type_east", "tall") && has(&p, "wall_post_bit", "1"), "{:?}", p);
+        assert!(
+            has(&p, "wall_connection_type_east", "tall") && has(&p, "wall_post_bit", "1"),
+            "{:?}",
+            p
+        );
         // Muret en coin : poteau
-        let corner = [((0, 0, 0), "cobblestone_wall"), ((1, 0, 0), "cobblestone_wall"), ((0, 0, 1), "cobblestone_wall")];
+        let corner = [
+            ((0, 0, 0), "cobblestone_wall"),
+            ((1, 0, 0), "cobblestone_wall"),
+            ((0, 0, 1), "cobblestone_wall"),
+        ];
         assert!(has(&settled(&d, &corner, (0, 0, 0)), "wall_post_bit", "1"));
         // Vitre contre une vitre et contre un muret ; pas contre une barrière ni une fleur
-        let p = settled(&d, &[((0, 0, 0), "glass_pane"), ((0, 0, 1), "glass_pane"), ((0, 0, -1), "cobblestone_wall"), ((1, 0, 0), "oak_fence"), ((-1, 0, 0), "poppy")], (0, 0, 0));
-        assert!(has(&p, "connection_south", "1") && has(&p, "connection_north", "1") && has(&p, "connection_east", "0") && has(&p, "connection_west", "0"), "{:?}", p);
+        let p = settled(
+            &d,
+            &[
+                ((0, 0, 0), "glass_pane"),
+                ((0, 0, 1), "glass_pane"),
+                ((0, 0, -1), "cobblestone_wall"),
+                ((1, 0, 0), "oak_fence"),
+                ((-1, 0, 0), "poppy"),
+            ],
+            (0, 0, 0),
+        );
+        assert!(
+            has(&p, "connection_south", "1")
+                && has(&p, "connection_north", "1")
+                && has(&p, "connection_east", "0")
+                && has(&p, "connection_west", "0"),
+            "{:?}",
+            p
+        );
     }
 }

@@ -7,8 +7,8 @@
 //! ce que le jeu a enregistré fait foi.
 
 use super::generator::Column;
-use super::{MAX_Y, MIN_Y};
 use super::mojang::Stored;
+use super::{MAX_Y, MIN_Y};
 use crate::block::placement::{link_of, linked_state, Link};
 use crate::data::{GameData, Prop};
 
@@ -23,12 +23,24 @@ fn unlinked(data: &GameData, state: u32, link: Link) -> bool {
 /// Relie les blocs sans liaison de `column`. `neighbor(dx, dz)` lit le chunk voisin dans la
 /// base (appelé une fois par côté au plus, et seulement si un bloc du bord en a besoin).
 /// Rend le nombre de blocs changés.
-pub fn relink(data: &GameData, column: &mut Column, air: u32, neighbor: &dyn Fn(i32, i32) -> Option<Stored>) -> usize {
+pub fn relink(
+    data: &GameData,
+    column: &mut Column,
+    air: u32,
+    neighbor: &dyn Fn(i32, i32) -> Option<Stored>,
+) -> usize {
     // Blocs à revoir : ceux qui se relient et n'ont aucune liaison
     let mut todo: Vec<(usize, i32, usize)> = Vec::new();
     for (s, section) in column.sections.iter().enumerate() {
         let states: Vec<u32> = section.palette().to_vec();
-        let wanted: Vec<u32> = states.into_iter().filter(|st| link_of(data, *st).map(|l| unlinked(data, *st, l)).unwrap_or(false)).collect();
+        let wanted: Vec<u32> = states
+            .into_iter()
+            .filter(|st| {
+                link_of(data, *st)
+                    .map(|l| unlinked(data, *st, l))
+                    .unwrap_or(false)
+            })
+            .collect();
         if wanted.is_empty() {
             continue;
         }
@@ -94,11 +106,19 @@ mod tests {
     use crate::world::generator::{Biome, Section};
 
     fn data() -> GameData {
-        GameData::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))).unwrap()
+        GameData::load(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/data"
+        )))
+        .unwrap()
     }
 
     fn empty(air: u32) -> Column {
-        Column::from_blocks(&vec![air; 256 * (MAX_Y - MIN_Y + 1) as usize], air, Biome::Plains)
+        Column::from_blocks(
+            &vec![air; 256 * (MAX_Y - MIN_Y + 1) as usize],
+            air,
+            Biome::Plains,
+        )
     }
 
     fn is(d: &GameData, state: u32, key: &str, value: &str) -> bool {
@@ -121,11 +141,26 @@ mod tests {
         assert!(c.set(4, 70, 4, wall) && c.set(5, 70, 4, wall));
         assert!(c.set(4, 70, 8, fence) && c.set(5, 70, 8, fence));
         // Relié par le jeu vers le nord, où il n'y a rien : gardé tel quel
-        let kept = d.with_props(wall, &[("wall_connection_type_north", Prop::Str("short".into()))]).unwrap();
+        let kept = d
+            .with_props(
+                wall,
+                &[("wall_connection_type_north", Prop::Str("short".into()))],
+            )
+            .unwrap();
         assert!(c.set(10, 70, 10, kept));
         assert_eq!(relink(&d, &mut c, air, &|_, _| None), 4);
-        assert!(is(&d, c.get(4, 70, 4), "wall_connection_type_east", "short"));
-        assert!(is(&d, c.get(5, 70, 4), "wall_connection_type_west", "short"));
+        assert!(is(
+            &d,
+            c.get(4, 70, 4),
+            "wall_connection_type_east",
+            "short"
+        ));
+        assert!(is(
+            &d,
+            c.get(5, 70, 4),
+            "wall_connection_type_west",
+            "short"
+        ));
         assert!(is(&d, c.get(4, 70, 8), "minecraft:connection_east", "1"));
         assert!(is(&d, c.get(5, 70, 8), "minecraft:connection_west", "1"));
         assert_eq!(c.get(10, 70, 10), kept);
@@ -145,10 +180,25 @@ mod tests {
             (dx == 1 && dz == 0).then(|| {
                 let mut n = empty(air);
                 n.set(0, 70, 3, wall);
-                Stored { sections: n.sections.into_iter().map(Some).collect::<Vec<Option<Section>>>(), wet: Vec::new(), biome_ids: None, old_height: false, bedrock: None }
+                Stored {
+                    sections: n
+                        .sections
+                        .into_iter()
+                        .map(Some)
+                        .collect::<Vec<Option<Section>>>(),
+                    wet: Vec::new(),
+                    biome_ids: None,
+                    old_height: false,
+                    bedrock: None,
+                }
             })
         };
         assert_eq!(relink(&d, &mut c, air, &next), 1);
-        assert!(is(&d, c.get(15, 70, 3), "wall_connection_type_east", "short"));
+        assert!(is(
+            &d,
+            c.get(15, 70, 3),
+            "wall_connection_type_east",
+            "short"
+        ));
     }
 }

@@ -32,7 +32,14 @@ pub fn probe_chunk(probe: u8) -> Option<(u32, Vec<u8>, bool)> {
             w.u32(column);
         }
         w.vari32(4);
-        for name in ["minecraft:air", "minecraft:stone", "minecraft:dirt", "minecraft:grass_block"].iter() {
+        for name in [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:grass_block",
+        ]
+        .iter()
+        {
             w.vari32(block_hash(name) as i32);
         }
     };
@@ -94,7 +101,14 @@ pub fn level_chunk_probe(x: i32, z: i32, count: u32, payload: &[u8], flag: bool)
 }
 
 /// Le même paquet, pour un chunk d'une autre dimension (1 le Nether, 2 l'End).
-pub fn level_chunk_probe_in(dimension: i32, x: i32, z: i32, count: u32, payload: &[u8], flag: bool) -> Vec<u8> {
+pub fn level_chunk_probe_in(
+    dimension: i32,
+    x: i32,
+    z: i32,
+    count: u32,
+    payload: &[u8],
+    flag: bool,
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari32(x);
     w.vari32(z);

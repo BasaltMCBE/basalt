@@ -1,8 +1,11 @@
 //! `PlayerWindows` : tous les inventaires d'un joueur (sac, curseur, armure, seconde main,
 //! grille de fabrication) et l'application des demandes du jeu sur cet ensemble.
 
-use super::containers::{ArmorInventory, CraftingGrid, CraftingResultInventory, PlayerCursorInventory, PlayerOffHandInventory};
 use super::base_inventory::BaseInventory;
+use super::containers::{
+    ArmorInventory, CraftingGrid, CraftingResultInventory, PlayerCursorInventory,
+    PlayerOffHandInventory,
+};
 use super::inventory::Inventory;
 use super::player_inventory::{HeldSlot, PlayerInventory};
 use super::transaction::{Action, Target};
@@ -119,7 +122,14 @@ impl PlayerWindows {
             Target::Craft => Some(&self.craft),
             Target::Bundle if self.bundle_id.is_some() => Some(&self.bundle),
             Target::Bundle => None,
-            Target::Block if self.block_pos.is_some() || self.block_mob.is_some() || self.block_cart.is_some() || self.menu.is_some() => Some(&self.block),
+            Target::Block
+                if self.block_pos.is_some()
+                    || self.block_mob.is_some()
+                    || self.block_cart.is_some()
+                    || self.menu.is_some() =>
+            {
+                Some(&self.block)
+            }
             Target::Block => None,
         }
     }
@@ -135,7 +145,14 @@ impl PlayerWindows {
             Target::Craft => Some(&mut self.craft),
             Target::Bundle if self.bundle_id.is_some() => Some(&mut self.bundle),
             Target::Bundle => None,
-            Target::Block if self.block_pos.is_some() || self.block_mob.is_some() || self.block_cart.is_some() || self.menu.is_some() => Some(&mut self.block),
+            Target::Block
+                if self.block_pos.is_some()
+                    || self.block_mob.is_some()
+                    || self.block_cart.is_some()
+                    || self.menu.is_some() =>
+            {
+                Some(&mut self.block)
+            }
             Target::Block => None,
         }
     }
@@ -191,7 +208,12 @@ impl PlayerWindows {
             ItemStack::EMPTY
         } else {
             let net_id = self.fresh_net_id();
-            ItemStack { count: 1, net_id, label, ..ItemStack::new(id, 0, 0) }
+            ItemStack {
+                count: 1,
+                net_id,
+                label,
+                ..ItemStack::new(id, 0, 0)
+            }
         };
         self.armor.set_item(slot, stack);
         old
@@ -204,7 +226,11 @@ impl PlayerWindows {
             ItemStack::EMPTY
         } else {
             let net_id = self.fresh_net_id();
-            ItemStack { count: count.min(MAX_STACK), net_id, ..ItemStack::new(id, 0, 0) }
+            ItemStack {
+                count: count.min(MAX_STACK),
+                net_id,
+                ..ItemStack::new(id, 0, 0)
+            }
         };
         self.main.set_item(slot, stack);
     }
@@ -217,7 +243,14 @@ impl PlayerWindows {
         }
         if slot < self.main.size() && self.main.slots[slot].is_empty() {
             let net_id = self.fresh_net_id();
-            self.main.set_item(slot, ItemStack { count, net_id, ..stack });
+            self.main.set_item(
+                slot,
+                ItemStack {
+                    count,
+                    net_id,
+                    ..stack
+                },
+            );
         } else {
             self.add_kind(stack, count as u32);
         }
@@ -239,15 +272,33 @@ impl PlayerWindows {
         let placed = match container {
             "armor" if slot < self.armor.size() && free(&self.armor) => {
                 let net_id = self.fresh_net_id();
-                self.armor.set_item(slot, ItemStack { count, net_id, ..stack })
+                self.armor.set_item(
+                    slot,
+                    ItemStack {
+                        count,
+                        net_id,
+                        ..stack
+                    },
+                )
             }
             "offhand" if slot < self.offhand.size() && free(&self.offhand) => {
                 let net_id = self.fresh_net_id();
-                self.offhand.set_item(slot, ItemStack { count, net_id, ..stack })
+                self.offhand.set_item(
+                    slot,
+                    ItemStack {
+                        count,
+                        net_id,
+                        ..stack
+                    },
+                )
             }
             // (le coffre de l'Ender : ses numéros de pile sont donnés à l'ouverture)
             "ender" if slot < self.ender.len() && self.ender[slot].is_empty() => {
-                self.ender[slot] = ItemStack { count, net_id: 0, ..stack };
+                self.ender[slot] = ItemStack {
+                    count,
+                    net_id: 0,
+                    ..stack
+                };
                 true
             }
             _ => false,
@@ -265,7 +316,18 @@ impl PlayerWindows {
     /// Idem avec la variante de l'objet (la couleur d'un lit pris au menu créatif).
     pub fn create_kind(&mut self, id: i16, meta: u16, count: u8) {
         let net_id = self.fresh_net_id();
-        self.created.set_item(0, ItemStack { id, count: count.min(MAX_STACK).min(crate::item::max_stack_of(id)), net_id, meta, damage: 0, ench: Default::default(), label: 0 });
+        self.created.set_item(
+            0,
+            ItemStack {
+                id,
+                count: count.min(MAX_STACK).min(crate::item::max_stack_of(id)),
+                net_id,
+                meta,
+                damage: 0,
+                ench: Default::default(),
+                label: 0,
+            },
+        );
     }
 
     /// Donne ses enchantements à l'objet qui vient d'être créé.
@@ -280,7 +342,14 @@ impl PlayerWindows {
     /// le résultat d'un atelier.
     pub fn create_stack(&mut self, stack: ItemStack) {
         let net_id = self.fresh_net_id();
-        self.created.set_item(0, ItemStack { net_id, count: stack.count.min(MAX_STACK), ..stack });
+        self.created.set_item(
+            0,
+            ItemStack {
+                net_id,
+                count: stack.count.min(MAX_STACK),
+                ..stack
+            },
+        );
     }
 
     /// Jette ce qui reste dans l'emplacement de création.
@@ -326,22 +395,41 @@ impl PlayerWindows {
                 }
                 let max = self.inventory(to.0)?.max_stack();
                 let max = max.min(crate::item::max_stack_of(src.id));
-                if !dst.is_empty() && (!dst.same_kind(&src) || dst.count as u16 + count as u16 > max as u16) {
+                if !dst.is_empty()
+                    && (!dst.same_kind(&src) || dst.count as u16 + count as u16 > max as u16)
+                {
                     return None;
                 }
                 let moved_all = src.count == count;
                 let new_dst = if dst.is_empty() {
                     // Une pile déplacée en entier garde son numéro ; une pile coupée en reçoit un nouveau
-                    let net_id = if moved_all { src.net_id } else { self.fresh_net_id() };
-                    ItemStack { count, net_id, ..src }
+                    let net_id = if moved_all {
+                        src.net_id
+                    } else {
+                        self.fresh_net_id()
+                    };
+                    ItemStack {
+                        count,
+                        net_id,
+                        ..src
+                    }
                 } else {
-                    ItemStack { count: dst.count + count, ..dst }
+                    ItemStack {
+                        count: dst.count + count,
+                        ..dst
+                    }
                 };
                 // L'inventaire d'arrivée a le dernier mot (règles propres : four, armure…)
                 if !self.set(to, new_dst) {
                     return None;
                 }
-                self.set(from, ItemStack { count: src.count - count, ..src });
+                self.set(
+                    from,
+                    ItemStack {
+                        count: src.count - count,
+                        ..src
+                    },
+                );
                 Some(vec![from, to])
             }
             Action::Swap { a, b } => {
@@ -363,7 +451,13 @@ impl PlayerWindows {
                 if count == 0 || src.count < count {
                     return None;
                 }
-                self.set(from, ItemStack { count: src.count - count, ..src });
+                self.set(
+                    from,
+                    ItemStack {
+                        count: src.count - count,
+                        ..src
+                    },
+                );
                 Some(vec![from])
             }
         }
@@ -378,16 +472,41 @@ mod tests {
     #[test]
     fn variants_and_worn_tools_keep_to_themselves() {
         let mut inv = PlayerWindows::new();
-        let red = ItemStack { id: 700, count: 0, net_id: 0, meta: 14, damage: 0, ench: Default::default(), label: 0 };
+        let red = ItemStack {
+            id: 700,
+            count: 0,
+            net_id: 0,
+            meta: 14,
+            damage: 0,
+            ench: Default::default(),
+            label: 0,
+        };
         let blue = ItemStack { meta: 11, ..red };
         assert_eq!(inv.add_kind(red, 1), 0);
         assert_eq!(inv.add_kind(blue, 1), 0);
-        let filled: Vec<ItemStack> = inv.main.slots.iter().copied().filter(|s| !s.is_empty()).collect();
-        assert_eq!(filled.iter().map(|s| (s.meta, s.count)).collect::<Vec<_>>(), vec![(14, 1), (11, 1)]);
+        let filled: Vec<ItemStack> = inv
+            .main
+            .slots
+            .iter()
+            .copied()
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(
+            filled.iter().map(|s| (s.meta, s.count)).collect::<Vec<_>>(),
+            vec![(14, 1), (11, 1)]
+        );
         // Le même objet sans variante s'empile toujours
         assert_eq!(inv.add(5, 10), 0);
         assert_eq!(inv.add(5, 10), 0);
-        assert_eq!(inv.main.slots.iter().filter(|s| s.id == 5).map(|s| s.count).collect::<Vec<_>>(), vec![20]);
+        assert_eq!(
+            inv.main
+                .slots
+                .iter()
+                .filter(|s| s.id == 5)
+                .map(|s| s.count)
+                .collect::<Vec<_>>(),
+            vec![20]
+        );
     }
 
     #[test]
@@ -401,7 +520,13 @@ mod tests {
         w.restore_worn("armor", 1, 301, 1);
         w.restore_worn("armor", 9, 302, 1);
         w.restore_worn("autre", 0, 303, 1);
-        let in_bag: Vec<i16> = w.main.slots.iter().filter(|s| !s.is_empty()).map(|s| s.id).collect();
+        let in_bag: Vec<i16> = w
+            .main
+            .slots
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.id)
+            .collect();
         assert_eq!(in_bag, vec![301, 302, 303]);
     }
 }

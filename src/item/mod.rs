@@ -10,32 +10,32 @@
 //! et à redéfinir, dans son `impl Item`, les seules méthodes qui le distinguent.
 
 pub mod armor;
+pub mod banner;
 mod consumable;
 pub mod custom;
 mod durable;
-pub mod overrides;
-pub mod potion;
-mod vanilla_items;
+pub mod dye;
+pub mod enchant;
 #[allow(clippy::module_inception)]
 mod item;
-mod stack;
-pub mod enchant;
-pub mod trim;
-pub mod dye;
 pub mod label;
-pub mod banner;
-pub mod work;
+pub mod overrides;
+pub mod potion;
+mod stack;
 mod tool;
+pub mod trim;
+mod vanilla_items;
+pub mod work;
 
 pub use self::armor::Armor;
 pub use self::consumable::{Food, EAT_TICKS};
 pub use self::durable::{apply_wear, Usage};
-pub use self::vanilla_items::{set_game_stack_sizes, VanillaItems};
-#[cfg(test)]
-pub(crate) use self::vanilla_items::stack_rule;
 pub use self::item::{BaseItem, BlockItem, FoodValues, GenericItem, Item};
 pub use self::stack::{Ench, ItemStack, MAX_STACK};
 pub use self::tool::{Tool, ToolTier, ToolType};
+#[cfg(test)]
+pub(crate) use self::vanilla_items::stack_rule;
+pub use self::vanilla_items::{set_game_stack_sizes, VanillaItems};
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -59,7 +59,13 @@ pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
                 }
             }
             let item = VanillaItems::get(name);
-            (id, (item.max_stack_size(), item.max_durability().min(u16::MAX as u32) as u16))
+            (
+                id,
+                (
+                    item.max_stack_size(),
+                    item.max_durability().min(u16::MAX as u32) as u16,
+                ),
+            )
         })
         .collect();
     if let Ok(mut limits) = LIMITS.write() {
@@ -74,12 +80,20 @@ pub fn is_bundle(id: i16) -> bool {
 
 /// Taille de pile d'un objet (64 s'il est inconnu).
 pub fn max_stack_of(id: i16) -> u8 {
-    LIMITS.read().ok().and_then(|l| l.as_ref().and_then(|t| t.get(&id).map(|v| v.0))).unwrap_or(MAX_STACK)
+    LIMITS
+        .read()
+        .ok()
+        .and_then(|l| l.as_ref().and_then(|t| t.get(&id).map(|v| v.0)))
+        .unwrap_or(MAX_STACK)
 }
 
 /// Usure qu'un outil supporte avant de casser (0 : l'objet ne s'use pas).
 pub fn max_durability_of(id: i16) -> u16 {
-    LIMITS.read().ok().and_then(|l| l.as_ref().and_then(|t| t.get(&id).map(|v| v.1))).unwrap_or(0)
+    LIMITS
+        .read()
+        .ok()
+        .and_then(|l| l.as_ref().and_then(|t| t.get(&id).map(|v| v.1)))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -89,8 +103,14 @@ mod tests {
     #[test]
     fn vanilla_items_inherit_from_the_same_base() {
         let pick = VanillaItems::get("minecraft:iron_pickaxe");
-        assert_eq!((pick.name(), pick.short_name(), pick.max_stack_size()), ("minecraft:iron_pickaxe", "iron_pickaxe", 1));
-        assert_eq!((pick.tool_type(), pick.tool_tier(), pick.max_durability()), (ToolType::Pickaxe, Some(ToolTier::Iron), 250));
+        assert_eq!(
+            (pick.name(), pick.short_name(), pick.max_stack_size()),
+            ("minecraft:iron_pickaxe", "iron_pickaxe", 1)
+        );
+        assert_eq!(
+            (pick.tool_type(), pick.tool_tier(), pick.max_durability()),
+            (ToolType::Pickaxe, Some(ToolTier::Iron), 250)
+        );
         assert_eq!(pick.mining_efficiency(ToolType::Pickaxe), 6.0);
         assert_eq!(pick.mining_efficiency(ToolType::Axe), 1.0);
         assert!(pick.is_tool());
@@ -104,7 +124,14 @@ mod tests {
         assert_eq!(VanillaItems::get("shears").tool_type(), ToolType::Shears);
 
         let chest = VanillaItems::get("diamond_chestplate");
-        assert_eq!((chest.armor_points(), chest.max_durability(), chest.max_stack_size()), (8, 528, 1));
+        assert_eq!(
+            (
+                chest.armor_points(),
+                chest.max_durability(),
+                chest.max_stack_size()
+            ),
+            (8, 528, 1)
+        );
         let bread = VanillaItems::get("bread");
         assert_eq!(bread.food().map(|f| f.hunger), Some(5));
         assert!(!bread.is_tool());
@@ -115,14 +142,30 @@ mod tests {
         assert_eq!(VanillaItems::get("water_bucket").max_stack_size(), 1);
         assert_eq!(VanillaItems::get("stick").max_stack_size(), 64);
         let unknown = VanillaItems::get("monplugin:rubis");
-        assert_eq!((unknown.name(), unknown.max_stack_size(), unknown.tool_type()), ("monplugin:rubis", 64, ToolType::None));
-        assert_eq!(VanillaItems::block_item("oak_planks").block(), Some("minecraft:oak_planks"));
-        assert_eq!(VanillaItems::hand().mining_efficiency(ToolType::Pickaxe), 1.0);
+        assert_eq!(
+            (
+                unknown.name(),
+                unknown.max_stack_size(),
+                unknown.tool_type()
+            ),
+            ("monplugin:rubis", 64, ToolType::None)
+        );
+        assert_eq!(
+            VanillaItems::block_item("oak_planks").block(),
+            Some("minecraft:oak_planks")
+        );
+        assert_eq!(
+            VanillaItems::hand().mining_efficiency(ToolType::Pickaxe),
+            1.0
+        );
     }
 
     #[test]
     fn items_are_reachable_by_name_like_in_pocketmine() {
-        assert_eq!(VanillaItems::diamond_pickaxe().tool_tier(), Some(ToolTier::Diamond));
+        assert_eq!(
+            VanillaItems::diamond_pickaxe().tool_tier(),
+            Some(ToolTier::Diamond)
+        );
         assert_eq!(VanillaItems::iron_sword().attack_damage(), 7.0);
         assert_eq!(VanillaItems::stick().max_stack_size(), 64);
         assert_eq!(VanillaItems::bread().food().map(|f| f.hunger), Some(5));

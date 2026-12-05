@@ -25,16 +25,30 @@ pub struct Permission {
 
 /// Nom de permission valide : minuscules, chiffres, `.`, `_`, `-`.
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Un joueur a-t-il cette permission ? Son réglage propre d'abord, puis la règle par défaut ;
 /// une permission que personne n'a déclarée est réservée aux opérateurs.
-pub fn check(op: bool, own: &[(String, bool)], declared: &[(String, PermDefault)], node: &str) -> bool {
+pub fn check(
+    op: bool,
+    own: &[(String, bool)],
+    declared: &[(String, PermDefault)],
+    node: &str,
+) -> bool {
     if let Some((_, granted)) = own.iter().find(|(n, _)| n == node) {
         return *granted;
     }
-    match declared.iter().find(|(n, _)| n == node).map(|(_, d)| *d).unwrap_or(PermDefault::Op) {
+    match declared
+        .iter()
+        .find(|(n, _)| n == node)
+        .map(|(_, d)| *d)
+        .unwrap_or(PermDefault::Op)
+    {
         PermDefault::Op => op,
         PermDefault::NotOp => !op,
         PermDefault::Everyone => true,
@@ -57,9 +71,18 @@ impl NameList {
     /// Lit une liste de pseudos (ops.txt, white-list.txt) ; fichier absent : liste vide.
     pub fn load(path: &Path) -> NameList {
         let names = std::fs::read_to_string(path)
-            .map(|text| text.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && !l.starts_with('#')).take(10_000).collect())
+            .map(|text| {
+                text.lines()
+                    .map(|l| l.trim().to_lowercase())
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .take(10_000)
+                    .collect()
+            })
             .unwrap_or_default();
-        NameList { names, path: path.to_path_buf() }
+        NameList {
+            names,
+            path: path.to_path_buf(),
+        }
     }
 
     /// Relit le fichier (après une modification à la main).
@@ -99,7 +122,11 @@ impl NameList {
         if key.is_empty() || key.len() > 32 {
             return Ok(false);
         }
-        let changed = if op { self.names.insert(key) } else { self.names.remove(&key) };
+        let changed = if op {
+            self.names.insert(key)
+        } else {
+            self.names.remove(&key)
+        };
         if !changed {
             return Ok(false);
         }
@@ -118,17 +145,30 @@ mod tests {
 
     #[test]
     fn defaults_overrides_and_operators() {
-        let declared = vec![("a.tous".to_string(), PermDefault::Everyone), ("a.op".to_string(), PermDefault::Op), ("a.simple".to_string(), PermDefault::NotOp), ("a.personne".to_string(), PermDefault::Nobody)];
+        let declared = vec![
+            ("a.tous".to_string(), PermDefault::Everyone),
+            ("a.op".to_string(), PermDefault::Op),
+            ("a.simple".to_string(), PermDefault::NotOp),
+            ("a.personne".to_string(), PermDefault::Nobody),
+        ];
         let none: Vec<(String, bool)> = Vec::new();
         assert!(check(false, &none, &declared, "a.tous"));
         assert!(!check(false, &none, &declared, "a.op") && check(true, &none, &declared, "a.op"));
-        assert!(check(false, &none, &declared, "a.simple") && !check(true, &none, &declared, "a.simple"));
+        assert!(
+            check(false, &none, &declared, "a.simple")
+                && !check(true, &none, &declared, "a.simple")
+        );
         assert!(!check(true, &none, &declared, "a.personne"));
-        assert!(!check(false, &none, &declared, "inconnue") && check(true, &none, &declared, "inconnue"));
+        assert!(
+            !check(false, &none, &declared, "inconnue")
+                && check(true, &none, &declared, "inconnue")
+        );
         let own = vec![("a.op".to_string(), true), ("a.tous".to_string(), false)];
         assert!(check(false, &own, &declared, "a.op") && !check(true, &own, &declared, "a.tous"));
 
-        let path = std::env::temp_dir().join(format!("basalt-ops-test-{}", std::process::id())).join("ops.txt");
+        let path = std::env::temp_dir()
+            .join(format!("basalt-ops-test-{}", std::process::id()))
+            .join("ops.txt");
         let mut ops = OpList::load(&path);
         assert!(!ops.is_op("Enzo"));
         assert!(ops.set("Enzo", true).unwrap());

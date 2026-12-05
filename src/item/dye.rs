@@ -29,7 +29,14 @@ pub fn rgb(name: &str) -> Option<u32> {
 
 /// Une pièce d'armure de cuir qui se teint.
 pub fn leather(name: &str) -> bool {
-    matches!(name, "leather_helmet" | "leather_chestplate" | "leather_leggings" | "leather_boots" | "leather_horse_armor")
+    matches!(
+        name,
+        "leather_helmet"
+            | "leather_chestplate"
+            | "leather_leggings"
+            | "leather_boots"
+            | "leather_horse_armor"
+    )
 }
 
 /// Le mélange : la couleur de la pièce (si elle en a une) et celles des teintures.
@@ -50,7 +57,11 @@ pub fn mix(current: Option<u32>, dyes: &[u32]) -> u32 {
     let avg = sum.map(|s| s / n);
     let avg_max = max_sum as f32 / n as f32;
     let max_avg = avg.into_iter().max().unwrap_or(0) as f32;
-    let scale = if max_avg > 0.0 { avg_max / max_avg } else { 0.0 };
+    let scale = if max_avg > 0.0 {
+        avg_max / max_avg
+    } else {
+        0.0
+    };
     let out = avg.map(|a| ((a as f32 * scale) as u32).min(255));
     (out[0] << 16) | (out[1] << 8) | out[2]
 }
@@ -69,6 +80,8 @@ mod tests {
         // La couleur reste avec l'objet, cachée au jeu
         let id = super::super::label::with_color(0, 0x123456);
         assert_eq!(super::super::label::color(id), Some(0x123456));
-        assert!(super::super::label::shown_lore(&super::super::label::get(id).unwrap().1).is_empty());
+        assert!(
+            super::super::label::shown_lore(&super::super::label::get(id).unwrap().1).is_empty()
+        );
     }
 }

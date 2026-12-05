@@ -33,8 +33,10 @@ impl PlayerInventory {
         if stack.count == 0 {
             return false;
         }
-        let left = ItemStack { count: stack.count - 1, ..stack };
+        let left = ItemStack {
+            count: stack.count - 1,
+            ..stack
+        };
         self.set_item(slot, left)
     }
-
 }

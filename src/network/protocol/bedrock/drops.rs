@@ -23,13 +23,30 @@ const ITEM_METADATA_HEX: &str = concat!(
 );
 
 /// AddItemActor : un objet apparaît au sol. Disposition relevée auprès du serveur officiel.
-pub fn add_item_actor(entity_id: i64, item: i16, count: u8, block: u32, pos: (f32, f32, f32), motion: (f32, f32, f32)) -> Vec<u8> {
+pub fn add_item_actor(
+    entity_id: i64,
+    item: i16,
+    count: u8,
+    block: u32,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+) -> Vec<u8> {
     add_item_actor_kind(entity_id, item, count, block, 0, 0, 0, pos, motion)
 }
 
 /// Idem avec la variante de l'objet et son usure.
 #[allow(clippy::too_many_arguments)]
-pub fn add_item_actor_kind(entity_id: i64, item: i16, count: u8, block: u32, meta: u16, damage: u16, ench: u64, pos: (f32, f32, f32), motion: (f32, f32, f32)) -> Vec<u8> {
+pub fn add_item_actor_kind(
+    entity_id: i64,
+    item: i16,
+    count: u8,
+    block: u32,
+    meta: u16,
+    damage: u16,
+    ench: u64,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari64(item_unique_id(entity_id));
     w.varu64(entity_id as u64);
@@ -65,7 +82,11 @@ pub fn add_item_actor_recorded() -> Vec<u8> {
     let motion = (-0.074_297_42, 0.2, -0.054_183_148);
     let mut p = add_item_actor(34, 3, 1, 2_186_211_206, pos, motion);
     // Identifiant unique d'origine (-85899345913) à la place du nôtre
-    let ours = { let mut w = W::default(); w.vari64(item_unique_id(34)); w.0.len() };
+    let ours = {
+        let mut w = W::default();
+        w.vari64(item_unique_id(34));
+        w.0.len()
+    };
     p.splice(0..ours, [0xf1, 0xff, 0xff, 0xff, 0xff, 0x04]);
     p
 }
@@ -73,7 +94,15 @@ pub fn add_item_actor_recorded() -> Vec<u8> {
 /// Données d'entité d'un objet au sol, relevées sur un vrai serveur.
 fn item_metadata() -> Vec<u8> {
     let h = ITEM_METADATA_HEX.as_bytes();
-    (0..h.len() / 2).map(|i| u8::from_str_radix(std::str::from_utf8(&h[2 * i..2 * i + 2]).unwrap_or("00"), 16).unwrap_or(0)).collect()
+    (0..h.len() / 2)
+        .map(|i| {
+            u8::from_str_radix(
+                std::str::from_utf8(&h[2 * i..2 * i + 2]).unwrap_or("00"),
+                16,
+            )
+            .unwrap_or(0)
+        })
+        .collect()
 }
 
 /// Identifiant « unique » d'un objet au sol, distinct de son identifiant d'exécution, comme
@@ -104,14 +133,21 @@ mod tests {
         let p = add_item_actor(34, 3, 1, 2_186_211_206, pos, motion);
         // Après les deux identifiants (ici 2 octets), tout est identique au relevé : objet,
         // position, élan, données d'entité, indicateur de pêche
-        let mut recorded = vec![0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x86, 0xdf, 0xbb, 0x92, 0x08, 0x0a];
+        let mut recorded = vec![
+            0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x86, 0xdf, 0xbb, 0x92, 0x08, 0x0a,
+        ];
         recorded.extend_from_slice(&[0; 10]);
         for v in [pos.0, pos.1, pos.2, motion.0, motion.1, motion.2] {
             recorded.extend_from_slice(&v.to_le_bytes());
         }
         recorded.extend_from_slice(&item_metadata());
         recorded.push(0);
-        let head = { let mut w = W::default(); w.vari64(item_unique_id(34)); w.varu64(34); w.0 };
+        let head = {
+            let mut w = W::default();
+            w.vari64(item_unique_id(34));
+            w.varu64(34);
+            w.0
+        };
         assert_eq!(&p[..head.len()], &head[..]);
         assert_eq!(&p[head.len()..], &recorded[..]);
         assert_eq!(item_metadata().len(), 334);

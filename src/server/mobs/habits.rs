@@ -62,7 +62,45 @@ pub(in crate::server) fn panda_personality(main: i32, hidden: i32) -> i32 {
 fn enderman_takes(name: &str) -> bool {
     matches!(
         name.trim_start_matches("minecraft:"),
-        "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "mycelium" | "sand" | "red_sand" | "gravel" | "clay" | "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip" | "pink_tulip" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "brown_mushroom" | "red_mushroom" | "pumpkin" | "carved_pumpkin" | "melon_block" | "cactus" | "tnt" | "netherrack" | "crimson_nylium" | "warped_nylium" | "crimson_fungus" | "warped_fungus" | "crimson_roots" | "warped_roots" | "moss_block" | "mud" | "muddy_mangrove_roots" | "rooted_dirt"
+        "grass_block"
+            | "dirt"
+            | "coarse_dirt"
+            | "podzol"
+            | "mycelium"
+            | "sand"
+            | "red_sand"
+            | "gravel"
+            | "clay"
+            | "dandelion"
+            | "poppy"
+            | "blue_orchid"
+            | "allium"
+            | "azure_bluet"
+            | "red_tulip"
+            | "orange_tulip"
+            | "white_tulip"
+            | "pink_tulip"
+            | "oxeye_daisy"
+            | "cornflower"
+            | "lily_of_the_valley"
+            | "brown_mushroom"
+            | "red_mushroom"
+            | "pumpkin"
+            | "carved_pumpkin"
+            | "melon_block"
+            | "cactus"
+            | "tnt"
+            | "netherrack"
+            | "crimson_nylium"
+            | "warped_nylium"
+            | "crimson_fungus"
+            | "warped_fungus"
+            | "crimson_roots"
+            | "warped_roots"
+            | "moss_block"
+            | "mud"
+            | "muddy_mangrove_roots"
+            | "rooted_dirt"
     )
 }
 
@@ -82,11 +120,23 @@ fn infested_of(name: &str) -> Option<&'static str> {
 
 /// Cadeaux d'un chat au réveil de son maître (table « gameplay/cat_gift » du jeu, avec ses
 /// poids) : (objet, poids).
-const CAT_GIFTS: [(&str, u32); 7] = [("rabbit_hide", 10), ("rabbit_foot", 10), ("chicken", 10), ("feather", 10), ("rotten_flesh", 10), ("string", 10), ("phantom_membrane", 2)];
+const CAT_GIFTS: [(&str, u32); 7] = [
+    ("rabbit_hide", 10),
+    ("rabbit_foot", 10),
+    ("chicken", 10),
+    ("feather", 10),
+    ("rotten_flesh", 10),
+    ("string", 10),
+    ("phantom_membrane", 2),
+];
 
 impl Mob {
     fn set_flag(&mut self, flag: u32, on: bool) {
-        let (word, bit) = if flag < 64 { (&mut self.ext.flags, flag) } else { (&mut self.ext.flags2, flag - 64) };
+        let (word, bit) = if flag < 64 {
+            (&mut self.ext.flags, flag)
+        } else {
+            (&mut self.ext.flags2, flag - 64)
+        };
         let before = *word;
         if on {
             *word |= 1 << bit;
@@ -141,7 +191,8 @@ impl Server {
             Species::Panda => {
                 // (gènes gardés dans la marque : principal × 16 + caché ; 0 : pas encore tirés)
                 if m.mark == 0 {
-                    let (main, hidden) = (self.mob_rng.below(16) as i32, self.mob_rng.below(16) as i32);
+                    let (main, hidden) =
+                        (self.mob_rng.below(16) as i32, self.mob_rng.below(16) as i32);
                     m.mark = 1 + main * 16 + hidden;
                 }
                 let genes = m.mark - 1;
@@ -189,8 +240,15 @@ impl Server {
     /// Squelette dans la neige poudreuse : au bout de sept secondes il tremble, et quinze
     /// secondes plus tard il devient vagabond.
     fn skeleton_freezes(&mut self, m: &mut Mob) -> bool {
-        let feet = self.mob_get(m.pos.0.floor() as i32, (m.pos.1 + 0.1).floor() as i32, m.pos.2.floor() as i32);
-        let frozen = self.block_name_of(feet).map(|n| n == "minecraft:powder_snow").unwrap_or(false);
+        let feet = self.mob_get(
+            m.pos.0.floor() as i32,
+            (m.pos.1 + 0.1).floor() as i32,
+            m.pos.2.floor() as i32,
+        );
+        let frozen = self
+            .block_name_of(feet)
+            .map(|n| n == "minecraft:powder_snow")
+            .unwrap_or(false);
         if frozen {
             m.ext.timer += 1;
             if m.ext.timer == 140 {
@@ -207,15 +265,32 @@ impl Server {
 
     /// Mort-vivant qui brûle au soleil, sans proie : il va à l'ombre la plus proche (10 blocs).
     fn seek_shade(&mut self, m: &mut Mob) -> bool {
-        if !matches!(m.species, Species::Skeleton | Species::Stray | Species::Bogged | Species::ZombieVillager | Species::Drowned | Species::Parched) || !m.burning || m.attack.is_some() {
+        if !matches!(
+            m.species,
+            Species::Skeleton
+                | Species::Stray
+                | Species::Bogged
+                | Species::ZombieVillager
+                | Species::Drowned
+                | Species::Parched
+        ) || !m.burning
+            || m.attack.is_some()
+        {
             m.ext.aim_at = m.ext.aim_at.filter(|_| m.species.undead() && m.burning);
             return false;
         }
         if m.ext.aim_at.is_none() || (self.tick + m.id as u64).is_multiple_of(40) {
-            let (x, y, z) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+            let (x, y, z) = (
+                m.pos.0.floor() as i32,
+                m.pos.1.floor() as i32,
+                m.pos.2.floor() as i32,
+            );
             let mut best = None;
             for _ in 0..10 {
-                let (bx, bz) = (x + self.mob_rng.below(21) as i32 - 10, z + self.mob_rng.below(21) as i32 - 10);
+                let (bx, bz) = (
+                    x + self.mob_rng.below(21) as i32 - 10,
+                    z + self.mob_rng.below(21) as i32 - 10,
+                );
                 if let Some(by) = self.surface_y(bx, bz, y).filter(|by| (*by - y).abs() <= 3) {
                     if !self.under_sky((bx, by + 1, bz)) {
                         best = Some((bx as f32 + 0.5, by as f32, bz as f32 + 0.5));
@@ -225,7 +300,9 @@ impl Server {
             }
             m.ext.aim_at = best;
         }
-        let Some(shade) = m.ext.aim_at else { return false };
+        let Some(shade) = m.ext.aim_at else {
+            return false;
+        };
         let speed = ground_speed(m.movement() * 1.0);
         self.habit_walk(m, (shade.0, shade.2), speed);
         true
@@ -234,15 +311,39 @@ impl Server {
     /// Les zombies vont piétiner les œufs de tortue voisins (« stomp_turtle_egg ») : un œuf
     /// de moins à chaque fois.
     fn stomp_eggs(&mut self, m: &mut Mob) -> bool {
-        if !matches!(m.species, Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager | Species::ZombifiedPiglin) || m.attack.is_some() || m.baby() {
+        if !matches!(
+            m.species,
+            Species::Zombie
+                | Species::Husk
+                | Species::Drowned
+                | Species::ZombieVillager
+                | Species::ZombifiedPiglin
+        ) || m.attack.is_some()
+            || m.baby()
+        {
             return false;
         }
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         // (une recherche toutes les dix secondes, dans les chunks autour)
         if (self.tick + m.id as u64).is_multiple_of(200) {
-            let egg = |s: u32| d.block_name(s).map(|n| n == "minecraft:turtle_egg").unwrap_or(false);
+            let egg = |s: u32| {
+                d.block_name(s)
+                    .map(|n| n == "minecraft:turtle_egg")
+                    .unwrap_or(false)
+            };
             let (cx, cz) = ((m.pos.0.floor() as i32) >> 4, (m.pos.2.floor() as i32) >> 4);
-            let found = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz))).flat_map(|(x, z)| self.world.find_blocks(x, z, &egg)).filter(|p| (p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2) < 10.0 * 10.0 && (p.1 as f32 - m.pos.1).abs() < 3.0).min_by_key(|p| ((p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2)) as i32);
+            let found = (-1..=1)
+                .flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz)))
+                .flat_map(|(x, z)| self.world.find_blocks(x, z, &egg))
+                .filter(|p| {
+                    (p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2) < 10.0 * 10.0
+                        && (p.1 as f32 - m.pos.1).abs() < 3.0
+                })
+                .min_by_key(|p| {
+                    ((p.0 as f32 - m.pos.0).powi(2) + (p.2 as f32 - m.pos.2).powi(2)) as i32
+                });
             m.ext.goal = found;
         }
         let Some(egg) = m.ext.goal else { return false };
@@ -257,16 +358,28 @@ impl Server {
             if self.mob_rng.below(20) == 0 {
                 let count = ["one_egg", "two_egg", "three_egg", "four_egg"];
                 let now = match d.prop(state, "turtle_egg_count") {
-                    Some(crate::data::Prop::Str(s)) => count.iter().position(|c| *c == s).unwrap_or(0),
+                    Some(crate::data::Prop::Str(s)) => {
+                        count.iter().position(|c| *c == s).unwrap_or(0)
+                    }
                     _ => 0,
                 };
                 let pos = (egg.0 as f32 + 0.5, egg.1 as f32, egg.2 as f32 + 0.5);
-                self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("turtle_egg_break", pos, "", false, -1));
+                self.send_near(
+                    pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("turtle_egg_break", pos, "", false, -1),
+                );
                 if now == 0 {
                     let air = self.world.air;
                     self.change_block(egg, air);
                     m.ext.goal = None;
-                } else if let Some(less) = d.with_props(state, &[("turtle_egg_count", crate::data::Prop::Str(count[now - 1].into()))]) {
+                } else if let Some(less) = d.with_props(
+                    state,
+                    &[(
+                        "turtle_egg_count",
+                        crate::data::Prop::Str(count[now - 1].into()),
+                    )],
+                ) {
                     self.change_block(egg, less);
                 }
             }
@@ -284,8 +397,18 @@ impl Server {
     /// Le renard dort le jour, sans personne à six blocs (sauf accroupi) ; il bondit sur sa
     /// proie.
     fn fox_habits(&mut self, m: &mut Mob) -> bool {
-        let near_player = self.clients.values().any(|c| c.joined && c.dead.is_none() && !c.sneaking && (c.pos.0 - m.pos.0).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 6.0 * 6.0);
-        let sleepy = self.daytime() && m.attack.is_none() && m.panic == 0 && !near_player && !m.tamed && m.leash.is_none();
+        let near_player = self.clients.values().any(|c| {
+            c.joined
+                && c.dead.is_none()
+                && !c.sneaking
+                && (c.pos.0 - m.pos.0).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 6.0 * 6.0
+        });
+        let sleepy = self.daytime()
+            && m.attack.is_none()
+            && m.panic == 0
+            && !near_player
+            && !m.tamed
+            && m.leash.is_none();
         if m.has_flag(F_SLEEPING) {
             if !sleepy {
                 m.set_flag(F_SLEEPING, false);
@@ -300,7 +423,11 @@ impl Server {
         }
         // À l'affût, puis le bond (quatre blocs au plus)
         let prey = match m.attack {
-            Some(Prey::Mob(t)) => self.mobs.get(&t).filter(|t| t.dead.is_none()).map(|t| t.pos),
+            Some(Prey::Mob(t)) => self
+                .mobs
+                .get(&t)
+                .filter(|t| t.dead.is_none())
+                .map(|t| t.pos),
             _ => None,
         };
         m.set_flag(F_STALKING, prey.is_some());
@@ -309,7 +436,10 @@ impl Server {
             if m.on_ground && (4.0..16.0).contains(&d2) && self.mob_rng.below(20) == 0 {
                 let d = d2.sqrt();
                 m.vel = ((p.0 - m.pos.0) / d * 0.5, 0.6, (p.2 - m.pos.2) / d * 0.5);
-                m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
+                m.yaw = (-(p.0 - m.pos.0))
+                    .atan2(p.2 - m.pos.2)
+                    .to_degrees()
+                    .rem_euclid(360.0);
                 self.mob_physics(m);
                 return true;
             }
@@ -325,9 +455,19 @@ impl Server {
         if m.baby() && self.mob_rng.below(500) == 0 {
             m.set_flag(F_SNEEZING, true);
             m.ext.phase_ticks = 20;
-            self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("sneeze", m.pos, "minecraft:panda", true, -1));
+            self.send_near(
+                m.pos,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("sneeze", m.pos, "minecraft:panda", true, -1),
+            );
             if let Some(slime) = self.item_id("slime_ball") {
-                self.drop_item((m.pos.0, m.pos.1 + 0.5, m.pos.2), (0.0, 0.1, 0.0), slime, 1, 10);
+                self.drop_item(
+                    (m.pos.0, m.pos.1 + 0.5, m.pos.2),
+                    (0.0, 0.1, 0.0),
+                    slime,
+                    1,
+                    10,
+                );
             }
         }
         if m.ext.phase_ticks > 0 {
@@ -377,7 +517,14 @@ impl Server {
                     self.habit_still(m);
                     return true;
                 }
-                let scary = self.clients.values().filter(|c| c.joined && c.dead.is_none() && !c.sneaking && c.mode.takes_damage()).map(|c| c.pos).find(|p| (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2) < 8.0 * 8.0);
+                let scary = self
+                    .clients
+                    .values()
+                    .filter(|c| {
+                        c.joined && c.dead.is_none() && !c.sneaking && c.mode.takes_damage()
+                    })
+                    .map(|c| c.pos)
+                    .find(|p| (p.0 - m.pos.0).powi(2) + (p.2 - m.pos.2).powi(2) < 8.0 * 8.0);
                 if let Some(p) = scary {
                     let (dx, dz) = (m.pos.0 - p.0, m.pos.2 - p.2);
                     let d = (dx * dx + dz * dz).sqrt().max(0.1);
@@ -402,7 +549,11 @@ impl Server {
         let owner = m.owner.clone();
         // Le cadeau du matin : le maître vient de se lever (il dormait au tick précédent)
         if let Some(owner) = owner.as_deref() {
-            let sleeping = self.clients.values().find(|c| c.name.as_deref() == Some(owner)).map(|c| (c.sleeping.is_some(), c.pos));
+            let sleeping = self
+                .clients
+                .values()
+                .find(|c| c.name.as_deref() == Some(owner))
+                .map(|c| (c.sleeping.is_some(), c.pos));
             if let Some((now, at)) = sleeping {
                 let was = m.ext.waxed;
                 m.ext.waxed = now;
@@ -419,7 +570,13 @@ impl Server {
                         }
                     });
                     if let Some(item) = gift.and_then(|g| self.item_id(g.0)) {
-                        self.drop_item((m.pos.0, m.pos.1 + 0.3, m.pos.2), (0.0, 0.1, 0.0), item, 1, 10);
+                        self.drop_item(
+                            (m.pos.0, m.pos.1 + 0.3, m.pos.2),
+                            (0.0, 0.1, 0.0),
+                            item,
+                            1,
+                            10,
+                        );
                     }
                 }
             }
@@ -432,7 +589,8 @@ impl Server {
         // Installé : il y reste un moment
         if let Some(spot) = m.ext.goal {
             let at = (spot.0 as f32 + 0.5, spot.2 as f32 + 0.5);
-            let there = (at.0 - m.pos.0).powi(2) + (at.1 - m.pos.2).powi(2) < 0.5 && (m.pos.1 - (spot.1 + 1) as f32).abs() < 0.8;
+            let there = (at.0 - m.pos.0).powi(2) + (at.1 - m.pos.2).powi(2) < 0.5
+                && (m.pos.1 - (spot.1 + 1) as f32).abs() < 0.8;
             if there {
                 m.set_flag(F_SITTING, true);
                 if self.mob_rng.below(1200) == 0 {
@@ -455,14 +613,23 @@ impl Server {
             return true;
         }
         if self.mob_rng.below(600) == 0 {
-            let (x, y, z) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+            let (x, y, z) = (
+                m.pos.0.floor() as i32,
+                m.pos.1.floor() as i32,
+                m.pos.2.floor() as i32,
+            );
             let air = self.world.air;
             'find: for dx in -6..=6 {
                 for dz in -6..=6 {
                     for dy in -1..=1 {
                         let p = (x + dx, y + dy, z + dz);
-                        let name = self.block_name_of(self.world.get(p.0, p.1, p.2)).unwrap_or_default();
-                        let seat = name.ends_with("chest") || name == "minecraft:bed" || name.ends_with("furnace") || name.ends_with("smoker");
+                        let name = self
+                            .block_name_of(self.world.get(p.0, p.1, p.2))
+                            .unwrap_or_default();
+                        let seat = name.ends_with("chest")
+                            || name == "minecraft:bed"
+                            || name.ends_with("furnace")
+                            || name.ends_with("smoker");
                         if seat && self.world.get(p.0, p.1 + 1, p.2) == air {
                             m.ext.goal = Some(p);
                             break 'find;
@@ -479,14 +646,34 @@ impl Server {
     /// L'enderman prend un bloc de temps en temps et le repose plus loin ; la pluie et l'eau
     /// le font se téléporter.
     fn enderman_habits(&mut self, m: &mut Mob) -> bool {
-        let (x, y, z) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+        let (x, y, z) = (
+            m.pos.0.floor() as i32,
+            m.pos.1.floor() as i32,
+            m.pos.2.floor() as i32,
+        );
         let wet = self.mob_water(m.pos.0, m.pos.1 + 0.5, m.pos.2) || self.rained_on((x, y + 2, z));
         if wet && self.mob_rng.below(20) == 0 {
             for _ in 0..16 {
-                let (bx, bz) = (x + self.mob_rng.below(33) as i32 - 16, z + self.mob_rng.below(33) as i32 - 16);
+                let (bx, bz) = (
+                    x + self.mob_rng.below(33) as i32 - 16,
+                    z + self.mob_rng.below(33) as i32 - 16,
+                );
                 if let Some(by) = self.surface_y(bx, bz, y) {
-                    if !self.mob_water(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5) && self.mob_free(bx, by + 2, bz) && !self.rained_on((bx, by + 3, bz)) {
-                        self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("teleport", m.pos, "minecraft:enderman", false, -1));
+                    if !self.mob_water(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5)
+                        && self.mob_free(bx, by + 2, bz)
+                        && !self.rained_on((bx, by + 3, bz))
+                    {
+                        self.send_near(
+                            m.pos,
+                            bedrock::ID_LEVEL_SOUND_EVENT,
+                            &bedrock::level_sound(
+                                "teleport",
+                                m.pos,
+                                "minecraft:enderman",
+                                false,
+                                -1,
+                            ),
+                        );
                         m.pos = (bx as f32 + 0.5, by as f32, bz as f32 + 0.5);
                         m.sent = (f32::MAX, 0.0, 0.0);
                         m.vel = (0.0, 0.0, 0.0);
@@ -503,9 +690,17 @@ impl Server {
         }
         if m.ext.carried == 0 && self.mob_rng.below(20) == 0 {
             // Un bloc à portée de main (deux blocs autour, d'un bloc plus bas à deux plus haut)
-            let p = (x + self.mob_rng.below(5) as i32 - 2, y + self.mob_rng.below(4) as i32 - 1, z + self.mob_rng.below(5) as i32 - 2);
+            let p = (
+                x + self.mob_rng.below(5) as i32 - 2,
+                y + self.mob_rng.below(4) as i32 - 1,
+                z + self.mob_rng.below(5) as i32 - 2,
+            );
             let state = self.world.get(p.0, p.1, p.2);
-            if self.block_name_of(state).map(|n| enderman_takes(&n)).unwrap_or(false) {
+            if self
+                .block_name_of(state)
+                .map(|n| enderman_takes(&n))
+                .unwrap_or(false)
+            {
                 let air = self.world.air;
                 self.change_block(p, air);
                 m.ext.carried = state;
@@ -514,9 +709,21 @@ impl Server {
             }
         } else if m.ext.carried != 0 && self.mob_rng.below(2000) == 0 {
             // Reposé sur un sol plein, à l'air libre
-            let p = (x + self.mob_rng.below(3) as i32 - 1, y + self.mob_rng.below(3) as i32 - 1, z + self.mob_rng.below(3) as i32 - 1);
+            let p = (
+                x + self.mob_rng.below(3) as i32 - 1,
+                y + self.mob_rng.below(3) as i32 - 1,
+                z + self.mob_rng.below(3) as i32 - 1,
+            );
             let air = self.world.air;
-            if self.world.get(p.0, p.1, p.2) == air && !self.mob_free(p.0, p.1 - 1, p.2) && !self.mobs_in_block(&|f, w, h| (f.0 - (p.0 as f32 + 0.5)).abs() < w / 2.0 + 0.5 && (f.2 - (p.2 as f32 + 0.5)).abs() < w / 2.0 + 0.5 && f.1 < (p.1 + 1) as f32 && f.1 + h > p.1 as f32) {
+            if self.world.get(p.0, p.1, p.2) == air
+                && !self.mob_free(p.0, p.1 - 1, p.2)
+                && !self.mobs_in_block(&|f, w, h| {
+                    (f.0 - (p.0 as f32 + 0.5)).abs() < w / 2.0 + 0.5
+                        && (f.2 - (p.2 as f32 + 0.5)).abs() < w / 2.0 + 0.5
+                        && f.1 < (p.1 + 1) as f32
+                        && f.1 + h > p.1 as f32
+                })
+            {
                 let state = m.ext.carried;
                 self.change_block(p, state);
                 m.ext.carried = 0;
@@ -534,24 +741,52 @@ impl Server {
         if m.attack.is_some() || !self.cfg.mob_griefing || self.mob_rng.below(200) != 0 {
             return false;
         }
-        let (x, y, z) = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+        let (x, y, z) = (
+            m.pos.0.floor() as i32,
+            m.pos.1.floor() as i32,
+            m.pos.2.floor() as i32,
+        );
         let d = self.mob_rng.below(6) as usize;
-        let (dx, dy, dz) = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (0, 1, 0)][d];
+        let (dx, dy, dz) = [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+            (0, -1, 0),
+            (0, 1, 0),
+        ][d];
         let p = (x + dx, y + dy, z + dz);
-        let name = self.block_name_of(self.world.get(p.0, p.1, p.2)).unwrap_or_default();
-        let Some(into) = infested_of(&name).and_then(|n| self.data.as_ref().and_then(|d| d.default_state(n))) else { return false };
+        let name = self
+            .block_name_of(self.world.get(p.0, p.1, p.2))
+            .unwrap_or_default();
+        let Some(into) =
+            infested_of(&name).and_then(|n| self.data.as_ref().and_then(|d| d.default_state(n)))
+        else {
+            return false;
+        };
         self.change_block(p, into);
         self.kin.vanish.push(m.id);
-        self.send_near(m.pos, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, m.pos, into as i32));
+        self.send_near(
+            m.pos,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, m.pos, into as i32),
+        );
         true
     }
 
     /// Un bloc infesté est cassé : le poisson d'argent qui s'y cachait en sort.
     pub(in crate::server) fn infested_broken(&mut self, pos: (i32, i32, i32), name: &str) {
-        if !name.trim_start_matches("minecraft:").starts_with("infested_") || self.mobs.len() >= MAX_MOBS {
+        if !name
+            .trim_start_matches("minecraft:")
+            .starts_with("infested_")
+            || self.mobs.len() >= MAX_MOBS
+        {
             return;
         }
-        self.add_mob(Species::Silverfish, (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5));
+        self.add_mob(
+            Species::Silverfish,
+            (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5),
+        );
     }
 
     // --- Sorcière et marchand -------------------------------------------------------------
@@ -571,8 +806,16 @@ impl Server {
                     _ => {}
                 }
                 m.ext.state = 0;
-                self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("drink", m.pos, "minecraft:witch", false, -1));
-                self.send_to_viewers(m.id, bedrock::ID_UPDATE_ATTRIBUTES, &bedrock::health_attribute(m.id, m.health, m.max_health));
+                self.send_near(
+                    m.pos,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("drink", m.pos, "minecraft:witch", false, -1),
+                );
+                self.send_to_viewers(
+                    m.id,
+                    bedrock::ID_UPDATE_ATTRIBUTES,
+                    &bedrock::health_attribute(m.id, m.health, m.max_health),
+                );
             }
             self.habit_still(m);
             return true;
@@ -602,7 +845,11 @@ impl Server {
         let night = !self.daytime();
         if night != m.has_flag(F_INVISIBLE) && (self.tick + m.id as u64).is_multiple_of(100) {
             m.set_flag(F_INVISIBLE, night);
-            self.send_near(m.pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("drink", m.pos, "minecraft:wandering_trader", false, -1));
+            self.send_near(
+                m.pos,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("drink", m.pos, "minecraft:wandering_trader", false, -1),
+            );
         }
         false
     }
@@ -615,14 +862,37 @@ impl Server {
         if !(self.tick + m.id as u64).is_multiple_of(10) {
             return false;
         }
-        const TREATS: [&str; 9] = ["bone", "beef", "cooked_beef", "porkchop", "cooked_porkchop", "chicken", "cooked_chicken", "mutton", "cooked_mutton"];
+        const TREATS: [&str; 9] = [
+            "bone",
+            "beef",
+            "cooked_beef",
+            "porkchop",
+            "cooked_porkchop",
+            "chicken",
+            "cooked_chicken",
+            "mutton",
+            "cooked_mutton",
+        ];
         let beggar = m.attack.is_none() && !m.baby();
         let target = beggar
-            .then(|| self.clients.values().filter(|c| c.joined && c.dead.is_none() && (c.pos.0 - m.pos.0).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 8.0 * 8.0).find(|c| TREATS.contains(&self.held_name(c).as_str())).map(|c| c.pos))
+            .then(|| {
+                self.clients
+                    .values()
+                    .filter(|c| {
+                        c.joined
+                            && c.dead.is_none()
+                            && (c.pos.0 - m.pos.0).powi(2) + (c.pos.2 - m.pos.2).powi(2) < 8.0 * 8.0
+                    })
+                    .find(|c| TREATS.contains(&self.held_name(c).as_str()))
+                    .map(|c| c.pos)
+            })
             .flatten();
         m.set_flag(F_INTERESTED, target.is_some());
         if let Some(p) = target {
-            m.yaw = (-(p.0 - m.pos.0)).atan2(p.2 - m.pos.2).to_degrees().rem_euclid(360.0);
+            m.yaw = (-(p.0 - m.pos.0))
+                .atan2(p.2 - m.pos.2)
+                .to_degrees()
+                .rem_euclid(360.0);
         }
         false
     }
@@ -642,7 +912,12 @@ impl Server {
             return true;
         }
         let hurt = self.tick.saturating_sub(m.hurt_tick) < 2;
-        if hurt && m.health < m.max_health / 2.0 && m.ext.timer == 0 && self.mob_water(m.pos.0, m.pos.1 + 0.2, m.pos.2) && self.mob_rng.below(3) == 0 {
+        if hurt
+            && m.health < m.max_health / 2.0
+            && m.ext.timer == 0
+            && self.mob_water(m.pos.0, m.pos.1 + 0.2, m.pos.2)
+            && self.mob_rng.below(3) == 0
+        {
             m.ext.charge = 200;
             m.ext.timer = 1200;
             m.set_flag(F_PLAYING_DEAD, true);
@@ -655,15 +930,27 @@ impl Server {
         if m.ext.charge > 0 {
             m.ext.charge -= 1;
             if m.ext.charge == 0 {
-                self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_GOLEM_WITHDRAW_FLOWER, 0));
+                self.send_to_viewers(
+                    m.id,
+                    bedrock::ID_ACTOR_EVENT,
+                    &bedrock::actor_event(m.id, bedrock::EVENT_GOLEM_WITHDRAW_FLOWER, 0),
+                );
             }
             return false;
         }
         if m.attack.is_none() && self.daytime() && self.mob_rng.below(8000) == 0 {
-            let villager = self.mobs.values().any(|v| v.species == Species::Villager && v.dead.is_none() && (v.pos.0 - m.pos.0).powi(2) + (v.pos.2 - m.pos.2).powi(2) < 6.0 * 6.0);
+            let villager = self.mobs.values().any(|v| {
+                v.species == Species::Villager
+                    && v.dead.is_none()
+                    && (v.pos.0 - m.pos.0).powi(2) + (v.pos.2 - m.pos.2).powi(2) < 6.0 * 6.0
+            });
             if villager {
                 m.ext.charge = 400;
-                self.send_to_viewers(m.id, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(m.id, bedrock::EVENT_GOLEM_OFFER_FLOWER, 0));
+                self.send_to_viewers(
+                    m.id,
+                    bedrock::ID_ACTOR_EVENT,
+                    &bedrock::actor_event(m.id, bedrock::EVENT_GOLEM_OFFER_FLOWER, 0),
+                );
             }
         }
         false
@@ -674,16 +961,28 @@ impl Server {
     /// La grenouille pond du frai sur l'eau la plus proche (8 blocs) : une source d'eau sous
     /// un bloc d'air. Vrai si elle a pondu.
     pub(super) fn lay_frogspawn(&mut self, at: (f32, f32, f32)) -> bool {
-        let Some(spawn) = self.data.as_ref().and_then(|d| d.default_state("minecraft:frog_spawn")) else { return false };
+        let Some(spawn) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.default_state("minecraft:frog_spawn"))
+        else {
+            return false;
+        };
         let water = self.world.generator().blocks.water;
         let air = self.world.air;
-        let (x, y, z) = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
+        let (x, y, z) = (
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
         let mut best: Option<((i32, i32, i32), i32)> = None;
         for dx in -8..=8 {
             for dz in -8..=8 {
                 for dy in -3..=2 {
                     let p = (x + dx, y + dy, z + dz);
-                    if self.world.get(p.0, p.1, p.2) == water && self.world.get(p.0, p.1 + 1, p.2) == air {
+                    if self.world.get(p.0, p.1, p.2) == water
+                        && self.world.get(p.0, p.1 + 1, p.2) == air
+                    {
                         let d = dx * dx + dy * dy + dz * dz;
                         if best.map(|b| d < b.1).unwrap_or(true) {
                             best = Some(((p.0, p.1 + 1, p.2), d));
@@ -695,7 +994,11 @@ impl Server {
         let Some((spot, _)) = best else { return false };
         self.change_block(spot, spawn);
         let pos = (spot.0 as f32 + 0.5, spot.1 as f32, spot.2 as f32 + 0.5);
-        self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("lay_spawn", pos, "minecraft:frog", false, -1));
+        self.send_near(
+            pos,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("lay_spawn", pos, "minecraft:frog", false, -1),
+        );
         true
     }
 
@@ -708,12 +1011,19 @@ impl Server {
         let air = self.world.air;
         self.change_block(pos, air);
         let at = (pos.0 as f32 + 0.5, pos.1 as f32 - 0.8, pos.2 as f32 + 0.5);
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("hatch", at, "minecraft:frog_spawn", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound("hatch", at, "minecraft:frog_spawn", false, -1),
+        );
         for _ in 0..2 + self.mob_rng.below(5) {
             if self.mobs.len() >= MAX_MOBS {
                 break;
             }
-            let (ox, oz) = ((self.mob_rng.unit() as f32 - 0.5) * 0.6, (self.mob_rng.unit() as f32 - 0.5) * 0.6);
+            let (ox, oz) = (
+                (self.mob_rng.unit() as f32 - 0.5) * 0.6,
+                (self.mob_rng.unit() as f32 - 0.5) * 0.6,
+            );
             let id = self.add_mob(Species::Tadpole, (at.0 + ox, at.1, at.2 + oz));
             if let Some(t) = self.mobs.get_mut(&id) {
                 t.age = -GROW_TICKS;
@@ -724,7 +1034,9 @@ impl Server {
     /// Données d'entité des manies : le bloc que porte l'enderman (donnée 23).
     pub(super) fn habits_meta(m: &Mob) -> Vec<(u32, bedrock::Meta)> {
         match m.species {
-            Species::Enderman if m.ext.carried != 0 => vec![(23, bedrock::Meta::Int(m.ext.carried as i32))],
+            Species::Enderman if m.ext.carried != 0 => {
+                vec![(23, bedrock::Meta::Int(m.ext.carried as i32))]
+            }
             _ => Vec::new(),
         }
     }
@@ -750,8 +1062,15 @@ mod tests {
 
     #[test]
     fn endermen_and_silverfish_know_their_blocks() {
-        assert!(enderman_takes("minecraft:grass_block") && enderman_takes("poppy") && !enderman_takes("minecraft:stone"));
-        assert_eq!(infested_of("minecraft:stone_bricks"), Some("minecraft:infested_stone_bricks"));
+        assert!(
+            enderman_takes("minecraft:grass_block")
+                && enderman_takes("poppy")
+                && !enderman_takes("minecraft:stone")
+        );
+        assert_eq!(
+            infested_of("minecraft:stone_bricks"),
+            Some("minecraft:infested_stone_bricks")
+        );
         assert_eq!(infested_of("minecraft:dirt"), None);
         assert_eq!(CAT_GIFTS.iter().map(|g| g.1).sum::<u32>(), 62);
     }

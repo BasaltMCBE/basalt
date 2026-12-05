@@ -55,30 +55,49 @@ impl Server {
         if op != "send" {
             return;
         }
-        let Some((player, json)) = sheet.split_once('\t') else { return };
+        let Some((player, json)) = sheet.split_once('\t') else {
+            return;
+        };
         if json.len() > MAX_FORM || crate::json::parse(json).is_err() {
-            return warn!("[{}] formulaire « {} » refusé : description invalide ou trop longue", plugin, crate::log::clean(form, 32));
+            return warn!(
+                "[{}] formulaire « {} » refusé : description invalide ou trop longue",
+                plugin,
+                crate::log::clean(form, 32)
+            );
         }
-        let Some(addr) = self.addr_of(player) else { return };
+        let Some(addr) = self.addr_of(player) else {
+            return;
+        };
         self.form_seq = self.form_seq.wrapping_add(1).max(1);
         let id = self.form_seq;
         let list = self.forms.entry(addr).or_default();
         if list.len() >= MAX_PENDING {
             list.remove(0);
         }
-        list.push(Pending { id, form: form.to_string() });
+        list.push(Pending {
+            id,
+            form: form.to_string(),
+        });
         self.send(&addr, ID_FORM_REQUEST, &request(id, json));
     }
 
     /// Réponse d'un joueur à un formulaire.
     pub(super) fn on_form_response(&mut self, addr: &SocketAddr, body: &[u8]) {
-        let Some((id, data)) = parse_response(body) else { return };
+        let Some((id, data)) = parse_response(body) else {
+            return;
+        };
         // (le jeu envoie parfois une seconde réponse vide après un clic : le formulaire est
         // déjà rangé, elle est ignorée)
-        let Some(list) = self.forms.get_mut(addr) else { return };
-        let Some(i) = list.iter().position(|p| p.id == id) else { return };
+        let Some(list) = self.forms.get_mut(addr) else {
+            return;
+        };
+        let Some(i) = list.iter().position(|p| p.id == id) else {
+            return;
+        };
         let pending = list.remove(i);
-        let Some(name) = self.clients.get(addr).and_then(|c| c.name.clone()) else { return };
+        let Some(name) = self.clients.get(addr).and_then(|c| c.name.clone()) else {
+            return;
+        };
         let value = match data.as_deref().map(str::trim) {
             None | Some("null") => LVal::Nil,
             Some(text) => match crate::json::parse(text) {
@@ -86,7 +105,10 @@ impl Server {
                 Err(_) => LVal::Nil,
             },
         };
-        self.emit("form_response", &[LVal::Player(name), LVal::Str(pending.form), value]);
+        self.emit(
+            "form_response",
+            &[LVal::Player(name), LVal::Str(pending.form), value],
+        );
     }
 
     /// Joueur parti : ses formulaires en attente sont oubliés.
@@ -104,7 +126,10 @@ mod tests {
     #[test]
     fn requests_and_responses_follow_the_game_format() {
         assert_eq!(request(3, "{}"), vec![3, 2, b'{', b'}']);
-        assert_eq!(parse_response(&[7, 1, 1, b'2', 0]), Some((7, Some("2".to_string()))));
+        assert_eq!(
+            parse_response(&[7, 1, 1, b'2', 0]),
+            Some((7, Some("2".to_string())))
+        );
         assert_eq!(parse_response(&[7, 0, 1, 0]), Some((7, None)));
         assert_eq!(parse_response(&[7, 1, 50, b'x']), None);
     }

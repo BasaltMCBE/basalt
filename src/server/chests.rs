@@ -45,23 +45,37 @@ pub(super) fn lid_sound(short: &str, open: bool) -> Option<(&'static str, bool)>
 /// Deux coffres voisins : celui dont les 27 premières cases s'affichent en haut vient en
 /// premier (le plus petit z, puis le plus petit x, comme dans le jeu).
 pub(super) fn ordered(a: Pos, b: Pos) -> [Pos; 2] {
-    if (b.2, b.0) < (a.2, a.0) { [b, a] } else { [a, b] }
+    if (b.2, b.0) < (a.2, a.0) {
+        [b, a]
+    } else {
+        [a, b]
+    }
 }
 
 impl Server {
     fn short_name(&self, state: u32) -> String {
-        self.data.as_ref().and_then(|d| d.block_name(state)).unwrap_or("").trim_start_matches("minecraft:").to_string()
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .unwrap_or("")
+            .trim_start_matches("minecraft:")
+            .to_string()
     }
 
     fn block_sound(&mut self, pos: Pos, sound: &str, state: u32) {
         let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(sound, centre, state as i32, "", false, -1));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound_with(sound, centre, state as i32, "", false, -1),
+        );
     }
 
     /// Porte, portillon, trappe ou bouton qui vient de changer d'état : son bruit.
     pub(super) fn toggled_sound(&mut self, pos: Pos, state: u32) {
         let Some(d) = self.data.clone() else { return };
-        let open = d.prop(state, "open_bit") == Some(Prop::Int(1)) || d.prop(state, "button_pressed_bit") == Some(Prop::Int(1));
+        let open = d.prop(state, "open_bit") == Some(Prop::Int(1))
+            || d.prop(state, "button_pressed_bit") == Some(Prop::Int(1));
         if let Some(sound) = toggle_sound(&self.short_name(state), open) {
             self.block_sound(pos, sound, state);
         }
@@ -70,10 +84,25 @@ impl Server {
     /// Les moitiés d'un conteneur, dans l'ordre de leurs cases : une seule, ou les deux
     /// coffres d'un coffre double.
     pub(super) fn halves(&self, pos: Pos) -> Vec<Pos> {
-        let partner = self.world.tiles.get(pos).and_then(|t| t.pair()).map(|(x, z)| (x, pos.1, z));
+        let partner = self
+            .world
+            .tiles
+            .get(pos)
+            .and_then(|t| t.pair())
+            .map(|(x, z)| (x, pos.1, z));
         match partner {
             // (l'autre doit exister et le désigner en retour)
-            Some(p) if self.world.tiles.get(p).and_then(|t| t.pair()) == Some((pos.0, pos.2)) && self.world.tiles.get(p).map(|t| t.inventory().is_some()).unwrap_or(false) => ordered(pos, p).to_vec(),
+            Some(p)
+                if self.world.tiles.get(p).and_then(|t| t.pair()) == Some((pos.0, pos.2))
+                    && self
+                        .world
+                        .tiles
+                        .get(p)
+                        .map(|t| t.inventory().is_some())
+                        .unwrap_or(false) =>
+            {
+                ordered(pos, p).to_vec()
+            }
             _ => vec![pos],
         }
     }
@@ -91,7 +120,14 @@ impl Server {
     pub(super) fn container_store(&mut self, pos: Pos, slots: &[inventory::ItemStack]) {
         let mut offset = 0;
         for half in self.halves(pos) {
-            let Some(inv) = self.world.tiles.get_mut(half).and_then(|t| t.inventory_mut()) else { return };
+            let Some(inv) = self
+                .world
+                .tiles
+                .get_mut(half)
+                .and_then(|t| t.inventory_mut())
+            else {
+                return;
+            };
             let size = inv.slots().len();
             for i in 0..size {
                 if let Some(s) = slots.get(offset + i) {
@@ -108,7 +144,9 @@ impl Server {
     pub(super) fn lid(&mut self, pos: Pos, open: bool) {
         let state = self.world.get(pos.0, pos.1, pos.2);
         let short = self.short_name(state);
-        let Some((sound, lid)) = lid_sound(&short, open) else { return };
+        let Some((sound, lid)) = lid_sound(&short, open) else {
+            return;
+        };
         if open {
             self.lids.insert(pos);
         } else {
@@ -116,13 +154,29 @@ impl Server {
         }
         self.block_sound(pos, sound, state);
         for half in self.halves(pos) {
-            let centre = (half.0 as f32 + 0.5, half.1 as f32 + 0.5, half.2 as f32 + 0.5);
+            let centre = (
+                half.0 as f32 + 0.5,
+                half.1 as f32 + 0.5,
+                half.2 as f32 + 0.5,
+            );
             if lid {
-                self.send_near(centre, bedrock::ID_BLOCK_EVENT, &bedrock::block_event(half, 1, open as i32));
-            } else if let Some(next) = self.data.as_ref().and_then(|d| d.with_props(state, &[("open_bit", Prop::Int(open as i32))])) {
+                self.send_near(
+                    centre,
+                    bedrock::ID_BLOCK_EVENT,
+                    &bedrock::block_event(half, 1, open as i32),
+                );
+            } else if let Some(next) = self
+                .data
+                .as_ref()
+                .and_then(|d| d.with_props(state, &[("open_bit", Prop::Int(open as i32))]))
+            {
                 // (le tonneau n'a pas de couvercle : c'est son bloc qui s'ouvre)
                 if next != state && self.world.set(half.0, half.1, half.2, next) {
-                    self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(half.0, half.1, half.2, next), None);
+                    self.broadcast(
+                        bedrock::ID_UPDATE_BLOCK,
+                        &bedrock::update_block(half.0, half.1, half.2, next),
+                        None,
+                    );
                 }
             }
         }
@@ -133,8 +187,17 @@ impl Server {
         if self.lids.is_empty() {
             return;
         }
-        let watched: HashSet<Pos> = self.clients.values().filter_map(|c| c.inv.block_pos).collect();
-        let idle: Vec<Pos> = self.lids.iter().filter(|p| !watched.contains(p)).copied().collect();
+        let watched: HashSet<Pos> = self
+            .clients
+            .values()
+            .filter_map(|c| c.inv.block_pos)
+            .collect();
+        let idle: Vec<Pos> = self
+            .lids
+            .iter()
+            .filter(|p| !watched.contains(p))
+            .copied()
+            .collect();
         for pos in idle {
             self.lid(pos, false);
         }
@@ -160,7 +223,13 @@ impl Server {
         let Some(d) = self.data.clone() else { return };
         let state = self.world.get(pos.0, pos.1, pos.2);
         let name = d.block_name(state).unwrap_or("").to_string();
-        let ready = self.cfg.vanilla.double_chests && self.world.tiles.get(pos).map(|t| t.pair().is_none() && !t.alone() && t.inventory().is_some()).unwrap_or(false);
+        let ready = self.cfg.vanilla.double_chests
+            && self
+                .world
+                .tiles
+                .get(pos)
+                .map(|t| t.pair().is_none() && !t.alone() && t.inventory().is_some())
+                .unwrap_or(false);
         if !matches!(name.as_str(), "minecraft:chest" | "minecraft:trapped_chest") || !ready {
             return;
         }
@@ -173,8 +242,16 @@ impl Server {
         for (dx, dz) in sides {
             let other = (pos.0 + dx, pos.1, pos.2 + dz);
             let there = self.world.get(other.0, other.1, other.2);
-            let free = self.world.tiles.get(other).map(|t| t.pair().is_none() && !t.alone() && t.inventory().is_some()).unwrap_or(false);
-            if free && d.block_name(there) == Some(name.as_str()) && d.prop(there, "minecraft:cardinal_direction") == facing {
+            let free = self
+                .world
+                .tiles
+                .get(other)
+                .map(|t| t.pair().is_none() && !t.alone() && t.inventory().is_some())
+                .unwrap_or(false);
+            if free
+                && d.block_name(there) == Some(name.as_str())
+                && d.prop(there, "minecraft:cardinal_direction") == facing
+            {
                 if let Some(t) = self.world.tiles.get_mut(pos) {
                     t.set_pair(Some((other.0, other.2)));
                 }
@@ -193,10 +270,17 @@ impl Server {
     /// Un coffre va disparaître : son voisin redevient un coffre simple, et l'écran de ceux
     /// qui regardaient le coffre double se ferme.
     pub(super) fn unpair_chest(&mut self, pos: Pos) {
-        let Some((x, z)) = self.pairs.remove(&pos) else { return };
+        let Some((x, z)) = self.pairs.remove(&pos) else {
+            return;
+        };
         let other = (x, pos.1, z);
         self.pairs.remove(&other);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.inv.block_pos == Some(pos) || c.inv.block_pos == Some(other)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.inv.block_pos == Some(pos) || c.inv.block_pos == Some(other))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             self.force_close(&v);
         }
@@ -231,7 +315,13 @@ impl Server {
 
     fn chest_tag(pos: Pos, pair: Option<(i32, i32)>, lead: bool) -> crate::nbt::Tag {
         use crate::nbt::Tag;
-        let mut fields = vec![("id", Tag::string("Chest")), ("x", Tag::Int(pos.0)), ("y", Tag::Int(pos.1)), ("z", Tag::Int(pos.2)), ("isMovable", Tag::Byte(1))];
+        let mut fields = vec![
+            ("id", Tag::string("Chest")),
+            ("x", Tag::Int(pos.0)),
+            ("y", Tag::Int(pos.1)),
+            ("z", Tag::Int(pos.2)),
+            ("isMovable", Tag::Byte(1)),
+        ];
         if let Some((x, z)) = pair {
             fields.push(("pairx", Tag::Int(x)));
             fields.push(("pairz", Tag::Int(z)));
@@ -249,20 +339,34 @@ impl Server {
                 continue;
             }
             for pos in std::mem::take(&mut c.pairs_stale) {
-                if !self.pairs.contains_key(&pos) && c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) {
-                    out.push((*addr, bedrock::block_actor_data(pos, &Self::chest_tag(pos, None, false))));
+                if !self.pairs.contains_key(&pos) && c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4))
+                {
+                    out.push((
+                        *addr,
+                        bedrock::block_actor_data(pos, &Self::chest_tag(pos, None, false)),
+                    ));
                 }
             }
             if self.pairs.is_empty() {
                 continue;
             }
             let delivered = &c.delivered;
-            c.pairs_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            c.pairs_seen
+                .retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
             for (pos, pair) in &self.pairs {
                 // (les deux moitiés d'un coup, une fois leurs deux chunks reçus)
                 let other = (pair.0, pos.1, pair.1);
-                if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && c.delivered.contains(&(other.0 >> 4, other.2 >> 4)) && c.pairs_seen.insert(*pos) {
-                    out.push((*addr, bedrock::block_actor_data(*pos, &Self::chest_tag(*pos, Some(*pair), ordered(*pos, other)[0] == *pos))));
+                if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4))
+                    && c.delivered.contains(&(other.0 >> 4, other.2 >> 4))
+                    && c.pairs_seen.insert(*pos)
+                {
+                    out.push((
+                        *addr,
+                        bedrock::block_actor_data(
+                            *pos,
+                            &Self::chest_tag(*pos, Some(*pair), ordered(*pos, other)[0] == *pos),
+                        ),
+                    ));
                 }
             }
         }
@@ -278,10 +382,16 @@ impl Server {
         const WINDOW: u8 = 2;
         let slots = {
             let next = &mut self.tile_net_id;
-            let Some(c) = self.clients.get_mut(addr) else { return };
+            let Some(c) = self.clients.get_mut(addr) else {
+                return;
+            };
             // Numéros de pile propres au serveur, comme pour un coffre
             for s in c.inv.ender.iter_mut().filter(|s| !s.is_empty()) {
-                *next = if *next >= i32::MAX - 1 { 1_000_000_000 } else { *next + 1 };
+                *next = if *next >= i32::MAX - 1 {
+                    1_000_000_000
+                } else {
+                    *next + 1
+                };
                 s.net_id = *next;
             }
             c.inv.open_window = WINDOW;
@@ -293,9 +403,16 @@ impl Server {
             c.inv.ender.clone()
         };
         if self.cfg.debug {
-            info!("{} : ouverture du coffre de l'Ender en {} {} {}", addr, pos.0, pos.1, pos.2);
+            info!(
+                "{} : ouverture du coffre de l'Ender en {} {} {}",
+                addr, pos.0, pos.1, pos.2
+            );
         }
-        self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_block(WINDOW, 0, pos));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_OPEN,
+            &bedrock::container_open_block(WINDOW, 0, pos),
+        );
         self.send_block_content(addr, &slots);
         self.lid(pos, true);
     }
@@ -305,40 +422,79 @@ impl Server {
     pub(super) fn furnace_lit(&mut self, pos: Pos, lit: bool) {
         let Some(d) = self.data.clone() else { return };
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let Some(name) = d.block_name(state) else { return };
+        let Some(name) = d.block_name(state) else {
+            return;
+        };
         let short = name.trim_start_matches("minecraft:");
         let base = short.trim_start_matches("lit_");
-        if !matches!(base, "furnace" | "blast_furnace" | "smoker") || short.starts_with("lit_") == lit {
+        if !matches!(base, "furnace" | "blast_furnace" | "smoker")
+            || short.starts_with("lit_") == lit
+        {
             return;
         }
-        let wanted = if lit { format!("minecraft:lit_{}", base) } else { format!("minecraft:{}", base) };
+        let wanted = if lit {
+            format!("minecraft:lit_{}", base)
+        } else {
+            format!("minecraft:{}", base)
+        };
         let facing = match d.prop(state, "minecraft:cardinal_direction") {
             Some(Prop::Str(f)) => format!("[minecraft:cardinal_direction={}]", f),
             _ => String::new(),
         };
-        let Some(next) = d.state_from_spec(&format!("{}{}", wanted, facing)).or_else(|| d.state_from_spec(&wanted)) else { return };
+        let Some(next) = d
+            .state_from_spec(&format!("{}{}", wanted, facing))
+            .or_else(|| d.state_from_spec(&wanted))
+        else {
+            return;
+        };
         if next != state && self.world.set(pos.0, pos.1, pos.2, next) {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, next), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, next),
+                None,
+            );
         }
     }
 
     /// Le joueur vient de sortir des objets cuits d'un four : l'expérience de leur cuisson
     /// tombe à ses pieds, comme dans le jeu.
-    pub(super) fn furnace_taken(&mut self, addr: &SocketAddr, before: inventory::ItemStack, after: inventory::ItemStack) {
+    pub(super) fn furnace_taken(
+        &mut self,
+        addr: &SocketAddr,
+        before: inventory::ItemStack,
+        after: inventory::ItemStack,
+    ) {
         if before.is_empty() {
             return;
         }
-        let taken = if after.id == before.id { before.count.saturating_sub(after.count) } else { before.count };
+        let taken = if after.id == before.id {
+            before.count.saturating_sub(after.count)
+        } else {
+            before.count
+        };
         if taken == 0 {
             return;
         }
-        let Some(name) = self.data.as_ref().and_then(|d| d.item_by_id(before.id)).map(|i| i.name.clone()) else { return };
+        let Some(name) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(before.id))
+            .map(|i| i.name.clone())
+        else {
+            return;
+        };
         let total = crate::tile::smelt_xp(name.trim_start_matches("minecraft:")) * taken as f32;
         let mut xp = total.floor() as i32;
         if self.mob_rng.unit() < (total - total.floor()) as f64 {
             xp += 1;
         }
-        let Some(at) = self.clients.get(addr).map(|c| (c.pos.0, c.pos.1 - crate::player::EYE_HEIGHT + 0.5, c.pos.2)) else { return };
+        let Some(at) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.pos.0, c.pos.1 - crate::player::EYE_HEIGHT + 0.5, c.pos.2))
+        else {
+            return;
+        };
         self.drop_xp(at, xp);
     }
 
@@ -358,8 +514,17 @@ impl Server {
 
     /// Clic droit sur un panneau : on en réécrit le texte (pas accroupi, comme dans le jeu).
     pub(super) fn click_sign(&mut self, addr: &SocketAddr, pos: Pos) -> bool {
-        let is_sign = self.world.tiles.get(pos).map(|t| t.tile_type() == crate::block::TileType::Sign).unwrap_or(false);
-        let ok = self.clients.get(addr).map(|c| !c.sneaking && c.mode.can_build()).unwrap_or(false);
+        let is_sign = self
+            .world
+            .tiles
+            .get(pos)
+            .map(|t| t.tile_type() == crate::block::TileType::Sign)
+            .unwrap_or(false);
+        let ok = self
+            .clients
+            .get(addr)
+            .map(|c| !c.sneaking && c.mode.can_build())
+            .unwrap_or(false);
         if !is_sign || !ok {
             return false;
         }
@@ -371,11 +536,24 @@ impl Server {
     /// montré à tous.
     pub(super) fn on_sign_text(&mut self, addr: &SocketAddr, body: &[u8]) {
         let mut at = 0;
-        let (Some(x), Some(y), Some(z)) = (bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at), bedrock::read_vari32(body, &mut at)) else { return };
+        let (Some(x), Some(y), Some(z)) = (
+            bedrock::read_vari32(body, &mut at),
+            bedrock::read_vari32(body, &mut at),
+            bedrock::read_vari32(body, &mut at),
+        ) else {
+            return;
+        };
         let pos = (x, y, z);
-        let Some(tag) = crate::nbt::read_network(body, &mut at) else { return };
-        let Some(c) = self.clients.get_mut(addr) else { return };
-        let near = (c.pos.0 - x as f32 - 0.5).powi(2) + (c.pos.1 - y as f32 - 0.5).powi(2) + (c.pos.2 - z as f32 - 0.5).powi(2) <= 10.0 * 10.0;
+        let Some(tag) = crate::nbt::read_network(body, &mut at) else {
+            return;
+        };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        let near = (c.pos.0 - x as f32 - 0.5).powi(2)
+            + (c.pos.1 - y as f32 - 0.5).powi(2)
+            + (c.pos.2 - z as f32 - 0.5).powi(2)
+            <= 10.0 * 10.0;
         // Le serveur doit avoir ouvert l'éditeur de CE panneau chez CE joueur (il vient de le
         // poser ou de cliquer dessus). Sans cela, un jeu modifié réécrivait n'importe quel
         // panneau à dix blocs, sans passer par le clic que les plugins de protection surveillent.
@@ -387,9 +565,18 @@ impl Server {
         // Le texte de la face avant (ou l'ancien champ « Text »), nettoyé : pas de caractère de
         // contrôle hors retour à la ligne, quatre lignes et 256 caractères au plus, et les
         // codes de couleur réservés aux opérateurs (comme dans le chat)
-        let raw = tag.get("FrontText").and_then(|f| f.str_of("Text")).or_else(|| tag.str_of("Text")).unwrap_or("").to_string();
+        let raw = tag
+            .get("FrontText")
+            .and_then(|f| f.str_of("Text"))
+            .or_else(|| tag.str_of("Text"))
+            .unwrap_or("")
+            .to_string();
         let op = self.ops.is_op(&name);
-        let kept: String = raw.chars().filter(|c| (*c == '\n' || !c.is_control()) && (op || *c != '§')).take(256).collect();
+        let kept: String = raw
+            .chars()
+            .filter(|c| (*c == '\n' || !c.is_control()) && (op || *c != '§'))
+            .take(256)
+            .collect();
         let mut text = kept.split('\n').take(4).collect::<Vec<_>>().join("\n");
         if self.world.tiles.get(pos).map(|t| t.tile_type()) != Some(crate::block::TileType::Sign) {
             return;
@@ -397,7 +584,11 @@ impl Server {
         // Écouteurs : annuler la réécriture, ou changer le texte
         if self.plugins.listens("SignChangeEvent") {
             let state = self.world.get(x, y, z);
-            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(state, pos)), ("text", Json::Str(text.clone()))];
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(state, pos)),
+                ("text", Json::Str(text.clone())),
+            ];
             let out = self.fire("SignChangeEvent", fields);
             if cancelled(&out) {
                 // (le joueur voit déjà son texte : on lui renvoie l'ancien)
@@ -406,12 +597,22 @@ impl Server {
                 }
                 return;
             }
-            if let Some(t) = out.as_ref().and_then(|v| v.get("text")).and_then(|t| t.as_str()) {
+            if let Some(t) = out
+                .as_ref()
+                .and_then(|v| v.get("text"))
+                .and_then(|t| t.as_str())
+            {
                 // (retours à la ligne gardés : un par ligne du panneau)
-                text = t.chars().filter(|c| *c == '\n' || !c.is_control()).take(512).collect();
+                text = t
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .take(512)
+                    .collect();
             }
         }
-        let Some(tile) = self.world.tiles.get_mut(pos) else { return };
+        let Some(tile) = self.world.tiles.get_mut(pos) else {
+            return;
+        };
         tile.load_extra("Text", &crate::nbt::Tag::string(&text));
         self.world.tiles.dirty = true;
         // (les joueurs le reçoivent au prochain passage de `sync_decor`)
@@ -427,11 +628,49 @@ mod tests {
 
     #[test]
     fn blocks_that_open_have_their_sounds() {
-        assert_eq!((toggle_sound("oak_door", true), toggle_sound("iron_door", false), toggle_sound("spruce_fence_gate", true), toggle_sound("oak_trapdoor", false)), (Some("door.open"), Some("door.close"), Some("fence_gate.open"), Some("trapdoor.close")));
-        assert_eq!((toggle_sound("stone_button", true), toggle_sound("stone_button", false), toggle_sound("stone", true)), (Some("button.click_on"), Some("button.click_off"), None));
+        assert_eq!(
+            (
+                toggle_sound("oak_door", true),
+                toggle_sound("iron_door", false),
+                toggle_sound("spruce_fence_gate", true),
+                toggle_sound("oak_trapdoor", false)
+            ),
+            (
+                Some("door.open"),
+                Some("door.close"),
+                Some("fence_gate.open"),
+                Some("trapdoor.close")
+            )
+        );
+        assert_eq!(
+            (
+                toggle_sound("stone_button", true),
+                toggle_sound("stone_button", false),
+                toggle_sound("stone", true)
+            ),
+            (Some("button.click_on"), Some("button.click_off"), None)
+        );
         // Le coffre a un couvercle qui s'anime, le tonneau non
-        assert_eq!((lid_sound("chest", true), lid_sound("trapped_chest", false), lid_sound("ender_chest", true), lid_sound("barrel", true), lid_sound("furnace", true)), (Some(("chest.open", true)), Some(("chest.closed", true)), Some(("enderchest.open", true)), Some(("block.barrel.open", false)), None));
-        assert_eq!(lid_sound("red_shulker_box", false), Some(("shulkerbox.closed", true)));
+        assert_eq!(
+            (
+                lid_sound("chest", true),
+                lid_sound("trapped_chest", false),
+                lid_sound("ender_chest", true),
+                lid_sound("barrel", true),
+                lid_sound("furnace", true)
+            ),
+            (
+                Some(("chest.open", true)),
+                Some(("chest.closed", true)),
+                Some(("enderchest.open", true)),
+                Some(("block.barrel.open", false)),
+                None
+            )
+        );
+        assert_eq!(
+            lid_sound("red_shulker_box", false),
+            Some(("shulkerbox.closed", true))
+        );
         // Coffre double : la moitié au plus petit z, puis au plus petit x, vient en premier
         assert_eq!(ordered((5, 64, 3), (4, 64, 3)), [(4, 64, 3), (5, 64, 3)]);
         assert_eq!(ordered((5, 64, 3), (5, 64, 2)), [(5, 64, 2), (5, 64, 3)]);
