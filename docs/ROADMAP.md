@@ -96,9 +96,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Motifs des bannières (métier à tisser), copie de bannière
 - [x] Hache (écorcer, gratter et décirer le cuivre), pelle (chemin, feu de camp éteint), rayon de miel (cire), cuivre qui s'oxyde
 - [x] Chaudron, composteur, juke-box, pot de fleurs, gâteau et bougies, feu de camp (cuisson, allumage), accord du bloc musical, ancre de réapparition
-- [ ] Livres écrits (livre et plume) ; lutrin : le livre s'y pose, mais ne se reprend qu'en cassant le lutrin
+- [x] Livres écrits (livre et plume) ; lutrin : le livre s'y pose et se reprend
 - [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
-- [ ] Aimant (magnétite)
+- [x] Magnétite (boussole de magnétite)
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
 ## 5. Joueur
