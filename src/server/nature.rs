@@ -166,6 +166,9 @@ fn support_of(d: &crate::data::GameData, state: u32, name: &str) -> Option<(i32,
     if n.ends_with("lantern") && !n.contains("sea") && !n.contains("jack") {
         return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) { (0, 1, 0) } else { (0, -1, 0) });
     }
+    if n == "pointed_dripstone" {
+        return Some(if d.prop(state, "hanging") == Some(Prop::Int(1)) { (0, 1, 0) } else { (0, -1, 0) });
+    }
     if matches!(n, "hanging_roots" | "spore_blossom") {
         return Some((0, 1, 0));
     }
@@ -335,6 +338,11 @@ impl Server {
                 // Moitié basse dont la moitié haute a disparu
                 let lost_top = dy == -1 && two_halves(&name) && d.prop(state, "upper_block_bit") == Some(Prop::Int(0)) && d.block_name(here) != Some(name.as_str());
                 if !(leans_here && !self.can_support(&d, here, &name)) && !lost_top {
+                    continue;
+                }
+                // (une stalactite sans appui tombe, et blesse ce qu'elle frappe)
+                if name == "minecraft:pointed_dripstone" && d.prop(state, "hanging") == Some(Prop::Int(1)) {
+                    self.stalactite_falls(n);
                     continue;
                 }
                 // (une algue, une herbe marine laisse son eau derrière elle)
@@ -746,6 +754,9 @@ impl Server {
             }
             if name == "minecraft:dried_ghast" {
                 return self.dried_ghast_tick(d, state, (x, y, z));
+            }
+            if name == "minecraft:pointed_dripstone" {
+                return self.dripstone_tick(d, (x, y, z));
             }
             if name == "minecraft:frog_spawn" {
                 return self.frogspawn_tick((x, y, z));

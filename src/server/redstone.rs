@@ -16,6 +16,9 @@ const MAX_HOPPERS: usize = 4096;
 /// Pistons sortis suivis au plus (pour les montrer aux joueurs qui arrivent).
 const MAX_PISTONS: usize = 8192;
 
+/// Case donnée par `hopper_source` pour le contenu d'un wagonnet.
+const CART_SLOT: usize = usize::MAX;
+
 impl Server {
     /// Un bloc a changé : la redstone autour sera revue.
     pub(super) fn redstone_changed(&mut self, pos: Pos) {
@@ -26,12 +29,29 @@ impl Server {
 
     /// Chaque tick : plaques de pression, signaux, et ce qu'ils déclenchent.
     pub(super) fn redstone_tick(&mut self) {
+        // Les blocs changés depuis le tick précédent : les colonnes de bulles suivent, puis la
+        // redstone les relit
+        self.world.track_changes = true;
+        let changes = self.world.take_changes();
+        for p in &changes {
+            if self.bubble_relevant(*p) {
+                self.bubbles_changed(*p);
+                self.bubbles_changed((p.0, p.1 + 1, p.2));
+            }
+        }
         if !self.cfg.vanilla.redstone {
             return;
         }
+        if let Some(engine) = self.redstone.as_mut() {
+            for p in changes {
+                engine.block_changed(p);
+            }
+        }
         let Some(data) = self.data.clone() else { return };
         let Some(mut engine) = self.redstone.take() else { return };
-        let feet = self.feet_on_blocks();
+        let mut feet = self.feet_on_blocks();
+        // (les wagonnets enfoncent les rails détecteurs)
+        feet.extend(self.carts.values().map(|k| ((k.pos.0.floor() as i32, k.pos.1.floor() as i32, k.pos.2.floor() as i32), false)));
         engine.step_on(&mut self.world, &data, self.tick, &feet);
         let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
         self.redstone = Some(engine);
@@ -168,6 +188,50 @@ impl Server {
         }
         for (addr, packet) in out {
             self.send(&addr, bedrock::ID_BLOCK_ACTOR_DATA, &packet);
+        }
+    }
+
+    /// PlayerToggleCrafterSlotRequest (BedrockProtocol) : le joueur désactive ou réactive une
+    /// case de la grille d'un crafter.
+    pub(super) fn on_crafter_slot(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let int = |at: usize| body.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let (Some(x), Some(y), Some(z), Some(&slot), Some(&off)) = (int(0), int(4), int(8), body.get(12), body.get(13)) else { return };
+        let pos = (x, y, z);
+        // (seulement le crafter que ce joueur a ouvert, et une case vide)
+        if slot > 8 || self.clients.get(addr).and_then(|c| c.inv.block_pos) != Some(pos) {
+            return;
+        }
+        let bits = self.crafter_off.entry(pos).or_insert(0);
+        if off != 0 {
+            *bits |= 1 << slot;
+        } else {
+            *bits &= !(1 << slot);
+        }
+        if *bits == 0 {
+            self.crafter_off.remove(&pos);
+        }
+        self.crafters_dirty = true;
+    }
+
+    /// `crafters.txt` : « x y z cases » (bits des cases désactivées) par crafter.
+    pub(super) fn save_crafters(&mut self) {
+        if !std::mem::take(&mut self.crafters_dirty) {
+            return;
+        }
+        let text: String = self.crafter_off.iter().map(|(p, b)| format!("{} {} {} {}\n", p.0, p.1, p.2, b)).collect();
+        let path = std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt");
+        if let Err(e) = std::fs::write(&path, text) {
+            warn!("{} : {}", path.display(), e);
+        }
+    }
+
+    pub(super) fn load_crafters(&mut self) {
+        let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(&self.cfg.world_dir).join("crafters.txt")) else { return };
+        for line in text.lines().take(100_000) {
+            let n: Vec<i32> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if let [x, y, z, b] = n[..] {
+                self.crafter_off.insert((x, y, z), (b & 0x1ff) as u16);
+            }
         }
     }
 
@@ -308,9 +372,30 @@ impl Server {
             return false;
         }
         let furnace = matches!(tile.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+        let crafter = tile.tile_type() == crate::block::TileType::Crafter;
+        let off = self.crafter_off.get(&to).copied().unwrap_or(0);
         let Some(inv) = tile.inventory_mut() else { return false };
         let slots: Vec<usize> = if furnace {
             vec![if side == redstone::UP { 0 } else { 1 }]
+        } else if crafter {
+            // Crafter : jamais dans une case désactivée ; d'abord la case la moins remplie
+            // (cases vides comprises), comme le jeu remplit sa grille
+            let mut open: Vec<usize> = (0..inv.size()).filter(|i| off & (1 << i) == 0).filter(|i| inv.get_item(*i).map(|s| s.is_empty() || s.same_kind(&stack)).unwrap_or(false)).collect();
+            open.sort_by_key(|i| (inv.get_item(*i).map(|s| s.count).unwrap_or(0), *i));
+            let max = inv.max_stack().min(crate::item::max_stack_of(stack.id));
+            let mut one = stack;
+            one.count = 1;
+            for i in open {
+                let Some(s) = inv.get_item(i) else { continue };
+                if s.is_empty() {
+                    one.net_id = net;
+                    return inv.set_item(i, one);
+                }
+                if s.count < max {
+                    return inv.set_item(i, inventory::ItemStack { count: s.count + 1, ..s });
+                }
+            }
+            return false;
         } else {
             (0..inv.size()).collect()
         };
@@ -366,8 +451,8 @@ impl Server {
             };
             let off = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)][face];
             let target = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+            let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
             if self.world.tiles.get(target).and_then(|t| t.inventory()).is_some() {
-                let first = self.world.tiles.get(pos).and_then(|t| t.inventory()).and_then(|inv| inv.contents().into_iter().next());
                 if let Some((slot, stack)) = first {
                     if self.insert_one(target, stack, redstone::opposite_face(face)) {
                         self.take_one(pos, slot);
@@ -375,18 +460,20 @@ impl Server {
                         moved = true;
                     }
                 }
+            } else if let (Some(cart), Some((slot, stack))) = (self.storage_cart_at(target), first) {
+                // (un wagonnet de stockage arrêté devant lui)
+                if self.cart_insert(cart, stack) {
+                    self.take_one(pos, slot);
+                    self.cart_viewers_refresh(cart);
+                    moved = true;
+                }
             }
-            // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit)
+            // Tirer du conteneur au-dessus (d'un four : seulement ce qui est cuit), ou du
+            // wagonnet de stockage qui passe dessus
             let above = (pos.0, pos.1 + 1, pos.2);
-            let source = self.world.tiles.get(above).filter(|t| !crate::tile::holds_display(t.tile_type())).and_then(|t| {
-                let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
-                let inv = t.inventory()?;
-                inv.contents().into_iter().find(|(i, _)| !furnace || *i == 2)
-            });
-            if let Some((slot, stack)) = source {
+            if let Some((slot, stack)) = self.hopper_source(above) {
                 if self.insert_one(pos, stack, redstone::UP) {
-                    self.take_one(above, slot);
-                    self.redstone_changed(above);
+                    self.take_from(above, slot);
                     moved = true;
                 }
             } else if self.world.get(above.0, above.1, above.2) == self.world.air || self.world.tiles.get(above).is_none() {
@@ -418,6 +505,31 @@ impl Server {
                 self.redstone_changed(pos);
             }
         }
+    }
+
+    /// Un objet que l'entonnoir en dessous de `pos` peut tirer : (case, objet) d'un conteneur
+    /// (d'un four : seulement ce qui est cuit), ou (`CART_SLOT`, objet) d'un wagonnet de
+    /// stockage dont les roues sont dans `pos`.
+    pub(super) fn hopper_source(&self, pos: Pos) -> Option<(usize, inventory::ItemStack)> {
+        if let Some(t) = self.world.tiles.get(pos).filter(|t| !crate::tile::holds_display(t.tile_type())) {
+            let furnace = matches!(t.tile_type(), crate::block::TileType::Furnace | crate::block::TileType::BlastFurnace | crate::block::TileType::Smoker);
+            return t.inventory()?.contents().into_iter().find(|(i, _)| !furnace || *i == 2);
+        }
+        let cart = self.storage_cart_at(pos)?;
+        self.carts.get(&cart)?.items.iter().find(|s| !s.is_empty()).map(|s| (CART_SLOT, *s))
+    }
+
+    /// Retire l'objet trouvé par `hopper_source`.
+    pub(super) fn take_from(&mut self, pos: Pos, slot: usize) {
+        if slot == CART_SLOT {
+            if let Some(cart) = self.storage_cart_at(pos) {
+                self.cart_take(cart);
+                self.cart_viewers_refresh(cart);
+            }
+            return;
+        }
+        self.take_one(pos, slot);
+        self.redstone_changed(pos);
     }
 
     /// Retire un objet d'une case d'un conteneur.

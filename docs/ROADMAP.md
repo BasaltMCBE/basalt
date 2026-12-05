@@ -86,7 +86,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
-- [ ] Stalactites qui poussent et gouttent, colonnes de bulles
+- [x] Stalactites qui poussent, gouttent, tombent ; stalagmites ; colonnes de bulles
 - [x] Glace et couche de neige qui fondent près d'une lumière vive
 - [x] Coffre de l'Ender : 27 cases par joueur, les mêmes dans tous les coffres de l'Ender, enregistrées avec le joueur
 - [x] Entonnoirs (transfert, ramassage, verrou), droppers, distributeurs (objets, TNT, seaux)
@@ -96,8 +96,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Motifs des bannières (métier à tisser), copie de bannière
 - [x] Hache (écorcer, gratter et décirer le cuivre), pelle (chemin, feu de camp éteint), rayon de miel (cire), cuivre qui s'oxyde
 - [x] Chaudron, composteur, juke-box, pot de fleurs, gâteau et bougies, feu de camp (cuisson, allumage), accord du bloc musical, ancre de réapparition
-- [ ] Livres écrits (livre et plume) ; lutrin : le livre s'y pose, mais ne se reprend qu'en cassant le lutrin
-- [ ] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter ; aimant (magnétite)
+- [x] Livres écrits (livre et plume) ; lutrin : le livre s'y pose et se reprend
+- [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
+- [x] Magnétite (boussole de magnétite)
 - [ ] Générateurs d'épreuves, coffres-forts, sable et gravier suspects
 
 ## 5. Joueur
@@ -130,8 +131,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Élytres (vol plané, usure) et fusées qui poussent en vol ; totem d'immortalité ; étiquette sur les créatures
 - [x] Masse (coup écrasé), flèches à potion, cadres
 - [x] Wagonnets (rails qui se raccordent, propulsion, déclencheur), porte-armures, tableaux
-- [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir
-- [ ] Cartes, sac, wagonnets à coffre, à entonnoir, à TNT ; rail détecteur
+- [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
+- [x] Table de cartographie (agrandir, copier, verrouiller, renommer), wagonnets à coffre, à entonnoir, à TNT, rail détecteur
+- [x] Sac (64 parts, vidé d'un clic dans le vide)
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
@@ -190,7 +192,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Coffres doubles, sons et couvercles des blocs qui s'ouvrent
 - [x] Inventaires créés par les plugins (`server.inventory`)
 - [x] Formulaires (`server.form`, `server.modal`, `server.customForm`) et menus redessinés en JSON UI
-- [ ] Bateaux à coffre, créatures en bateau, wagonnets spéciaux
+- [ ] Bateaux à coffre, créatures en bateau
 
 ## 8. Combat
 

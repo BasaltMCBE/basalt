@@ -125,12 +125,14 @@ enum Kind {
     Observer,
     /// Rail de propulsion ou d'activation
     Rail,
+    /// Rail détecteur : alimenté tant qu'un wagonnet est dessus
+    Detector,
 }
 
 impl Kind {
     /// Le bloc réagit-il à une mise à jour de ses voisins ?
     fn listens(self) -> bool {
-        !matches!(self, Kind::None | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block)
+        !matches!(self, Kind::None | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block | Kind::Detector)
     }
 }
 
@@ -227,6 +229,12 @@ impl Redstone {
     /// Fait avancer la redstone d'un tick. Renvoie les blocs changés (à montrer aux joueurs)
     /// et les actions à mener.
     pub fn tick(&mut self, world: &mut World, data: &GameData, now: u64) -> (Vec<(i32, i32, i32, u32)>, Vec<Action>) {
+        // Tout bloc changé par le serveur, par n'importe quel chemin (bloc qui perd son appui,
+        // explosion, eau qui coule…), est relu ici
+        world.track_changes = true;
+        for pos in world.take_changes() {
+            self.block_changed(pos);
+        }
         for pos in std::mem::take(&mut self.external) {
             self.solved.clear();
             self.notify(world, data, now, pos);
@@ -267,7 +275,7 @@ impl Redstone {
         let mut on: HashMap<Pos, (u32, u32)> = HashMap::new();
         for &(p, living) in feet {
             let s = world.get(p.0, p.1, p.2);
-            if let Kind::Plate(_) = self.info(data, s).kind {
+            if let Kind::Plate(_) | Kind::Detector = self.info(data, s).kind {
                 let e = on.entry(p).or_default();
                 e.0 += 1;
                 e.1 += living as u32;
@@ -275,6 +283,16 @@ impl Redstone {
         }
         for (p, (all, living)) in &on {
             let s = world.get(p.0, p.1, p.2);
+            // Rail détecteur : un wagonnet dessus
+            if self.info(data, s).kind == Kind::Detector {
+                self.pressed.insert(*p, now);
+                if data.prop(s, "rail_data_bit") != Some(Prop::Int(1)) {
+                    if let Some(next) = data.with_props(s, &[("rail_data_bit", Prop::Int(1))]) {
+                        self.set(world, data, now, *p, next);
+                    }
+                }
+                continue;
+            }
             let Kind::Plate(plate) = self.info(data, s).kind else { continue };
             let level = match plate {
                 Plate::Everything => 15 * (*all > 0) as u8,
@@ -306,6 +324,11 @@ impl Redstone {
             let s = world.get(p.0, p.1, p.2);
             if let Kind::Plate(_) = self.info(data, s).kind {
                 if let Some(next) = data.with_props(s, &[("redstone_signal", Prop::Int(0))]) {
+                    self.set(world, data, now, p, next);
+                }
+            }
+            if self.info(data, s).kind == Kind::Detector {
+                if let Some(next) = data.with_props(s, &[("rail_data_bit", Prop::Int(0))]) {
                     self.set(world, data, now, p, next);
                 }
             }
@@ -371,6 +394,10 @@ impl Redstone {
             Kind::Plate(_) => {
                 let level = signal(data, s);
                 (level, f == DOWN && level > 0, false)
+            }
+            Kind::Detector => {
+                let on = data.prop(s, "rail_data_bit") == Some(Prop::Int(1));
+                (15 * on as u8, f == DOWN && on, false)
             }
             Kind::Repeater => {
                 if powered_name(data, s) && Some(f) == diode_output(data, s) {
@@ -460,7 +487,7 @@ impl Redstone {
         let s = w.get(n.0, n.1, n.2);
         let i = self.info(data, s);
         match i.kind {
-            Kind::Wire | Kind::Torch | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block | Kind::Comparator => return true,
+            Kind::Wire | Kind::Torch | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Detector | Kind::Block | Kind::Comparator => return true,
             Kind::Repeater => return diode_output(data, s).map(|o| o == f || o == opposite(f)).unwrap_or(false),
             Kind::Observer => return observer_facing(data, s).map(opposite) == Some(opposite(f)),
             _ => {}
@@ -573,7 +600,11 @@ impl Redstone {
     /// Change un bloc et prévient ce qui l'entoure.
     fn set(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, state: u32) {
         let before = w.get(p.0, p.1, p.2);
-        if before == state || !w.set(p.0, p.1, p.2, state) {
+        // (ses propres changements, la redstone les traite tout de suite : pas de relève)
+        let tracking = std::mem::replace(&mut w.track_changes, false);
+        let done = before != state && w.set(p.0, p.1, p.2, state);
+        w.track_changes = tracking;
+        if !done {
             return;
         }
         self.changed.push((p.0, p.1, p.2, state));
@@ -1054,6 +1085,7 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         "noteblock" | "note_block" => Kind::Note,
         "observer" => Kind::Observer,
         "golden_rail" | "powered_rail" | "activator_rail" => Kind::Rail,
+        "detector_rail" => Kind::Detector,
         "light_weighted_pressure_plate" => Kind::Plate(Plate::Light),
         "heavy_weighted_pressure_plate" => Kind::Plate(Plate::Heavy),
         "stone_pressure_plate" | "polished_blackstone_pressure_plate" => Kind::Plate(Plate::Mobs),
@@ -1247,6 +1279,28 @@ mod tests {
         // Levier baissé : tout s'éteint
         put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=0]");
         for x in 1..=17 {
+            assert_eq!(sig(&w, &d, (x, Y, 0)), 0, "x = {}", x);
+        }
+    }
+
+    /// Une source retirée sans prévenir la redstone (un levier qui perd son appui, une
+    /// explosion…) : la poudre s'éteint quand même. Bug vu en jeu : elle restait allumée.
+    #[test]
+    fn dust_goes_dark_when_its_source_vanishes_by_any_path() {
+        let Some((mut w, mut r, d)) = setup() else { return };
+        let mut t = 0;
+        for x in 1..=3 {
+            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:redstone_wire");
+        }
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:stone");
+        put(&mut w, &mut r, &d, &mut t, (0, Y + 1, 0), "minecraft:lever[lever_direction=up_east_west,open_bit=1]");
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 15, "le bloc sous le levier alimente la poudre");
+        // Le bloc cassé, le levier tombe : deux changements faits directement dans le monde
+        let air = w.air;
+        w.set(0, Y + 1, 0, air);
+        w.set(0, Y, 0, air);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        for x in 1..=3 {
             assert_eq!(sig(&w, &d, (x, Y, 0)), 0, "x = {}", x);
         }
     }
@@ -1496,6 +1550,22 @@ mod tests {
         }
         assert_eq!(sig(&w, &d, (0, Y, 0)), 0);
         assert_eq!(sig(&w, &d, (3, Y, 0)), 0);
+        assert_eq!(name(&w, &d, (1, Y, 0)), "redstone_lamp");
+    }
+
+    #[test]
+    fn a_detector_rail_powers_while_a_cart_is_on_it() {
+        let Some((mut w, mut r, d)) = setup() else { return };
+        let mut t = 0;
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:detector_rail");
+        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:redstone_lamp");
+        r.step_on(&mut w, &d, t, &[((0, Y, 0), false)]);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        assert_eq!(name(&w, &d, (1, Y, 0)), "lit_redstone_lamp");
+        for _ in 0..25 {
+            r.step_on(&mut w, &d, t, &[]);
+            run(&mut w, &mut r, &d, &mut t, 1);
+        }
         assert_eq!(name(&w, &d, (1, Y, 0)), "redstone_lamp");
     }
 

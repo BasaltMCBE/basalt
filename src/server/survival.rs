@@ -544,6 +544,10 @@ impl Server {
         for (action, (x, y, z), face) in actions {
             let event = match action {
                 0 => {
+                    // (un lutrin garni : on en prend le livre, il ne casse pas)
+                    if self.take_lectern_book(addr, (x, y, z)) {
+                        continue;
+                    }
                     if !survival || (x as f32 - me.0).abs() > 8.0 || (y as f32 - me.1).abs() > 8.0 || (z as f32 - me.2).abs() > 8.0 {
                         continue;
                     }

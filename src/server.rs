@@ -7,6 +7,9 @@ mod effects;
 mod beacon;
 mod boats;
 mod books;
+mod dripstone;
+mod lodestone;
+mod bundles;
 mod carts;
 mod block_use;
 mod chests;
@@ -21,6 +24,7 @@ mod flight;
 mod handwork;
 mod weather;
 mod map;
+mod maps;
 mod mobs;
 mod portals;
 mod redstone;
@@ -877,6 +881,20 @@ pub struct Server {
     /// Balises réglées : position -> (effet principal, second effet)
     beacons: HashMap<(i32, i32, i32), (i32, i32)>,
     beacons_dirty: bool,
+    /// Cartes remplies : numéro -> centre
+    maps: HashMap<i64, maps::MapInfo>,
+    /// Dessin gardé des cartes verrouillées
+    map_locked: HashMap<i64, Vec<u32>>,
+    maps_dirty: bool,
+    /// Contenu des sacs, par numéro (voir `bundles`)
+    bundles: HashMap<u32, Vec<inventory::ItemStack>>,
+    bundles_dirty: bool,
+    /// Boussoles de magnétite : numéro de suivi → magnétite visée
+    lodestones: HashMap<i32, (i32, i32, i32)>,
+    lodestones_dirty: bool,
+    /// Cases désactivées des crafters (un bit par case)
+    crafter_off: HashMap<(i32, i32, i32), u16>,
+    crafters_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
@@ -1371,6 +1389,15 @@ impl Server {
             carts_dirty: false,
             beacons: HashMap::new(),
             beacons_dirty: false,
+            maps: HashMap::new(),
+            map_locked: HashMap::new(),
+            maps_dirty: false,
+            bundles: HashMap::new(),
+            bundles_dirty: false,
+            lodestones: HashMap::new(),
+            lodestones_dirty: false,
+            crafter_off: HashMap::new(),
+            crafters_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
             hooks: HashMap::new(),
@@ -1960,6 +1987,7 @@ impl Server {
         let footing = self.footing(input.pos);
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
+        let mut landed: Option<(f32, (f32, f32, f32))> = None;
         // (la rapidité repousse d'autant la vitesse acceptée)
         let max_speed = self.max_speed(self.clients.get(addr).map(|c| c.mode.may_fly()).unwrap_or(false)) * self.clients.get(addr).map(|c| Self::speed_factor(c).max(1.0)).unwrap_or(1.0);
         // En élytres : le jeu plane et pique bien plus vite qu'il ne court ; au sol ou dans
@@ -2065,6 +2093,7 @@ impl Server {
                         }
                         c.fall_peak = Some(c.fall_peak.map(|p| p.max(feet)).unwrap_or(feet));
                     } else if let Some(peak) = c.fall_peak.take() {
+                        landed = Some((peak - feet, (pos.0, feet, pos.2)));
                         let damage = fall_damage(peak - feet);
                         if damage > 0.0 {
                             fall = Some(Cause::Fall);
@@ -2124,6 +2153,16 @@ impl Server {
         }
         if fly_suspect {
             self.fly_caught(addr);
+        }
+        // Sur la pointe d'une stalagmite : deux fois plus mal, et dès la moindre chute
+        if let Some((distance, feet)) = landed {
+            if self.on_stalagmite(feet) {
+                let damage = fall_damage(distance + 2.5) * 2.0;
+                if damage > 0.0 {
+                    fall = Some(Cause::Block(contact::Hazard::Stalagmite));
+                    fall_amount = damage;
+                }
+            }
         }
         if let Some(cause) = fall {
             // (une chute qui fait mal s'entend : les wardens l'entendent)
@@ -3326,9 +3365,6 @@ impl Server {
         if !outcome.blocks.is_empty() {
             for ((x, y, z), block) in &outcome.blocks {
                 self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(*x, *y, *z, *block), None);
-                // (`/setblock`, `/fill` et les plugins font aussi réagir la redstone ; pas une
-                // grosse édition, envoyée par chunks entiers)
-                self.redstone_changed((*x, *y, *z));
             }
         } else {
             for c in self.clients.values_mut() {
@@ -5291,6 +5327,8 @@ impl Server {
             Cause::Block(contact::Hazard::Cactus | contact::Hazard::Berries) => ("CONTACT", None),
             Cause::Block(contact::Hazard::Magma) => ("FIRE", None),
             Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
+            Cause::Block(contact::Hazard::Stalactite) => ("FALLING_BLOCK", None),
+            Cause::Block(contact::Hazard::Stalagmite) => ("FALL", None),
         };
         if self.plugins.listens("EntityDamageEvent") {
             let mut fields = vec![("entity", self.name_json(addr)), ("cause", Json::Str(label.into())), ("baseDamage", Json::Num(amount as f64))];
@@ -5423,6 +5461,8 @@ impl Server {
             Cause::Block(contact::Hazard::Magma) => ("death.magma", None, false),
             Cause::Block(contact::Hazard::Berries) => ("death.berries", None, false),
             Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
+            Cause::Block(contact::Hazard::Stalactite) => ("death.stalactite", None, false),
+            Cause::Block(contact::Hazard::Stalagmite) => ("death.stalagmite", None, false),
         };
         // Précisions : la lave plutôt que le feu, la flèche plutôt que le coup, l'explosion…
         let key = if self.hurt_kind.is_empty() { key } else { self.hurt_kind };
@@ -5684,8 +5724,6 @@ impl Server {
         if let Some(l) = self.liquids.as_mut() {
             l.block_changed(&self.world, self.tick, pos);
         }
-        // (la redstone est prévenue au même moment : tous les changements de blocs passent ici)
-        self.redstone_changed(pos);
     }
 
     /// Fait couler l'eau et la lave dont la mise à jour est arrivée à échéance.
@@ -7155,6 +7193,8 @@ impl Server {
             let pk = bedrock::container_items(window, &slots, self.item_net_ids, crate::versions::features(protocol));
             self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
         }
+        // (… et ce que portent ses sacs)
+        self.send_bundles(addr);
     }
 
     /// Le joueur ouvre son inventaire : le serveur confirme l'ouverture de l'écran.
@@ -7271,6 +7311,7 @@ impl Server {
             c.inv.block_pos = None;
             c.inv.ender_open = false;
             c.inv.block_mob = None;
+            c.inv.block_cart = None;
             c.inv.trade_mob = None;
             c.inv.block.slots.clear();
             c.inv.block_is_furnace = false;
@@ -7319,7 +7360,7 @@ impl Server {
                 // Le jeu a déjà appliqué sa demande de son côté : on lui renvoie l'état réel
                 self.send_inventory(addr);
                 if self.load_block_view(addr) {
-                    let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                    let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.block_cart.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
                     if let Some(slots) = view {
                         self.send_block_content(addr, &slots);
                     }
@@ -7384,6 +7425,15 @@ impl Server {
             if crafting && craft.is_none() && trade.is_none() && station.is_none() && self.cfg.debug {
                 info!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
             }
+            // Contenu d'un sac : chargé le temps de la demande
+            let bundle = match self.prepare_bundle(addr, &request) {
+                Ok(b) => b,
+                Err(()) => {
+                    self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &bedrock::item_stack_response(request.id, None));
+                    self.send_inventory(addr);
+                    continue;
+                }
+            };
             let mut dropped: Vec<inventory::ItemStack> = Vec::new();
             let outcome = match self.clients.get_mut(addr) {
                 Some(c) if c.stage == Stage::InGame => Self::run_stack_request(&mut c.inv, &request, created, craft.as_ref(), trade.as_ref(), station.as_ref(), &mut dropped),
@@ -7434,10 +7484,19 @@ impl Server {
                 self.refresh_enchant_options(addr);
             }
             let response = match &outcome {
-                Some(changed) => bedrock::item_stack_response(request.id, Some(changed)),
+                Some(changed) => bedrock::item_stack_response_in(request.id, Some(changed), bundle),
                 None => bedrock::item_stack_response(request.id, None),
             };
             self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &response);
+            if bundle.is_some() {
+                // (un sac neuf vient de recevoir son numéro : le jeu le reçoit avec lui)
+                let fresh = bundle == Some(0);
+                self.finish_bundle(addr, outcome.is_some());
+                if fresh {
+                    self.send_inventory(addr);
+                    self.send_bundles(addr);
+                }
+            }
             if outcome.is_none() {
                 // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
                 // sac). Sans cela le jeu pouvait garder à la souris un objet que le serveur
@@ -7457,7 +7516,7 @@ impl Server {
                 // (armure et seconde main comprises, même vides : sinon un objet que le jeu
                 // croyait y avoir mis y reste affiché)
                 self.send_inventory_with(addr, true);
-                let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.block_cart.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
                 if let Some(slots) = view {
                     self.send_block_content(addr, &slots);
                 }
@@ -7745,6 +7804,10 @@ impl Server {
                 }
             }
         }
+        // Un sac ne porte que 64 parts (et pas d'autre sac)
+        if work.bundle_id.is_some() && !bundles::bundle_fits(&work.bundle.slots) {
+            return None;
+        }
         work.clear_created();
         let changed = touched
             .iter()
@@ -7925,10 +7988,11 @@ impl Server {
             C::Loom => (Some(24), false),
             C::Beacon => (Some(13), false),
             C::Crafter => (Some(36), false),
+            C::CartographyTable => (Some(30), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon);
+        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom | C::Beacon | C::CartographyTable);
         let screen = match screen {
             Some(s) => s,
             None => {
@@ -8083,6 +8147,21 @@ impl Server {
                 }
             };
         }
+        // Wagonnet à coffre ou à entonnoir : son contenu
+        if let Some(cart) = self.clients.get(addr).and_then(|c| c.inv.block_cart) {
+            return match self.carts.get(&cart).map(|k| k.items.clone()) {
+                Some(slots) => {
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.inv.block.slots = slots;
+                    }
+                    true
+                }
+                None => {
+                    self.force_close(addr);
+                    false
+                }
+            };
+        }
         let pos = match self.clients.get(addr).and_then(|c| c.inv.block_pos) {
             Some(p) => p,
             None => return true,
@@ -8113,6 +8192,13 @@ impl Server {
             self.store_mob_inventory(addr, mob, &slots);
             return;
         }
+        if let Some((cart, slots)) = self.clients.get(addr).and_then(|c| c.inv.block_cart.map(|k| (k, c.inv.block.slots.clone()))) {
+            if let Some(k) = self.carts.get_mut(&cart) {
+                k.items = slots;
+                self.carts_dirty = true;
+            }
+            return;
+        }
         if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.ender_open) {
             c.inv.ender = c.inv.block.slots.clone();
             c.inv.ender.resize(inventory::ENDER_SLOTS, inventory::ItemStack::EMPTY);
@@ -8139,14 +8225,14 @@ impl Server {
     /// aussitôt. (`watch_containers` rattrape le reste : entonnoir, four qui cuit.)
     fn sync_block_viewers(&mut self, addr: &SocketAddr) {
         let Some(c) = self.clients.get(addr).filter(|c| !c.inv.ender_open) else { return };
-        let (pos, mob, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.menu.clone());
-        if pos.is_none() && mob.is_none() && menu.is_none() {
+        let (pos, mob, cart, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.block_cart, c.inv.menu.clone());
+        if pos.is_none() && mob.is_none() && cart.is_none() && menu.is_none() {
             return;
         }
         let others: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.menu == menu)
+            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.block_cart == cart && o.inv.menu == menu)
             .map(|(a, _)| *a)
             .collect();
         for other in others {
@@ -8493,6 +8579,10 @@ impl Server {
         // (un rail se raccorde à ses voisins)
         if self.data.as_ref().and_then(|d| d.block_name(block)).map(|n| n.ends_with("rail")).unwrap_or(false) {
             self.shape_rails((x, y, z));
+        }
+        // (un spéléothème pend ou monte, et sa colonne s'épaissit)
+        if self.data.as_ref().and_then(|d| d.block_name(block)) == Some("minecraft:pointed_dripstone") {
+            self.place_dripstone((x, y, z), face as i32);
         }
         // Bruit de la matière posée
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
@@ -9895,7 +9985,12 @@ impl Server {
                 (Stage::InGame, bedrock::ID_TEXT) => self.on_chat(&addr, &body),
                 // LecternUpdate : une page tournée sur un lutrin
                 (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
+                // PositionTrackingDBClientRequest : où mène une boussole de magnétite
+                (Stage::InGame, 154) => self.on_tracking_request(&addr, &body),
                 (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
+                (Stage::InGame, maps::ID_MAP_REQUEST) => self.on_map_request(&addr, &body),
+                // PlayerToggleCrafterSlotRequest
+                (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
@@ -9954,7 +10049,7 @@ impl Server {
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.mount_cart(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
+                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) && !self.open_cart(&addr, target as i64) && !self.mount_cart(&addr, target as i64) && !self.use_stand(&addr, target as i64) {
                                 self.interact_mob(&addr, target as i64);
                             }
                         }
@@ -10008,7 +10103,7 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) || self.throw_item(&addr) {
                                 // (la potion, la fiole d'expérience ou la charge de vent est partie)
-                            } else if self.use_rocket(&addr) {
+                            } else if self.use_rocket(&addr) || self.use_empty_map(&addr) || self.use_bundle(&addr) {
                                 // (fusée en plein vol plané : le joueur est poussé)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
@@ -11133,6 +11228,10 @@ impl Server {
             self.save_fixtures();
             self.save_carts();
             self.save_beacons();
+            self.save_maps();
+            self.save_bundles();
+            self.save_lodestones();
+            self.save_crafters();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
@@ -11336,6 +11435,10 @@ impl Server {
         self.load_fixtures();
         self.load_carts();
         self.load_beacons();
+        self.load_maps();
+        self.load_bundles();
+        self.load_lodestones();
+        self.load_crafters();
         self.load_pairs();
         self.load_weather();
     }
@@ -11494,6 +11597,7 @@ impl Server {
         self.fixtures_tick();
         self.carts_tick();
         self.beacons_tick();
+        self.maps_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
@@ -11940,7 +12044,7 @@ mod tests {
     #[test]
     fn a_trade_takes_the_price_and_gives_the_goods() {
         use bedrock::{SlotRef, StackAction, StackRequest};
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
+        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0, dynamic: None };
         let deal = mobs::TradeDeal { mob: 7, index: 0, times: 1, xp: 2, a: (500, 3), b: None, sell: (600, 1) };
         let request = |pay: u8| StackRequest {
             id: -1,
@@ -11998,14 +12102,14 @@ mod tests {
     fn stations_consume_what_they_use() {
         use bedrock::{SlotRef, StackAction, StackRequest};
         use inventory::ItemStack;
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
+        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0, dynamic: None };
         let request = |actions: Vec<StackAction>| StackRequest { id: -1, actions, created: None, created_count: 0, created_meta: 0, texts: Vec::new(), created_ench: 0 };
         let mut dropped = Vec::new();
         // Tailleur de pierre : un bloc (700) donne deux dalles (701)
         let mut inv = PlayerWindows::new();
         inv.add(700, 4);
         assert!(inv.apply(inventory::Action::Move { count: 4, from: (Target::Player, 0), to: inventory::resolve(53, 3).unwrap() }).is_some());
-        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0 };
+        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0, map_job: None };
         let take = StackAction::Take { count: 2, from: at(60, 50), to: at(59, 0) };
         let free = request(vec![StackAction::CraftRecipe { recipe: 5, times: 1 }, StackAction::Results, take]);
         assert!(Server::run_stack_request(&mut inv, &free, None, None, None, Some(&cut), &mut dropped).is_none(), "résultat pris sans rien consommer");
@@ -12020,7 +12124,7 @@ mod tests {
         assert!(inv.apply(inventory::Action::Move { count: 1, from: (Target::Player, 0), to: inventory::resolve(22, 14).unwrap() }).is_some());
         assert!(inv.apply(inventory::Action::Move { count: 3, from: (Target::Player, 1), to: inventory::resolve(23, 15).unwrap() }).is_some());
         let result = ItemStack { ench: crate::item::Ench::default().with(9, 3), ..inv.craft.slots[14] };
-        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0 };
+        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0, map_job: None };
         let enchant = |lapis: u8| {
             request(vec![
                 StackAction::CraftRecipe { recipe: 100_001, times: 1 },
