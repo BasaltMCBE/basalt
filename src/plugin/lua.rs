@@ -759,6 +759,14 @@ struct Ctx {
     cmd_stamp: u64,
     /// Plugin protégé par le bac à sable (il ne joint que les bases permises)
     protected: bool,
+    /// Dossier src/ du plugin (terminé par « / ») et mémoire accordée, pour ses AsyncTask
+    src: String,
+    memory: usize,
+    /// Ce que ses AsyncTask renvoient (nouvelles, fins), déposé par les fils de travail ;
+    /// le numéro de la dernière tâche soumise et le nombre de tâches pas encore finies
+    async_out: super::worker::Outbox,
+    async_next: u64,
+    async_running: usize,
 }
 
 /// Une base de données ouverte par un plugin.
@@ -1431,7 +1439,7 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
     0
 }
 
-/// Minuteries en ticks, utilisées par afterSeconds / everySeconds.
+/// Minuteries en ticks, utilisées par le planificateur des plugins (getScheduler).
 unsafe fn add_timer(l: L, repeat: bool) -> c_int {
     let c = ctx(l);
     let mut ok = 0;
@@ -1446,7 +1454,7 @@ unsafe fn add_timer(l: L, repeat: bool) -> c_int {
             });
             0
         }
-        _ => bad_call(c, "server.afterSeconds/everySeconds(secondes, fonction)"),
+        _ => bad_call(c, "getScheduler() : tâche et nombre de ticks attendus"),
     }
 }
 
@@ -2064,6 +2072,67 @@ unsafe extern "C" fn l_db_take(l: L) -> c_int {
         }
         None => push_bytes(c, l, b""),
     }
+}
+
+/// Tâches asynchrones pas encore finies, au plus, par plugin.
+const MAX_ASYNC: usize = 1024;
+
+/// server._async(fichier, champs) : envoie une AsyncTask au groupe de travail. Rend son
+/// numéro, ou nil et la raison.
+unsafe extern "C" fn l_async(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(module), Some(data)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server._async(fichier, champs)");
+    };
+    let refuse = |why: &str| {
+        (c.api.pushnil)(l);
+        (c.api.pushlstring)(l, why.as_ptr() as *const c_char, why.len());
+        2
+    };
+    if c.async_running >= MAX_ASYNC {
+        return refuse("trop de tâches en cours (1024 au plus)");
+    }
+    let id = c.async_next + 1;
+    let job = super::worker::Job {
+        plugin: c.name.clone(),
+        src: c.src.clone(),
+        protected: c.protected,
+        memory: c.memory,
+        module,
+        data,
+        id,
+        out: c.async_out.clone(),
+    };
+    if !super::worker::submit(job) {
+        return refuse("groupe de travail indisponible");
+    }
+    c.async_next = id;
+    c.async_running += 1;
+    (c.api.pushinteger)(l, id as i64);
+    1
+}
+
+/// server._asynctake() : le prochain message d'une AsyncTask — numéro, sorte (« p » une
+/// nouvelle, « d » la fin, « e » une erreur) et texte — ou rien.
+unsafe extern "C" fn l_async_take(l: L) -> c_int {
+    let c = ctx(l);
+    let next = c.async_out.lock().ok().and_then(|mut q| q.pop_front());
+    let Some(done) = next else { return 0 };
+    if done.kind != b'p' {
+        c.async_running = c.async_running.saturating_sub(1);
+    }
+    (c.api.pushinteger)(l, done.id as i64);
+    let kind = [done.kind];
+    (c.api.pushlstring)(l, kind.as_ptr() as *const c_char, 1);
+    (c.api.pushlstring)(l, done.text.as_ptr() as *const c_char, done.text.len());
+    3
+}
+
+/// server._asyncsize() : nombre de fils du groupe de travail.
+unsafe extern "C" fn l_async_size(l: L) -> c_int {
+    let c = ctx(l);
+    (c.api.pushinteger)(l, super::worker::workers() as i64);
+    1
 }
 
 /// server._hooks(lancer, reprendre) : le préambule confie au serveur la fonction qui lance
@@ -2766,6 +2835,11 @@ impl PluginManager {
                 code_perms: Vec::new(),
                 cmd_stamp: 0,
                 protected: true,
+                src: String::new(),
+                memory: self.memory_limit,
+                async_out: Default::default(),
+                async_next: 0,
+                async_running: 0,
                 wrap: 0,
                 declared: found.manifest.commands.clone(),
             }));
@@ -2780,7 +2854,7 @@ impl PluginManager {
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 48] = [
+            let funcs: [(&str, CFn); 51] = [
                 ("_tileinit\0", l_tileinit),
                 ("_inv\0", l_inv),
                 ("_invset\0", l_invset),
@@ -2821,6 +2895,9 @@ impl PluginManager {
                 ("on\0", l_on),
                 ("command\0", l_command),
                 ("_after\0", l_after),
+                ("_async\0", l_async),
+                ("_asynctake\0", l_async_take),
+                ("_asyncsize\0", l_async_size),
                 ("_every\0", l_every),
                 ("setMotd\0", l_set_motd),
                 ("getMotd\0", l_motd),
@@ -2890,6 +2967,7 @@ impl PluginManager {
                     (api.setglobal)(state, global.as_ptr() as *const c_char);
                 }
                 (*plugin.ctx).protected = protected;
+                (*plugin.ctx).src = slash(&found.dir.join("src"));
                 (api.pushboolean)(state, protected as c_int);
                 (api.setglobal)(state, "__basalt_protected\0".as_ptr() as *const c_char);
                 plugin.arm(LOAD_BUDGET_MS);
@@ -3031,6 +3109,8 @@ impl PluginManager {
             if waiting > 0 && poll != 0 {
                 p.call(poll, &[]);
             }
+            // Les tâches planifiées pendant ce passage comptent à partir de ce tick
+            unsafe { (*p.ctx).tick = tick };
             let timers = unsafe { std::mem::take(&mut (*p.ctx).timers) };
             let mut keep = Vec::new();
             for t in timers {

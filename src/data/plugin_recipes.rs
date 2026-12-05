@@ -397,7 +397,7 @@ impl Reader<'_> {
         if id != 0 {
             self.skip(2)?;
             self.varu()?;
-            self.varu()?;
+            self.vari()?;
             let n = self.varu()? as usize;
             self.skip(n)?;
         }
@@ -502,7 +502,7 @@ fn write_craft(out: &mut Vec<u8>, c: &Craft, net_id: u32, item: &dyn Fn(&str) ->
     vari(out, id as i32);
     out.extend_from_slice(&(c.count as u16).to_le_bytes());
     varu(out, c.meta as u32);
-    varu(out, block);
+    vari(out, block as i32); // (bloc posé : entier signé)
     varu(out, 10);
     out.extend_from_slice(&[0; 10]);
     // Identifiant : tiré du nom, le même d'un envoi à l'autre

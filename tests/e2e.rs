@@ -24,7 +24,7 @@ function Test:onPlayerLogin(event)
 end
 function Test:onPlayerJoin(event) server.setMotd("Bienvenue " .. event:getPlayer()) end
 server.registerEvents(Test)
-server.afterSeconds(0.05, function() server.setMotd("Motd Lua") end)
+server.getScheduler():scheduleDelayedTask(function() server.setMotd("Motd Lua") end, 1)
 "#;
 
 fn b64(data: &[u8]) -> String {
@@ -1324,7 +1324,7 @@ end)
 server.command("frappe", "blesse le joueur", function(args, joueur)
   if joueur then
     joueur:damage(5)
-    server.afterSeconds(0.3, function() joueur:sendMessage("vie " .. joueur:getHealth()) end)
+    server.getScheduler():scheduleDelayedTask(function() joueur:sendMessage("vie " .. joueur:getHealth()) end, 6)
   end
 end)
 "#,
@@ -1932,6 +1932,136 @@ fn crafting_is_checked_against_real_recipes() {
     assert_eq!(status(&mut steve), 0, "bâtons fabriqués");
     let _ = data.item("stick").unwrap();
 
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Recettes de plugin : une recette ajoutée se fabrique et part au jeu dans le paquet des
+/// recettes ; une recette retirée (l'établi) est refusée.
+#[test]
+fn plugins_add_and_remove_crafting_recipes() {
+    if basalt::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).is_err() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-recettes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let plugin = r##"
+local crafting = server.getCraftingManager()
+local id = crafting:registerShapedRecipe({ "P", "P" }, { P = "#minecraft:planks" }, server.item("minecraft:emerald", 2), "emeraude")
+crafting:removeRecipe("minecraft:crafting_table")
+crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { xp = 0.5 })
+server.log("recette " .. id)
+server.command("tardive", "ajoute une recette", function(args, joueur)
+  crafting:registerShapelessRecipe({ "minecraft:emerald", "minecraft:emerald" }, "minecraft:diamond", "tardive")
+end)
+"##;
+    write_plugin(&dir, "recettes", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let give = b"/give Steve oak_planks 8";
+    let mut body = vec![give.len() as u8];
+    body.extend_from_slice(give);
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+
+    let slot = |container: u8, slot: u8| vec![container, 0, slot, 0, 0, 0, 0];
+    let request = |id: u8, actions: Vec<Vec<u8>>| {
+        let mut r = vec![1, id * 2, actions.len() as u8];
+        for (i, a) in actions.into_iter().enumerate() {
+            r.push(i as u8);
+            r.extend(a);
+        }
+        r.extend_from_slice(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+        r
+    };
+    let place = |count: u8, from: Vec<u8>, to: Vec<u8>| {
+        let mut a = vec![1, count];
+        a.extend(from);
+        a.extend(to);
+        a
+    };
+    let results = |name: &str, count: u16| {
+        let mut a = vec![20, 1, 1, 1, name.len() as u8];
+        a.extend_from_slice(name.as_bytes());
+        a.push(0);
+        a.extend_from_slice(&count.to_le_bytes());
+        a.extend_from_slice(&[0, 0, 1]);
+        a
+    };
+    let consume = |from: Vec<u8>| {
+        let mut a = vec![5, 1];
+        a.extend(from);
+        a
+    };
+    let status = |steve: &mut Client| steve.wait_for(148)[1];
+
+    steve.game(147, &request(1, vec![place(1, slot(12, 0), slot(13, 28)), place(1, slot(12, 0), slot(13, 30))]), Some(0xff));
+    assert_eq!(status(&mut steve), 0, "planches posées");
+    let emeralds = request(
+        2,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:emerald", 2),
+            consume(slot(13, 28)),
+            consume(slot(13, 30)),
+            place(2, slot(60, 50), slot(12, 5)),
+        ],
+    );
+    steve.game(147, &emeralds, Some(0xff));
+    assert_eq!(status(&mut steve), 0, "émeraudes de la recette du plugin");
+
+    steve.game(
+        147,
+        &request(
+            3,
+            vec![
+                place(1, slot(12, 0), slot(13, 28)),
+                place(1, slot(12, 0), slot(13, 29)),
+                place(1, slot(12, 0), slot(13, 30)),
+                place(1, slot(12, 0), slot(13, 31)),
+            ],
+        ),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 0, "quatre planches posées");
+    let table = request(
+        4,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:crafting_table", 1),
+            consume(slot(13, 28)),
+            consume(slot(13, 29)),
+            consume(slot(13, 30)),
+            consume(slot(13, 31)),
+            place(1, slot(60, 50), slot(12, 6)),
+        ],
+    );
+    steve.game(147, &table, Some(0xff));
+    assert_eq!(status(&mut steve), 1, "l'établi n'a plus de recette");
+
+    // Une recette ajoutée en cours de partie part aussitôt au jeu (paquet des recettes)
+    let cmd = b"/tardive";
+    let mut body = vec![cmd.len() as u8];
+    body.extend_from_slice(cmd);
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    let wanted = b"recettes:tardive";
+    let mut seen = false;
+    let started = std::time::Instant::now();
+    while !seen && started.elapsed() < Duration::from_secs(5) {
+        if let Some((52, body)) = steve.poll_game(Duration::from_millis(200)) {
+            seen = body.windows(wanted.len()).any(|w| w == wanted)
+                && body.windows(17).any(|w| w == b"recettes:emeraude");
+        }
+    }
+    assert!(seen, "recettes du plugin envoyées au jeu");
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -4769,15 +4899,15 @@ function Tout:onCreatureSpawn(event)
 end
 function Tout:onPlayerMount(event)
   local joueur = event:getPlayer()
-  server.afterSeconds(0.2, function()
+  server.getScheduler():scheduleDelayedTask(function()
     server.broadcast("monte sur " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
-  end)
+  end, 4)
 end
 function Tout:onPlayerDismount(event)
   local joueur = event:getPlayer()
-  server.afterSeconds(0.2, function()
+  server.getScheduler():scheduleDelayedTask(function()
     server.broadcast("descend de " .. event:getEntity():getType() .. " " .. tostring(joueur:isRiding()))
-  end)
+  end, 4)
 end
 server.registerEvents(Tout)
 "#;
@@ -6712,21 +6842,21 @@ fn a_plugin_puts_an_item_in_hand() {
 local T = {}
 function T:onPlayerJoin(e)
   local nom = e:getPlayer():getName()
-  server.afterSeconds(0.5, function()
+  server.getScheduler():scheduleDelayedTask(function()
     local j = server.getPlayer(nom)
     j:give("minecraft:stone", 3)
     j:setItemInHand("minecraft:tnt", 8, { name = "Bombe", lore = { "ligne 1", "ligne 2" } })
-    server.afterSeconds(0.5, function()
+    server.getScheduler():scheduleDelayedTask(function()
       local j2 = server.getPlayer(nom)
       j2:sendMessage("main " .. j2:getItemInHand())
       j2:sendMessage("nom [" .. j2:getItemInHandName() .. "] lignes " .. #j2:getItemInHandLore() .. " [" .. j2:getItemInHandLore()[2] .. "]")
       j2:setItemInHand()
-      server.afterSeconds(0.5, function()
+      server.getScheduler():scheduleDelayedTask(function()
         local j3 = server.getPlayer(nom)
         j3:sendMessage("vide [" .. j3:getItemInHand() .. "]")
-      end)
-    end)
-  end)
+      end, 10)
+    end, 10)
+  end, 10)
 end
 server.registerEvents(T)
 "#,
@@ -6773,7 +6903,7 @@ jeux:button("SKYWARS")
 jeux:onSubmit(function(joueur, bouton) joueur:sendMessage("choix " .. bouton) end)
 server.registerEvent("PlayerJoinEvent", function(event)
   local nom = event:getPlayer():getName()
-  server.afterSeconds(0.3, function() jeux:send(nom) end)
+  server.getScheduler():scheduleDelayedTask(function() jeux:send(nom) end, 6)
 end)
 "#,
     )
@@ -7024,8 +7154,8 @@ server.command("piege", "pose un piège", function(args, joueur)
     pose(w, ox, oy, oz, "minecraft:sweet_berry_bush[growth=3]")
     joueur:teleport(ox + 0.3, oy, oz + 0.5)
     -- (il faut bouger dans le buisson pour s'y piquer : deux pas)
-    server.afterSeconds(0.6, function() joueur:teleport(ox + 0.6, oy, oz + 0.5) end)
-    server.afterSeconds(1.2, function() joueur:teleport(ox + 0.35, oy, oz + 0.5) end)
+    server.getScheduler():scheduleDelayedTask(function() joueur:teleport(ox + 0.6, oy, oz + 0.5) end, 12)
+    server.getScheduler():scheduleDelayedTask(function() joueur:teleport(ox + 0.35, oy, oz + 0.5) end, 24)
   elseif kind == "cactus" then
     pose(w, ox + 1, oy - 1, oz, "minecraft:sand")
     pose(w, ox + 1, oy, oz, "minecraft:cactus")
@@ -8149,7 +8279,7 @@ fn a_plugin_reads_and_changes_inventories_chests_signs_and_time() {
 local T = {}
 function T:onPlayerJoin(e)
   local nom = e:getPlayer():getName()
-  server.afterSeconds(0.5, function()
+  server.getScheduler():scheduleDelayedTask(function()
     local j = server.getPlayer(nom)
     local monde = server.getWorld()
     local inv = j:getInventory()
@@ -8167,11 +8297,11 @@ function T:onPlayerJoin(e)
     monde:stopTime()
     monde:setWeather("rain", 60)
     monde:setGameRule("keepInventory", true)
-    server.afterSeconds(0.5, function()
+    server.getScheduler():scheduleDelayedTask(function()
       local coffre = monde:getTile(x, y, z)
       coffre:getInventory():setItem(3, "minecraft:gold_ingot", 7)
       monde:getTile(x, y, z + 2):setText({ "Bonjour", "toi" })
-      server.afterSeconds(0.5, function()
+      server.getScheduler():scheduleDelayedTask(function()
         local j2 = server.getPlayer(nom)
         local inv2 = j2:getInventory()
         local epee = inv2:getItem(0)
@@ -8185,9 +8315,9 @@ function T:onPlayerJoin(e)
         j2:sendMessage("heure " .. monde:getTimeOfDay() .. " " .. tostring(monde:isTimeStopped()) .. " " .. monde:getWeather() .. " " .. tostring(monde:getGameRule("keepInventory")))
         local reste = inv2:addItem(server.item("minecraft:apple", 60))
         j2:sendMessage("ajout " .. #reste)
-      end)
-    end)
-  end)
+      end, 10)
+    end, 10)
+  end, 10)
 end
 server.registerEvents(T)
 "#;
@@ -8254,7 +8384,7 @@ function T:onBlockSpread(event)
 end
 function T:onPlayerJoin(e)
   local nom = e:getPlayer():getName()
-  server.afterSeconds(0.5, function()
+  server.getScheduler():scheduleDelayedTask(function()
     local monde = server.getWorld()
     local x, y, z = server.getPlayer(nom):getPosition()
     x, y, z = math.floor(x) + 3, math.floor(y), math.floor(z)
@@ -8262,15 +8392,15 @@ function T:onPlayerJoin(e)
     monde:setBlock(x + 1, y, z, "essai:pile")
     monde:setBlock(x, y, z + 3, "essai:capteur")
     monde:setBlock(x - 4, y, z + 6, "minecraft:water")
-    server.afterSeconds(0.5, function()
+    server.getScheduler():scheduleDelayedTask(function()
       monde:setBlock(x + 1, y, z + 3, "minecraft:redstone_block")
       monde:scheduleBlockUpdate(x, y, z + 3, 10)
-      server.afterSeconds(1.5, function()
+      server.getScheduler():scheduleDelayedTask(function()
         local voisin = monde:getBlock(x - 3, y, z + 6):getName()
         server.broadcast("eau " .. voisin)
-      end)
-    end)
-  end)
+      end, 30)
+    end, 10)
+  end, 10)
 end
 server.registerEvents(T)
 "#;

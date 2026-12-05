@@ -110,15 +110,19 @@ function server.date(format, time)
 end
 
 -- Fonctions brutes du serveur, gardées ici et retirées de `server` : les plugins passent par
--- les objets joueur et les minuteries en secondes définis plus bas.
+-- les objets joueur et le planificateur (getScheduler) définis plus bas.
 local raw_players, raw_kick, raw_after, raw_every = server._players, server._kick, server._after, server._every
 server._players, server._kick, server._after, server._every = nil, nil, nil, nil
+local raw_async, raw_async_take, raw_async_size = server._async, server._asynctake, server._asyncsize
+server._async, server._asynctake, server._asyncsize = nil, nil, nil
 
 -- Anciennes fonctions retirées : un plugin qui les appelle reçoit une erreur qui dit quoi
 -- utiliser à la place, au lieu de « attempt to call a nil value ».
 local REMOVED = {
-  every = "server.everySeconds(secondes, fonction)",
-  after = "server.afterSeconds(secondes, fonction)",
+  every = "server.getScheduler():scheduleRepeatingTask(fonction, ticks)",
+  after = "server.getScheduler():scheduleDelayedTask(fonction, ticks)",
+  everySeconds = "server.getScheduler():scheduleRepeatingTask(fonction, ticks) (20 ticks par seconde)",
+  afterSeconds = "server.getScheduler():scheduleDelayedTask(fonction, ticks) (20 ticks par seconde)",
   players = "server.getOnlinePlayers()",
   kick = "server.getPlayer(pseudo):kick(raison)",
   position = "server.getPlayer(pseudo):getPosition()",
@@ -680,43 +684,6 @@ TextFormat = {
   OBFUSCATED = "§k", BOLD = "§l", ITALIC = "§o", RESET = "§r",
 }
 
--- Minuteries en secondes, qu'on peut arrêter :
---   local annonce = server.everySeconds(600, function() server.broadcast("Pensez à voter !") end)
---   annonce:stop()
-local Timer = {}
-Timer.__index = Timer
--- Minuterie rendue par afterSeconds / everySeconds.
-function Timer:stop() self.stopped = true end
-function Timer:isRunning() return not self.stopped end
--- Secondes -> ticks (20 par seconde), au moins 1. Erreur si ce n'est pas un nombre positif.
-local function ticks_of(seconds, what)
-  seconds = tonumber(seconds)
-  if not seconds or seconds ~= seconds or seconds <= 0 then
-    error(what .. " : un nombre de secondes plus grand que 0 est attendu", 3)
-  end
-  return math.max(1, math.floor(seconds * 20 + 0.5))
-end
--- Appelle `fn` une fois après tant de secondes, sauf si la minuterie a été arrêtée avant.
-function server.afterSeconds(seconds, fn)
-  if type(fn) ~= "function" then error("server.afterSeconds(secondes, fonction) : la fonction manque", 2) end
-  local timer = setmetatable({}, Timer)
-  raw_after(ticks_of(seconds, "server.afterSeconds"), function()
-    if timer.stopped then return end
-    timer.stopped = true
-    fn()
-  end)
-  return timer
-end
--- Appelle `fn` toutes les tant de secondes, en lui passant la minuterie (pour qu'elle
--- puisse s'arrêter d'elle-même).
-function server.everySeconds(seconds, fn)
-  if type(fn) ~= "function" then error("server.everySeconds(secondes, fonction) : la fonction manque", 2) end
-  local timer = setmetatable({}, Timer)
-  raw_every(ticks_of(seconds, "server.everySeconds"), function()
-    if not timer.stopped then fn(timer) end
-  end)
-  return timer
-end
 -- Données enregistrées : n'importe quelle table (nombres, textes, vrai/faux, tables),
 -- gardée dans plugins/<plugin>/<nom>.data et retrouvée après un redémarrage.
 --   local points = server.loadData("points", {})
@@ -2125,9 +2092,302 @@ function Form:send(player)
 end
 
 
+-- (Planificateur et AsyncTask : leurs variables restent dans ce bloc, sauf ces deux-là.)
+local scheduler, module_tables   -- module_tables : fichiers chargés par require
+do
+-- ---------------------------------------------------------------------------------------
+-- Tâches planifiées, comme le TaskScheduler de PocketMine. Les durées se comptent en ticks,
+-- vingt par seconde.
+--
+--   local Annonce = class(Task)
+--   function Annonce:onRun() server.broadcast("Pensez à voter !") end
+--   local handler = self:getScheduler():scheduleRepeatingTask(Annonce(), 20 * 600)
+--   handler:cancel()
+--
+--   self:getScheduler():scheduleDelayedTask(ClosureTask(function() ... end), 40)
+--
+-- Une simple fonction est acceptée à la place de la tâche (comme une ClosureTask). Elle
+-- reçoit son TaskHandler, pour pouvoir s'arrêter d'elle-même.
+Task = class()
+-- À redéfinir : le travail de la tâche.
+function Task:onRun() end
+-- Appelée quand la tâche est annulée (handler:cancel() ou cancelAllTasks()).
+function Task:onCancel() end
+function Task:getHandler() return rawget(self, "_handler") end
+function Task:getTaskId()
+  local h = rawget(self, "_handler")
+  return h and h:getTaskId() or -1
+end
+function Task:getName() return "Task" end
+
+ClosureTask = class(Task)
+function ClosureTask:init(fn)
+  if type(fn) ~= "function" then error("ClosureTask(fonction) : la fonction manque", 3) end
+  self._fn = fn
+end
+function ClosureTask:onRun() return self._fn(self:getHandler()) end
+function ClosureTask:getName() return "ClosureTask" end
+
+local TaskHandler = {}
+TaskHandler.__index = TaskHandler
+local scheduled = {}     -- handler -> true, les tâches en attente
+local next_task_id = 0
+function TaskHandler:getTask() return self.task end
+function TaskHandler:getTaskId() return self.id end
+function TaskHandler:getDelay() return self.delay end
+function TaskHandler:getPeriod() return self.period end
+function TaskHandler:isDelayed() return self.delay > 0 end
+function TaskHandler:isRepeating() return self.period > 0 end
+function TaskHandler:isCancelled() return self.cancelled end
+function TaskHandler:getOwnerName() return server.plugin.name end
+function TaskHandler:getTaskName() return self.task:getName() end
+-- Annule la tâche : elle ne tournera plus, et sa méthode onCancel est appelée.
+function TaskHandler:cancel()
+  if self.cancelled then return end
+  self.cancelled = true
+  scheduled[self] = nil
+  self.task:onCancel()
+end
+-- Fin normale d'une tâche à un coup : plus en attente, sans onCancel.
+local function finish(handler)
+  handler.cancelled = true
+  scheduled[handler] = nil
+end
+
+-- Nombre de ticks entier, au moins `min`. Erreur si ce n'est pas un nombre.
+local function ticks_of(ticks, min, what)
+  ticks = tonumber(ticks)
+  if not ticks or ticks ~= ticks or ticks == math.huge or ticks < min then
+    error(what .. " : un nombre de ticks d'au moins " .. min .. " est attendu (20 ticks par seconde)", 3)
+  end
+  return math.floor(ticks + 0.5)
+end
+local function task_of(task, what)
+  if type(task) == "function" then return ClosureTask(task) end
+  if type(task) ~= "table" or type(task.is) ~= "function" or not task:is(Task) then
+    error(what .. " : une tâche est attendue (un objet d'une classe héritée de Task, ClosureTask(fonction) ou une fonction)", 3)
+  end
+  local h = rawget(task, "_handler")
+  if h and not h.cancelled then
+    error(what .. " : cette tâche est déjà planifiée (tâche n°" .. h.id .. ")", 3)
+  end
+  return task
+end
+-- Lance `task` après `delay` ticks (au moins un : le tick suivant), puis tous les `period`
+-- ticks si `period` > 0. Chaque passage planifie le suivant : une tâche annulée s'arrête là.
+local function add_task(task, delay, period)
+  next_task_id = next_task_id + 1
+  local handler = setmetatable({ task = task, id = next_task_id, delay = delay, period = period, cancelled = false }, TaskHandler)
+  rawset(task, "_handler", handler)
+  scheduled[handler] = true
+  local function run()
+    if handler.cancelled then return end
+    if period > 0 then
+      raw_after(period, run)
+    else
+      finish(handler)
+    end
+    task:onRun()
+  end
+  raw_after(math.max(1, delay), run)
+  return handler
+end
+
+scheduler = {}
+-- Au tick suivant.
+function scheduler:scheduleTask(task)
+  return add_task(task_of(task, "scheduleTask"), 0, 0)
+end
+-- Une fois, dans `delay` ticks.
+function scheduler:scheduleDelayedTask(task, delay)
+  task = task_of(task, "scheduleDelayedTask")
+  return add_task(task, ticks_of(delay, 1, "scheduleDelayedTask"), 0)
+end
+-- Tous les `period` ticks, en commençant au tick suivant.
+function scheduler:scheduleRepeatingTask(task, period)
+  task = task_of(task, "scheduleRepeatingTask")
+  return add_task(task, 0, ticks_of(period, 1, "scheduleRepeatingTask"))
+end
+-- Dans `delay` ticks, puis tous les `period` ticks.
+function scheduler:scheduleDelayedRepeatingTask(task, delay, period)
+  task = task_of(task, "scheduleDelayedRepeatingTask")
+  return add_task(task, ticks_of(delay, 1, "scheduleDelayedRepeatingTask"), ticks_of(period, 1, "scheduleDelayedRepeatingTask"))
+end
+-- Annule toutes les tâches du plugin.
+function scheduler:cancelAllTasks()
+  local all = {}
+  for h in pairs(scheduled) do all[#all + 1] = h end
+  table.sort(all, function(a, b) return a.id < b.id end)
+  for _, h in ipairs(all) do h:cancel() end
+end
+-- Vrai si la tâche attend de tourner.
+function scheduler:isQueued(task)
+  local h = type(task) == "table" and rawget(task, "_handler")
+  return h and scheduled[h] == true or false
+end
+-- Le planificateur, aussi pour les plugins écrits sans PluginBase.
+function server.getScheduler() return scheduler end
+
+-- ---------------------------------------------------------------------------------------
+-- Tâches asynchrones, comme les AsyncTask de PocketMine : onRun tourne sur un autre fil,
+-- dans un Lua à part qui ne voit que le fichier de la tâche et ses champs (ni `server`, ni
+-- joueurs, ni monde) ; onCompletion et onProgressUpdate reviennent sur le fil du plugin.
+--
+--   -- src/taches/premiers.lua
+--   local Premiers = class(AsyncTask)
+--   function Premiers:init(max, joueur) self.max = max ; self:storeLocal("joueur", joueur) end
+--   function Premiers:onRun() ... self:publishProgress(50) ... self:setResult(n) end
+--   function Premiers:onCompletion() self:fetchLocal("joueur"):sendMessage(self:getResult() .. " nombres premiers") end
+--   return Premiers
+--
+--   -- src/main.lua
+--   local Premiers = require("taches.premiers")
+--   server.getAsyncPool():submitTask(Premiers(1000000, joueur))
+--
+-- Les champs de la tâche (self.max) partent sur l'autre fil : textes, nombres, vrai/faux et
+-- tables de ces valeurs. Un joueur, une fonction ou un objet reste ici, avec storeLocal.
+AsyncTask = class()
+local async_info = setmetatable({}, { __mode = "k" })   -- tâche -> son état sur ce fil
+local async_running = {}                                -- numéro -> tâche
+local async_pending, async_polling = 0, false
+local real_pcall = pcall
+local function info_of(task)
+  local i = async_info[task]
+  if not i then i = { locals = {} } ; async_info[task] = i end
+  return i
+end
+-- À redéfinir : sur le fil de travail.
+function AsyncTask:onRun() end
+-- À redéfinir : sur le fil du plugin, quand onRun est fini.
+function AsyncTask:onCompletion() end
+-- À redéfinir : sur le fil du plugin, pour chaque publishProgress.
+function AsyncTask:onProgressUpdate(progress) end
+-- À redéfinir : sur le fil du plugin, si onRun a échoué (l'erreur est déjà au journal).
+function AsyncTask:onError() end
+function AsyncTask:getResult() return info_of(self).result end
+function AsyncTask:hasResult() return info_of(self).has == true end
+function AsyncTask:setResult(value) local i = info_of(self) ; i.result, i.has = value, true end
+function AsyncTask:isFinished() return info_of(self).finished == true end
+function AsyncTask:isCrashed() return info_of(self).crashed == true end
+function AsyncTask:getTaskId() return info_of(self).id or -1 end
+function AsyncTask:publishProgress()
+  error("publishProgress : seulement dans onRun, sur le fil de travail", 2)
+end
+-- Garde une valeur sur le fil du plugin (un joueur, une fonction…), à reprendre dans
+-- onCompletion ou onProgressUpdate.
+function AsyncTask:storeLocal(key, value) info_of(self).locals[key] = value end
+function AsyncTask:fetchLocal(key)
+  local v = info_of(self).locals[key]
+  if v == nil then error("fetchLocal : rien n'est gardé sous « " .. tostring(key) .. " »", 2) end
+  return v
+end
+
+-- Vérifie qu'une valeur peut partir sur un autre fil.
+local function plain(v, path, depth)
+  local t = type(v)
+  if t == "string" or t == "number" or t == "boolean" then return end
+  if t == "table" and getmetatable(v) == nil and depth < 32 then
+    for k, x in pairs(v) do
+      local tk = type(k)
+      if tk ~= "string" and tk ~= "number" then
+        error("submitTask : le champ « " .. path .. " » a une clé de type " .. tk, 4)
+      end
+      plain(x, path .. "." .. tostring(k), depth + 1)
+    end
+    return
+  end
+  error("submitTask : le champ « " .. path .. " » (" .. t .. ") ne peut pas partir sur un autre fil :"
+    .. " gardez-le avec self:storeLocal(clé, valeur) et reprenez-le avec self:fetchLocal(clé)", 4)
+end
+local function decode(text)
+  local f = real_load("return " .. text, "=asynctask", "t", {})
+  if not f then return nil end
+  local ok, v = real_pcall(f)
+  if ok then return v end
+end
+-- Appelle une méthode de la tâche ; son erreur va au journal sans arrêter les autres. Une
+-- limite du serveur (temps, mémoire) n'est pas étouffée.
+local function call(task, method, ...)
+  local ok, e = real_pcall(task[method], task, ...)
+  if not ok then
+    if type(e) == "string" and e:sub(1, 15) == "basalt: limite " then error(e, 0) end
+    server.warn("AsyncTask " .. method .. " : " .. tostring(e))
+  end
+end
+local function poll()
+  if async_pending <= 0 then async_polling = false return end
+  raw_after(1, poll)
+  while true do
+    local id, kind, text = raw_async_take()
+    if not id then break end
+    local task = async_running[id]
+    if task then
+      local i = info_of(task)
+      if kind == "p" then
+        call(task, "onProgressUpdate", decode(text))
+      else
+        async_running[id] = nil
+        async_pending = async_pending - 1
+        i.finished = true
+        if kind == "d" then
+          if text ~= "" then i.result, i.has = decode(text), true end
+          call(task, "onCompletion")
+        else
+          i.crashed = true
+          server.warn("AsyncTask n°" .. id .. " a échoué : " .. tostring(text))
+          call(task, "onError")
+        end
+      end
+    end
+  end
+end
+
+local async_pool = {}
+-- Envoie la tâche sur un fil de travail ; rend son numéro.
+function async_pool:submitTask(task)
+  if type(task) ~= "table" or type(task.is) ~= "function" or not task:is(AsyncTask) then
+    error("submitTask(tâche) : un objet d'une classe héritée de AsyncTask est attendu", 2)
+  end
+  local i = info_of(task)
+  if i.id then error("submitTask : cette tâche a déjà été soumise (n°" .. i.id .. ")", 2) end
+  local cls, module = getmetatable(task), nil
+  for name, value in pairs(module_tables or {}) do
+    if value == cls then module = name break end
+  end
+  if not module then
+    error("submitTask : la classe de la tâche doit être rendue par son propre fichier de src/"
+      .. " (return MaTache), chargé avec require : c'est ce fichier que lit l'autre fil", 2)
+  end
+  local fields = {}
+  for k, v in pairs(task) do
+    if type(k) ~= "string" and type(k) ~= "number" then
+      error("submitTask : une clé de type " .. type(k) .. " ne peut pas partir sur un autre fil", 2)
+    end
+    plain(v, tostring(k), 0)
+    fields[k] = v
+  end
+  local id, why = raw_async(module, serialize(fields, "", 0))
+  if not id then error("submitTask : " .. tostring(why), 2) end
+  i.id = id
+  async_running[id] = task
+  async_pending = async_pending + 1
+  if not async_polling then
+    async_polling = true
+    raw_after(1, poll)
+  end
+  return id
+end
+-- Nombre de fils de travail.
+function async_pool:getSize() return raw_async_size() end
+-- Tâches soumises par le plugin et pas encore finies.
+function async_pool:getTaskCount() return async_pending end
+function server.getAsyncPool() return async_pool end
+end
+
 if not protected then
   -- Plugin de confiance : le require normal de Lua, qui cherche d'abord dans src/
   package.path = src .. "?.lua;" .. src .. "?/init.lua;" .. package.path
+  module_tables = package.loaded
   return
 end
 
@@ -2136,6 +2396,7 @@ end
 -- Chargement des propres fichiers du plugin, dans src/ : require("config") lit
 -- src/config.lua, require("outils.texte") lit src/outils/texte.lua. Texte Lua uniquement.
 local loaded = {}
+module_tables = loaded
 local standard = { string = string, table = table, math = math, utf8 = utf8, coroutine = coroutine }
 -- require limité aux fichiers du plugin (et aux bibliothèques standard autorisées).
 local function own_require(name)
@@ -2255,11 +2516,6 @@ local description = {
   getAuthors = function() return server.plugin.authors end,
   getWebsite = function() return server.plugin.website end,
   getDepend = function() return server.plugin.depend end,
-}
--- (les durées se comptent en ticks, vingt par seconde, comme dans PocketMine)
-local scheduler = {
-  scheduleDelayedTask = function(_, task, ticks) return server.afterSeconds((tonumber(ticks) or 1) / 20, task) end,
-  scheduleRepeatingTask = function(_, task, ticks) return server.everySeconds((tonumber(ticks) or 1) / 20, task) end,
 }
 -- ---------------------------------------------------------------------------------------
 -- Commandes : une classe par commande, avec les arguments du jeu.
@@ -2549,7 +2805,7 @@ string.dump = nil
 
 -- Liste blanche : tout ce qui n'est pas ici est retiré
 local keep = {
-  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true, class = true, PluginBase = true, Listener = true, Command = true, Arg = true,
+  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true, class = true, PluginBase = true, Listener = true, Task = true, ClosureTask = true, AsyncTask = true, Command = true, Arg = true,
   pairs = true, ipairs = true, next = true, select = true, type = true,
   tostring = true, tonumber = true, error = true, assert = true,
   setmetatable = true, getmetatable = true,

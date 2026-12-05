@@ -112,9 +112,9 @@ server.setMotd(table.concat(out, ";"))
         .collect();
     for expected in [
         "io=nil", "os=nil", "debug=nil", "package=nil", "load=nil", "loadfile=nil", "dofile=nil", "collectgarbage=nil",
-        "dump=nil", "time=number", "server.every n'existe plus : utilisez server.everySeconds(secondes, fonction)", "server.on n'existe plus : utilisez les événements", "outside=nil", "parent=nil", "drive=false", "require=false",
+        "dump=nil", "time=number", "server.every n'existe plus : utilisez server.getScheduler():scheduleRepeatingTask(fonction, ticks)", "server.on n'existe plus : utilisez les événements", "outside=nil", "parent=nil", "drive=false", "require=false",
         "written=true", "appended=true", "inside=bonjour", "module=42",
-        "globals=Arg,Command,EntityDamageEvent,EventPriority,GameMode,Item,Listener,PlayerInteractEvent,PluginBase,TextFormat,Tile,_G,_VERSION,assert,class,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
+        "globals=Arg,AsyncTask,ClosureTask,Command,EntityDamageEvent,EventPriority,GameMode,Item,Listener,PlayerInteractEvent,PluginBase,Task,TextFormat,Tile,_G,_VERSION,assert,class,coroutine,error,getmetatable,ipairs,math,next,pairs,pcall,print,rawequal,rawget,rawlen,rawset,require,select,server,setmetatable,string,table,tonumber,tostring,type,utf8,xpcall",
     ] {
         assert!(text.contains(expected), "attendu « {} » dans : {}", expected, text);
     }
@@ -744,15 +744,15 @@ points.Steve = (points.Steve or 0) + 1
 server.saveData("points", points)
 local relu = server.loadData("points", {})
 local compte = 0
-local boucle = server.everySeconds(0.1, function(t) compte = compte + 1 if compte == 3 then t:stop() end end)
-local plus_tard = server.afterSeconds(1, function() server.log("jamais") end)
-plus_tard:stop()
+local boucle = server.getScheduler():scheduleRepeatingTask(function(t) compte = compte + 1 if compte == 3 then t:cancel() end end, 2)
+local plus_tard = server.getScheduler():scheduleDelayedTask(function() server.log("jamais") end, 20)
+plus_tard:cancel()
 local faute = select(2, pcall(server.registerEvent, "PlayerJionEvent", function() end))
 server.registerEvent("PlayerDisconnectEvent", function(event) server.setMotd("parti:" .. event:getPlayerName() .. ":" .. event:getAddress()) end)
 server.command("etat", function()
   server.broadcast(TextFormat.GREEN .. config.message)
   server.setMotd(table.concat({ config.message, tostring(config.kit), config.diamants, #config.mondes,
-    relu.Steve, compte, tostring(boucle:isRunning()), tostring(plus_tard:isRunning()),
+    relu.Steve, compte, tostring(not boucle:isCancelled()), tostring(not plus_tard:isCancelled()),
     tostring(server.getPlayer("enzo")), tostring(faute:find("PlayerJoinEvent", 1, true) ~= nil) }, "|"))
 end)
 "#;
@@ -1578,16 +1578,16 @@ fn a_slow_database_does_not_hold_the_plugin() {
 local db = server.database.mongodb({{ host = "127.0.0.1", port = {port}, database = "jeu" }})
 local joueurs = db:collection("joueurs")
 local trace = {{}}
-server.afterSeconds(0.05, function()
+server.getScheduler():scheduleDelayedTask(function()
   trace[#trace + 1] = "avant"
   local n = joueurs:count()
   trace[#trace + 1] = "apres " .. n
   server.setMotd(table.concat(trace, ","))
-end)
-server.afterSeconds(0.05, function()
+end, 1)
+server.getScheduler():scheduleDelayedTask(function()
   trace[#trace + 1] = "autre"
   server.setMotd(table.concat(trace, ","))
-end)
+end, 1)
 "#
     );
     let Some((_, mut m, _d)) = run("lente", &code, true) else {
@@ -1940,4 +1940,198 @@ server.setMotd(table.concat(r, ";"))
         "{}",
         text
     );
+}
+
+/// Le planificateur comme dans PocketMine : classes Task et ClosureTask, TaskHandler,
+/// tâches différées, répétées, différées puis répétées, annulation (onCancel) et
+/// cancelAllTasks ; les anciennes minuteries en secondes n'existent plus.
+#[test]
+fn scheduler_like_pocketmine() {
+    let code = r#"
+local trace = {}
+local function note(t) trace[#trace + 1] = t end
+local Compteur = class(Task)
+function Compteur:init(nom) self.nom, self.fois = nom, 0 end
+function Compteur:onRun()
+  self.fois = self.fois + 1
+  note(self.nom .. self.fois)
+  if self.fois == 3 then self:getHandler():cancel() end
+end
+function Compteur:onCancel() note(self.nom .. "-annule") end
+local s = server.getScheduler()
+local rep = s:scheduleRepeatingTask(Compteur("r"), 2)
+local tard = s:scheduleDelayedRepeatingTask(Compteur("d"), 5, 3)
+local une = s:scheduleDelayedTask(ClosureTask(function(h) note("une:" .. tostring(h:isRepeating())) end), 4)
+s:scheduleTask(function() note("suivant") end)
+local jamais = s:scheduleDelayedTask(Compteur("j"), 100)
+local tache = Compteur("x")
+s:scheduleDelayedTask(tache, 50)
+local deux = select(2, pcall(function() s:scheduleTask(tache) end))
+local vieux = select(2, pcall(function() return server.afterSeconds end))
+local mauvais = select(2, pcall(function() s:scheduleDelayedTask(function() end, 0) end))
+server.command("etat", function()
+  server.setMotd(table.concat({
+    table.concat(trace, ","),
+    tostring(rep:isCancelled()), tostring(une:isCancelled()), tostring(jamais:isCancelled()),
+    tostring(s:isQueued(jamais:getTask())), tostring(tard:getDelay()), tostring(tard:getPeriod()),
+    tostring(deux:find("déjà planifiée", 1, true) ~= nil),
+    tostring(vieux:find("scheduleDelayedTask", 1, true) ~= nil),
+    tostring(mauvais:find("ticks", 1, true) ~= nil),
+  }, "|"))
+end)
+server.command("tout", function() s:cancelAllTasks() server.setMotd(table.concat(trace, ",")) end)
+"#;
+    let (_, mut m, _d) = match run("taches", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    for tick in 1..=12 {
+        m.run_timers(tick);
+    }
+    m.take_actions();
+    m.run_command("etat", &[]);
+    let motd: Vec<String> = m
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| {
+            if let Action::SetMotd(s) = a {
+                Some(s)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        motd,
+        vec!["r1,suivant,r2,une:false,r3,r-annule,d1,d2,d3,d-annule|true|true|false|true|5|3|true|true|true".to_string()]
+    );
+    m.run_command("tout", &[]);
+    let motd: Vec<String> = m
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| {
+            if let Action::SetMotd(s) = a {
+                Some(s)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        motd,
+        vec!["r1,suivant,r2,une:false,r3,r-annule,d1,d2,d3,d-annule,j-annule,x-annule".to_string()]
+    );
+}
+
+/// Les AsyncTask comme dans PocketMine : onRun sur un autre fil, dans un Lua à part ;
+/// publishProgress, setResult, onCompletion, storeLocal et onError reviennent au plugin.
+#[test]
+fn async_tasks_like_pocketmine() {
+    for protected in [true, false] {
+        let task = r#"
+local Somme = class(AsyncTask)
+function Somme:init(max, rappel)
+  self.max = max
+  self.options = { pas = 1, nom = "somme" }
+  if rappel then self:storeLocal("rappel", rappel) end
+end
+function Somme:onRun()
+  if self.max < 0 then error("max négatif") end
+  local total = 0
+  for i = 1, self.max, self.options.pas do
+    total = total + i
+    if i % 500 == 0 then self:publishProgress(i) end
+  end
+  self:setResult({ total = total, serveur = tostring(server), io = type(io) })
+end
+function Somme:onProgressUpdate(n) self.vus = (self.vus or 0) + 1 end
+function Somme:onCompletion() self:fetchLocal("rappel")(self:getResult(), self.vus) end
+function Somme:onError() server.setMotd("erreur:" .. tostring(self:isCrashed())) end
+return Somme
+"#;
+        let code = r#"
+local Somme = require("taches.somme")
+local pool = server.getAsyncPool()
+local id = pool:submitTask(Somme(1000, function(r, vus)
+  server.setMotd("fini:" .. r.total .. ":" .. r.serveur .. ":" .. r.io .. ":" .. tostring(vus))
+end))
+pool:submitTask(Somme(-1))
+local Locale = class(AsyncTask)
+local hors = select(2, pcall(function() pool:submitTask(Locale()) end))
+local t = Somme(3)
+t.joueur = function() end
+local champ = select(2, pcall(function() pool:submitTask(t) end))
+local deux = Somme(1)
+pool:submitTask(deux)
+local encore = select(2, pcall(function() pool:submitTask(deux) end))
+server.setMotd(table.concat({ tostring(id), tostring(pool:getSize() >= 1),
+  tostring(hors:find("propre fichier", 1, true) ~= nil),
+  tostring(champ:find("storeLocal", 1, true) ~= nil),
+  tostring(encore:find("déjà été soumise", 1, true) ~= nil) }, "|"))
+"#;
+        let d = dir(if protected { "async-p" } else { "async-t" });
+        write_plugin(&d, "essai", code);
+        let taches = d.join("essai").join("src").join("taches");
+        std::fs::create_dir_all(&taches).unwrap();
+        std::fs::write(taches.join("somme.lua"), task).unwrap();
+        let mut m = PluginManager::new(&d);
+        if !m.available() {
+            return;
+        }
+        m.set_sandbox(protected, "", 16);
+        m.load_all(&Info::default(), &[]);
+        let mut said: Vec<String> = Vec::new();
+        let take = |m: &mut PluginManager, said: &mut Vec<String>| {
+            for a in m.take_actions() {
+                if let Action::SetMotd(s) = a {
+                    said.push(s);
+                }
+            }
+        };
+        take(&mut m, &mut said);
+        assert_eq!(
+            said,
+            vec!["1|true|true|true|true".to_string()],
+            "protégé : {protected}"
+        );
+        let start = std::time::Instant::now();
+        let mut tick = 0;
+        while said.len() < 3 && start.elapsed().as_secs() < 20 {
+            tick += 1;
+            m.run_timers(tick);
+            take(&mut m, &mut said);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        said.sort();
+        let io = if protected { "nil" } else { "table" };
+        assert_eq!(
+            said,
+            vec![
+                "1|true|true|true|true".to_string(),
+                "erreur:true".to_string(),
+                format!("fini:500500:nil:{io}:2"),
+            ],
+            "protégé : {protected}"
+        );
+    }
+}
+
+/// Un plugin de confiance (hors bac à sable) a le même planificateur.
+#[test]
+fn trusted_plugins_have_the_scheduler() {
+    let code = r#"
+local Une = class(Task)
+function Une:onRun() server.setMotd("tache:" .. self:getTaskId()) end
+server.getScheduler():scheduleDelayedTask(Une(), 2)
+"#;
+    let (_, mut m, _d) = match run("taches-confiance", code, false) {
+        Some(r) => r,
+        None => return,
+    };
+    for tick in 1..=3 {
+        m.run_timers(tick);
+    }
+    assert!(m
+        .take_actions()
+        .contains(&Action::SetMotd("tache:1".into())));
 }
