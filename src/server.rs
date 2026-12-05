@@ -7,6 +7,7 @@ mod effects;
 mod beacon;
 mod boats;
 mod books;
+mod dripstone;
 mod lodestone;
 mod bundles;
 mod carts;
@@ -1986,6 +1987,7 @@ impl Server {
         let footing = self.footing(input.pos);
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
+        let mut landed: Option<(f32, (f32, f32, f32))> = None;
         // (la rapidité repousse d'autant la vitesse acceptée)
         let max_speed = self.max_speed(self.clients.get(addr).map(|c| c.mode.may_fly()).unwrap_or(false)) * self.clients.get(addr).map(|c| Self::speed_factor(c).max(1.0)).unwrap_or(1.0);
         // En élytres : le jeu plane et pique bien plus vite qu'il ne court ; au sol ou dans
@@ -2091,6 +2093,7 @@ impl Server {
                         }
                         c.fall_peak = Some(c.fall_peak.map(|p| p.max(feet)).unwrap_or(feet));
                     } else if let Some(peak) = c.fall_peak.take() {
+                        landed = Some((peak - feet, (pos.0, feet, pos.2)));
                         let damage = fall_damage(peak - feet);
                         if damage > 0.0 {
                             fall = Some(Cause::Fall);
@@ -2150,6 +2153,16 @@ impl Server {
         }
         if fly_suspect {
             self.fly_caught(addr);
+        }
+        // Sur la pointe d'une stalagmite : deux fois plus mal, et dès la moindre chute
+        if let Some((distance, feet)) = landed {
+            if self.on_stalagmite(feet) {
+                let damage = fall_damage(distance + 2.5) * 2.0;
+                if damage > 0.0 {
+                    fall = Some(Cause::Block(contact::Hazard::Stalagmite));
+                    fall_amount = damage;
+                }
+            }
         }
         if let Some(cause) = fall {
             // (une chute qui fait mal s'entend : les wardens l'entendent)
@@ -5314,6 +5327,8 @@ impl Server {
             Cause::Block(contact::Hazard::Cactus | contact::Hazard::Berries) => ("CONTACT", None),
             Cause::Block(contact::Hazard::Magma) => ("FIRE", None),
             Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
+            Cause::Block(contact::Hazard::Stalactite) => ("FALLING_BLOCK", None),
+            Cause::Block(contact::Hazard::Stalagmite) => ("FALL", None),
         };
         if self.plugins.listens("EntityDamageEvent") {
             let mut fields = vec![("entity", self.name_json(addr)), ("cause", Json::Str(label.into())), ("baseDamage", Json::Num(amount as f64))];
@@ -5446,6 +5461,8 @@ impl Server {
             Cause::Block(contact::Hazard::Magma) => ("death.magma", None, false),
             Cause::Block(contact::Hazard::Berries) => ("death.berries", None, false),
             Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
+            Cause::Block(contact::Hazard::Stalactite) => ("death.stalactite", None, false),
+            Cause::Block(contact::Hazard::Stalagmite) => ("death.stalagmite", None, false),
         };
         // Précisions : la lave plutôt que le feu, la flèche plutôt que le coup, l'explosion…
         let key = if self.hurt_kind.is_empty() { key } else { self.hurt_kind };
@@ -8562,6 +8579,10 @@ impl Server {
         // (un rail se raccorde à ses voisins)
         if self.data.as_ref().and_then(|d| d.block_name(block)).map(|n| n.ends_with("rail")).unwrap_or(false) {
             self.shape_rails((x, y, z));
+        }
+        // (un spéléothème pend ou monte, et sa colonne s'épaissit)
+        if self.data.as_ref().and_then(|d| d.block_name(block)) == Some("minecraft:pointed_dripstone") {
+            self.place_dripstone((x, y, z), face as i32);
         }
         // Bruit de la matière posée
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);

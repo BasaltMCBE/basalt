@@ -29,8 +29,23 @@ impl Server {
 
     /// Chaque tick : plaques de pression, signaux, et ce qu'ils déclenchent.
     pub(super) fn redstone_tick(&mut self) {
+        // Les blocs changés depuis le tick précédent : les colonnes de bulles suivent, puis la
+        // redstone les relit
+        self.world.track_changes = true;
+        let changes = self.world.take_changes();
+        for p in &changes {
+            if self.bubble_relevant(*p) {
+                self.bubbles_changed(*p);
+                self.bubbles_changed((p.0, p.1 + 1, p.2));
+            }
+        }
         if !self.cfg.vanilla.redstone {
             return;
+        }
+        if let Some(engine) = self.redstone.as_mut() {
+            for p in changes {
+                engine.block_changed(p);
+            }
         }
         let Some(data) = self.data.clone() else { return };
         let Some(mut engine) = self.redstone.take() else { return };
