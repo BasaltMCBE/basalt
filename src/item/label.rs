@@ -81,6 +81,36 @@ const COLOR_MARK: &str = "\u{E000}color ";
 /// « map_uuid » à la place.
 const MAP_MARK: &str = "\u{E000}map ";
 
+/// Numéro d'un sac : une ligne « \u{E000}bundle N » ; son contenu est gardé par le serveur
+/// (`bundles.txt`), le jeu reçoit « bundle_id ».
+const BUNDLE_MARK: &str = "\u{E000}bundle ";
+
+/// Le numéro de sac rangé dans ces lignes de description.
+pub fn read_bundle(lore: &[String]) -> Option<u32> {
+    lore.iter().find_map(|l| l.strip_prefix(BUNDLE_MARK)).and_then(|n| n.parse().ok())
+}
+
+/// L'étiquette d'un sac qui porte ce numéro.
+pub fn with_bundle(id: u32, bundle: u32) -> u32 {
+    let (name, lore) = get(id).unwrap_or_default();
+    let mut lore = shown_lore(&lore);
+    lore.truncate(LORE_MAX - 1);
+    lore.push(format!("{}{}", BUNDLE_MARK, bundle));
+    intern(&name, &lore)
+}
+
+/// Le numéro du sac qui porte cette étiquette.
+pub fn bundle(id: u32) -> Option<u32> {
+    get(id).and_then(|(_, lore)| read_bundle(&lore))
+}
+
+/// Ces lignes de description avec la marque d'un sac (numéro 0 : pas encore servi).
+pub fn bundle_lore(lore: &[String], bundle: u32) -> Vec<String> {
+    let mut lore = shown_lore(lore);
+    lore.push(format!("{}{}", BUNDLE_MARK, bundle));
+    lore
+}
+
 /// Le numéro de carte rangé dans ces lignes de description.
 pub fn read_map(lore: &[String]) -> Option<i64> {
     lore.iter().find_map(|l| l.strip_prefix(MAP_MARK)).and_then(|n| n.parse().ok())
@@ -107,7 +137,7 @@ pub fn read_color(lore: &[String]) -> Option<u32> {
 
 /// Les lignes de description sans celles que seul Basalt lit.
 pub fn shown_lore(lore: &[String]) -> Vec<String> {
-    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK)).cloned().collect()
+    lore.iter().filter(|l| !l.starts_with(COLOR_MARK) && !l.starts_with(MAP_MARK) && !l.starts_with(BUNDLE_MARK)).cloned().collect()
 }
 
 /// La couleur de l'objet qui porte cette étiquette.
