@@ -9956,10 +9956,13 @@ impl Server {
         let mut banner_base: Option<u16> = None;
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
             // (un juke-box cassé se tait)
-            if tile.tile_type() == crate::block::TileType::Jukebox
-                && tile.inventory().is_some_and(|i| !i.contents().is_empty())
-            {
-                self.sound_at((x, y, z), block_use::SOUND_STOP_RECORD, -1);
+            if tile.tile_type() == crate::block::TileType::Jukebox {
+                if let Some((_, disc)) = tile
+                    .inventory()
+                    .and_then(|i| i.contents().into_iter().next())
+                {
+                    self.stop_record((x, y, z), disc.id);
+                }
             }
             if let Some(inv) = tile.inventory() {
                 loot.extend(

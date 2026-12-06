@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (vu en jeu) : juke-box : reprendre le disque pendant la lecture ou casser le juke-box coupe vraiment le morceau ; le serveur envoie maintenant `StopSound` avec le nom du morceau en plus de `record.null`.
 - **Corrigé** (vu en jeu) : la poudre de redstone ne se pose plus sur de la poudre (ni un rail sur un rail, un tapis sur un tapis, une plaque, un répéteur ou un comparateur l'un sur l'autre). Elle est reliée à ses voisines dès la pose, sans apparaître un instant en croix.
 - **Corrigé** : un objet qui n'est pas un bloc mais en pose un (redstone, graines, répéteur, panneau…) n'est plus envoyé au jeu avec ce bloc ; le jeu montrait le bloc au lieu de l'objet (vu en choisissant de la poudre de redstone au clic molette).
 - **Corrigé** : juke-box : retirer le disque ou casser le juke-box arrête la musique (`record.null`, le nom « stop.record » n'existait pas), et le bandeau « En cours de lecture : … » s'affiche autour de lui.
