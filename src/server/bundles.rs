@@ -186,6 +186,8 @@ impl Server {
         }
         if changed {
             c.inv_touched = true;
+            // (gardé dans bundles.txt : après un redémarrage, ce numéro reste pris)
+            self.bundles_dirty = true;
         }
         changed
     }

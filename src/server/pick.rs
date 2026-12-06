@@ -99,11 +99,13 @@ impl Server {
         let slot = match plan {
             Pick::Select(i) => i,
             Pick::Create(i) => {
-                // (l'objet remplacé, barre pleine, va dans le sac s'il y a de la place)
+                // (l'objet remplacé, barre pleine, va dans le sac ; sac plein aussi : rien
+                // n'est fait, plutôt que de perdre l'objet tenu)
                 let old = c.inv.main.slots[i];
                 if !old.is_empty() {
-                    if let Some(free) = c.inv.main.slots.iter().skip(9).position(|s| s.is_empty()) {
-                        c.inv.main.slots[9 + free] = old;
+                    match c.inv.main.slots.iter().skip(9).position(|s| s.is_empty()) {
+                        Some(free) => c.inv.main.slots[9 + free] = old,
+                        None => return,
                     }
                 }
                 let net_id = c.inv.fresh_net_id();
