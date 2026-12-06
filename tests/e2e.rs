@@ -360,6 +360,15 @@ fn start_opts(
         cfg.spawn_animals = dir.join("animaux").exists();
         cfg.spawn_monsters = dir.join("monstres").exists();
         cfg.api_test = dir.join("api").exists();
+        // RCON et Query : « port-rcon port-query mot-de-passe » dans ce fichier témoin
+        if let Ok(text) = std::fs::read_to_string(dir.join("rcon-query")) {
+            let parts: Vec<&str> = text.split_whitespace().collect();
+            cfg.rcon_bind = "127.0.0.1".into();
+            cfg.rcon_port = parts[0].parse().unwrap();
+            cfg.query_enabled = true;
+            cfg.query_port = parts[1].parse().unwrap();
+            cfg.rcon_password = parts[2].into();
+        }
         // Déplacements libres (grands pas d'un coup), sur fichier témoin
         cfg.movement_check = !dir.join("deplacements-libres").exists();
         // Contrôle du vol (coupé par défaut), sur fichier témoin
@@ -997,6 +1006,108 @@ fn whitelist_keeps_strangers_out() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un opérateur bannit un joueur (expulsé aussitôt, refusé ensuite), puis une adresse ; un
+/// plugin lit et lève les bannissements ; un bannissement temporaire est annoncé avec sa durée.
+#[test]
+fn banned_players_and_addresses_stay_out() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-bans-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "alex\n").unwrap();
+    write_plugin(
+        &dir,
+        "moderation",
+        r#"
+server.command("etat", "lit les bannissements", function(args, joueur)
+  local b = server.bans.get("steve")
+  joueur:sendMessage("etat " .. tostring(server.bans.isBanned("Steve")) .. " " .. (b and b.reason or "-") .. " " .. tostring(b and b.expires ~= nil) .. " " .. #server.bans.list() .. " ip " .. joueur:getAddress())
+end)
+server.command("grace", "lève", function(args, joueur)
+  server.bans.remove("steve")
+  server.bans.removeIp("127.0.0.1")
+end)
+server.command("bannir", "bannit par plugin", function(args, joueur)
+  server.getPlayer(args[1]):ban("par plugin", 600)
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let refused = |name: &str| {
+        let mut c = Client::new(addr);
+        c.handshake();
+        c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.recv_game(false);
+        c.login(2225, name, true);
+        c.expect_disconnect()
+    };
+    // (un joueur en jeu reçoit d'autres paquets avant celui de la déconnexion)
+    let kicked_of = |c: &mut Client| {
+        let b = c.wait_for(0x05);
+        let mut pos = 2;
+        let len = read_varu32(&b, &mut pos).unwrap() as usize;
+        String::from_utf8(b[pos..pos + len].to_vec()).unwrap()
+    };
+    let mut alex = Client::join(addr, "Alex");
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(400));
+    command(&mut alex, "/ban Steve 2h triche au combat");
+    let kicked = kicked_of(&mut steve);
+    assert!(kicked.contains("banni"), "expulsé : {kicked}");
+    assert!(kicked.contains("triche au combat"), "raison : {kicked}");
+    assert!(
+        kicked.contains("2h") || kicked.contains("1h"),
+        "durée : {kicked}"
+    );
+    drop(steve);
+    let again = refused("STEVE");
+    assert!(again.contains("banni"), "refusé : {again}");
+    command(&mut alex, "/etat");
+    expect_text(&mut alex, "etat true triche au combat true 1 ip 127.0.0.1");
+    let saved = std::fs::read_to_string(dir.join("banned-players.txt")).unwrap();
+    assert!(saved.contains("steve|"), "{saved}");
+    // Un plugin lève le bannissement : Steve revient
+    command(&mut alex, "/grace");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    // Un plugin le bannit à son tour
+    command(&mut alex, "/bannir Steve");
+    let kicked = kicked_of(&mut steve);
+    assert!(kicked.contains("par plugin"), "{kicked}");
+    drop(steve);
+    command(&mut alex, "/pardon steve");
+    expect_text(&mut alex, "steve n'est plus banni");
+    // Bannissement d'adresse : tout le monde depuis 127.0.0.1 (Alex compris) est dehors
+    command(&mut alex, "/ban-ip 127.0.0.1 attaque");
+    let kicked = kicked_of(&mut alex);
+    assert!(kicked.contains("attaque"), "{kicked}");
+    assert!(refused("Nouveau").contains("banni"));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let ips = std::fs::read_to_string(dir.join("banned-ips.txt")).unwrap();
+    assert!(
+        ips.contains("127.0.0.1|") && ips.contains("Forever"),
+        "{ips}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Les données d'un joueur vivent au niveau du serveur (`players/`), pas dans un monde ; un
 /// fichier laissé dans le dossier du monde par une ancienne version est repris et déplacé.
 #[test]
@@ -1610,6 +1721,75 @@ fn easyedit_commands_typed_in_game_change_the_world() {
     chat(&mut steve, ".set stone");
     expect_text(&mut steve, ".set stone");
 
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Anti-triche au combat : un coup porté de trop loin, dans le dos ou en rafale ne compte
+/// pas, et les plugins en sont prévenus.
+#[test]
+fn suspicious_hits_are_ignored_and_reported() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-triche-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "garde",
+        r#"
+local G = {}
+function G:onPlayerCheat(e) server.broadcast("triche " .. e:getCheck() .. " " .. e:getPlayer().name) end
+server.registerEvents(G)
+"#,
+    )
+    .unwrap();
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..60 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    steve.walk_to(0.5, 0.5);
+    alex.walk_to(1.5, 0.5);
+    let seen = alex.wait_for(12);
+    let steve_id = seen[16 + 1 + 5];
+    let mut body = vec![18u8];
+    body.extend_from_slice(b"/gamemode survival");
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut attack = vec![0x00, 0x03, 0x00, steve_id, 0x01];
+    attack.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // Trop loin : cinq blocs (deux pas, pour ne pas sembler se téléporter)
+    alex.walk_to(3.5, 0.5);
+    std::thread::sleep(Duration::from_millis(100));
+    alex.walk_to(6.5, 0.5);
+    std::thread::sleep(Duration::from_millis(200));
+    alex.game(30, &attack, Some(0xff));
+    expect_text(&mut steve, "triche reach Alex");
+    // Dans le dos : Alex regarde vers le sud (+z), Steve est au nord
+    alex.walk_to(3.5, 1.5);
+    std::thread::sleep(Duration::from_millis(100));
+    alex.walk_to(0.5, 3.0);
+    std::thread::sleep(Duration::from_millis(200));
+    alex.game(30, &attack, Some(0xff));
+    expect_text(&mut steve, "triche angle Alex");
+    // En rafale, tout contre lui : au-delà de 20 coups par seconde
+    alex.walk_to(1.5, 0.5);
+    std::thread::sleep(Duration::from_millis(200));
+    for _ in 0..30 {
+        alex.game(30, &attack, Some(0xff));
+    }
+    expect_text(&mut steve, "triche cps Alex");
+    drop(steve);
+    drop(alex);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -2402,6 +2582,296 @@ end)
     let mut steve = Client::join(addr, "Steve");
     command(&mut steve, "/ou");
     expect_text(&mut steve, "monde lobby parmi world,lobby,vide");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin fait une requête HTTP sans bloquer : la commande se met en pause jusqu'à la
+/// réponse ; une adresse de la machine est refusée à un plugin protégé ; le JSON se lit.
+#[test]
+fn a_plugin_makes_http_requests_without_blocking() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-http-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "web",
+        r#"
+server.command("web", "requête", function(args, joueur)
+  local r = server.http.get("http://127.0.0.1:9/")
+  joueur:sendMessage("attendu " .. tostring(r.ok) .. " " .. tostring(r.status) .. " " .. tostring(r.error))
+end)
+server.command("rappel", "requête avec rappel", function(args, joueur)
+  local nom = joueur.name
+  server.http.post("http://localhost:9/", { a = 1 }, function(r)
+    local p = server.getPlayer(nom)
+    if p then p:sendMessage("rappel " .. tostring(r.ok) .. " " .. tostring(r.error ~= nil)) end
+  end)
+  joueur:sendMessage("parti")
+end)
+server.command("json", "json", function(args, joueur)
+  local v = server.json.decode('{"liste":[1,2.5,"x"],"o":{"b":true}}')
+  joueur:sendMessage("json " .. v.liste[1] .. " " .. v.liste[2] .. " " .. v.liste[3] .. " " .. tostring(v.o.b) .. " " .. server.json.encode({ z = 1 }))
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(400));
+    command(&mut steve, "/web");
+    expect_text(&mut steve, "attendu false 0 ");
+    command(&mut steve, "/rappel");
+    expect_text(&mut steve, "parti");
+    expect_text(&mut steve, "rappel false true");
+    command(&mut steve, "/json");
+    expect_text(&mut steve, "json 1 2.5 x true {\"z\":1}");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le point d'apparition se fixe avec /setworldspawn ou par un plugin, et il est gardé au
+/// redémarrage.
+#[test]
+fn the_world_spawn_is_set_and_kept() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-spawn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "lobby",
+        r#"
+server.command("ou", "point d'apparition", function(args, joueur)
+  local x, y, z = server.getWorld():getSpawn()
+  joueur:sendMessage("spawn " .. x .. " " .. y .. " " .. z)
+end)
+server.command("fixer", "par plugin", function(args, joueur)
+  server.getWorld():setSpawn(-7, 70, 12)
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/setworldspawn 10 65 -4");
+    expect_text(&mut steve, "10 65 -4");
+    command(&mut steve, "/ou");
+    expect_text(&mut steve, "spawn 10 65 -4");
+    command(&mut steve, "/fixer");
+    std::thread::sleep(Duration::from_millis(200));
+    command(&mut steve, "/ou");
+    expect_text(&mut steve, "spawn -7 70 12");
+    drop(steve);
+    std::thread::sleep(Duration::from_millis(300));
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/ou");
+    expect_text(&mut steve, "spawn -7 70 12");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin cache un joueur à un autre puis le lui remontre, le cache à tous, et donne un
+/// élan à un joueur ; le recul des coups se règle dans EntityDamageByEntityEvent.
+#[test]
+fn players_are_hidden_and_launched_by_plugins() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "cache",
+        r#"
+server.command("cacher", "", function(args, joueur) joueur:hidePlayer(args[1]) end)
+server.command("montrer", "", function(args, joueur) joueur:showPlayer(args[1]) end)
+server.command("voit", "", function(args, joueur) joueur:sendMessage("voit " .. tostring(joueur:canSee(args[1]))) end)
+server.command("vanish", "", function(args, joueur) joueur:setVanished(args[1] == "on") end)
+server.command("saut", "", function(args, joueur) joueur:setMotion(0, 1.5, 0) end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    steve.walk_to(0.5, 0.5);
+    alex.walk_to(1.5, 0.5);
+    alex.wait_for(12);
+    // Caché à Alex : il disparaît de son écran
+    command(&mut alex, "/cacher Steve");
+    alex.wait_for(14);
+    std::thread::sleep(Duration::from_millis(200));
+    command(&mut alex, "/voit Steve");
+    expect_text(&mut alex, "voit false");
+    // Remontré : il réapparaît
+    command(&mut alex, "/montrer steve");
+    alex.wait_for(12);
+    // Caché à tous
+    command(&mut steve, "/vanish on");
+    alex.wait_for(14);
+    command(&mut steve, "/vanish off");
+    alex.wait_for(12);
+    // Un élan vers le haut : SetActorMotion pour lui
+    command(&mut steve, "/saut");
+    let motion = steve.wait_for(40);
+    let y = f32::from_le_bytes([motion[5], motion[6], motion[7], motion[8]]);
+    assert!(
+        (y - 1.5).abs() < 1e-4,
+        "élan reçu : {:?}",
+        &motion[..13.min(motion.len())]
+    );
+    drop(steve);
+    drop(alex);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Une arène se remet à neuf depuis un monde modèle : le plugin la ferme, la recopie et la
+/// rouvre, et ce qu'on y avait cassé est revenu.
+#[test]
+fn an_arena_is_reset_from_its_template_world() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-arene-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "arenes",
+        r#"
+local Ecoute = {}
+function Ecoute:onWorldLoad(e) server.broadcast("ouvert " .. e:getWorld()) end
+function Ecoute:onWorldUnload(e) server.broadcast("ferme " .. e:getWorld()) end
+server.registerEvents(Ecoute)
+server.command("modele", "prépare le modèle", function()
+  server.worlds.load("modele", "void")
+end)
+server.command("bloc", "pose le bloc du modèle", function()
+  server.getWorld("modele"):setBlock(5, 70, 5, "minecraft:gold_block")
+end)
+server.command("fermer", "ferme le modèle", function() server.worlds.unload("modele") end)
+server.command("copier", "copie le modèle", function()
+  server.worlds.copy("modele", "arene1")
+  server.worlds.load("arene1")
+end)
+server.command("casser", "casse le bloc de l'arène", function()
+  server.getWorld("arene1"):setBlock(5, 70, 5, "minecraft:air")
+end)
+server.command("lire", "lit le bloc", function(args, joueur)
+  local w = server.getWorld("arene1")
+  joueur:sendMessage("bloc " .. (w and w:getBlock(5, 70, 5):getName() or "absent"))
+end)
+server.command("reset", "remet l'arène à neuf", function() server.worlds.reset("arene1", "modele") end)
+server.command("suppr", "supprime", function() server.worlds.unload("arene1") server.worlds.delete("arene1") end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(400));
+    command(&mut steve, "/modele");
+    expect_text(&mut steve, "ouvert modele");
+    command(&mut steve, "/bloc");
+    std::thread::sleep(Duration::from_millis(200));
+    command(&mut steve, "/fermer");
+    expect_text(&mut steve, "ferme modele");
+    // La copie se fait en arrière-plan ; l'ouverture demandée aussitôt l'attend
+    command(&mut steve, "/copier");
+    expect_text(&mut steve, "ouvert arene1");
+    command(&mut steve, "/lire");
+    expect_text(&mut steve, "bloc minecraft:gold_block");
+    command(&mut steve, "/casser");
+    std::thread::sleep(Duration::from_millis(200));
+    command(&mut steve, "/lire");
+    expect_text(&mut steve, "bloc minecraft:air");
+    // Remise à neuf : fermée, recopiée, rouverte, et le bloc cassé est revenu
+    // (8 commandes au plus en 5 secondes par joueur)
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/reset");
+    expect_text(&mut steve, "ferme arene1");
+    expect_text(&mut steve, "ouvert arene1");
+    command(&mut steve, "/lire");
+    expect_text(&mut steve, "bloc minecraft:gold_block");
+    command(&mut steve, "/suppr");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        !dir.join("worlds").join("arene1").exists(),
+        "le monde supprimé n'a plus de dossier"
+    );
+    assert!(
+        dir.join("worlds").join("modele").join("level.dat").exists(),
+        "le modèle est intact"
+    );
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -8672,4 +9142,111 @@ fn a_placed_spawner_takes_a_creature_from_a_spawn_egg() {
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rcon_runs_commands_and_query_lists_players() {
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-rcon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rcon_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let query_port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::fs::write(
+        dir.join("rcon-query"),
+        format!("{} {} mot-de-passe-solide", rcon_port, query_port),
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let mut c = Client::join(addr, "steve");
+    let packet = |id: i32, kind: i32, text: &str| {
+        let mut out = ((text.len() + 10) as i32).to_le_bytes().to_vec();
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    };
+    let read = |s: &mut std::net::TcpStream| {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).unwrap();
+        let mut body = vec![0u8; i32::from_le_bytes(len) as usize];
+        s.read_exact(&mut body).unwrap();
+        let id = i32::from_le_bytes(body[0..4].try_into().unwrap());
+        (
+            id,
+            String::from_utf8_lossy(&body[8..body.len() - 2]).into_owned(),
+        )
+    };
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", rcon_port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(&packet(1, 3, "mot-de-passe-solide")).unwrap();
+    assert_eq!(read(&mut s).0, 1);
+    s.write_all(&packet(2, 2, "list")).unwrap();
+    let (id, text) = read(&mut s);
+    assert_eq!(id, 2);
+    assert!(text.contains("steve"), "réponse RCON : {:?}", text);
+    // Une commande qui touche le jeu : le message arrive au joueur
+    s.write_all(&packet(3, 2, "say coucou depuis la console"))
+        .unwrap();
+    let _ = read(&mut s);
+    let mut seen = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&c.wait_for(9)).contains("coucou depuis la console") {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "le message de /say n'est pas arrivé");
+    // Query : poignée de main puis état complet
+    let q = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    q.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    q.send_to(&[0xFE, 0xFD, 9, 0, 0, 0, 5], ("127.0.0.1", query_port))
+        .unwrap();
+    let mut buf = [0u8; 2048];
+    let n = q.recv(&mut buf).unwrap();
+    let tok: i32 = std::str::from_utf8(&buf[5..n - 1])
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut req = vec![0xFE, 0xFD, 0, 0, 0, 0, 5];
+    req.extend_from_slice(&tok.to_be_bytes());
+    req.extend_from_slice(&[0, 0, 0, 0]);
+    q.send_to(&req, ("127.0.0.1", query_port)).unwrap();
+    let n = q.recv(&mut buf).unwrap();
+    let text = String::from_utf8_lossy(&buf[5..n]).into_owned();
+    assert!(text.contains("numplayers\x001\0"), "{:?}", text);
+    assert!(text.contains("player_\0\0steve\0"), "{:?}", text);
+    // Sauvegarde lancée à distance : un dossier daté avec le monde
+    s.write_all(&packet(4, 2, "backup")).unwrap();
+    let (_, text) = read(&mut s);
+    assert!(
+        text.contains("Sauvegarde") || text.contains("Backup"),
+        "{:?}",
+        text
+    );
+    let mut saved = None;
+    for _ in 0..100 {
+        saved = std::fs::read_dir(dir.join("backups"))
+            .ok()
+            .and_then(|mut it| it.find_map(|e| e.ok()))
+            .map(|e| e.path())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'));
+        if saved.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let saved = saved.expect("pas de sauvegarde dans backups/");
+    assert!(saved.join("world").is_dir(), "{:?}", saved);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
 }

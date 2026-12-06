@@ -10,6 +10,8 @@ pub mod nethernet;
 pub mod nethernet_client;
 pub mod nethernet_thread;
 pub mod protocol;
+pub mod query;
+pub mod rcon;
 pub mod signaling;
 pub mod sockbuf;
 pub mod transport;

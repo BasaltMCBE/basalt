@@ -14,6 +14,24 @@ pub enum Level {
 
 static FILE: Mutex<Option<File>> = Mutex::new(None);
 
+thread_local! {
+    /// Lignes gardées pendant une commande lancée à distance (RCON), pour les lui renvoyer.
+    static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Commence à garder les lignes écrites par ce fil (une commande RCON).
+pub fn capture_begin() {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
+}
+
+/// Rend les lignes gardées depuis `capture_begin`, sans codes de couleur.
+pub fn capture_end() -> String {
+    CAPTURE
+        .with(|c| c.borrow_mut().take())
+        .unwrap_or_default()
+        .join("\n")
+}
+
 /// Enregistre aussi le journal dans `logs/latest.log` ; le journal de l'exécution
 /// précédente est gardé dans `logs/previous.log`.
 /// Journal de l'outil de capture : `logs/capture.log`, sans toucher au journal du serveur.
@@ -90,6 +108,13 @@ pub fn write(level: Level, msg: &str) {
     // L'écriture (fichier et console) se fait sur un fil à part : un terminal ou un disque
     // lent ne retarde pas le serveur. L'ordre des lignes est conservé.
     let msg = msg.to_string();
+    CAPTURE.with(|c| {
+        if let Some(lines) = c.borrow_mut().as_mut() {
+            if lines.len() < 500 {
+                lines.push(strip_game_colors(&msg));
+            }
+        }
+    });
     crate::utils::crash::remember(&format!("{} [{}] {}", time, label, msg));
     crate::background::LOG.run(move || emit(&time, label, color, text_color, &msg));
 }

@@ -179,6 +179,72 @@ end
 function server.worlds.unload(name)
   modify("world", "unload", world_name(name, "server.worlds.unload(nom)"), "")
 end
+-- Copie un monde modèle (fermé de préférence) vers un autre, qui doit être fermé : ce qui s'y
+-- trouvait est remplacé. La copie se fait en arrière-plan ; server.worlds.load(cible) l'attend.
+function server.worlds.copy(source, target)
+  world_name(source, "server.worlds.copy(modèle, copie)")
+  world_name(target, "server.worlds.copy(modèle, copie)")
+  modify("world", "copy", source, target)
+end
+-- Remet un monde à neuf depuis un modèle : fermé s'il est ouvert (ses joueurs passent dans le
+-- monde principal), remplacé par une copie du modèle, puis rouvert (WorldLoadEvent à la fin)
+function server.worlds.reset(name, template)
+  world_name(name, "server.worlds.reset(monde, modèle)")
+  world_name(template, "server.worlds.reset(monde, modèle)")
+  modify("world", "reset", name, template)
+end
+-- Supprime le dossier d'un monde fermé
+function server.worlds.delete(name)
+  modify("world", "delete", world_name(name, "server.worlds.delete(nom)"), "")
+end
+-- Bannissements (voir docs/PLUGINS.md, « Bannissements »). Une durée en secondes, ou rien
+-- pour un bannissement définitif ; la cible d'addIp est une adresse ou le pseudo d'un joueur en jeu.
+local raw_bans = server._bans
+server._bans = nil
+local function ban_text(v, what)
+  if type(v) ~= "string" or v == "" or #v > 64 or v:find("[|%c]") then
+    error("server.bans : " .. what .. " invalide", 3)
+  end
+  return v
+end
+local function ban_extra(reason, seconds)
+  if reason ~= nil and type(reason) ~= "string" then error("server.bans : la raison est un texte", 3) end
+  if seconds ~= nil and (type(seconds) ~= "number" or seconds < 1) then
+    error("server.bans : la durée est un nombre de secondes (rien : définitif)", 3)
+  end
+  local r = tostring(reason or ""):gsub("[|%c]", " ")
+  return tostring(seconds and math.floor(seconds) or 0) .. "|" .. r:sub(1, 200)
+end
+local function ban_entry(target, ip)
+  target = tostring(target):lower()
+  local now = server.time()
+  for _, b in ipairs(raw_bans()) do
+    if b.ip == ip and b.target == target and (b.expires < 0 or b.expires > now) then
+      return { target = b.target, reason = b.reason, by = b.by, expires = b.expires >= 0 and b.expires or nil }
+    end
+  end
+  return nil
+end
+server.bans = {}
+function server.bans.add(name, reason, seconds) modify("ban", "add", ban_text(name, "pseudo"), ban_extra(reason, seconds)) end
+function server.bans.addIp(target, reason, seconds) modify("ban", "add-ip", ban_text(target, "adresse"), ban_extra(reason, seconds)) end
+function server.bans.remove(name) modify("ban", "remove", ban_text(name, "pseudo"), "") end
+function server.bans.removeIp(ip) modify("ban", "remove-ip", ban_text(ip, "adresse"), "") end
+-- Le bannissement en cours ({ target, reason, by, expires }), ou nil
+function server.bans.get(name) return ban_entry(name, false) end
+function server.bans.getIp(ip) return ban_entry(ip, true) end
+function server.bans.isBanned(name) return ban_entry(name, false) ~= nil end
+function server.bans.isIpBanned(ip) return ban_entry(ip, true) ~= nil end
+-- Tous les bannissements en cours : { target, ip, reason, by, expires }
+function server.bans.list()
+  local out, now = {}, server.time()
+  for _, b in ipairs(raw_bans()) do
+    if b.expires < 0 or b.expires > now then
+      out[#out + 1] = { target = b.target, ip = b.ip, reason = b.reason, by = b.by, expires = b.expires >= 0 and b.expires or nil }
+    end
+  end
+  return out
+end
 local ITEM_KEYS = { food = "number", saturation = "number", leftover = "string", durability = "number", attackDamage = "number" }
 local BLOCK_KEYS = { drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean" }
 local function modifier(kind, keys, usage)
@@ -433,11 +499,27 @@ function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
 function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
+-- boules de feu de BedWars, recul sur mesure
+function Player:setMotion(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    error("joueur:setMotion(x, y, z) : trois nombres attendus", 2)
+  end
+  pdo(self.name, "motion", "", x, y, z)
+end
+-- Le pousse dans la direction de son regard (force en blocs par tick, hauteur en plus)
+function Player:launch(force, height)
+  local yaw, pitch = math.rad(self:getYaw()), math.rad(self:getPitch())
+  local f = tonumber(force) or 1
+  self:setMotion(-math.sin(yaw) * math.cos(pitch) * f, -math.sin(pitch) * f + (tonumber(height) or 0), math.cos(yaw) * math.cos(pitch) * f)
+end
 -- Date de première connexion, en secondes comme server.time().
 function Player:getFirstPlayed() return pget(self.name, "first_played") end
 -- Actions sur le joueur, exécutées par le serveur quand l'appel du plugin se termine.
 function Player:sendMessage(text) pdo(self.name, "message", tostring(text)) end
 function Player:kick(reason) kick(self.name, reason) end
+-- Bannit le joueur (durée en secondes, rien : définitif) ; il est expulsé aussitôt
+function Player:ban(reason, seconds) server.bans.add(self.name, reason, seconds) end
 function Player:save() pdo(self.name, "save") end
 -- Nom et description d'un objet donné : « objet<TAB>nom<TAB>lignes » (lignes séparées par 0x1F)
 local function labelled(item, options, usage)
@@ -580,6 +662,34 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Cacher un joueur à celui-ci (Hide and Seek, spectateurs), le lui remontrer
+local function pname(p, usage)
+  if type(p) == "table" and p.name then return p.name end
+  if type(p) == "string" and p ~= "" then return p end
+  error(usage .. " : un joueur ou un pseudo attendu", 3)
+end
+function Player:hidePlayer(other) pdo(self.name, "hide", pname(other, "joueur:hidePlayer(autre)")) end
+function Player:showPlayer(other) pdo(self.name, "show", pname(other, "joueur:showPlayer(autre)")) end
+-- Ce joueur voit-il l'autre (ni caché à lui, ni caché à tous) ?
+function Player:canSee(other)
+  local name = s_lower(pname(other, "joueur:canSee(autre)"))
+  if server.getPlayer(name) and server.getPlayer(name):isVanished() then return false end
+  for hidden in s_gmatch(pget(self.name, "hidden") or "", "[^\n]+") do
+    if hidden == name then return false end
+  end
+  return true
+end
+-- Envoie le joueur sur un autre serveur du réseau (ses données sont enregistrées avant)
+function Player:transfer(address, port)
+  if type(address) ~= "string" or address == "" then error("joueur:transfer(adresse, port) : adresse attendue", 2) end
+  pdo(self.name, "transfer", address, tonumber(port) or 19132)
+end
+-- Caché à tous les autres joueurs (il voit toujours les autres)
+function Player:setVanished(on) pdo(self.name, "vanish", on and "true" or "false") end
+function Player:isVanished() return pget(self.name, "vanished") == true end
+-- Adresse IP de sa connexion
+function Player:getAddress() return pget(self.name, "address") or "" end
+Player.getIp = Player.getAddress
 -- En selle sur une créature, ou dans un bateau
 function Player:isRiding() return pget(self.name, "riding") == true end
 -- En vol (créatif ou spectateur), et les pieds sur un bloc
@@ -776,6 +886,94 @@ local function db_exchange(db, a, b)
   end
   return sql_run(db.handle, a, b)
 end
+-- Requêtes HTTP (voir docs/PLUGINS.md, « Requêtes HTTP »). Comme une requête MySQL, elle
+-- part sur un autre fil et la coroutine de l'écouteur se met en pause jusqu'à la réponse :
+--   local r = server.http.get("https://exemple.fr/api")
+--   if r.ok then local data = r:json() end
+-- Avec une fonction en dernier argument, l'appel rend la main tout de suite et la fonction
+-- reçoit la réponse plus tard (utile hors d'un écouteur, au chargement par exemple).
+local http_submit, json_decode, s_upper = server._http, server._jsondecode, string.upper
+server._http, server._jsondecode = nil, nil
+local real_co_create = coroutine.create
+local Response = {}
+Response.__index = Response
+Response.__name = "HttpResponse"
+function Response:json()
+  local v, why = json_decode(self.body or "")
+  if v == nil and why then error("réponse JSON illisible : " .. tostring(why), 2) end
+  return v
+end
+local function http_answer(r)
+  if s_sub(r, 1, 1) ~= "R" then
+    return setmetatable({ ok = false, status = 0, body = "", contentType = "", error = s_sub(r, 2) }, Response)
+  end
+  local status, kind, at = s_unpack("<I2s4", r, 2)
+  local body = s_unpack("<s4", r, at)
+  return setmetatable({ ok = status >= 200 and status < 300, status = status, body = body, contentType = kind }, Response)
+end
+local function http_wait(method, url, headers, body, timeout)
+  local co = pausable()
+  if not co then
+    error("server.http : appelez-le dans un écouteur, une commande ou une tâche planifiée, ou donnez une fonction qui recevra la réponse", 4)
+  end
+  local ticket = http_submit(method, url, headers, body, timeout)
+  if s_sub(ticket, 1, 1) ~= "T" then
+    return http_answer(ticket)
+  end
+  db_waiters[ticket] = co
+  return http_answer(co_yield())
+end
+local function http_call(level, options, callback)
+  if type(options) ~= "table" or type(options.url) ~= "string" then
+    error("server.http.request({ url = ..., method = \"GET\", headers = { ... }, body = ..., timeout = 10 }, [fonction])", level)
+  end
+  local method = s_upper(tostring(options.method or "GET"))
+  local lines = {}
+  if options.headers ~= nil then
+    if type(options.headers) ~= "table" then error("server.http : headers est une table { [\"Nom\"] = \"valeur\" }", level) end
+    for k, v in pairs(options.headers) do lines[#lines + 1] = tostring(k) .. ": " .. tostring(v) end
+  end
+  local body = options.body
+  if type(body) == "table" then
+    body = server.json.encode(body)
+    if options.headers == nil or (options.headers["Content-Type"] == nil and options.headers["content-type"] == nil) then
+      lines[#lines + 1] = "Content-Type: application/json"
+    end
+  elseif body ~= nil and type(body) ~= "string" then
+    error("server.http : body est un texte ou une table (envoyée en JSON)", level)
+  end
+  local headers = table.concat(lines, "\n")
+  local timeout = tonumber(options.timeout) or 10
+  if callback == nil then
+    return http_wait(method, options.url, headers, body or "", timeout)
+  end
+  if type(callback) ~= "function" then error("server.http : le dernier argument doit être une fonction", level) end
+  local co = real_co_create(function()
+    callback(http_wait(method, options.url, headers, body or "", timeout))
+  end)
+  own_coroutines[co] = true
+  wake(co)
+end
+server.http = {}
+-- server.http.request({ url, method, headers, body, timeout }, [fonction]) : la réponse
+-- { ok, status, body, contentType, error } ; r:json() la lit en JSON
+function server.http.request(options, callback) return http_call(3, options, callback) end
+function server.http.get(url, headers, callback)
+  if type(headers) == "function" then headers, callback = nil, headers end
+  return http_call(3, { url = url, headers = headers }, callback)
+end
+function server.http.post(url, body, headers, callback)
+  if type(headers) == "function" then headers, callback = nil, headers end
+  return http_call(3, { url = url, method = "POST", body = body, headers = headers }, callback)
+end
+server.json = {}
+-- server.json.decode(texte) : la valeur Lua (null devient nil) ; erreur si illisible
+function server.json.decode(text)
+  local v, why = json_decode(tostring(text))
+  if v == nil and why then error("server.json.decode : " .. tostring(why), 2) end
+  return v
+end
+
 -- Une transaction réserve la base : les requêtes des autres coroutines attendent sa fin, pour
 -- ne pas se glisser entre son début et sa validation.
 local function db_reserve(db, level)
@@ -1349,7 +1547,7 @@ local EVENTS = {
   BlockPlaceEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" } } },
   SignChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "text", "string", true } } },
   PlayerInteractEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "action", "number" } } },
-  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" } } },
+  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" }, { "knockback", "number", true }, { "knockbackVertical", "number", true } } },
   PlayerDeathEvent = { fields = { { "player", "player" }, { "deathMessage", "string", true }, { "keepInventory", "boolean", true } } },
   PlayerRespawnEvent = { fields = { { "player", "player" }, { "respawnPosition", "position", true } } },
   PlayerDropItemEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
@@ -1940,6 +2138,8 @@ local function json(v)
   end
   return "null"
 end
+-- server.json.encode(valeur) : texte JSON d'une valeur Lua (une liste vide s'écrit {})
+function server.json.encode(v) return json(v) end
 
 local function new_form(kind, title)
   forms_count = forms_count + 1
