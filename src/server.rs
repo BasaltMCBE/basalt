@@ -5356,6 +5356,69 @@ impl Server {
                 let name = crate::item::enchant::enchant_name(id);
                 self.reply(sender, &if done == 0 { refused.unwrap_or_else(|| "§cRien n'a changé : l'objet porte déjà cet enchantement à ce niveau".to_string()) } else { format!("{} {} sur l'objet tenu par {} joueur(s)", name, level, done) });
             }
+            "unbreakable" => {
+                // L'objet tenu en main ne s'use plus (false : il s'use de nouveau)
+                let targets = if args.is_empty() {
+                    Vec::new()
+                } else {
+                    self.targets(sender, arg(0))
+                };
+                if targets.is_empty() {
+                    return self.reply(
+                        sender,
+                        if args.is_empty() {
+                            "§cUsage : /unbreakable <joueur> [true|false]"
+                        } else {
+                            NO_TARGET
+                        },
+                    );
+                }
+                let on = match args.get(1).map(|w| w.to_lowercase()) {
+                    None => true,
+                    Some(w) if w == "true" || w == "1" || w == "on" => true,
+                    Some(w) if w == "false" || w == "0" || w == "off" => false,
+                    Some(_) => {
+                        return self.reply(sender, "§cUsage : /unbreakable <joueur> [true|false]")
+                    }
+                };
+                let mut done = 0;
+                for addr in targets {
+                    let changed = match self.clients.get_mut(&addr) {
+                        Some(c) => {
+                            let slot = (c.inv.selected as usize).min(8);
+                            let stack = &mut c.inv.main.slots[slot];
+                            if stack.is_empty() {
+                                false
+                            } else {
+                                let label = crate::item::label::with_unbreakable(stack.label, on);
+                                let changed = label != stack.label;
+                                stack.label = label;
+                                c.inv_touched |= changed;
+                                changed
+                            }
+                        }
+                        None => false,
+                    };
+                    if changed {
+                        done += 1;
+                        self.send_inventory(&addr);
+                        self.show_held(&addr);
+                    }
+                }
+                let what = if on {
+                    "incassable"
+                } else {
+                    "de nouveau cassable"
+                };
+                self.reply(
+                    sender,
+                    &if done == 0 {
+                        "§cRien n'a changé (main vide, ou objet déjà dans cet état)".to_string()
+                    } else {
+                        format!("Objet tenu rendu {} pour {} joueur(s)", what, done)
+                    },
+                );
+            }
             "effect" => {
                 let targets = if args.is_empty() {
                     Vec::new()
@@ -7542,7 +7605,7 @@ impl Server {
                             .level(crate::item::enchant::UNBREAKING) as u32
                             + 1,
                     ) != 0;
-                    if max > 0 && !spared {
+                    if max > 0 && !spared && !crate::item::label::unbreakable(stack.label) {
                         worn = true;
                         stack.damage = stack.damage.saturating_add(wear);
                         if stack.damage >= max {
@@ -7698,7 +7761,9 @@ impl Server {
                     let level = crate::item::banner::enchants_of(stack)
                         .level(crate::item::enchant::UNBREAKING)
                         as f32;
-                    if spared_roll < 1.0 / (level + 1.0) {
+                    if spared_roll < 1.0 / (level + 1.0)
+                        && !crate::item::label::unbreakable(stack.label)
+                    {
                         stack.damage = stack
                             .damage
                             .saturating_add(amount.floor().min(1000.0) as u16 + 1);

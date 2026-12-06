@@ -11388,7 +11388,9 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(addr) {
                     let slot = (c.inv.selected as usize).min(8);
                     let stack = &mut c.inv.main.slots[slot];
-                    stack.damage = stack.damage.saturating_add(16);
+                    if !crate::item::label::unbreakable(stack.label) {
+                        stack.damage = stack.damage.saturating_add(16);
+                    }
                     if max > 0 && stack.damage >= max {
                         *stack = crate::inventory::ItemStack::EMPTY;
                     }
@@ -14020,7 +14022,7 @@ impl Server {
                             .min(u16::MAX as u32) as u16
                     })
                     .unwrap_or(0);
-                if max > 0 {
+                if max > 0 && !crate::item::label::unbreakable(stack.label) {
                     stack.damage = stack.damage.saturating_add(2);
                     if stack.damage >= max {
                         *stack = crate::inventory::ItemStack::EMPTY;
