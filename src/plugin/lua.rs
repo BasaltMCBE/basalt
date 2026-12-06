@@ -2423,7 +2423,8 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
                 .unwrap_or_default()
                 .chars()
                 .filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control())
-                .take(1024)
+                // (une particule porte aussi ses variables Molang)
+                .take(if verb == "particle" { 4096 } else { 1024 })
                 .collect();
             let numbers: Vec<f64> = (4..=8)
                 .map_while(|i| arg_num(c, l, i))

@@ -10779,10 +10779,28 @@ impl Server {
                         .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) =>
             {
                 let dim = self.world.generator().kind.dimension() as u8;
+                // « nom », ou « nom \t variables Molang (JSON) \t joueur suivi » et la créature
+                // suivie en quatrième nombre
+                let mut parts = text.splitn(3, '\t');
+                let name = parts.next().unwrap_or_default();
+                let molang = parts
+                    .next()
+                    .filter(|j| !j.is_empty() && crate::json::parse(j).is_ok());
+                let follow_player = parts.next().filter(|p| !p.is_empty());
+                let actor = match (follow_player, n.get(3).copied().unwrap_or(0.0) as i64) {
+                    (Some(p), _) => self
+                        .clients
+                        .values()
+                        .find(|c| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(p)))
+                        .map(|c| c.id as i64)
+                        .unwrap_or(-1),
+                    (None, id) if id > 0 => id,
+                    _ => -1,
+                };
                 self.send(
                     addr,
                     bedrock::ID_SPAWN_PARTICLE_EFFECT,
-                    &bedrock::spawn_particle_effect(dim, at(0), text),
+                    &bedrock::spawn_particle_effect_with(dim, actor, at(0), name, molang),
                 );
             }
             "sound"

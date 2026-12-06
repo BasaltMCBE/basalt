@@ -5249,7 +5249,7 @@ fn a_plugin_shows_particles_sounds_titles_and_armor() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-cosmetiques-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
-    let plugin = r#"
+    let plugin = r##"
 local Effets = {}
 function Effets:onPlayerJoin(event)
   local joueur = event:getPlayer()
@@ -5264,8 +5264,9 @@ server.command("tenue", "Ce que je porte", function(args, joueur)
   local a = joueur:getArmor()
   joueur:sendMessage("casque=" .. a.helmet .. " bottes=[" .. a.boots .. "] xuid=[" .. joueur:getXuid() .. "]")
   server.getWorld():spawnParticle("minecraft:heart_particle", 0, -60, 0)
+  joueur:spawnParticle("monserveur:etincelle", 0, -60, 0, { color = "#ff0000", size = 0.5, speed = { 0, 1, 0 }, follow = joueur })
 end)
-"#;
+"##;
     write_plugin(&dir, "cosmetiques", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
@@ -5307,15 +5308,29 @@ end)
     body.extend_from_slice(text.as_bytes());
     body.extend_from_slice(&[0, 0, 0]);
     c.game(77, &body, Some(0xff));
-    let (mut worn, mut again) = (false, false);
+    let (mut worn, mut again, mut custom) = (false, false, None);
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < until && !(worn && again) {
+    while std::time::Instant::now() < until && !(worn && again && custom.is_some()) {
         let (id, body) = c.recv_game(true);
         worn |= id == 9 && has(&body, b"casque=minecraft:iron_helmet bottes=[] xuid=[42]");
         again |= id == 118 && has(&body, b"minecraft:heart_particle");
+        if id == 118 && has(&body, b"monserveur:etincelle") {
+            custom = Some(body);
+        }
     }
     assert!(worn, "le plugin ne relit pas l'armure");
     assert!(again, "pas de particule du monde");
+    // La particule du pack : accrochée au joueur (pas -1), avec ses variables Molang
+    let custom = custom.expect("pas de particule avec options");
+    assert_ne!(custom[1], 1, "la particule ne suit pas le joueur");
+    let json = String::from_utf8_lossy(&custom);
+    for part in [
+        r#"{"name":"variable.size","value":{"type":"float","value":0.5}}"#,
+        r#"{"name":"variable.color","value":{"type":"member_array","value":[{"name":".r","value":{"type":"float","value":1}},{"name":".g","value":{"type":"float","value":0}}"#,
+        r#"{"name":".y","value":{"type":"float","value":1}}"#,
+    ] {
+        assert!(json.contains(part), "attendu {} dans {}", part, json);
+    }
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

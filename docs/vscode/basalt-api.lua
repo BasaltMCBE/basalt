@@ -366,7 +366,15 @@ function Player:getEnderInventory() end
 ---@param x? number
 ---@param y? number
 ---@param z? number
-function Player:spawnParticle(nom, x, y, z) end
+---@param options? ParticleOptions variables Molang (color, size…) et `follow`
+function Player:spawnParticle(nom, x, y, z, options) end
+--- Options d'une particule : chaque clé devient `variable.<clé>` (nombre, couleur « #rrggbb »
+--- ou { r, g, b, a }, vecteur { x, y, z }) ; `follow` : joueur ou créature à suivre.
+---@class ParticleOptions
+---@field color? string|{ r: number, g: number, b: number, a?: number }
+---@field size? number
+---@field follow? Player|Creature
+---@field [string] number|string|table
 --- Son entendu de ce joueur seulement.
 ---@param nom string nom du son ("random.orb")
 ---@param volume? number 1 par défaut
@@ -1548,6 +1556,13 @@ function World:getSpawn() end
 ---@param y integer
 ---@param z integer
 function World:setSpawn(x, y, z) end
+--- Particule pour tous les joueurs du monde à moins de 64 blocs.
+---@param nom string
+---@param x number
+---@param y number
+---@param z number
+---@param options? ParticleOptions
+function World:spawnParticle(nom, x, y, z, options) end
 
 --- Change le comportement d'un bloc créé par ce plugin (mêmes réglages que dans create).
 ---@param nom string

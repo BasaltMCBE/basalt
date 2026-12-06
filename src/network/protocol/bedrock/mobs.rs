@@ -609,14 +609,31 @@ pub fn level_sound_with(
 /// dans cette dimension, attachée à aucune entité, sans variables Molang. Disposition d'après
 /// les serveurs existants (gophertunnel), pas relevée auprès du serveur officiel.
 pub fn spawn_particle_effect(dimension: u8, pos: (f32, f32, f32), name: &str) -> Vec<u8> {
+    spawn_particle_effect_with(dimension, -1, pos, name, None)
+}
+
+/// SpawnParticleEffect complet : l'entité qu'elle suit (-1 : aucune) et ses variables Molang
+/// (JSON : `[{"name":"variable.size","value":{"type":"float","value":0.5}}]`, couleurs et
+/// vecteurs en « member_array » de .r .g .b .a ou .x .y .z, comme Geyser les écrit).
+/// Disposition de SpawnParticleEffectPacket dans pmmp/BedrockProtocol.
+pub fn spawn_particle_effect_with(
+    dimension: u8,
+    actor: i64,
+    pos: (f32, f32, f32),
+    name: &str,
+    molang: Option<&str>,
+) -> Vec<u8> {
     let mut w = W::default();
     w.u8(dimension);
-    w.vari64(-1);
+    w.vari64(actor);
     w.f32(pos.0);
     w.f32(pos.1);
     w.f32(pos.2);
     w.string(name);
-    w.bool(false);
+    w.bool(molang.is_some());
+    if let Some(json) = molang {
+        w.string(json);
+    }
     w.0
 }
 
