@@ -13,6 +13,8 @@ type Pos = (i32, i32, i32);
 const HOPPER_EVERY: u64 = 8;
 /// Entonnoirs traités au plus par passage.
 const MAX_HOPPERS: usize = 4096;
+/// Les capteurs de lumière se relisent une fois par seconde.
+const DAYLIGHT_EVERY: u64 = 20;
 /// Pistons sortis suivis au plus (pour les montrer aux joueurs qui arrivent).
 const MAX_PISTONS: usize = 8192;
 
@@ -157,6 +159,133 @@ impl Server {
         }
         if self.tick % HOPPER_EVERY == 5 {
             self.hoppers_tick();
+        }
+        if self.tick % DAYLIGHT_EVERY == 7 {
+            self.daylight_tick();
+        }
+        self.trapped_chests_tick();
+    }
+
+    /// Les capteurs de lumière relisent le ciel : la lumière du ciel qui leur arrive, l'heure
+    /// (la course du soleil) et la pluie, avec la formule du jeu.
+    pub(super) fn daylight_tick(&mut self) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let detectors: Vec<(Pos, bool)> = self
+            .world
+            .tiles
+            .positions()
+            .into_iter()
+            .filter_map(|p| {
+                let name = data.block_name(self.world.get(p.0, p.1, p.2))?;
+                match name {
+                    "minecraft:daylight_detector" => Some((p, false)),
+                    "minecraft:daylight_detector_inverted" => Some((p, true)),
+                    _ => None,
+                }
+            })
+            .take(MAX_HOPPERS)
+            .collect();
+        if detectors.is_empty() {
+            return;
+        }
+        let time = self.world_time();
+        let (rain, thunder) = match self.weather.sky {
+            weather::Sky::Clear => (0.0, 0.0),
+            weather::Sky::Rain => (1.0, 0.0),
+            weather::Sky::Thunder => (1.0, 1.0),
+        };
+        // (au Nether et dans l'End, pas de ciel)
+        let skyless = matches!(
+            self.world.generator().kind,
+            crate::world::generator::Kind::Nether | crate::world::generator::Kind::End
+        );
+        let Some(mut engine) = self.redstone.take() else {
+            return;
+        };
+        for (pos, inverted) in detectors {
+            let sky = if skyless {
+                0
+            } else {
+                self.light_at(pos.0, pos.1, pos.2).sky
+            };
+            let level = redstone::daylight_signal(sky, time, rain, thunder, inverted);
+            engine.set_daylight(&mut self.world, &data, self.tick, pos, level);
+        }
+        self.redstone = Some(engine);
+    }
+
+    /// Coffres piégés : autant de signal que de joueurs qui regardent dedans.
+    fn trapped_chests_tick(&mut self) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let mut seen: HashMap<Pos, u8> = HashMap::new();
+        let open: Vec<Pos> = self
+            .clients
+            .values()
+            .filter_map(|c| c.inv.block_pos)
+            .collect();
+        for pos in open {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            if data.block_name(state) != Some("minecraft:trapped_chest") {
+                continue;
+            }
+            for half in self.halves(pos) {
+                *seen.entry(half).or_default() += 1;
+            }
+        }
+        let Some(mut engine) = self.redstone.take() else {
+            return;
+        };
+        for pos in engine.viewed_chests() {
+            if !seen.contains_key(&pos) {
+                engine.set_viewers(&self.world, &data, self.tick, pos, 0);
+            }
+        }
+        for (pos, n) in seen {
+            engine.set_viewers(&self.world, &data, self.tick, pos, n);
+        }
+        self.redstone = Some(engine);
+    }
+
+    /// Un projectile s'est planté dans le bloc `cell` en `at`, venu à la vitesse `vel` : si
+    /// c'est une cible, elle émet un signal d'autant plus fort que le coup est près du centre
+    /// de la face touchée (huit ticks, vingt pour une flèche ou un trident).
+    pub(super) fn hit_target(
+        &mut self,
+        cell: Pos,
+        at: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        long: bool,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        if !self.cfg.vanilla.redstone
+            || data.block_name(self.world.get(cell.0, cell.1, cell.2)) != Some("minecraft:target")
+        {
+            return;
+        }
+        let level = redstone::target_signal(
+            (
+                at.0 - cell.0 as f32,
+                at.1 - cell.1 as f32,
+                at.2 - cell.2 as f32,
+            ),
+            vel,
+        );
+        if let Some(mut engine) = self.redstone.take() {
+            engine.hit_target(
+                &self.world,
+                &data,
+                self.tick,
+                cell,
+                level,
+                if long { 20 } else { 8 },
+            );
+            self.redstone = Some(engine);
         }
     }
 

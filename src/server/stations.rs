@@ -619,23 +619,12 @@ impl Server {
         }
         // Une carte agrandie ou verrouillée : une nouvelle carte, enregistrée
         if let Some((old, fresh, job)) = craft.map_job {
-            if let Some(info) = self.maps.get(&old).copied() {
-                let info = match job {
-                    MapJob::Zoom => super::maps::MapInfo {
-                        centre: super::maps::map_centre(
-                            info.centre.0,
-                            info.centre.1,
-                            info.scale + 1,
-                        ),
-                        scale: info.scale + 1,
-                    },
-                    MapJob::Lock => info,
-                };
+            if job == MapJob::Zoom {
+                self.zoom_map(addr, old, fresh);
+            } else if let Some(info) = self.maps.get(&old).copied() {
                 self.maps.insert(fresh, info);
-                if job == MapJob::Lock {
-                    let pixels = self.draw_map(info.centre, info.scale);
-                    self.map_locked.insert(fresh, pixels);
-                }
+                let pixels = self.draw_map(info.centre, info.scale);
+                self.map_locked.insert(fresh, pixels);
                 self.maps_dirty = true;
                 self.send_map(addr, fresh);
             }

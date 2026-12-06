@@ -300,8 +300,25 @@ impl Server {
             s if s.ends_with("candle_cake") => self.eat_cake(addr, pos, state, &held, survival),
             "campfire" | "soul_campfire" => self.cook_on_campfire(addr, pos, stack, survival),
             "noteblock" => self.tune_note_block(pos),
+            // Capteur de lumière : un clic l'inverse (de jour à nuit)
+            "daylight_detector" | "daylight_detector_inverted" => {
+                let other = if short == "daylight_detector" {
+                    "minecraft:daylight_detector_inverted"
+                } else {
+                    "minecraft:daylight_detector"
+                };
+                let Some(next) = d.renamed(state, other) else {
+                    return false;
+                };
+                self.change_block(pos, next);
+                self.redstone_changed(pos);
+                // (relu tout de suite, sans attendre la seconde suivante)
+                self.daylight_tick();
+                true
+            }
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
             "lodestone" => self.use_lodestone(addr, pos, &held, stack, survival),
+            "vault" => self.use_vault(addr, pos, state, &held, survival),
             "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
             "frame" | "glow_frame" if !self.world.structure_frame(pos) => {
                 self.use_item_frame(addr, pos, short == "glow_frame", stack, survival)

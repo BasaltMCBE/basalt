@@ -1707,6 +1707,16 @@ impl Server {
         if kind.contains("wind_charge") {
             self.wind_burst(at, archer);
         }
+        // Cible touchée : un signal de redstone
+        if matches!(target, Touched::Block) {
+            let cell = (
+                at.0.floor() as i32,
+                at.1.floor() as i32,
+                at.2.floor() as i32,
+            );
+            let long = kind.contains("arrow") || kind.contains("trident");
+            self.hit_target(cell, at, vel, long);
+        }
         if kind.contains("thrown_trident") {
             self.trident_lands(at, trident, archer, !matches!(target, Touched::Block));
         }

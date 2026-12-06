@@ -60,11 +60,25 @@ pub enum Loot {
     BuriedTreasure,
     /// Coffres des donjons
     Dungeon,
+    /// Sable et gravier suspects, au pinceau : un seul objet tiré (pyramide du désert, puits
+    /// du désert, ruines océaniques froides et chaudes, ruines de piste communes et rares)
+    ArchaeologyDesertPyramid,
+    ArchaeologyDesertWell,
+    ArchaeologyOceanRuinCold,
+    ArchaeologyOceanRuinWarm,
+    ArchaeologyTrailCommon,
+    ArchaeologyTrailRare,
+    /// Coffres-forts des chambres des épreuves (ouverts d'une clé), et sinistres (clé sinistre)
+    TrialVault,
+    TrialVaultOminous,
+    /// Table de butin d'un plugin (`server.lootTables.register`), par son numéro (voir
+    /// `plugin_loot::intern`)
+    Plugin(u16),
 }
 
 impl Loot {
     /// Toutes les sortes de butin, avec le nom que voient les plugins (`LootGenerateEvent`).
-    pub const ALL: [(Loot, &'static str); 26] = [
+    pub const ALL: [(Loot, &'static str); 34] = [
         (Loot::Village, "village"),
         (Loot::DesertPyramid, "desert_pyramid"),
         (Loot::JungleTemple, "jungle_temple"),
@@ -91,12 +105,182 @@ impl Loot {
         (Loot::EndCity, "end_city"),
         (Loot::BuriedTreasure, "buried_treasure"),
         (Loot::Dungeon, "dungeon"),
+        (Loot::ArchaeologyDesertPyramid, "archaeology_desert_pyramid"),
+        (Loot::ArchaeologyDesertWell, "archaeology_desert_well"),
+        (
+            Loot::ArchaeologyOceanRuinCold,
+            "archaeology_ocean_ruin_cold",
+        ),
+        (
+            Loot::ArchaeologyOceanRuinWarm,
+            "archaeology_ocean_ruin_warm",
+        ),
+        (
+            Loot::ArchaeologyTrailCommon,
+            "archaeology_trail_ruins_common",
+        ),
+        (Loot::ArchaeologyTrailRare, "archaeology_trail_ruins_rare"),
+        (Loot::TrialVault, "trial_vault"),
+        (Loot::TrialVaultOminous, "trial_vault_ominous"),
     ];
 
-    /// Le butin d'après son nom (« desert_pyramid »).
+    /// Le nom de ce butin (« desert_pyramid »).
+    pub fn name(self) -> &'static str {
+        if let Loot::Plugin(i) = self {
+            return plugin_loot::name_of(i);
+        }
+        Self::ALL
+            .iter()
+            .find(|(l, _)| *l == self)
+            .map(|(_, n)| *n)
+            .unwrap_or("?")
+    }
+
+    /// Le butin d'après son nom (« desert_pyramid », ou « monplugin:tresor » pour une table
+    /// de plugin).
     pub fn from_name(name: &str) -> Option<Loot> {
-        let name = name.trim_start_matches("minecraft:").to_ascii_lowercase();
-        Self::ALL.iter().find(|(_, n)| *n == name).map(|(l, _)| *l)
+        let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+        if let Some(l) = Self::ALL.iter().find(|(_, n)| *n == short).map(|(l, _)| *l) {
+            return Some(l);
+        }
+        // (une table de plugin porte l'espace de noms de son plugin)
+        if name.contains(':') && !name.starts_with("minecraft:") {
+            return plugin_loot::intern(name).map(Loot::Plugin);
+        }
+        None
+    }
+}
+
+/// Tables de butin des plugins (`server.lootTables`) : elles s'ajoutent aux tables du jeu ou
+/// en prennent la place (même nom). Partagées par tout le processus ; `reload` les vide.
+pub mod plugin_loot {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Une ligne : objet (nom complet), quantité de `min` à `max`, poids, variante.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Entry {
+        pub item: String,
+        pub min: u8,
+        pub max: u8,
+        pub weight: u32,
+        pub meta: u16,
+    }
+
+    /// Une table : nombre de tirages (de… à…), lignes.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Table {
+        pub rolls: (u32, u32),
+        pub entries: Vec<Entry>,
+    }
+
+    /// Tables au plus, et noms retenus au plus.
+    pub const MAX_TABLES: usize = 1024;
+    const MAX_NAMES: usize = 4096;
+
+    static TABLES: Mutex<Option<HashMap<String, Arc<Table>>>> = Mutex::new(None);
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    fn key(name: &str) -> String {
+        name.trim_start_matches("minecraft:").to_ascii_lowercase()
+    }
+
+    /// Numéro d'un nom de table de plugin (le même pour toute la vie du processus).
+    pub fn intern(name: &str) -> Option<u16> {
+        let name = key(name);
+        let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = names.iter().position(|n| *n == name) {
+            return Some(i as u16);
+        }
+        if names.len() >= MAX_NAMES {
+            return None;
+        }
+        names.push(Box::leak(name.into_boxed_str()));
+        Some((names.len() - 1) as u16)
+    }
+
+    pub fn name_of(i: u16) -> &'static str {
+        NAMES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(i as usize)
+            .copied()
+            .unwrap_or("?")
+    }
+
+    /// Enregistre (ou remplace) une table. Faux s'il y en a déjà trop.
+    pub fn register(name: &str, table: Table) -> bool {
+        let mut all = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        let all = all.get_or_insert_with(HashMap::new);
+        let name = key(name);
+        if all.len() >= MAX_TABLES && !all.contains_key(&name) {
+            return false;
+        }
+        all.insert(name, Arc::new(table));
+        true
+    }
+
+    pub fn remove(name: &str) {
+        if let Some(all) = TABLES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            all.remove(&key(name));
+        }
+    }
+
+    pub fn clear_all() {
+        *TABLES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn get(name: &str) -> Option<Arc<Table>> {
+        TABLES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .get(&key(name))
+            .cloned()
+    }
+
+    /// Tire une table comme celles du jeu : (case 0 à 26, objet, nombre, variante). Le même
+    /// tirage pour une graine et une position données.
+    pub fn roll(t: &Table, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, String, u8, u16)> {
+        let mut rng = super::Rng::new(super::mix(
+            seed ^ (pos.1 as u64).wrapping_mul(0x9e37),
+            pos.0 as i64,
+            pos.2 as i64,
+            4243,
+        ));
+        let total: u32 = t.entries.iter().map(|e| e.weight).sum();
+        if total == 0 {
+            return Vec::new();
+        }
+        let (lo, hi) = (t.rolls.0.min(t.rolls.1), t.rolls.0.max(t.rolls.1).min(27));
+        let rolls = lo.min(27) + rng.below(hi - lo.min(hi) + 1);
+        let mut used = [false; 27];
+        let mut out = Vec::new();
+        for _ in 0..rolls {
+            let mut pick = rng.below(total);
+            let Some(e) = t.entries.iter().find(|e| {
+                if pick < e.weight {
+                    true
+                } else {
+                    pick -= e.weight;
+                    false
+                }
+            }) else {
+                continue;
+            };
+            let (a, b) = (e.min.min(e.max), e.min.max(e.max));
+            let count = a + rng.below((b - a) as u32 + 1) as u8;
+            if count == 0 {
+                continue;
+            }
+            let mut slot = rng.below(27) as usize;
+            while used[slot] {
+                slot = (slot + 1) % 27;
+            }
+            used[slot] = true;
+            out.push((slot, e.item.clone(), count, e.meta));
+        }
+        out
     }
 }
 
@@ -6042,6 +6226,162 @@ pub fn locate_biome(v: &Vanilla, biome: B, x: i32, z: i32) -> Option<(i32, i32, 
 /// Objets possibles : (nom, minimum, maximum, poids).
 fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
     match kind {
+        // (les tables des plugins sont tirées par `plugin_loot::roll`)
+        Loot::Plugin(_) => (&[], (0, 0)),
+        // Archéologie (tables du jeu) : un objet par bloc
+        Loot::ArchaeologyDesertPyramid => (
+            &[
+                ("archer_pottery_sherd", 1, 1, 1),
+                ("miner_pottery_sherd", 1, 1, 1),
+                ("prize_pottery_sherd", 1, 1, 1),
+                ("skull_pottery_sherd", 1, 1, 1),
+                ("diamond", 1, 1, 1),
+                ("tnt", 1, 1, 1),
+                ("gunpowder", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyDesertWell => (
+            &[
+                ("arms_up_pottery_sherd", 1, 1, 2),
+                ("brewer_pottery_sherd", 1, 1, 2),
+                ("brick", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+                ("stick", 1, 1, 1),
+                ("suspicious_stew", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinCold => (
+            &[
+                ("blade_pottery_sherd", 1, 1, 1),
+                ("explorer_pottery_sherd", 1, 1, 1),
+                ("mourner_pottery_sherd", 1, 1, 1),
+                ("plenty_pottery_sherd", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinWarm => (
+            &[
+                ("angler_pottery_sherd", 1, 1, 1),
+                ("shelter_pottery_sherd", 1, 1, 1),
+                ("snort_pottery_sherd", 1, 1, 1),
+                ("sniffer_egg", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailCommon => (
+            &[
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("clay_ball", 1, 1, 2),
+                ("brick", 1, 1, 2),
+                ("yellow_dye", 1, 1, 2),
+                ("blue_dye", 1, 1, 2),
+                ("light_blue_dye", 1, 1, 2),
+                ("white_dye", 1, 1, 2),
+                ("orange_dye", 1, 1, 2),
+                ("red_candle", 1, 1, 2),
+                ("green_candle", 1, 1, 2),
+                ("purple_candle", 1, 1, 2),
+                ("brown_candle", 1, 1, 2),
+                ("magenta_stained_glass_pane", 1, 1, 1),
+                ("pink_stained_glass_pane", 1, 1, 1),
+                ("blue_stained_glass_pane", 1, 1, 1),
+                ("light_blue_stained_glass_pane", 1, 1, 1),
+                ("red_stained_glass_pane", 1, 1, 1),
+                ("yellow_stained_glass_pane", 1, 1, 1),
+                ("purple_stained_glass_pane", 1, 1, 1),
+                ("spruce_hanging_sign", 1, 1, 1),
+                ("oak_hanging_sign", 1, 1, 1),
+                ("gold_nugget", 1, 1, 1),
+                ("coal", 1, 1, 1),
+                ("wheat_seeds", 1, 1, 1),
+                ("beetroot_seeds", 1, 1, 1),
+                ("deadbush", 1, 1, 1),
+                ("flower_pot", 1, 1, 1),
+                ("string", 1, 1, 1),
+                ("lead", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailRare => (
+            &[
+                ("burn_pottery_sherd", 1, 1, 1),
+                ("danger_pottery_sherd", 1, 1, 1),
+                ("friend_pottery_sherd", 1, 1, 1),
+                ("heart_pottery_sherd", 1, 1, 1),
+                ("heartbreak_pottery_sherd", 1, 1, 1),
+                ("howl_pottery_sherd", 1, 1, 1),
+                ("sheaf_pottery_sherd", 1, 1, 1),
+                ("wayfinder_armor_trim_smithing_template", 1, 1, 1),
+                ("raiser_armor_trim_smithing_template", 1, 1, 1),
+                ("shaper_armor_trim_smithing_template", 1, 1, 1),
+                ("host_armor_trim_smithing_template", 1, 1, 1),
+                ("music_disc_relic", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        // Coffres-forts : ce que donne une clé (deux à quatre tirages)
+        Loot::TrialVault => (
+            &[
+                ("emerald", 2, 4, 5),
+                ("arrow", 2, 8, 4),
+                ("iron_ingot", 1, 2, 3),
+                ("wind_charge", 1, 3, 4),
+                ("honey_bottle", 1, 2, 3),
+                ("ominous_bottle", 1, 1, 2),
+                ("diamond", 1, 2, 1),
+                ("shield", 1, 1, 2),
+                ("bow", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("iron_axe", 1, 1, 2),
+                ("iron_chestplate", 1, 1, 2),
+                ("golden_carrot", 1, 1, 2),
+                ("golden_apple", 1, 1, 1),
+                ("diamond_chestplate", 1, 1, 1),
+                ("diamond_axe", 1, 1, 1),
+                ("bolt_armor_trim_smithing_template", 1, 1, 1),
+                ("guster_pottery_sherd", 1, 1, 1),
+                ("scrape_pottery_sherd", 1, 1, 1),
+                ("music_disc_precipice", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
+        Loot::TrialVaultOminous => (
+            &[
+                ("emerald", 4, 10, 5),
+                ("wind_charge", 4, 12, 4),
+                ("diamond", 2, 3, 3),
+                ("emerald_block", 1, 1, 2),
+                ("iron_block", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("golden_apple", 1, 1, 2),
+                ("diamond_axe", 1, 1, 2),
+                ("diamond_chestplate", 1, 1, 2),
+                ("diamond_block", 1, 1, 1),
+                ("enchanted_golden_apple", 1, 1, 1),
+                ("flow_armor_trim_smithing_template", 1, 1, 1),
+                ("flow_banner_pattern", 1, 1, 1),
+                ("music_disc_creator", 1, 1, 1),
+                ("heavy_core", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
         Loot::Village => (
             &[
                 ("bread", 1, 4, 15),
@@ -6570,6 +6910,9 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
 /// pour une graine et une position données.
 pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static str, u8)> {
     let (items, (lo, hi)) = table(kind);
+    if items.is_empty() {
+        return Vec::new();
+    }
     let mut rng = Rng::new(mix(
         seed ^ (pos.1 as u64).wrapping_mul(0x9e37),
         pos.0 as i64,
@@ -6616,6 +6959,33 @@ pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_loot_tables_have_names_and_roll() {
+        let t = plugin_loot::Table {
+            rolls: (2, 2),
+            entries: vec![plugin_loot::Entry {
+                item: "minecraft:diamond".into(),
+                min: 1,
+                max: 3,
+                weight: 1,
+                meta: 0,
+            }],
+        };
+        assert!(plugin_loot::register("Essai:Tresor", t));
+        let l = Loot::from_name("essai:tresor").expect("table de plugin");
+        assert_eq!(l.name(), "essai:tresor");
+        assert_eq!(Loot::from_name("essai:tresor"), Some(l));
+        let got = plugin_loot::roll(&plugin_loot::get("essai:tresor").unwrap(), 1, (0, 0, 0));
+        assert_eq!(got.len(), 2);
+        assert!(got
+            .iter()
+            .all(|g| g.1 == "minecraft:diamond" && (1..=3).contains(&g.2)));
+        assert!(loot(l, 1, (0, 0, 0)).is_empty());
+        assert_eq!(Loot::from_name("minecraft:nothing"), None);
+        plugin_loot::remove("essai:tresor");
+        assert!(plugin_loot::get("essai:tresor").is_none());
+    }
 
     #[test]
     fn frames_rotate_like_directions() {

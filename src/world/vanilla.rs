@@ -27,6 +27,7 @@
 use super::generator::{lerp, mix, Column, Palette, Perlin, Rng, SEA_LEVEL, SECTIONS};
 use super::{MAX_Y, MIN_Y};
 
+mod lakes;
 mod underground;
 pub use underground::block_specs as underground_block_specs;
 
@@ -1627,6 +1628,15 @@ impl Vanilla {
         self.deposit_ores(p, &mut blocks, &at, cx, cz, highest);
         self.place_geodes(p, &mut blocks, &at, cx, cz);
         self.decorate_caves(p, &mut blocks, &at, cx, cz, &tops, &climates);
+        // Lacs de surface (un chunk sur quelques dizaines), loin des structures
+        let lake_ok = super::structures::near(self, p, &self.structures, cx, cz)
+            .iter()
+            .all(|plan| !plan.blocks_tree(bx + 8, bz + 8));
+        let lake = if lake_ok {
+            self.place_lakes(p, &mut blocks, &at, cx, cz, &tops, &biomes)
+        } else {
+            [[false; 16]; 16]
+        };
 
         // 6. Arbres et végétation : ceux des chunks voisins qui débordent ici aussi
         for ncx in (cx - 1)..=(cx + 1) {
@@ -1645,6 +1655,12 @@ impl Vanilla {
                     .collect();
                 for plant in self.plants(ncx, ncz, own, &plant_pads) {
                     if plans.iter().any(|plan| plan.blocks_tree(plant.x, plant.z)) {
+                        continue;
+                    }
+                    // (pas d'arbre planté dans un lac ; ceux des voisins n'ont pas leur pied ici)
+                    if (ncx, ncz) == (cx, cz)
+                        && lake[(plant.x - bx) as usize & 15][(plant.z - bz) as usize & 15]
+                    {
                         continue;
                     }
                     plant.paint(&mut blocks, at, bx, bz, p);
@@ -1745,7 +1761,7 @@ impl Vanilla {
                     }
                     continue;
                 }
-                if blocks[at(x, z, top + 1)] != p.air {
+                if blocks[at(x, z, top + 1)] != p.air || lake[x][z] {
                     continue;
                 }
                 let roll = plants.below(1000);

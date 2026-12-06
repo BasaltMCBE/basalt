@@ -248,6 +248,9 @@ function World:getTile(x, y, z) end
 function World:getTiles(x1, y1, z1, x2, y2, z2) end
 --- Programme un BlockUpdateEvent (cause "scheduled") sur ce bloc dans `ticks` ticks.
 function World:scheduleBlockUpdate(x, y, z, ticks) end
+--- Le conteneur à cette place tire cette table de butin à sa première ouverture.
+---@param nom string « monplugin:tresor », ou une table du jeu
+function World:setLootTable(x, y, z, nom) end
 ---@return integer
 function World:getTime() end
 function World:setTime(ticks) end
@@ -782,6 +785,37 @@ function TradeManager.remove(metier, objetVendu) end
 function TradeManager.clear(metier) end
 function TradeManager.reset(metier) end
 
+---@class LootEntry
+---@field item string|Item objet (nom ou Item)
+---@field count? integer|integer[] quantité, ou { min, max }
+---@field weight? integer poids (1 par défaut)
+
+---@class LootTableManager
+local LootTableManager = {}
+--- Crée une table (« monplugin:tresor ») ou remplace une table du jeu de même nom.
+---@param nom string
+---@param table {rolls?: integer|integer[], entries: (LootEntry|string)[]}
+---@return string
+function LootTableManager.register(nom, table) end
+function LootTableManager.unregister(nom) end
+---@return boolean
+function LootTableManager.exists(nom) end
+--- Tire une table de ce plugin.
+---@return Item[]
+function LootTableManager.roll(nom) end
+
+---@class TrimManager
+local TrimManager = {}
+--- Ce modèle de forge donne ce motif.
+---@param nom string
+---@param modele string|Item
+function TrimManager.addPattern(nom, modele) end
+--- Cet objet donne cette matière, de cette couleur de texte (« c » pour §c).
+---@param nom string
+---@param objet string|Item
+---@param couleur? string
+function TrimManager.addMaterial(nom, objet, couleur) end
+
 ---@class EnchantmentManager
 local EnchantmentManager = {}
 ---@param nom string
@@ -825,6 +859,8 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field entities EntityCreator
 ---@field blocks BlockModifier
 ---@field trades TradeManager
+---@field lootTables LootTableManager
+---@field trims TrimManager
 ---@field enchantments EnchantmentManager
 ---@field version string version de Basalt
 ---@field game_version string version du jeu annoncée

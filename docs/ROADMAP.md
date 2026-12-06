@@ -59,14 +59,15 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Nether jouable de lui-même : passage par le portail sans plugin, retour, position correspondante, portail ouvert à l'arrivée
 - [x] Mondes multiples (ouverts à la fois, `/world`, API des plugins)
 - [x] Mondes au format du jeu (LevelDB) : enregistrement, ouverture d'un monde du jeu ou d'un `.mcworld` (blocs, coffres, fours, panneaux et créatures ; bannières, têtes et autres blocs à données gardés tels quels sans être gérés), Nether et End lus et écrits dans la même base, créatures réécrites dans la base, mondes d'avant la 1.18
-- [ ] Mondes du jeu d'avant 2018 (blocs par numéros) ; joueurs du monde d'origine (inventaire, position)
+- [x] Mondes du jeu d'avant 2018 (blocs par numéros), jusqu'à ceux d'avant la 1.0
+- Joueurs du monde d'origine (inventaire, position) : non repris, les joueurs repartent de zéro sur le serveur
 - [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
 - [x] Forts (stronghold), cités et navires de l'End
 - [x] Forteresses du Nether, vestiges de bastion et portails en ruine du Nether (/locate), fossiles du Nether
 - [x] Monuments océaniques, cabanes de sorcière, trésors enfouis, puits du désert, donjons
 - [x] Épaves, ruines océaniques, igloos, portails en ruine, fossiles et manoirs même sans les plans officiels
 - [x] Sous-sol des versions récentes : aquifères, filons de fer et de cuivre, minerais 1.18+, géodes, ravins, décor des grottes luxuriantes, de concrétions et du deep dark
-- [ ] Lacs de surface
+- [x] Lacs de surface (eau, gelée dans le froid ; lave bordée de pierre, plus rare)
 - [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 
 ## 4. Blocs et physique
@@ -85,7 +86,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Redstone : poudre, torches, répéteurs, comparateurs, leviers, boutons, plaques de pression, observateurs, lampes, portes, TNT, rails alimentés
 - [x] Pistons et pistons collants (sans animation, sans blocs de slime ni de miel, ils ne poussent pas les blocs à données)
 - [x] Rail détecteur, accord des blocs musicaux
-- [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil
+- [x] Redstone : capteur de lumière (inversé d'un clic), cible, coffre piégé, crochet et fil de déclenchement
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
@@ -102,7 +103,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
 - [x] Magnétite (boussole de magnétite)
 - [x] Générateurs d'épreuves (vagues de créatures, récompenses)
-- [ ] Coffres-forts (vault), sable et gravier suspects au pinceau
+- [x] Coffres-forts (vault) ouverts d'une clé des épreuves, sable et gravier suspects au pinceau
 
 ## 5. Joueur
 
@@ -137,7 +138,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
 - [x] Table de cartographie (agrandir, copier, verrouiller, renommer), wagonnets à coffre, à entonnoir, à TNT, rail détecteur
 - [x] Sac (64 parts, vidé d'un clic dans le vide, sac dans un sac)
-- [x] Copie d'un livre écrit et d'une carte à l'établi
+- [x] Copie d'un livre écrit et d'une carte à l'établi, carte agrandie à l'établi (huit papiers)
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
@@ -232,6 +233,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
 - [x] Modifier les objets et les blocs du jeu (butin, dégâts, durabilité, chute…)
+- [x] Tables de butin propres aux plugins (`server.lootTables`, `monde:setLootTable`), ornements d'armure de plugin (`server.trims`)
 - [x] Objets créés : aliments, armes, menu créatif et groupes
 - [x] Blocs créés : images par face, formes, boîte, outil exigé, orientation, croissance
 - [x] Créatures créées : valeurs, boîte, apparence du pack, hostiles, événements

@@ -258,6 +258,8 @@ pub(super) fn desert_well(b: &mut Builder, x: i32, z: i32) {
         b.water((x + dx, y, z + dz));
     }
     b.water((x, y - 1, z));
+    // (sous l'eau, un bloc de sable suspect, comme dans le jeu)
+    b.set((x, y - 2, z), "suspicious_sand");
     for dx in -2i32..=2 {
         for dz in -2i32..=2 {
             if dx.abs() == 2 || dz.abs() == 2 {
@@ -929,13 +931,13 @@ mod tests {
 
         let wreck = find(&v, &p, Kind::Shipwreck, 30).expect("épave");
         let mut loots = chests(&wreck);
-        loots.sort_by_key(|l| *l as u8);
+        loots.sort_by_key(|l| l.name());
         assert_eq!(
             loots,
             vec![
+                Loot::ShipwreckMap,
                 Loot::ShipwreckSupply,
-                Loot::ShipwreckTreasure,
-                Loot::ShipwreckMap
+                Loot::ShipwreckTreasure
             ]
         );
 

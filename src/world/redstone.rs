@@ -23,8 +23,11 @@
 //! Ce que cette première version ne fait pas (voir aussi `docs/ROADMAP.md`) : la quasi-
 //! connectivité (Java seulement de toute façon), les blocs de slime et de miel, le
 //! déplacement des blocs à données (coffres…) par un piston (ils le bloquent), l'animation
-//! du piston (il sort d'un coup), le capteur de lumière, la cible, le coffre piégé, le
-//! crochet et le fil de déclenchement, les rails détecteurs.
+//! du piston (il sort d'un coup).
+//!
+//! Le capteur de lumière, la cible et le coffre piégé tirent leur signal du serveur (l'heure
+//! et le ciel, le projectile, les joueurs qui regardent dedans) ; le crochet et son fil se
+//! règlent ici, d'après ce qui marche sur le fil (`step_on`).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
@@ -65,6 +68,8 @@ const BURNOUT_TOGGLES: usize = 8;
 const BURNOUT_WINDOW: u64 = 60;
 /// … et reste éteinte ce temps-là.
 const BURNOUT_REST: u64 = 160;
+/// Fil de déclenchement le plus long entre deux crochets.
+const MAX_STRING: usize = 40;
 
 fn step(p: Pos, f: usize) -> Pos {
     let d = FACES[f];
@@ -136,6 +141,17 @@ enum Kind {
     Detector,
     /// Bloc de plugin qui émet du courant tout autour (réglage `power`), comme un bloc de redstone
     Source(u8),
+    /// Capteur de lumière (normal ou inversé) : son signal est dans son état, réglé par le
+    /// serveur selon l'heure et le ciel (`set_daylight`)
+    Daylight,
+    /// Cible : un signal bref quand un projectile la touche (`hit_target`)
+    Target,
+    /// Coffre piégé : un niveau par joueur qui l'a ouvert (`set_viewers`)
+    TrappedChest,
+    /// Crochet : alimenté quand quelqu'un marche sur le fil tendu jusqu'à l'autre crochet
+    Hook,
+    /// Fil de déclenchement
+    Tripwire,
     /// Bloc de plugin qui veut savoir quand le courant qu'il reçoit change (`onRedstone`)
     Plugin,
 }
@@ -152,6 +168,9 @@ impl Kind {
                 | Kind::Block
                 | Kind::Detector
                 | Kind::Source(_)
+                | Kind::Daylight
+                | Kind::Target
+                | Kind::TrappedChest
         )
     }
 }
@@ -220,6 +239,14 @@ pub struct Redstone {
     pressed: HashMap<Pos, u64>,
     /// Comparateurs connus, relus de temps en temps (contenu des coffres derrière eux)
     comparators: HashSet<Pos>,
+    /// Cibles touchées : (signal, fin)
+    targets: HashMap<Pos, (u8, u64)>,
+    /// Coffres piégés ouverts : nombre de joueurs qui regardent dedans
+    viewers: HashMap<Pos, u8>,
+    /// Fils de déclenchement foulés : dernière fois que quelque chose y était
+    strings: HashMap<Pos, u64>,
+    /// Crochets connus, revus de temps en temps (un fil cassé loin d'eux)
+    hooks: HashSet<Pos>,
     changed: Vec<(i32, i32, i32, u32)>,
     actions: Vec<Action>,
 }
@@ -243,6 +270,10 @@ impl Redstone {
             burnt: HashMap::new(),
             pressed: HashMap::new(),
             comparators: HashSet::new(),
+            targets: HashMap::new(),
+            viewers: HashMap::new(),
+            strings: HashMap::new(),
+            hooks: HashSet::new(),
             changed: Vec::new(),
             actions: Vec::new(),
         }
@@ -293,6 +324,17 @@ impl Redstone {
                 }
             }
         }
+        // Les crochets revoient leur fil (un fil cassé loin d'eux ne les prévient pas)
+        if now % 10 == 3 && !self.hooks.is_empty() {
+            let list: Vec<Pos> = self.hooks.iter().copied().collect();
+            for p in list {
+                if self.info(data, world.get(p.0, p.1, p.2)).kind == Kind::Hook {
+                    self.enqueue(p);
+                } else {
+                    self.hooks.remove(&p);
+                }
+            }
+        }
         let mut done = 0;
         // Ce qui était programmé pour maintenant
         while let Some((&due, _)) = self.planned.iter().next() {
@@ -320,7 +362,7 @@ impl Redstone {
         let mut on: HashMap<Pos, (u32, u32)> = HashMap::new();
         for &(p, living) in feet {
             let s = world.get(p.0, p.1, p.2);
-            if let Kind::Plate(_) | Kind::Detector = self.info(data, s).kind {
+            if let Kind::Plate(_) | Kind::Detector | Kind::Tripwire = self.info(data, s).kind {
                 let e = on.entry(p).or_default();
                 e.0 += 1;
                 e.1 += living as u32;
@@ -328,6 +370,17 @@ impl Redstone {
         }
         for (p, (all, living)) in &on {
             let s = world.get(p.0, p.1, p.2);
+            // Fil de déclenchement : n'importe quoi dessus
+            if self.info(data, s).kind == Kind::Tripwire {
+                self.strings.insert(*p, now);
+                if data.prop(s, "powered_bit") != Some(Prop::Int(1)) {
+                    if let Some(next) = data.with_props(s, &[("powered_bit", Prop::Int(1))]) {
+                        self.set(world, data, now, *p, next);
+                        self.wake_hooks(world, data, *p);
+                    }
+                }
+                continue;
+            }
             // Rail détecteur : un wagonnet dessus
             if self.info(data, s).kind == Kind::Detector {
                 self.pressed.insert(*p, now);
@@ -375,6 +428,23 @@ impl Redstone {
             })
             .map(|(p, _)| p)
             .collect();
+        // Fils de déclenchement : relâchés dix ticks après
+        let loose: Vec<Pos> = self
+            .strings
+            .iter()
+            .filter(|(p, t)| !on.contains_key(*p) && now >= *t + 10)
+            .map(|(p, _)| *p)
+            .collect();
+        for p in loose {
+            self.strings.remove(&p);
+            let s = world.get(p.0, p.1, p.2);
+            if self.info(data, s).kind == Kind::Tripwire {
+                if let Some(next) = data.with_props(s, &[("powered_bit", Prop::Int(0))]) {
+                    self.set(world, data, now, p, next);
+                }
+                self.wake_hooks(world, data, p);
+            }
+        }
         for p in gone {
             self.pressed.remove(&p);
             let s = world.get(p.0, p.1, p.2);
@@ -393,7 +463,158 @@ impl Redstone {
 
     /// Plaques enfoncées en ce moment (pour savoir s'il faut relever les entités).
     pub fn plates_pressed(&self) -> bool {
-        !self.pressed.is_empty()
+        !self.pressed.is_empty() || !self.strings.is_empty()
+    }
+
+    /// Capteur de lumière : le serveur lui donne le signal que voit son ciel. Vrai s'il a
+    /// changé.
+    pub fn set_daylight(
+        &mut self,
+        world: &mut World,
+        data: &GameData,
+        now: u64,
+        pos: Pos,
+        level: u8,
+    ) -> bool {
+        let s = world.get(pos.0, pos.1, pos.2);
+        if self.info(data, s).kind != Kind::Daylight || signal(data, s) == level.min(15) {
+            return false;
+        }
+        match data.with_props(s, &[("redstone_signal", Prop::Int(level.min(15) as i32))]) {
+            Some(next) => {
+                self.set(world, data, now, pos, next);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Un projectile touche une cible : signal `level` (1 à 15) pendant `ticks`.
+    pub fn hit_target(
+        &mut self,
+        world: &World,
+        data: &GameData,
+        now: u64,
+        pos: Pos,
+        level: u8,
+        ticks: u64,
+    ) {
+        if self.kind_at(world, data, pos) != Kind::Target || self.targets.len() >= MAX_PENDING {
+            return;
+        }
+        let until = now + ticks.max(1);
+        let before = self.targets.insert(pos, (level.clamp(1, 15), until));
+        if before.map(|b| b.0) != Some(level.clamp(1, 15)) {
+            self.solved.clear();
+            self.notify(world, data, now, pos);
+        }
+        // (la file programmée ne garde qu'une échéance par bloc : la cible se relit à chaque
+        // échéance passée tant qu'elle n'est pas éteinte)
+        self.planned_set.remove(&pos);
+        self.plan(until, pos);
+    }
+
+    /// Coffre piégé : `count` joueurs regardent dedans (0 : refermé).
+    pub fn set_viewers(&mut self, world: &World, data: &GameData, now: u64, pos: Pos, count: u8) {
+        let before = self.viewers.get(&pos).copied().unwrap_or(0);
+        let count = count.min(15);
+        if before == count {
+            return;
+        }
+        if count == 0 {
+            self.viewers.remove(&pos);
+        } else if self.viewers.len() < MAX_PENDING {
+            self.viewers.insert(pos, count);
+        }
+        self.solved.clear();
+        self.notify(world, data, now, pos);
+    }
+
+    /// Coffres piégés qui émettent en ce moment.
+    pub fn viewed_chests(&self) -> Vec<Pos> {
+        self.viewers.keys().copied().collect()
+    }
+
+    /// Signal d'une cible touchée (0 sinon).
+    fn target_level(&self, p: Pos) -> u8 {
+        self.targets.get(&p).map(|t| t.0).unwrap_or(0)
+    }
+
+    /// Un fil a changé : les crochets au bout de sa ligne (dans les quatre directions)
+    /// revoient leur état.
+    fn wake_hooks(&mut self, w: &World, data: &GameData, p: Pos) {
+        for f in SIDES {
+            let mut q = p;
+            for _ in 0..=MAX_STRING {
+                q = step(q, f);
+                match self.kind_at(w, data, q) {
+                    Kind::Tripwire => continue,
+                    Kind::Hook => self.enqueue(q),
+                    _ => {}
+                }
+                break;
+            }
+        }
+    }
+
+    /// Un crochet revoit son fil : tendu jusqu'à un crochet en face (fil accroché), et
+    /// foulé (crochets alimentés).
+    fn hook_update(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, s: u32) {
+        self.hooks.insert(p);
+        let Some(f) = hook_facing(data, s) else {
+            return;
+        };
+        let mut wires = Vec::new();
+        let mut partner = None;
+        let mut q = p;
+        for _ in 0..=MAX_STRING {
+            q = step(q, f);
+            let qs = w.get(q.0, q.1, q.2);
+            match self.info(data, qs).kind {
+                Kind::Tripwire => wires.push(q),
+                Kind::Hook if hook_facing(data, qs) == Some(opposite(f)) => {
+                    partner = Some(q);
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let attached = partner.is_some() && !wires.is_empty();
+        let powered = attached
+            && wires.iter().any(|q| {
+                let qs = w.get(q.0, q.1, q.2);
+                data.prop(qs, "powered_bit") == Some(Prop::Int(1))
+                    && data.prop(qs, "disarmed_bit") != Some(Prop::Int(1))
+            });
+        let mut ends = vec![p];
+        ends.extend(partner);
+        for e in ends {
+            let es = w.get(e.0, e.1, e.2);
+            if let Some(next) = data.with_props(
+                es,
+                &[
+                    ("attached_bit", Prop::Int(attached as i32)),
+                    ("powered_bit", Prop::Int(powered as i32)),
+                ],
+            ) {
+                if next != es {
+                    self.set(w, data, now, e, next);
+                    if e != p {
+                        self.hooks.insert(e);
+                    }
+                }
+            }
+        }
+        if attached {
+            for q in wires {
+                let qs = w.get(q.0, q.1, q.2);
+                if data.prop(qs, "attached_bit") != Some(Prop::Int(1)) {
+                    if let Some(next) = data.with_props(qs, &[("attached_bit", Prop::Int(1))]) {
+                        self.set(w, data, now, q, next);
+                    }
+                }
+            }
+        }
     }
 
     /// Signal d'un bloc alimenté (pour les entonnoirs verrouillés, les plugins, les tests) :
@@ -464,6 +685,18 @@ impl Redstone {
             Kind::Detector => {
                 let on = data.prop(s, "rail_data_bit") == Some(Prop::Int(1));
                 (15 * on as u8, f == DOWN && on, false)
+            }
+            Kind::Daylight => (signal(data, s), false, false),
+            Kind::Target => (self.target_level(p), false, false),
+            Kind::TrappedChest => {
+                let n = self.viewers.get(&p).copied().unwrap_or(0);
+                (n, f == DOWN && n > 0, false)
+            }
+            Kind::Hook => {
+                if data.prop(s, "powered_bit") != Some(Prop::Int(1)) {
+                    return (0, false, false);
+                }
+                (15, Some(f) == hook_facing(data, s).map(opposite), false)
             }
             Kind::Repeater => {
                 if powered_name(data, s) && Some(f) == diode_output(data, s) {
@@ -564,6 +797,10 @@ impl Redstone {
             | Kind::Block
             | Kind::Source(_)
             | Kind::Plugin
+            | Kind::Daylight
+            | Kind::Target
+            | Kind::TrappedChest
+            | Kind::Hook
             | Kind::Comparator => return true,
             Kind::Repeater => {
                 return diode_output(data, s)
@@ -855,6 +1092,8 @@ impl Redstone {
                 }
             }
             Kind::Piston(sticky) => self.piston(w, data, now, p, s, sticky),
+            Kind::Hook => self.hook_update(w, data, now, p, s),
+            Kind::Tripwire => self.wake_hooks(w, data, p),
             Kind::Plugin => {
                 let level = self.power_at(w, data, p);
                 let before = self.plugin_levels.get(&p).copied().unwrap_or(0);
@@ -987,6 +1226,17 @@ impl Redstone {
                 }
             }
             Kind::Wire => self.solve_wires(w, data, now, p),
+            Kind::Target => {
+                if let Some(&(_, until)) = self.targets.get(&p) {
+                    if until <= now {
+                        self.targets.remove(&p);
+                        self.solved.clear();
+                        self.notify(w, data, now, p);
+                    } else {
+                        self.plan(until, p);
+                    }
+                }
+            }
             _ => self.update(w, data, now, p),
         }
     }
@@ -1311,6 +1561,11 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         "observer" => Kind::Observer,
         "golden_rail" | "powered_rail" | "activator_rail" => Kind::Rail,
         "detector_rail" => Kind::Detector,
+        "daylight_detector" | "daylight_detector_inverted" => Kind::Daylight,
+        "target" => Kind::Target,
+        "trapped_chest" => Kind::TrappedChest,
+        "tripwire_hook" => Kind::Hook,
+        "trip_wire" | "tripwire" => Kind::Tripwire,
         "light_weighted_pressure_plate" => Kind::Plate(Plate::Light),
         "heavy_weighted_pressure_plate" => Kind::Plate(Plate::Heavy),
         "stone_pressure_plate" | "polished_blackstone_pressure_plate" => Kind::Plate(Plate::Mobs),
@@ -1428,6 +1683,18 @@ fn torch_support(data: &GameData, s: u32) -> Option<usize> {
     }
 }
 
+/// Côté vers lequel regarde un crochet (`direction` : 0 sud, 1 ouest, 2 nord, 3 est) : celui
+/// où part son fil. Son support est à l'opposé.
+fn hook_facing(data: &GameData, s: u32) -> Option<usize> {
+    match data.prop(s, "direction") {
+        Some(Prop::Int(0)) => Some(SOUTH),
+        Some(Prop::Int(1)) => Some(WEST),
+        Some(Prop::Int(2)) => Some(NORTH),
+        Some(Prop::Int(3)) => Some(EAST),
+        _ => None,
+    }
+}
+
 /// Côté où se trouve le bloc qui porte le levier.
 fn lever_support(data: &GameData, s: u32) -> Option<usize> {
     match data.prop(s, "lever_direction") {
@@ -1463,6 +1730,63 @@ fn diode_output(data: &GameData, s: u32) -> Option<usize> {
         Some(Prop::Str(w)) => face_of_word(&w).map(opposite),
         _ => None,
     }
+}
+
+/// Signal d'un capteur de lumière, comme dans le jeu : la lumière du ciel qui lui parvient
+/// (`sky`, 0 à 15), moins l'assombrissement de l'heure et de la pluie, pondérée par la
+/// hauteur du soleil ; inversé, 15 moins ce qui reste.
+pub fn daylight_signal(sky: u8, time: i64, rain: f32, thunder: f32, inverted: bool) -> u8 {
+    use std::f32::consts::PI;
+    // Angle du soleil (0 à midi… comme `getTimeOfDay` du jeu)
+    let d = ((time.rem_euclid(24_000)) as f32 / 24_000.0 - 0.25).rem_euclid(1.0);
+    let e = 0.5 - (d * PI).cos() / 2.0;
+    let angle = (d * 2.0 + e) / 3.0;
+    // Assombrissement du ciel, de 0 (plein jour) à 11 (nuit)
+    let mut light = 1.0 - ((angle * PI * 2.0).cos() * 2.0 + 0.5).clamp(0.0, 1.0);
+    light = 1.0 - light;
+    light *= 1.0 - rain * 5.0 / 16.0;
+    light *= 1.0 - thunder * 5.0 / 16.0;
+    let darken = ((1.0 - light) * 11.0) as i32;
+    let mut level = sky as i32 - darken;
+    if inverted {
+        level = 15 - level;
+    } else if level > 0 {
+        let mut sun = angle * PI * 2.0;
+        let toward = if sun < PI { 0.0 } else { PI * 2.0 };
+        sun += (toward - sun) * 0.2;
+        level = (level as f32 * sun.cos()).round() as i32;
+    }
+    level.clamp(0, 15) as u8
+}
+
+/// Signal d'une cible touchée en `hit` (position dans le bloc, de 0 à 1 sur chaque axe) par
+/// un projectile venu à la vitesse `vel` : 15 au centre de la face, 1 sur le bord.
+pub fn target_signal(hit: (f32, f32, f32), vel: (f32, f32, f32)) -> u8 {
+    let h = [
+        hit.0.clamp(0.0, 1.0),
+        hit.1.clamp(0.0, 1.0),
+        hit.2.clamp(0.0, 1.0),
+    ];
+    let v = [vel.0, vel.1, vel.2];
+    // Face d'entrée : l'axe où le projectile est entré le plus récemment
+    let mut axis = 0;
+    let mut best = f32::MAX;
+    for i in 0..3 {
+        if v[i].abs() < 1e-4 {
+            continue;
+        }
+        let depth = if v[i] > 0.0 { h[i] } else { 1.0 - h[i] };
+        let t = depth / v[i].abs();
+        if t < best {
+            best = t;
+            axis = i;
+        }
+    }
+    let off = (0..3)
+        .filter(|i| *i != axis)
+        .map(|i| (h[i] - 0.5).abs())
+        .fold(0.0f32, f32::max);
+    (15.0 * ((0.5 - off) / 0.5).clamp(0.0, 1.0)).ceil().max(1.0) as u8
 }
 
 /// Signal qu'un comparateur lit d'un conteneur : 0 s'il est vide, puis de 1 à 15 selon son
@@ -2371,5 +2695,184 @@ mod tests {
         );
         run(&mut w, &mut r, &d, &mut t, 4);
         assert_eq!(sig(&w, &d, (2, Y, 0)), 1);
+    }
+
+    #[test]
+    fn a_daylight_detector_follows_what_the_server_says() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:daylight_detector",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:redstone_lamp",
+        );
+        assert!(r.set_daylight(&mut w, &d, t, (0, Y, 0), 12));
+        run(&mut w, &mut r, &d, &mut t, 1);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 12);
+        assert_eq!(name(&w, &d, (2, Y, 0)), "lit_redstone_lamp");
+        assert!(!r.set_daylight(&mut w, &d, t, (0, Y, 0), 12));
+        r.set_daylight(&mut w, &d, t, (0, Y, 0), 0);
+        run(&mut w, &mut r, &d, &mut t, 6);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 0);
+        assert_eq!(name(&w, &d, (2, Y, 0)), "redstone_lamp");
+    }
+
+    #[test]
+    fn a_target_gives_a_short_pulse() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:target");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        r.hit_target(&w, &d, t, (0, Y, 0), 9, 8);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 9);
+        run(&mut w, &mut r, &d, &mut t, 10);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 0);
+    }
+
+    #[test]
+    fn a_trapped_chest_counts_its_viewers() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:trapped_chest",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        r.set_viewers(&w, &d, t, (0, Y, 0), 2);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 2);
+        r.set_viewers(&w, &d, t, (0, Y, 0), 0);
+        run(&mut w, &mut r, &d, &mut t, 1);
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 0);
+    }
+
+    #[test]
+    fn a_tripwire_powers_both_hooks_while_trodden() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        // Crochet à l'ouest tourné vers l'est (3), crochet à l'est tourné vers l'ouest (1)
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:tripwire_hook[direction=3]",
+        );
+        for x in 1..=4 {
+            put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:trip_wire");
+        }
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (5, Y, 0),
+            "minecraft:tripwire_hook[direction=1]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y + 1, 0),
+            "minecraft:redstone_lamp",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y + 1, 0),
+            "minecraft:redstone_lamp",
+        );
+        run(&mut w, &mut r, &d, &mut t, 2);
+        let hook = |w: &World, x: i32, k: &str| d.prop(w.get(x, Y, 0), k);
+        assert_eq!(hook(&w, 0, "attached_bit"), Some(Prop::Int(1)));
+        assert_eq!(hook(&w, 5, "attached_bit"), Some(Prop::Int(1)));
+        assert_eq!(hook(&w, 2, "attached_bit"), Some(Prop::Int(1)));
+        assert_eq!(hook(&w, 0, "powered_bit"), Some(Prop::Int(0)));
+        // Quelqu'un marche sur le fil
+        r.step_on(&mut w, &d, t, &[((3, Y, 0), true)]);
+        run(&mut w, &mut r, &d, &mut t, 2);
+        assert_eq!(hook(&w, 0, "powered_bit"), Some(Prop::Int(1)));
+        assert_eq!(hook(&w, 5, "powered_bit"), Some(Prop::Int(1)));
+        assert_eq!(name(&w, &d, (0, Y + 1, 0)), "lit_redstone_lamp");
+        // Il s'en va : relâché dix ticks après
+        for _ in 0..14 {
+            r.step_on(&mut w, &d, t, &[]);
+            run(&mut w, &mut r, &d, &mut t, 1);
+        }
+        assert_eq!(hook(&w, 0, "powered_bit"), Some(Prop::Int(0)));
+        // Fil coupé : les crochets se décrochent
+        w.set(2, Y, 0, w.air);
+        r.block_changed((2, Y, 0));
+        run(&mut w, &mut r, &d, &mut t, 12);
+        assert_eq!(hook(&w, 0, "attached_bit"), Some(Prop::Int(0)));
+        assert_eq!(hook(&w, 5, "attached_bit"), Some(Prop::Int(0)));
+    }
+
+    #[test]
+    fn daylight_and_target_signals_follow_the_game() {
+        // Midi, plein ciel : 15 ; minuit : 0 ; inversé la nuit : 11 (comme dans le jeu)
+        assert_eq!(daylight_signal(15, 6000, 0.0, 0.0, false), 15);
+        assert_eq!(daylight_signal(15, 18000, 0.0, 0.0, false), 0);
+        assert_eq!(daylight_signal(15, 18000, 0.0, 0.0, true), 11);
+        assert_eq!(daylight_signal(15, 6000, 0.0, 0.0, true), 0);
+        // Sous la pluie, un peu moins ; à l'ombre, moins encore
+        assert!(daylight_signal(15, 6000, 1.0, 1.0, false) < 15);
+        assert!(daylight_signal(8, 6000, 0.0, 0.0, false) <= 8);
+        // Le soir, moins qu'à midi
+        assert!(daylight_signal(15, 11500, 0.0, 0.0, false) < 15);
+        // Cible : au centre 15, au bord 1
+        assert_eq!(target_signal((0.0, 0.5, 0.5), (1.0, 0.0, 0.0)), 15);
+        assert_eq!(target_signal((0.0, 0.99, 0.5), (1.0, 0.0, 0.0)), 1);
+        assert_eq!(target_signal((0.5, 1.0, 0.75), (0.0, -1.0, 0.0)), 8);
     }
 }

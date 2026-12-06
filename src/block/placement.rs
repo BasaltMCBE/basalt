@@ -249,6 +249,16 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
                 };
                 changes.push(("direction", Prop::Int(v)));
             }
+            // Crochet : accroché à la face cliquée, tourné vers l'extérieur (le fil part de là)
+            "direction" if short == "tripwire_hook" && p.face >= 2 => {
+                let v = match p.face {
+                    SOUTH => 0,
+                    WEST => 1,
+                    NORTH => 2,
+                    _ => 3,
+                };
+                changes.push(("direction", Prop::Int(v)));
+            }
             // Autres blocs à « direction » (0 sud, 1 ouest, 2 nord, 3 est) : face au joueur
             "direction" => {
                 let v = match opposite(looks) {

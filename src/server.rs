@@ -2,6 +2,7 @@
 
 mod actors;
 mod api;
+mod archaeology;
 mod beacon;
 mod block_use;
 mod boats;
@@ -1030,6 +1031,9 @@ pub struct Server {
     beacons_dirty: bool,
     /// Cartes remplies : numéro -> centre
     maps: HashMap<i64, maps::MapInfo>,
+    /// Carte agrandie à l'établi, proposée par la dernière vérification de fabrication :
+    /// (ancienne carte, nouvelle), enregistrée si la fabrication passe
+    zoom_offer: std::cell::Cell<Option<(i64, i64)>>,
     /// Dessin gardé des cartes verrouillées
     map_locked: HashMap<i64, Vec<u32>>,
     maps_dirty: bool,
@@ -1046,6 +1050,17 @@ pub struct Server {
     rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
+    /// Joueurs qui passent le pinceau sur un bloc suspect
+    brushing: HashMap<SocketAddr, archaeology::Brushing>,
+    /// Coffres-forts : les joueurs déjà servis (`vaults.txt`)
+    vaults: HashMap<(i32, i32, i32), Vec<String>>,
+    vaults_dirty: bool,
+    /// Coffres marqués par `monde:setLootTable`, remplis à leur première ouverture
+    /// (`loot_chests.txt`)
+    loot_chests: HashMap<(i32, i32, i32), crate::world::structures::Loot>,
+    loot_chests_dirty: bool,
+    /// Coffres-forts ouverts : les objets qui restent à sortir, et quand sort le prochain
+    vault_ejects: Vec<((i32, i32, i32), Vec<inventory::ItemStack>, u64)>,
     /// Le bouchon de chaque pêcheur
     hooks: HashMap<SocketAddr, fishing::Hook>,
     /// Coffres doubles : chaque moitié → (x, z) de l'autre
@@ -1631,6 +1646,7 @@ impl Server {
             beacons: HashMap::new(),
             beacons_dirty: false,
             maps: HashMap::new(),
+            zoom_offer: std::cell::Cell::new(None),
             map_locked: HashMap::new(),
             maps_dirty: false,
             bundles: HashMap::new(),
@@ -1641,6 +1657,12 @@ impl Server {
             crafters_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
+            brushing: HashMap::new(),
+            vaults: HashMap::new(),
+            vaults_dirty: false,
+            loot_chests: HashMap::new(),
+            loot_chests_dirty: false,
+            vault_ejects: Vec::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
             menus: HashMap::new(),
@@ -3947,6 +3969,20 @@ impl Server {
                 }
                 Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
                     self.plugin_trade_action(&plugin, &job, &op, &value)
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "trim" => {
+                    let (item, color) = value.split_once('\t').unwrap_or((&value, "f"));
+                    let ok = match op.as_str() {
+                        "pattern" => crate::item::trim::plugin::add_pattern(&name, item),
+                        "material" => crate::item::trim::plugin::add_material(&name, item, color),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.trims : « {} » refusé (nom du jeu, ou plus de place : 13 motifs et 20 matières de plugins au plus)", plugin, name);
+                    }
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "loot" => {
+                    self.plugin_loot_action(&plugin, &name, &op, &value)
                 }
                 Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
                     self.plugin_recipe_action(&plugin, &id, &op, &value)
@@ -10914,6 +10950,12 @@ impl Server {
                     self.beacon_paid(addr, primary, secondary);
                 }
             }
+            // Carte agrandie à l'établi : la nouvelle carte est enregistrée
+            if let Some((old, fresh)) = self.zoom_offer.take() {
+                if outcome.is_some() && craft.is_some() {
+                    self.zoom_map(addr, old, fresh);
+                }
+            }
             if outcome.is_some() {
                 self.store_block_view(addr);
                 self.sync_block_viewers(addr);
@@ -11395,6 +11437,53 @@ impl Server {
                 }
             }
         }
+        // Agrandir une carte : une carte remplie au centre, huit papiers autour (échelle
+        // suivante, jusqu'à 1:16 ; pas une carte verrouillée)
+        if output == "minecraft:filled_map" {
+            let map = data.item("minecraft:filled_map").map(|i| i.id);
+            let paper = data.item("minecraft:paper").map(|i| i.id);
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let models: Vec<&(usize, inventory::ItemStack)> =
+                filled.iter().filter(|(_, s)| Some(s.id) == map).collect();
+            let papers = filled.iter().filter(|(_, s)| Some(s.id) == paper).count();
+            if let [model] = models.as_slice() {
+                let old = crate::item::label::map(model.1.label);
+                let info = old.and_then(|o| self.maps.get(&o).copied());
+                if let (Some(old), Some(info)) = (old, info) {
+                    if papers == 8
+                        && filled.len() == 9
+                        && info.scale < 4
+                        && !self.map_locked.contains_key(&old)
+                        && request.created_count == 1
+                        && Self::craft_times(request) == 1
+                    {
+                        let fresh = self.maps.keys().max().copied().unwrap_or(0) + 1;
+                        self.zoom_offer.set(Some((old, fresh)));
+                        let result = inventory::ItemStack {
+                            count: 1,
+                            net_id: 0,
+                            label: crate::item::label::with_map(model.1.label, fresh),
+                            ..model.1
+                        };
+                        return Some(crate::data::Craft {
+                            times: 1,
+                            consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(),
+                            result: Some(result),
+                        });
+                    }
+                }
+            }
+        }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
         data.recipes.check(
             &grid,
@@ -11749,6 +11838,10 @@ impl Server {
             // vide, d'où une armure visible mais qui ne protégeait pas.)
             _ => return self.equip_held(addr),
         };
+        // Coffre marqué par un plugin (`monde:setLootTable`) : il tire sa table
+        if self.loot_chests.contains_key(&pos) {
+            self.fill_marked_chest(pos);
+        }
         // Un bloc posé avant cette version n'a pas encore ses données : on les crée au premier clic
         if let Some(kind) = kind {
             if self.world.tiles.get(pos).is_none() {
@@ -11785,16 +11878,19 @@ impl Server {
         pos: (i32, i32, i32),
     ) {
         let seed = self.world.generator().seed;
-        let mut items: Vec<(usize, crate::item::ItemStack)> =
-            crate::world::structures::loot(loot, seed, pos)
-                .into_iter()
-                .filter_map(|(slot, name, count)| {
-                    Some((
-                        slot,
-                        crate::item::ItemStack::new(self.item_id(name)?, count, 0),
-                    ))
-                })
-                .collect();
+        let mut items: Vec<(usize, crate::item::ItemStack)> = self
+            .loot_lines(loot, seed, pos)
+            .into_iter()
+            .filter_map(|(slot, name, count, meta)| {
+                Some((
+                    slot,
+                    crate::item::ItemStack {
+                        meta,
+                        ..crate::item::ItemStack::new(self.item_id(&name)?, count, 0)
+                    },
+                ))
+            })
+            .collect();
         // Les plugins voient le butin avant qu'il soit rangé : ils peuvent le changer, ou
         // laisser le coffre vide (LootGenerateEvent annulé)
         if self.plugins.listens("LootGenerateEvent") {
@@ -15146,6 +15242,7 @@ impl Server {
                     if let Some(u) = block_use {
                         if u.action == 0 {
                             self.brush_block(&addr);
+                            self.brush_at(&addr, u.pos);
                             // Herbe cliquée : comme dans le jeu, le bloc posé la remplace (au
                             // lieu de se mettre devant, où le jeu ne l'attend pas : il
                             // dessinait alors un second bloc que lui seul voyait)
@@ -15762,6 +15859,8 @@ impl Server {
                 crate::block::custom::clear_behaviours();
                 crate::data::plugin_recipes::clear();
                 mobs::plugin_trades::clear_all();
+                crate::world::structures::plugin_loot::clear_all();
+                crate::item::trim::plugin::clear_all();
                 crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
@@ -16047,10 +16146,15 @@ impl Server {
         for body in bedrock::actor_properties_more() {
             list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
         }
-        // Recettes et ornements d'armure, tels que le serveur officiel les envoie
+        // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
+        // motifs et matières ajoutés par les plugins)
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
-                list.push((id, None));
+                let extended = (id == 302)
+                    .then(|| self.captured(addr, id))
+                    .flatten()
+                    .and_then(|b| crate::item::trim::plugin::extend_trim_data(&b));
+                list.push((id, extended));
             }
         }
         for (packet, body) in list {
@@ -16535,6 +16639,8 @@ impl Server {
             self.save_maps();
             self.save_bundles();
             self.save_lodestones();
+            self.save_vaults();
+            self.save_loot_chests();
             self.save_crafters();
         }
         if self.world.db_store().is_none() {
@@ -16833,6 +16939,8 @@ impl Server {
         self.load_maps();
         self.load_bundles();
         self.load_lodestones();
+        self.load_vaults();
+        self.load_loot_chests();
         self.load_crafters();
         self.load_pairs();
         self.load_weather();
@@ -16859,6 +16967,8 @@ impl Server {
         }
         self.portals_tick();
         self.using_tick();
+        self.brushing_tick();
+        self.vaults_tick();
         self.watch_memory();
         // Les jeux qui ne suivent plus, d'après les fils du réseau
         if self.tick.is_multiple_of(4) {

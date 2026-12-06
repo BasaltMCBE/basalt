@@ -217,8 +217,10 @@ Ses chunks enregistrés sont servis tels quels ; au-delà, le terrain est géné
   le vide ; l'ancien fond de bedrock laisse place au terrain généré. Un chunk réécrit par
   Basalt passe au format d'aujourd'hui ;
 - les sous-chunks de plus de 256 blocs différents sont lus sans perte ;
-- les mondes enregistrés avant la 1.2.13 du jeu (2018, blocs par numéros) ne sont pas
-  lus : ouvrez-les une fois dans le jeu, qui les convertit ;
+- les mondes enregistrés avant la 1.2.13 du jeu (2018, blocs par numéros), et même ceux
+  d'avant la 1.0 (chunks « LegacyTerrain » de 128 de haut), sont lus : chaque numéro et sa
+  variante deviennent le bloc d'aujourd'hui (table de PocketMine-MP/BedrockData). Leurs
+  biomes ne sont pas repris (ceux du terrain généré les remplacent) ;
 - les blocs renommés depuis (laine, béton, planches par couleur ou par bois…) sont
   reconnus ; ceux que cette version ne connaît pas deviennent de l'air, et la console les
   nomme ;
