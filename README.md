@@ -74,7 +74,7 @@ fait tout seul. Détails dans [docs/RESEAU.md](docs/RESEAU.md#versions-du-jeu-ac
 | **Inventaire** | armure, seconde main, menu créatif, fabrication et cuisson vérifiées par le serveur, enchantements, enclume, alambic, sacs, livres écrits, cartes, objets au sol |
 | **Créatures** | près de 90 : animaux à élever, montures et compagnons, monstres qui apparaissent dans le noir, villageois avec métiers et échanges, patrouilles et raids, créatures du Nether et de l'End, Wither et Ender Dragon ; wagonnets, bateaux, porte-armures |
 | **Commandes** | `/tp`, `/gamemode`, `/give`, `/summon`, `/setblock`, `/fill`, `/locate`, `/time`, `/weather`, `/effect`, modération, chat en couleur |
-| **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; aucun plugin installé par défaut, Archipel, EasyEdit et MultiWorld en exemples |
+| **Plugins Lua** | événements à la PocketMine, commandes, permissions, inventaires, formulaires (menus en grille ou en liste redessinés par un pack), accès aux mondes, personnages non joueurs, objets, blocs et créatures sur mesure, projectiles, générateurs de terrain ; aucun plugin installé par défaut, Archipel, EasyEdit, MultiWorld et Area (zones protégées) en exemples |
 | **Administration** | console, opérateurs, liste blanche, `status` et `timings`, API de gestion à distance |
 
 Ce qui reste à faire avant la 1.0 est suivi dans la [feuille de route](docs/ROADMAP.md).

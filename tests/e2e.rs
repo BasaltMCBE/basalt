@@ -9443,3 +9443,115 @@ server.command("lire", "", function(a) server.broadcast("bloc " .. server.getWor
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Le plugin d'exemple Area : zones sphère et cuboïde, flags d'interaction, d'entrée et de
+/// pistons, sélection à la baguette.
+#[test]
+fn area_protects_zones_with_flags() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-area-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join("plugins")
+        .join("Area");
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                copy_tree(&path, &to.join(entry.file_name()));
+            } else {
+                std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    copy_tree(&source, &dir.join("Area"));
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(dir.join("deplacements-libres"), "").unwrap();
+    write_plugin(
+        &dir,
+        "aide",
+        r#"
+server.command("poser", "", function(a) server.getWorld():setBlock(tonumber(a[1]), tonumber(a[2]), tonumber(a[3]), a[4]) end)
+server.command("lire", "", function(a) server.broadcast("bloc " .. server.getWorld():getBlock(tonumber(a[1]), tonumber(a[2]), tonumber(a[3])):getName()) end)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(1000));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+        // (8 commandes au plus par 5 secondes et par joueur)
+        std::thread::sleep(Duration::from_millis(650));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    // Clic droit sur le bloc (1, -59, 1), relevé avec le vrai jeu (voir le test du coffre)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    // Une sphère autour du joueur ; l'opérateur coupe son passe-droit pour l'essayer
+    command(&mut steve, "/area sphere spawn 6");
+    expect_text(&mut steve, "Zone spawn cr");
+    command(&mut steve, "/area contourner");
+    expect_text(&mut steve, "Passe-droit coup");
+    // Un levier dans la zone : l'interaction est refusée
+    command(&mut steve, "/setblock 1 -59 1 lever");
+    steve.wait_for(21);
+    steve.game(30, &click, Some(0xff));
+    expect_text(&mut steve, "spawn (interaction)");
+    // Un cuboïde où l'on n'entre pas : le joueur est arrêté à sa bordure
+    command(&mut steve, "/area cuboide mur 10 -64 -5 20 10 5");
+    expect_text(&mut steve, "Zone mur cr");
+    command(&mut steve, "/area flag mur entree off");
+    expect_text(&mut steve, "entree");
+    steve.walk_to(12.5, 0.5);
+    expect_text(&mut steve, "mur (entree)");
+    // Un piston du dehors ne pousse pas de bloc dans une zone ; permis, il pousse
+    command(&mut steve, "/area cuboide boite 5 -60 0 6 -60 0");
+    expect_text(&mut steve, "Zone boite cr");
+    command(
+        &mut steve,
+        "/poser 3 -60 0 minecraft:piston[facing_direction=4]",
+    );
+    command(&mut steve, "/poser 4 -60 0 minecraft:stone");
+    command(&mut steve, "/poser 2 -60 0 minecraft:redstone_block");
+    std::thread::sleep(Duration::from_millis(500));
+    command(&mut steve, "/lire 4 -60 0");
+    expect_text(&mut steve, "bloc minecraft:stone");
+    command(&mut steve, "/area flag boite pistons on");
+    command(&mut steve, "/poser 2 -60 0 minecraft:air");
+    command(&mut steve, "/poser 2 -60 0 minecraft:redstone_block");
+    command(&mut steve, "/lire 4 -60 0");
+    expect_text(&mut steve, "bloc minecraft:piston_arm_collision");
+    // Les zones sont enregistrées
+    command(&mut steve, "/area liste");
+    expect_text(&mut steve, "Zones (3)");
+    let saved = std::fs::read_to_string(dir.join("plugin_data/Area/zones.data")).unwrap();
+    assert!(saved.contains("boite") && saved.contains("mur"));
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
