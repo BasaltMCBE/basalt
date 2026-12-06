@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : événements personnalisés, comme sur PocketMine. `server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)` appelle tout de suite les écouteurs de tous les plugins (`onShopBuy`, priorités, annulation, `handleCancelled`) et rend l'événement modifié ; champs lus et changés par `getPrice()` / `setPrice(…)`. Voir « Créer ses propres événements » dans docs/PLUGINS.md.
 - **Corrigé** : la boussole tournait sans fin dans la main : le jeu reçoit maintenant le point d'apparition du monde (à l'arrivée et quand il change, `/setworldspawn`), qu'elle vise. Au Nether et dans l'End elle tourne, comme en vanilla.
 - **Modifié** : les lignes de mise au point (`debug=true` : relevés de paquets, traces, NetherNet, demandes d'inventaire…) ont leur propre niveau `DEBUG` et s'affichent en gris dans la console, pour ne plus se confondre avec les messages normaux.
 - **Corrigé** : autocomplétion des plugins dans VS Code. Le fichier `.luarc.json` (qui pointe l'extension Lua vers `docs/vscode/basalt-api.lua`) est maintenant dans les archives et posé par `get.sh` s'il manque ; la description de l'API gagne une soixantaine de fonctions qui y manquaient (inventaires de menu `server.inventory`, `server.worlds`, difficulté, `Container:first`, `item:equals`…).

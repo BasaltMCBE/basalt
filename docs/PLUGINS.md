@@ -752,6 +752,47 @@ function Eco:onPluginMessage(event)
 end
 ```
 
+### Créer ses propres événements
+
+Comme sur PocketMine, un plugin peut lancer ses propres événements. Les autres plugins (et
+lui-même) les écoutent comme ceux du jeu, avec les priorités, l'annulation et
+`handleCancelled`. `server.callEvent(nom, champs, annulable)` appelle **tout de suite** tous
+les écouteurs, par ordre de priorité, et rend l'événement tel qu'ils l'ont laissé :
+
+```lua
+-- Boutique : lance ShopBuyEvent avant de vendre
+local ev = server.callEvent("ShopBuyEvent", { player = joueur, price = 50, item = "pain" }, true)
+if ev:isCancelled() then
+  joueur:sendMessage("§cAchat refusé")
+else
+  vendre(joueur, ev:getItem(), ev:getPrice())
+end
+
+-- Promotions (un autre plugin) : écoute ShopBuyEvent comme un événement du jeu
+local Promo = {}
+function Promo:onShopBuy(event)
+  event:setPrice(event:getPrice() // 2)
+  if event:getPlayer():getName() == "Tricheur" then event:cancel() end
+end
+server.registerEvents(Promo)
+```
+
+- Le nom finit par `Event` et commence par une majuscule (64 caractères au plus). On
+  l'écoute avec `onShopBuy` (dans `registerEvents`) ou
+  `server.registerEvent("ShopBuyEvent", fonction, priorité, handleCancelled)`. Un nom du
+  jeu (`PlayerJoinEvent`…) est refusé : seul le serveur lance ceux-là ; un nom à deux lettres
+  près d'un événement du jeu aussi (`PlayerJionEvent` est pris pour une faute de frappe).
+- Les champs se lisent avec `get<Champ>` (ou `is<Champ>` pour un oui/non) et se changent
+  avec `set<Champ>` : `price` donne `getPrice()` et `setPrice(60)`. `event:get("price")`,
+  `event:set("price", 60)` et `event:getFields()` marchent aussi. `event:getSender()` dit
+  quel plugin l'a lancé.
+- Les valeurs : textes, nombres, oui/non, tables, et joueurs (rendus en objets `Player`).
+- `annulable` vaut `false` par défaut : `event:cancel()` est alors refusé.
+- Un écouteur peut lancer un autre événement de plugin (8 niveaux au plus). Un plugin qui est
+  déjà en train de tourner n'est pas rappelé par un autre plugin ; ses propres écouteurs, eux,
+  sont appelés par `callEvent` dans le plugin qui le lance, après ceux des autres plugins de
+  la même priorité.
+
 `server.dispatchCommand("give Steve diamond 3")` lance une commande comme depuis la console.
 
 ### Commandes tapées en jeu
