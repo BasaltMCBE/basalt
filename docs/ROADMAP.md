@@ -85,7 +85,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Redstone : poudre, torches, répéteurs, comparateurs, leviers, boutons, plaques de pression, observateurs, lampes, portes, TNT, rails alimentés
 - [x] Pistons et pistons collants (sans animation, sans blocs de slime ni de miel, ils ne poussent pas les blocs à données)
 - [x] Rail détecteur, accord des blocs musicaux
-- [ ] Redstone : capteur de lumière, cible, coffre piégé, crochet et fil
+- [x] Redstone : capteur de lumière (inversé d'un clic), cible, coffre piégé, crochet et fil de déclenchement
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
 - [x] Herbe qui s'étend, pousses qui deviennent des arbres
 - [x] Bambou, varech, lianes, cacao, chorus, lianes des grottes et du Nether, champignons, améthyste qui poussent ; coraux qui meurent hors de l'eau ; éponge
