@@ -132,6 +132,60 @@ pub fn with_lodestone(id: u32, handle: i32) -> u32 {
     intern(&name, &lore)
 }
 
+/// Fusée et étoile de feu d'artifice : « \u{E000}rocket vol explosion… » et
+/// « \u{E000}star explosion » (voir `item::firework`) ; le jeu reçoit « Fireworks » et
+/// « FireworksItem ».
+const ROCKET_MARK: &str = "\u{E000}rocket ";
+const STAR_MARK: &str = "\u{E000}star ";
+
+pub fn read_rocket(lore: &[String]) -> Option<crate::item::firework::Rocket> {
+    lore.iter()
+        .find_map(|l| l.strip_prefix(ROCKET_MARK))
+        .and_then(crate::item::firework::rocket_from)
+}
+
+pub fn read_star(lore: &[String]) -> Option<crate::item::firework::Explosion> {
+    lore.iter()
+        .find_map(|l| l.strip_prefix(STAR_MARK))
+        .and_then(crate::item::firework::explosion_from)
+}
+
+/// La fusée de l'objet qui porte cette étiquette.
+pub fn rocket(id: u32) -> Option<crate::item::firework::Rocket> {
+    get(id).and_then(|(_, lore)| read_rocket(&lore))
+}
+
+/// L'étoile de l'objet qui porte cette étiquette.
+pub fn star(id: u32) -> Option<crate::item::firework::Explosion> {
+    get(id).and_then(|(_, lore)| read_star(&lore))
+}
+
+/// L'étiquette d'une fusée qui garde son nom et sa description.
+pub fn with_rocket(id: u32, r: &crate::item::firework::Rocket) -> u32 {
+    let (name, lore) = get(id).unwrap_or_default();
+    let mut lore = shown_lore(&lore);
+    lore.truncate(LORE_MAX - 1);
+    lore.push(format!(
+        "{}{}",
+        ROCKET_MARK,
+        crate::item::firework::rocket_text(r)
+    ));
+    intern(&name, &lore)
+}
+
+/// L'étiquette d'une étoile qui garde son nom et sa description.
+pub fn with_star(id: u32, e: &crate::item::firework::Explosion) -> u32 {
+    let (name, lore) = get(id).unwrap_or_default();
+    let mut lore = shown_lore(&lore);
+    lore.truncate(LORE_MAX - 1);
+    lore.push(format!(
+        "{}{}",
+        STAR_MARK,
+        crate::item::firework::explosion_text(e)
+    ));
+    intern(&name, &lore)
+}
+
 /// Numéro d'un sac : une ligne « \u{E000}bundle N » ; son contenu est gardé par le serveur
 /// (`bundles.txt`), le jeu reçoit « bundle_id ».
 const BUNDLE_MARK: &str = "\u{E000}bundle ";
@@ -201,6 +255,8 @@ pub fn shown_lore(lore: &[String]) -> Vec<String> {
                 && !l.starts_with(MAP_MARK)
                 && !l.starts_with(BUNDLE_MARK)
                 && !l.starts_with(LODESTONE_MARK)
+                && !l.starts_with(ROCKET_MARK)
+                && !l.starts_with(STAR_MARK)
         })
         .cloned()
         .collect()

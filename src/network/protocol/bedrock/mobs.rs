@@ -21,7 +21,12 @@ pub enum Meta {
     Pos(i32, i32, i32),
     /// Document NBT vide (un « compound » sans nom ni contenu)
     EmptyNbt,
+    /// Document NBT déjà écrit au format réseau
+    Nbt(Vec<u8>),
 }
+
+/// Données d'entité d'une fusée : « Fireworks » de l'objet (ses explosions)
+pub const META_FIREWORK_ITEM: u32 = 16;
 
 /// Données d'entité d'un projectile (crachat de lama) : ses indicateurs (collisions, sans
 /// gravité, comme le projectile du jeu), son tireur et sa petite boîte de collision.
@@ -69,7 +74,7 @@ pub fn write_metadata(w: &mut W, entries: &[(u32, Meta)]) {
             Meta::Long(_) => 7,
             Meta::Vec3(..) => 8,
             Meta::Pos(..) => 6,
-            Meta::EmptyNbt => 5,
+            Meta::EmptyNbt | Meta::Nbt(_) => 5,
         };
         // La variante répète le type (comme dans les paquets relevés)
         w.varu32(t as u32);
@@ -92,6 +97,7 @@ pub fn write_metadata(w: &mut W, entries: &[(u32, Meta)]) {
                 w.vari32(*z);
             }
             Meta::EmptyNbt => w.0.extend_from_slice(&[0x0a, 0x00, 0x00]),
+            Meta::Nbt(doc) => w.0.extend_from_slice(doc),
         }
     }
 }
