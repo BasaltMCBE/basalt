@@ -2529,11 +2529,36 @@ impl Server {
                 c.fall_peak = None;
                 // Les autres joueurs le voient à sa nouvelle place, même s'il ne bouge plus
                 c.moved_tick = self.tick + 1;
+                // Le terrain de sa nouvelle place part tout de suite, sans attendre qu'il bouge
+                Self::recenter_chunks(c, pos);
                 bedrock::teleport_player(c.protocol, c.id, pos, c.pitch, c.yaw, c.head_yaw)
             }
             None => return,
         };
         self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
+    }
+
+    /// Le joueur a changé de chunk (en marchant, ou téléporté) : les chunks de sa nouvelle zone
+    /// partent, ceux qui en sortent sont oubliés.
+    fn recenter_chunks(c: &mut Client, pos: (f32, f32, f32)) {
+        let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
+        if c.chunks_sent && center != c.center {
+            c.center = center;
+            // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
+            // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
+            // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
+            let r = c.radius;
+            c.loaded.retain(|(x, z)| {
+                (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1) <= r * r
+            });
+            let loaded = &c.loaded;
+            c.delivered.retain(|xz| loaded.contains(xz));
+            let wanted = Self::chunks_around(center, c.radius);
+            c.queue = wanted
+                .into_iter()
+                .filter(|xz| !c.loaded.contains(xz))
+                .collect();
+        }
     }
 
     /// Chunks d'un disque de rayon donné, du centre vers l'extérieur.
@@ -2792,25 +2817,7 @@ impl Server {
                             }
                         }
                     }
-                    let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
-                    if c.chunks_sent && center != c.center {
-                        c.center = center;
-                        // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
-                        // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
-                        // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
-                        let r = c.radius;
-                        c.loaded.retain(|(x, z)| {
-                            (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1)
-                                <= r * r
-                        });
-                        let loaded = &c.loaded;
-                        c.delivered.retain(|xz| loaded.contains(xz));
-                        let wanted = Self::chunks_around(center, c.radius);
-                        c.queue = wanted
-                            .into_iter()
-                            .filter(|xz| !c.loaded.contains(xz))
-                            .collect();
-                    }
+                    Self::recenter_chunks(c, pos);
                 }
             }
             None => return,

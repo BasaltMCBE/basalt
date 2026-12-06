@@ -5910,6 +5910,46 @@ end, EventPriority.HIGH)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un joueur téléporté loin reçoit le terrain de sa nouvelle place sans avoir à bouger.
+#[test]
+fn a_teleported_player_gets_chunks_without_moving() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-tploin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.command("loin", function(args, joueur) joueur:teleport(4000, -50, 0) end)
+"#;
+    write_plugin(&dir, "loin", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let text = "/loin";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    // (4000 >> 4 = chunk 250 ; le joueur ne renvoie aucun mouvement)
+    let mut far = false;
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < until && !far {
+        let (id, body) = c.recv_game(true);
+        if id == 58 {
+            let mut pos = 0;
+            let x = read_varu32(&body, &mut pos).unwrap();
+            let x = ((x >> 1) as i32) ^ -((x & 1) as i32);
+            far |= (245..=255).contains(&x);
+        }
+    }
+    assert!(far, "pas de chunk à la nouvelle place du joueur téléporté");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Une perle de l'Ender lancée part comme dans le jeu, voile l'objet une seconde, puis amène
 /// son lanceur là où elle tombe, avec le bruit de la téléportation.
 #[test]

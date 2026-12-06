@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : un joueur téléporté (commande, plugin) restait sans terrain à sa nouvelle place tant qu'il ne bougeait pas : ses chunks partent maintenant dès la téléportation.
 - **Ajouté** (plugins) : particules avec options. `spawnParticle(nom, x, y, z, { color = "#ff3030", size = 0.2, follow = joueur })` passe des variables Molang à la particule (nombres, couleurs, vecteurs) et peut l'accrocher à un joueur ou une créature ; guide « Créer sa propre particule » dans docs/PACKS.md.
 - **Ajouté** : les blocs et les créatures des événements connaissent leur monde (`bloc:getWorldName()`, `bloc:getWorld()`, `creature:getWorldName()`, `creature:getWorld()`, `getWorld()` dans `ExplosionEvent`), comme `Position::getWorld()` sur PocketMine : un plugin de protection sait où un bloc est cassé, brûle ou saute.
 - **Modifié** : `BlockPistonExtendEvent` et `BlockPistonRetractEvent` partent avant que le piston bouge, et s'annulent (le piston reste tel quel) ; `getBlocks()` et `getDirection()` donnent les blocs déplacés et leur sens.
