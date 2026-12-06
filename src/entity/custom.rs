@@ -118,7 +118,11 @@ impl SpawnRule {
                 "biomes" => {
                     r.biomes = v
                         .split(',')
-                        .map(|b| b.trim().trim_start_matches("minecraft:").to_ascii_lowercase())
+                        .map(|b| {
+                            b.trim()
+                                .trim_start_matches("minecraft:")
+                                .to_ascii_lowercase()
+                        })
                         .filter(|b| !b.is_empty())
                         .take(64)
                         .collect()

@@ -62,6 +62,14 @@ pub trait Tile {
         None
     }
 
+    /// Générateur de monstres : la créature qu'il fait naître et ses réglages.
+    fn as_spawner(&self) -> Option<&super::SpawnerTile> {
+        None
+    }
+    fn as_spawner_mut(&mut self) -> Option<&mut super::SpawnerTile> {
+        None
+    }
+
     /// Feu de camp : les aliments qui viennent de finir de cuire (retirés du bloc).
     fn take_cooked(&mut self) -> Vec<crate::item::ItemStack> {
         Vec::new()
@@ -519,6 +527,7 @@ pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
         TileType::Skull => Box::new(SkullTile::default()),
         TileType::Banner => Box::new(BannerTile::default()),
         TileType::EnderChest => Box::new(GenericTile { kind }),
+        TileType::MobSpawner => Box::new(super::spawner::SpawnerTile::default()),
         TileType::Jukebox
         | TileType::Campfire
         | TileType::FlowerPot
@@ -555,13 +564,15 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::Lectern => "Lectern",
         TileType::Noteblock => "Music",
         TileType::ItemFrame => "ItemFrame",
+        TileType::MobSpawner => "MobSpawner",
         TileType::Other => "Other",
     }
 }
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 23] = [
+    const ALL: [TileType; 24] = [
+        TileType::MobSpawner,
         TileType::Crafter,
         TileType::ItemFrame,
         TileType::Noteblock,

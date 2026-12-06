@@ -166,10 +166,13 @@ fn compile(crafts: &[Craft]) -> Recipes {
                     .collect(),
             }
         };
-        out.by_output.entry(c.output.clone()).or_default().push(Recipe {
-            shape,
-            count: c.count as u16,
-        });
+        out.by_output
+            .entry(c.output.clone())
+            .or_default()
+            .push(Recipe {
+                shape,
+                count: c.count as u16,
+            });
     }
     out
 }
@@ -181,10 +184,11 @@ pub fn add_craft(mut c: Craft) -> Result<(), String> {
         .cells
         .into_iter()
         .map(|t| {
-            t.filter(|t| !t.is_empty() && t != "minecraft:air").map(|t| match t.strip_prefix("tag:") {
-                Some(tag) => format!("tag:{}", full(tag)),
-                None => full(&t),
-            })
+            t.filter(|t| !t.is_empty() && t != "minecraft:air")
+                .map(|t| match t.strip_prefix("tag:") {
+                    Some(tag) => format!("tag:{}", full(tag)),
+                    None => full(&t),
+                })
         })
         .collect();
     c.count = c.count.clamp(1, 64);
@@ -302,7 +306,13 @@ pub fn cut_removed(output: &str) -> bool {
 }
 
 /// Ajoute (ou remplace, même nom) une recette de table de forgeron.
-pub fn add_smith(id: &str, template: &str, base: &str, addition: &str, output: &str) -> Result<(), String> {
+pub fn add_smith(
+    id: &str,
+    template: &str,
+    base: &str,
+    addition: &str,
+    output: &str,
+) -> Result<(), String> {
     let smith = Smith {
         id: id.to_string(),
         template: tagged(template),
@@ -395,7 +405,11 @@ pub fn add_smelt(input: &str, output: &str, kind: &str, xp: f32) -> Result<(), S
             Smelt {
                 output: out,
                 kind,
-                xp: if xp.is_finite() { xp.clamp(0.0, 100.0) } else { 0.0 },
+                xp: if xp.is_finite() {
+                    xp.clamp(0.0, 100.0)
+                } else {
+                    0.0
+                },
             },
         );
     });
@@ -460,7 +474,8 @@ pub fn add_brew(
 pub fn remove_brew(input: &str, reagent: &str) {
     change(|r| {
         let (input, reagent) = (full(input), full(reagent));
-        r.brews.retain(|(i, _, g), _| !(*i == input && *g == reagent));
+        r.brews
+            .retain(|(i, _, g), _| !(*i == input && *g == reagent));
         r.no_brew.insert((input, reagent));
     });
 }
@@ -637,7 +652,12 @@ fn write_ingredient(out: &mut Vec<u8>, cell: Option<&str>) {
 }
 
 /// Une recette de plugin au format du paquet ; `item` : (numéro d'objet, bloc posé).
-fn write_craft(out: &mut Vec<u8>, c: &Craft, net_id: u32, item: &dyn Fn(&str) -> Option<(i16, u32)>) -> Option<()> {
+fn write_craft(
+    out: &mut Vec<u8>,
+    c: &Craft,
+    net_id: u32,
+    item: &dyn Fn(&str) -> Option<(i16, u32)>,
+) -> Option<()> {
     write_recipe(out, c, net_id, "crafting_table", item)
 }
 
@@ -696,7 +716,12 @@ fn write_item(out: &mut Vec<u8>, id: i16, count: u8, block: u32) {
 }
 
 /// Une recette de forgeron de plugin au format du paquet.
-fn write_smith(out: &mut Vec<u8>, s: &Smith, net_id: u32, item: &dyn Fn(&str) -> Option<(i16, u32)>) -> Option<()> {
+fn write_smith(
+    out: &mut Vec<u8>,
+    s: &Smith,
+    net_id: u32,
+    item: &dyn Fn(&str) -> Option<(i16, u32)>,
+) -> Option<()> {
     let (id, block) = item(&s.output)?;
     for part in [&s.template, &s.base, &s.addition] {
         if !part.starts_with("tag:") {
@@ -770,7 +795,15 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
                     meta: 0,
                 };
                 let mark = added.len();
-                if write_recipe(&mut added, &recipe, CUT_NET_ID + rank as u32, "stonecutter", item).is_some() {
+                if write_recipe(
+                    &mut added,
+                    &recipe,
+                    CUT_NET_ID + rank as u32,
+                    "stonecutter",
+                    item,
+                )
+                .is_some()
+                {
                     n += 1;
                 } else {
                     added.truncate(mark);
@@ -787,7 +820,10 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
     // que les recettes sans forme) et deux groupes vides, les transformations. Si le paquet
     // n'a pas cette forme, la suite part telle quel.
     let smithing = (|| -> Option<Vec<u8>> {
-        let mut s = Reader { d: body, pos: r.pos };
+        let mut s = Reader {
+            d: body,
+            pos: r.pos,
+        };
         let multi = s.varu()?;
         for _ in 0..multi {
             s.skip(16)?;
@@ -849,7 +885,9 @@ mod tests {
     fn the_captured_packet_is_walked_and_grows_with_plugin_recipes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("data/2225/packets/crafting_data.bin");
-        let Ok(body) = std::fs::read(path) else { return };
+        let Ok(body) = std::fs::read(path) else {
+            return;
+        };
         // Lecture seule : sans recette de plugin, le paquet ressort à l'identique
         let mut r = Reader { d: &body, pos: 0 };
         for shaped in [true, false] {
@@ -909,9 +947,17 @@ mod tests {
             assert_eq!((r.varu(), r.varu()), (Some(0), Some(0)));
             r.varu().unwrap()
         };
-        assert_eq!(smith_count(&out), smith_count(&body) + 1, "recette de forgeron ajoutée");
+        assert_eq!(
+            smith_count(&out),
+            smith_count(&body) + 1,
+            "recette de forgeron ajoutée"
+        );
         let stonecutter = b"\x0bstonecutter";
-        let cuts = |d: &[u8]| d.windows(stonecutter.len()).filter(|w| w == stonecutter).count();
+        let cuts = |d: &[u8]| {
+            d.windows(stonecutter.len())
+                .filter(|w| w == stonecutter)
+                .count()
+        };
         assert_eq!(cuts(&out), cuts(&body) + 1, "recette de tailleur ajoutée");
         let mut r = Reader { d: &out, pos: 0 };
         let shaped = r.varu().unwrap();
@@ -919,12 +965,19 @@ mod tests {
         for _ in 0..shaped {
             last = r.recipe(true);
         }
-        assert_eq!(last.map(|l| l.2), Some(3), "la recette ajoutée est lue à la fin");
+        assert_eq!(
+            last.map(|l| l.2),
+            Some(3),
+            "la recette ajoutée est lue à la fin"
+        );
         let shapeless = r.varu().unwrap();
         for _ in 0..shapeless {
             r.recipe(false).unwrap();
         }
-        assert!(out.ends_with(&body[body.len() - 64..]), "la fin du paquet est gardée");
+        assert!(
+            out.ends_with(&body[body.len() - 64..]),
+            "la fin du paquet est gardée"
+        );
         let _ = tail;
     }
 }

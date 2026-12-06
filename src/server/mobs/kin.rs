@@ -757,6 +757,18 @@ impl Server {
             return false;
         };
         let survival = c.mode.takes_damage();
+        let creative = c.mode == crate::player::GameMode::Creative;
+        // Sur un générateur de monstres, en créatif : il fera naître cette créature
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        if creative
+            && self
+                .block_name_of(state)
+                .map(|n| n.ends_with("mob_spawner"))
+                .unwrap_or(false)
+        {
+            self.set_spawner_mob(pos, species.id());
+            return true;
+        }
         if self.mobs.len() >= MAX_MOBS {
             return true;
         }
@@ -783,6 +795,35 @@ impl Server {
                 c.inv_touched = true;
             }
             self.send_inventory(addr);
+        }
+        true
+    }
+
+    /// Change la créature d'un générateur de monstres (œuf d'apparition, plugin) : elle
+    /// tourne aussitôt dans la cage chez les joueurs. Faux s'il n'y a pas de générateur ici.
+    pub(in crate::server) fn set_spawner_mob(&mut self, pos: (i32, i32, i32), mob: &str) -> bool {
+        let is_spawner = self
+            .block_name_of(self.world.get(pos.0, pos.1, pos.2))
+            .map(|n| n.ends_with("mob_spawner"))
+            .unwrap_or(false);
+        if !is_spawner {
+            return false;
+        }
+        match self
+            .world
+            .tiles
+            .get_mut(pos)
+            .and_then(|t| t.as_spawner_mut())
+        {
+            Some(t) => t.set_mob(mob),
+            None => {
+                self.world
+                    .tiles
+                    .insert(pos, Box::new(crate::tile::SpawnerTile::with_mob(mob)));
+            }
+        }
+        for c in self.clients.values_mut() {
+            c.decor_seen.remove(&pos);
         }
         true
     }

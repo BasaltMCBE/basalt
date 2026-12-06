@@ -11742,7 +11742,10 @@ impl Server {
             crate::world::structures::loot(loot, seed, pos)
                 .into_iter()
                 .filter_map(|(slot, name, count)| {
-                    Some((slot, crate::item::ItemStack::new(self.item_id(name)?, count, 0)))
+                    Some((
+                        slot,
+                        crate::item::ItemStack::new(self.item_id(name)?, count, 0),
+                    ))
                 })
                 .collect();
         // Les plugins voient le butin avant qu'il soit rangé : ils peuvent le changer, ou
@@ -16889,6 +16892,8 @@ impl Server {
                     .sum();
                 self.world.keep_chunks(wanted);
             }
+            // Générateurs de monstres : leur attente se compte en ticks, comme dans le jeu
+            self.spawners_tick();
             if self.tick % 20 == 7 {
                 self.stream_mobs();
                 self.populate_chunks();

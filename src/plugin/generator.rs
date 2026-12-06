@@ -958,12 +958,16 @@ unsafe extern "C" fn s_loot(l: L) -> c_int {
         String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).to_string()
     };
     let Some(loot) = crate::world::structures::Loot::from_name(&name) else {
-        return fail(c, "structure:loot(x, y, z, butin) : butin inconnu (village, desert_pyramid, dungeon…)");
+        return fail(
+            c,
+            "structure:loot(x, y, z, butin) : butin inconnu (village, desert_pyramid, dungeon…)",
+        );
     };
     if let Some(buf) = c.buf.as_mut() {
         if let Some((lx, y, lz)) = local(x - buf.cx as i64 * 16, y, z - buf.cz as i64 * 16) {
             if buf.chests.len() < 4096 {
-                buf.chests.retain(|ch| (ch.0, ch.1, ch.2) != (lx as u8, y as i16, lz as u8));
+                buf.chests
+                    .retain(|ch| (ch.0, ch.1, ch.2) != (lx as u8, y as i16, lz as u8));
                 buf.chests.push((lx as u8, y as i16, lz as u8, loot));
             }
         }
