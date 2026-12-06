@@ -286,7 +286,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
-| `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs | `setBaseDamage(n)` |
+| `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs ; `getKnockback()`, `getKnockbackVertical()` | `setBaseDamage(n)`, `setKnockback(n)`, `setKnockbackVertical(n)` |
 | `PlayerDeathEvent` | non | `getPlayer()`, `getDeathMessage()`, `getKeepInventory()` | `setDeathMessage(texte)` (`""` : aucun message), `setKeepInventory(vrai)` |
 | `PlayerRespawnEvent` | non | `getPlayer()`, `getRespawnPosition()` (x, y, z aux pieds) | `setRespawnPosition(x, y, z)` |
 | `PlayerDropItemEvent` | oui (l'objet revient dans l'inventaire) | `getPlayer()`, `getItem()` | — |
@@ -309,6 +309,9 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `BlockSpreadEvent` | oui (rien ne se répand) | `getBlock()` (la place gagnée), `getSource()`, `getNewBlock()` (ce qu'elle va devenir : feu, eau, lave) | — |
 | `LootGenerateEvent` | oui (le coffre reste vide) | `getLootTable()` (`"village"`, `"desert_pyramid"`, `"shipwreck_treasure"`…), `getPosition()`, `getWorld()`, `getLoot()` | `setLoot(objets)` |
 | `CreatureTickEvent` | non | `getEntities()` — chaque seconde, les créatures de plugin qui ont un `onTick` | — |
+| `PlayerCheatEvent` | non | `getPlayer()`, `getCheck()` (`reach`, `cps`, `angle`, `multi`), `getValue()`, `getCount()` — l'anti-triche a ignoré un coup suspect (une fois par seconde au plus et par contrôle) : au plugin de décider d'une sanction (`joueur:kick`, `joueur:ban`) | — |
+| `WorldLoadEvent` | non | `getWorld()`, `getCreated()` — un monde vient d'ouvrir (aussi à la fin d'un `server.worlds.reset`) | — |
+| `WorldUnloadEvent` | non | `getWorld()` — un monde vient de fermer | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
@@ -413,8 +416,29 @@ conduit_power, slow_falling, bad_omen, village_hero, darkness`.
   soin et dégâts instantanés, faim, satiété, force (+3 par niveau), faiblesse (−4),
   résistance (−20 % de dégâts par niveau).
 - Les autres ne font encore que s'afficher : absorption, bonus de vie, résistance au feu,
-  respiration aquatique, invisibilité (les autres joueurs vous voient toujours).
+  respiration aquatique, invisibilité (les autres joueurs vous voient toujours : pour cacher
+  un joueur, `joueur:setVanished(true)` ou `joueur:hidePlayer(autre)`).
 - La mort efface tous les effets ; ils ne survivent pas à une déconnexion.
+
+Élan, recul et visibilité :
+
+```lua
+joueur:setMotion(0, 1.2, 0)        -- un élan (blocs par tick) : tremplin, boule de feu de BedWars
+joueur:launch(1.5, 0.5)            -- vers où il regarde, avec 0,5 de hauteur en plus
+joueur:hidePlayer(autre)           -- l'autre disparaît de son écran (Hide and Seek, spectateurs)
+joueur:showPlayer(autre)
+joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
+joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
+```
+
+Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
+et le fait d'être caché, cessent à sa déconnexion. L'anti-triche compte l'élan donné par le
+serveur : un joueur lancé n'est pas pris pour un tricheur.
+
+Le recul des coups entre joueurs se règle pour tout le serveur (`knockback`,
+`knockback-vertical` et `hit-delay`, section `players` de `basalt.yml`) ou coup par coup dans
+`EntityDamageByEntityEvent` : `event:setKnockback(0.6)`, `event:setKnockbackVertical(0.35)`
+(0 : pas de recul).
 
 Regard et main : `joueur:getItemInHand()` (nom de l'objet tenu, vide si la main est vide),
 `joueur:getItemInHandName()` (le nom propre à cet objet, donné à l'enclume ou par un plugin ;
@@ -888,6 +912,80 @@ seconde fois tant qu'elle n'est pas annulée ou finie. `reload` arrête toutes l
 
 `server.afterSeconds` et `server.everySeconds`, les anciennes minuteries en secondes,
 n'existent plus : un plugin qui les appelle reçoit une erreur qui renvoie ici.
+
+## Bannissements
+
+```lua
+server.bans.add("Steve", "Triche au combat", 7 * 24 * 3600)   -- une semaine (sans durée : définitif)
+server.bans.addIp("1.2.3.4", "Attaque")                     -- une adresse, ou le pseudo d'un joueur en jeu
+joueur:ban("Killaura", 3600)                                -- le joueur, expulsé aussitôt
+server.bans.remove("Steve") ; server.bans.removeIp("1.2.3.4")
+
+server.bans.isBanned("Steve")      -- true / false (aussi isIpBanned(adresse))
+server.bans.get("Steve")           -- { target, reason, by, expires } ou nil (aussi getIp)
+server.bans.list()                 -- tous : { target, ip, reason, by, expires }
+joueur:getAddress()                -- son adresse IP (aussi getIp())
+```
+
+`expires` est l'heure de fin en secondes (comme `server.time()`), `nil` pour un bannissement
+définitif. Les bannissements sont ceux des commandes `/ban`, `/ban-ip`, `/pardon` et
+`/pardon-ip` : une seule liste, enregistrée dans `banned-players.txt` et `banned-ips.txt`.
+Ce qu'un plugin bannit porte « plugin <nom> » comme auteur. Pour partager les bannissements
+entre plusieurs serveurs d'un réseau, un plugin peut les ranger dans une base MySQL et
+refuser les joueurs dans `PlayerLoginEvent`.
+
+## Requêtes HTTP
+
+Un plugin peut joindre un site : livrer les achats d'une boutique (Tebex…), prévenir un salon
+Discord par un webhook, envoyer des scores à un classement. La requête part sur un autre fil :
+dans un écouteur, une commande ou une tâche planifiée, la fonction se met en pause jusqu'à la
+réponse, puis reprend à la ligne suivante. Le serveur, lui, n'attend jamais.
+
+```lua
+-- Lire une API
+local r = server.http.get("https://plugin.tebex.io/queue", { ["X-Tebex-Secret"] = cle })
+if r.ok then
+  local file = r:json()          -- la réponse lue en JSON (null devient nil)
+  print(#file.players)
+else
+  server.warn("Tebex : " .. (r.error or ("code " .. r.status)))
+end
+
+-- Envoyer du JSON (une table est envoyée en JSON, avec Content-Type: application/json)
+server.http.post("https://discord.com/api/webhooks/…", { content = "La partie commence !" })
+
+-- Tout régler
+local r = server.http.request({
+  url = "https://exemple.fr/api/scores",
+  method = "PUT",                         -- GET par défaut
+  headers = { Authorization = "Bearer …" },
+  body = server.json.encode({ joueur = "Steve", score = 12 }),
+  timeout = 10,                           -- secondes, 30 au plus
+})
+
+-- Hors d'un écouteur (au chargement du plugin…) : une fonction reçoit la réponse plus tard
+server.http.get("https://exemple.fr/motd", function(r)
+  if r.ok then server.setMotd(r.body) end
+end)
+```
+
+La réponse : `r.ok` (code 200 à 299), `r.status` (0 si la requête n'a pas abouti), `r.body`
+(le texte reçu), `r.contentType`, `r.error` (la raison d'un échec : adresse introuvable, délai
+dépassé…) et `r:json()`. `server.json.decode(texte)` et `server.json.encode(valeur)` lisent et
+écrivent du JSON.
+
+Garde-fous :
+
+- `http://` et `https://` seulement ; les redirections ne sont pas suivies ; 30 secondes au
+  plus ; réponse de 2 Mo au plus, corps envoyé de 1 Mo au plus ; 16 requêtes en cours au plus
+  par plugin.
+- Un plugin protégé ne joint pas cette machine ni le réseau local (tableau de bord, base de
+  données, box…). Pour lui ouvrir une adresse locale : `http-hosts: [127.0.0.1:8080]` dans la
+  section `plugins` de `basalt.yml`. Un plugin de confiance joint tout.
+- `http: false` (section `plugins`) coupe toutes les requêtes des plugins.
+- Les en-têtes et le corps ne passent jamais en clair dans la liste des programmes de la
+  machine : une clé secrète n'est visible que du plugin.
+- Les requêtes passent par `curl`, présent sur Linux, macOS et Windows 10 et suivants.
 
 ## Tâches asynchrones (AsyncTask)
 
@@ -1425,6 +1523,49 @@ Les types de terrain sont `"vanilla"` (le terrain du jeu), `"flat"` et `"void"`.
 monde se compose de lettres, de chiffres, de `-` et de `_`. Ouvrir, fermer un monde ou y
 envoyer un joueur se fait quand l'appel du plugin se termine : `server.worlds.list()` et
 `joueur:getWorld()` sont à jour au tick suivant.
+
+### Point d'apparition
+
+```lua
+local x, y, z = server.getWorld("lobby"):getSpawn()   -- le même pour tous les joueurs
+server.getWorld("lobby"):setSpawn(0, 65, 0)            -- comme /setworldspawn, gardé avec le monde
+```
+
+Un joueur qui arrive dans un monde (`joueur:setWorld`), un nouveau venu et un joueur qui
+réapparaît sans lit y apparaissent. Avec `join-at-spawn: true` (section `players` de
+`basalt.yml`), chaque connexion arrive au point d'apparition du monde principal.
+
+### Arènes : copier un monde modèle
+
+Pour un jeu qui se rejoue (BedWars, SkyWars…), on garde un monde modèle, jamais joué, et on
+recopie l'arène depuis lui à chaque partie :
+
+```lua
+server.worlds.copy("skywars_modele", "skywars_1")   -- copie (skywars_1 doit être fermé)
+server.worlds.load("skywars_1")                       -- s'ouvre quand la copie est finie
+server.worlds.reset("skywars_1", "skywars_modele")    -- ferme, recopie et rouvre d'un coup
+server.worlds.delete("skywars_1")                     -- supprime le dossier d'un monde fermé
+
+local Arenes = {}
+function Arenes:onWorldLoad(event)
+  if event:getWorld() == "skywars_1" then
+    -- l'arène est prête : y envoyer les joueurs
+  end
+end
+server.registerEvents(Arenes)
+```
+
+- La copie se fait en arrière-plan, sur le fil du disque : le serveur ne s'arrête pas pendant
+  qu'elle se fait. `server.worlds.load` d'un monde en cours de copie attend sa fin.
+- `reset` fait passer les joueurs de l'arène dans le monde principal avant de la fermer ; à la
+  fin, `WorldLoadEvent` part avec le nom de l'arène. `WorldUnloadEvent` part quand un monde
+  ferme.
+- Le modèle peut être ouvert (pour le retoucher) : il est alors enregistré avant d'être copié.
+  Fermé, c'est plus sûr, car rien ne l'écrit pendant la copie.
+- Le monde principal ne peut être ni remplacé ni supprimé. La console a les mêmes ordres :
+  `/world copy <modèle> <copie>`, `/world reset <monde> <modèle>`, `/world delete <nom>`.
+- Un modèle se prépare comme n'importe quel monde : construit en jeu dans un monde `void`, ou
+  venu du jeu (`.mcworld` déposé dans `worlds/`).
 
 Un joueur qui se reconnecte revient dans le monde où il s'était arrêté, s'il est ouvert ;
 sinon au point d'apparition du monde principal. Le tchat et `server.broadcast` s'adressent

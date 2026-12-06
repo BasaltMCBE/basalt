@@ -42,6 +42,9 @@ command.no_permission=§cVous n'avez pas la permission d'utiliser cette commande
 command.unknown=§cCommande inconnue : /{0}
 
 login.whitelist=Ce serveur est en liste blanche : vous n'y êtes pas inscrit.
+login.banned=Vous êtes banni de ce serveur.
+login.banned_for=Vous êtes banni de ce serveur pour encore {0}.
+login.ban_reason=Raison : {0}
 login.refused=Connexion refusée.
 login.full=Le serveur est plein.
 login.name_taken=Un joueur porte déjà ce pseudo.

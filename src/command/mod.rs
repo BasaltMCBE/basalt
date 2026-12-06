@@ -3,6 +3,8 @@
 //! Ce module décrit les commandes (`VanillaCommands`) et fournit de quoi lire leurs arguments ;
 //! leur exécution, qui touche au monde et aux joueurs, est faite par le serveur.
 
+pub mod selector;
+
 /// Description d'une commande du jeu.
 pub struct CommandDef {
     pub name: &'static str,
@@ -35,7 +37,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 36] = [
+        static ALL: [CommandDef; 43] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -50,7 +52,7 @@ impl VanillaCommands {
             def("effect", "commands.effect.description", "/effect <player:player> <effect:speed|slowness|haste|mining_fatigue|strength|instant_health|instant_damage|jump_boost|nausea|regeneration|resistance|fire_resistance|water_breathing|invisibility|blindness|night_vision|hunger|weakness|poison|wither|health_boost|absorption|saturation|levitation|fatal_poison|conduit_power|slow_falling|bad_omen|village_hero|darkness> [seconds:int] [amplifier:int] [hideParticles:true|false] | /effect <player:player> <mode:clear> [effect:speed|slowness|haste|mining_fatigue|strength|instant_health|instant_damage|jump_boost|nausea|regeneration|resistance|fire_resistance|water_breathing|invisibility|blindness|night_vision|hunger|weakness|poison|wither|health_boost|absorption|saturation|levitation|fatal_poison|conduit_power|slow_falling|bad_omen|village_hero|darkness]", true),
             def("setblock", "commands.setblock.description", "/setblock <position:pos> <tileName:block>", true),
             def("fill", "commands.fill.description", "/fill <from:pos> <to:pos> <tileName:block>", true),
-            def("world", "Mondes ouverts : liste, ouverture, fermeture, téléportation", "/world <action:list> | /world <action:load|unload> <name:text> | /world <action:tp> <name:text> [player:player]", true),
+            def("world", "Mondes : liste, ouverture, fermeture, téléportation, copie, remise à neuf", "/world <action:list> | /world <action:load|unload|delete> <name:text> | /world <action:tp> <name:text> [player:player] | /world <action:copy|reset> <name:text> <template:text>", true),
             def("gamerule", "commands.gamerule.description", "/gamerule | /gamerule <rule:dodaylightcycle|doweathercycle> [value:true|false]", true),
             def("difficulty", "commands.difficulty.description", "/difficulty <difficulty:peaceful|easy|normal|hard|p|e|n|h|0|1|2|3> | /difficulty", true),
             def("weather", "commands.weather.description", "/weather <type:clear|rain|thunder> [duration:int] | /weather <type:query>", true),
@@ -72,6 +74,13 @@ impl VanillaCommands {
             ),
             def("kick", "commands.kick.description", "/kick <name:player> [reason:text]", true),
             def("xp", "commands.xp.description", "/xp <amount:text> [player:player]", true),
+            def("ban", "Bannit un joueur (pour une durée : 30m, 2h, 7d)", "/ban <name:player> [duration:text] [reason:text]", true),
+            def("ban-ip", "Bannit une adresse IP, ou celle d'un joueur en jeu", "/ban-ip <target:text> [duration:text] [reason:text]", true),
+            def("pardon", "Lève le bannissement d'un joueur", "/pardon <name:text>", true),
+            def("pardon-ip", "Lève le bannissement d'une adresse IP", "/pardon-ip <address:text>", true),
+            def("banlist", "Liste les bannissements", "/banlist [type:players|ips]", true),
+            def("transfer", "Envoie un joueur sur un autre serveur", "/transfer <player:player> <address:text> [port:int]", true),
+            def("setworldspawn", "commands.setworldspawn.description", "/setworldspawn [spawnPoint:pos]", true),
             def("op", "commands.op.description", "/op <player:player>", true),
             def("deop", "commands.deop.description", "/deop <player:player>", true),
             def("allowlist", "commands.allowlist.description", "/allowlist <action:on|off|list|reload> | /allowlist <change:add|remove> <name>", true),
@@ -99,8 +108,20 @@ pub fn tokens(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let (mut quoted, mut started) = (false, false);
+    // (dans les crochets d'un sélecteur, `@a[r=10, m=s]`, les espaces ne coupent pas)
+    let mut brackets = 0u32;
     for c in line.chars() {
         match c {
+            '[' if !quoted && current.starts_with('@') => {
+                brackets += 1;
+                current.push(c);
+                started = true;
+            }
+            ']' if !quoted && brackets > 0 => {
+                brackets -= 1;
+                current.push(c);
+            }
+            c if c.is_whitespace() && brackets > 0 => {}
             '"' => {
                 quoted = !quoted;
                 started = true;

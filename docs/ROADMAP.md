@@ -14,8 +14,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Plusieurs versions du jeu en même temps (1.26.60 à la préversion 1.26.70), et les versions publiées par bedrock-data sans nouvelle version de Basalt (`versions.max-protocol: auto`)
 - [x] Packs de ressources envoyés aux joueurs, chiffrés ou non (`resource_packs.yml`)
 - [ ] Packs de comportement (addons) : non prévus, la logique se fait dans les plugins
-- [ ] Transfert vers un autre serveur
-- [ ] Query et RCON
+- [x] Transfert vers un autre serveur (`/transfer`, `joueur:transfer`)
+- [x] Query et RCON
 
 ## 2. Administration
 
@@ -40,10 +40,10 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Site de Basalt (présentation, téléchargements, documentation, catalogue de plugins) : basalt-mcbe.net
 - [ ] Gardien : gérer le serveur quand le jeu est arrêté
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
-- [ ] Bannissements (joueur, adresse)
-- [ ] Sauvegardes planifiées
+- [x] Bannissements (joueur, adresse, temporaires ; commandes et plugins)
+- [x] Sauvegardes planifiées (`backups.interval`, `backup`)
 - [x] Difficulté (`difficulty` dans server.properties, `/difficulty`, plugins)
-- [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo)
+- [x] Règles du jeu au complet (`/gamerule` : toutes les règles connues, enregistrées)
 
 ## 3. Monde
 
@@ -218,7 +218,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] `/xp`
 - [ ] `/scoreboard` `/title` `/bossbar`
 - [x] Sélecteurs simples : `@s`, `@p`, `@a`
-- [ ] Sélecteurs complets (`@e`, `@r`, arguments `[type=…, r=…]`)
+- [x] Sélecteurs complets pour les joueurs (`@r`, `@e[type=player]`, arguments `name`, `m`, `r`, `rm`, `x`, `y`, `z`, `c`, `l`, `lm`)
 - [ ] Blocs de commande
 
 ## 10. Plugins (Lua)
@@ -232,6 +232,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Inventaires et coffres personnalisés (`server.inventory`), objets nommés et décrits
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
+- [x] Requêtes HTTP (boutique, webhooks Discord) et JSON
+- [x] Arènes : copier un monde modèle, le remettre à neuf, le supprimer
 - [x] Modifier les objets et les blocs du jeu (butin, dégâts, durabilité, chute…)
 - [x] Tables de butin propres aux plugins (`server.lootTables`, `monde:setLootTable`), ornements d'armure de plugin (`server.trims`)
 - [x] Objets créés : aliments, armes, menu créatif et groupes
@@ -257,12 +259,13 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Contrôle des déplacements, fabrication et échanges vérifiés
 - [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
 - [x] Anti-triche : vitesse de minage (`break-check`), vol en survie à l'essai (`fly-check`)
-- [x] Anti-triche : portée des coups (6 blocs), traversée des murs à l'essai (`wall-check`)
+- [x] Anti-triche : portée des coups (3,6 blocs jusqu'à la cible, `combat-reach`), clics par seconde (`max-cps`), regard et cibles multiples (killaura, `combat-angle`), vitesse resserrée (`max-speed`), événement `PlayerCheatEvent` pour les plugins
+- [x] Anti-triche : traversée des murs à l'essai (`wall-check`)
 
 ## 13. Qualité et versions
 
 - [x] Tests automatiques et faux client de bout en bout
 - [x] Journal des changements et versions publiées sur GitHub (Linux, Windows, macOS)
-- [ ] Image Docker
+- [x] Image Docker
 - [x] Site de documentation
 - [ ] Version 1.0 : une survie complète, jouable de bout en bout

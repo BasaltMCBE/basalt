@@ -575,7 +575,7 @@ function Form:send(joueur) end
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
----| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent"
+---| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -1066,6 +1066,44 @@ function Database:execute(sql, ...) end
 function Database:transaction(travail) end
 function Database:close() end
 
+---@class HttpResponse
+---@field ok boolean code 200 à 299
+---@field status integer 0 si la requête n'a pas abouti
+---@field body string
+---@field contentType string
+---@field error? string raison d'un échec
+local HttpResponse = {}
+--- La réponse lue en JSON.
+---@return any
+function HttpResponse:json() end
+
+server.http = {}
+--- Requête HTTP : la fonction appelante se met en pause jusqu'à la réponse ; avec `rappel`,
+--- l'appel rend la main tout de suite et `rappel` reçoit la réponse.
+---@param options { url: string, method?: string, headers?: table<string, string>, body?: string|table, timeout?: number }
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.request(options, rappel) end
+---@param url string
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.get(url, entetes, rappel) end
+---@param url string
+---@param corps string|table une table est envoyée en JSON
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.post(url, corps, entetes, rappel) end
+
+server.json = {}
+---@param texte string
+---@return any
+function server.json.decode(texte) end
+---@param valeur any
+---@return string
+function server.json.encode(valeur) end
+
 server.database = {}
 --- Ouvre (ou crée) la base SQLite plugin_data/<plugin>/<nom>.db.
 ---@param nom? string
@@ -1422,8 +1460,94 @@ function Worlds.load(nom, type, graine) end
 --- Enregistre et ferme un monde ; ses joueurs passent dans le monde principal.
 ---@param nom string
 function Worlds.unload(nom) end
+--- Copie un monde modèle vers un autre, fermé : ce qui s'y trouvait est remplacé (en
+--- arrière-plan ; `server.worlds.load(cible)` attend la fin de la copie).
+---@param source string
+---@param cible string
+function Worlds.copy(source, cible) end
+--- Remet un monde à neuf depuis un modèle : fermé, recopié puis rouvert (arènes).
+---@param nom string
+---@param modele string
+function Worlds.reset(nom, modele) end
 ---@type Worlds
 server.worlds = Worlds
+
+--- Bannissements par pseudo et par adresse IP.
+---@class Bans
+local Bans = {}
+--- Bannit un pseudo (durée en secondes ; rien : définitif).
+---@param pseudo string
+---@param raison? string
+---@param secondes? number
+function Bans.add(pseudo, raison, secondes) end
+---@param adresse string adresse IP, ou pseudo d'un joueur en ligne
+---@param raison? string
+---@param secondes? number
+function Bans.addIp(adresse, raison, secondes) end
+---@param pseudo string
+function Bans.remove(pseudo) end
+---@param ip string
+function Bans.removeIp(ip) end
+---@param pseudo string
+---@return { target: string, reason: string, by: string, expires: number }?
+function Bans.get(pseudo) end
+---@param ip string
+---@return { target: string, reason: string, by: string, expires: number }?
+function Bans.getIp(ip) end
+---@param pseudo string
+---@return boolean
+function Bans.isBanned(pseudo) end
+---@param ip string
+---@return boolean
+function Bans.isIpBanned(ip) end
+--- Tous les bannissements en cours.
+---@return { target: string, ip: boolean, reason: string, by: string, expires: number }[]
+function Bans.list() end
+---@type Bans
+server.bans = Bans
+
+--- Bannit le joueur (durée en secondes ; rien : définitif) ; il est expulsé aussitôt.
+---@param raison? string
+---@param secondes? number
+function Player:ban(raison, secondes) end
+--- Blesse le joueur comme un coup (armure, effets et écouteurs comptent).
+---@param degats number
+function Player:damage(degats) end
+--- Donne un élan au joueur (blocs par tick ; vers le haut : y > 0).
+---@param x number
+---@param y number
+---@param z number
+function Player:setMotion(x, y, z) end
+--- Le pousse dans le sens de son regard (force en blocs par tick, hauteur en plus).
+---@param force number
+---@param hauteur? number
+function Player:launch(force, hauteur) end
+--- Cache cet autre joueur à celui-ci.
+---@param autre Player|string
+function Player:hidePlayer(autre) end
+---@param autre Player|string
+function Player:showPlayer(autre) end
+--- Ce joueur voit-il l'autre ?
+---@param autre Player|string
+---@return boolean
+function Player:canSee(autre) end
+--- Caché à tous les autres joueurs (il voit toujours les autres).
+---@param oui boolean
+function Player:setVanished(oui) end
+---@return boolean
+function Player:isVanished() end
+--- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
+---@param adresse string
+---@param port? integer 19132 par défaut
+function Player:transfer(adresse, port) end
+--- Point d'apparition du monde (le bloc où l'on a les pieds).
+---@return integer x, integer y, integer z
+function World:getSpawn() end
+--- Le fixe (enregistré avec le monde, comme /setworldspawn).
+---@param x integer
+---@param y integer
+---@param z integer
+function World:setSpawn(x, y, z) end
 
 --- Change le comportement d'un bloc créé par ce plugin (mêmes réglages que dans create).
 ---@param nom string

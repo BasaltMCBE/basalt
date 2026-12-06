@@ -717,9 +717,23 @@ struct Shared {
     next_actor: Mutex<u32>,
 }
 
+/// Bases ouvertes, par chemin : deux ouvertures du même monde partagent la même.
+static OPEN: std::sync::OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<Shared>>>> =
+    std::sync::OnceLock::new();
+
+/// La base du monde rangé dans `dir` est-elle encore ouverte (quelque chose la tient) ?
+/// Une copie qui remplace ce monde attend qu'elle soit fermée.
+pub fn is_open(dir: &Path) -> bool {
+    let path = dir.join("db");
+    let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+    OPEN.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&canonical)
+        .is_some_and(|w| w.strong_count() > 0)
+}
+
 fn open_shared(dir: &Path) -> Result<Arc<Shared>, String> {
-    static OPEN: std::sync::OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<Shared>>>> =
-        std::sync::OnceLock::new();
     let path = dir.join("db");
     let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
     let mut open = OPEN
