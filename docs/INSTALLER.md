@@ -259,6 +259,9 @@ Le dépôt contient un `Dockerfile`. L'image compile Basalt, puis le lance avec 
 curl ; tout ce que le serveur écrit (mondes, réglages, plugins, sauvegardes, journaux) est
 dans `/srv/basalt`, à garder dans un volume.
 
+Chaque version publiée a aussi son image toute prête, `ghcr.io/basaltmcbe/basalt`
+(`:latest` ou `:<version>`), à mettre à la place de `basalt` ci-dessous sans rien compiler.
+
 ```sh
 docker build -t basalt .
 docker run -it --name basalt \
