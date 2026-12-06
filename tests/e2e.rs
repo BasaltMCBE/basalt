@@ -1942,7 +1942,9 @@ fn crafting_is_checked_against_real_recipes() {
 /// recettes ; une recette retirée (l'établi) est refusée.
 #[test]
 fn plugins_add_and_remove_crafting_recipes() {
-    if basalt::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).is_err() {
+    if basalt::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"))
+        .is_err()
+    {
         return;
     }
     let dir = std::env::temp_dir().join(format!("basalt-e2e-recettes-{}", std::process::id()));
@@ -2014,7 +2016,17 @@ server.registerEvents(L)
     };
     let status = |steve: &mut Client| steve.wait_for(148)[1];
 
-    steve.game(147, &request(1, vec![place(1, slot(12, 0), slot(13, 28)), place(1, slot(12, 0), slot(13, 30))]), Some(0xff));
+    steve.game(
+        147,
+        &request(
+            1,
+            vec![
+                place(1, slot(12, 0), slot(13, 28)),
+                place(1, slot(12, 0), slot(13, 30)),
+            ],
+        ),
+        Some(0xff),
+    );
     assert_eq!(status(&mut steve), 0, "planches posées");
     let emeralds = request(
         2,
@@ -2121,7 +2133,10 @@ server.entities.create("essai:mouton_errant", {
             seen = body.windows(wanted.len()).any(|w| w == wanted);
         }
     }
-    assert!(seen, "une créature du plugin est apparue d'elle-même et a réfléchi");
+    assert!(
+        seen,
+        "une créature du plugin est apparue d'elle-même et a réfléchi"
+    );
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -8602,6 +8617,55 @@ server.registerEvents(T)
         assert!(seen[i], "attendu : {}", String::from_utf8_lossy(w));
     }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un générateur de monstres posé à la main ne fait rien ; un œuf d'apparition (en créatif)
+/// lui donne sa créature, qui tourne dans la cage chez le joueur, puis naît autour de lui.
+#[test]
+fn a_placed_spawner_takes_a_creature_from_a_spawn_egg() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-spawner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le bloc (1, -59, 1), relevé avec le vrai jeu (voir le test du coffre)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/setblock 1 -59 1 mob_spawner");
+    steve.wait_for(21);
+    command(&mut steve, "/give @s parrot_spawn_egg");
+    steve.wait_for(9);
+    steve.wait_for(9);
+    steve.game(30, &click, Some(0xff));
+    // (aucun perroquet n'apparaît seul : les animaux naturels sont coupés dans ces tests)
+    let (mut shown, mut born) = (false, false);
+    let started = std::time::Instant::now();
+    while !(shown && born) && started.elapsed() < Duration::from_secs(15) {
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(300)) {
+            let parrot = body.windows(16).any(|w| w == b"minecraft:parrot");
+            shown |= id == 56 && parrot;
+            born |= id == 13 && parrot;
+        }
+    }
+    assert!(shown, "le générateur montre sa créature (BlockActorData)");
+    assert!(born, "un perroquet naît du générateur");
+    stop.store(true, Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -740,7 +740,8 @@ mod table_tests {
 /// ils s'affichent dans la description de l'objet, et leur effet est celui que leur donne le
 /// plugin (en lisant `objet:getEnchantmentLevel(nom)` dans ses événements).
 #[allow(clippy::type_complexity)]
-static CUSTOM: std::sync::RwLock<Vec<(u8, String, String, u8)>> = std::sync::RwLock::new(Vec::new());
+static CUSTOM: std::sync::RwLock<Vec<(u8, String, String, u8)>> =
+    std::sync::RwLock::new(Vec::new());
 
 /// Enchantements du jeu retirés par les plugins (table d'enchantement).
 static DISABLED: std::sync::RwLock<Vec<u8>> = std::sync::RwLock::new(Vec::new());
@@ -787,7 +788,11 @@ pub fn register_custom(name: &str, display: &str, max_level: u8) -> Option<u8> {
         return None;
     }
     let mut list = CUSTOM.write().ok()?;
-    let display: String = display.chars().filter(|c| !c.is_control()).take(64).collect();
+    let display: String = display
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
     if let Some(e) = list.iter_mut().find(|e| e.1 == name) {
         e.2 = display;
         e.3 = max_level.clamp(1, 31);

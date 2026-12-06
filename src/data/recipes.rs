@@ -518,7 +518,8 @@ impl Recipes {
         } else {
             self.check_own(grid, output, count)
         };
-        vanilla.or_else(|| super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count)))
+        vanilla
+            .or_else(|| super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count)))
     }
 
     /// `check`, sur ces recettes seulement.

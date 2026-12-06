@@ -635,6 +635,10 @@ impl VanillaBlocks {
                 shearable: true,
             });
         }
+        // Générateur de monstres : sa créature est gardée, et il ne donne rien
+        if short == "mob_spawner" {
+            return Box::new(super::types::Spawner { base });
+        }
         if NO_DROP.contains(&short)
             || short.starts_with("infested_")
             || (short.ends_with("glass") && short != "tinted_glass" && !short.starts_with("hard_"))

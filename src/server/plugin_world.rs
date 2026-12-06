@@ -657,7 +657,9 @@ impl Server {
     /// renvoyé aux joueurs déjà là (le jeu remplace alors toutes ses recettes).
     pub(super) fn refresh_plugin_recipes(&mut self) {
         self.recipes_stamp = crate::data::plugin_recipes::stamp();
-        let Some(data) = self.data.clone() else { return };
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let originals: Vec<(i32, Vec<u8>)> = self
             .crafting_vanilla
             .iter()
@@ -713,7 +715,10 @@ impl Server {
             "shaped" | "shapeless" => {
                 // largeur, hauteur, objet obtenu, quantité, variante, puis les cases
                 let (width, height) = if op == "shaped" {
-                    (num(0).unwrap_or(0.0) as usize, num(1).unwrap_or(0.0) as usize)
+                    (
+                        num(0).unwrap_or(0.0) as usize,
+                        num(1).unwrap_or(0.0) as usize,
+                    )
                 } else {
                     (0, 0)
                 };
@@ -769,12 +774,21 @@ impl Server {
             "stonecutter" => {
                 let known = |n: &str| {
                     n.starts_with("tag:")
-                        || self.data.as_ref().map(|d| d.item(n).is_some()).unwrap_or(true)
+                        || self
+                            .data
+                            .as_ref()
+                            .map(|d| d.item(n).is_some())
+                            .unwrap_or(true)
                 };
                 if !known(get(0)) || !known(get(1)) {
                     Err(format!("objet inconnu : {} ou {}", get(0), get(1)))
                 } else {
-                    pr::add_cut(id, get(0), get(1), num(2).unwrap_or(1.0).clamp(1.0, 64.0) as u8)
+                    pr::add_cut(
+                        id,
+                        get(0),
+                        get(1),
+                        num(2).unwrap_or(1.0).clamp(1.0, 64.0) as u8,
+                    )
                 }
             }
             "nostonecutter" => {
@@ -784,7 +798,11 @@ impl Server {
             "smithing" => {
                 let known = |n: &str| {
                     n.starts_with("tag:")
-                        || self.data.as_ref().map(|d| d.item(n).is_some()).unwrap_or(true)
+                        || self
+                            .data
+                            .as_ref()
+                            .map(|d| d.item(n).is_some())
+                            .unwrap_or(true)
                 };
                 if let Some(bad) = (0..4).map(get).find(|n| !known(n)) {
                     Err(format!("objet inconnu : {}", bad))
@@ -890,7 +908,10 @@ impl Server {
                 let known = |n: &str| self.item_id(n.trim_start_matches("minecraft:")).is_some();
                 let b = get(2);
                 if !known(get(0)) || !known(get(4)) || (!b.is_empty() && !known(b)) {
-                    Err(format!("objet inconnu dans l'offre : {}", value.replace('\t', " ")))
+                    Err(format!(
+                        "objet inconnu dans l'offre : {}",
+                        value.replace('\t', " ")
+                    ))
                 } else {
                     pt::add(
                         id,

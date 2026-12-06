@@ -846,7 +846,8 @@ impl World {
     }
 
     /// Générateurs de monstres posés par une structure dans ce chunk déjà généré, tant que
-    /// personne n'y a touché : position et créature.
+    /// personne n'y a touché et qu'ils n'ont pas encore leurs propres données (le serveur les
+    /// leur donne au premier passage d'un joueur) : position et créature.
     pub fn structure_spawners(&self, cx: i32, cz: i32) -> Vec<((i32, i32, i32), &'static str)> {
         let Some(column) = self.terrain.cached((cx, cz)) else {
             return Vec::new();
@@ -861,6 +862,7 @@ impl World {
                     .unwrap_or(false)
             })
             .map(|&(x, y, z, mob)| ((cx * 16 + x as i32, y as i32, cz * 16 + z as i32), mob))
+            .filter(|(pos, _)| self.tiles.get(*pos).is_none())
             .collect()
     }
 
