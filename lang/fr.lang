@@ -26,6 +26,7 @@ death.lava={0} a essayé de nager dans la lave
 death.inFire={0} est parti en flammes
 death.wither={0} s'est flétri
 death.lightning={0} a été frappé par la foudre
+death.fireworks={0} a explosé dans un feu d'artifice
 death.sonic={0} a été anéanti par un cri sonique
 death.spit={0} a été tué d'un crachat par {1}
 death.fireball={0} a été tué d'une boule de feu par {1}

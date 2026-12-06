@@ -16,6 +16,7 @@ pub mod custom;
 mod durable;
 pub mod dye;
 pub mod enchant;
+pub mod firework;
 #[allow(clippy::module_inception)]
 mod item;
 pub mod label;
@@ -45,6 +46,10 @@ use std::sync::RwLock;
 static LIMITS: RwLock<Option<HashMap<i16, (u8, u16)>>> = RwLock::new(None);
 /// Les sacs (« bundle », et ceux de chaque couleur)
 static BUNDLES: RwLock<Vec<i16>> = RwLock::new(Vec::new());
+/// Numéro de l'étoile de feu d'artifice (0 : inconnu)
+static FIREWORK_STAR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Numéro de la fusée de feu d'artifice (0 : inconnu)
+static FIREWORK_ROCKET: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// Enregistre les limites de chaque objet d'après son nom (voir `VanillaItems`).
 pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
@@ -53,6 +58,12 @@ pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
     }
     let table: HashMap<i16, (u8, u16)> = items
         .map(|(id, name)| {
+            if name.trim_start_matches("minecraft:") == "firework_star" {
+                FIREWORK_STAR.store(id as i32, std::sync::atomic::Ordering::Relaxed);
+            }
+            if name.trim_start_matches("minecraft:") == "firework_rocket" {
+                FIREWORK_ROCKET.store(id as i32, std::sync::atomic::Ordering::Relaxed);
+            }
             if name.ends_with("bundle") {
                 if let Ok(mut b) = BUNDLES.write() {
                     b.push(id);
@@ -71,6 +82,16 @@ pub fn set_limits<'a>(items: impl Iterator<Item = (i16, &'a str)>) {
     if let Ok(mut limits) = LIMITS.write() {
         *limits = Some(table);
     }
+}
+
+/// Cet objet est-il une étoile de feu d'artifice ?
+pub fn is_firework_star(id: i16) -> bool {
+    id != 0 && FIREWORK_STAR.load(std::sync::atomic::Ordering::Relaxed) == id as i32
+}
+
+/// Cet objet est-il une fusée de feu d'artifice ?
+pub fn is_firework_rocket(id: i16) -> bool {
+    id != 0 && FIREWORK_ROCKET.load(std::sync::atomic::Ordering::Relaxed) == id as i32
 }
 
 /// Cet objet est-il un sac ?

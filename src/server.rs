@@ -1048,7 +1048,13 @@ pub struct Server {
     crafter_off: HashMap<(i32, i32, i32), u16>,
     crafters_dirty: bool,
     /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
-    rockets: Vec<(i64, (f32, f32, f32), (f32, f32, f32), u64)>,
+    rockets: Vec<(
+        i64,
+        (f32, f32, f32),
+        (f32, f32, f32),
+        u64,
+        crate::item::firework::Rocket,
+    )>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
     /// Joueurs qui passent le pinceau sur un bloc suspect
@@ -11160,6 +11166,96 @@ impl Server {
         }
     }
 
+    /// Étoile ou fusée de feu d'artifice composée à l'établi (une à la fois).
+    fn firework_craft(
+        &self,
+        c: &Client,
+        output: &str,
+        request: &bedrock::StackRequest,
+    ) -> Option<crate::data::Craft> {
+        use crate::item::firework;
+        let data = self.data.as_ref()?;
+        if Self::craft_times(request) != 1 {
+            return None;
+        }
+        let filled: Vec<(usize, inventory::ItemStack, String)> = (28..41)
+            .filter_map(|i| {
+                let s = c
+                    .inv
+                    .craft
+                    .slots
+                    .get(i)
+                    .copied()
+                    .filter(|s| !s.is_empty())?;
+                let name = data
+                    .item_by_id(s.id)?
+                    .name
+                    .trim_start_matches("minecraft:")
+                    .to_string();
+                Some((i, s, name))
+            })
+            .collect();
+        let star_of = |s: &inventory::ItemStack| {
+            crate::item::label::star(s.label).unwrap_or_else(|| firework::plain_star(s.meta))
+        };
+        let stars: Vec<&(usize, inventory::ItemStack, String)> =
+            filled.iter().filter(|f| f.2 == "firework_star").collect();
+        let (label, meta, count) = if output == "minecraft:firework_star" {
+            if request.created_count != 1 {
+                return None;
+            }
+            let others: Vec<&str> = filled
+                .iter()
+                .filter(|f| f.2 != "firework_star")
+                .map(|f| f.2.as_str())
+                .collect();
+            let star = match stars.as_slice() {
+                // une étoile et des teintures : les couleurs de fondu
+                [one] => firework::fade_star(&star_of(&one.1), &others)?,
+                [] => firework::compose_star(&others)?,
+                _ => return None,
+            };
+            let meta = star.colors.first().copied().unwrap_or(0) as u16;
+            let model = stars.first().map(|s| s.1.label).unwrap_or(0);
+            (crate::item::label::with_star(model, &star), meta, 1)
+        } else {
+            if request.created_count != 3 {
+                return None;
+            }
+            let paper = filled.iter().filter(|f| f.2 == "paper").count();
+            let gunpowder = filled.iter().filter(|f| f.2 == "gunpowder").count();
+            if paper + gunpowder + stars.len() != filled.len() {
+                return None;
+            }
+            let rocket = firework::compose_rocket(
+                paper,
+                gunpowder,
+                stars.iter().map(|s| star_of(&s.1)).collect(),
+            )?;
+            // (la fusée simple reste sans étiquette : elle s'empile avec celles du menu créatif)
+            let label = if rocket == firework::Rocket::default() {
+                0
+            } else {
+                crate::item::label::with_rocket(0, &rocket)
+            };
+            (label, 0, 3)
+        };
+        let result = inventory::ItemStack {
+            id: data.item(output)?.id,
+            count,
+            net_id: 0,
+            meta,
+            damage: 0,
+            ench: Default::default(),
+            label,
+        };
+        Some(crate::data::Craft {
+            times: 1,
+            consumed: filled.iter().map(|f| (f.0, 1)).collect(),
+            result: Some(result),
+        })
+    }
+
     /// Applique une demande sur une copie de l'inventaire ; rien n'est gardé si une action échoue.
     /// Recette correspondant à la grille de fabrication du joueur et au résultat annoncé.
     fn check_craft(
@@ -11270,6 +11366,13 @@ impl Server {
                         result: Some(result),
                     });
                 }
+            }
+        }
+        // Feux d'artifice : l'étoile et la fusée prennent ce que porte la grille (couleurs,
+        // forme, étoiles, durée de vol). Le serveur compose lui-même le résultat.
+        if output == "minecraft:firework_star" || output == "minecraft:firework_rocket" {
+            if let Some(craft) = self.firework_craft(c, output, request) {
+                return Some(craft);
             }
         }
         // Flèches à potion : huit flèches autour d'une potion persistante donnent huit

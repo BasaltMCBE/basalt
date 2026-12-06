@@ -91,8 +91,11 @@ impl Server {
             return true;
         }
         let (at, survival) = (c.pos, c.mode.takes_damage());
-        // Durée de combustion d'une fusée de vol 1 : 10 × (vol + 1) ticks, plus un peu de hasard
-        let burn = 20 + self.mob_rng.below(6) as u64 + self.mob_rng.below(7) as u64;
+        let rocket = Self::held_rocket(c);
+        // Durée de combustion : 10 × (vol + 1) ticks, plus un peu de hasard
+        let burn = crate::item::firework::burn_ticks(&rocket)
+            + self.mob_rng.below(6) as u64
+            + self.mob_rng.below(7) as u64;
         if let Some(c) = self.clients.get_mut(addr) {
             c.rocket_until = tick + burn;
             c.fly_free_until = tick + burn + FLY_GRACE;
@@ -129,6 +132,7 @@ impl Server {
             return false;
         }
         let survival = c.mode.takes_damage();
+        let rocket = Self::held_rocket(c);
         let Some((x, y, z)) = bedrock::place_target(pos, face) else {
             return true;
         };
@@ -138,16 +142,31 @@ impl Server {
         let id = self.next_id;
         self.next_id += 1;
         let at = (x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5);
-        // (vol 1 : 10 × 2 ticks, plus un peu de hasard, comme dans le jeu)
-        let burn = 20 + self.mob_rng.below(6) as u64 + self.mob_rng.below(7) as u64;
+        // (10 × (vol + 1) ticks, plus un peu de hasard, comme dans le jeu)
+        let burn = crate::item::firework::burn_ticks(&rocket)
+            + self.mob_rng.below(6) as u64
+            + self.mob_rng.below(7) as u64;
         let drift = (
             (self.mob_rng.below(100) as f32 - 50.0) * 0.00002,
             (self.mob_rng.below(100) as f32 - 50.0) * 0.00002,
         );
-        self.rockets
-            .push((id, at, (drift.0, 0.05, drift.1), tick + burn));
+        let vel = (drift.0, 0.05, drift.1);
+        // Ses explosions (« Fireworks ») : le jeu en tire les étincelles de l'éclatement
+        let mut meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 1 << 49);
+        meta.push((
+            bedrock::META_FIREWORK_ITEM,
+            bedrock::Meta::Nbt(crate::nbt::write_network(&crate::nbt::Tag::Compound(vec![
+                (
+                    "Fireworks".into(),
+                    crate::item::firework::rocket_tag(&crate::item::firework::Rocket {
+                        flight: rocket.flight,
+                        explosions: rocket.explosions.clone(),
+                    }),
+                ),
+            ]))),
+        ));
+        self.rockets.push((id, at, vel, tick + burn, rocket));
         self.use_one_held(addr, survival);
-        let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 1 << 49);
         self.send_near(
             at,
             bedrock::ID_ADD_ACTOR,
@@ -155,7 +174,7 @@ impl Server {
                 id,
                 "minecraft:fireworks_rocket",
                 at,
-                (drift.0, 0.05, drift.1),
+                vel,
                 0.0,
                 (1.0, 1.0),
                 None,
@@ -163,12 +182,24 @@ impl Server {
                 &meta,
             ),
         );
+        // (la tête vers le haut, dans le sens du vol : sans tangage, le jeu la couche)
+        let (yaw, pitch) = super::shots::heading(vel);
+        self.send_near(
+            at,
+            bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+            &bedrock::move_actor_absolute(id, at, pitch, yaw, yaw, false),
+        );
         self.send_near(
             at,
             bedrock::ID_LEVEL_SOUND_EVENT,
             &bedrock::level_sound("launch", at, "", false, -1),
         );
         true
+    }
+
+    /// La fusée tenue : celle de son étiquette, ou une fusée simple (vol 1, sans étoile).
+    fn held_rocket(c: &Client) -> crate::item::firework::Rocket {
+        crate::item::label::rocket(c.inv.held().label).unwrap_or_default()
     }
 
     /// Chaque tick : les fusées lancées du sol montent (×1,15 par tick, +0,04 vers le haut,
@@ -180,7 +211,7 @@ impl Server {
         let tick = self.tick;
         let mut done = Vec::new();
         for r in self.rockets.iter_mut() {
-            let (_, pos, vel, until) = r;
+            let (_, pos, vel, until, _) = r;
             vel.0 *= 1.15;
             vel.2 *= 1.15;
             vel.1 += 0.04;
@@ -191,31 +222,81 @@ impl Server {
                 done.push(r.0);
             }
         }
-        let moves: Vec<(i64, (f32, f32, f32))> = self.rockets.iter().map(|r| (r.0, r.1)).collect();
-        for (id, at) in moves {
+        let moves: Vec<(i64, (f32, f32, f32), (f32, f32, f32))> =
+            self.rockets.iter().map(|r| (r.0, r.1, r.2)).collect();
+        for (id, at, vel) in moves {
+            let (yaw, pitch) = super::shots::heading(vel);
             self.send_near(
                 at,
                 bedrock::ID_MOVE_ACTOR_ABSOLUTE,
-                &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false),
+                &bedrock::move_actor_absolute(id, at, pitch, yaw, yaw, false),
             );
         }
         for id in done {
             let Some(i) = self.rockets.iter().position(|r| r.0 == id) else {
                 continue;
             };
-            let (_, at, _, _) = self.rockets.remove(i);
-            // ActorEvent 25 : la fusée éclate
-            self.send_near(
-                at,
-                bedrock::ID_ACTOR_EVENT,
-                &bedrock::actor_event(id, 25, 0),
-            );
-            self.send_near(
-                at,
-                bedrock::ID_LEVEL_SOUND_EVENT,
-                &bedrock::level_sound("blast", at, "", false, -1),
-            );
+            let (_, at, _, _, rocket) = self.rockets.remove(i);
+            // Sans étoile, elle s'éteint sans éclat (comme dans le jeu)
+            if !rocket.explosions.is_empty() {
+                // ActorEvent 25 : la fusée éclate, avec les étincelles de ses explosions
+                self.send_near(
+                    at,
+                    bedrock::ID_ACTOR_EVENT,
+                    &bedrock::actor_event(id, 25, 0),
+                );
+                for e in &rocket.explosions {
+                    let sound = if e.kind == 1 { "large.blast" } else { "blast" };
+                    self.send_near(
+                        at,
+                        bedrock::ID_LEVEL_SOUND_EVENT,
+                        &bedrock::level_sound(sound, at, "", false, -1),
+                    );
+                    if e.flicker {
+                        self.send_near(
+                            at,
+                            bedrock::ID_LEVEL_SOUND_EVENT,
+                            &bedrock::level_sound("twinkle", at, "", false, -1),
+                        );
+                    }
+                }
+                self.rocket_blast(at, &rocket);
+            }
             self.send_near(at, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+        }
+    }
+
+    /// L'éclat d'une fusée à étoiles blesse ce qui est à moins de 5 blocs : 5 + 2 par étoile,
+    /// moins avec la distance (comme dans le jeu).
+    fn rocket_blast(&mut self, at: (f32, f32, f32), rocket: &crate::item::firework::Rocket) {
+        let players: Vec<(SocketAddr, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none())
+            .map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE + 0.9, c.pos.2)))
+            .collect();
+        for (addr, p) in players {
+            let dist = ((p.0 - at.0).powi(2) + (p.1 - at.1).powi(2) + (p.2 - at.2).powi(2)).sqrt();
+            let damage = crate::item::firework::blast_damage(rocket, dist);
+            if damage > 0.0 {
+                self.hurt_kind = "death.fireworks";
+                self.hurt_from(&addr, damage, Cause::Mob("fireworks_rocket"), at);
+                self.hurt_kind = "";
+            }
+        }
+        let mobs: Vec<(i64, (f32, f32, f32))> = self
+            .mobs
+            .values()
+            .filter(|m| m.dead.is_none())
+            .map(|m| (m.id, m.pos))
+            .collect();
+        for (id, p) in mobs {
+            let dist =
+                ((p.0 - at.0).powi(2) + (p.1 + 0.5 - at.1).powi(2) + (p.2 - at.2).powi(2)).sqrt();
+            let damage = crate::item::firework::blast_damage(rocket, dist);
+            if damage > 0.0 {
+                self.hit_mob(id, at, damage, super::mobs::Attacker::Mob(id));
+            }
         }
     }
 

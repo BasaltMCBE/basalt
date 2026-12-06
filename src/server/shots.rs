@@ -2262,7 +2262,7 @@ fn keeps_things(name: &str) -> bool {
 }
 
 /// Orientation d'un projectile d'après sa vitesse : (lacet, tangage), en degrés.
-fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
+pub(super) fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
     let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt();
     // (convention du jeu pour un projectile : à l'inverse de celle d'une créature, sans quoi
     // la flèche vole la pointe en arrière)

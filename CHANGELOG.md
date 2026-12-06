@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (vu en jeu) : feux d'artifice. La fusée lancée du sol monte la tête vers le haut, dans le sens de son vol (elle partait couchée). Elle éclate avec les étincelles de ses étoiles, avec leurs bruits (grosse boule, scintillement), et blesse ce qui est à moins de 5 blocs (5 + 2 par étoile). Une fusée sans étoile s'éteint sans éclat, comme dans le jeu.
+- **Ajouté** : étoiles et fusées de feu d'artifice composées à l'établi : couleurs, forme (charge de feu, pépite d'or, tête, plume), diamant (traînée), poudre lumineuse (scintillement), couleurs de fondu (étoile + teintures), durée de vol (1 à 3 poudres à canon) et 0 à 7 étoiles par fusée. Le jeu reçoit « Fireworks » et « FireworksItem ».
 - **Corrigé** (vu en jeu) : un sac dont on retire les objets ne les montre plus : le serveur envoie ses 64 cases, vides comprises, et plus seulement celles qui sont pleines.
 - **Corrigé** (vu en jeu) : juke-box : reprendre le disque pendant la lecture ou casser le juke-box coupe vraiment le morceau ; le serveur envoie maintenant `StopSound` avec le nom du morceau en plus de `record.null`.
 - **Corrigé** (vu en jeu) : la poudre de redstone ne se pose plus sur de la poudre (ni un rail sur un rail, un tapis sur un tapis, une plaque, un répéteur ou un comparateur l'un sur l'autre). Elle est reliée à ses voisines dès la pose, sans apparaître un instant en croix.

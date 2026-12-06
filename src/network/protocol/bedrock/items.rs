@@ -1708,6 +1708,32 @@ pub fn item_stack_labeled(
             .map(|l| (l.0.clone(), crate::item::label::bundle_lore(&l.1, 0)))
             .unwrap_or_else(|| (String::new(), crate::item::label::bundle_lore(&[], 0)));
         Some(&unnumbered)
+    } else if crate::item::is_firework_star(id)
+        && label
+            .map(|l| crate::item::label::read_star(&l.1).is_none())
+            .unwrap_or(true)
+    {
+        // (une étoile sans données, prise au menu créatif : la couleur de sa variante)
+        let mut lore = label.map(|l| l.1.clone()).unwrap_or_default();
+        lore.push(format!(
+            "\u{E000}star {}",
+            crate::item::firework::explosion_text(&crate::item::firework::plain_star(meta))
+        ));
+        unnumbered = (label.map(|l| l.0.clone()).unwrap_or_default(), lore);
+        Some(&unnumbered)
+    } else if crate::item::is_firework_rocket(id)
+        && label
+            .map(|l| crate::item::label::read_rocket(&l.1).is_none())
+            .unwrap_or(true)
+    {
+        // (une fusée sans données : vol 1, sans étoile, comme celle de la recette simple)
+        let mut lore = label.map(|l| l.1.clone()).unwrap_or_default();
+        lore.push(format!(
+            "\u{E000}rocket {}",
+            crate::item::firework::rocket_text(&crate::item::firework::Rocket::default())
+        ));
+        unnumbered = (label.map(|l| l.0.clone()).unwrap_or_default(), lore);
+        Some(&unnumbered)
     } else {
         label
     };
@@ -1929,6 +1955,28 @@ pub fn item_extra_with(
             out.push(0x03);
             text(&mut out, "trackingHandle");
             out.extend_from_slice(&handle.to_le_bytes());
+        }
+        // Une fusée : « Fireworks » (ses explosions et sa durée de vol) ; une étoile :
+        // « FireworksItem » (son explosion) et sa couleur
+        let entry = |out: &mut Vec<u8>, name: &str, tag: crate::nbt::Tag| {
+            let doc = crate::nbt::write_le(&crate::nbt::Tag::Compound(vec![(name.into(), tag)]));
+            // (le document sans son en-tête ni sa fin : la seule entrée)
+            out.extend_from_slice(&doc[3..doc.len() - 1]);
+        };
+        if let Some(r) = crate::item::label::read_rocket(lore) {
+            entry(&mut out, "Fireworks", crate::item::firework::rocket_tag(&r));
+        }
+        if let Some(e) = crate::item::label::read_star(lore) {
+            entry(
+                &mut out,
+                "FireworksItem",
+                crate::item::firework::explosion_tag(&e),
+            );
+            out.push(0x03);
+            text(&mut out, "customColor");
+            out.extend_from_slice(
+                &((0xff00_0000u32 | crate::item::firework::star_rgb(&e)) as i32).to_le_bytes(),
+            );
         }
         // Un sac : son numéro (« bundle_id »), qui désigne son contenu
         if let Some(bundle) = crate::item::label::read_bundle(lore) {
@@ -2667,5 +2715,50 @@ mod plugin_enchant_tests {
         let alone = item_extra_full(0, crate::item::Ench(0).with(id, 1).0, None, 0);
         let at = alone.windows(4).position(|w| w == b"ench").expect("éclat");
         assert_eq!(&alone[at + 5..at + 9], &0i32.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod firework_tests {
+    use super::*;
+    use crate::item::firework::{plain_star, Rocket};
+
+    #[test]
+    fn rockets_and_stars_carry_their_explosions_to_the_game() {
+        let rocket = Rocket {
+            flight: 2,
+            explosions: vec![plain_star(1)],
+        };
+        let label = crate::item::label::with_rocket(0, &rocket);
+        let shown = crate::item::label::get(label).unwrap();
+        let extra = item_extra_full(0, 0, Some(&shown), 0);
+        assert_eq!(&extra[..3], &[0xff, 0xff, 0x01]);
+        let mut pos = 3;
+        let doc = crate::nbt::read_le(&extra, &mut pos).unwrap();
+        let fw = doc.get("Fireworks").unwrap();
+        assert_eq!(fw.get("Flight"), Some(&crate::nbt::Tag::Byte(2)));
+        match fw.get("Explosions") {
+            Some(crate::nbt::Tag::List(10, list)) => {
+                assert_eq!(list.len(), 1);
+                assert_eq!(
+                    list[0].get("FireworkColor"),
+                    Some(&crate::nbt::Tag::ByteArray(vec![1]))
+                );
+            }
+            other => panic!("{:?}", other),
+        }
+        // (et rien de visible dans la description)
+        assert!(crate::item::label::shown_lore(&shown.1).is_empty());
+
+        let star = crate::item::label::with_star(0, &plain_star(15));
+        let shown = crate::item::label::get(star).unwrap();
+        let extra = item_extra_full(0, 0, Some(&shown), 15);
+        let mut pos = 3;
+        let doc = crate::nbt::read_le(&extra, &mut pos).unwrap();
+        assert!(doc.get("FireworksItem").is_some());
+        assert_eq!(
+            doc.get("customColor"),
+            Some(&crate::nbt::Tag::Int(0xfff0f0f0u32 as i32))
+        );
     }
 }

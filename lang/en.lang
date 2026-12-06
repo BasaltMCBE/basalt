@@ -27,6 +27,7 @@ death.lava={0} tried to swim in lava
 death.inFire={0} went up in flames
 death.wither={0} withered away
 death.lightning={0} was struck by lightning
+death.fireworks={0} went off with a bang
 death.sonic={0} was obliterated by a sonically-charged shriek
 death.spit={0} was spitballed by {1}
 death.fireball={0} was fireballed by {1}
