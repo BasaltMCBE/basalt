@@ -1168,11 +1168,12 @@ d'objets va de 0 à 8, le sac de 9 à 35 ; l'armure de 0 (casque) à 3 (bottes).
 
 | Fonction | Effet |
 |---|---|
-| `server.item(nom, quantité, options)` | un objet ; `options` : `customName`, `lore` (liste de lignes), `enchantments` (`{ sharpness = 3 }`), `meta` (variante), `damage` (usure) |
+| `server.item(nom, quantité, options)` | un objet ; `options` : `customName`, `lore` (liste de lignes), `enchantments` (`{ sharpness = 3 }`), `meta` (variante), `damage` (usure), `unbreakable` (`true` : incassable) |
 | `server.air()` | une case vide |
 | `item:getName()`, `getCount()`, `setCount(n)`, `pop(n)`, `isNull()` | nom du jeu, quantité ; `isNull()` est vrai pour une case vide |
 | `item:getCustomName()`, `setCustomName(texte)`, `hasCustomName()`, `clearCustomName()` | nom propre |
-| `item:getLore()`, `setLore({ … })` | description |
+| `item:getLore()`, `setLore({ … })` | description (sans les données que seul Basalt lit : `setLore` garde l'incassable, un livre, une couleur…) |
+| `item:isUnbreakable()`, `setUnbreakable(oui)` | incassable : l'objet ne s'use plus (outil, arme, armure, élytres, bouclier, trident) ; `setUnbreakable(false)` le rend de nouveau cassable |
 | `item:getEnchantments()`, `getEnchantmentLevel(nom)`, `hasEnchantment(nom)`, `addEnchantment(nom, niveau)`, `removeEnchantment(nom)`, `removeEnchantments()` | enchantements, par leur nom du jeu (`sharpness`, `efficiency`, `mending`…) |
 | `item:getMeta()`, `setMeta(n)`, `getDamage()`, `setDamage(n)` | variante (couleur d'une laine…) et usure |
 | `item:equals(autre)`, `equalsExact(autre)`, `clone()` | même objet (sans ou avec la quantité), copie |

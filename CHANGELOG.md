@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : objets incassables. `/unbreakable <joueur> [true|false]` (opérateurs) sur l'objet tenu ; pour les plugins, `item:setUnbreakable(true)`, `item:isUnbreakable()` et l'option `unbreakable` de `server.item`. Un objet incassable ne s'use plus (outils, armes, armures, élytres, bouclier, trident, cisailles…) ; le jeu reçoit « Unbreakable ». La marque reste quand l'objet est teint, renommé ou décrit.
+- **Modifié** (plugins) : `item:getLore()` ne rend plus les lignes que seul Basalt lit (livre, couleur, incassable…), et `setLore` les garde.
 - **Ajouté** : sélecteurs complets pour les joueurs : `@r` tire au hasard, `@p` prend vraiment le plus proche, et les filtres `[name=…, m=…, r=…, rm=…, x/y/z=…, c=…, l=…, lm=…, type=player]` marchent (espaces permis entre les crochets).
 - **Ajouté** : image Docker (`Dockerfile`, voir « Docker » dans docs/INSTALLER.md) : mondes, réglages et sauvegardes dans le volume `/srv/basalt`.
 - **Ajouté** : sauvegardes. `backup` à la console, ou toutes les N minutes avec `backups.interval` : les mondes, les données des plugins et les réglages sont copiés dans `backups/<date>/` sans arrêter le serveur ; les `backups.keep` plus récentes sont gardées.

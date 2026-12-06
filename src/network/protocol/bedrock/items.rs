@@ -1956,6 +1956,12 @@ pub fn item_extra_with(
             text(&mut out, "trackingHandle");
             out.extend_from_slice(&handle.to_le_bytes());
         }
+        // Un objet incassable : « Unbreakable »
+        if crate::item::label::read_unbreakable(lore) {
+            out.push(0x01);
+            text(&mut out, "Unbreakable");
+            out.push(1);
+        }
         // Une fusée : « Fireworks » (ses explosions et sa durée de vol) ; une étoile :
         // « FireworksItem » (son explosion) et sa couleur
         let entry = |out: &mut Vec<u8>, name: &str, tag: crate::nbt::Tag| {
