@@ -11128,7 +11128,7 @@ impl Server {
         };
         if self.cfg.debug {
             if let Some(m) = self.mobs.get(&id) {
-                info!("{} : échange avec le villageois {} — métier {}, expérience {}, niveau {}, usure {:?}, {} offres", addr, id, m.variant, m.trade_xp, tier, m.trade_uses, offers.len());
+                debug!("{} : échange avec le villageois {} — métier {}, expérience {}, niveau {}, usure {:?}, {} offres", addr, id, m.variant, m.trade_xp, tier, m.trade_uses, offers.len());
             }
         }
         // Niveau du villageois, niveau le plus haut, expérience : l'en-tête de l'écran, et
@@ -13621,7 +13621,7 @@ impl Server {
             return;
         };
         if self.cfg.debug && self.tick.is_multiple_of(20) {
-            info!(
+            debug!(
                 "[selle] le jeu déplace sa monture {} en {:.2} {:.2} {:.2}",
                 runtime, pos.0, pos.1, pos.2
             );
@@ -13785,7 +13785,7 @@ impl Server {
             }
         };
         if self.cfg.debug && tick.is_multiple_of(20) {
-            info!(
+            debug!(
                 "[selle] cavalier en {:.2} {:.2} {:.2}, monture en y={:.2}",
                 pos.0, pos.1, pos.2, y
             );

@@ -801,7 +801,7 @@ impl Server {
             &bedrock::player_enchant_options(&options),
         );
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : table d'enchantement, {} proposition(s) pour {} : {:?}",
                 addr,
                 options.len(),

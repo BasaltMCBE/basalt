@@ -403,7 +403,7 @@ impl Server {
             c.inv.ender.clone()
         };
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : ouverture du coffre de l'Ender en {} {} {}",
                 addr, pos.0, pos.1, pos.2
             );
