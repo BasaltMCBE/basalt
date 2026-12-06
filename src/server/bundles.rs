@@ -252,7 +252,10 @@ impl Server {
         let features = crate::versions::features(c.protocol);
         for bag in held {
             let id = crate::item::label::bundle(bag.label).unwrap_or(0);
-            let content = self.bundles.get(&id).cloned().unwrap_or_default();
+            // (les 64 cases, vides comprises : le jeu ne vide que les cases qu'il reçoit, et
+            // un sac qu'on vient de vider montrait encore son ancien contenu)
+            let mut content = self.bundles.get(&id).cloned().unwrap_or_default();
+            content.resize(FILL as usize, inventory::ItemStack::EMPTY);
             let slot = |s: &inventory::ItemStack| -> bedrock::Slot {
                 (
                     s.id,
