@@ -104,7 +104,52 @@ impl Server {
             )
         }));
         engine.step_on(&mut self.world, &data, self.tick, &feet);
-        let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
+        engine.ask_pistons = self.plugins.listens("BlockPistonExtendEvent")
+            || self.plugins.listens("BlockPistonRetractEvent");
+        let (mut changed, mut actions) = engine.tick(&mut self.world, &data, self.tick);
+        // Les pistons qui vont bouger attendent l'accord des plugins (zones protégées…)
+        let asks: Vec<Action> = actions
+            .iter()
+            .filter(|a| matches!(a, Action::PistonAsk { .. }))
+            .cloned()
+            .collect();
+        for ask in asks {
+            let Action::PistonAsk {
+                pos,
+                face,
+                sticky,
+                extend,
+                moved,
+            } = ask
+            else {
+                continue;
+            };
+            let event = if extend {
+                "BlockPistonExtendEvent"
+            } else {
+                "BlockPistonRetractEvent"
+            };
+            let refused = self.plugins.listens(event) && {
+                let state = self.world.get(pos.0, pos.1, pos.2);
+                let blocks = moved
+                    .iter()
+                    .map(|p| self.block_json(self.world.get(p.0, p.1, p.2), *p))
+                    .collect();
+                let fields = vec![
+                    ("block", self.block_json(state, pos)),
+                    ("face", Json::Num(face as f64)),
+                    ("sticky", Json::Bool(sticky)),
+                    ("blocks", Json::Arr(blocks)),
+                    ("world", Json::Str(self.realm.clone())),
+                ];
+                cancelled(&self.fire(event, fields))
+            };
+            if !refused {
+                let (c, a) = engine.perform_piston(&mut self.world, &data, self.tick, pos);
+                changed.extend(c);
+                actions.extend(a);
+            }
+        }
         self.redstone = Some(engine);
         let air = self.world.air;
         // Les plugins apprennent ce que le courant a changé (la poudre exceptée : elle change
@@ -149,23 +194,10 @@ impl Server {
                     sticky,
                     extended,
                 } => {
+                    // (les plugins ont été consultés avant le mouvement : Action::PistonAsk)
                     self.show_piston(pos, face, sticky, extended);
-                    let event = if extended {
-                        "BlockPistonExtendEvent"
-                    } else {
-                        "BlockPistonRetractEvent"
-                    };
-                    if self.plugins.listens(event) {
-                        let state = self.world.get(pos.0, pos.1, pos.2);
-                        let fields = vec![
-                            ("block", self.block_json(state, pos)),
-                            ("face", Json::Num(face as f64)),
-                            ("sticky", Json::Bool(sticky)),
-                            ("world", Json::Str(self.realm.clone())),
-                        ];
-                        self.fire(event, fields);
-                    }
                 }
+                Action::PistonAsk { .. } => {}
                 Action::PluginPower(pos, power, before) => {
                     if self.plugins.listens("BlockRedstoneEvent") {
                         let state = self.world.get(pos.0, pos.1, pos.2);

@@ -6,9 +6,10 @@ EVENTS.InventoryCloseEvent = { fields = { { "player", "player" }, { "block", "bl
 -- Redstone : le courant change un bloc (lampe, porte, torche, répéteur…) ; pour un bloc de
 -- plugin qui écoute le courant, getPower() et getOldPower() donnent la puissance reçue
 EVENTS.BlockRedstoneEvent = { fields = { { "block", "block" }, { "power", "number" }, { "oldPower", "number" }, { "world", "string" } } }
--- Un piston sort ou rentre
-EVENTS.BlockPistonExtendEvent = { fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
-EVENTS.BlockPistonRetractEvent = { fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
+-- Un piston va sortir ou rentrer : getBlocks() donne les blocs qu'il déplace (avant le
+-- mouvement) ; annulé, il ne bouge pas
+EVENTS.BlockPistonExtendEvent = { cancellable = true, fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
+EVENTS.BlockPistonRetractEvent = { cancellable = true, fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
 -- Mise à jour d'un bloc : tick aléatoire (« random ») ou programmée par un plugin (« scheduled »)
 EVENTS.BlockUpdateEvent = { fields = { { "block", "block" }, { "cause", "string" }, { "world", "string" } } }
 -- Une explosion va détruire ces blocs : getBlockList(), setBlockList(liste)
