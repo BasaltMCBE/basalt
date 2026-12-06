@@ -197,7 +197,7 @@ curl -H "Authorization: Bearer $(cat api-token.txt)" http://127.0.0.1:8765/v1/st
 ```json
 {"name":"Basalt","version":"0.0.5","uptime_seconds":412,"ticks_per_second":20,
  "worst_tick_delay_ms":3,"players_online":2,"players_max":20,"memory_mb":184,
- "world_time":6130,"world_edits":1520,"creatures":37,"plugins":["Archipel"],"plugin_updates":[]}
+ "world_time":6130,"world_edits":1520,"creatures":37,"plugins":["EasyEdit"],"plugin_updates":[]}
 ```
 
 `plugin_updates` liste les plugins installés dont le catalogue du site publie une version plus

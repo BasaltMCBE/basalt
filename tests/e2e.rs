@@ -3495,7 +3495,11 @@ fn a_plugin_generator_shapes_the_world() {
     std::fs::create_dir_all(dir.join("Archipel").join("src").join("generators")).unwrap();
     for f in ["plugin.yml", "src/main.lua", "src/generators/archipel.lua"] {
         std::fs::copy(
-            format!("{}/plugins/Archipel/{}", env!("CARGO_MANIFEST_DIR"), f),
+            format!(
+                "{}/examples/plugins/Archipel/{}",
+                env!("CARGO_MANIFEST_DIR"),
+                f
+            ),
             dir.join("Archipel").join(f),
         )
         .unwrap();

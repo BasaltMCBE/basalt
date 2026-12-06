@@ -70,7 +70,7 @@ jobs:
       - name: Archive
         run: |
           mkdir basalt
-          cp -r target/release/basalt plugins data docs README.md CHANGELOG.md LICENSE basalt.service start.sh update.sh basalt/
+          cp -r target/release/basalt data docs README.md CHANGELOG.md LICENSE basalt.service start.sh update.sh basalt/
           # Lua 5.4 est livre avec le serveur : rien a installer sur la machine d'arrivee
           cp -L /usr/lib/x86_64-linux-gnu/liblua5.4.so.0 basalt/liblua5.4.so.0
           cp /usr/share/doc/liblua5.4-0/copyright basalt/LICENCE-Lua.txt
@@ -119,7 +119,6 @@ jobs:
         run: |
           New-Item -ItemType Directory basalt | Out-Null
           Copy-Item target\release\basalt.exe, lua54.dll, README.md, CHANGELOG.md, LICENSE basalt\
-          Copy-Item plugins basalt\plugins -Recurse
           Copy-Item data basalt\data -Recurse
           Copy-Item docs basalt\docs -Recurse
           Compress-Archive -Path basalt\* -DestinationPath basalt-windows-x64.zip
@@ -184,7 +183,7 @@ jobs:
         run: |
           mkdir basalt
           cp basalt-bin basalt/basalt
-          cp -r liblua.5.4.dylib LICENCE-Lua.txt plugins data docs README.md CHANGELOG.md LICENSE start.sh update.sh macos/Basalt.command basalt/
+          cp -r liblua.5.4.dylib LICENCE-Lua.txt data docs README.md CHANGELOG.md LICENSE start.sh update.sh macos/Basalt.command basalt/
           sed -i '' "s|@REPO@|${GITHUB_REPOSITORY}|g" basalt/update.sh
           chmod 755 basalt/basalt basalt/start.sh basalt/update.sh basalt/Basalt.command
           tar czf basalt-macos.tar.gz basalt

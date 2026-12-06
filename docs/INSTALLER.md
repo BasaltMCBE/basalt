@@ -274,8 +274,8 @@ docker run -it --name basalt \
   `basalt.yml` du volume), ou lancez le conteneur avec `--network host`.
 - `-it` donne la console (`docker attach basalt`, puis Ctrl-P Ctrl-Q pour la quitter sans
   arrêter le serveur). Sans console, utilisez RCON (`rcon.password`) ou l'API de gestion.
-- À chaque nouvelle image, les données du jeu (`data/`) et le code des plugins fournis sont
-  remplacés ; le reste du volume est gardé.
+- À chaque nouvelle image, les données du jeu (`data/`) sont remplacées ; le reste du volume
+  (mondes, réglages, plugins) est gardé.
 - Ports facultatifs : `19132/udp` pour Query, `25575/tcp` pour RCON.
 
 ## Se connecter au serveur

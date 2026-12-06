@@ -21,7 +21,6 @@ RUN apt-get update \
     && useradd --system --uid 1000 --home-dir /srv/basalt --create-home basalt
 COPY --from=build /src/target/release/basalt /opt/basalt/basalt
 COPY data /opt/basalt/data
-COPY plugins /opt/basalt/plugins
 COPY docker/entrypoint.sh /opt/basalt/entrypoint.sh
 RUN chmod 755 /opt/basalt/entrypoint.sh /opt/basalt/basalt
 USER basalt

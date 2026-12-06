@@ -2884,8 +2884,9 @@ le terrain est recalculé à partir de la graine. Corriger le générateur chang
 terrain des zones que personne n'a touchées. Si le fichier manque ou ne se charge pas, le
 serveur le signale et le terrain reste vide en attendant (rien n'est perdu).
 
-Le plugin `Archipel`, livré avec Basalt (`plugins/Archipel/src/generators/archipel.lua`), est
-un exemple complet et commenté : des îles, des palmiers et des phares.
+Le plugin d'exemple `Archipel` (`examples/plugins/Archipel/src/generators/archipel.lua`) est
+un exemple complet et commenté : des îles, des palmiers et des phares. Il n'est pas
+installé : copiez son dossier dans `plugins/` pour l'essayer.
 
 ### Le fichier
 
