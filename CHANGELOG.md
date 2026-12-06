@@ -10,6 +10,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 ## [Non publié]
 
 - **Corrigé** : la boussole tournait sans fin dans la main : le jeu reçoit maintenant le point d'apparition du monde (à l'arrivée et quand il change, `/setworldspawn`), qu'elle vise. Au Nether et dans l'End elle tourne, comme en vanilla.
+- **Corrigé** : autocomplétion des plugins dans VS Code. Le fichier `.luarc.json` (qui pointe l'extension Lua vers `docs/vscode/basalt-api.lua`) est maintenant dans les archives et posé par `get.sh` s'il manque ; la description de l'API gagne une soixantaine de fonctions qui y manquaient (inventaires de menu `server.inventory`, `server.worlds`, difficulté, `Container:first`, `item:equals`…).
 - **Ajouté** : objets incassables. `/unbreakable <joueur> [true|false]` (opérateurs) sur l'objet tenu ; pour les plugins, `item:setUnbreakable(true)`, `item:isUnbreakable()` et l'option `unbreakable` de `server.item`. Un objet incassable ne s'use plus (outils, armes, armures, élytres, bouclier, trident, cisailles…) ; le jeu reçoit « Unbreakable ». La marque reste quand l'objet est teint, renommé ou décrit.
 - **Modifié** (plugins) : `item:getLore()` ne rend plus les lignes que seul Basalt lit (livre, couleur, incassable…), et `setLore` les garde.
 - **Ajouté** : sélecteurs complets pour les joueurs : `@r` tire au hasard, `@p` prend vraiment le plus proche, et les filtres `[name=…, m=…, r=…, rm=…, x/y/z=…, c=…, l=…, lm=…, type=player]` marchent (espaces permis entre les crochets).
