@@ -922,7 +922,10 @@ function server.blockName(etat) end
 --- Recettes : ajouter ou retirer (établi, four, alambic).
 ---@return CraftingManager
 function server.getCraftingManager() end
---- Un objet : server.item("minecraft:diamond_sword", 1, { customName = "…", lore = { "…" }, enchantments = { sharpness = 3 } })
+--- Un objet : server.item("minecraft:diamond_sword", 1, { customName = "…", lore = { "…" }, enchantments = { sharpness = 3 }, unbreakable = true })
+---@param nom string
+---@param quantite? integer
+---@param options? { customName?: string, lore?: string[], enchantments?: table<string, integer>, meta?: integer, damage?: integer, unbreakable?: boolean }
 ---@return Item
 function server.item(nom, quantite, options) end
 ---@return Item
@@ -1229,3 +1232,217 @@ local ArgType = {}
 function ArgType:setChoices(choix) end
 ---@return string[]|nil
 function ArgType:getChoices() end
+
+-- ── Compléments (objets, inventaires, mondes, difficulté, commandes) ─────────────────────
+
+--- Même objet : nom, variante, et selon les drapeaux l'usure et le reste (nom propre,
+--- description, enchantements). La quantité n'est pas comparée.
+---@param autre Item|string
+---@param verifierUsure? boolean vrai par défaut
+---@param verifierDonnees? boolean vrai par défaut
+---@return boolean
+function Item:equals(autre, verifierUsure, verifierDonnees) end
+--- Même objet et même quantité.
+---@param autre Item|string
+---@return boolean
+function Item:equalsExact(autre) end
+--- Retire `n` objets de la pile (1 par défaut).
+---@param n? integer
+---@return Item
+function Item:pop(n) end
+---@return string
+function Item:getTypeId() end
+---@return string
+function Item:getVanillaName() end
+---@return integer toujours 64
+function Item:getMaxStackSize() end
+---@return boolean
+function Item:hasCustomName() end
+---@return Item
+function Item:clearCustomName() end
+---@return boolean
+function Item:hasEnchantments() end
+---@param nom string nom du jeu : "sharpness", "unbreaking"…
+---@return boolean
+function Item:hasEnchantment(nom) end
+---@return Item
+function Item:removeEnchantments() end
+--- Incassable : l'objet ne s'use plus (outil, arme, armure, élytres, bouclier, trident).
+---@return boolean
+function Item:isUnbreakable() end
+--- Rend l'objet incassable (`false` : de nouveau cassable). Aussi : option `unbreakable = true`
+--- de `server.item`.
+---@param oui? boolean vrai par défaut
+---@return Item
+function Item:setUnbreakable(oui) end
+
+---@param case integer
+---@return boolean
+function Container:isSlotEmpty(case) end
+---@return boolean
+function Container:isEmpty() end
+--- Première case vide, ou -1.
+---@return integer
+function Container:firstEmpty() end
+--- Première case qui porte cet objet, ou -1 (`exact` : même quantité aussi).
+---@param objet Item|string
+---@param exact? boolean
+---@return integer
+function Container:first(objet, exact) end
+--- Les cases qui portent cet objet : { [case] = Item }.
+---@param objet Item|string
+---@return table<integer, Item>
+function Container:all(objet) end
+--- Reste-t-il de la place pour cet objet ?
+---@param objet Item|string
+---@param quantite? integer
+---@return boolean
+function Container:canAddItem(objet, quantite) end
+---@return integer 9
+function PlayerInventory:getHotbarSize() end
+---@param case integer 0 à 8
+---@return Item
+function PlayerInventory:getHotbarSlotItem(case) end
+
+--- Inventaire de menu (`server.inventory`) : un faux coffre montré aux joueurs.
+---@class Inventory
+local Inventory = {}
+--- Met un objet dans une case (quantité 1 par défaut).
+---@param case integer
+---@param objet string|nil nom de l'objet, nil pour vider
+---@param quantite? integer
+---@param options? { name?: string, lore?: string[] }
+---@return Inventory
+function Inventory:setItem(case, objet, quantite, options) end
+---@param case integer
+---@return Inventory
+function Inventory:removeItem(case) end
+---@return Inventory
+function Inventory:clear() end
+--- Appelée à chaque clic sur une case (`objet` vaut nil sur une case vide).
+---@param fonction fun(joueur: Player, case: integer, objet: string?, quantite: integer)
+---@return Inventory
+function Inventory:onClick(fonction) end
+--- Appelée à la fermeture ; `contenu[case]` vaut { name = …, count = … }.
+---@param fonction fun(joueur: Player, contenu: table<integer, { name: string, count: integer }>)
+---@return Inventory
+function Inventory:onClose(fonction) end
+---@return string
+function Inventory:getTitle() end
+---@return integer 27 ou 54
+function Inventory:getSize() end
+--- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord).
+---@param joueur Player|string
+function Inventory:open(joueur) end
+--- L'inventaire ne servira plus : il se ferme partout et est oublié.
+function Inventory:destroy() end
+--- Crée un inventaire de menu. Verrouillé par défaut (votre `onClick` décide) ;
+--- `{ free = true }` : les joueurs y prennent et y posent des objets.
+---@param titre string
+---@param taille? 27|54
+---@param options? { free?: boolean }
+---@return Inventory
+function server.inventory(titre, taille, options) end
+
+--- Ferme l'écran ouvert chez ce joueur.
+function Player:closeInventory() end
+--- Nom propre de l'objet tenu (vide s'il n'en a pas).
+---@return string
+function Player:getItemInHandName() end
+--- Lignes de description de l'objet tenu.
+---@return string[]
+function Player:getItemInHandLore() end
+---@param oui boolean
+function Player:setOp(oui) end
+--- Envoie le joueur dans un autre monde ouvert (à son point d'apparition).
+---@param monde string
+function Player:setWorld(monde) end
+
+---@return Player[]
+function World:getPlayers() end
+--- Secondes de météo restantes.
+---@return number
+function World:getWeatherDuration() end
+---@return "peaceful"|"easy"|"normal"|"hard"
+function World:getDifficulty() end
+---@return integer 0 (paisible) à 3 (difficile)
+function World:getDifficultyLevel() end
+--- Change la difficulté du serveur (une seule pour tous les mondes).
+---@param difficulte "peaceful"|"easy"|"normal"|"hard"|integer
+function World:setDifficulty(difficulte) end
+--- Place une créature ou un PNJ dans ce monde (voir server.entities.spawn).
+---@param nom string
+---@param x number
+---@param y number
+---@param z number
+function World:spawnEntity(nom, x, y, z) end
+---@return "peaceful"|"easy"|"normal"|"hard"
+function server.getDifficulty() end
+---@return integer
+function server.getDifficultyLevel() end
+---@param difficulte "peaceful"|"easy"|"normal"|"hard"|integer
+function server.setDifficulty(difficulte) end
+
+---@return boolean
+function Tile:isValid() end
+--- Les autres données du bloc (texte d'un panneau, temps de cuisson d'un four…).
+---@return table
+function Tile:getAllData() end
+--- Remet un contenu copié avec `tile:save()`.
+---@param copie table
+function Tile:load(copie) end
+
+--- Familier : la créature suit ce joueur (nil : elle reprend sa vie).
+---@param joueur Player?
+function Creature:follow(joueur) end
+--- Met ce joueur en selle (nil : le fait descendre).
+---@param joueur Player?
+function Creature:setRider(joueur) end
+
+--- Description du formulaire au format du jeu.
+---@return string
+function Form:toJson() end
+
+--- Mondes ouverts.
+---@class Worlds
+local Worlds = {}
+--- Noms des mondes ouverts, le principal en premier.
+---@return string[]
+function Worlds.list() end
+---@return string
+function Worlds.default() end
+---@param nom string
+---@return boolean
+function Worlds.isLoaded(nom) end
+--- Ouvre `worlds/<nom>`, créé s'il n'existe pas.
+---@param nom string
+---@param type? "vanilla"|"flat"|"void"|"nether"|"end"|string
+---@param graine? string
+function Worlds.load(nom, type, graine) end
+--- Enregistre et ferme un monde ; ses joueurs passent dans le monde principal.
+---@param nom string
+function Worlds.unload(nom) end
+---@type Worlds
+server.worlds = Worlds
+
+--- Change le comportement d'un bloc créé par ce plugin (mêmes réglages que dans create).
+---@param nom string
+---@param reglages table
+function BlockModifier.setBehaviour(nom, reglages) end
+--- Lance une commande comme depuis la console : `server.dispatchCommand("give Steve diamond 3")`.
+---@param ligne string
+function server.dispatchCommand(ligne) end
+--- Envoie un message aux autres plugins (événement PluginMessage au tick suivant).
+---@param canal string
+---@param donnees string
+function server.sendPluginMessage(canal, donnees) end
+---@return { getCommand: fun(self, nom: string): Command? }
+function server.getCommandMap() end
+---@return { getPlugin: fun(self, nom: string): table? }
+function server.getPluginManager() end
+---@return string?
+function Command:getPermission() end
+---@param texte string
+function Command:setDescription(texte) end
+---@return boolean toujours vrai
+function PluginBase:isEnabled() end

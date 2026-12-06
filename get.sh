@@ -182,6 +182,8 @@ if [ "$OS" = Darwin ] && command -v xattr >/dev/null 2>&1; then
     done
 fi
 [ -d "$SRC/docs" ] && { rm -rf ./docs; cp -r "$SRC/docs" ./docs; }
+# Autocomplétion des plugins dans VS Code (docs/VSCODE.md) : gardé s'il a été modifié
+[ -f "$SRC/.luarc.json" ] && [ ! -f ./.luarc.json ] && cp "$SRC/.luarc.json" ./.luarc.json
 printf '%s\n' "$VERSION" > .version
 
 # Lua 5.4 (pour les plugins) est livré avec le serveur ; à défaut, celui du système sert
