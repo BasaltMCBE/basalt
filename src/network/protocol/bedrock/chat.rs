@@ -23,6 +23,15 @@ pub fn text_raw(message: &str) -> Vec<u8> {
 /// Bandeau du juke-box (type 4, « message avec paramètres », à traduire par le jeu) :
 /// `record.nowPlaying` et le nom du disque (`%item.record_cat.desc`). Disposition de
 /// TextPacket::jukeboxPopup dans pmmp/BedrockProtocol.
+/// StopSound (0x57) : coupe un bruit nommé chez le client (ni tous les bruits, ni la musique).
+pub fn stop_sound(name: &str) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(name);
+    w.bool(false);
+    w.bool(false);
+    w.0
+}
+
 pub fn jukebox_popup(key: &str, params: &[&str]) -> Vec<u8> {
     let mut w = W::default();
     w.bool(true);

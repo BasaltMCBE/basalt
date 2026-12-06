@@ -10,6 +10,9 @@ use crate::tile::Tile;
 /// Bruit qui arrête la musique d'un juke-box
 /// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
 /// n'existe pas : vu en jeu, la musique continuait).
+/// StopSound.
+const ID_STOP_SOUND: u32 = 0x57;
+
 pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
 /// Chances (sur 100) qu'un objet fasse monter le composteur d'un niveau, comme dans le jeu.
@@ -202,6 +205,24 @@ impl Server {
             c.inv_touched = true;
         }
         self.send_inventory(addr);
+    }
+
+    /// La musique d'un juke-box s'arrête (disque `disc` retiré, ou juke-box cassé) : le bruit
+    /// d'arrêt du jeu, et StopSound (0x57, disposition de pmmp/BedrockProtocol) qui coupe le
+    /// morceau lui-même. Vu en jeu : le bruit d'arrêt seul ne suffisait pas.
+    pub(super) fn stop_record(&mut self, pos: (i32, i32, i32), disc: i16) {
+        self.sound_at(pos, SOUND_STOP_RECORD, -1);
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(disc))
+            .map(|d| d.name.trim_start_matches("minecraft:").to_string())
+            .unwrap_or_default();
+        if let Some(sound) = record_sound(&name) {
+            let w = bedrock::stop_sound(&sound);
+            let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            self.send_near(at, ID_STOP_SOUND, &w);
+        }
     }
 
     /// Un bruit au centre d'un bloc, pour ceux qui sont autour.
@@ -521,7 +542,7 @@ impl Server {
                 t.shown.clear();
             }
             self.refresh_decor(pos);
-            self.sound_at(pos, SOUND_STOP_RECORD, -1);
+            self.stop_record(pos, disc.id);
             let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 1.1, pos.2 as f32 + 0.5);
             self.drop_stack(at, (0.0, 0.2, 0.0), disc, 10);
             self.redstone_changed(pos);
