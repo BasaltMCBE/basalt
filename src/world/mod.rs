@@ -58,6 +58,8 @@ struct Terrain {
     /// Chunks demandés aux fils de génération et pas encore prêts
     pending: Mutex<HashSet<(i32, i32)>>,
     jobs: Mutex<Option<Sender<(i32, i32)>>>,
+    /// Monde fermé : plus de fils de génération (une vue restée chez un plugin génère sur place)
+    closed: std::sync::atomic::AtomicBool,
     /// Base du monde : un chunk qui y est enregistré est servi tel quel, au lieu d'être généré
     store: std::sync::OnceLock<Arc<mojang::Store>>,
     /// Données du jeu, pour relier barrières et murets d'un monde venu du jeu (voir `relink`)
@@ -83,6 +85,7 @@ impl Terrain {
             clock: AtomicU64::new(0),
             pending: Mutex::new(HashSet::new()),
             jobs: Mutex::new(None),
+            closed: std::sync::atomic::AtomicBool::new(false),
             store: std::sync::OnceLock::new(),
             links: std::sync::OnceLock::new(),
             limit: std::sync::atomic::AtomicUsize::new(CACHE_CHUNKS),
@@ -215,6 +218,13 @@ impl Terrain {
             return; // déjà demandé
         }
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if jobs.is_none() && self.closed.load(std::sync::atomic::Ordering::Relaxed) {
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+            return;
+        }
         if jobs.is_none() {
             *jobs = Some(Self::start_workers(self.clone()));
         }
@@ -512,6 +522,22 @@ pub struct World {
 impl Default for World {
     fn default() -> World {
         World::new()
+    }
+}
+
+/// Un monde fermé arrête ses fils de génération : ils tiennent le terrain (et la base du
+/// monde) tant que leur file existe, et la file vit dans le terrain. Sans cela, un monde
+/// fermé restait en mémoire, base ouverte, jusqu'à l'arrêt du serveur.
+impl Drop for World {
+    fn drop(&mut self) {
+        self.terrain
+            .closed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.terrain
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
     }
 }
 

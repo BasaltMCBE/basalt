@@ -15,6 +15,48 @@ const MAX_WORLDS: usize = 32;
 /// du jeu (le monde principal est `worlds/<level-name>`).
 const WORLDS_DIR: &str = "worlds";
 
+/// Copie ou suppression d'un dossier de monde, faite sur le fil du disque (après les
+/// enregistrements déjà en file, dans l'ordre) : la boucle du serveur n'attend pas.
+pub(super) struct WorldJob {
+    /// Le monde écrit ou supprimé
+    target: String,
+    /// Ce qui est fait, pour le journal : « copie depuis x » ou « suppression »
+    what: String,
+    /// Rempli par le fil du disque quand c'est fini
+    done: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    /// Ouvrir le monde une fois la copie faite (remise à neuf d'une arène)
+    reopen: bool,
+}
+
+/// Copie un dossier de monde, sans le verrou de sa base (`LOCK`) ni les fichiers temporaires.
+pub(super) fn copy_dir(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    depth: u32,
+) -> std::io::Result<u64> {
+    if depth > 8 {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(to)?;
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let lossy = name.to_string_lossy();
+        if lossy == "LOCK" || lossy.ends_with(".tmp") {
+            continue;
+        }
+        if kind.is_dir() {
+            bytes += copy_dir(&entry.path(), &to.join(&name), depth + 1)?;
+        } else if kind.is_file() {
+            bytes += std::fs::copy(entry.path(), to.join(&name))?;
+        }
+        // (les liens symboliques ne sont pas suivis : une copie ne sort jamais de worlds/)
+    }
+    Ok(bytes)
+}
+
 /// Ce qui appartient à un monde (voir les champs du même nom dans `Server`).
 pub(super) struct Realm {
     dir: String,
@@ -442,6 +484,21 @@ impl Server {
                 );
             }
         }
+        // Une copie vers ce monde est en cours : il s'ouvrira quand elle sera terminée
+        if self.world_busy(name) {
+            if !self
+                .deferred_loads
+                .iter()
+                .any(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            {
+                self.deferred_loads.push((
+                    name.to_string(),
+                    kind.map(str::to_string),
+                    seed.map(str::to_string),
+                ));
+            }
+            return Ok(false);
+        }
         self.unpack_worlds();
         let dir = self.cfg.root.join(WORLDS_DIR).join(name);
         let created = !dir.join("level.dat").exists() && !dir.join("level.nbt").exists();
@@ -792,10 +849,255 @@ impl Server {
         true
     }
 
+    /// Point d'apparition d'un monde ouvert.
+    pub(super) fn spawn_of(&self, name: &str) -> (i32, i32, i32) {
+        if name == self.realm {
+            return self.spawn;
+        }
+        self.realms.get(name).map(|r| r.spawn).unwrap_or(self.spawn)
+    }
+
+    /// Une copie ou une suppression de ce monde est en cours.
+    pub(super) fn world_busy(&self, name: &str) -> bool {
+        self.world_jobs
+            .iter()
+            .any(|j| j.target.eq_ignore_ascii_case(name))
+    }
+
+    /// Dossier d'un monde, ouvert ou non (`worlds/<nom>`, le principal compris).
+    fn world_folder(&self, name: &str) -> std::path::PathBuf {
+        if name.eq_ignore_ascii_case(&self.main_realm) {
+            return std::path::PathBuf::from(&self.cfg.world_dir);
+        }
+        self.cfg.root.join(WORLDS_DIR).join(name)
+    }
+
+    /// Copie le monde `source` (le modèle) dans `target`, qui ne doit pas être ouvert ; ce qui
+    /// s'y trouvait est remplacé. La copie se fait sur le fil du disque : `reopen` ouvre le
+    /// monde quand elle est finie, et `server.worlds.load` attend aussi la fin de la copie.
+    pub(super) fn copy_world(
+        &mut self,
+        source: &str,
+        target: &str,
+        reopen: bool,
+    ) -> Result<(), String> {
+        for n in [source, target] {
+            if !valid_name(n) {
+                return Err("un nom de monde se compose de lettres, de chiffres, de « - » et de « _ » (32 au plus)".into());
+            }
+        }
+        if source.eq_ignore_ascii_case(target) {
+            return Err("le modèle et la copie doivent être deux mondes différents".into());
+        }
+        if target.eq_ignore_ascii_case(&self.main_realm) {
+            return Err("le monde principal ne peut pas être remplacé".into());
+        }
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(target))
+        {
+            return Err(format!(
+                "le monde « {} » est ouvert : fermez-le avant de le remplacer (ou utilisez reset)",
+                target
+            ));
+        }
+        if self.world_busy(target) || self.world_busy(source) {
+            return Err(format!(
+                "une copie vers « {} » est déjà en cours",
+                if self.world_busy(target) {
+                    target
+                } else {
+                    source
+                }
+            ));
+        }
+        let from = self.world_folder(source);
+        if !from.join("level.dat").exists() && !from.join("level.nbt").exists() {
+            return Err(format!("pas de monde « {} » dans worlds/", source));
+        }
+        // Modèle ouvert : ce qui a changé est enregistré d'abord (la file du disque garde
+        // l'ordre, la copie partira après). Un modèle fermé est plus sûr : rien ne l'écrit.
+        if let Some(open) = self
+            .world_names()
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(source))
+        {
+            self.with_world(&open, |s| s.save_world());
+        }
+        let to = self.cfg.root.join(WORLDS_DIR).join(target);
+        let staging = self
+            .cfg
+            .root
+            .join(WORLDS_DIR)
+            .join(format!(".{}.copie", target));
+        let done = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let out = done.clone();
+        crate::background::DISK.run(move || {
+            let result = (|| -> Result<(), String> {
+                // (le monde remplacé vient peut-être de fermer : ses fils de génération lâchent
+                // sa base en quelques instants ; on ne copie pas par-dessus une base ouverte)
+                let mut waited = 0;
+                while crate::world::mojang::is_open(&to) && waited < 100 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    waited += 1;
+                }
+                if crate::world::mojang::is_open(&to) {
+                    return Err("ce monde est encore utilisé (base ouverte)".into());
+                }
+                let _ = std::fs::remove_dir_all(&staging);
+                copy_dir(&from, &staging, 0).map_err(|e| format!("copie : {}", e))?;
+                if to.exists() {
+                    std::fs::remove_dir_all(&to)
+                        .map_err(|e| format!("ancien monde non supprimé : {}", e))?;
+                }
+                std::fs::rename(&staging, &to)
+                    .map_err(|e| format!("copie non mise en place : {}", e))
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_dir_all(&staging);
+            }
+            *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        });
+        self.world_jobs.push(WorldJob {
+            target: target.to_string(),
+            what: format!("copie depuis « {} »", source),
+            done,
+            reopen,
+        });
+        Ok(())
+    }
+
+    /// Supprime le dossier d'un monde fermé (pas le principal).
+    pub(super) fn delete_world(&mut self, name: &str) -> Result<(), String> {
+        if !valid_name(name) {
+            return Err("nom de monde invalide".into());
+        }
+        if name.eq_ignore_ascii_case(&self.main_realm) {
+            return Err("le monde principal ne se supprime pas".into());
+        }
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+        {
+            return Err(format!(
+                "le monde « {} » est ouvert : fermez-le d'abord",
+                name
+            ));
+        }
+        if self.world_busy(name) {
+            return Err(format!("une copie vers « {} » est en cours", name));
+        }
+        let dir = self.cfg.root.join(WORLDS_DIR).join(name);
+        if !dir.exists() {
+            return Err(format!("pas de monde « {} » dans worlds/", name));
+        }
+        let done = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let out = done.clone();
+        crate::background::DISK.run(move || {
+            let result = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
+            *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        });
+        self.world_jobs.push(WorldJob {
+            target: name.to_string(),
+            what: "suppression".into(),
+            done,
+            reopen: false,
+        });
+        Ok(())
+    }
+
+    /// Remet un monde à neuf depuis un modèle : il est fermé s'il est ouvert (ses joueurs
+    /// passent dans le monde principal), remplacé par une copie du modèle, puis rouvert.
+    pub(super) fn reset_world(&mut self, name: &str, template: &str) -> Result<(), String> {
+        if !valid_name(name) || !valid_name(template) {
+            return Err("un nom de monde se compose de lettres, de chiffres, de « - » et de « _ » (32 au plus)".into());
+        }
+        if name.eq_ignore_ascii_case(&self.main_realm) {
+            return Err("le monde principal ne peut pas être remplacé".into());
+        }
+        let from = self.world_folder(template);
+        if !from.join("level.dat").exists() && !from.join("level.nbt").exists() {
+            return Err(format!("pas de monde « {} » dans worlds/", template));
+        }
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+        {
+            self.unload_realm(name)?;
+            self.world_event_unload(name);
+        }
+        self.copy_world(template, name, true)
+    }
+
+    /// Chaque tick : les copies et suppressions terminées ; un monde copié pour être rouvert
+    /// (ou que l'on a demandé d'ouvrir pendant la copie) s'ouvre maintenant.
+    pub(super) fn poll_world_jobs(&mut self) {
+        if self.world_jobs.is_empty() {
+            return;
+        }
+        let mut finished = Vec::new();
+        self.world_jobs.retain(|j| {
+            let result = j.done.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match result {
+                Some(r) => {
+                    finished.push((j.target.clone(), j.what.clone(), j.reopen, r));
+                    false
+                }
+                None => true,
+            }
+        });
+        for (target, what, reopen, result) in finished {
+            if let Err(e) = &result {
+                warn!("Monde « {} » : {} échouée : {}", target, what, e);
+            } else {
+                info!("Monde « {} » : {} terminée", target, what);
+            }
+            let wanted = self
+                .deferred_loads
+                .iter()
+                .position(|(n, _, _)| n.eq_ignore_ascii_case(&target))
+                .map(|i| self.deferred_loads.remove(i));
+            if !(reopen || wanted.is_some()) {
+                continue;
+            }
+            let (kind, seed) = wanted.map(|(_, k, s)| (k, s)).unwrap_or((None, None));
+            match self.load_realm(&target, kind.as_deref(), seed.as_deref()) {
+                Ok(created) => self.world_event_load(&target, created),
+                Err(e) => warn!("Monde « {} » non ouvert : {}", target, e),
+            }
+        }
+    }
+
+    /// Prévient les plugins qu'un monde vient d'ouvrir (`WorldLoadEvent`).
+    pub(super) fn world_event_load(&mut self, name: &str, created: bool) {
+        if self.plugins.listens("WorldLoadEvent") {
+            self.fire(
+                "WorldLoadEvent",
+                vec![
+                    ("world", Json::Str(name.to_string())),
+                    ("created", Json::Bool(created)),
+                ],
+            );
+        }
+    }
+
+    /// …ou de fermer (`WorldUnloadEvent`).
+    pub(super) fn world_event_unload(&mut self, name: &str) {
+        if self.plugins.listens("WorldUnloadEvent") {
+            self.fire(
+                "WorldUnloadEvent",
+                vec![("world", Json::Str(name.to_string()))],
+            );
+        }
+    }
+
     /// La commande `/world` : `list`, `load <nom> [type] [graine]`, `unload <nom>`,
     /// `tp <nom> [joueur]`. Rend le texte de la réponse.
     pub(super) fn world_command(&mut self, sender: Option<SocketAddr>, args: &[&str]) -> String {
-        let usage = "§cUsage : /world list | /world load <nom> [vanilla|flat|void|nether|end] [graine] | /world unload <nom> | /world tp <nom> [joueur]";
+        let usage = "§cUsage : /world list | /world load <nom> [vanilla|flat|void|nether|end] [graine] | /world unload <nom> | /world tp <nom> [joueur] | /world copy <modèle> <copie> | /world reset <monde> <modèle> | /world delete <nom>";
         match args.first().copied().unwrap_or("") {
             "list" | "" => {
                 let counts: HashMap<String, usize> = self
@@ -841,6 +1143,22 @@ impl Server {
                 match self.unload_realm(name) {
                     Ok(()) => format!("Monde « {} » enregistré et fermé", name),
                     Err(e) => format!("§c{}", e),
+                }
+            }
+            "copy" | "delete" | "reset" => {
+                let (Some(name), other) = (args.get(1), args.get(2).copied().unwrap_or("")) else {
+                    return usage.into();
+                };
+                let result = match args[0] {
+                    "copy" => self.copy_world(name, other, false),
+                    "delete" => self.delete_world(name),
+                    _ => self.reset_world(name, other),
+                };
+                match (result, args[0]) {
+                    (Err(e), _) => format!("§c{}", e),
+                    (Ok(()), "copy") => format!("Copie de « {} » vers « {} » lancée", name, other),
+                    (Ok(()), "delete") => format!("Monde « {} » supprimé", name),
+                    _ => format!("Monde « {} » remis à neuf depuis « {} »", name, other),
                 }
             }
             "tp" => {

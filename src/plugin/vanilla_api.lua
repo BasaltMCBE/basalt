@@ -498,6 +498,18 @@ local function game_set(world, key, value)
   use_world(world.name)
   raw_gameset(key, tostring(value))
 end
+-- Point d'apparition du monde, le même pour tous : x, y, z (le bloc où l'on a les pieds)
+function World:getSpawn()
+  local g = game_of(self)
+  return g.spawnX or 0, g.spawnY or 64, g.spawnZ or 0
+end
+-- Le fixe (enregistré avec le monde, comme /setworldspawn)
+function World:setSpawn(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    error("monde:setSpawn(x, y, z) : trois nombres attendus", 2)
+  end
+  game_set(self, "spawn", string.format("%d %d %d", math.floor(x), math.floor(y), math.floor(z)))
+end
 -- Heure du monde en ticks depuis sa création (le jour en dure 24 000)
 function World:getTime() return game_of(self).time end
 -- Heure du jour : 0 lever du soleil, 6000 midi, 12000 coucher, 18000 minuit

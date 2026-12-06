@@ -1,6 +1,8 @@
 //! Permissions, comme dans PocketMine et Altay : chaque permission a une règle par défaut,
 //! peut être réglée joueur par joueur, et certains joueurs sont opérateurs.
 
+pub mod bans;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

@@ -71,6 +71,24 @@ pub struct Config {
     pub fly_check: bool,
     /// Replacer un joueur qui entre dans un bloc plein (`players.wall-check`)
     pub wall_check: bool,
+    /// Vitesse au sol acceptée en survie, en blocs par seconde (`players.max-speed`)
+    pub max_speed: f32,
+    /// Chaque connexion arrive au point d'apparition du monde principal (`players.join-at-spawn`)
+    pub join_at_spawn: bool,
+    /// Recul d'un coup entre joueurs : poussée horizontale et vers le haut
+    /// (`players.knockback`, `players.knockback-vertical`)
+    pub knockback: f32,
+    pub knockback_vertical: f32,
+    /// Ticks d'invulnérabilité après un coup entre joueurs (`players.hit-delay`, le jeu : 10)
+    pub hit_delay: u64,
+    /// Portée d'un coup entre joueurs, des yeux à la boîte de la cible (`players.combat-reach`,
+    /// 0 : pas de contrôle)
+    pub combat_reach: f32,
+    /// Coups par seconde au plus (`players.max-cps`, 0 : pas de limite)
+    pub max_cps: u32,
+    /// Écart au plus entre le regard et la cible, en degrés (`players.combat-angle`, 0 : pas
+    /// de contrôle)
+    pub combat_angle: f32,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
@@ -88,6 +106,17 @@ pub struct Config {
     pub api_bind: String,
     /// Tests : ouvre l'API sur un port choisi par le système, écrit dans api-port.txt
     pub api_test: bool,
+    /// Port RCON (TCP) ; fermé tant que `rcon_password` est vide
+    pub rcon_port: u16,
+    pub rcon_bind: String,
+    pub rcon_password: String,
+    /// Query (UDP, sites de classement) ; port 0 : celui du serveur
+    pub query_enabled: bool,
+    pub query_port: u16,
+    /// Sauvegardes planifiées : toutes les N minutes (0 : jamais), en gardant les K dernières
+    pub backup_interval: u32,
+    pub backup_keep: usize,
+    pub backup_dir: String,
     /// Les explosions des monstres cassent les blocs
     pub mob_griefing: bool,
     /// Le feu brûle les blocs et gagne du terrain (`fire-spreads`)
@@ -121,6 +150,11 @@ pub struct Config {
     /// Serveurs de bases de données que les plugins protégés peuvent joindre, en plus de
     /// cette machine (« hôte » ou « hôte:port », séparés par des virgules)
     pub plugin_database_hosts: String,
+    /// Les plugins peuvent faire des requêtes HTTP (`plugins.http`)
+    pub plugin_http: bool,
+    /// Adresses de cette machine ou du réseau local que les plugins protégés peuvent joindre
+    /// en HTTP (« hôte » ou « hôte:port », séparés par des virgules)
+    pub plugin_http_hosts: String,
     /// Mémoire maximale d'un plugin protégé, en Mo
     pub plugin_memory_mb: usize,
     pub timeout_secs: u64,
@@ -174,6 +208,14 @@ impl Default for Config {
             break_check: true,
             fly_check: false,
             wall_check: false,
+            max_speed: 10.0,
+            join_at_spawn: false,
+            knockback: 0.4,
+            knockback_vertical: 0.4,
+            hit_delay: 10,
+            combat_reach: 3.6,
+            max_cps: 20,
+            combat_angle: 90.0,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
@@ -181,6 +223,14 @@ impl Default for Config {
             difficulty: crate::utils::difficulty::Difficulty::Normal,
             api_port: 0,
             api_bind: "127.0.0.1".into(),
+            rcon_port: 25575,
+            rcon_bind: "0.0.0.0".into(),
+            rcon_password: String::new(),
+            query_enabled: false,
+            query_port: 0,
+            backup_interval: 0,
+            backup_keep: 5,
+            backup_dir: "backups".into(),
             api_test: false,
             mob_griefing: true,
             fire_spreads: true,
@@ -200,6 +250,8 @@ impl Default for Config {
             plugin_update_check: true,
             plugin_trusted: String::new(),
             plugin_database_hosts: String::new(),
+            plugin_http: true,
+            plugin_http_hosts: String::new(),
             plugin_memory_mb: 64,
             timeout_secs: 10,
             test_transport: false,
@@ -301,6 +353,14 @@ const LEGACY: &[(&str, &str)] = &[
     ("movement-check", "players.movement-check"),
     ("fly-check", "players.fly-check"),
     ("wall-check", "players.wall-check"),
+    ("max-speed", "players.max-speed"),
+    ("join-at-spawn", "players.join-at-spawn"),
+    ("knockback", "players.knockback"),
+    ("knockback-vertical", "players.knockback-vertical"),
+    ("hit-delay", "players.hit-delay"),
+    ("combat-reach", "players.combat-reach"),
+    ("max-cps", "players.max-cps"),
+    ("combat-angle", "players.combat-angle"),
     ("show-players", "players.show-players"),
     ("player-view-distance", "players.view-distance"),
     ("max-visible-players", "players.max-visible"),
@@ -310,9 +370,16 @@ const LEGACY: &[(&str, &str)] = &[
     ("plugin-trusted", "plugins.trusted"),
     ("plugin-memory-mb", "plugins.memory-mb"),
     ("plugin-database-hosts", "plugins.database-hosts"),
+    ("plugin-http", "plugins.http"),
+    ("plugin-http-hosts", "plugins.http-hosts"),
     ("commands-in-game", "plugins.commands-in-game"),
     ("api-port", "api.port"),
     ("api-bind", "api.bind"),
+    ("rcon.port", "rcon.port"),
+    ("rcon.password", "rcon.password"),
+    ("enable-rcon", "rcon.enabled"),
+    ("enable-query", "query.enabled"),
+    ("query.port", "query.port"),
     ("debug-packets", "debug.packets"),
     ("debug-probes", "debug.probes"),
     ("keep-inventory", "gameplay.keep-inventory"),
@@ -421,6 +488,25 @@ players:
   fly-check: false
   # true : un joueur qui entre dans un bloc plein (traversée des murs) est replacé. À l'essai
   wall-check: false
+  # true : chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu
+  # de l'endroit où le joueur s'était arrêté. Le point se règle avec /setworldspawn
+  join-at-spawn: false
+  # Vitesse au sol acceptée en survie (blocs par seconde ; courir en sautant : environ 7).
+  # Rapidité, glace et élans donnés par le serveur (recul, tremplins) sont comptés en plus
+  max-speed: 10
+  # Recul d'un coup entre joueurs : poussée horizontale et vers le haut (le jeu : 0.4 et 0.4)
+  knockback: 0.4
+  knockback-vertical: 0.4
+  # Ticks d'invulnérabilité après un coup entre joueurs (le jeu : 10, une demi-seconde ;
+  # moins pour un PvP en combo)
+  hit-delay: 10
+  # Anti-triche au combat entre joueurs. Portée d'un coup, des yeux à la cible (le jeu : 3) ;
+  # 0 : pas de contrôle
+  combat-reach: 3.6
+  # Coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas. 0 : pas de limite
+  max-cps: 20
+  # Écart au plus entre le regard et la cible, en degrés (killaura) ; 0 : pas de contrôle
+  combat-angle: 90
   # true : les joueurs se voient entre eux
   show-players: true
   # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
@@ -453,6 +539,10 @@ plugins:
   # Serveurs de bases de données (MySQL) que les plugins protégés peuvent joindre, en plus de
   # cette machine : [db.exemple.fr, 10.0.0.5:3306]
   database-hosts: []
+  # Requêtes HTTP des plugins (boutique, webhooks Discord…). Vers Internet seulement : une
+  # adresse de cette machine ou du réseau local doit être listée dans http-hosts
+  http: true
+  http-hosts: []
   # Annonce les commandes des plugins au jeu (autocomplétion de /commande). Si le jeu se
   # déconnecte à l'entrée, mettez false le temps du diagnostic
   commands-in-game: true
@@ -468,6 +558,27 @@ api:
   # 127.0.0.1 : accessible depuis cette machine seulement. Les échanges ne sont pas
   # chiffrés : pour un accès distant, passez par un tunnel SSH ou un serveur HTTPS
   bind: \"127.0.0.1\"
+
+rcon:
+  # Mot de passe RCON (12 caractères au moins) ; vide : RCON fermé. Les échanges ne sont pas
+  # chiffrés : réservez-le à un réseau de confiance ou à un tunnel
+  password: \"\"
+  port: 25575
+  bind: \"0.0.0.0\"
+
+backups:
+  # Sauvegarde des mondes, des données des plugins et des réglages toutes les N minutes
+  # (0 : jamais ; « backup » à la console en fait une tout de suite), dans backups/<date>/
+  interval: 0
+  # Nombre de sauvegardes gardées (les plus anciennes sont effacées)
+  keep: 5
+  dir: \"backups\"
+
+query:
+  # Répond aux sites de classement (protocole Query, UDP) : nom, joueurs, version
+  enabled: false
+  # 0 : le port du serveur
+  port: 0
 
 debug:
   # true : journalise chaque paquet reçu et envoyé
@@ -617,7 +728,7 @@ fn truth(v: &str) -> Option<bool> {
 /// Valeur écrite dans basalt.yml : nombres, booléens et `auto` tels quels, le reste entre
 /// guillemets ; une liste (`plugins.trusted`) entre crochets.
 fn yml_value(key: &str, v: &str) -> String {
-    if key == "plugins.trusted" || key == "plugins.database-hosts" {
+    if key == "plugins.trusted" || key == "plugins.database-hosts" || key == "plugins.http-hosts" {
         let parts: Vec<String> = v
             .split(',')
             .map(str::trim)
@@ -960,6 +1071,7 @@ impl Config {
         c.break_check = on("players.break-check", true);
         c.fly_check = on("players.fly-check", false);
         c.wall_check = on("players.wall-check", false);
+        c.join_at_spawn = on("players.join-at-spawn", false);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map
@@ -968,6 +1080,32 @@ impl Config {
             .unwrap_or(0);
         if let Some(v) = map.get("api.bind").filter(|v| !v.is_empty()) {
             c.api_bind = v.clone();
+        }
+        if let Some(p) = map.get("rcon.port").and_then(|v| v.parse().ok()) {
+            c.rcon_port = p;
+        }
+        if let Some(v) = map.get("rcon.bind").filter(|v| !v.is_empty()) {
+            c.rcon_bind = v.clone();
+        }
+        if on("rcon.enabled", true) {
+            c.rcon_password = map.get("rcon.password").cloned().unwrap_or_default();
+        }
+        c.query_enabled = on("query.enabled", false);
+        c.query_port = map
+            .get("query.port")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        c.backup_interval = map
+            .get("backups.interval")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        c.backup_keep = map
+            .get("backups.keep")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(5)
+            .clamp(1, 1000);
+        if let Some(v) = map.get("backups.dir").filter(|v| !v.is_empty()) {
+            c.backup_dir = v.clone();
         }
         c.spawn_monsters = on("gameplay.spawn-monsters", true);
         if let Some(v) = map.get("world.difficulty") {
@@ -1032,6 +1170,8 @@ impl Config {
         c.plugin_sandbox = on("plugins.sandbox", true);
         c.plugin_trusted = text_of("plugins.trusted", "");
         c.plugin_database_hosts = text_of("plugins.database-hosts", "");
+        c.plugin_http = on("plugins.http", true);
+        c.plugin_http_hosts = text_of("plugins.http-hosts", "");
         c.plugin_memory_mb = map
             .get("plugins.memory-mb")
             .and_then(|v| v.parse().ok())
@@ -1093,6 +1233,17 @@ impl Config {
             c.max_protocol = c.min_protocol;
         }
         num!("network.timeout", timeout_secs);
+        num!("players.max-speed", max_speed);
+        num!("players.combat-reach", combat_reach);
+        num!("players.max-cps", max_cps);
+        num!("players.combat-angle", combat_angle);
+        num!("players.knockback", knockback);
+        num!("players.knockback-vertical", knockback_vertical);
+        num!("players.hit-delay", hit_delay);
+        c.knockback = c.knockback.clamp(-5.0, 5.0);
+        c.knockback_vertical = c.knockback_vertical.clamp(-5.0, 5.0);
+        c.hit_delay = c.hit_delay.min(100);
+        c.max_speed = c.max_speed.clamp(5.0, 100.0);
         num!("world.view-distance", view_distance);
         num!("world.tick-distance", tick_distance);
         num!("network.max-connections-per-ip", max_per_ip);

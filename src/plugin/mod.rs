@@ -1,5 +1,6 @@
 //! Plugins : moteur Lua et interface offerte aux scripts.
 
+pub mod http;
 pub mod lua;
 pub mod mongo;
 pub mod mysql;

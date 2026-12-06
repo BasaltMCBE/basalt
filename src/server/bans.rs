@@ -1,0 +1,223 @@
+//! Bannissements par pseudo et par adresse IP : `/ban`, `/ban-ip`, `/pardon`, `/pardon-ip`,
+//! `/banlist`, le refus à la connexion, et ce que les plugins en font (`server.bans`).
+
+use super::*;
+use crate::permission::bans::{describe, parse_duration, Ban};
+
+impl Server {
+    /// Refait la photo des bannissements que lisent les plugins.
+    pub(super) fn refresh_bans_snap(&mut self) {
+        let snap = |list: Vec<Ban>, ip: bool| {
+            list.into_iter().map(move |b| {
+                (
+                    b.target,
+                    ip,
+                    b.reason,
+                    b.by,
+                    b.expires.map(|e| e as i64).unwrap_or(-1),
+                )
+            })
+        };
+        self.bans_snap = Arc::new(
+            snap(self.banned_players.list(), false)
+                .chain(snap(self.banned_ips.list(), true))
+                .collect(),
+        );
+    }
+
+    /// Message de refus si ce pseudo ou cette adresse est banni, dans la langue du joueur.
+    pub(super) fn ban_refusal(
+        &mut self,
+        name: &str,
+        ip: std::net::IpAddr,
+        lang: &str,
+    ) -> Option<String> {
+        let ban = self
+            .banned_players
+            .get(name)
+            .or_else(|| self.banned_ips.get(&ip.to_string()))?;
+        Some(Self::ban_message(&ban, lang))
+    }
+
+    /// Ce que voit un joueur banni : la durée qui reste et la raison.
+    fn ban_message(ban: &Ban, lang: &str) -> String {
+        let mut text = match ban.remaining(crate::permission::bans::now()) {
+            Some(left) => crate::lang::tr(lang, "login.banned_for", &[&describe(left)]),
+            None => crate::lang::tr(lang, "login.banned", &[]),
+        };
+        if !ban.reason.is_empty() {
+            text.push('\n');
+            text.push_str(&crate::lang::tr(lang, "login.ban_reason", &[&ban.reason]));
+        }
+        text
+    }
+
+    /// Expulse, dans tous les mondes, les joueurs que ce bannissement vise.
+    fn kick_banned(&mut self, ban: &Ban, by_ip: bool) {
+        let back = self.realm.clone();
+        let hit: Vec<(String, SocketAddr, String)> = self
+            .everyone()
+            .into_iter()
+            .filter(|(_, a, c)| {
+                if by_ip {
+                    a.ip().to_string() == ban.target
+                } else {
+                    c.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&ban.target))
+                }
+            })
+            .map(|(w, a, c)| (w.to_string(), *a, c.lang.clone()))
+            .collect();
+        for (world, addr, lang) in hit {
+            self.enter(&world);
+            let message = Self::ban_message(ban, &lang);
+            self.kick(&addr, &message);
+        }
+        self.enter(&back);
+    }
+
+    /// Adresse IP d'un joueur en jeu, dans n'importe quel monde.
+    fn ip_of_player(&self, name: &str) -> Option<String> {
+        self.everyone()
+            .into_iter()
+            .find(|(_, _, c)| {
+                c.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+            .map(|(_, a, _)| a.ip().to_string())
+    }
+
+    /// Bannit un pseudo ou une adresse. `seconds` : durée (`None` : définitif). Rend le texte
+    /// de la réponse.
+    pub(super) fn ban(
+        &mut self,
+        by: &str,
+        target: &str,
+        by_ip: bool,
+        seconds: Option<u64>,
+        reason: &str,
+    ) -> Result<String, String> {
+        let target = target.trim();
+        let ip = if by_ip {
+            match target.parse::<std::net::IpAddr>() {
+                Ok(ip) => ip.to_string(),
+                // (le pseudo d'un joueur en jeu : son adresse)
+                Err(_) => self.ip_of_player(target).ok_or_else(|| {
+                    format!(
+                        "« {} » n'est ni une adresse IP ni un joueur en jeu",
+                        crate::log::clean(target, 40)
+                    )
+                })?,
+            }
+        } else {
+            if target.is_empty()
+                || target.len() > 32
+                || target.chars().any(|c| c.is_control() || c == '|')
+            {
+                return Err("pseudo invalide".into());
+            }
+            target.to_string()
+        };
+        let list = if by_ip {
+            &mut self.banned_ips
+        } else {
+            &mut self.banned_players
+        };
+        let ban = list
+            .add(&ip, by, reason, seconds)
+            .map_err(|e| format!("bannissement non enregistré : {}", e))?;
+        let what = if by_ip {
+            format!("L'adresse {}", ban.target)
+        } else {
+            target.to_string()
+        };
+        let span = match seconds {
+            Some(s) => format!(" pour {}", describe(s)),
+            None => String::new(),
+        };
+        let why = if ban.reason.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", ban.reason)
+        };
+        info!("{} banni{} par {}{}", what, span, by, why);
+        self.refresh_bans_snap();
+        self.kick_banned(&ban, by_ip);
+        Ok(format!("{} est banni{}{}", what, span, why))
+    }
+
+    /// Lève un bannissement. Vrai s'il y en avait un.
+    pub(super) fn pardon(&mut self, target: &str, by_ip: bool) -> Result<bool, String> {
+        let list = if by_ip {
+            &mut self.banned_ips
+        } else {
+            &mut self.banned_players
+        };
+        let removed = list.remove(target).map_err(|e| e.to_string())?;
+        if removed {
+            self.refresh_bans_snap();
+        }
+        Ok(removed)
+    }
+
+    /// Les commandes de bannissement. `who` : qui les tape (pseudo, ou « Serveur »).
+    pub(super) fn ban_command(&mut self, who: &str, command: &str, args: &[String]) -> String {
+        match command {
+            "ban" | "ban-ip" => {
+                // /ban <cible> [durée] [raison…]
+                let target = args[0].clone();
+                let (seconds, rest) = match args.get(1).and_then(|d| parse_duration(d)) {
+                    Some(s) => (Some(s), &args[2.min(args.len())..]),
+                    None => (None, &args[1.min(args.len())..]),
+                };
+                let reason = crate::log::clean(&rest.join(" "), 200);
+                match self.ban(who, &target, command == "ban-ip", seconds, &reason) {
+                    Ok(text) => text,
+                    Err(e) => format!("§c{}", e),
+                }
+            }
+            "pardon" | "unban" | "pardon-ip" | "unban-ip" => {
+                let by_ip = command.ends_with("-ip");
+                let target = args[0].trim();
+                match self.pardon(target, by_ip) {
+                    Ok(true) => {
+                        info!("{} n'est plus banni (par {})", target, who);
+                        format!("{} n'est plus banni", target)
+                    }
+                    Ok(false) => format!("§c{} n'est pas banni", crate::log::clean(target, 40)),
+                    Err(e) => format!("§cBannissement non levé : {}", e),
+                }
+            }
+            _ => {
+                let now = crate::permission::bans::now();
+                let show = |list: Vec<Ban>| -> String {
+                    if list.is_empty() {
+                        return "aucun".into();
+                    }
+                    list.iter()
+                        .take(100)
+                        .map(|b| match b.remaining(now) {
+                            Some(left) => format!("{} ({})", b.target, describe(left)),
+                            None => b.target.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                match args.first().map(|s| s.as_str()) {
+                    Some("ips") => format!(
+                        "Adresses bannies ({}) : {}",
+                        self.banned_ips.len(),
+                        show(self.banned_ips.list())
+                    ),
+                    _ => format!(
+                        "Joueurs bannis ({}) : {}",
+                        self.banned_players.len(),
+                        show(self.banned_players.list())
+                    ),
+                }
+            }
+        }
+    }
+}

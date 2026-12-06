@@ -43,6 +43,9 @@ command.no_permission=§cYou do not have permission to use this command.
 command.unknown=§cUnknown command: /{0}
 
 login.whitelist=This server is whitelisted: you are not on the list.
+login.banned=You are banned from this server.
+login.banned_for=You are banned from this server for {0} more.
+login.ban_reason=Reason: {0}
 login.refused=Connection refused.
 login.full=The server is full.
 login.name_taken=A player with this name is already online.

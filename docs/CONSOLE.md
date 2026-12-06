@@ -9,6 +9,7 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `say`, `me`, `tell` | messages |
 | `gamemode`, `give`, `clear`, `kill`, `tp` | joueurs |
 | `encryptpack <fichier>` | chiffre un pack de `resource_packs/` (console seulement ; voir [PACKS.md](PACKS.md)) |
+| `backup` | sauvegarde tout de suite les mondes, les données des plugins et les réglages dans `backups/<date>/` (voir `backups` dans [INSTALLER.md](INSTALLER.md)) |
 | `apitoken reset` | crée deux nouveaux jetons pour l'API de gestion ; les anciens cessent de fonctionner (console seulement ; voir [API.md](API.md)) |
 | `give <joueur> <objet> [quantité] [variante]` | la variante est un numéro ; pour une potion, son nom convient aussi : `give Alex splash_potion 1 poison` |
 | `effect <joueur> <effet> [secondes] [niveau] [true]`, `effect <joueur> clear [effet]` | effets d'un joueur (30 s et niveau 0 par défaut ; le niveau commence à 0, comme dans le jeu ; `true` : sans particules) |
@@ -16,11 +17,14 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `unbreakable <joueur> [true\|false]` | rend l'objet qu'il tient en main incassable : il ne s'use plus (outil, arme, armure, élytres, bouclier, trident). `false` le rend de nouveau cassable. Le jeu reçoit « Unbreakable ». |
 | `setblock`, `fill`, `time` | monde |
 | `weather clear\|rain\|thunder [secondes]`, `weather query` | la météo : beau temps, pluie, orage (sans durée : une durée naturelle) |
-| `gamerule`, `gamerule dodaylightcycle\|doweathercycle [true\|false]` | règles du monde où l'on se trouve, enregistrées avec lui : l'heure avance, la météo change d'elle-même |
+| `gamerule`, `gamerule <règle> [true\|false]` | toutes les règles du jeu que le serveur connaît (`keepInventory`, `pvp`, `fallDamage`, `doMobSpawning`, `naturalRegeneration`…) ; sans argument, la liste et leurs valeurs. `doDaylightCycle` et `doWeatherCycle` valent pour le monde où l'on se trouve (enregistrées avec lui), les autres pour tout le serveur (enregistrées dans `basalt.yml`, section `gameplay`) |
 | `debug-crash` | console seulement : provoque une erreur interne volontaire, pour essayer le rapport de plantage (`crashdumps/`). Le serveur enregistre tout puis s'arrête |
 | `world list`, `world load <nom> [vanilla\|flat\|void\|nether\|end] [graine]`, `world unload <nom>`, `world tp <nom> [joueur]` | plusieurs mondes ouverts à la fois : liste, ouverture (ou création) d'un monde de `worlds/`, fermeture, envoi d'un joueur |
+| `world copy <modèle> <copie>`, `world reset <monde> <modèle>`, `world delete <nom>` | arènes : copie d'un monde modèle (en arrière-plan), remise à neuf d'un monde depuis son modèle (fermé, recopié, rouvert), suppression d'un monde fermé |
+| `setworldspawn [x y z]` | fixe le point d'apparition du monde, le même pour tous (sans coordonnées : là où l'on se tient). Enregistré avec le monde (`spawn.txt`) ; avec `join-at-spawn: true` (section `players` de basalt.yml), chaque connexion y arrive |
 | `locate structure <nom>`, `locate biome <nom>` | structure ou biome le plus proche |
 | `kick`, `op`, `deop`, `whitelist` | modération |
+| `ban <joueur> [durée] [raison]`, `ban-ip <adresse\|joueur> [durée] [raison]`, `pardon <joueur>`, `pardon-ip <adresse>`, `banlist [players\|ips]` | bannissements : la durée s'écrit `30m`, `2h`, `7d`, `1d12h` (sans durée : définitif) ; le joueur banni est expulsé aussitôt, dans tous les mondes. Listes dans `banned-players.txt` et `banned-ips.txt`, à côté de server.properties |
 | `status` | charge du serveur : ticks par seconde, trafic, logins en attente |
 | `timings on` / `timings off` | rapport détaillé du temps passé par le serveur (dossier `timings/`) |
 | `plugins`, `reload` | plugins chargés, rechargement |
@@ -132,3 +136,20 @@ Une erreur déclenchée par le paquet d'un joueur ne ferme que ce joueur : le ra
 et le serveur continue. Une erreur dans la boucle principale arrête le serveur, après un
 enregistrement de secours des joueurs et des mondes.
 
+## Sélecteurs
+
+Partout où une commande attend un joueur, on peut écrire un sélecteur à la place du pseudo :
+`@a` (tous), `@p` (le plus proche), `@r` (un au hasard), `@s` (soi-même), `@e` (tous ; seuls
+les joueurs sont visés). Des filtres entre crochets les précisent, séparés par des virgules :
+
+| Filtre | Effet |
+|---|---|
+| `name=Alex`, `name=!Alex` | ce pseudo, ou tous sauf lui |
+| `m=survival`, `m=!creative` | ce mode de jeu (`s`, `c`, `a`, `sp` aussi), ou tous sauf lui |
+| `r=10`, `rm=3` | à 10 blocs au plus, à 3 blocs au moins |
+| `x=0,y=64,z=0` | centre des distances (sinon : là où se tient celui qui lance ; la console : le point d'apparition) |
+| `c=2`, `c=-1` | les 2 plus proches (ou 2 au hasard avec `@r`) ; négatif : les plus éloignés |
+| `l=30`, `lm=10` | niveau d'expérience au plus, au moins |
+| `type=player` | joueurs seulement (avec `@e`) |
+
+Par exemple : `/tp @r[m=survival] 0 100 0`, `/give @a[r=5] diamond`, `/kill @p[name=!Zoumi]`.
