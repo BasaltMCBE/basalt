@@ -40,7 +40,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Site de Basalt (présentation, téléchargements, documentation, catalogue de plugins) : basalt-mcbe.net
 - [ ] Gardien : gérer le serveur quand le jeu est arrêté
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
-- [ ] Bannissements (joueur, adresse)
+- [x] Bannissements (joueur, adresse, temporaires ; commandes et plugins)
 - [ ] Sauvegardes planifiées
 - [x] Difficulté (`difficulty` dans server.properties, `/difficulty`, plugins)
 - [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo)
@@ -232,6 +232,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Inventaires et coffres personnalisés (`server.inventory`), objets nommés et décrits
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
+- [x] Requêtes HTTP (boutique, webhooks Discord) et JSON
+- [x] Arènes : copier un monde modèle, le remettre à neuf, le supprimer
 - [x] Modifier les objets et les blocs du jeu (butin, dégâts, durabilité, chute…)
 - [x] Tables de butin propres aux plugins (`server.lootTables`, `monde:setLootTable`), ornements d'armure de plugin (`server.trims`)
 - [x] Objets créés : aliments, armes, menu créatif et groupes
@@ -257,7 +259,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Contrôle des déplacements, fabrication et échanges vérifiés
 - [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
 - [x] Anti-triche : vitesse de minage (`break-check`), vol en survie à l'essai (`fly-check`)
-- [x] Anti-triche : portée des coups (6 blocs), traversée des murs à l'essai (`wall-check`)
+- [x] Anti-triche : portée des coups (3,6 blocs jusqu'à la cible, `combat-reach`), clics par seconde (`max-cps`), regard et cibles multiples (killaura, `combat-angle`), vitesse resserrée (`max-speed`), événement `PlayerCheatEvent` pour les plugins
+- [x] Anti-triche : traversée des murs à l'essai (`wall-check`)
 
 ## 13. Qualité et versions
 

@@ -1,8 +1,10 @@
 //! Boucle principale : relie le réseau, la console et les plugins.
 
 mod actors;
+mod anticheat;
 mod api;
 mod archaeology;
+mod bans;
 mod beacon;
 mod block_use;
 mod boats;
@@ -388,7 +390,6 @@ const CHUNKS_PER_TICK: usize = 4;
 /// Chunks d'un joueur confiés aux fils d'encodage et pas encore envoyés, au plus.
 const MAX_CHUNKS_IN_FLIGHT: u64 = 16;
 /// Vitesses horizontales maximales tolérées, en blocs par seconde (marge comprise).
-const SPEED_SURVIVAL: f32 = 14.0;
 const SPEED_CREATIVE: f32 = 30.0;
 /// Déplacement maximal accepté en un seul paquet, en blocs.
 const MAX_STEP: f32 = 5.0;
@@ -858,6 +859,15 @@ struct Client {
     violations_logged: u8,
     /// Morceaux de packs de ressources envoyés à cette connexion
     pack_chunks: u32,
+    /// Anti-triche au combat : coups de la seconde en cours (début, nombre), dernières cibles
+    /// (cible, tick), alertes données par contrôle (portée, clics, angle, cibles), et dernier
+    /// tick où chaque contrôle a prévenu les plugins
+    cps_window: (u64, u32),
+    /// Glisse (glace) ou nage jusqu'à ce tick : vitesse permise doublée
+    slide_until: u64,
+    recent_targets: [(u64, u64); 4],
+    combat_flags: [u32; 4],
+    cheat_told: [u64; 6],
 }
 
 pub struct Server {
@@ -871,6 +881,10 @@ pub struct Server {
     main_realm: String,
     /// Les autres mondes ouverts, rangés
     realms: HashMap<String, realms::Realm>,
+    /// Copies et suppressions de mondes en cours sur le fil du disque (voir `realms.rs`)
+    world_jobs: Vec<realms::WorldJob>,
+    /// Mondes à ouvrir dès que leur copie sera terminée : (nom, type, graine)
+    deferred_loads: Vec<(String, Option<String>, Option<String>)>,
     /// Le monde de chaque joueur connecté
     homes: HashMap<SocketAddr, String>,
     /// Pertes déjà signalées à la lecture d'un monde venu du jeu (pour ne pas les répéter)
@@ -949,6 +963,11 @@ pub struct Server {
     ops: OpList,
     /// Liste blanche (pseudos en minuscules), enregistrée dans white-list.txt
     whitelist: NameList,
+    /// Bannissements par pseudo et par adresse IP (`banned-players.txt`, `banned-ips.txt`)
+    banned_players: crate::permission::bans::BanList,
+    banned_ips: crate::permission::bans::BanList,
+    /// Les deux listes, telles que les plugins les lisent (refaites à chaque changement)
+    bans_snap: Arc<Vec<(String, bool, String, String, i64)>>,
     /// Édition du monde en volume : presse-papiers et historique de chaque joueur (pseudo en minuscules)
     /// L'avertissement « téléportation indisponible » a déjà été affiché
     /// Heure du monde au démarrage (en ticks de jeu), décalée par /time
@@ -1555,6 +1574,7 @@ impl Server {
             LocalServer::off()
         };
         crate::plugin::set_database_hosts(&cfg.plugin_database_hosts);
+        crate::plugin::http::configure(cfg.plugin_http, &cfg.plugin_http_hosts);
         let plugins = PluginHost::new(
             Path::new(&cfg.plugins_dir),
             Path::new(&cfg.plugin_data_dir),
@@ -1580,6 +1600,8 @@ impl Server {
             realm: main_realm.clone(),
             main_realm,
             realms: HashMap::new(),
+            world_jobs: Vec::new(),
+            deferred_loads: Vec::new(),
             homes: HashMap::new(),
             losses_told: 0,
             time_frozen: None,
@@ -1623,6 +1645,9 @@ impl Server {
             last_save: Instant::now(),
             ops: OpList::default(),
             whitelist: NameList::default(),
+            banned_players: Default::default(),
+            banned_ips: Default::default(),
+            bans_snap: Default::default(),
             time_base: 6000,
             add_player_refused: false,
             leaves: HashMap::new(),
@@ -1858,7 +1883,7 @@ impl Server {
         let tiles = self.plugin_tiles();
         let games = self.plugin_games();
         let (mut players, mut positions, mut pdata) = (Vec::new(), Vec::new(), Vec::new());
-        for (world, _, c) in self.everyone() {
+        for (world, addr, c) in self.everyone() {
             if let Some(n) = &c.name {
                 players.push(n.clone());
                 positions.push(c.pos);
@@ -1891,6 +1916,7 @@ impl Server {
                             .unwrap_or_default()
                     }),
                     xuid: c.xuid.clone(),
+                    address: addr.ip().to_string(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator() || (c.flying && c.mode.may_fly()),
                     on_ground: c.grounded,
@@ -1923,6 +1949,7 @@ impl Server {
             tiles,
             games,
             tile_edits: HashMap::new(),
+            bans: self.bans_snap.clone(),
         }
     }
 
@@ -1948,6 +1975,18 @@ impl Server {
         }
         self.ops = OpList::load(&path);
         self.whitelist = NameList::load(&self.cfg.root.join("white-list.txt"));
+        self.banned_players =
+            crate::permission::bans::BanList::load(&self.cfg.root.join("banned-players.txt"));
+        self.banned_ips =
+            crate::permission::bans::BanList::load(&self.cfg.root.join("banned-ips.txt"));
+        self.refresh_bans_snap();
+        if !self.banned_players.is_empty() || !self.banned_ips.is_empty() {
+            info!(
+                "Bannissements : {} joueur(s), {} adresse(s) IP",
+                self.banned_players.len(),
+                self.banned_ips.len()
+            );
+        }
         if self.cfg.white_list {
             info!(
                 "Liste blanche active : {} joueur(s) inscrit(s), plus {} opérateur(s)",
@@ -2263,6 +2302,14 @@ impl Server {
             .and_then(|c| c.data.as_ref())
             .map(|d| d.world.clone())
             .unwrap_or_default();
+        // Réglage `join-at-spawn` (lobby) : chaque connexion arrive au point d'apparition du
+        // monde principal, quel que soit l'endroit où le joueur s'était arrêté
+        if self.cfg.join_at_spawn {
+            if let Some(d) = self.clients.get_mut(addr).and_then(|c| c.data.as_mut()) {
+                d.has_pos = false;
+            }
+            return fresh;
+        }
         if !fresh && !saved.is_empty() && saved != self.realm {
             if self.world_names().contains(&saved) {
                 if let Some(c) = self.clients.remove(addr) {
@@ -2471,7 +2518,7 @@ impl Server {
         if creative {
             SPEED_CREATIVE
         } else {
-            SPEED_SURVIVAL
+            self.cfg.max_speed
         }
     }
 
@@ -2491,8 +2538,21 @@ impl Server {
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
         let mut landed: Option<(f32, (f32, f32, f32))> = None;
+        // Sur la glace (ou en sortant d'un bain : dauphins), on file bien plus vite qu'en
+        // courant : deux secondes de grâce à vitesse doublée après y avoir touché
+        if footing == Footing::Solid && self.on_ice(input.pos) {
+            let until = self.tick + 40;
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.slide_until = until;
+            }
+        }
+        let sliding = self
+            .clients
+            .get(addr)
+            .map(|c| c.slide_until > self.tick || c.swimming)
+            .unwrap_or(false);
         // (la rapidité repousse d'autant la vitesse acceptée)
-        let max_speed = self.max_speed(
+        let max_speed = if sliding { 2.0 } else { 1.0 } * self.max_speed(
             self.clients
                 .get(addr)
                 .map(|c| c.mode.may_fly())
@@ -2579,7 +2639,11 @@ impl Server {
                     let now = Instant::now();
                     let cap = max_speed * 2.0;
                     // (un mouvement vaut 1/20 s ; un peu plus, pour un tick du jeu un peu long)
-                    c.move_budget = (c.move_budget + max_speed * 0.06).min(cap);
+                    // (un élan donné par le serveur, recul ou tremplin, peut dépasser la réserve
+                    // ordinaire : il se consomme sans être rogné)
+                    if c.move_budget < cap {
+                        c.move_budget = (c.move_budget + max_speed * 0.06).min(cap);
+                    }
                     c.move_budget_at = now;
                     if horizontal > MAX_STEP
                         || dy.abs() > MAX_STEP_VERTICAL
@@ -3891,13 +3955,41 @@ impl Server {
                 continue;
             }
             match a {
+                Action::Modify(plugin, kind, order, name, extra) if kind == "ban" => {
+                    // extra : « secondes|raison » (secondes à 0 : définitif)
+                    let (secs, reason) = extra.split_once('|').unwrap_or(("0", ""));
+                    let secs = secs.parse::<u64>().ok().filter(|s| *s > 0);
+                    let by = format!("plugin {}", plugin);
+                    let result = match order.as_str() {
+                        "add" => self.ban(&by, &name, false, secs, reason).map(|_| ()),
+                        "add-ip" => self.ban(&by, &name, true, secs, reason).map(|_| ()),
+                        "remove" => self.pardon(&name, false).map(|_| ()),
+                        "remove-ip" => self.pardon(&name, true).map(|_| ()),
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = result {
+                        warn!("Plugin {} : {}", plugin, e);
+                    }
+                }
                 Action::Modify(_, kind, order, name, extra) if kind == "world" => {
                     let mut words = extra.split_whitespace();
                     let result = match order.as_str() {
-                        "load" => self
-                            .load_realm(&name, words.next(), words.next())
-                            .map(|_| ()),
-                        "unload" => self.unload_realm(&name),
+                        "load" => {
+                            // (monde en cours de copie : il s'ouvrira, et l'événement partira, à la fin)
+                            let busy = self.world_busy(&name);
+                            self.load_realm(&name, words.next(), words.next())
+                                .map(|created| {
+                                    if !busy {
+                                        self.world_event_load(&name, created);
+                                    }
+                                })
+                        }
+                        "unload" => self.unload_realm(&name).map(|_| {
+                            self.world_event_unload(&name);
+                        }),
+                        "copy" => self.copy_world(&name, words.next().unwrap_or(""), false),
+                        "delete" => self.delete_world(&name),
+                        "reset" => self.reset_world(&name, words.next().unwrap_or("")),
                         _ => Ok(()),
                     };
                     if let Err(e) = result {
@@ -5871,6 +5963,42 @@ impl Server {
                     self.reply(sender, &format!("{} a été expulsé du jeu", name));
                 }
             }
+            "setworldspawn" => {
+                // Sans coordonnées : là où se tient celui qui tape la commande (dans son monde)
+                let at = if args.len() >= 3 {
+                    let n = |i: usize| args[i].trim_start_matches('~').parse::<f32>().ok();
+                    match (n(0), n(1), n(2)) {
+                        (Some(x), Some(y), Some(z)) => Some((x.floor() as i32, y.floor() as i32, z.floor() as i32)),
+                        _ => return usage(self),
+                    }
+                } else {
+                    sender.and_then(|a| self.clients.get(&a)).map(|c| {
+                        (
+                            c.pos.0.floor() as i32,
+                            (c.pos.1 - player_eye_height() + 0.01).floor() as i32,
+                            c.pos.2.floor() as i32,
+                        )
+                    })
+                };
+                let Some(at) = at else {
+                    return self.reply(sender, "§cDepuis la console, donnez les coordonnées : setworldspawn <x> <y> <z>");
+                };
+                let answer = match self.set_world_spawn(at) {
+                    Ok(()) => format!(
+                        "Point d'apparition du monde « {} » : {} {} {}",
+                        self.realm, at.0, at.1, at.2
+                    ),
+                    Err(e) => format!("§c{}", e),
+                };
+                self.reply(sender, &answer);
+            }
+            "ban" | "ban-ip" | "pardon" | "unban" | "pardon-ip" | "unban-ip" | "banlist" => {
+                if command != "banlist" && args.is_empty() {
+                    return usage(self);
+                }
+                let answer = self.ban_command(&who, command, args);
+                self.reply(sender, &answer);
+            }
             "op" | "deop" => {
                 if args.is_empty() {
                     return usage(self);
@@ -6644,12 +6772,28 @@ impl Server {
                 c.screen_tick = tick;
             }
         }
-        if id == bedrock::ID_SET_ACTOR_MOTION && self.cfg.fly_check {
+        if id == bedrock::ID_SET_ACTOR_MOTION {
             let until = self.tick + FLY_GRACE;
+            let fly_check = self.cfg.fly_check;
             if let Some(c) = self.clients.get_mut(addr) {
                 if leading_varint(body) == Some(c.id as u64) {
-                    c.fly_free_until = until;
-                    c.fly_score = 0.0;
+                    if fly_check {
+                        c.fly_free_until = until;
+                        c.fly_score = 0.0;
+                    }
+                    // Poussé par le serveur (recul, tremplin d'un plugin) : le contrôle de
+                    // vitesse lui accorde la distance de l'élan
+                    let skip = body.iter().take(10).position(|b| b & 0x80 == 0).map(|i| i + 1);
+                    if let Some(at) = skip {
+                        let f = |o: usize| {
+                            body.get(at + o..at + o + 4)
+                                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                                .unwrap_or(0.0)
+                        };
+                        let (mx, mz) = (f(0), f(8));
+                        let push = (mx * mx + mz * mz).sqrt().min(20.0);
+                        c.move_budget += 2.0 + push * 25.0;
+                    }
                 }
             }
         }
@@ -7152,6 +7296,19 @@ impl Server {
     }
 
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
+    /// Le joueur se tient-il sur de la glace (glace, glace compacte, glace bleue, givre) ?
+    fn on_ice(&self, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let (x, y, z) = (eye.0.floor() as i32, (feet - 0.05).floor() as i32, eye.2.floor() as i32);
+        let Some(state) = self.world.get_loaded(x, y, z) else {
+            return false;
+        };
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .is_some_and(|n| n.ends_with("ice") || n.contains("_ice"))
+    }
+
     fn footing(&self, eye: (f32, f32, f32)) -> Footing {
         let feet = eye.1 - player_eye_height();
         let air = self.world.air;
@@ -8068,6 +8225,21 @@ impl Server {
                 );
             }
         }
+        // Point d'apparition choisi avec /setworldspawn (ou par un plugin) : il passe avant
+        // celui que le serveur calcule
+        if let Some(fixed) = std::fs::read_to_string(dir.join("spawn.txt"))
+            .ok()
+            .and_then(|t| {
+                let v: Vec<i32> = t.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                (v.len() == 3
+                    && v[0].abs() < 30_000_000
+                    && v[2].abs() < 30_000_000
+                    && (crate::world::MIN_Y..=crate::world::MAX_Y).contains(&v[1]))
+                .then(|| (v[0], v[1], v[2]))
+            })
+        {
+            self.spawn = fixed;
+        }
         if created {
             // Le type de terrain, la graine et le point d'apparition sont enregistrés tout de suite
             self.world.dirty = true;
@@ -8152,6 +8324,32 @@ impl Server {
                 None,
             );
         }
+    }
+
+    /// Fixe le point d'apparition du monde où se trouve le serveur, pour tous : enregistré
+    /// avec le monde (`spawn.txt`, et dans level.dat pour le jeu).
+    fn set_world_spawn(&mut self, at: (i32, i32, i32)) -> Result<(), String> {
+        if at.0.abs() >= 30_000_000
+            || at.2.abs() >= 30_000_000
+            || !(crate::world::MIN_Y..=crate::world::MAX_Y).contains(&at.1)
+        {
+            return Err("coordonnées hors du monde".into());
+        }
+        self.spawn = at;
+        self.world.dirty = true;
+        let path = std::path::PathBuf::from(&self.cfg.world_dir).join("spawn.txt");
+        let text = format!("{} {} {}\n", at.0, at.1, at.2);
+        crate::background::DISK.run(move || {
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+            if let Err(e) = std::fs::write(&path, text) {
+                warn!("Point d'apparition non enregistré : {}", e);
+            }
+        });
+        info!(
+            "Point d'apparition du monde « {} » : {} {} {}",
+            self.realm, at.0, at.1, at.2
+        );
+        Ok(())
     }
 
     /// Point de réapparition (à hauteur des yeux).
@@ -8395,6 +8593,10 @@ impl Server {
                 .map(|c| (c.name.clone().unwrap_or_default(), c.mode.label(), c.pos));
             info!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
         }
+        // Anti-triche : clics par seconde (un coup au-delà de la limite ne compte pas)
+        if !self.cps_check(addr) {
+            return;
+        }
         // Une boule de feu frappée repart dans l'autre sens
         if self.deflect(addr, target as i64) {
             return;
@@ -8525,9 +8727,12 @@ impl Server {
             Some(v) => v,
             None => return,
         };
-        // Portée d'un coup : 6 blocs au plus entre les deux joueurs (marge pour le décalage réseau)
-        let (dx, dy, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
-        if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 || creative {
+        let (dx, _, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
+        if creative {
+            return;
+        }
+        // Anti-triche : portée, angle du regard, cibles multiples (voir `combat_check`)
+        if !self.combat_check(addr, target, pos) {
             return;
         }
         let before = self.clients.get(&victim).map(|c| c.hurt_at).unwrap_or(0);
@@ -13949,7 +14154,11 @@ impl Server {
             }
         );
         let mut refusal = None;
-        if !self.is_whitelisted(&login.name) {
+        if let Some(text) = self.ban_refusal(&login.name, addr.ip(), &lang) {
+            info!("{} refusé : banni", login.name);
+            refusal = Some(text);
+        }
+        if refusal.is_none() && !self.is_whitelisted(&login.name) {
             info!("{} refusé : absent de la liste blanche", login.name);
             refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
         }
@@ -15728,6 +15937,11 @@ impl Server {
                         reported_error: false,
                         violations_logged: 0,
                         pack_chunks: 0,
+                        cps_window: (0, 0),
+                        slide_until: 0,
+                        recent_targets: [(u64::MAX, 0); 4],
+                        combat_flags: [0; 4],
+                        cheat_told: [0; 6],
                     },
                 );
                 self.next_id += 1;
@@ -17580,6 +17794,7 @@ impl Server {
                 if next_tick + MAX_CATCH_UP < now {
                     next_tick = now + TICK;
                 }
+                self.poll_world_jobs();
                 let info = self.info();
                 self.plugins.set_info(&info, self.tick);
                 self.collect_chunks();

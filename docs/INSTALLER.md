@@ -339,11 +339,17 @@ décalés de deux espaces. Les plus utiles :
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |
 | `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison (à l'essai) | `false` |
 | `players` | `wall-check` | replace un joueur qui entre dans un bloc plein (à l'essai) | `false` |
+| `players` | `join-at-spawn` | chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu de l'endroit où le joueur s'était arrêté ; le point se règle avec `/setworldspawn` | `false` |
+| `players` | `max-speed` | vitesse au sol acceptée en survie, en blocs par seconde (rapidité, glace, nage et élans donnés par le serveur comptés en plus) | `10` |
+| `players` | `combat-reach` | portée d'un coup entre joueurs, des yeux à la cible, en blocs (le jeu : 3) ; `0` : pas de contrôle | `3.6` |
+| `players` | `max-cps` | coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas ; `0` : pas de limite | `20` |
+| `players` | `combat-angle` | écart au plus entre le regard et la cible, en degrés (killaura) ; `0` : pas de contrôle | `90` |
 | | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
 | | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
 | | `bot-key` | clé qui admet des joueurs simulés venus d'une autre machine (vide : personne) | vide |
 | `plugins` | `dir`, `data-dir` | dossier des plugins et de leurs données | `plugins`, `plugin_data` |
 | | `sandbox`, `trusted`, `memory-mb` | protection des plugins (voir [PLUGINS.md](PLUGINS.md#sécurité--un-plugin-na-que-ce-que-le-serveur-lui-donne)) | `true`, `[]`, `64` |
+| | `http`, `http-hosts` | requêtes HTTP des plugins (`server.http`) ; adresses de cette machine ou du réseau local permises aux plugins protégés (`[127.0.0.1:8080]`) | `true`, `[]` |
 | `api` | `port`, `bind` | API de gestion à distance ; port `0` : éteinte (voir [API.md](API.md)) | `0`, `127.0.0.1` |
 | `debug` | `packets` | journalise chaque paquet (diagnostic) | `false` |
 | `gameplay` | voir ci-dessous | les mécaniques du jeu | tout activé |

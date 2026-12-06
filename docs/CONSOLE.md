@@ -18,8 +18,11 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `gamerule`, `gamerule dodaylightcycle\|doweathercycle [true\|false]` | règles du monde où l'on se trouve, enregistrées avec lui : l'heure avance, la météo change d'elle-même |
 | `debug-crash` | console seulement : provoque une erreur interne volontaire, pour essayer le rapport de plantage (`crashdumps/`). Le serveur enregistre tout puis s'arrête |
 | `world list`, `world load <nom> [vanilla\|flat\|void\|nether\|end] [graine]`, `world unload <nom>`, `world tp <nom> [joueur]` | plusieurs mondes ouverts à la fois : liste, ouverture (ou création) d'un monde de `worlds/`, fermeture, envoi d'un joueur |
+| `world copy <modèle> <copie>`, `world reset <monde> <modèle>`, `world delete <nom>` | arènes : copie d'un monde modèle (en arrière-plan), remise à neuf d'un monde depuis son modèle (fermé, recopié, rouvert), suppression d'un monde fermé |
+| `setworldspawn [x y z]` | fixe le point d'apparition du monde, le même pour tous (sans coordonnées : là où l'on se tient). Enregistré avec le monde (`spawn.txt`) ; avec `join-at-spawn: true` (section `players` de basalt.yml), chaque connexion y arrive |
 | `locate structure <nom>`, `locate biome <nom>` | structure ou biome le plus proche |
 | `kick`, `op`, `deop`, `whitelist` | modération |
+| `ban <joueur> [durée] [raison]`, `ban-ip <adresse\|joueur> [durée] [raison]`, `pardon <joueur>`, `pardon-ip <adresse>`, `banlist [players\|ips]` | bannissements : la durée s'écrit `30m`, `2h`, `7d`, `1d12h` (sans durée : définitif) ; le joueur banni est expulsé aussitôt, dans tous les mondes. Listes dans `banned-players.txt` et `banned-ips.txt`, à côté de server.properties |
 | `status` | charge du serveur : ticks par seconde, trafic, logins en attente |
 | `timings on` / `timings off` | rapport détaillé du temps passé par le serveur (dossier `timings/`) |
 | `plugins`, `reload` | plugins chargés, rechargement |

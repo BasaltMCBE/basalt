@@ -456,6 +456,8 @@ pub struct PlayerSnap {
     pub armor: [String; 4],
     /// Identifiant Xbox du joueur (vide s'il n'est pas vérifié)
     pub xuid: String,
+    /// Adresse IP de sa connexion
+    pub address: String,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur), et les pieds sur un bloc
@@ -664,6 +666,8 @@ pub struct GameSnap {
     pub rules: Vec<(String, LVal)>,
     /// Difficulté du serveur : « peaceful », « easy », « normal » ou « hard »
     pub difficulty: String,
+    /// Point d'apparition du monde (bloc sous les pieds + 1)
+    pub spawn: (i32, i32, i32),
 }
 
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
@@ -712,6 +716,8 @@ pub struct Info {
     /// serveur : ses propres lectures les voient déjà (monde, position → données ; None :
     /// plus de données)
     pub tile_edits: std::collections::HashMap<(String, (i32, i32, i32)), Option<TileSnap>>,
+    /// Bannissements en cours : (cible, adresse IP ?, raison, par, fin en secondes ou -1)
+    pub bans: std::sync::Arc<Vec<(String, bool, String, String, i64)>>,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -769,6 +775,8 @@ struct Ctx {
     async_out: super::worker::Outbox,
     async_next: u64,
     async_running: usize,
+    /// Requêtes HTTP du plugin pas encore revenues (`server.http`)
+    http_running: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Une base de données ouverte par un plugin.
@@ -1259,6 +1267,9 @@ unsafe extern "C" fn l_game(l: L) -> c_int {
             ("weatherLeft".into(), LVal::Int(g.weather_left as i64)),
             ("rules".into(), LVal::Obj(g.rules)),
             ("difficulty".into(), LVal::Str(g.difficulty)),
+            ("spawnX".into(), LVal::Int(g.spawn.0 as i64)),
+            ("spawnY".into(), LVal::Int(g.spawn.1 as i64)),
+            ("spawnZ".into(), LVal::Int(g.spawn.2 as i64)),
         ]),
     );
     1
@@ -1291,6 +1302,12 @@ unsafe extern "C" fn l_gameset(l: L) -> c_int {
                 }
             }
             "daycycle" => g.day_cycle = value == "true",
+            "spawn" => {
+                let v: Vec<i32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                if v.len() == 3 {
+                    g.spawn = (v[0], v[1], v[2]);
+                }
+            }
             "weather" => {
                 g.weather = value.split(' ').next().unwrap_or("clear").to_string();
             }
@@ -1539,6 +1556,28 @@ unsafe extern "C" fn l_worlds(l: L) -> c_int {
     1
 }
 
+/// `server._bans()` : les bannissements en cours, { cible, ip, raison, par, fin } (fin : -1
+/// pour un bannissement définitif).
+unsafe extern "C" fn l_bans(l: L) -> c_int {
+    let c = ctx(l);
+    let list: Vec<LVal> = c
+        .info
+        .bans
+        .iter()
+        .map(|(target, ip, reason, by, until)| {
+            LVal::Map(vec![
+                ("target", LVal::Str(target.clone())),
+                ("ip", LVal::Bool(*ip)),
+                ("reason", LVal::Str(reason.clone())),
+                ("by", LVal::Str(by.clone())),
+                ("expires", LVal::Int(*until)),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
 /// `server._useworld(nom)` : le prochain appel (lecture, pose de blocs, créature, PNJ) vise ce monde.
 unsafe extern "C" fn l_use_world(l: L) -> c_int {
     let c = ctx(l);
@@ -1668,6 +1707,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "held" => text(&p.held),
         "armor" => text(&p.armor.join("\n")),
         "xuid" => text(&p.xuid),
+        "address" => text(&p.address),
         "riding" | "flying" | "on_ground" | "parts_ok" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
@@ -2081,6 +2121,111 @@ unsafe extern "C" fn l_db_take(l: L) -> c_int {
             push_bytes(c, l, &out)
         }
         None => push_bytes(c, l, b""),
+    }
+}
+
+/// server._http(méthode, adresse, en-têtes, corps, délai) : lance une requête HTTP sur un fil
+/// à part. Rend « T<numéro> » (la réponse arrivera comme celle d'une base de données) ou
+/// « E<raison> ». Les en-têtes : « Nom: valeur », un par ligne.
+unsafe extern "C" fn l_http(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(method), Some(url)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server.http.request({ url = ..., method = ... })");
+    };
+    let headers_text = arg_str(c, l, 3).unwrap_or_default();
+    let body = arg_bytes(c, l, 4).to_vec();
+    let timeout = arg_num(c, l, 5).unwrap_or(10.0).clamp(1.0, 30.0) as u64;
+    let refuse = |why: String| push_bytes(c, l, format!("E{why}").as_bytes());
+    if method.is_empty() || method.len() > 16 || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+        return refuse("méthode invalide (GET, POST, PUT, PATCH, DELETE…)".into());
+    }
+    if let Err(why) = super::http::split_url(&url) {
+        return refuse(why);
+    }
+    if body.len() > super::http::MAX_SENT {
+        return refuse("corps trop long (1 Mo au plus)".into());
+    }
+    let mut headers = Vec::new();
+    for line in headers_text.lines().filter(|l| !l.trim().is_empty()).take(64) {
+        let Some((k, v)) = line.split_once(':') else {
+            return refuse(format!("en-tête invalide : {}", crate::log::clean(line, 64)));
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if k.is_empty()
+            || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || v.chars().any(|ch| ch.is_control())
+            || v.len() > 8192
+        {
+            return refuse(format!("en-tête invalide : {}", crate::log::clean(k, 64)));
+        }
+        headers.push((k.to_string(), v.to_string()));
+    }
+    if c.http_running.load(std::sync::atomic::Ordering::Relaxed) >= super::http::MAX_RUNNING {
+        return refuse(format!(
+            "trop de requêtes HTTP en cours ({} au plus par plugin)",
+            super::http::MAX_RUNNING
+        ));
+    }
+    let ticket = c.db_ticket + 1;
+    let req = super::http::Request {
+        method,
+        url,
+        headers,
+        body,
+        timeout,
+    };
+    if !super::http::spawn(c.protected, req, ticket, c.db_done.clone(), c.http_running.clone()) {
+        return refuse("fil de la requête impossible à lancer".into());
+    }
+    c.db_ticket = ticket;
+    c.db_waiting += 1;
+    push_bytes(c, l, format!("T{ticket}").as_bytes())
+}
+
+/// server._jsondecode(texte) : la valeur Lua, ou nil et la raison.
+unsafe extern "C" fn l_json_decode(l: L) -> c_int {
+    let c = ctx(l);
+    let text = String::from_utf8_lossy(arg_bytes(c, l, 1)).into_owned();
+    // (imbrication bornée : un texte hostile ne fait pas déborder la pile)
+    let mut depth = 0i32;
+    let mut deepest = 0i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    for b in text.bytes() {
+        if in_str {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    let parsed = if deepest > 128 {
+        Err("JSON trop imbriqué (128 niveaux au plus)")
+    } else {
+        crate::utils::json::parse(&text)
+    };
+    match parsed {
+        Ok(v) => {
+            push_val(c, l, &LVal::from_json(&v));
+            1
+        }
+        Err(why) => {
+            (c.api.pushnil)(l);
+            (c.api.pushlstring)(l, why.as_ptr() as *const c_char, why.len());
+            2
+        }
     }
 }
 
@@ -2850,6 +2995,7 @@ impl PluginManager {
                 async_out: Default::default(),
                 async_next: 0,
                 async_running: 0,
+                http_running: Default::default(),
                 wrap: 0,
                 declared: found.manifest.commands.clone(),
             }));
@@ -2864,7 +3010,7 @@ impl PluginManager {
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 51] = [
+            let funcs: [(&str, CFn); 54] = [
                 ("_tileinit\0", l_tileinit),
                 ("_inv\0", l_inv),
                 ("_invset\0", l_invset),
@@ -2908,6 +3054,9 @@ impl PluginManager {
                 ("_async\0", l_async),
                 ("_asynctake\0", l_async_take),
                 ("_asyncsize\0", l_async_size),
+                ("_http\0", l_http),
+                ("_jsondecode\0", l_json_decode),
+                ("_bans\0", l_bans),
                 ("_every\0", l_every),
                 ("setMotd\0", l_set_motd),
                 ("getMotd\0", l_motd),

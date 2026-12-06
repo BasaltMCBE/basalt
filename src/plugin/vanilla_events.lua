@@ -22,3 +22,12 @@ EVENTS.BlockSpreadEvent = { cancellable = true, fields = { { "block", "block" },
 EVENTS.LootGenerateEvent = { cancellable = true, fields = { { "lootTable", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "world", "string" } } }
 -- Chaque seconde, les créatures de plugin qui ont un onTick (getEntities())
 EVENTS.CreatureTickEvent = { fields = { { "world", "string" } } }
+-- Un monde vient d'ouvrir (server.worlds.load, ou à la fin d'un server.worlds.reset) :
+-- getWorld(), getCreated() (vrai s'il vient d'être créé)
+EVENTS.WorldLoadEvent = { fields = { { "world", "string" }, { "created", "boolean" } } }
+-- Un monde vient de fermer (server.worlds.unload, ou au début d'un server.worlds.reset)
+EVENTS.WorldUnloadEvent = { fields = { { "world", "string" } } }
+-- L'anti-triche a ignoré un coup ou un déplacement suspect : getCheck() (« reach », « cps »,
+-- « angle », « multi »), getValue() (distance, coups par seconde, degrés, cibles), getCount()
+-- (nombre de fois pour ce joueur). Une fois par seconde au plus par contrôle.
+EVENTS.PlayerCheatEvent = { fields = { { "player", "player" }, { "check", "string" }, { "value", "number" }, { "count", "number" } } }

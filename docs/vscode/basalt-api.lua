@@ -575,7 +575,7 @@ function Form:send(joueur) end
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
----| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent"
+---| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -1062,6 +1062,44 @@ function Database:execute(sql, ...) end
 ---@param travail fun(db: Database)
 function Database:transaction(travail) end
 function Database:close() end
+
+---@class HttpResponse
+---@field ok boolean code 200 à 299
+---@field status integer 0 si la requête n'a pas abouti
+---@field body string
+---@field contentType string
+---@field error? string raison d'un échec
+local HttpResponse = {}
+--- La réponse lue en JSON.
+---@return any
+function HttpResponse:json() end
+
+server.http = {}
+--- Requête HTTP : la fonction appelante se met en pause jusqu'à la réponse ; avec `rappel`,
+--- l'appel rend la main tout de suite et `rappel` reçoit la réponse.
+---@param options { url: string, method?: string, headers?: table<string, string>, body?: string|table, timeout?: number }
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.request(options, rappel) end
+---@param url string
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.get(url, entetes, rappel) end
+---@param url string
+---@param corps string|table une table est envoyée en JSON
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.post(url, corps, entetes, rappel) end
+
+server.json = {}
+---@param texte string
+---@return any
+function server.json.decode(texte) end
+---@param valeur any
+---@return string
+function server.json.encode(valeur) end
 
 server.database = {}
 --- Ouvre (ou crée) la base SQLite plugin_data/<plugin>/<nom>.db.
