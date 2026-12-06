@@ -672,7 +672,7 @@ impl Server {
         for (protocol, original) in originals {
             let item = |name: &str| {
                 let id = data.item(name)?.id;
-                Some((id, self.block_for(id).unwrap_or(0)))
+                Some((id, self.net_block(id)))
             };
             let body = crate::data::plugin_recipes::rewrite_crafting(&original, &item)
                 .unwrap_or_else(|| {

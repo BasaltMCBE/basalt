@@ -29,6 +29,42 @@ impl Server {
         }
     }
 
+    /// Une poudre vient d'être posée en `pos` (ou un bloc à côté d'elle) : elle et ses voisines
+    /// prennent leur forme tout de suite, envoyée avec la pose (vu en jeu : pendant un tick, la
+    /// poudre apparaissait en croix avant de se relier). Le courant suit au tick.
+    pub(super) fn shape_wires_now(&mut self, pos: Pos) {
+        if !self.cfg.vanilla.redstone {
+            return;
+        }
+        let (Some(data), Some(engine)) = (self.data.clone(), self.redstone.as_ref()) else {
+            return;
+        };
+        let mut spots = vec![pos];
+        for dy in -1..=1 {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                spots.push((pos.0 + dx, pos.1 + dy, pos.2 + dz));
+            }
+        }
+        let mut shaped = Vec::new();
+        for p in spots {
+            if !crate::world::World::in_bounds(p.1) {
+                continue;
+            }
+            if let Some(next) = engine.wire_shape_now(&self.world, &data, p) {
+                shaped.push((p, next));
+            }
+        }
+        for (p, next) in shaped {
+            if self.world.set(p.0, p.1, p.2, next) && p != pos {
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(p.0, p.1, p.2, next),
+                    None,
+                );
+            }
+        }
+    }
+
     /// Chaque tick : plaques de pression, signaux, et ce qu'ils déclenchent.
     pub(super) fn redstone_tick(&mut self) {
         // Les blocs changés depuis le tick précédent : les colonnes de bulles suivent, puis la

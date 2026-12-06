@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (vu en jeu) : la poudre de redstone ne se pose plus sur de la poudre (ni un rail sur un rail, un tapis sur un tapis, une plaque, un répéteur ou un comparateur l'un sur l'autre). Elle est reliée à ses voisines dès la pose, sans apparaître un instant en croix.
+- **Corrigé** : un objet qui n'est pas un bloc mais en pose un (redstone, graines, répéteur, panneau…) n'est plus envoyé au jeu avec ce bloc ; le jeu montrait le bloc au lieu de l'objet (vu en choisissant de la poudre de redstone au clic molette).
+- **Corrigé** : juke-box : retirer le disque ou casser le juke-box arrête la musique (`record.null`, le nom « stop.record » n'existait pas), et le bandeau « En cours de lecture : … » s'affiche autour de lui.
 - **Corrigé** (vu en jeu sur Android) : la poudre de redstone se relie de nouveau à ses voisines. Depuis la 1.26, le jeu ne la dessine plus seul : il lit ses états `redstone_north`, `redstone_south`, `redstone_east` et `redstone_west` (`none`, `side`, ou `up` quand elle grimpe le flanc d'un bloc), que le serveur remplit maintenant. Seule, elle forme une croix ; reliée d'un côté, elle file tout droit.
 - **Corrigé** : un piston, un piston collant, un observateur, un distributeur ou un dropper se tourne vers le joueur qui le pose, d'après son regard ; vers le haut ou le bas seulement s'il se tient tout près (règle de Bedrock). Bedrock note à l'horizontale le côté opposé à la tête du piston : le serveur le lisait à l'envers, d'où des pistons posés dans le mauvais sens et qui ne bougeaient pas, alimentés par l'arrière. Les pistons des structures sont tournés de la même façon.
 - **Ajouté** : « choisir le bloc » (clic molette, appui long sur mobile) prend en main l'objet du bloc visé : depuis la barre, depuis le sac (il passe dans la barre), ou créé en créatif (redstone pour la poudre, graines pour le blé, dalle pour une double dalle…).

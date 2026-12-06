@@ -20,6 +20,25 @@ pub fn text_raw(message: &str) -> Vec<u8> {
     w.0
 }
 
+/// Bandeau du juke-box (type 4, « message avec paramètres », à traduire par le jeu) :
+/// `record.nowPlaying` et le nom du disque (`%item.record_cat.desc`). Disposition de
+/// TextPacket::jukeboxPopup dans pmmp/BedrockProtocol.
+pub fn jukebox_popup(key: &str, params: &[&str]) -> Vec<u8> {
+    let mut w = W::default();
+    w.bool(true);
+    w.u8(2); // message avec paramètres
+    w.u8(4); // bandeau du juke-box
+    w.string(key);
+    w.varu32(params.len() as u32);
+    for p in params {
+        w.string(p);
+    }
+    w.string("");
+    w.string("");
+    w.bool(false);
+    w.0
+}
+
 pub const ID_AVAILABLE_COMMANDS: u32 = 76;
 
 /// Types de paramètres compris par le jeu (valeurs relevées auprès du serveur officiel).

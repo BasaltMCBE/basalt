@@ -2982,7 +2982,7 @@ impl Server {
                             if h.is_empty() {
                                 0
                             } else {
-                                self.block_for(h.id).unwrap_or(0)
+                                self.net_block(h.id)
                             },
                         )
                     },
@@ -2995,7 +2995,7 @@ impl Server {
                             if h.is_empty() {
                                 0
                             } else {
-                                self.block_for(h.id).unwrap_or(0)
+                                self.net_block(h.id)
                             },
                             h.meta,
                             h.damage,
@@ -3018,7 +3018,7 @@ impl Server {
                             if h.is_empty() {
                                 0
                             } else {
-                                self.block_for(h.id).unwrap_or(0)
+                                self.net_block(h.id)
                             },
                             h.meta,
                             h.damage,
@@ -8726,7 +8726,7 @@ impl Server {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let block = self.block_for(item).unwrap_or(0);
+        let block = self.net_block(item);
         if self.cfg.debug {
             info!(
                 "[objets] objet {} lâché : objet n°{} ×{} en {:.1} {:.1} {:.1}",
@@ -9388,7 +9388,7 @@ impl Server {
             let count = num("count").unwrap_or(1.0).clamp(1.0, 64.0) as u8;
             let id = self.next_id;
             self.next_id += 1;
-            let block = self.block_for(item).unwrap_or(0);
+            let block = self.net_block(item);
             let body = item_physics::Body {
                 pos: (x, y, z),
                 vel: (0.0, 0.0, 0.0),
@@ -9955,6 +9955,12 @@ impl Server {
         let mut banner_patterns = 0u64;
         let mut banner_base: Option<u16> = None;
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
+            // (un juke-box cassé se tait)
+            if tile.tile_type() == crate::block::TileType::Jukebox
+                && tile.inventory().is_some_and(|i| !i.contents().is_empty())
+            {
+                self.sound_at((x, y, z), block_use::SOUND_STOP_RECORD, -1);
+            }
             if let Some(inv) = tile.inventory() {
                 loot.extend(
                     inv.contents()
@@ -10026,6 +10032,15 @@ impl Server {
         match (&self.data, self.items_level) {
             (Some(d), 2) => d.block_for_item(id),
             _ => bedrock::block_for_item(id),
+        }
+    }
+
+    /// Bloc joint à l'objet quand il est envoyé au jeu (0 : aucun) : celui d'un objet-bloc
+    /// seulement, pas celui que pose la redstone ou une graine.
+    fn net_block(&self, id: i16) -> u32 {
+        match (&self.data, self.items_level) {
+            (Some(d), 2) => d.net_block_of_item(id).unwrap_or(0),
+            _ => bedrock::block_for_item(id).unwrap_or(0),
         }
     }
 
@@ -10495,7 +10510,7 @@ impl Server {
                         s.id,
                         s.count,
                         s.net_id,
-                        self.block_for(s.id).unwrap_or(0),
+                        self.net_block(s.id),
                         s.meta,
                         s.damage,
                         s.ench.0,
@@ -12121,7 +12136,7 @@ impl Server {
                     s.id,
                     s.count,
                     s.net_id,
-                    self.block_for(s.id).unwrap_or(0),
+                    self.net_block(s.id),
                     s.meta,
                     s.damage,
                     s.ench.0,
@@ -12830,6 +12845,9 @@ impl Server {
             let side = ["bas", "haut", "nord", "sud", "ouest", "est"][looks.min(5) as usize];
             info!("{} : bloc posé en {} {} {} — {}, face cliquée {}, regard vers {} (angle annoncé {:.0})", addr, x, y, z, name, face, side, yaw);
         }
+        // Poudre de redstone : reliée à ses voisines dès la pose
+        self.shape_wires_now((x, y, z));
+        let block = self.world.get(x, y, z);
         // Le poseur reçoit aussi l'état retenu : son jeu a pu prévoir une autre orientation
         self.broadcast(
             bedrock::ID_UPDATE_BLOCK,
@@ -13044,7 +13062,7 @@ impl Server {
             let block = if stack.is_empty() {
                 0
             } else {
-                self.block_for(stack.id).unwrap_or(0)
+                self.net_block(stack.id)
             };
             let shown: bedrock::Slot = (
                 stack.id,

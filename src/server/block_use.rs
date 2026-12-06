@@ -8,7 +8,9 @@ use super::*;
 use crate::tile::Tile;
 
 /// Bruit qui arrête la musique d'un juke-box
-const SOUND_STOP_RECORD: &str = "stop.record";
+/// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
+/// n'existe pas : vu en jeu, la musique continuait).
+pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
 /// Chances (sur 100) qu'un objet fasse monter le composteur d'un niveau, comme dans le jeu.
 pub(super) fn compost_chance(short: &str) -> Option<u32> {
@@ -132,6 +134,12 @@ pub(super) fn instrument(below: &str) -> i32 {
 }
 
 /// Nom du bruit d'un disque (`music_disc_cat` → `record.cat`).
+/// Nom du disque pour le bandeau « En cours de lecture » (clé de traduction du jeu).
+pub(super) fn record_title(disc: &str) -> Option<String> {
+    disc.strip_prefix("music_disc_")
+        .map(|n| format!("%item.record_{}.desc", n))
+}
+
 pub(super) fn record_sound(disc: &str) -> Option<String> {
     disc.strip_prefix("music_disc_")
         .map(|n| format!("record.{}", n))
@@ -534,6 +542,15 @@ impl Server {
         self.refresh_decor(pos);
         self.use_one_held(addr, survival);
         self.sound_at(pos, &sound, -1);
+        // « En cours de lecture : … » pour ceux qui l'entendent
+        if let Some(title) = record_title(held) {
+            let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            self.send_near(
+                at,
+                bedrock::ID_TEXT,
+                &bedrock::jukebox_popup("record.nowPlaying", &[&title]),
+            );
+        }
         self.redstone_changed(pos);
         true
     }
