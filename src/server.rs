@@ -14542,6 +14542,9 @@ impl Server {
         }
         // Apparence du joueur, gardée pour la montrer aux autres (ignorée si elle est incohérente)
         let skin = crate::player::Skin::from_client_jwt(&login.client_jwt).map(Arc::new);
+        if let Some(why) = skin.as_ref().and_then(|s| s.parts_refusal()) {
+            info!("Skin de {} : pas de pièces de skin possibles ({})", login.name, why);
+        }
         if let Some(c) = self.clients.get_mut(&addr) {
             c.own_skin = skin.clone();
             c.skin = skin;
