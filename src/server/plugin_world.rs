@@ -757,6 +757,37 @@ impl Server {
                 pr::remove_brew(id, get(0));
                 Ok(())
             }
+            // tailleur : bloc, objet obtenu, quantité ; forgeron : modèle, objet, matière, résultat
+            "stonecutter" => {
+                let known = |n: &str| {
+                    n.starts_with("tag:")
+                        || self.data.as_ref().map(|d| d.item(n).is_some()).unwrap_or(true)
+                };
+                if !known(get(0)) || !known(get(1)) {
+                    Err(format!("objet inconnu : {} ou {}", get(0), get(1)))
+                } else {
+                    pr::add_cut(id, get(0), get(1), num(2).unwrap_or(1.0).clamp(1.0, 64.0) as u8)
+                }
+            }
+            "nostonecutter" => {
+                pr::remove_cut(id);
+                Ok(())
+            }
+            "smithing" => {
+                let known = |n: &str| {
+                    n.starts_with("tag:")
+                        || self.data.as_ref().map(|d| d.item(n).is_some()).unwrap_or(true)
+                };
+                if let Some(bad) = (0..4).map(get).find(|n| !known(n)) {
+                    Err(format!("objet inconnu : {}", bad))
+                } else {
+                    pr::add_smith(id, get(0), get(1), get(2), get(3))
+                }
+            }
+            "nosmithing" => {
+                pr::remove_smith(id);
+                Ok(())
+            }
             _ => Ok(()),
         };
         if let Err(e) = result {

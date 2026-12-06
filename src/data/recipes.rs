@@ -31,7 +31,7 @@ impl Ingredient {
     }
 
     /// Cet objet convient-il ?
-    fn accepts(&self, item: &str) -> bool {
+    pub(crate) fn accepts(&self, item: &str) -> bool {
         match self {
             Ingredient::Item(name) => name == item,
             Ingredient::Tag(tag) => has_tag(item, tag),
@@ -407,12 +407,16 @@ impl Recipes {
 
     /// Table de forgeron : l'objet obtenu avec ce modèle, cet objet et cette matière.
     pub fn smith(&self, template: &str, base: &str, addition: &str) -> Option<String> {
+        if let Some(out) = super::plugin_recipes::smith(template, base, addition) {
+            return Some(out);
+        }
         self.smiths
             .iter()
             .find(|s| {
                 s.template.accepts(template) && s.base.accepts(base) && s.addition.accepts(addition)
             })
             .map(|s| s.result.clone())
+            .filter(|out| !super::plugin_recipes::smith_removed(out))
     }
 
     /// Alambic : ce que devient ce flacon (nom complet, variante) avec cet ingrédient.

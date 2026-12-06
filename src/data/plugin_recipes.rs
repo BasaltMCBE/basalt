@@ -60,7 +60,37 @@ pub struct Registry {
     pub brews: HashMap<(String, u16, String), (String, u16)>,
     /// Mélanges retirés : (flacon, ingrédient)
     pub no_brew: HashSet<(String, String)>,
+    /// Tailleur de pierre : recettes ajoutées, objets dont les recettes du jeu sont retirées
+    pub cuts: Vec<Cut>,
+    pub no_cut: HashSet<String>,
+    /// Table de forgeron : recettes ajoutées, objets dont les recettes du jeu sont retirées
+    pub smiths: Vec<Smith>,
+    pub no_smith: HashSet<String>,
 }
+
+/// Recette de tailleur de pierre de plugin : un objet en donne un autre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cut {
+    pub id: String,
+    pub input: String,
+    pub output: String,
+    pub count: u8,
+}
+
+/// Recette de table de forgeron de plugin : modèle, objet et matière donnent un objet (qui
+/// garde l'usure et les enchantements de l'objet de départ).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Smith {
+    pub id: String,
+    pub template: String,
+    pub base: String,
+    pub addition: String,
+    pub output: String,
+}
+
+/// Numéros réseau des recettes de tailleur et de forgeron de plugin (leur rang ensuite).
+pub const CUT_NET_ID: u32 = 2_000_000;
+pub const SMITH_NET_ID: u32 = 3_000_000;
 
 static REG: RwLock<Option<Registry>> = RwLock::new(None);
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -198,6 +228,131 @@ pub fn remove_craft(what: &str) -> bool {
         r.compiled = compile(&r.crafts);
     });
     done
+}
+
+fn tagged(t: &str) -> String {
+    match t.strip_prefix("tag:").or_else(|| t.strip_prefix('#')) {
+        Some(tag) => format!("tag:{}", full(tag)),
+        None => full(t),
+    }
+}
+
+/// Ajoute (ou remplace, même nom) une recette de tailleur de pierre.
+pub fn add_cut(id: &str, input: &str, output: &str, count: u8) -> Result<(), String> {
+    let cut = Cut {
+        id: id.to_string(),
+        input: tagged(input),
+        output: full(output),
+        count: count.clamp(1, 64),
+    };
+    let mut result = Ok(());
+    change(|r| {
+        r.cuts.retain(|c| c.id != cut.id);
+        if r.cuts.len() >= MAX_RECIPES {
+            result = Err(format!("au plus {} recettes de plugin", MAX_RECIPES));
+        } else {
+            r.cuts.push(cut);
+        }
+    });
+    result
+}
+
+/// Retire une recette de tailleur : celle de plugin de ce nom, sinon toutes celles qui
+/// donnent cet objet (du jeu comprises).
+pub fn remove_cut(what: &str) {
+    change(|r| {
+        let before = r.cuts.len();
+        r.cuts.retain(|c| c.id != what);
+        if r.cuts.len() == before {
+            let item = full(what);
+            r.cuts.retain(|c| c.output != item);
+            r.no_cut.insert(item);
+        }
+    });
+}
+
+/// Tailleur : la recette de plugin que le jeu désigne par ce numéro, si elle accepte ce bloc.
+pub fn cut_by_net_id(net_id: u32, input: &str) -> Option<(String, u8)> {
+    let rank = net_id.checked_sub(CUT_NET_ID)? as usize;
+    if rank >= MAX_RECIPES {
+        return None;
+    }
+    with(|r| {
+        let c = r.cuts.get(rank)?;
+        ingredient(&c.input)
+            .accepts(input)
+            .then(|| (c.output.clone(), c.count))
+    })
+}
+
+/// Tailleur : une recette de plugin pour ce bloc qui donne l'objet annoncé.
+pub fn cut_by_output(input: &str, announced: &str) -> Option<(String, u8)> {
+    let wanted = full(announced);
+    with(|r| {
+        r.cuts
+            .iter()
+            .find(|c| c.output == wanted && ingredient(&c.input).accepts(input))
+            .map(|c| (c.output.clone(), c.count))
+    })
+}
+
+/// Les recettes de tailleur du jeu qui donnent cet objet sont-elles retirées ?
+pub fn cut_removed(output: &str) -> bool {
+    with(|r| r.no_cut.contains(&full(output)).then_some(())).is_some()
+}
+
+/// Ajoute (ou remplace, même nom) une recette de table de forgeron.
+pub fn add_smith(id: &str, template: &str, base: &str, addition: &str, output: &str) -> Result<(), String> {
+    let smith = Smith {
+        id: id.to_string(),
+        template: tagged(template),
+        base: tagged(base),
+        addition: tagged(addition),
+        output: full(output),
+    };
+    let mut result = Ok(());
+    change(|r| {
+        r.smiths.retain(|c| c.id != smith.id);
+        if r.smiths.len() >= MAX_RECIPES {
+            result = Err(format!("au plus {} recettes de plugin", MAX_RECIPES));
+        } else {
+            r.smiths.push(smith);
+        }
+    });
+    result
+}
+
+/// Retire une recette de forgeron : celle de plugin de ce nom, sinon toutes celles qui
+/// donnent cet objet (du jeu comprises).
+pub fn remove_smith(what: &str) {
+    change(|r| {
+        let before = r.smiths.len();
+        r.smiths.retain(|c| c.id != what);
+        if r.smiths.len() == before {
+            let item = full(what);
+            r.smiths.retain(|c| c.output != item);
+            r.no_smith.insert(item);
+        }
+    });
+}
+
+/// Table de forgeron selon les plugins : Some(objet) pour une recette de plugin.
+pub fn smith(template: &str, base: &str, addition: &str) -> Option<String> {
+    with(|r| {
+        r.smiths
+            .iter()
+            .find(|s| {
+                ingredient(&s.template).accepts(template)
+                    && ingredient(&s.base).accepts(base)
+                    && ingredient(&s.addition).accepts(addition)
+            })
+            .map(|s| s.output.clone())
+    })
+}
+
+/// Les recettes de forgeron du jeu qui donnent cet objet sont-elles retirées ?
+pub fn smith_removed(output: &str) -> bool {
+    with(|r| r.no_smith.contains(&full(output)).then_some(())).is_some()
 }
 
 /// Noms donnés une fois pour toutes aux objets cuits par les plugins (`smelt_result` rend un
@@ -483,6 +638,16 @@ fn write_ingredient(out: &mut Vec<u8>, cell: Option<&str>) {
 
 /// Une recette de plugin au format du paquet ; `item` : (numéro d'objet, bloc posé).
 fn write_craft(out: &mut Vec<u8>, c: &Craft, net_id: u32, item: &dyn Fn(&str) -> Option<(i16, u32)>) -> Option<()> {
+    write_recipe(out, c, net_id, "crafting_table", item)
+}
+
+fn write_recipe(
+    out: &mut Vec<u8>,
+    c: &Craft,
+    net_id: u32,
+    station: &str,
+    item: &dyn Fn(&str) -> Option<(i16, u32)>,
+) -> Option<()> {
     let (id, block) = item(&c.output)?;
     for cell in c.cells.iter().flatten() {
         if !cell.starts_with("tag:") {
@@ -511,12 +676,39 @@ fn write_craft(out: &mut Vec<u8>, c: &Craft, net_id: u32, item: &dyn Fn(&str) ->
         (salt, &c.id).hash(&mut h);
         out.extend_from_slice(&h.finish().to_le_bytes());
     }
-    text(out, "crafting_table");
+    text(out, station);
     vari(out, 0); // priorité
     if c.width > 0 {
         out.push(1); // symétrie
     }
     out.extend_from_slice(&[1, 2, 0]); // toujours débloquée
+    varu(out, net_id);
+    Some(())
+}
+
+fn write_item(out: &mut Vec<u8>, id: i16, count: u8, block: u32) {
+    vari(out, id as i32);
+    out.extend_from_slice(&(count as u16).to_le_bytes());
+    varu(out, 0);
+    vari(out, block as i32);
+    varu(out, 10);
+    out.extend_from_slice(&[0; 10]);
+}
+
+/// Une recette de forgeron de plugin au format du paquet.
+fn write_smith(out: &mut Vec<u8>, s: &Smith, net_id: u32, item: &dyn Fn(&str) -> Option<(i16, u32)>) -> Option<()> {
+    let (id, block) = item(&s.output)?;
+    for part in [&s.template, &s.base, &s.addition] {
+        if !part.starts_with("tag:") {
+            item(part)?;
+        }
+    }
+    text(out, &s.id);
+    for part in [&s.template, &s.base, &s.addition] {
+        write_ingredient(out, Some(part));
+    }
+    write_item(out, id, 1, block);
+    text(out, "smithing_table");
     varu(out, net_id);
     Some(())
 }
@@ -532,6 +724,13 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
         .iter()
         .filter_map(|n| item(n).map(|(id, _)| id as i32))
         .collect();
+    let ids = |names: &HashSet<String>| -> HashSet<i32> {
+        names
+            .iter()
+            .filter_map(|n| item(n).map(|(id, _)| id as i32))
+            .collect()
+    };
+    let (no_cut, no_smith) = (ids(&reg.no_cut), ids(&reg.no_smith));
     let mut r = Reader { d: body, pos: 0 };
     let mut out = Vec::with_capacity(body.len() + reg.crafts.len() * 128);
     let mut net = FIRST_NET_ID;
@@ -541,7 +740,9 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
         for _ in 0..count {
             let (start, end, first, tag) = r.recipe(shaped)?;
             let crafting = tag == "crafting_table" || tag == "deprecated";
-            if !(crafting && removed.contains(&first)) {
+            let gone = (crafting && removed.contains(&first))
+                || (tag == "stonecutter" && no_cut.contains(&first));
+            if !gone {
                 kept.push((start, end));
             }
         }
@@ -556,13 +757,87 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
             }
             net += 1;
         }
+        // (recettes de tailleur : des recettes sans forme de l'atelier « stonecutter »)
+        if !shaped {
+            for (rank, c) in reg.cuts.iter().enumerate() {
+                let recipe = Craft {
+                    id: c.id.clone(),
+                    width: 0,
+                    height: 0,
+                    cells: vec![Some(c.input.clone())],
+                    output: c.output.clone(),
+                    count: c.count,
+                    meta: 0,
+                };
+                let mark = added.len();
+                if write_recipe(&mut added, &recipe, CUT_NET_ID + rank as u32, "stonecutter", item).is_some() {
+                    n += 1;
+                } else {
+                    added.truncate(mark);
+                }
+            }
+        }
         varu(&mut out, kept.len() as u32 + n);
         for (s, e) in kept {
             out.extend_from_slice(&body[s..e]);
         }
         out.extend_from_slice(&added);
     }
-    out.extend_from_slice(&body[r.pos..]);
+    // Table de forgeron : après les recettes multiples, celles « à données » (même forme
+    // que les recettes sans forme) et deux groupes vides, les transformations. Si le paquet
+    // n'a pas cette forme, la suite part telle quel.
+    let smithing = (|| -> Option<Vec<u8>> {
+        let mut s = Reader { d: body, pos: r.pos };
+        let multi = s.varu()?;
+        for _ in 0..multi {
+            s.skip(16)?;
+            s.varu()?;
+        }
+        for _ in 0..s.varu()? {
+            s.recipe(false)?;
+        }
+        if s.varu()? != 0 || s.varu()? != 0 {
+            return None;
+        }
+        let head = s.pos;
+        let count = s.varu()?;
+        let mut kept = Vec::new();
+        for _ in 0..count {
+            let start = s.pos;
+            s.text()?;
+            for _ in 0..3 {
+                s.ingredient()?;
+            }
+            let first = s.item()?;
+            s.text()?;
+            s.varu()?;
+            if !no_smith.contains(&first) {
+                kept.push((start, s.pos));
+            }
+        }
+        let mut added = Vec::new();
+        let mut n = 0u32;
+        for (rank, sm) in reg.smiths.iter().enumerate() {
+            let mark = added.len();
+            if write_smith(&mut added, sm, SMITH_NET_ID + rank as u32, item).is_some() {
+                n += 1;
+            } else {
+                added.truncate(mark);
+            }
+        }
+        let mut part = body[r.pos..head].to_vec();
+        varu(&mut part, kept.len() as u32 + n);
+        for (a, b) in kept {
+            part.extend_from_slice(&body[a..b]);
+        }
+        part.extend_from_slice(&added);
+        part.extend_from_slice(&body[s.pos..]);
+        Some(part)
+    })();
+    match smithing {
+        Some(rest) => out.extend_from_slice(&rest),
+        None => out.extend_from_slice(&body[r.pos..]),
+    }
     Some(out)
 }
 
@@ -599,11 +874,45 @@ mod tests {
                 count: 4,
                 meta: 0,
             }],
+            cuts: vec![Cut {
+                id: "test:taille".into(),
+                input: "minecraft:diamond".into(),
+                output: "minecraft:dirt".into(),
+                count: 2,
+            }],
+            smiths: vec![Smith {
+                id: "test:forge".into(),
+                template: "minecraft:diamond".into(),
+                base: "minecraft:diamond".into(),
+                addition: "minecraft:diamond".into(),
+                output: "minecraft:dirt".into(),
+            }],
             ..Default::default()
         };
         *REG.write().unwrap() = Some(reg);
         let out = rewrite_crafting(&body, &item).unwrap();
         *REG.write().unwrap() = None;
+        let smith_count = |d: &[u8]| {
+            let mut r = Reader { d, pos: 0 };
+            for shaped in [true, false] {
+                for _ in 0..r.varu().unwrap() {
+                    r.recipe(shaped).unwrap();
+                }
+            }
+            for _ in 0..r.varu().unwrap() {
+                r.skip(16).unwrap();
+                r.varu().unwrap();
+            }
+            for _ in 0..r.varu().unwrap() {
+                r.recipe(false).unwrap();
+            }
+            assert_eq!((r.varu(), r.varu()), (Some(0), Some(0)));
+            r.varu().unwrap()
+        };
+        assert_eq!(smith_count(&out), smith_count(&body) + 1, "recette de forgeron ajoutée");
+        let stonecutter = b"\x0bstonecutter";
+        let cuts = |d: &[u8]| d.windows(stonecutter.len()).filter(|w| w == stonecutter).count();
+        assert_eq!(cuts(&out), cuts(&body) + 1, "recette de tailleur ajoutée");
         let mut r = Reader { d: &out, pos: 0 };
         let shaped = r.varu().unwrap();
         let mut last = None;
@@ -615,6 +924,7 @@ mod tests {
         for _ in 0..shapeless {
             r.recipe(false).unwrap();
         }
-        assert_eq!(&out[r.pos..], &body[tail..], "le reste du paquet est gardé");
+        assert!(out.ends_with(&body[body.len() - 64..]), "la fin du paquet est gardée");
+        let _ = tail;
     }
 }

@@ -818,6 +818,37 @@ function CraftingManager:removeBrewingRecipe(input, reagent)
   if a == "" or r == "" then error(usage, 2) end
   modify("recipe", a, "nobrew", r)
 end
+-- Tailleur de pierre : un bloc donne `result` (avec sa quantité)
+function CraftingManager:registerStonecutterRecipe(input, result, id)
+  local usage = 'crafting:registerStonecutterRecipe("minecraft:stone", server.item("minecraft:stone_brick_slab", 2))'
+  local from = ingredient_name(input, usage)
+  if from == "" then error(usage, 2) end
+  local out = result_item(result, nil, usage)
+  local rid = recipe_id(id, out.name)
+  modify("recipe", rid, "stonecutter", from .. "\t" .. out.name .. "\t" .. out.count)
+  return rid
+end
+function CraftingManager:removeStonecutterRecipe(what)
+  if getmetatable(what) == Item then what = what.name end
+  if type(what) ~= "string" or what == "" then error('crafting:removeStonecutterRecipe("minecraft:stone_brick_slab")', 2) end
+  modify("recipe", (s_gsub(what, "[%c%s]", "_")), "nostonecutter", "")
+end
+-- Table de forgeron : modèle + objet + matière donnent `result` (qui garde l'usure et les
+-- enchantements de l'objet)
+function CraftingManager:registerSmithingRecipe(template, base, addition, result, id)
+  local usage = 'crafting:registerSmithingRecipe("minecraft:netherite_upgrade_smithing_template", "minecraft:diamond_hoe", "minecraft:emerald", "minecraft:netherite_hoe")'
+  local t, b, a = ingredient_name(template, usage), ingredient_name(base, usage), ingredient_name(addition, usage)
+  if t == "" or b == "" or a == "" then error(usage, 2) end
+  local out = result_item(result, nil, usage)
+  local rid = recipe_id(id, out.name)
+  modify("recipe", rid, "smithing", t .. "\t" .. b .. "\t" .. a .. "\t" .. out.name)
+  return rid
+end
+function CraftingManager:removeSmithingRecipe(what)
+  if getmetatable(what) == Item then what = what.name end
+  if type(what) ~= "string" or what == "" then error('crafting:removeSmithingRecipe("minecraft:netherite_sword")', 2) end
+  modify("recipe", (s_gsub(what, "[%c%s]", "_")), "nosmithing", "")
+end
 local crafting = setmetatable({}, CraftingManager)
 function server.getCraftingManager() return crafting end
 server.crafting = crafting

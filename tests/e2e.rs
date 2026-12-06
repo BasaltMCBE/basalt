@@ -1954,6 +1954,8 @@ local crafting = server.getCraftingManager()
 local id = crafting:registerShapedRecipe({ "P", "P" }, { P = "#minecraft:planks" }, server.item("minecraft:emerald", 2), "emeraude")
 crafting:removeRecipe("minecraft:crafting_table")
 crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { xp = 0.5 })
+crafting:registerStonecutterRecipe("minecraft:dirt", server.item("minecraft:stick", 4), "taille")
+crafting:registerSmithingRecipe("minecraft:netherite_upgrade_smithing_template", "minecraft:wooden_sword", "minecraft:emerald", "minecraft:diamond_sword", "forge")
 server.log("recette " .. id)
 server.command("tardive", "ajoute une recette", function(args, joueur)
   crafting:registerShapelessRecipe({ "minecraft:emerald", "minecraft:emerald" }, "minecraft:diamond", "tardive")
@@ -2069,7 +2071,9 @@ server.registerEvents(L)
         match steve.poll_game(Duration::from_millis(200)) {
             Some((52, body)) => {
                 seen |= body.windows(wanted.len()).any(|w| w == wanted)
-                    && body.windows(17).any(|w| w == b"recettes:emeraude");
+                    && body.windows(17).any(|w| w == b"recettes:emeraude")
+                    && body.windows(15).any(|w| w == b"recettes:taille")
+                    && body.windows(14).any(|w| w == b"recettes:forge");
             }
             Some((9, body)) => trades |= body.windows(11).any(|w| w == b"commerce ok"),
             _ => {}
