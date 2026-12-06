@@ -126,7 +126,7 @@ pub fn read_lodestone(lore: &[String]) -> Option<i32> {
 /// L'étiquette d'une boussole de magnétite qui porte ce numéro de suivi.
 pub fn with_lodestone(id: u32, handle: i32) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!("{}{}", LODESTONE_MARK, handle));
     intern(&name, &lore)
@@ -163,7 +163,7 @@ pub fn star(id: u32) -> Option<crate::item::firework::Explosion> {
 /// L'étiquette d'une fusée qui garde son nom et sa description.
 pub fn with_rocket(id: u32, r: &crate::item::firework::Rocket) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!(
         "{}{}",
@@ -176,13 +176,41 @@ pub fn with_rocket(id: u32, r: &crate::item::firework::Rocket) -> u32 {
 /// L'étiquette d'une étoile qui garde son nom et sa description.
 pub fn with_star(id: u32, e: &crate::item::firework::Explosion) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!(
         "{}{}",
         STAR_MARK,
         crate::item::firework::explosion_text(e)
     ));
+    intern(&name, &lore)
+}
+
+/// Objet incassable : une ligne « \u{E000}unbreakable » ; il ne s'use plus. Le jeu reçoit
+/// « Unbreakable ».
+pub const UNBREAKABLE_MARK: &str = "\u{E000}unbreakable";
+
+pub fn read_unbreakable(lore: &[String]) -> bool {
+    lore.iter().any(|l| l == UNBREAKABLE_MARK)
+}
+
+/// L'objet qui porte cette étiquette est-il incassable ?
+pub fn unbreakable(id: u32) -> bool {
+    id != 0
+        && get(id)
+            .map(|(_, lore)| read_unbreakable(&lore))
+            .unwrap_or(false)
+}
+
+/// La même étiquette, l'objet rendu incassable (ou de nouveau cassable). Les autres données
+/// (nom, description, livre, couleur…) restent.
+pub fn with_unbreakable(id: u32, on: bool) -> u32 {
+    let (name, mut lore) = get(id).unwrap_or_default();
+    lore.retain(|l| l != UNBREAKABLE_MARK);
+    if on {
+        lore.truncate(LORE_MAX - 1);
+        lore.push(UNBREAKABLE_MARK.to_string());
+    }
     intern(&name, &lore)
 }
 
@@ -200,7 +228,7 @@ pub fn read_bundle(lore: &[String]) -> Option<u32> {
 /// L'étiquette d'un sac qui porte ce numéro.
 pub fn with_bundle(id: u32, bundle: u32) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!("{}{}", BUNDLE_MARK, bundle));
     intern(&name, &lore)
@@ -213,7 +241,7 @@ pub fn bundle(id: u32) -> Option<u32> {
 
 /// Ces lignes de description avec la marque d'un sac (numéro 0 : pas encore servi).
 pub fn bundle_lore(lore: &[String], bundle: u32) -> Vec<String> {
-    let mut lore = shown_lore(lore);
+    let mut lore = kept_lore(lore);
     lore.push(format!("{}{}", BUNDLE_MARK, bundle));
     lore
 }
@@ -228,7 +256,7 @@ pub fn read_map(lore: &[String]) -> Option<i64> {
 /// L'étiquette d'une carte remplie qui porte ce numéro.
 pub fn with_map(id: u32, map: i64) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!("{}{}", MAP_MARK, map));
     intern(&name, &lore)
@@ -247,6 +275,16 @@ pub fn read_color(lore: &[String]) -> Option<u32> {
         .map(|c| c & 0xffffff)
 }
 
+/// Les lignes visibles, et la marque « incassable » si l'objet la porte : ce qu'on garde
+/// quand une autre donnée de l'objet change (couleur, numéro de sac…).
+fn kept_lore(lore: &[String]) -> Vec<String> {
+    let mut kept = shown_lore(lore);
+    if read_unbreakable(lore) {
+        kept.push(UNBREAKABLE_MARK.to_string());
+    }
+    kept
+}
+
 /// Les lignes de description sans celles que seul Basalt lit.
 pub fn shown_lore(lore: &[String]) -> Vec<String> {
     lore.iter()
@@ -257,6 +295,7 @@ pub fn shown_lore(lore: &[String]) -> Vec<String> {
                 && !l.starts_with(LODESTONE_MARK)
                 && !l.starts_with(ROCKET_MARK)
                 && !l.starts_with(STAR_MARK)
+                && l.as_str() != UNBREAKABLE_MARK
         })
         .cloned()
         .collect()
@@ -270,7 +309,7 @@ pub fn color(id: u32) -> Option<u32> {
 /// L'étiquette d'un objet qui garde son nom et sa description, teint de cette couleur.
 pub fn with_color(id: u32, rgb: u32) -> u32 {
     let (name, lore) = get(id).unwrap_or_default();
-    let mut lore = shown_lore(&lore);
+    let mut lore = kept_lore(&lore);
     lore.truncate(LORE_MAX - 1);
     lore.push(format!("{}{:06x}", COLOR_MARK, rgb & 0xffffff));
     intern(&name, &lore)

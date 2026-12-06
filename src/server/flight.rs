@@ -324,7 +324,9 @@ impl Server {
                 let unbreaking = crate::item::banner::enchants_of(&c.inv.armor.slots[1])
                     .level(crate::item::enchant::UNBREAKING)
                     as u32;
-                if self.mob_rng.below(unbreaking + 1) == 0 {
+                if self.mob_rng.below(unbreaking + 1) == 0
+                    && !crate::item::label::unbreakable(c.inv.armor.slots[1].label)
+                {
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.inv.armor.slots[1].damage =
                             (c.inv.armor.slots[1].damage + 1).min(ELYTRA_DURABILITY - 1);

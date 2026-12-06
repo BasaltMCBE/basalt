@@ -650,7 +650,7 @@ impl Server {
             .mob_rng
             .below(1 + crate::item::banner::enchants_of(&held).level(UNBREAKING) as u32)
             != 0;
-        if !spared {
+        if !spared && !crate::item::label::unbreakable(held.label) {
             thrown.damage = thrown.damage.saturating_add(1);
         }
         if let Some(s) = self.shots.get_mut(&id) {
