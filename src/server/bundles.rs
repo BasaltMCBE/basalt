@@ -154,6 +154,44 @@ impl Server {
         Ok(Some(wanted))
     }
 
+    /// Donne un numéro aux sacs sans numéro que porte le joueur (sac, barre, seconde main). Le
+    /// jeu ne laisse rien faire d'un sac sans « bundle_id » : PowerNukkitX en donne un dès qu'un
+    /// sac existe. Vrai si un sac a changé (le jeu doit alors le recevoir de nouveau).
+    pub(super) fn number_bundles(&mut self, addr: &SocketAddr) -> bool {
+        let mut next = self.bundles.keys().max().copied().unwrap_or(0);
+        let Some(c) = self.clients.get_mut(addr) else {
+            return false;
+        };
+        let mut changed = false;
+        for slot in c
+            .inv
+            .main
+            .slots
+            .iter_mut()
+            .chain(c.inv.offhand.slots.iter_mut())
+        {
+            if !crate::item::is_bundle(slot.id) || slot.is_empty() {
+                continue;
+            }
+            if crate::item::label::bundle(slot.label).unwrap_or(0) != 0 {
+                continue;
+            }
+            // (une pile de sacs neufs partage le numéro : tous vides, le jeu ne les ouvre
+            // qu'un par un)
+            next += 1;
+            slot.label = crate::item::label::with_bundle(slot.label, next);
+            // (numéro retenu : le prochain sac neuf ne le reprendra pas)
+            self.bundles.insert(next, Vec::new());
+            changed = true;
+        }
+        if changed {
+            c.inv_touched = true;
+            // (gardé dans bundles.txt : après un redémarrage, ce numéro reste pris)
+            self.bundles_dirty = true;
+        }
+        changed
+    }
+
     /// Après la demande : le contenu du sac est gardé (acceptée) ou oublié (refusée), et le
     /// jeu reçoit son contenu tel que le serveur le voit.
     pub(super) fn finish_bundle(&mut self, addr: &SocketAddr, accepted: bool) {
@@ -168,11 +206,8 @@ impl Server {
             .filter(|s| !s.is_empty())
             .collect();
         if accepted {
-            if content.is_empty() {
-                self.bundles.remove(&id);
-            } else {
-                self.bundles.insert(id, content);
-            }
+            // (un sac vidé garde son numéro : un autre sac ne doit pas le reprendre)
+            self.bundles.insert(id, content);
             self.bundles_dirty = true;
         }
         self.send_bundles(addr);
@@ -249,7 +284,7 @@ impl Server {
         let Some(id) = crate::item::label::bundle(held.label) else {
             return true;
         };
-        let Some(content) = self.bundles.remove(&id) else {
+        let Some(content) = self.bundles.get_mut(&id).map(std::mem::take) else {
             return true;
         };
         self.bundles_dirty = true;

@@ -1312,7 +1312,13 @@ pub fn java_to_bedrock(
             }
         }
         "barrel" | "sticky_piston" | "piston" => {
-            set("facing_direction", face6(facing).to_string());
+            // (un piston : Bedrock note à l'horizontale le côté opposé à sa tête)
+            let f = if short == "barrel" {
+                face6(facing)
+            } else {
+                crate::block::placement::piston_value(face6(facing))
+            };
+            set("facing_direction", f.to_string());
             if short == "barrel" {
                 set("open_bit", flag("open").to_string());
             }

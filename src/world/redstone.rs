@@ -832,6 +832,38 @@ impl Redstone {
         }
     }
 
+    /// La poudre en `p` dessinée comme le jeu l'attend : depuis la 1.26, Bedrock ne la relie plus
+    /// de lui-même à ses voisines, il lit `redstone_north`… (`none`, `side` ou `up` quand elle
+    /// grimpe le flanc d'un bloc). Seule, elle forme une croix ; reliée d'un seul côté, elle
+    /// file tout droit (comme `wire_points`). None : rien à changer, ou des données sans ces états.
+    fn wire_shape(&self, w: &World, data: &GameData, p: Pos, s: u32) -> Option<u32> {
+        let points = self.wire_points(w, data, p);
+        let roof = self.conductor_at(w, data, step(p, UP));
+        let mut props: Vec<(&str, Prop)> = Vec::with_capacity(4);
+        for f in SIDES {
+            let key = match f {
+                NORTH => "redstone_north",
+                SOUTH => "redstone_south",
+                WEST => "redstone_west",
+                _ => "redstone_east",
+            };
+            let n = step(p, f);
+            let value = if !points.contains(&f) {
+                "none"
+            } else if !roof
+                && self.conductor_at(w, data, n)
+                && self.kind_at(w, data, step(n, UP)) == Kind::Wire
+            {
+                "up"
+            } else {
+                "side"
+            };
+            props.push((key, Prop::Str(value.to_string())));
+        }
+        let next = data.with_props(s, &props)?;
+        (next != s).then_some(next)
+    }
+
     /// Poudres reliées directement à celle-ci (même hauteur, marche montante ou descendante).
     fn wire_neighbours(&self, w: &World, data: &GameData, p: Pos) -> Vec<Pos> {
         let mut out = Vec::new();
@@ -1000,6 +1032,10 @@ impl Redstone {
         let s = w.get(p.0, p.1, p.2);
         match self.info(data, s).kind {
             Kind::Wire => {
+                // (sa forme d'abord : elle suit ses voisins, quel que soit le courant)
+                if let Some(shaped) = self.wire_shape(w, data, p, s) {
+                    self.set(w, data, now, p, shaped);
+                }
                 if !self.solved.contains(&p) {
                     self.solve_wires(w, data, now, p);
                 }
@@ -1108,11 +1144,13 @@ impl Redstone {
             }
             Kind::Head => {
                 // Une tête sans son piston (cassé) disparaît
-                let Some(f) = facing(data, s) else { return };
+                let Some(f) = piston_facing(data, s) else {
+                    return;
+                };
                 let base = step(p, opposite(f));
                 let bs = w.get(base.0, base.1, base.2);
                 if !matches!(self.info(data, bs).kind, Kind::Piston(_))
-                    || facing(data, bs) != Some(f)
+                    || piston_facing(data, bs) != Some(f)
                 {
                     let air = self.air;
                     self.set(w, data, now, p, air);
@@ -1366,10 +1404,13 @@ impl Redstone {
     // ---- pistons ----------------------------------------------------------------------
 
     fn piston(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos, s: u32, sticky: bool) {
-        let Some(face) = facing(data, s) else { return };
+        let Some(face) = piston_facing(data, s) else {
+            return;
+        };
         let front = step(p, face);
         let fs = w.get(front.0, front.1, front.2);
-        let extended = self.info(data, fs).kind == Kind::Head && facing(data, fs) == Some(face);
+        let extended =
+            self.info(data, fs).kind == Kind::Head && piston_facing(data, fs) == Some(face);
         let want = self.receives(w, data, p, Some(face));
         if want && !extended {
             self.extend(w, data, now, p, face, sticky);
@@ -1418,7 +1459,7 @@ impl Redstone {
         match self.info(data, s).kind {
             // Un piston sorti ne bouge pas
             Kind::Piston(_) => {
-                let f = facing(data, s)?;
+                let f = piston_facing(data, s)?;
                 let ahead = step(p, f);
                 return (self.kind_at(w, data, ahead) != Kind::Head).then_some(false);
             }
@@ -1462,10 +1503,9 @@ impl Redstone {
         } else {
             "minecraft:piston_arm_collision"
         };
-        let Some(head) = data
-            .default_state(head)
-            .and_then(|h| data.with_props(h, &[("facing_direction", Prop::Int(face as i32))]))
-        else {
+        let Some(head) = data.default_state(head).and_then(|h| {
+            data.with_props(h, &[("facing_direction", Prop::Int(piston_value(face)))])
+        }) else {
             return;
         };
         let front = step(p, face);
@@ -1711,6 +1751,18 @@ fn facing(data: &GameData, s: u32) -> Option<usize> {
         Some(Prop::Int(v)) if (0..6).contains(&v) => Some(v as usize),
         _ => None,
     }
+}
+
+/// Côté où pousse un piston (ou vers lequel regarde sa tête). Bedrock note à l'horizontale le
+/// côté opposé dans `facing_direction` (le sens du regard de qui l'a posé), pas en hauteur :
+/// relevé dans PowerNukkitX (`BlockPistonBase::getBlockFace`) et Nukkit.
+fn piston_facing(data: &GameData, s: u32) -> Option<usize> {
+    facing(data, s).map(|f| if f > UP { opposite(f) } else { f })
+}
+
+/// `facing_direction` d'un piston ou de sa tête qui pousse vers `face`.
+fn piston_value(face: usize) -> i32 {
+    (if face > UP { opposite(face) } else { face }) as i32
 }
 
 /// Face que regarde un observateur (celle qui détecte) ; il émet par l'autre.
@@ -2343,20 +2395,135 @@ mod tests {
         assert!(actions.contains(&Action::Prime((0, Y, 0))), "{:?}", actions);
     }
 
+    fn shape(w: &World, d: &GameData, p: Pos) -> [String; 4] {
+        let s = w.get(p.0, p.1, p.2);
+        [
+            "redstone_north",
+            "redstone_south",
+            "redstone_west",
+            "redstone_east",
+        ]
+        .map(|k| match d.prop(s, k) {
+            Some(Prop::Str(v)) => v,
+            other => format!("{:?}", other),
+        })
+    }
+
+    /// Bug vu en jeu (Bedrock 1.26) : deux poudres côte à côte restaient deux croix. Le jeu
+    /// dessine la poudre d'après ses états `redstone_north`… que le serveur doit remplir.
     #[test]
-    fn pistons_push_and_sticky_pistons_pull() {
+    fn dust_draws_lines_from_its_connection_states() {
         let Some((mut w, mut r, d)) = setup() else {
             return;
         };
         let mut t = 0;
-        // Piston tourné vers l'est, deux blocs devant lui
         put(
             &mut w,
             &mut r,
             &d,
             &mut t,
             (0, Y, 0),
-            "minecraft:sticky_piston[facing_direction=5]",
+            "minecraft:redstone_wire",
+        );
+        // Seule : une croix
+        assert_eq!(shape(&w, &d, (0, Y, 0)), ["side", "side", "side", "side"]);
+        // Une voisine à l'est : les deux filent d'ouest en est
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:redstone_wire",
+        );
+        assert_eq!(shape(&w, &d, (0, Y, 0)), ["none", "none", "side", "side"]);
+        assert_eq!(shape(&w, &d, (1, Y, 0)), ["none", "none", "side", "side"]);
+        // Une troisième au nord de la première : un coin
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, -1),
+            "minecraft:redstone_wire",
+        );
+        assert_eq!(shape(&w, &d, (0, Y, 0)), ["side", "none", "none", "side"]);
+        // Une marche : la poudre grimpe le flanc du bloc à l'ouest
+        put(&mut w, &mut r, &d, &mut t, (-1, Y, 0), "minecraft:stone");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y + 1, 0),
+            "minecraft:redstone_wire",
+        );
+        assert_eq!(shape(&w, &d, (0, Y, 0)), ["side", "none", "up", "side"]);
+        // Le courant ne change pas la forme
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:redstone_block",
+        );
+        assert_eq!(sig(&w, &d, (1, Y, 0)), 15);
+        assert_eq!(shape(&w, &d, (1, Y, 0)), ["none", "none", "side", "side"]);
+        // La voisine retirée : la poudre redevient une ligne puis une croix
+        put(&mut w, &mut r, &d, &mut t, (0, Y, 0), "minecraft:air");
+        assert_eq!(shape(&w, &d, (0, Y, -1)), ["side", "side", "side", "side"]);
+    }
+
+    /// Bug vu en jeu : un piston alimenté par derrière ne bougeait pas. Bedrock note à
+    /// l'horizontale le côté opposé à la tête ; le serveur prenait le côté alimenté pour l'avant.
+    #[test]
+    fn a_piston_powered_from_behind_pushes_where_its_head_looks() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        // Posé par un joueur qui regarde vers l'ouest : la tête regarde l'est (vers lui)
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:piston[facing_direction=4]",
+        );
+        put(&mut w, &mut r, &d, &mut t, (1, Y, 0), "minecraft:stone");
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (-1, Y, 0),
+            "minecraft:lever[lever_direction=up_east_west,open_bit=1]",
+        );
+        assert_eq!(name(&w, &d, (1, Y, 0)), "piston_arm_collision");
+        assert_eq!(name(&w, &d, (2, Y, 0)), "stone");
+        // (la tête porte la même valeur que le piston)
+        assert_eq!(
+            d.prop(w.get(1, Y, 0), "facing_direction"),
+            Some(Prop::Int(4))
+        );
+    }
+
+    #[test]
+    fn pistons_push_and_sticky_pistons_pull() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        // Piston qui pousse vers l'est (Bedrock note l'ouest : le regard de qui l'a posé), deux blocs devant lui
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:sticky_piston[facing_direction=4]",
         );
         put(
             &mut w,
@@ -2445,7 +2612,7 @@ mod tests {
             &d,
             &mut t,
             (0, Y, 0),
-            "minecraft:piston[facing_direction=5]",
+            "minecraft:piston[facing_direction=4]",
         );
         for x in 1..=13 {
             put(&mut w, &mut r, &d, &mut t, (x, Y, 0), "minecraft:stone");
