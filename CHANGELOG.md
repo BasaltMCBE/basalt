@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** : les lignes de mise au point (`debug=true` : relevés de paquets, traces, NetherNet, demandes d'inventaire…) ont leur propre niveau `DEBUG` et s'affichent en gris dans la console, pour ne plus se confondre avec les messages normaux.
 - **Ajouté** : sélecteurs complets pour les joueurs : `@r` tire au hasard, `@p` prend vraiment le plus proche, et les filtres `[name=…, m=…, r=…, rm=…, x/y/z=…, c=…, l=…, lm=…, type=player]` marchent (espaces permis entre les crochets).
 - **Ajouté** : image Docker (`Dockerfile`, voir « Docker » dans docs/INSTALLER.md) : mondes, réglages et sauvegardes dans le volume `/srv/basalt`.
 - **Ajouté** : sauvegardes. `backup` à la console, ou toutes les N minutes avec `backups.interval` : les mondes, les données des plugins et les réglages sont copiés dans `backups/<date>/` sans arrêter le serveur ; les `backups.keep` plus récentes sont gardées.
