@@ -401,6 +401,10 @@ impl Server {
             return;
         };
         let pos = (x, y, z);
+        // (coffre marqué par `setLootTable` : il tire sa table avant d'être changé)
+        if self.loot_chests.contains_key(&pos) {
+            self.fill_marked_chest(pos);
+        }
         // (coffre jamais ouvert : ses données sont créées maintenant, butin compris)
         if self.world.tiles.get(pos).is_none() {
             let state = self.world.get(x, y, z);
@@ -832,10 +836,148 @@ impl Server {
         seed: u64,
         pos: (i32, i32, i32),
     ) -> Vec<(usize, String, u8, u16)> {
+        use crate::world::structures::plugin_loot;
+        // (une table de plugin du même nom prend la place de celle du jeu)
+        if let Some(t) = plugin_loot::get(loot.name()) {
+            return plugin_loot::roll(&t, seed, pos);
+        }
         crate::world::structures::loot(loot, seed, pos)
             .into_iter()
             .map(|(slot, name, count)| (slot, name.to_string(), count, 0))
             .collect()
+    }
+
+    /// `server.lootTables` : `op` « register » (valeur : tirages min et max, puis une ligne
+    /// par objet : nom, min, max, poids, variante) ou « remove » ; `lootchest` : le coffre
+    /// en (x, y, z) de ce monde tire cette table à sa première ouverture.
+    pub(super) fn plugin_loot_action(&mut self, plugin: &str, name: &str, op: &str, value: &str) {
+        use crate::world::structures::plugin_loot;
+        match op {
+            "register" => {
+                let mut lines = value.lines();
+                let rolls: Vec<u32> = lines
+                    .next()
+                    .unwrap_or("1 1")
+                    .split_whitespace()
+                    .filter_map(|v| v.parse().ok())
+                    .collect();
+                let mut entries = Vec::new();
+                for line in lines.take(256) {
+                    let f: Vec<&str> = line.split('\t').collect();
+                    let num = |i: usize, d: u32| {
+                        f.get(i).and_then(|v| v.parse::<u32>().ok()).unwrap_or(d)
+                    };
+                    let item = f.first().copied().unwrap_or("");
+                    if self
+                        .item_id(item.trim_start_matches("minecraft:"))
+                        .is_none()
+                    {
+                        warn!(
+                            "[{}] server.lootTables.register : objet inconnu « {} »",
+                            plugin, item
+                        );
+                        continue;
+                    }
+                    entries.push(plugin_loot::Entry {
+                        item: item.to_string(),
+                        min: num(1, 1).min(64) as u8,
+                        max: num(2, 1).min(64) as u8,
+                        weight: num(3, 1).min(1_000_000),
+                        meta: num(4, 0).min(u16::MAX as u32) as u16,
+                    });
+                }
+                let table = plugin_loot::Table {
+                    rolls: (
+                        rolls.first().copied().unwrap_or(1),
+                        rolls.get(1).copied().unwrap_or(1),
+                    ),
+                    entries,
+                };
+                if !plugin_loot::register(name, table) {
+                    warn!("[{}] server.lootTables.register : trop de tables", plugin);
+                }
+            }
+            "remove" => plugin_loot::remove(name),
+            "chest" => {
+                let v: Vec<i32> = value.split(' ').filter_map(|n| n.parse().ok()).collect();
+                let Some(loot) = crate::world::structures::Loot::from_name(name) else {
+                    warn!(
+                        "[{}] monde:setLootTable : table inconnue « {} »",
+                        plugin, name
+                    );
+                    return;
+                };
+                if let [x, y, z] = v[..] {
+                    if self.loot_chests.len() < 100_000 {
+                        self.loot_chests.insert((x, y, z), loot);
+                        self.loot_chests_dirty = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Un coffre que `monde:setLootTable` a marqué : il tire sa table maintenant (première
+    /// ouverture, ou lecture par un plugin).
+    pub(super) fn fill_marked_chest(&mut self, pos: (i32, i32, i32)) {
+        let Some(loot) = self.loot_chests.remove(&pos) else {
+            return;
+        };
+        self.loot_chests_dirty = true;
+        if let Some(mut tile) = self.world.tiles.remove(pos) {
+            if let Some(inv) = tile.inventory_mut() {
+                for i in 0..inv.slots().len() {
+                    inv.set_item(i, inventory::ItemStack::EMPTY);
+                }
+            }
+            self.fill_loot(tile.as_mut(), loot, pos);
+            self.world.tiles.insert(pos, tile);
+        } else {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            if let Some(kind) = self.block_at_state(state).and_then(|b| b.tile()) {
+                if let Some(mut new) = crate::tile::create(kind) {
+                    self.fill_loot(new.as_mut(), loot, pos);
+                    self.world.tiles.insert(pos, new);
+                }
+            }
+        }
+    }
+
+    pub(super) fn save_loot_chests(&mut self) {
+        if !std::mem::take(&mut self.loot_chests_dirty) {
+            return;
+        }
+        let text: String = self
+            .loot_chests
+            .iter()
+            .map(|(p, l)| format!("{} {} {} {}\n", p.0, p.1, p.2, l.name()))
+            .collect();
+        let path = std::path::PathBuf::from(&self.cfg.world_dir).join("loot_chests.txt");
+        if let Err(e) = std::fs::write(&path, text) {
+            warn!("{} : {}", path.display(), e);
+        }
+    }
+
+    pub(super) fn load_loot_chests(&mut self) {
+        let Ok(text) = std::fs::read_to_string(
+            std::path::PathBuf::from(&self.cfg.world_dir).join("loot_chests.txt"),
+        ) else {
+            return;
+        };
+        for line in text.lines().take(100_000) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if let [x, y, z, name] = f[..] {
+                if let (Ok(x), Ok(y), Ok(z), Some(l)) = (
+                    x.parse(),
+                    y.parse(),
+                    z.parse(),
+                    crate::world::structures::Loot::from_name(name),
+                ) {
+                    self.loot_chests.insert((x, y, z), l);
+                }
+            }
+        }
     }
 
     /// LootGenerateEvent : le butin d'un coffre de structure, ouvert pour la première fois.
@@ -845,11 +987,7 @@ impl Server {
         pos: (i32, i32, i32),
         items: Vec<(usize, inventory::ItemStack)>,
     ) -> Vec<(usize, inventory::ItemStack)> {
-        let table = crate::world::structures::Loot::ALL
-            .iter()
-            .find(|(l, _)| *l == loot)
-            .map(|(_, n)| n.to_string())
-            .unwrap_or_default();
+        let table = loot.name().to_string();
         let list = items
             .iter()
             .map(|(slot, s)| {

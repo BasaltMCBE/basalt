@@ -931,13 +931,13 @@ mod tests {
 
         let wreck = find(&v, &p, Kind::Shipwreck, 30).expect("épave");
         let mut loots = chests(&wreck);
-        loots.sort_by_key(|l| *l as u8);
+        loots.sort_by_key(|l| l.name());
         assert_eq!(
             loots,
             vec![
+                Loot::ShipwreckMap,
                 Loot::ShipwreckSupply,
-                Loot::ShipwreckTreasure,
-                Loot::ShipwreckMap
+                Loot::ShipwreckTreasure
             ]
         );
 

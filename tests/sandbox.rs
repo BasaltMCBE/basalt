@@ -2135,3 +2135,62 @@ server.getScheduler():scheduleDelayedTask(Une(), 2)
         .take_actions()
         .contains(&Action::SetMotd("tache:1".into())));
 }
+
+/// Tables de butin et ornements d'armure des plugins : les demandes partent au serveur, et
+/// une table se tire aussi dans le plugin.
+#[test]
+fn plugins_register_loot_tables_and_trims() {
+    let code = r#"
+server.lootTables.register("essai:tresor", { rolls = { 2, 2 }, entries = {
+  { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 },
+  "minecraft:stick",
+} })
+local tirage = server.lootTables.roll("essai:tresor")
+local ok = #tirage == 2
+for _, it in ipairs(tirage) do
+  ok = ok and (it.name == "minecraft:diamond" or it.name == "minecraft:stick") and it.count >= 1
+end
+server.getWorld():setLootTable(3, 64, 5, "essai:tresor")
+server.trims.addPattern("etoile", "minecraft:stick")
+server.trims.addMaterial("rubis", "minecraft:redstone", "c")
+local bad = pcall(server.lootTables.register, "essai:vide", { entries = {} })
+server.setMotd(tostring(ok) .. tostring(server.lootTables.exists("essai:tresor")) .. tostring(bad))
+"#;
+    let d = dir("butin");
+    write_plugin(&d, "essai", code);
+    let mut m = PluginManager::new(&d);
+    if !m.available() {
+        return;
+    }
+    m.set_sandbox(true, "", 16);
+    m.load_all(&Info::default(), &[]);
+    let mut asked: Vec<(String, String, String, String)> = Vec::new();
+    let mut said = String::new();
+    for a in m.take_actions() {
+        match a {
+            Action::Modify(_, kind, name, key, value) if kind == "loot" || kind == "trim" => {
+                asked.push((kind, name, key, value))
+            }
+            Action::SetMotd(s) => said = s,
+            _ => {}
+        }
+    }
+    assert_eq!(said, "truetruefalse");
+    let row = |a: &str, b: &str, c: &str, d: &str| {
+        (a.to_string(), b.to_string(), c.to_string(), d.to_string())
+    };
+    assert_eq!(
+        asked,
+        vec![
+            row(
+                "loot",
+                "essai:tresor",
+                "register",
+                "2 2\nminecraft:diamond\t1\t3\t2\t0\nminecraft:stick\t1\t1\t1\t0"
+            ),
+            row("loot", "essai:tresor", "chest", "3 64 5"),
+            row("trim", "etoile", "pattern", "minecraft:stick"),
+            row("trim", "rubis", "material", "minecraft:redstone\tc"),
+        ]
+    );
+}

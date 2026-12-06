@@ -233,6 +233,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
 - [x] Modifier les objets et les blocs du jeu (butin, dégâts, durabilité, chute…)
+- [x] Tables de butin propres aux plugins (`server.lootTables`, `monde:setLootTable`), ornements d'armure de plugin (`server.trims`)
 - [x] Objets créés : aliments, armes, menu créatif et groupes
 - [x] Blocs créés : images par face, formes, boîte, outil exigé, orientation, croissance
 - [x] Créatures créées : valeurs, boîte, apparence du pack, hostiles, événements

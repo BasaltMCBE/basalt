@@ -18,7 +18,7 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 - [Tâches planifiées](#tâches-planifiées) et [tâches asynchrones](#tâches-asynchrones-asynctask)
 - [Objets, inventaires des joueurs et coffres posés](#objets-inventaires-des-joueurs-et-coffres-posés), avec l'heure, la météo et les règles du jeu
 - [Redstone, pistons, feu, eau et explosions](#redstone-pistons-feu-eau-et-explosions)
-- [Recettes](#recettes) (établi, four, alambic), [butin des coffres de structure](#butin-des-coffres-de-structure), [échanges des villageois](#échanges-des-villageois) et [enchantements](#enchantements)
+- [Recettes](#recettes) (établi, four, alambic), [butin des coffres de structure](#butin-des-coffres-de-structure) et [tables de butin](#tables-de-butin-dun-plugin), [ornements d'armure](#ornements-darmure), [échanges des villageois](#échanges-des-villageois) et [enchantements](#enchantements)
 - [Formulaires](#formulaires)
 - [Personnages non joueurs (PNJ)](#personnages-non-joueurs-pnj)
 - [Référence de l'API](#référence-de-lapi)
@@ -1294,6 +1294,53 @@ l'objet d'un bloc suspect dégagé au pinceau (`archaeology_desert_pyramid`,
 coffre-fort ouvert d'une clé (`trial_vault`, `trial_vault_ominous`). Annulé, le coffre reste
 vide (le bloc suspect, le coffre-fort ne rendent rien). Un générateur de plugin donne un butin à ses coffres avec `s:loot` (voir
 [Structures](#structures)).
+
+### Tables de butin d'un plugin
+
+`server.lootTables` enregistre des tables de butin propres au plugin. Un nom avec l'espace de
+noms du plugin (`"monplugin:tresor"`) crée une table ; le nom d'une table du jeu
+(`"desert_pyramid"`, `"dungeon"`, `"trial_vault"`, `"archaeology_desert_well"`…) **remplace**
+celle du jeu, partout où elle sert.
+
+```lua
+server.lootTables.register("monplugin:tresor", {
+  rolls = { 2, 4 },                                          -- tirages : 3, ou de 2 à 4
+  entries = {
+    { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 },
+    { item = server.item("minecraft:golden_apple"), weight = 1 },
+    "minecraft:stick",                                       -- 1 objet, poids 1
+  },
+})
+monde:setLootTable(10, 64, -3, "monplugin:tresor")  -- ce coffre tire la table à sa première ouverture
+local objets = server.lootTables.roll("monplugin:tresor")   -- tirer soi-même : une liste d'Item
+```
+
+| Fonction | Rôle |
+|---|---|
+| `register(nom, { rolls, entries })` | crée ou remplace une table (256 lignes, 27 tirages au plus ; 1 024 tables) |
+| `unregister(nom)` | retire la table (celle du jeu revient) |
+| `exists(nom)` | vrai si ce plugin l'a enregistrée |
+| `roll(nom)` | tire une table de ce plugin, au hasard, et rend des `Item` |
+| `monde:setLootTable(x, y, z, nom)` | le conteneur à cette place tire la table à sa première ouverture (ou quand un plugin le lit par `getTile`) ; gardé dans `loot_chests.txt` |
+
+Un générateur de plugin peut aussi nommer sa table dans `s:loot(x, y, z, "monplugin:tresor")`.
+`LootGenerateEvent` voit passer ces tables sous leur nom. Seuls le nom et la variante des
+objets passent dans la table (pas le nom propre ni la description). `reload` vide les tables.
+
+## Ornements d'armure
+
+`server.trims` ajoute des motifs et des matières à la table de forgeron, après ceux du jeu :
+
+```lua
+server.trims.addPattern("etoile", "monplugin:modele_etoile")  -- ce modèle donne le motif « etoile »
+server.trims.addMaterial("rubis", "monplugin:rubis", "c")     -- cet objet donne la matière, couleur §c
+```
+
+Une pièce d'armure, le modèle et la matière posés à la table de forgeron donnent la pièce
+ornée ; le jeu reçoit ces motifs et matières avec ceux du jeu. Le dessin de l'ornement sur
+l'armure vient du pack de ressources du plugin. 13 motifs et 20 matières de plugins au plus ;
+leur numéro est leur rang d'ajout : ajoutez-les toujours dans le même ordre (au chargement du
+plugin), sinon les pièces déjà ornées changent d'ornement.
 
 ## Échanges des villageois
 
@@ -2808,7 +2855,7 @@ gen.structures = {
 | `s:get(x, y, z)` | bloc à cet endroit (seulement dans le chunk en cours, sinon `nil`) |
 | `s:height(x, z)` | hauteur du sol n'importe où : appelle `height(x, z)` du générateur, à défaut le relief du jeu |
 | `s:random(...)` | hasard propre à la structure : le même à chaque appel |
-| `s:loot(x, y, z, butin)` | le coffre posé là se remplit à sa première ouverture, comme un coffre de structure du jeu : `"village"`, `"desert_pyramid"`, `"dungeon"`, `"end_city"`… (voir [Butin des coffres de structure](#butin-des-coffres-de-structure)) ; aussi `chunk:loot` |
+| `s:loot(x, y, z, butin)` | le coffre posé là se remplit à sa première ouverture, comme un coffre de structure du jeu : `"village"`, `"desert_pyramid"`, `"dungeon"`, `"end_city"`… ou une table du plugin (`"monplugin:tresor"`) (voir [Butin des coffres de structure](#butin-des-coffres-de-structure)) ; aussi `chunk:loot` |
 
 `build` est appelée **pour chaque chunk que la structure touche** ; seuls les blocs du
 chunk en cours sont posés. Pour que les morceaux se raccordent, `build` doit faire
@@ -2832,12 +2879,10 @@ prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : pré
 
 ## Ce qui n'existe pas encore
 
-L'API suit l'avancement du serveur. Les grands manques du bilan de décembre sont comblés ;
-restent des détails :
+L'API suit l'avancement du serveur. Les manques du bilan de décembre sont comblés, tables
+de butin et ornements d'armure compris. Ce qui n'a pas encore été essayé dans un vrai jeu :
+l'affichage des ornements de plugin (le jeu peut refuser un modèle qui n'est pas du jeu à la
+table de forgeron), le livre de recettes, l'affichage des enchantements de plugin.
 
-- les tables de butin propres à un plugin (un plugin remplit ses coffres avec
-  `LootGenerateEvent` ou `monde:getTile`) ;
-- les ornements d'armure de la table de forgeron (ajouter un motif ou une matière).
-
-Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
+Les fonctions à venir seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.

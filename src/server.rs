@@ -1055,6 +1055,10 @@ pub struct Server {
     /// Coffres-forts : les joueurs déjà servis (`vaults.txt`)
     vaults: HashMap<(i32, i32, i32), Vec<String>>,
     vaults_dirty: bool,
+    /// Coffres marqués par `monde:setLootTable`, remplis à leur première ouverture
+    /// (`loot_chests.txt`)
+    loot_chests: HashMap<(i32, i32, i32), crate::world::structures::Loot>,
+    loot_chests_dirty: bool,
     /// Coffres-forts ouverts : les objets qui restent à sortir, et quand sort le prochain
     vault_ejects: Vec<((i32, i32, i32), Vec<inventory::ItemStack>, u64)>,
     /// Le bouchon de chaque pêcheur
@@ -1656,6 +1660,8 @@ impl Server {
             brushing: HashMap::new(),
             vaults: HashMap::new(),
             vaults_dirty: false,
+            loot_chests: HashMap::new(),
+            loot_chests_dirty: false,
             vault_ejects: Vec::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -3963,6 +3969,20 @@ impl Server {
                 }
                 Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
                     self.plugin_trade_action(&plugin, &job, &op, &value)
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "trim" => {
+                    let (item, color) = value.split_once('\t').unwrap_or((&value, "f"));
+                    let ok = match op.as_str() {
+                        "pattern" => crate::item::trim::plugin::add_pattern(&name, item),
+                        "material" => crate::item::trim::plugin::add_material(&name, item, color),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.trims : « {} » refusé (nom du jeu, ou plus de place : 13 motifs et 20 matières de plugins au plus)", plugin, name);
+                    }
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "loot" => {
+                    self.plugin_loot_action(&plugin, &name, &op, &value)
                 }
                 Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
                     self.plugin_recipe_action(&plugin, &id, &op, &value)
@@ -11818,6 +11838,10 @@ impl Server {
             // vide, d'où une armure visible mais qui ne protégeait pas.)
             _ => return self.equip_held(addr),
         };
+        // Coffre marqué par un plugin (`monde:setLootTable`) : il tire sa table
+        if self.loot_chests.contains_key(&pos) {
+            self.fill_marked_chest(pos);
+        }
         // Un bloc posé avant cette version n'a pas encore ses données : on les crée au premier clic
         if let Some(kind) = kind {
             if self.world.tiles.get(pos).is_none() {
@@ -15835,6 +15859,8 @@ impl Server {
                 crate::block::custom::clear_behaviours();
                 crate::data::plugin_recipes::clear();
                 mobs::plugin_trades::clear_all();
+                crate::world::structures::plugin_loot::clear_all();
+                crate::item::trim::plugin::clear_all();
                 crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
@@ -16120,10 +16146,15 @@ impl Server {
         for body in bedrock::actor_properties_more() {
             list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
         }
-        // Recettes et ornements d'armure, tels que le serveur officiel les envoie
+        // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
+        // motifs et matières ajoutés par les plugins)
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
-                list.push((id, None));
+                let extended = (id == 302)
+                    .then(|| self.captured(addr, id))
+                    .flatten()
+                    .and_then(|b| crate::item::trim::plugin::extend_trim_data(&b));
+                list.push((id, extended));
             }
         }
         for (packet, body) in list {
@@ -16609,6 +16640,7 @@ impl Server {
             self.save_bundles();
             self.save_lodestones();
             self.save_vaults();
+            self.save_loot_chests();
             self.save_crafters();
         }
         if self.world.db_store().is_none() {
@@ -16908,6 +16940,7 @@ impl Server {
         self.load_bundles();
         self.load_lodestones();
         self.load_vaults();
+        self.load_loot_chests();
         self.load_crafters();
         self.load_pairs();
         self.load_weather();

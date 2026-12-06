@@ -917,6 +917,131 @@ end
 trades.addOffer, trades.removeOffer, trades.clearOffers = trades.add, trades.remove, trades.clear
 server.trades = trades
 
+-- ---- Tables de butin --------------------------------------------------------------------
+-- server.lootTables.register("monplugin:tresor", { rolls = { 2, 4 }, entries = {
+--   { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 },
+--   { item = server.item("minecraft:golden_apple"), weight = 1 } } })
+-- Un nom du jeu ("desert_pyramid", "dungeon", "trial_vault"…) remplace la table du jeu.
+local lootTables = {}
+local loot_copies = {}
+local function loot_args(a, ...)
+  if a == lootTables then return ... end
+  return a, ...
+end
+local function loot_range(v, default, usage)
+  if v == nil then return default, default end
+  if type(v) == "number" then
+    local n = math.max(0, math.floor(v))
+    return n, n
+  end
+  if type(v) == "table" and tonumber(v[1]) then
+    local a, b = math.max(0, math.floor(tonumber(v[1]))), math.max(0, math.floor(tonumber(v[2] or v[1])))
+    if a > b then a, b = b, a end
+    return a, b
+  end
+  error(usage, 4)
+end
+function lootTables.register(...)
+  local name, def = loot_args(...)
+  local usage = 'server.lootTables.register("monplugin:tresor", { rolls = { 2, 4 }, entries = { { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 } } })'
+  if type(name) ~= "string" or name == "" or s_find(name, "[%c%s]") or type(def) ~= "table" then error(usage, 2) end
+  local entries = def.entries or def.items
+  if type(entries) ~= "table" or #entries == 0 then error(usage, 2) end
+  local rmin, rmax = loot_range(def.rolls, 1, usage)
+  rmin, rmax = math.min(rmin, 27), math.min(rmax, 27)
+  local lines = { rmin .. " " .. rmax }
+  local copy = { rolls = { rmin, rmax }, entries = {} }
+  for i, e in ipairs(entries) do
+    if i > 256 then break end
+    if type(e) == "string" or getmetatable(e) == Item then e = { item = e } end
+    if type(e) ~= "table" then error(usage, 2) end
+    local item = as_item(e.item or e.name or e[1], nil, usage)
+    if item:isNull() then error(usage, 2) end
+    local cmin, cmax = loot_range(e.count, item.count, usage)
+    cmin, cmax = math.min(cmin, 64), math.min(cmax, 64)
+    local weight = math.max(0, math.floor(tonumber(e.weight) or 1))
+    lines[#lines + 1] = item.name .. "\t" .. cmin .. "\t" .. cmax .. "\t" .. weight .. "\t" .. item.meta
+    copy.entries[#copy.entries + 1] = { item = item, min = cmin, max = cmax, weight = weight }
+  end
+  loot_copies[s_lower(name)] = copy
+  modify("loot", name, "register", t_concat(lines, "\n"))
+  return name
+end
+function lootTables.unregister(...)
+  local name = loot_args(...)
+  if type(name) ~= "string" then error('server.lootTables.unregister("monplugin:tresor")', 2) end
+  loot_copies[s_lower(name)] = nil
+  modify("loot", name, "remove", "")
+end
+-- Vrai si ce plugin a enregistré cette table
+function lootTables.exists(...)
+  local name = loot_args(...)
+  return type(name) == "string" and loot_copies[s_lower(name)] ~= nil
+end
+-- Tire une table de ce plugin : une liste d'Item (pour un coffre, une récompense…)
+function lootTables.roll(...)
+  local name = loot_args(...)
+  local t = type(name) == "string" and loot_copies[s_lower(name)]
+  if not t then error('server.lootTables.roll("monplugin:tresor") : table enregistrée par ce plugin', 2) end
+  local total = 0
+  for _, e in ipairs(t.entries) do total = total + e.weight end
+  local out = {}
+  if total == 0 then return out end
+  for _ = 1, math.random(t.rolls[1], math.max(t.rolls[1], t.rolls[2])) do
+    local pick = math.random(total)
+    for _, e in ipairs(t.entries) do
+      if pick <= e.weight then
+        local n = math.random(e.min, math.max(e.min, e.max))
+        if n > 0 then out[#out + 1] = e.item:clone() out[#out].count = n end
+        break
+      end
+      pick = pick - e.weight
+    end
+  end
+  return out
+end
+lootTables.add, lootTables.remove = lootTables.register, lootTables.unregister
+server.lootTables = lootTables
+
+-- ---- Ornements d'armure (table de forgeron) ---------------------------------------------
+-- server.trims.addPattern("etoile", "monplugin:modele_etoile") : ce modèle donne le motif
+-- server.trims.addMaterial("rubis", "monplugin:rubis", "c") : cet objet donne la matière,
+-- de cette couleur de texte (§c). Le dessin vient du pack de ressources du plugin.
+local trims = {}
+local function trim_args(a, ...)
+  if a == trims then return ... end
+  return a, ...
+end
+local function trim_name(v, usage)
+  if type(v) ~= "string" or not s_find(v, "^[%w_%.:]+$") then error(usage, 3) end
+  return s_lower(v)
+end
+function trims.addPattern(...)
+  local name, template = trim_args(...)
+  local usage = 'server.trims.addPattern("etoile", "monplugin:modele_etoile")'
+  name = trim_name(name, usage)
+  local item = as_item(template, nil, usage)
+  if item:isNull() then error(usage, 2) end
+  modify("trim", name, "pattern", item.name)
+end
+function trims.addMaterial(...)
+  local name, item, color = trim_args(...)
+  local usage = 'server.trims.addMaterial("rubis", "monplugin:rubis", "c")'
+  name = trim_name(name, usage)
+  local it = as_item(item, nil, usage)
+  if it:isNull() then error(usage, 2) end
+  color = tostring(color or "f")
+  modify("trim", name, "material", it.name .. "\t" .. color)
+end
+server.trims = trims
+-- Le coffre (ou tonneau…) en x, y, z tire cette table à sa première ouverture
+function World:setLootTable(x, y, z, name)
+  local usage = 'monde:setLootTable(x, y, z, "monplugin:tresor")'
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) or type(name) ~= "string" or name == "" or s_find(name, "[%c%s]") then error(usage, 2) end
+  use_world(self.name)
+  modify("loot", name, "chest", math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z))
+end
+
 -- ---- Enchantements ------------------------------------------------------------------------
 -- server.enchantments.register("vampire", { name = "Vampirisme", maxLevel = 3 }) : un
 -- enchantement de plugin, que les objets peuvent porter (objet:addEnchantment("vampire", 2)).
