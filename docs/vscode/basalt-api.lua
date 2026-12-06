@@ -140,6 +140,89 @@ function Block:getPosition() end
 ---@class Item
 ---@field name string nom complet de l'objet
 ---@field count integer quantité
+---@field slot? integer sa case (butin d'un coffre de structure)
+Item = {}
+---@return string
+function Item:getName() end
+---@return integer
+function Item:getCount() end
+---@param n integer
+---@return Item
+function Item:setCount(n) end
+---@return boolean
+function Item:isNull() end
+---@return integer
+function Item:getMeta() end
+---@return Item
+function Item:setMeta(v) end
+---@return integer
+function Item:getDamage() end
+---@return Item
+function Item:setDamage(v) end
+---@return string
+function Item:getCustomName() end
+---@return Item
+function Item:setCustomName(texte) end
+---@return string[]
+function Item:getLore() end
+---@param lignes string[]
+---@return Item
+function Item:setLore(lignes) end
+---@return table<string, integer>
+function Item:getEnchantments() end
+---@param nom string "sharpness", ou un enchantement de plugin
+---@return integer
+function Item:getEnchantmentLevel(nom) end
+---@return Item
+function Item:addEnchantment(nom, niveau) end
+---@return Item
+function Item:removeEnchantment(nom) end
+---@return Item
+function Item:clone() end
+
+--- Un inventaire : celui d'un joueur, son coffre de l'Ender ou un coffre posé. Cases à partir de 0.
+---@class Container
+local Container = {}
+---@return integer
+function Container:getSize() end
+---@return Item
+function Container:getItem(case) end
+---@param objet Item|string
+function Container:setItem(case, objet, quantite) end
+---@return table<integer, Item>
+function Container:getContents() end
+---@param contenu table<integer, Item>
+function Container:setContents(contenu) end
+--- Ajoute des objets ; rend ceux qui n'ont pas trouvé de place.
+---@return Item[]
+function Container:addItem(...) end
+---@return Item[]
+function Container:removeItem(...) end
+---@return boolean
+function Container:contains(objet, quantite) end
+function Container:clearAll() end
+
+---@class PlayerInventory : Container
+local PlayerInventory = {}
+---@return Item
+function PlayerInventory:getItemInHand() end
+---@return integer
+function PlayerInventory:getHeldItemIndex() end
+
+--- Un bloc à données : coffre, four, entonnoir, panneau…
+---@class Tile
+local Tile = {}
+---@return string "Chest", "Furnace", "Sign"…
+function Tile:getType() end
+---@return Container|nil
+function Tile:getInventory() end
+---@return string[] lignes d'un panneau
+function Tile:getText() end
+---@param lignes string[]|string
+function Tile:setText(lignes) end
+---@return table
+function Tile:getData() end
+function Tile:setData(cle, valeur) end
 
 ---@class World
 local World = {}
@@ -158,6 +241,35 @@ function World:setBlock(x, y, z, bloc) end
 --- Pose beaucoup de blocs : { x, y, z, état, x, y, z, état, … }
 ---@param t integer[]
 function World:setBlocks(t) end
+--- Le bloc à données en x, y, z (coffre, four, panneau…), ou nil.
+---@return Tile|nil
+function World:getTile(x, y, z) end
+---@return Tile[]
+function World:getTiles(x1, y1, z1, x2, y2, z2) end
+--- Programme un BlockUpdateEvent (cause "scheduled") sur ce bloc dans `ticks` ticks.
+function World:scheduleBlockUpdate(x, y, z, ticks) end
+---@return integer
+function World:getTime() end
+function World:setTime(ticks) end
+---@return integer 0 lever, 6000 midi, 12000 coucher, 18000 minuit
+function World:getTimeOfDay() end
+function World:stopTime() end
+function World:startTime() end
+---@return boolean
+function World:isTimeStopped() end
+---@return "clear"|"rain"|"thunder"
+function World:getWeather() end
+---@param temps "clear"|"rain"|"thunder"
+---@param secondes? number
+function World:setWeather(temps, secondes) end
+---@return boolean
+function World:isRaining() end
+---@return boolean
+function World:isThundering() end
+---@return table<string, any>
+function World:getGameRules() end
+function World:getGameRule(nom) end
+function World:setGameRule(nom, valeur) end
 
 ---@class Player
 ---@field name string pseudo du compte
@@ -236,6 +348,16 @@ function Player:give(objet, quantite) end
 function Player:setItemInHand(objet, quantite) end
 ---@return string nom de l'objet tenu ("" si la main est vide)
 function Player:getItemInHand() end
+--- Tout l'inventaire (barre 0 à 8, sac 9 à 35).
+---@return PlayerInventory
+function Player:getInventory() end
+--- Armure : 0 casque, 1 plastron, 2 jambières, 3 bottes.
+---@return Container
+function Player:getArmorInventory() end
+---@return Container
+function Player:getOffHandInventory() end
+---@return Container
+function Player:getEnderInventory() end
 --- Particule visible de ce joueur seulement ; sans position, à ses pieds.
 ---@param nom string nom de la particule ("minecraft:heart_particle")
 ---@param x? number
@@ -449,6 +571,8 @@ function Form:send(joueur) end
 ---| "ProjectileHitEvent" | "ExplosionEvent"
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
+---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
+---| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -468,6 +592,14 @@ function Form:send(joueur) end
 ---@field falls? boolean tombe quand rien ne le porte
 ---@field needsFloor? boolean se détache si le bloc du dessous disparaît
 ---@field breakable? boolean peut être cassé en survie
+---@field power? integer puissance de redstone émise (0 à 15)
+---@field randomTick? boolean reçoit les ticks aléatoires (onRandomTick)
+---@field onInteract? fun(joueur: Player, bloc: Block, event: Event): boolean? clic droit ; true annule le clic du jeu
+---@field onBreak? fun(joueur: Player, bloc: Block, event: Event)
+---@field onPlace? fun(joueur: Player, bloc: Block, event: Event)
+---@field onRedstone? fun(bloc: Block, puissance: integer, avant: integer) le courant reçu change
+---@field onRandomTick? fun(bloc: Block)
+---@field onScheduledUpdate? fun(bloc: Block) après monde:scheduleBlockUpdate
 
 ---@class NewItem
 ---@field name? string nom affiché au joueur
@@ -571,6 +703,13 @@ function Creature:setNameTag(texte) end
 function Creature:kill() end
 --- Elle disparaît sans rien rendre.
 function Creature:remove() end
+--- IA : marcher jusqu'à ce point.
+function Creature:walkTo(x, z) end
+--- IA : s'en prendre à ce joueur (créature hostile).
+---@param joueur Player|string
+function Creature:attack(joueur) end
+--- IA : oublier sa cible.
+function Creature:calm() end
 
 ---@class NewEntity
 ---@field looks string obligatoire : la créature du jeu dont elle part ("minecraft:cow")
@@ -588,6 +727,68 @@ function Creature:remove() end
 ---@field drops? table butin : { ["minecraft:gold_ingot"] = 2 } ou { ["minecraft:gold_ingot"] = { 1, 3 } }
 ---@field xp? number expérience quand un joueur la tue
 ---@field xpMax? number borne haute de l'expérience
+---@field spawn? SpawnRule elle apparaît d'elle-même autour des joueurs
+---@field onTick? fun(creature: Creature, event: Event) appelée chaque seconde : son IA
+
+---@class SpawnRule
+---@field weight? number chances d'un essai par joueur et par seconde, en millièmes (10 par défaut)
+---@field group? integer|integer[] taille du groupe : n ou { de, à }
+---@field light? "any"|"dark"|"bright"
+---@field biomes? string[] biomes permis ("plains"…) ; tous sinon
+---@field maxNearby? integer au plus autant des siennes près d'un joueur (4)
+---@field dimension? "overworld"|"nether"|"end"|"any"
+
+---@class CraftingManager
+local CraftingManager = {}
+--- Recette d'établi avec forme ; rend son nom.
+---@param forme string[] jusqu'à 3 lignes de 3 lettres ("AAA", " B ")
+---@param cles table<string, string|Item> lettre → objet, ou "#famille"
+---@param resultat Item|string
+---@param nom? string
+---@return string
+function CraftingManager:registerShapedRecipe(forme, cles, resultat, nom) end
+---@param ingredients (string|Item)[]
+---@param resultat Item|string
+---@param nom? string
+---@return string
+function CraftingManager:registerShapelessRecipe(ingredients, resultat, nom) end
+--- Retire la recette de plugin de ce nom, sinon toutes les recettes d'établi de cet objet.
+function CraftingManager:removeRecipe(nom) end
+---@param options? number|{xp?: number, type?: "ore"|"food"}
+function CraftingManager:registerFurnaceRecipe(objet, resultat, options) end
+function CraftingManager:removeFurnaceRecipe(objet) end
+function CraftingManager:registerBrewingRecipe(flacon, ingredient, resultat) end
+function CraftingManager:removeBrewingRecipe(flacon, ingredient) end
+---@return string
+function CraftingManager:registerStonecutterRecipe(bloc, resultat, nom) end
+function CraftingManager:removeStonecutterRecipe(nom) end
+---@return string
+function CraftingManager:registerSmithingRecipe(modele, objet, matiere, resultat, nom) end
+function CraftingManager:removeSmithingRecipe(nom) end
+
+---@class TradeOffer
+---@field buy Item|string
+---@field buy2? Item|string
+---@field sell Item|string
+---@field maxUses? integer
+---@field level? integer 1 à 5
+
+---@class TradeManager
+local TradeManager = {}
+---@param metier string "librarian", "farmer", "wandering_trader"…
+---@param offre TradeOffer
+function TradeManager.add(metier, offre) end
+function TradeManager.remove(metier, objetVendu) end
+function TradeManager.clear(metier) end
+function TradeManager.reset(metier) end
+
+---@class EnchantmentManager
+local EnchantmentManager = {}
+---@param nom string
+---@param reglages? {name?: string, maxLevel?: integer}
+function EnchantmentManager.register(nom, reglages) end
+function EnchantmentManager.disable(nom) end
+function EnchantmentManager.enable(nom) end
 
 ---@class EntityCreator
 local EntityCreator = {}
@@ -623,6 +824,8 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field items ItemModifier
 ---@field entities EntityCreator
 ---@field blocks BlockModifier
+---@field trades TradeManager
+---@field enchantments EnchantmentManager
 ---@field version string version de Basalt
 ---@field game_version string version du jeu annoncée
 ---@field protocol integer protocole annoncé
@@ -680,6 +883,16 @@ function server.blockState(nom) end
 ---@param etat integer
 ---@return string
 function server.blockName(etat) end
+--- Recettes : ajouter ou retirer (établi, four, alambic).
+---@return CraftingManager
+function server.getCraftingManager() end
+--- Un objet : server.item("minecraft:diamond_sword", 1, { customName = "…", lore = { "…" }, enchantments = { sharpness = 3 } })
+---@return Item
+function server.item(nom, quantite, options) end
+---@return Item
+function server.air() end
+function server.getGameRule(nom) end
+function server.setGameRule(nom, valeur) end
 --- Le planificateur du plugin (le même que self:getScheduler()).
 ---@return TaskScheduler
 function server.getScheduler() end

@@ -1061,6 +1061,16 @@ impl Server {
         // La lave enflamme ce qui brûle près d'elle ; un feu que le serveur ne suivait pas
         // (posé avant un redémarrage) est repris en charge
         if let Some(name) = d.block_name(state) {
+            // Un bloc auquel un plugin a demandé des ticks aléatoires
+            if crate::block::custom::behaviour(name)
+                .map(|b| b.random_tick)
+                .unwrap_or(false)
+            {
+                if self.plugins.listens("BlockUpdateEvent") {
+                    self.block_update_event((x, y, z), "random");
+                }
+                return;
+            }
             if name.contains("lava") {
                 return self.lava_sparks((x, y, z));
             }

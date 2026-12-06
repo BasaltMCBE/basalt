@@ -1845,6 +1845,153 @@ fn villager_title(job: i32) -> Option<&'static str> {
 /// émeraudes. Quand le jeu tire au sort entre plusieurs offres, `seed` choisit. Les objets
 /// enchantés du jeu (livres, outils en diamant enchantés) sont vendus ici sans enchantement.
 fn job_offers(job: i32, seed: u64) -> Vec<Offer> {
+    let mut list = vanilla_job_offers(job, seed);
+    plugin_trades::apply(job, &mut list);
+    list
+}
+
+/// Les échanges ajoutés ou retirés par les plugins, par métier (`server.trades`). Commun à
+/// tout le processus, comme les recettes de plugin.
+pub(crate) mod plugin_trades {
+    use super::Offer;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Mutex, RwLock};
+
+    #[derive(Default)]
+    struct Job {
+        /// Les offres du jeu sont retirées
+        cleared: bool,
+        /// Offres du jeu retirées, par objet vendu
+        removed: HashSet<&'static str>,
+        added: Vec<Offer>,
+    }
+
+    static JOBS: RwLock<Option<HashMap<i32, Job>>> = RwLock::new(None);
+    const MAX_OFFERS: usize = 1024;
+
+    /// Métier d'après son nom (« librarian », « wandering_trader »…).
+    pub fn job_of(name: &str) -> Option<i32> {
+        Some(match name.trim_start_matches("minecraft:").to_ascii_lowercase().as_str() {
+            "farmer" => 1,
+            "fisherman" => 2,
+            "shepherd" => 3,
+            "fletcher" => 4,
+            "librarian" => 5,
+            "cartographer" => 6,
+            "cleric" => 7,
+            "armorer" | "armor" => 8,
+            "weaponsmith" | "weapon" => 9,
+            "toolsmith" | "tool" => 10,
+            "butcher" => 11,
+            "leatherworker" | "leather" => 12,
+            "mason" | "stone_mason" => 13,
+            "wandering_trader" | "trader" => super::TRADER_JOB,
+            _ => return None,
+        })
+    }
+
+    /// Nom court d'objet gardé une fois pour toutes (les offres citent des noms statiques).
+    fn intern(name: &str) -> Option<&'static str> {
+        static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+        let name = name.trim().to_ascii_lowercase();
+        let name = name.strip_prefix("minecraft:").unwrap_or(&name).to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let mut guard = NAMES.lock().ok()?;
+        let names = guard.get_or_insert_with(HashMap::new);
+        if let Some(n) = names.get(&name) {
+            return Some(n);
+        }
+        if names.len() >= 4096 {
+            return None;
+        }
+        let leaked: &'static str = Box::leak(name.clone().into_boxed_str());
+        names.insert(name, leaked);
+        Some(leaked)
+    }
+
+    fn change(job: i32, f: impl FnOnce(&mut Job)) {
+        if let Ok(mut guard) = JOBS.write() {
+            f(guard.get_or_insert_with(HashMap::new).entry(job).or_default());
+        }
+    }
+
+    /// Ajoute une offre : (objet, quantité) demandés, second objet demandé, (objet, quantité)
+    /// vendus, nombre d'échanges, niveau (1 à 5).
+    pub fn add(
+        job: i32,
+        buy_a: (&str, u8),
+        buy_b: Option<(&str, u8)>,
+        sell: (&str, u8),
+        max_uses: i32,
+        level: i32,
+    ) -> Result<(), String> {
+        let name = |n: &str| intern(n).ok_or_else(|| format!("objet refusé : {}", n));
+        let offer = Offer {
+            buy_a: (name(buy_a.0)?, buy_a.1.clamp(1, 64)),
+            buy_b: match buy_b {
+                Some((n, c)) => Some((name(n)?, c.clamp(1, 64))),
+                None => None,
+            },
+            sell: (name(sell.0)?, sell.1.clamp(1, 64)),
+            max_uses: max_uses.clamp(1, 10_000),
+            tier: (level - 1).clamp(0, 4),
+        };
+        let mut result = Ok(());
+        change(job, |j| {
+            if j.added.len() >= MAX_OFFERS {
+                result = Err(format!("au plus {} offres par métier", MAX_OFFERS));
+            } else {
+                j.added.push(offer);
+            }
+        });
+        result
+    }
+
+    /// Retire les offres (du jeu et des plugins) qui vendent cet objet.
+    pub fn remove(job: i32, sold: &str) {
+        if let Some(n) = intern(sold) {
+            change(job, |j| {
+                j.added.retain(|o| o.sell.0 != n);
+                j.removed.insert(n);
+            });
+        }
+    }
+
+    /// Retire toutes les offres du jeu et des plugins (`reset` : revient à celles du jeu).
+    pub fn clear(job: i32, reset: bool) {
+        change(job, |j| {
+            *j = Job {
+                cleared: !reset,
+                ..Job::default()
+            }
+        });
+    }
+
+    /// Plugins rechargés : les offres du jeu reviennent.
+    pub fn clear_all() {
+        if let Ok(mut guard) = JOBS.write() {
+            *guard = None;
+        }
+    }
+
+    pub(super) fn apply(job: i32, list: &mut Vec<Offer>) {
+        let Ok(guard) = JOBS.read() else { return };
+        let Some(j) = guard.as_ref().and_then(|m| m.get(&job)) else {
+            return;
+        };
+        if j.cleared {
+            list.clear();
+        }
+        list.retain(|o| !j.removed.contains(o.sell.0));
+        list.extend(j.added.iter().copied());
+        list.sort_by_key(|o| o.tier);
+    }
+}
+
+/// Les offres d'un métier dans le jeu normal.
+fn vanilla_job_offers(job: i32, seed: u64) -> Vec<Offer> {
     const E: &str = "emerald";
     type Pool = Vec<Offer>;
     let buys = |item: &'static str, count: u8| Offer {
@@ -7094,6 +7241,9 @@ impl Server {
     pub(super) fn monsters_tick(&mut self) {
         let day_time = self.world_time().rem_euclid(24000);
         let night = (13000..23000).contains(&day_time);
+        // Créatures de plugin : apparition naturelle, et leur IA (CreatureTickEvent)
+        self.plugin_creature_spawns(night);
+        self.plugin_creature_think();
         let players: Vec<(f32, f32, f32, bool)> = self
             .clients
             .values()
@@ -9792,6 +9942,178 @@ impl Server {
         self.fire("CreatureDeathEvent", fields);
     }
 
+    /// Les créatures de plugin qui ont une règle `spawn` apparaissent d'elles-mêmes autour
+    /// des joueurs (de 24 à 48 blocs), une fois par seconde au plus par joueur et par sorte.
+    fn plugin_creature_spawns(&mut self, night: bool) {
+        // (nom, règle, hostile, nageuse : elle apparaît dans l'eau)
+        let rules: Vec<(String, crate::entity::custom::SpawnRule, bool, bool)> =
+            crate::entity::custom::names()
+                .into_iter()
+                .filter_map(|n| {
+                    let (_, def) = crate::entity::custom::find(&n)?;
+                    let hostile = def.hostile.unwrap_or(false);
+                    let swims = Species::from_id(&def.looks)
+                        .and_then(|s| s.swims())
+                        .is_some();
+                    def.spawn.map(|r| (n, r, hostile, swims))
+                })
+                .collect();
+        if rules.is_empty() {
+            return;
+        }
+        let dimension = match self.world.generator().kind {
+            crate::world::generator::Kind::Nether => "nether",
+            crate::world::generator::Kind::End => "end",
+            _ => "overworld",
+        };
+        let players: Vec<(f32, f32, f32)> = self
+            .clients
+            .values()
+            .filter(|c| {
+                c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator()
+            })
+            .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
+            .collect();
+        let water = self.world.generator().blocks.water;
+        for (name, rule, hostile, swims) in rules {
+            if (hostile && !self.cfg.spawn_monsters) || (!hostile && !self.cfg.spawn_animals) {
+                continue;
+            }
+            if !rule.dimension.is_empty() && rule.dimension != dimension {
+                continue;
+            }
+            for &(px, py, pz) in &players {
+                if self.mobs.len() >= MAX_MOBS || self.mob_rng.below(1000) >= rule.weight {
+                    continue;
+                }
+                let around = self
+                    .mobs
+                    .values()
+                    .filter(|m| {
+                        m.dead.is_none()
+                            && m.custom
+                                .and_then(crate::entity::custom::get)
+                                .map(|d| d.name == name)
+                                .unwrap_or(false)
+                            && (m.pos.0 - px).powi(2) + (m.pos.2 - pz).powi(2) < 64.0 * 64.0
+                    })
+                    .count() as u32;
+                if around >= rule.max_nearby {
+                    continue;
+                }
+                let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
+                let far = 24.0 + self.mob_rng.unit() as f32 * 24.0;
+                let (x, z) = (
+                    (px + angle.cos() * far).floor() as i32,
+                    (pz + angle.sin() * far).floor() as i32,
+                );
+                // (une nageuse : dans l'eau, entre 8 blocs au-dessus et 16 sous le joueur)
+                let spot = if swims {
+                    let top = (py.floor() as i32 + 8).min(crate::world::MAX_Y - 1);
+                    if self.world.is_ready(x >> 4, z >> 4) {
+                        (0..24)
+                            .map(|d| top - d)
+                            .filter(|y| crate::world::World::in_bounds(*y))
+                            .find(|y| self.mob_get(x, *y, z) == water)
+                    } else {
+                        None
+                    }
+                } else {
+                    self.floor_below(x, py.floor() as i32 + 8, z)
+                };
+                let Some(y) = spot else {
+                    continue;
+                };
+                let lit = match rule.light {
+                    1 => self.dark_for_monsters(x, y, z, night),
+                    2 => {
+                        let l = self.light_at(x, y, z);
+                        l.block >= 9 || l.sky_now(night) >= 9
+                    }
+                    _ => true,
+                };
+                if !lit {
+                    continue;
+                }
+                if !rule.biomes.is_empty() {
+                    let biome = self
+                        .world
+                        .generator()
+                        .vanilla()
+                        .map(|v| v.surface_biome_at(x, z).name());
+                    if !biome.map(|b| rule.biomes.iter().any(|r| r == b)).unwrap_or(false) {
+                        continue;
+                    }
+                }
+                let span = rule.group.1 - rule.group.0 + 1;
+                let count = (rule.group.0 + self.mob_rng.below(span)).min(rule.max_nearby - around);
+                for k in 0..count {
+                    let (gx, gz) = if k == 0 {
+                        (x, z)
+                    } else {
+                        (
+                            x + self.mob_rng.below(5) as i32 - 2,
+                            z + self.mob_rng.below(5) as i32 - 2,
+                        )
+                    };
+                    let found = if swims {
+                        (self.world.is_ready(gx >> 4, gz >> 4)
+                            && self.mob_get(gx, y, gz) == water)
+                            .then_some(y)
+                    } else {
+                        self.floor_below(gx, y + 2, gz)
+                    };
+                    let Some(gy) = found else {
+                        continue;
+                    };
+                    let before = self.last_summoned;
+                    let pos = (gx as f32 + 0.5, gy as f32, gz as f32 + 0.5);
+                    if self.summon_mob(&name, pos, false, false).is_err() {
+                        break;
+                    }
+                    // (apparue d'elle-même : elle disparaît loin de tout joueur)
+                    if let Some(id) = self.last_summoned.filter(|id| Some(*id) != before) {
+                        if let Some(m) = self.mobs.get_mut(&id) {
+                            m.natural = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// CreatureTickEvent : une fois par seconde, les créatures de plugin qui ont un `onTick`
+    /// (256 au plus), pour que le plugin décide de ce qu'elles font.
+    fn plugin_creature_think(&mut self) {
+        if !self.plugins.listens("CreatureTickEvent") {
+            return;
+        }
+        let ids: Vec<i64> = self
+            .mobs
+            .iter()
+            .filter(|(_, m)| {
+                m.dead.is_none()
+                    && m.custom
+                        .and_then(crate::entity::custom::get)
+                        .map(|d| d.think)
+                        .unwrap_or(false)
+            })
+            .map(|(id, _)| *id)
+            .take(256)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let list = ids.iter().map(|id| self.mob_json(*id)).collect();
+        self.fire(
+            "CreatureTickEvent",
+            vec![
+                ("entities", Json::Arr(list)),
+                ("world", Json::Str(self.realm.clone())),
+            ],
+        );
+    }
+
     /// Ce qu'un plugin demande pour une créature : la retirer, la tuer, changer sa vie ou
     /// le nom affiché au-dessus d'elle.
     pub(super) fn mob_order(&mut self, id: i64, verb: &str, value: &str) -> Result<(), String> {
@@ -9799,6 +10121,38 @@ impl Server {
             return Err("cette créature n'existe plus".into());
         }
         match verb {
+            // IA sur mesure : marcher vers un point, s'en prendre à un joueur, se calmer
+            "walk" => {
+                let v: Vec<f32> = value
+                    .split('\t')
+                    .filter_map(|n| n.parse::<f32>().ok())
+                    .filter(|n| n.is_finite())
+                    .collect();
+                if let (&[x, z], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                    m.leader = None;
+                    m.attack = None;
+                    m.target = Some((x, z));
+                }
+            }
+            "attack" => {
+                let foe = self
+                    .clients
+                    .iter()
+                    .find(|(_, c)| c.joined && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(value)).unwrap_or(false))
+                    .map(|(a, _)| *a)
+                    .ok_or_else(|| format!("joueur introuvable : {}", value))?;
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.attack = Some(Prey::Player(foe));
+                    m.panic = 0;
+                }
+            }
+            "calm" => {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.attack = None;
+                    m.angry = None;
+                    m.target = None;
+                }
+            }
             "remove" => self.remove_mob(id),
             "kill" => {
                 let at = self.mobs.get(&id).map(|m| m.pos).unwrap_or_default();
@@ -14220,6 +14574,33 @@ pub(crate) fn mount_fall_damage(distance: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugins_add_remove_and_clear_trades() {
+        use super::plugin_trades as pt;
+        // (métier fictif : les autres tests gardent les offres du jeu)
+        let job = 999;
+        let vanilla = vanilla_job_offers(5, 42);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert_eq!(list, vanilla, "rien de changé sans plugin");
+        pt::add(job, ("emerald", 5), None, ("minecraft:name_tag", 1), 8, 2).unwrap();
+        pt::remove(job, vanilla[0].sell.0);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert!(list.iter().all(|o| o.sell.0 != vanilla[0].sell.0));
+        let added = list.iter().find(|o| o.sell.0 == "name_tag").expect("offre ajoutée");
+        assert_eq!((added.buy_a, added.max_uses, added.tier), (("emerald", 5), 8, 1));
+        assert!(list.windows(2).all(|w| w[0].tier <= w[1].tier), "rangées par niveau");
+        pt::clear(job, false);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert!(list.is_empty());
+        pt::clear(job, true);
+        let mut list = vanilla.clone();
+        pt::apply(job, &mut list);
+        assert_eq!(list, vanilla);
+    }
 
     #[test]
     fn weighted_picks_follow_the_game_weights() {

@@ -134,6 +134,10 @@ enum Kind {
     Rail,
     /// Rail détecteur : alimenté tant qu'un wagonnet est dessus
     Detector,
+    /// Bloc de plugin qui émet du courant tout autour (réglage `power`), comme un bloc de redstone
+    Source(u8),
+    /// Bloc de plugin qui veut savoir quand le courant qu'il reçoit change (`onRedstone`)
+    Plugin,
 }
 
 impl Kind {
@@ -141,7 +145,13 @@ impl Kind {
     fn listens(self) -> bool {
         !matches!(
             self,
-            Kind::None | Kind::Lever | Kind::Button | Kind::Plate(_) | Kind::Block | Kind::Detector
+            Kind::None
+                | Kind::Lever
+                | Kind::Button
+                | Kind::Plate(_)
+                | Kind::Block
+                | Kind::Detector
+                | Kind::Source(_)
         )
     }
 }
@@ -177,11 +187,17 @@ pub enum Action {
         sticky: bool,
         extended: bool,
     },
+    /// Le courant reçu par un bloc de plugin a changé : (position, puissance, avant)
+    PluginPower(Pos, u8, u8),
 }
 
 /// Le moteur de redstone d'un monde.
 pub struct Redstone {
     cache: RefCell<HashMap<u32, Info>>,
+    /// Version des comportements des blocs de plugin quand le cache a été rempli
+    cache_stamp: std::cell::Cell<u64>,
+    /// Dernière puissance reçue par chaque bloc de plugin qui écoute le courant
+    plugin_levels: HashMap<Pos, u8>,
     air: u32,
     /// Positions à revoir dans ce tick
     queue: VecDeque<Pos>,
@@ -212,6 +228,8 @@ impl Redstone {
     pub fn new(air: u32) -> Redstone {
         Redstone {
             cache: RefCell::new(HashMap::new()),
+            cache_stamp: std::cell::Cell::new(crate::block::custom::behaviours_stamp()),
+            plugin_levels: HashMap::new(),
             air,
             queue: VecDeque::new(),
             queued: HashSet::new(),
@@ -390,6 +408,12 @@ impl Redstone {
     // ---- reconnaissance des blocs ------------------------------------------------------
 
     fn info(&self, data: &GameData, state: u32) -> Info {
+        // (un plugin a donné ou retiré du courant à un bloc : tout est relu)
+        let stamp = crate::block::custom::behaviours_stamp();
+        if stamp != self.cache_stamp.get() {
+            self.cache.borrow_mut().clear();
+            self.cache_stamp.set(stamp);
+        }
         if let Some(i) = self.cache.borrow().get(&state) {
             return *i;
         }
@@ -413,6 +437,7 @@ impl Redstone {
         let s = w.get(p.0, p.1, p.2);
         match self.info(data, s).kind {
             Kind::Block => (15, false, false),
+            Kind::Source(level) => (level, false, false),
             Kind::Torch => {
                 if !lit_torch(data, s) || Some(f) == torch_support(data, s) {
                     (0, false, false)
@@ -537,6 +562,8 @@ impl Redstone {
             | Kind::Plate(_)
             | Kind::Detector
             | Kind::Block
+            | Kind::Source(_)
+            | Kind::Plugin
             | Kind::Comparator => return true,
             Kind::Repeater => {
                 return diode_output(data, s)
@@ -828,6 +855,18 @@ impl Redstone {
                 }
             }
             Kind::Piston(sticky) => self.piston(w, data, now, p, s, sticky),
+            Kind::Plugin => {
+                let level = self.power_at(w, data, p);
+                let before = self.plugin_levels.get(&p).copied().unwrap_or(0);
+                if level != before {
+                    if level == 0 {
+                        self.plugin_levels.remove(&p);
+                    } else if self.plugin_levels.len() < MAX_PENDING {
+                        self.plugin_levels.insert(p, level);
+                    }
+                    self.actions.push(Action::PluginPower(p, level, before));
+                }
+            }
             Kind::Head => {
                 // Une tête sans son piston (cassé) disparaît
                 let Some(f) = facing(data, s) else { return };
@@ -1237,6 +1276,21 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         };
     };
     let n = name.trim_start_matches("minecraft:");
+    // Un bloc auquel un plugin a donné du courant, ou qui écoute le courant
+    if let Some(b) = crate::block::custom::behaviour(name) {
+        if b.power > 0 {
+            return Info {
+                kind: Kind::Source(b.power.min(15)),
+                conductor: false,
+            };
+        }
+        if b.redstone {
+            return Info {
+                kind: Kind::Plugin,
+                conductor: false,
+            };
+        }
+    }
     let kind = match n {
         "redstone_wire" => Kind::Wire,
         "redstone_torch" | "unlit_redstone_torch" => Kind::Torch,

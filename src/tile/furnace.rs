@@ -60,6 +60,10 @@ fn is_wood(short: &str) -> bool {
 
 /// Résultat de la cuisson d'un objet : (objet obtenu, est-ce un minerai, est-ce un aliment).
 pub fn smelt_result(short: &str) -> Option<(&'static str, bool, bool)> {
+    // (recettes ajoutées ou retirées par les plugins)
+    if let Some(answer) = crate::data::plugin_recipes::smelt(short) {
+        return answer;
+    }
     let ore = |r| Some((r, true, false));
     let food = |r| Some((r, false, true));
     let other = |r| Some((r, false, false));
@@ -103,6 +107,9 @@ pub fn smelt_result(short: &str) -> Option<(&'static str, bool, bool)> {
 /// Expérience gagnée par objet cuit, en sortant le résultat du four (valeurs des recettes du
 /// jeu ; un reste fractionnaire donne un point de plus, au hasard).
 pub fn smelt_xp(result_short: &str) -> f32 {
+    if let Some(xp) = crate::data::plugin_recipes::smelt_xp(result_short) {
+        return xp;
+    }
     match result_short {
         "netherite_scrap" => 2.0,
         "gold_ingot" | "diamond" | "emerald" | "green_dye" => 1.0,

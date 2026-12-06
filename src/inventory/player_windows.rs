@@ -105,7 +105,7 @@ impl PlayerWindows {
     }
 
     /// Identifiant réseau pour une pile d'objets créée par le serveur.
-    fn fresh_net_id(&mut self) -> i32 {
+    pub fn fresh_net_id(&mut self) -> i32 {
         let id = self.next_net_id;
         self.next_net_id = if id >= i32::MAX - 1 { 1 } else { id + 1 };
         id

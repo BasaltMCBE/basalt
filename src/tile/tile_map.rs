@@ -26,6 +26,9 @@ pub struct TileMap {
     /// Feux de camp : aliments qui ont fini de cuire pendant le dernier tick (position,
     /// aliment cru). Le serveur les fait sauter du feu, cuits, puis vide la liste.
     pub cooked: Vec<(Pos, crate::item::ItemStack)>,
+    /// Blocs dont les données ont changé (ou ont été posées, retirées) depuis le dernier
+    /// `take_changed` : la photo que lisent les plugins ne recopie qu'eux
+    changed: std::collections::HashSet<Pos>,
 }
 
 impl TileMap {
@@ -53,6 +56,7 @@ impl TileMap {
         let tile = self.tiles.get_mut(&pos);
         if tile.is_some() {
             self.dirty = true;
+            self.changed.insert(pos);
         }
         tile
     }
@@ -69,6 +73,7 @@ impl TileMap {
         }
         self.tiles.insert(pos, tile);
         self.dirty = true;
+        self.changed.insert(pos);
         true
     }
 
@@ -77,9 +82,15 @@ impl TileMap {
         let tile = self.tiles.remove(&pos);
         if tile.is_some() {
             self.dirty = true;
+            self.changed.insert(pos);
         }
         self.decor.remove(&pos);
         tile
+    }
+
+    /// Les blocs dont les données ont changé depuis le dernier appel.
+    pub fn take_changed(&mut self) -> std::collections::HashSet<Pos> {
+        std::mem::take(&mut self.changed)
     }
 
     /// Blocs dont les données se montrent aux joueurs (têtes, bannières).
@@ -100,7 +111,10 @@ impl TileMap {
         let mut flips = Vec::new();
         for (pos, tile) in self.tiles.iter_mut() {
             let before = tile.lit();
-            changed |= tile.tick(ctx);
+            if tile.tick(ctx) {
+                changed = true;
+                self.changed.insert(*pos);
+            }
             for raw in tile.take_cooked() {
                 self.cooked.push((*pos, raw));
             }

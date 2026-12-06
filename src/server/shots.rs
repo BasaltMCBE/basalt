@@ -2027,6 +2027,54 @@ impl Server {
                     }
                 }
             }
+            // Les plugins voient les blocs qui vont sauter : ils peuvent en retirer, en
+            // ajouter, ou tout garder (EntityExplodeEvent annulé)
+            if !broken.is_empty() && self.plugins.listens("EntityExplodeEvent") {
+                let mut list: Vec<(&(i32, i32, i32), &u32)> = broken.iter().collect();
+                list.sort();
+                let blocks = list
+                    .into_iter()
+                    .map(|(p, s)| self.block_json(*s, *p))
+                    .collect();
+                let out = self.fire(
+                    "EntityExplodeEvent",
+                    vec![
+                        ("x", Json::Num(at.0 as f64)),
+                        ("y", Json::Num(at.1 as f64)),
+                        ("z", Json::Num(at.2 as f64)),
+                        ("cause", Json::Str(cause.to_string())),
+                        ("blocks", Json::Arr(blocks)),
+                        ("world", Json::Str(self.realm.clone())),
+                    ],
+                );
+                if cancelled(&out) {
+                    broken.clear();
+                } else if let Some(list) = out
+                    .as_ref()
+                    .and_then(|v| v.get("blocks"))
+                    .and_then(|b| b.as_arr())
+                {
+                    let mut kept = HashMap::new();
+                    for b in list.iter().take(65_536) {
+                        let coord =
+                            |k: &str| b.get(k).and_then(|v| v.as_f64()).map(|v| v.floor() as i32);
+                        let (Some(x), Some(y), Some(z)) = (coord("x"), coord("y"), coord("z"))
+                        else {
+                            continue;
+                        };
+                        if !crate::world::World::in_bounds(y)
+                            || !self.world.is_ready(x >> 4, z >> 4)
+                        {
+                            continue;
+                        }
+                        let state = self.world.get(x, y, z);
+                        if state != air && !indestructible(d.block_name(state).unwrap_or("")) {
+                            kept.insert((x, y, z), state);
+                        }
+                    }
+                    broken = kept;
+                }
+            }
             // Le butin est regroupé par sorte d'objet : quelques piles au lieu de centaines
             // d'objets à faire tomber un par un
             let mut loot: HashMap<i16, (u32, (i32, i32, i32))> = HashMap::new();

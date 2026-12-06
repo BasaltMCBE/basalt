@@ -221,6 +221,40 @@ impl Server {
         self.enter_main();
     }
 
+    /// Fait `f` dans ce monde, puis revient dans celui où l'on était.
+    pub(super) fn with_world(&mut self, name: &str, f: impl FnOnce(&mut Server)) {
+        let back = self.realm.clone();
+        if self.enter(name) {
+            f(self);
+        }
+        self.enter(&back);
+    }
+
+    /// L'horloge et le ciel de chaque monde ouvert : (nom, heure, heure arrêtée, ciel,
+    /// tick du prochain changement de temps, cycle de la météo).
+    pub(super) fn world_clocks(&self) -> Vec<(String, i64, bool, weather::Sky, u64, bool)> {
+        let elapsed = (self.started.elapsed().as_millis() / 50) as i64;
+        let mut out = vec![(
+            self.realm.clone(),
+            self.world_time(),
+            self.time_frozen.is_some(),
+            self.weather.sky,
+            self.weather.until,
+            self.do_weather,
+        )];
+        for (name, r) in &self.realms {
+            out.push((
+                name.clone(),
+                r.time_frozen.unwrap_or(r.time_base + elapsed),
+                r.time_frozen.is_some(),
+                r.weather.sky,
+                r.weather.until,
+                r.do_weather,
+            ));
+        }
+        out
+    }
+
     /// Un joueur, quel que soit son monde.
     pub(super) fn client_anywhere(&self, addr: &SocketAddr) -> Option<&Client> {
         self.clients

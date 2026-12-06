@@ -1829,6 +1829,29 @@ pub fn item_extra_with(
     base: Option<u8>,
 ) -> Vec<u8> {
     let enchants = crate::item::Ench(ench).list();
+    // Enchantements de plugin : inconnus du jeu, ils s'affichent dans la description
+    let custom_lines: Vec<String> = enchants
+        .iter()
+        .filter(|e| e.0 >= crate::item::enchant::FIRST_CUSTOM)
+        .filter_map(|(id, level)| {
+            crate::item::enchant::custom_display(*id).map(|(name, max)| {
+                if max <= 1 {
+                    format!("§r§7{}", name)
+                } else {
+                    format!("§r§7{} {}", name, crate::item::enchant::roman(*level))
+                }
+            })
+        })
+        .collect();
+    let enchants: Vec<(u8, u8)> = enchants
+        .into_iter()
+        .filter(|e| e.0 < crate::item::enchant::FIRST_CUSTOM)
+        .collect();
+    let bare = (String::new(), Vec::new());
+    let label = match label {
+        None if !custom_lines.is_empty() => Some(&bare),
+        other => other,
+    };
     let charged = crate::item::Ench(ench).charged();
     let trim = crate::item::trim::decode(meta);
     if damage == 0
@@ -1919,7 +1942,8 @@ pub fn item_extra_with(
             text(&mut out, "map_uuid");
             out.extend_from_slice(&map.to_le_bytes());
         }
-        let visible = crate::item::label::shown_lore(lore);
+        let mut visible = crate::item::label::shown_lore(lore);
+        visible.splice(0..0, custom_lines.iter().cloned());
         let lore: &[String] = if book.is_some() { &[] } else { &visible };
         out.push(0x0a); // document « display »
         text(&mut out, "display");
@@ -1991,6 +2015,15 @@ pub fn item_extra_with(
         out.extend_from_slice(&6u16.to_le_bytes());
         out.extend_from_slice(b"Damage");
         out.extend_from_slice(&(damage as i32).to_le_bytes());
+    }
+    // (enchantements de plugin seuls : une liste « ench » vide donne l'éclat sans rien
+    // afficher, comme le font les serveurs PocketMine)
+    if enchants.is_empty() && !custom_lines.is_empty() {
+        out.push(0x09);
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(b"ench");
+        out.push(0x0a);
+        out.extend_from_slice(&0i32.to_le_bytes());
     }
     if !enchants.is_empty() {
         out.push(0x09); // liste
@@ -2606,5 +2639,33 @@ mod bucket_transactions {
             let u = read_use_item_scan(&hex(h), player).expect("transaction non lue");
             assert_eq!((u.action, u.pos, u.face), (0, pos, face));
         }
+    }
+}
+
+#[cfg(test)]
+mod plugin_enchant_tests {
+    use super::*;
+
+    #[test]
+    fn plugin_enchantments_show_in_the_description_not_in_the_game_list() {
+        let id = crate::item::enchant::register_custom("essai_vampire", "Vampirisme", 3).unwrap();
+        assert!(id >= crate::item::enchant::FIRST_CUSTOM);
+        let sharpness = crate::item::enchant::ENCHANTS
+            .iter()
+            .find(|e| e.1 == "sharpness")
+            .unwrap()
+            .0;
+        let ench = crate::item::Ench(0).with(id, 2).with(sharpness, 1);
+        let extra = item_extra_full(0, ench.0, None, 0);
+        let has = |needle: &[u8]| extra.windows(needle.len()).any(|w| w == needle);
+        assert!(has("Vampirisme II".as_bytes()), "ligne de description");
+        assert!(has(b"ench"), "l'enchantement du jeu reste");
+        // (une seule entrée dans la liste « ench » : celle du jeu)
+        let at = extra.windows(4).position(|w| w == b"ench").unwrap();
+        assert_eq!(&extra[at + 5..at + 9], &1i32.to_le_bytes());
+        // Seul, il garde l'éclat : une liste « ench » vide
+        let alone = item_extra_full(0, crate::item::Ench(0).with(id, 1).0, None, 0);
+        let at = alone.windows(4).position(|w| w == b"ench").expect("éclat");
+        assert_eq!(&alone[at + 5..at + 9], &0i32.to_le_bytes());
     }
 }

@@ -294,7 +294,7 @@ local NEW_ENTITY_KEYS = {
   looks = "string", ownModel = "boolean", name = "string", nameVisible = "boolean", health = "number", speed = "number", scale = "number",
   width = "number", height = "number", hostile = "boolean", attackDamage = "number", sight = "number",
   potion = "string", projectile = "string", projectileDamage = "number", shootInterval = "number", shootRange = "number", explosion = "number",
-  xp = "number", xpMax = "number", drops = "table", _drops = "string",
+  xp = "number", xpMax = "number", drops = "table", _drops = "string", _spawn = "string", _think = "boolean",
 }
 local create_entity = creator("new-entity", NEW_ENTITY_KEYS, "server.entities.create(\"monserveur:vache_doree\", { looks = \"minecraft:cow\", health = 30 })")
 server.entities = {}
@@ -1383,6 +1383,7 @@ local EVENTS = {
 local CHILDREN = { EntityDamageByEntityEvent = { parent = "EntityDamageEvent", when = function(d) return d.damager ~= nil end } }
 EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM", CAUSE_STARVATION = "STARVATION", CAUSE_MAGIC = "MAGIC", CAUSE_FIRE = "FIRE", CAUSE_FIRE_TICK = "FIRE_TICK", CAUSE_DROWNING = "DROWNING", CAUSE_CONTACT = "CONTACT", CAUSE_SUFFOCATION = "SUFFOCATION" }
 PlayerInteractEvent = { LEFT_CLICK_BLOCK = 0, RIGHT_CLICK_BLOCK = 1 }
+--@vanilla-events
 
 -- Petit encodeur JSON pour rendre l'état modifié au serveur
 local function encode(v, depth)
@@ -2812,6 +2813,7 @@ local keep = {
   _G = true, _VERSION = true,
   EventPriority = true, EntityDamageEvent = true, PlayerInteractEvent = true, GameMode = true, TextFormat = true,
 }
+--@vanilla-api
 local names = {}
 for k in pairs(_G) do names[#names + 1] = k end
 for _, k in ipairs(names) do
