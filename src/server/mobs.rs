@@ -10105,6 +10105,7 @@ impl Server {
             ("maxHealth".into(), n(m.max_health)),
             ("name".into(), Json::Str(m.label.clone())),
             ("baby".into(), Json::Bool(m.baby())),
+            ("world".into(), Json::Str(self.realm.clone())),
         ])
     }
 

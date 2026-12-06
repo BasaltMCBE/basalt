@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : les blocs et les créatures des événements connaissent leur monde (`bloc:getWorldName()`, `bloc:getWorld()`, `creature:getWorldName()`, `creature:getWorld()`, `getWorld()` dans `ExplosionEvent`), comme `Position::getWorld()` sur PocketMine : un plugin de protection sait où un bloc est cassé, brûle ou saute.
+- **Modifié** : `BlockPistonExtendEvent` et `BlockPistonRetractEvent` partent avant que le piston bouge, et s'annulent (le piston reste tel quel) ; `getBlocks()` et `getDirection()` donnent les blocs déplacés et leur sens.
+- **Ajouté** : `PlayerMoveEvent` s'annule : le joueur est renvoyé d'où il venait (zones interdites, arènes). Après une téléportation, le déplacement suivant part du point d'arrivée.
 - **Ajouté** : sélecteurs complets pour les joueurs : `@r` tire au hasard, `@p` prend vraiment le plus proche, et les filtres `[name=…, m=…, r=…, rm=…, x/y/z=…, c=…, l=…, lm=…, type=player]` marchent (espaces permis entre les crochets).
 - **Ajouté** : image Docker (`Dockerfile`, voir « Docker » dans docs/INSTALLER.md) : mondes, réglages et sauvegardes dans le volume `/srv/basalt`.
 - **Ajouté** : sauvegardes. `backup` à la console, ou toutes les N minutes avec `backups.interval` : les mondes, les données des plugins et les réglages sont copiés dans `backups/<date>/` sans arrêter le serveur ; les `backups.keep` plus récentes sont gardées.

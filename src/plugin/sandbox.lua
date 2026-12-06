@@ -1538,7 +1538,7 @@ local EVENTS = {
   PlayerDismountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
   PlayerToggleSneakEvent = { fields = { { "player", "player" }, { "sneaking", "boolean" } } },
   PlayerJumpEvent = { fields = { { "player", "player" } } },
-  PlayerMoveEvent = { fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
+  PlayerMoveEvent = { cancellable = true, fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
   NpcInteractEvent = { fields = { { "player", "player" }, { "npc", "string" }, { "action", "string" } } },
   PluginMessageEvent = { fields = { { "sender", "string" }, { "channel", "string" }, { "data", "string" } } },
   PlayerCommandPreprocessEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
@@ -1567,7 +1567,7 @@ local EVENTS = {
   CreatureDamageEvent = { cancellable = true, fields = { { "entity", "creature" }, { "damage", "number", true }, { "cause", "string" }, { "damager", "player" } } },
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
-  ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true } } },
+  ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true }, { "world", "string" } } },
   -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
   PluginEnableEvent = { fields = {} },
   PluginDisableEvent = { fields = {} },
@@ -1627,6 +1627,9 @@ function Block:getPosition() return self.x, self.y, self.z end
 function Block:getX() return self.x end
 function Block:getY() return self.y end
 function Block:getZ() return self.z end
+-- Monde du bloc : son nom, et l'objet monde (comme Position::getWorld dans PocketMine)
+function Block:getWorldName() return (self.world and self.world ~= "") and self.world or server.worlds.default() end
+function Block:getWorld() return server.getWorld(self:getWorldName()) or server.getWorld() end
 
 -- ---------------------------------------------------------------------------------------
 -- Le monde, comme World dans PocketMine : lire et poser des blocs.
@@ -1673,7 +1676,7 @@ function World:getBlock(x, y, z)
   use_world(self.name)
   local state = raw_block(x, y, z)
   if not state then return nil end
-  return setmetatable({ name = server.blockName(state), state = state, x = x, y = y, z = z }, Block)
+  return setmetatable({ name = server.blockName(state), state = state, x = x, y = y, z = z, world = self:getName() }, Block)
 end
 -- États de tout un volume, dans une table plate rangée par y, puis x, puis z
 function World:getBlocks(x1, y1, z1, x2, y2, z2) use_world(self.name) return raw_blocks(x1, y1, z1, x2, y2, z2) end
@@ -1775,7 +1778,7 @@ list_entities = function(world, kind)
       list[#list + 1] = setmetatable({
         id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
         x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
-        baby = baby == "1", name = name,
+        baby = baby == "1", name = name, world = world ~= "" and world or nil,
       }, Creature)
     end
   end
@@ -1787,6 +1790,9 @@ function Creature:getLooks() return self.looks end
 function Creature:isCustom() return self.custom == true end
 function Creature:isBaby() return self.baby == true end
 function Creature:getPosition() return self.x, self.y, self.z end
+-- Monde où se trouve la créature : son nom, et l'objet monde
+function Creature:getWorldName() return (self.world and self.world ~= "") and self.world or server.worlds.default() end
+function Creature:getWorld() return server.getWorld(self:getWorldName()) or server.getWorld() end
 function Creature:getHealth() return self.health end
 function Creature:getMaxHealth() return self.maxHealth end
 function Creature:getNameTag() return self.name end
@@ -1880,7 +1886,7 @@ for name, spec in pairs(EVENTS) do
         for k, value in pairs(v) do copy[k] = value end
         return setmetatable(copy, Creature)
       end
-      if kind == "block" then return setmetatable({ name = v.name, x = v.x, y = v.y, z = v.z }, Block) end
+      if kind == "block" then return setmetatable({ name = v.name, x = v.x, y = v.y, z = v.z, world = v.world or self._data.world }, Block) end
       if kind == "position" then return v.x, v.y, v.z end
       if kind == "drops" or kind == "item" then
         -- copie : la modifier ne change rien tant qu'elle n'est pas rendue par set…

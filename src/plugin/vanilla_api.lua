@@ -460,7 +460,7 @@ function World:getTiles(x1, y1, z1, x2, y2, z2)
   for i, f in ipairs(found) do out[i] = make_tile(self.name, f.x, f.y, f.z, f.tile) end
   return out
 end
-function Block:getTile() return server.getWorld():getTile(self.x, self.y, self.z) end
+function Block:getTile() return self:getWorld():getTile(self.x, self.y, self.z) end
 
 -- ---- Heure, météo, règles du jeu --------------------------------------------------------
 local function game_of(world)
@@ -567,8 +567,27 @@ CLASSES.InventoryCloseEvent.getInventory = CLASSES.InventoryOpenEvent.getInvento
 CLASSES.EntityExplodeEvent.getPosition = function(self) return self._data.x, self._data.y, self._data.z end
 CLASSES.EntityExplodeEvent.getBlockList = function(self)
   local out = {}
-  for i, b in ipairs(self._data.blocks or {}) do out[i] = setmetatable({ name = b.name, x = b.x, y = b.y, z = b.z }, Block) end
+  for i, b in ipairs(self._data.blocks or {}) do out[i] = setmetatable({ name = b.name, x = b.x, y = b.y, z = b.z, world = b.world or self._data.world }, Block) end
   return out
+end
+-- Pistons : les blocs déplacés, et la case où chacun arrive (getFace() : 0 bas, 1 haut,
+-- 2 nord, 3 sud, 4 ouest, 5 est ; un piston qui rentre tire vers lui, à l'opposé)
+local PISTON_STEP = { [0] = { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } }
+local function piston_blocks(self)
+  local out = {}
+  for i, b in ipairs(self._data.blocks or {}) do out[i] = setmetatable({ name = b.name, x = b.x, y = b.y, z = b.z, world = b.world or self._data.world }, Block) end
+  return out
+end
+local function piston_step(self)
+  local d = PISTON_STEP[math.tointeger(self._data.face) or 0] or PISTON_STEP[0]
+  return d[1], d[2], d[3]
+end
+CLASSES.BlockPistonExtendEvent.getBlocks = piston_blocks
+CLASSES.BlockPistonRetractEvent.getBlocks = piston_blocks
+CLASSES.BlockPistonExtendEvent.getDirection = piston_step
+CLASSES.BlockPistonRetractEvent.getDirection = function(self)
+  local x, y, z = piston_step(self)
+  return -x, -y, -z
 end
 CLASSES.EntityExplodeEvent.setBlockList = function(self, list)
   if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 2) end
