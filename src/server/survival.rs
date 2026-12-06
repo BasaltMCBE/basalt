@@ -267,7 +267,7 @@ impl Server {
             c.eating = again.map(|_| tick);
         }
         if debug {
-            info!(
+            debug!(
                 "{} : repas de {} — clic précédent {:?} ticks plus tôt, nouveau repas : {}",
                 addr,
                 name,
@@ -429,7 +429,7 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!("{} : a mangé {}", addr, name);
+            debug!("{} : a mangé {}", addr, name);
         }
         self.sync_attributes(addr);
         self.send_inventory(addr);
@@ -1028,7 +1028,7 @@ impl Server {
             _ => return false,
         };
         if self.cfg.debug {
-            info!("armure enfilée d'un clic droit (échange fait par le serveur)");
+            debug!("armure enfilée d'un clic droit (échange fait par le serveur)");
         }
         self.send_inventory_with(addr, true);
         self.show_held(addr);

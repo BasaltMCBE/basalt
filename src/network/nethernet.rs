@@ -311,7 +311,7 @@ impl Peer {
             }
             if !outcome.starts_with("Ok") {
                 if self.debug {
-                    info!("[nethernet] {} : écriture refusée ({})", self.key, outcome);
+                    debug!("[nethernet] {} : écriture refusée ({})", self.key, outcome);
                 }
                 self.dead = Some(Some("écriture impossible sur la liaison WebRTC"));
                 return;
@@ -338,7 +338,7 @@ impl Peer {
                     let _t = crate::timings::scope("NetherNet — envoi d'un datagramme (système)");
                     self.sent += 1;
                     if self.debug && self.sent <= 3 {
-                        info!(
+                        debug!(
                             "[nethernet] {} : envoi n°{} vers {} ({} octets)",
                             self.key,
                             self.sent,
@@ -348,7 +348,7 @@ impl Peer {
                     }
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
                         if self.debug && self.sent <= 20 {
-                            info!(
+                            debug!(
                                 "[nethernet] {} : envoi vers {} impossible ({})",
                                 self.key, t.destination, e
                             );
@@ -371,7 +371,7 @@ impl Peer {
         match event {
             Event::ChannelOpen(id, label) => {
                 if self.debug {
-                    info!("[nethernet] {} : canal « {} » ouvert", self.key, label);
+                    debug!("[nethernet] {} : canal « {} » ouvert", self.key, label);
                 }
                 if label == RELIABLE_CHANNEL {
                     self.reliable = Some(id);
@@ -399,7 +399,7 @@ impl Peer {
             }
             Event::ChannelClose(id) => {
                 if self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] {} : canal fermé par le jeu (fiable : {})",
                         self.key,
                         Some(id) == self.reliable
@@ -411,7 +411,7 @@ impl Peer {
             }
             Event::IceConnectionStateChange(state) => {
                 if self.debug {
-                    info!("[nethernet] {} : état ICE {:?}", self.key, state);
+                    debug!("[nethernet] {} : état ICE {:?}", self.key, state);
                 }
                 if state == IceConnectionState::Disconnected {
                     // (pas un départ volontaire : plus aucune réponse aux vérifications de la liaison)
@@ -420,7 +420,7 @@ impl Peer {
             }
             Event::Connected => {
                 if self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] {} : liaison chiffrée établie (ICE + DTLS)",
                         self.key
                     );
@@ -645,7 +645,7 @@ impl NetherNet {
             match done.result {
                 Ok((rtc, locals, answer)) => {
                     if self.debug {
-                        info!(
+                        debug!(
                             "[nethernet] {} : réponse envoyée, candidats {:?}",
                             done.key, locals
                         );
@@ -704,7 +704,7 @@ impl NetherNet {
             }
             if peer.debug && now.duration_since(peer.stats_at) >= Duration::from_secs(5) {
                 peer.stats_at = now;
-                info!(
+                debug!(
                     "[nethernet] {} : datagrammes reçus {} / envoyés {}, messages reçus {} / envoyés {}, en attente {} ({} octets), écritures refusées {}, réassemblage en cours {} octets",
                     peer.key,
                     peer.received,
@@ -722,7 +722,7 @@ impl NetherNet {
             }
             if peer.close_at.map(|t| now >= t).unwrap_or(false) || !peer.rtc.is_alive() {
                 if peer.debug && peer.dead.is_none() {
-                    info!(
+                    debug!(
                         "[nethernet] {} : fin de session (fermeture demandée par le serveur : {}, liaison encore active : {})",
                         peer.key,
                         peer.close_at.is_some(),
@@ -755,7 +755,7 @@ impl NetherNet {
                             Ok(c) => c,
                             Err(_) => {
                                 if self.debug {
-                                    info!(
+                                    debug!(
                                         "[nethernet] datagramme inconnu de {} ({} octets), ignoré",
                                         source,
                                         data.len()
@@ -780,7 +780,7 @@ impl NetherNet {
                     }
                 }
                 if found.is_none() && self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] datagramme de {} ({} octets, type 0x{:02x}) sans session correspondante",
                         source,
                         data.len(),
@@ -805,7 +805,7 @@ impl NetherNet {
         };
         peer.received += 1;
         if peer.debug && peer.received <= 3 {
-            info!(
+            debug!(
                 "[nethernet] {} : datagramme n°{} reçu de {} ({} octets)",
                 peer.key,
                 peer.received,
@@ -879,7 +879,7 @@ impl NetherNet {
                 } else if let Some(why) = reason {
                     warn!("{} : connexion NetherNet fermée ({})", key, why);
                 } else if self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] {} : négociation abandonnée ({} datagrammes reçus, {} envoyés)",
                         key, peer.received, peer.sent
                     );
