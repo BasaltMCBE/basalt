@@ -425,6 +425,10 @@ impl Skin {
             .max()
             .unwrap_or(64)
             .max(64);
+        // (le jeu n'affiche qu'une image carrée, de côté puissance de deux : 128 × 128,
+        // 256 × 256 ; un 64 × 128 est ignoré et les pièces restent invisibles)
+        let side = width.max(height).next_power_of_two();
+        let (width, height) = (side, side);
         let mut data = vec![0u8; width * height * 4];
         let mut paste = |rgba: &[u8], w: usize, h: usize, at: (usize, usize)| {
             for line in 0..h {
@@ -714,14 +718,15 @@ mod tests {
         )
         .unwrap();
         let hat = roi.with_parts(&[at("chapeau"), at("chapeau")]).unwrap();
-        assert_eq!((hat.width, hat.height), (64, 80));
+        // (64 × 80 arrondi au carré : 128 × 128)
+        assert_eq!((hat.width, hat.height), (128, 128));
         assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
         assert_eq!(
-            hat.data[(64 * 64 + 40) * 4],
+            hat.data[(128 * 64 + 40) * 4],
             0x44,
             "la seconde pièce est rangée à côté de la première"
         );
-        assert_eq!(hat.data[(64 * 64 + 63) * 4 + 3], 0x44);
+        assert_eq!(hat.data[(128 * 64 + 63) * 4 + 3], 0x44);
         let shape = json::parse(std::str::from_utf8(&hat.geometry).unwrap()).unwrap();
         let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0]
             .get("bones")
