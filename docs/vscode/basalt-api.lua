@@ -759,6 +759,12 @@ function CraftingManager:registerFurnaceRecipe(objet, resultat, options) end
 function CraftingManager:removeFurnaceRecipe(objet) end
 function CraftingManager:registerBrewingRecipe(flacon, ingredient, resultat) end
 function CraftingManager:removeBrewingRecipe(flacon, ingredient) end
+---@return string
+function CraftingManager:registerStonecutterRecipe(bloc, resultat, nom) end
+function CraftingManager:removeStonecutterRecipe(nom) end
+---@return string
+function CraftingManager:registerSmithingRecipe(modele, objet, matiere, resultat, nom) end
+function CraftingManager:removeSmithingRecipe(nom) end
 
 ---@class TradeOffer
 ---@field buy Item|string

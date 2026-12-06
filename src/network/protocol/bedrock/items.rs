@@ -2016,6 +2016,15 @@ pub fn item_extra_with(
         out.extend_from_slice(b"Damage");
         out.extend_from_slice(&(damage as i32).to_le_bytes());
     }
+    // (enchantements de plugin seuls : une liste « ench » vide donne l'éclat sans rien
+    // afficher, comme le font les serveurs PocketMine)
+    if enchants.is_empty() && !custom_lines.is_empty() {
+        out.push(0x09);
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(b"ench");
+        out.push(0x0a);
+        out.extend_from_slice(&0i32.to_le_bytes());
+    }
     if !enchants.is_empty() {
         out.push(0x09); // liste
         out.extend_from_slice(&4u16.to_le_bytes());
@@ -2654,5 +2663,9 @@ mod plugin_enchant_tests {
         // (une seule entrée dans la liste « ench » : celle du jeu)
         let at = extra.windows(4).position(|w| w == b"ench").unwrap();
         assert_eq!(&extra[at + 5..at + 9], &1i32.to_le_bytes());
+        // Seul, il garde l'éclat : une liste « ench » vide
+        let alone = item_extra_full(0, crate::item::Ench(0).with(id, 1).0, None, 0);
+        let at = alone.windows(4).position(|w| w == b"ench").expect("éclat");
+        assert_eq!(&alone[at + 5..at + 9], &0i32.to_le_bytes());
     }
 }

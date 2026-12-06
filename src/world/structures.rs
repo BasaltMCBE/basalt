@@ -62,6 +62,44 @@ pub enum Loot {
     Dungeon,
 }
 
+impl Loot {
+    /// Toutes les sortes de butin, avec le nom que voient les plugins (`LootGenerateEvent`).
+    pub const ALL: [(Loot, &'static str); 26] = [
+        (Loot::Village, "village"),
+        (Loot::DesertPyramid, "desert_pyramid"),
+        (Loot::JungleTemple, "jungle_temple"),
+        (Loot::Mineshaft, "mineshaft"),
+        (Loot::PillagerOutpost, "pillager_outpost"),
+        (Loot::AncientCity, "ancient_city"),
+        (Loot::TrialCorridor, "trial_corridor"),
+        (Loot::TrialSupply, "trial_supply"),
+        (Loot::ShipwreckSupply, "shipwreck_supply"),
+        (Loot::ShipwreckTreasure, "shipwreck_treasure"),
+        (Loot::ShipwreckMap, "shipwreck_map"),
+        (Loot::OceanRuin, "ocean_ruin"),
+        (Loot::Igloo, "igloo"),
+        (Loot::RuinedPortal, "ruined_portal"),
+        (Loot::WoodlandMansion, "woodland_mansion"),
+        (Loot::NetherFortress, "nether_fortress"),
+        (Loot::BastionOther, "bastion_other"),
+        (Loot::BastionBridge, "bastion_bridge"),
+        (Loot::BastionHoglinStable, "bastion_hoglin_stable"),
+        (Loot::BastionTreasure, "bastion_treasure"),
+        (Loot::StrongholdCorridor, "stronghold_corridor"),
+        (Loot::StrongholdCrossing, "stronghold_crossing"),
+        (Loot::StrongholdLibrary, "stronghold_library"),
+        (Loot::EndCity, "end_city"),
+        (Loot::BuriedTreasure, "buried_treasure"),
+        (Loot::Dungeon, "dungeon"),
+    ];
+
+    /// Le butin d'après son nom (« desert_pyramid »).
+    pub fn from_name(name: &str) -> Option<Loot> {
+        let name = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+        Self::ALL.iter().find(|(_, n)| *n == name).map(|(l, _)| *l)
+    }
+}
+
 /// Une structure calculée : ses blocs et ses coffres, rangés par chunk.
 #[derive(Default)]
 pub struct Plan {

@@ -1208,7 +1208,7 @@ server.registerEvents(Monde)
 ## Recettes
 
 Comme le `CraftingManager` de PocketMine, `server.getCraftingManager()` ajoute et retire des
-recettes. Le jeu reçoit aussitôt les recettes d'établi ajoutées : elles apparaissent dans
+recettes. Le jeu reçoit aussitôt les recettes d'établi, de tailleur et de forgeron ajoutées : elles apparaissent dans
 son livre de recettes, et le serveur vérifie chaque fabrication avec elles.
 
 ```lua
@@ -1230,6 +1230,12 @@ crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { 
 -- Alambic : une potion d'eau (variante 0) et du sucre donnent une potion de rapidité (14)
 crafting:registerBrewingRecipe(server.item("minecraft:potion", 1, { meta = 0 }), "minecraft:sugar", server.item("minecraft:potion", 1, { meta = 14 }))
 
+-- Tailleur de pierre : un bloc de terre donne quatre bâtons
+crafting:registerStonecutterRecipe("minecraft:dirt", server.item("minecraft:stick", 4))
+
+-- Table de forgeron : modèle + objet + matière ; le résultat garde l'usure et les enchantements
+crafting:registerSmithingRecipe("minecraft:netherite_upgrade_smithing_template", "minecraft:iron_sword", "minecraft:emerald", "minecraft:diamond_sword")
+
 -- Retirer : toutes les recettes d'établi d'un objet, celles du jeu comprises
 crafting:removeRecipe("minecraft:enchanting_table")
 crafting:removeFurnaceRecipe("minecraft:iron_ore")
@@ -1245,6 +1251,10 @@ crafting:removeBrewingRecipe("minecraft:potion", "minecraft:nether_wart")
 | `removeFurnaceRecipe(objet)` | le four ne cuit plus cet objet |
 | `registerBrewingRecipe(flacon, ingrédient, résultat)` | mélange à l'alambic ; un `Item` garde sa variante, un nom vaut pour toutes |
 | `removeBrewingRecipe(flacon, ingrédient)` | retire un mélange |
+| `registerStonecutterRecipe(bloc, résultat[, nom])` | recette du tailleur de pierre (le résultat avec sa quantité) |
+| `removeStonecutterRecipe(nom ou objet)` | retire la recette de tailleur de ce nom, sinon toutes celles qui donnent cet objet |
+| `registerSmithingRecipe(modèle, objet, matière, résultat[, nom])` | recette de la table de forgeron |
+| `removeSmithingRecipe(nom ou objet)` | retire la recette de forgeron de ce nom, sinon toutes celles qui donnent cet objet |
 
 Un ingrédient est un nom d'objet, un `Item` ou une famille : `"#minecraft:planks"`,
 `"#minecraft:logs"`, `"#minecraft:wool"`, `"#minecraft:coals"`, `"#minecraft:stone_tool_materials"`…
@@ -1272,8 +1282,11 @@ server.registerEvents(Butin)
 Tables connues : `village`, `desert_pyramid`, `jungle_temple`, `mineshaft`,
 `pillager_outpost`, `ancient_city`, `trial_corridor`, `trial_supply`, `shipwreck_supply`,
 `shipwreck_treasure`, `shipwreck_map`, `ocean_ruin`, `igloo`, `ruined_portal`,
-`woodland_mansion`, `nether_fortress`, `bastion_other`, `bastion_bridge`… Annulé, le coffre
-reste vide.
+`woodland_mansion`, `nether_fortress`, `bastion_other`, `bastion_bridge`,
+`bastion_hoglin_stable`, `bastion_treasure`, `stronghold_corridor`, `stronghold_crossing`,
+`stronghold_library`, `end_city`, `buried_treasure`, `dungeon`. Annulé, le coffre reste
+vide. Un générateur de plugin donne un butin à ses coffres avec `s:loot` (voir
+[Structures](#structures)).
 
 ## Échanges des villageois
 
@@ -1316,8 +1329,7 @@ server.enchantments.disable("mending")
 ```
 
 - Le jeu ne connaît pas les enchantements de plugin : il les affiche en tête de la
-  description de l'objet (« Vampirisme II »), sans l'éclat des objets enchantés (sauf si
-  l'objet porte aussi un enchantement du jeu).
+  description de l'objet (« Vampirisme II »), avec l'éclat des objets enchantés.
 - 62 enchantements de plugin au plus ; un objet en porte 5 au plus, tous confondus.
 - `enable(nom)` rend un enchantement du jeu ; `reload` oublie tout.
 
@@ -2245,7 +2257,8 @@ de l'événement, et `setHealth` ou `setNameTag` sont appliqués juste après le
   celle-ci ; le petit est une créature ordinaire de l'espèce.
 - Sans `spawn`, elles n'apparaissent pas toutes seules : c'est le plugin qui les fait
   apparaître.
-- Pas encore possible : créatures qui nagent (poissons, calamars créés).
+- Une créature créée à partir d'une créature aquatique (`cod`, `salmon`, `squid`, `dolphin`,
+  `axolotl`, `guardian`…) nage comme elle ; avec `spawn`, elle apparaît dans l'eau.
 
 ## Écrire ses plugins dans VS Code
 
@@ -2788,6 +2801,7 @@ gen.structures = {
 | `s:get(x, y, z)` | bloc à cet endroit (seulement dans le chunk en cours, sinon `nil`) |
 | `s:height(x, z)` | hauteur du sol n'importe où : appelle `height(x, z)` du générateur, à défaut le relief du jeu |
 | `s:random(...)` | hasard propre à la structure : le même à chaque appel |
+| `s:loot(x, y, z, butin)` | le coffre posé là se remplit à sa première ouverture, comme un coffre de structure du jeu : `"village"`, `"desert_pyramid"`, `"dungeon"`, `"end_city"`… (voir [Butin des coffres de structure](#butin-des-coffres-de-structure)) ; aussi `chunk:loot` |
 
 `build` est appelée **pour chaque chunk que la structure touche** ; seuls les blocs du
 chunk en cours sont posés. Pour que les morceaux se raccordent, `build` doit faire
@@ -2811,13 +2825,12 @@ prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : pré
 
 ## Ce qui n'existe pas encore
 
-L'API suit l'avancement du serveur. Ne sont pas encore accessibles aux plugins :
+L'API suit l'avancement du serveur. Les grands manques du bilan de décembre sont comblés ;
+restent des détails :
 
-- les recettes du tailleur de pierre et de la table de forgeron (ajout ou retrait) ;
-- les créatures créées qui nagent ;
-- l'éclat des objets qui ne portent qu'un enchantement de plugin ;
-- les coffres remplis par un générateur de plugin (ses structures peuvent poser des
-  coffres ; un plugin les remplit ensuite avec `monde:getTile`).
+- les tables de butin propres à un plugin (un plugin remplit ses coffres avec
+  `LootGenerateEvent` ou `monde:getTile`) ;
+- les ornements d'armure de la table de forgeron (ajouter un motif ou une matière).
 
 Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.

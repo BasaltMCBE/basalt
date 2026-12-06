@@ -806,14 +806,11 @@ impl Server {
         pos: (i32, i32, i32),
         items: Vec<(usize, inventory::ItemStack)>,
     ) -> Vec<(usize, inventory::ItemStack)> {
-        // « DesertPyramid » → « desert_pyramid »
-        let mut table = String::new();
-        for (i, ch) in format!("{:?}", loot).chars().enumerate() {
-            if ch.is_ascii_uppercase() && i > 0 {
-                table.push('_');
-            }
-            table.push(ch.to_ascii_lowercase());
-        }
+        let table = crate::world::structures::Loot::ALL
+            .iter()
+            .find(|(l, _)| *l == loot)
+            .map(|(_, n)| n.to_string())
+            .unwrap_or_default();
         let list = items
             .iter()
             .map(|(slot, s)| {

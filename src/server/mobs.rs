@@ -9945,13 +9945,17 @@ impl Server {
     /// Les créatures de plugin qui ont une règle `spawn` apparaissent d'elles-mêmes autour
     /// des joueurs (de 24 à 48 blocs), une fois par seconde au plus par joueur et par sorte.
     fn plugin_creature_spawns(&mut self, night: bool) {
-        let rules: Vec<(String, crate::entity::custom::SpawnRule, bool)> =
+        // (nom, règle, hostile, nageuse : elle apparaît dans l'eau)
+        let rules: Vec<(String, crate::entity::custom::SpawnRule, bool, bool)> =
             crate::entity::custom::names()
                 .into_iter()
                 .filter_map(|n| {
                     let (_, def) = crate::entity::custom::find(&n)?;
                     let hostile = def.hostile.unwrap_or(false);
-                    def.spawn.map(|r| (n, r, hostile))
+                    let swims = Species::from_id(&def.looks)
+                        .and_then(|s| s.swims())
+                        .is_some();
+                    def.spawn.map(|r| (n, r, hostile, swims))
                 })
                 .collect();
         if rules.is_empty() {
@@ -9970,7 +9974,8 @@ impl Server {
             })
             .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
             .collect();
-        for (name, rule, hostile) in rules {
+        let water = self.world.generator().blocks.water;
+        for (name, rule, hostile, swims) in rules {
             if (hostile && !self.cfg.spawn_monsters) || (!hostile && !self.cfg.spawn_animals) {
                 continue;
             }
@@ -10002,7 +10007,21 @@ impl Server {
                     (px + angle.cos() * far).floor() as i32,
                     (pz + angle.sin() * far).floor() as i32,
                 );
-                let Some(y) = self.floor_below(x, py.floor() as i32 + 8, z) else {
+                // (une nageuse : dans l'eau, entre 8 blocs au-dessus et 16 sous le joueur)
+                let spot = if swims {
+                    let top = (py.floor() as i32 + 8).min(crate::world::MAX_Y - 1);
+                    if self.world.is_ready(x >> 4, z >> 4) {
+                        (0..24)
+                            .map(|d| top - d)
+                            .filter(|y| crate::world::World::in_bounds(*y))
+                            .find(|y| self.mob_get(x, *y, z) == water)
+                    } else {
+                        None
+                    }
+                } else {
+                    self.floor_below(x, py.floor() as i32 + 8, z)
+                };
+                let Some(y) = spot else {
                     continue;
                 };
                 let lit = match rule.light {
@@ -10037,7 +10056,14 @@ impl Server {
                             z + self.mob_rng.below(5) as i32 - 2,
                         )
                     };
-                    let Some(gy) = self.floor_below(gx, y + 2, gz) else {
+                    let found = if swims {
+                        (self.world.is_ready(gx >> 4, gz >> 4)
+                            && self.mob_get(gx, y, gz) == water)
+                            .then_some(y)
+                    } else {
+                        self.floor_below(gx, y + 2, gz)
+                    };
+                    let Some(gy) = found else {
                         continue;
                     };
                     let before = self.last_summoned;
