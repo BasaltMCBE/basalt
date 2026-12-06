@@ -5787,6 +5787,68 @@ server.registerEvents(Tout)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un plugin lance son propre événement : les autres l'écoutent tout de suite, par priorité,
+/// le modifient et l'annulent ; le plugin qui l'a lancé l'écoute aussi.
+#[test]
+fn plugins_call_their_own_events() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-evperso-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let boutique = r#"
+local Boutique = {}
+function Boutique:onPlayerChat(event)
+  local ev = server.callEvent("ShopBuyEvent", { player = event:getPlayer(), price = 50, item = "pain" }, true)
+  server.broadcast("achat " .. ev:getPrice() .. " " .. tostring(ev:isCancelled()) .. " " .. ev:getPlayer():getName() .. " " .. ev:get("item"))
+end
+Boutique.priorities = { onShopBuy = "MONITOR" }
+Boutique.handleCancelled = { onShopBuy = true }
+function Boutique:onShopBuy(event)
+  server.broadcast("vu " .. event:getEventName() .. " de " .. event:getSender() .. " a " .. event:getPrice())
+end
+server.registerEvents(Boutique)
+"#;
+    let eco = r#"
+local Eco = {}
+Eco.priorities = { onShopBuy = "LOW" }
+function Eco:onShopBuy(event) event:setPrice(event:getPrice() * 2) end
+server.registerEvents(Eco)
+server.registerEvent("ShopBuyEvent", function(event)
+  if event:getPrice() > 80 then event:cancel() end
+end, EventPriority.HIGH)
+"#;
+    write_plugin(&dir, "boutique", boutique).unwrap();
+    write_plugin(&dir, "eco", eco).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(5);
+    body.extend_from_slice(b"achat");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let (mut bought, mut seen) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(bought && seen) {
+        let (id, body) = c.recv_game(true);
+        bought |= id == 9 && has(&body, b"achat 100 true Steve pain");
+        seen |= id == 9 && has(&body, b"vu ShopBuyEvent de boutique a 100");
+    }
+    assert!(
+        bought,
+        "l'événement de plugin n'est pas modifié ni annulé par l'autre plugin"
+    );
+    assert!(seen, "le plugin qui lance l'événement ne l'entend pas");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Une perle de l'Ender lancée part comme dans le jeu, voile l'objet une seconde, puis amène
 /// son lanceur là où elle tombe, avec le bruit de la téléportation.
 #[test]

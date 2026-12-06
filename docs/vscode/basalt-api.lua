@@ -1560,6 +1560,33 @@ function server.dispatchCommand(ligne) end
 ---@param canal string
 ---@param donnees string
 function server.sendPluginMessage(canal, donnees) end
+--- Événement lancé par un plugin (server.callEvent). Ses champs se lisent avec get<Champ>,
+--- is<Champ>, et se changent avec set<Champ> : `event:getPrice()`, `event:setPrice(60)`.
+---@class CustomEvent: Event
+---@field [string] fun(self: CustomEvent, valeur?: any): any
+local CustomEvent = {}
+--- Valeur d'un champ (un joueur revient en objet Player).
+---@param champ string
+---@return any
+function CustomEvent:get(champ) end
+--- Change un champ (interdit à un écouteur MONITOR).
+---@param champ string
+---@param valeur any
+function CustomEvent:set(champ, valeur) end
+--- Nom du plugin qui a lancé l'événement.
+---@return string
+function CustomEvent:getSender() end
+--- Tous les champs.
+---@return table<string, any>
+function CustomEvent:getFields() end
+--- Lance un événement de plugin (nom en « …Event ») : ses écouteurs, dans tous les plugins,
+--- sont appelés tout de suite par priorité. Rend l'événement tel qu'ils l'ont laissé.
+--- `local ev = server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)`
+---@param nom string
+---@param champs? table<string, any>
+---@param annulable? boolean
+---@return CustomEvent
+function server.callEvent(nom, champs, annulable) end
 ---@return { getCommand: fun(self, nom: string): Command? }
 function server.getCommandMap() end
 ---@return { getPlugin: fun(self, nom: string): table? }

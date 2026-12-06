@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : événements personnalisés, comme sur PocketMine. `server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)` appelle tout de suite les écouteurs de tous les plugins (`onShopBuy`, priorités, annulation, `handleCancelled`) et rend l'événement modifié ; champs lus et changés par `getPrice()` / `setPrice(…)`. Voir « Créer ses propres événements » dans docs/PLUGINS.md.
 - **Corrigé** : autocomplétion des plugins dans VS Code. Le fichier `.luarc.json` (qui pointe l'extension Lua vers `docs/vscode/basalt-api.lua`) est maintenant dans les archives et posé par `get.sh` s'il manque ; la description de l'API gagne une soixantaine de fonctions qui y manquaient (inventaires de menu `server.inventory`, `server.worlds`, difficulté, `Container:first`, `item:equals`…).
 - **Ajouté** : objets incassables. `/unbreakable <joueur> [true|false]` (opérateurs) sur l'objet tenu ; pour les plugins, `item:setUnbreakable(true)`, `item:isUnbreakable()` et l'option `unbreakable` de `server.item`. Un objet incassable ne s'use plus (outils, armes, armures, élytres, bouclier, trident, cisailles…) ; le jeu reçoit « Unbreakable ». La marque reste quand l'objet est teint, renommé ou décrit.
 - **Modifié** (plugins) : `item:getLore()` ne rend plus les lignes que seul Basalt lit (livre, couleur, incassable…), et `setLore` les garde.

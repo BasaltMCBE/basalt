@@ -86,6 +86,11 @@ static CLOCK: OnceLock<Instant> = OnceLock::new();
 // Échéance de l'appel en cours (millisecondes depuis le démarrage) et mémoire du plugin appelé.
 // Propres à chaque fil d'exécution : un plugin ne tourne que sur le fil qui l'a chargé.
 thread_local! {
+    /// Gestionnaire des plugins pendant qu'il les appelle : un plugin peut alors lancer son
+    /// propre événement (`server.callEvent`) chez les autres, tout de suite
+    static HOST: std::cell::Cell<*const PluginManager> = const { std::cell::Cell::new(std::ptr::null()) };
+    /// Événements de plugin imbriqués (un écouteur qui en lance un autre…)
+    static EVENT_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     pub(crate) static DEADLINE_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
     pub(crate) static CURRENT_MEM: std::cell::Cell<*mut MemState> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
@@ -2542,6 +2547,8 @@ pub struct Plugin {
     mem: *mut MemState,
     /// Dépassements de temps constatés ; au-delà de la limite, le plugin n'est plus appelé
     strikes: std::cell::Cell<u32>,
+    /// Le plugin est en train de tourner (un événement de plugin ne le rappelle pas)
+    busy: std::cell::Cell<bool>,
 }
 
 impl Plugin {
@@ -2633,9 +2640,27 @@ impl Plugin {
 
     /// Appelle une fonction Lua référencée ; les erreurs sont journalisées.
     fn call(&self, func: c_int, args: &[LVal]) -> LVal {
-        if self.strikes.get() >= MAX_STRIKES {
-            return LVal::Nil; // plugin désactivé
+        if self.strikes.get() >= MAX_STRIKES || self.busy.get() {
+            return LVal::Nil; // plugin désactivé, ou déjà en train de tourner
         }
+        // (appel imbriqué, depuis l'événement d'un autre plugin : ses limites reviennent après)
+        let outer = (
+            DEADLINE_MS.with(|d| d.get()),
+            CURRENT_MEM.with(|m| m.get()),
+            CURRENT.lock().map(|c| c.clone()).unwrap_or_default(),
+        );
+        self.busy.set(true);
+        let res = self.call_inner(func, args);
+        self.busy.set(false);
+        if !outer.2.is_empty() {
+            DEADLINE_MS.with(|d| d.set(outer.0));
+            CURRENT_MEM.with(|m| m.set(outer.1));
+            set_current(&outer.2);
+        }
+        res
+    }
+
+    fn call_inner(&self, func: c_int, args: &[LVal]) -> LVal {
         unsafe {
             let a = self.api;
             let base = (a.gettop)(self.state);
@@ -2773,6 +2798,45 @@ fn adopt_old_data(root: &Path, data: &Path) {
             );
         }
     }
+}
+
+/// Rend le gestionnaire joignable par `server.callEvent` le temps d'un appel aux plugins.
+struct HostGuard(*const PluginManager);
+
+impl HostGuard {
+    fn enter(host: &PluginManager) -> HostGuard {
+        HostGuard(HOST.with(|h| h.replace(host as *const PluginManager)))
+    }
+}
+
+impl Drop for HostGuard {
+    fn drop(&mut self) {
+        HOST.with(|h| h.set(self.0));
+    }
+}
+
+/// Événements de plugin imbriqués, au plus.
+const MAX_EVENT_DEPTH: u32 = 8;
+
+/// server._callevent(nom, priorité, état JSON) : appelle, chez les autres plugins, les
+/// écouteurs de cet événement de plugin à cette priorité, et rend l'état qu'ils laissent.
+unsafe extern "C" fn l_call_event(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(prio)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server._callevent(nom, priorité, état)");
+    };
+    let state = String::from_utf8_lossy(arg_bytes(c, l, 3)).into_owned();
+    let host = HOST.with(|h| h.get());
+    let depth = EVENT_DEPTH.with(|d| d.get());
+    let out = if host.is_null() || depth >= MAX_EVENT_DEPTH {
+        state
+    } else {
+        EVENT_DEPTH.with(|d| d.set(depth + 1));
+        let out = (*host).fire_at(&format!("{}#{}", name, prio), state);
+        EVENT_DEPTH.with(|d| d.set(depth));
+        out
+    };
+    push_bytes(c, l, out.as_bytes())
 }
 
 impl PluginManager {
@@ -3034,10 +3098,11 @@ impl PluginManager {
                 ctx,
                 mem,
                 strikes: std::cell::Cell::new(0),
+                busy: std::cell::Cell::new(false),
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 54] = [
+            let funcs: [(&str, CFn); 55] = [
                 ("_tileinit\0", l_tileinit),
                 ("_inv\0", l_inv),
                 ("_invset\0", l_invset),
@@ -3083,6 +3148,7 @@ impl PluginManager {
                 ("_asyncsize\0", l_async_size),
                 ("_http\0", l_http),
                 ("_jsondecode\0", l_json_decode),
+                ("_callevent\0", l_call_event),
                 ("_bans\0", l_bans),
                 ("_every\0", l_every),
                 ("setMotd\0", l_set_motd),
@@ -3233,6 +3299,7 @@ impl PluginManager {
 
     /// Appelle tous les gestionnaires d'un événement et renvoie leurs résultats.
     pub fn dispatch(&mut self, event: &str, args: &[LVal]) -> Vec<LVal> {
+        let _host = HostGuard::enter(self);
         let mut out = Vec::new();
         for p in &self.plugins {
             for f in p.handlers(event) {
@@ -3246,6 +3313,7 @@ impl PluginManager {
     /// chargement des plugins, reçoit l'état laissé par le précédent (JSON) et renvoie l'état
     /// modifié. Renvoie l'état final, ou None si personne n'écoute.
     pub fn fire(&mut self, event: &str, state: &str) -> Option<String> {
+        let _host = HostGuard::enter(self);
         let mut current = state.to_string();
         let mut heard = false;
         for prio in PRIORITIES {
@@ -3273,6 +3341,29 @@ impl PluginManager {
         }
     }
 
+    /// Un événement de plugin, à une priorité : chaque écouteur des plugins qui ne tournent pas
+    /// déjà reçoit l'état laissé par le précédent. Rend l'état final.
+    fn fire_at(&self, key: &str, state: String) -> String {
+        let mut current = state;
+        for p in &self.plugins {
+            if p.busy.get() {
+                continue;
+            }
+            for f in p.handlers(key) {
+                let arg = match crate::json::parse(&current) {
+                    Ok(v) => LVal::from_json(&v),
+                    Err(_) => return current,
+                };
+                if let LVal::Str(next) = p.call(f, &[arg]) {
+                    if next.len() <= 1 << 20 && crate::json::parse(&next).is_ok() {
+                        current = next;
+                    }
+                }
+            }
+        }
+        current
+    }
+
     /// Événements écoutés (sans la priorité), pour ne pas déranger les plugins pour rien.
     pub fn listening(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -3288,6 +3379,7 @@ impl PluginManager {
 
     /// Exécute les minuteries arrivées à échéance.
     pub fn run_timers(&mut self, tick: u64) {
+        let _host = HostGuard::enter(self);
         for p in &self.plugins {
             // Les réponses des bases de données arrivées depuis le dernier tick : leurs
             // coroutines reprennent
@@ -3339,6 +3431,7 @@ impl PluginManager {
 
     /// Lance la commande d'un plugin ; `sender` est le joueur, ou None pour la console.
     pub fn run_command_as(&mut self, name: &str, args: &[&str], sender: Option<&str>) -> bool {
+        let _host = HostGuard::enter(self);
         for p in &self.plugins {
             let found = unsafe { (*p.ctx).commands.iter().find(|c| c.0 == name).map(|c| c.2) };
             if let Some(f) = found {
