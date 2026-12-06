@@ -88,6 +88,22 @@ impl Server {
         true
     }
 
+    /// Carte agrandie (table de cartographie ou établi) : `fresh` montre ce qui entoure
+    /// `old` à l'échelle suivante.
+    pub(super) fn zoom_map(&mut self, addr: &SocketAddr, old: i64, fresh: i64) {
+        let Some(info) = self.maps.get(&old).copied() else {
+            return;
+        };
+        let scale = (info.scale + 1).min(4);
+        let info = MapInfo {
+            centre: map_centre(info.centre.0, info.centre.1, scale),
+            scale,
+        };
+        self.maps.insert(fresh, info);
+        self.maps_dirty = true;
+        self.send_map(addr, fresh);
+    }
+
     /// Le dessin d'une carte, d'après les chunks en mémoire (rien d'inconnu n'est généré) :
     /// un pixel tous les 2^échelle blocs, ombré selon la pente vers le nord.
     pub(super) fn draw_map(&self, centre: (i32, i32), scale: u8) -> Vec<u32> {

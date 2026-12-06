@@ -1287,8 +1287,12 @@ Tables connues : `village`, `desert_pyramid`, `jungle_temple`, `mineshaft`,
 `shipwreck_treasure`, `shipwreck_map`, `ocean_ruin`, `igloo`, `ruined_portal`,
 `woodland_mansion`, `nether_fortress`, `bastion_other`, `bastion_bridge`,
 `bastion_hoglin_stable`, `bastion_treasure`, `stronghold_corridor`, `stronghold_crossing`,
-`stronghold_library`, `end_city`, `buried_treasure`, `dungeon`. Annulé, le coffre reste
-vide. Un générateur de plugin donne un butin à ses coffres avec `s:loot` (voir
+`stronghold_library`, `end_city`, `buried_treasure`, `dungeon` ; et, hors des coffres,
+l'objet d'un bloc suspect dégagé au pinceau (`archaeology_desert_pyramid`,
+`archaeology_desert_well`, `archaeology_ocean_ruin_cold`, `archaeology_ocean_ruin_warm`,
+`archaeology_trail_ruins_common`, `archaeology_trail_ruins_rare`) et le butin d'un
+coffre-fort ouvert d'une clé (`trial_vault`, `trial_vault_ominous`). Annulé, le coffre reste
+vide (le bloc suspect, le coffre-fort ne rendent rien). Un générateur de plugin donne un butin à ses coffres avec `s:loot` (voir
 [Structures](#structures)).
 
 ## Échanges des villageois

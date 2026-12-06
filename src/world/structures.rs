@@ -60,11 +60,22 @@ pub enum Loot {
     BuriedTreasure,
     /// Coffres des donjons
     Dungeon,
+    /// Sable et gravier suspects, au pinceau : un seul objet tiré (pyramide du désert, puits
+    /// du désert, ruines océaniques froides et chaudes, ruines de piste communes et rares)
+    ArchaeologyDesertPyramid,
+    ArchaeologyDesertWell,
+    ArchaeologyOceanRuinCold,
+    ArchaeologyOceanRuinWarm,
+    ArchaeologyTrailCommon,
+    ArchaeologyTrailRare,
+    /// Coffres-forts des chambres des épreuves (ouverts d'une clé), et sinistres (clé sinistre)
+    TrialVault,
+    TrialVaultOminous,
 }
 
 impl Loot {
     /// Toutes les sortes de butin, avec le nom que voient les plugins (`LootGenerateEvent`).
-    pub const ALL: [(Loot, &'static str); 26] = [
+    pub const ALL: [(Loot, &'static str); 34] = [
         (Loot::Village, "village"),
         (Loot::DesertPyramid, "desert_pyramid"),
         (Loot::JungleTemple, "jungle_temple"),
@@ -91,7 +102,33 @@ impl Loot {
         (Loot::EndCity, "end_city"),
         (Loot::BuriedTreasure, "buried_treasure"),
         (Loot::Dungeon, "dungeon"),
+        (Loot::ArchaeologyDesertPyramid, "archaeology_desert_pyramid"),
+        (Loot::ArchaeologyDesertWell, "archaeology_desert_well"),
+        (
+            Loot::ArchaeologyOceanRuinCold,
+            "archaeology_ocean_ruin_cold",
+        ),
+        (
+            Loot::ArchaeologyOceanRuinWarm,
+            "archaeology_ocean_ruin_warm",
+        ),
+        (
+            Loot::ArchaeologyTrailCommon,
+            "archaeology_trail_ruins_common",
+        ),
+        (Loot::ArchaeologyTrailRare, "archaeology_trail_ruins_rare"),
+        (Loot::TrialVault, "trial_vault"),
+        (Loot::TrialVaultOminous, "trial_vault_ominous"),
     ];
+
+    /// Le nom de ce butin (« desert_pyramid »).
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(l, _)| *l == self)
+            .map(|(_, n)| *n)
+            .unwrap_or("?")
+    }
 
     /// Le butin d'après son nom (« desert_pyramid »).
     pub fn from_name(name: &str) -> Option<Loot> {
@@ -6042,6 +6079,160 @@ pub fn locate_biome(v: &Vanilla, biome: B, x: i32, z: i32) -> Option<(i32, i32, 
 /// Objets possibles : (nom, minimum, maximum, poids).
 fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
     match kind {
+        // Archéologie (tables du jeu) : un objet par bloc
+        Loot::ArchaeologyDesertPyramid => (
+            &[
+                ("archer_pottery_sherd", 1, 1, 1),
+                ("miner_pottery_sherd", 1, 1, 1),
+                ("prize_pottery_sherd", 1, 1, 1),
+                ("skull_pottery_sherd", 1, 1, 1),
+                ("diamond", 1, 1, 1),
+                ("tnt", 1, 1, 1),
+                ("gunpowder", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyDesertWell => (
+            &[
+                ("arms_up_pottery_sherd", 1, 1, 2),
+                ("brewer_pottery_sherd", 1, 1, 2),
+                ("brick", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+                ("stick", 1, 1, 1),
+                ("suspicious_stew", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinCold => (
+            &[
+                ("blade_pottery_sherd", 1, 1, 1),
+                ("explorer_pottery_sherd", 1, 1, 1),
+                ("mourner_pottery_sherd", 1, 1, 1),
+                ("plenty_pottery_sherd", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinWarm => (
+            &[
+                ("angler_pottery_sherd", 1, 1, 1),
+                ("shelter_pottery_sherd", 1, 1, 1),
+                ("snort_pottery_sherd", 1, 1, 1),
+                ("sniffer_egg", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailCommon => (
+            &[
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("clay_ball", 1, 1, 2),
+                ("brick", 1, 1, 2),
+                ("yellow_dye", 1, 1, 2),
+                ("blue_dye", 1, 1, 2),
+                ("light_blue_dye", 1, 1, 2),
+                ("white_dye", 1, 1, 2),
+                ("orange_dye", 1, 1, 2),
+                ("red_candle", 1, 1, 2),
+                ("green_candle", 1, 1, 2),
+                ("purple_candle", 1, 1, 2),
+                ("brown_candle", 1, 1, 2),
+                ("magenta_stained_glass_pane", 1, 1, 1),
+                ("pink_stained_glass_pane", 1, 1, 1),
+                ("blue_stained_glass_pane", 1, 1, 1),
+                ("light_blue_stained_glass_pane", 1, 1, 1),
+                ("red_stained_glass_pane", 1, 1, 1),
+                ("yellow_stained_glass_pane", 1, 1, 1),
+                ("purple_stained_glass_pane", 1, 1, 1),
+                ("spruce_hanging_sign", 1, 1, 1),
+                ("oak_hanging_sign", 1, 1, 1),
+                ("gold_nugget", 1, 1, 1),
+                ("coal", 1, 1, 1),
+                ("wheat_seeds", 1, 1, 1),
+                ("beetroot_seeds", 1, 1, 1),
+                ("deadbush", 1, 1, 1),
+                ("flower_pot", 1, 1, 1),
+                ("string", 1, 1, 1),
+                ("lead", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailRare => (
+            &[
+                ("burn_pottery_sherd", 1, 1, 1),
+                ("danger_pottery_sherd", 1, 1, 1),
+                ("friend_pottery_sherd", 1, 1, 1),
+                ("heart_pottery_sherd", 1, 1, 1),
+                ("heartbreak_pottery_sherd", 1, 1, 1),
+                ("howl_pottery_sherd", 1, 1, 1),
+                ("sheaf_pottery_sherd", 1, 1, 1),
+                ("wayfinder_armor_trim_smithing_template", 1, 1, 1),
+                ("raiser_armor_trim_smithing_template", 1, 1, 1),
+                ("shaper_armor_trim_smithing_template", 1, 1, 1),
+                ("host_armor_trim_smithing_template", 1, 1, 1),
+                ("music_disc_relic", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        // Coffres-forts : ce que donne une clé (deux à quatre tirages)
+        Loot::TrialVault => (
+            &[
+                ("emerald", 2, 4, 5),
+                ("arrow", 2, 8, 4),
+                ("iron_ingot", 1, 2, 3),
+                ("wind_charge", 1, 3, 4),
+                ("honey_bottle", 1, 2, 3),
+                ("ominous_bottle", 1, 1, 2),
+                ("diamond", 1, 2, 1),
+                ("shield", 1, 1, 2),
+                ("bow", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("iron_axe", 1, 1, 2),
+                ("iron_chestplate", 1, 1, 2),
+                ("golden_carrot", 1, 1, 2),
+                ("golden_apple", 1, 1, 1),
+                ("diamond_chestplate", 1, 1, 1),
+                ("diamond_axe", 1, 1, 1),
+                ("bolt_armor_trim_smithing_template", 1, 1, 1),
+                ("guster_pottery_sherd", 1, 1, 1),
+                ("scrape_pottery_sherd", 1, 1, 1),
+                ("music_disc_precipice", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
+        Loot::TrialVaultOminous => (
+            &[
+                ("emerald", 4, 10, 5),
+                ("wind_charge", 4, 12, 4),
+                ("diamond", 2, 3, 3),
+                ("emerald_block", 1, 1, 2),
+                ("iron_block", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("golden_apple", 1, 1, 2),
+                ("diamond_axe", 1, 1, 2),
+                ("diamond_chestplate", 1, 1, 2),
+                ("diamond_block", 1, 1, 1),
+                ("enchanted_golden_apple", 1, 1, 1),
+                ("flow_armor_trim_smithing_template", 1, 1, 1),
+                ("flow_banner_pattern", 1, 1, 1),
+                ("music_disc_creator", 1, 1, 1),
+                ("heavy_core", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
         Loot::Village => (
             &[
                 ("bread", 1, 4, 15),

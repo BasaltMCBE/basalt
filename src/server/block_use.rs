@@ -318,6 +318,7 @@ impl Server {
             }
             "respawn_anchor" => self.use_respawn_anchor(addr, pos, state, &held, survival),
             "lodestone" => self.use_lodestone(addr, pos, &held, stack, survival),
+            "vault" => self.use_vault(addr, pos, state, &held, survival),
             "lectern" => self.put_book_on_lectern(addr, pos, &held, stack, survival),
             "frame" | "glow_frame" if !self.world.structure_frame(pos) => {
                 self.use_item_frame(addr, pos, short == "glow_frame", stack, survival)

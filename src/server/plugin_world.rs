@@ -825,6 +825,19 @@ impl Server {
 // ---- Butin des coffres de structure --------------------------------------------------------
 
 impl Server {
+    /// Les objets tirés d'une table de butin : (case, nom, nombre, variante).
+    pub(super) fn loot_lines(
+        &self,
+        loot: crate::world::structures::Loot,
+        seed: u64,
+        pos: (i32, i32, i32),
+    ) -> Vec<(usize, String, u8, u16)> {
+        crate::world::structures::loot(loot, seed, pos)
+            .into_iter()
+            .map(|(slot, name, count)| (slot, name.to_string(), count, 0))
+            .collect()
+    }
+
     /// LootGenerateEvent : le butin d'un coffre de structure, ouvert pour la première fois.
     pub(super) fn loot_event(
         &mut self,

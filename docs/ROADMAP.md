@@ -102,7 +102,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Écrans de la balise (et ses effets), de la table de cartographie (cartes) et du crafter
 - [x] Magnétite (boussole de magnétite)
 - [x] Générateurs d'épreuves (vagues de créatures, récompenses)
-- [ ] Coffres-forts (vault), sable et gravier suspects au pinceau
+- [x] Coffres-forts (vault) ouverts d'une clé des épreuves, sable et gravier suspects au pinceau
 
 ## 5. Joueur
 
@@ -137,7 +137,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Livre et plume, fusées tirées du sol, balise, crafter, teinture du cuir, cartes (échelle 1:1)
 - [x] Table de cartographie (agrandir, copier, verrouiller, renommer), wagonnets à coffre, à entonnoir, à TNT, rail détecteur
 - [x] Sac (64 parts, vidé d'un clic dans le vide, sac dans un sac)
-- [x] Copie d'un livre écrit et d'une carte à l'établi
+- [x] Copie d'un livre écrit et d'une carte à l'établi, carte agrandie à l'établi (huit papiers)
 - [x] Arc
 - [x] Arbalète (charge rapide, tir multiple)
 - [x] Bouclier : fabrication, bannière, enchantements, seconde main
