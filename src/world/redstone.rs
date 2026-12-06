@@ -208,6 +208,15 @@ pub enum Action {
     },
     /// Le courant reçu par un bloc de plugin a changé : (position, puissance, avant)
     PluginPower(Pos, u8, u8),
+    /// Un piston va sortir (`extend`) ou rentrer, en déplaçant ces blocs (`moved`, avant le
+    /// mouvement) : il attend l'accord des plugins (voir `ask_pistons`)
+    PistonAsk {
+        pos: Pos,
+        face: usize,
+        sticky: bool,
+        extend: bool,
+        moved: Vec<Pos>,
+    },
 }
 
 /// Le moteur de redstone d'un monde.
@@ -237,6 +246,10 @@ pub struct Redstone {
     burnt: HashMap<Pos, u64>,
     /// Plaques enfoncées : dernière fois qu'elles portaient quelque chose
     pressed: HashMap<Pos, u64>,
+    /// Vrai quand un plugin écoute les pistons : au lieu de bouger, un piston demande
+    /// (`Action::PistonAsk`), et le serveur le fait bouger avec `perform_piston` si aucun
+    /// écouteur ne l'annule
+    pub ask_pistons: bool,
     /// Comparateurs connus, relus de temps en temps (contenu des coffres derrière eux)
     comparators: HashSet<Pos>,
     /// Cibles touchées : (signal, fin)
@@ -269,6 +282,7 @@ impl Redstone {
             torch_flips: HashMap::new(),
             burnt: HashMap::new(),
             pressed: HashMap::new(),
+            ask_pistons: false,
             comparators: HashSet::new(),
             targets: HashMap::new(),
             viewers: HashMap::new(),
@@ -1422,10 +1436,77 @@ impl Redstone {
         let extended =
             self.info(data, fs).kind == Kind::Head && piston_facing(data, fs) == Some(face);
         let want = self.receives(w, data, p, Some(face));
+        if self.ask_pistons && want != extended {
+            // (un piston bloqué ne demande rien : il ne bougera pas de toute façon)
+            let moved = if want {
+                match self.push_line(w, data, p, face) {
+                    Some(line) => line,
+                    None => return,
+                }
+            } else {
+                let next = step(front, face);
+                let s = w.get(next.0, next.1, next.2);
+                if sticky && s != self.air && self.movable(w, data, next) == Some(false) {
+                    vec![next]
+                } else {
+                    Vec::new()
+                }
+            };
+            self.actions.push(Action::PistonAsk {
+                pos: p,
+                face,
+                sticky,
+                extend: want,
+                moved,
+            });
+            return;
+        }
         if want && !extended {
             self.extend(w, data, now, p, face, sticky);
         } else if !want && extended {
             self.retract(w, data, now, p, face, sticky);
+        }
+    }
+
+    /// Fait bouger un piston qui avait demandé (`Action::PistonAsk`) et que les plugins ont
+    /// laissé faire. Il revoit son courant : s'il a changé entre-temps, il ne bouge pas.
+    /// Renvoie, comme `tick`, les blocs changés et les actions.
+    pub fn perform_piston(
+        &mut self,
+        w: &mut World,
+        data: &GameData,
+        now: u64,
+        p: Pos,
+    ) -> (Vec<(i32, i32, i32, u32)>, Vec<Action>) {
+        let s = w.get(p.0, p.1, p.2);
+        if let Kind::Piston(sticky) = self.info(data, s).kind {
+            let ask = std::mem::replace(&mut self.ask_pistons, false);
+            self.piston(w, data, now, p, s, sticky);
+            self.ask_pistons = ask;
+        }
+        (
+            std::mem::take(&mut self.changed),
+            std::mem::take(&mut self.actions),
+        )
+    }
+
+    /// Blocs qu'un piston pousserait en sortant, du plus proche au plus loin ; `None` s'il
+    /// est bloqué (bloc immobile, ou plus de `PUSH_LIMIT` blocs).
+    fn push_line(&self, w: &World, data: &GameData, p: Pos, face: usize) -> Option<Vec<Pos>> {
+        let mut line = Vec::new();
+        let mut cur = step(p, face);
+        loop {
+            match self.movable(w, data, cur) {
+                None => return None,
+                Some(true) => return Some(line),
+                Some(false) => {
+                    if line.len() >= PUSH_LIMIT {
+                        return None;
+                    }
+                    line.push(cur);
+                    cur = step(cur, face);
+                }
+            }
         }
     }
 
@@ -1488,22 +1569,10 @@ impl Redstone {
         face: usize,
         sticky: bool,
     ) {
-        let mut line = Vec::new();
-        let mut cur = step(p, face);
-        loop {
-            match self.movable(w, data, cur) {
-                None => return,
-                Some(true) => break,
-                Some(false) => {
-                    if line.len() >= PUSH_LIMIT {
-                        return;
-                    }
-                    line.push(cur);
-                    cur = step(cur, face);
-                }
-            }
-        }
-        // `cur` : air ou bloc fragile, qui disparaît
+        let Some(line) = self.push_line(w, data, p, face) else {
+            return;
+        };
+        // le bloc après la rangée : air ou bloc fragile, qui disparaît
         for q in line.iter().rev() {
             let s = w.get(q.0, q.1, q.2);
             self.set(w, data, now, step(*q, face), s);
@@ -2581,6 +2650,81 @@ mod tests {
             "minecraft:redstone_block",
         );
         assert_eq!(name(&w, &d, (1, Y, 0)), "oak_planks");
+    }
+
+    /// Quand un plugin écoute les pistons, le piston demande avant de bouger (avec les blocs
+    /// qu'il déplace) et ne bouge qu'avec `perform_piston` : un plugin de zones peut refuser.
+    #[test]
+    fn a_piston_asks_before_moving_when_plugins_listen() {
+        let Some((mut w, mut r, d)) = setup() else {
+            return;
+        };
+        let mut t = 0;
+        r.ask_pistons = true;
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (0, Y, 0),
+            "minecraft:sticky_piston[facing_direction=4]",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (1, Y, 0),
+            "minecraft:oak_planks",
+        );
+        put(
+            &mut w,
+            &mut r,
+            &d,
+            &mut t,
+            (2, Y, 0),
+            "minecraft:cobblestone",
+        );
+        let s = st(&d, "minecraft:redstone_block");
+        w.set(-1, Y, 0, s);
+        r.block_changed((-1, Y, 0));
+        let actions = run(&mut w, &mut r, &d, &mut t, 1);
+        let asked: Vec<&Action> = actions
+            .iter()
+            .filter(|a| matches!(a, Action::PistonAsk { .. }))
+            .collect();
+        assert_eq!(
+            asked,
+            [&Action::PistonAsk {
+                pos: (0, Y, 0),
+                face: 5,
+                sticky: true,
+                extend: true,
+                moved: vec![(1, Y, 0), (2, Y, 0)],
+            }]
+        );
+        // Refusé (rien n'est fait) : le piston reste rentré
+        assert_eq!(name(&w, &d, (1, Y, 0)), "oak_planks");
+        // Accordé : il sort
+        let (changed, actions) = r.perform_piston(&mut w, &d, t, (0, Y, 0));
+        assert!(!changed.is_empty());
+        assert!(actions
+            .iter()
+            .any(|a| matches!(a, Action::Piston { extended: true, .. })));
+        assert_eq!(name(&w, &d, (1, Y, 0)), "sticky_piston_arm_collision");
+        assert_eq!(name(&w, &d, (3, Y, 0)), "cobblestone");
+        // En rentrant, le piston collant annonce le bloc qu'il ramène
+        w.set(-1, Y, 0, w.air);
+        r.block_changed((-1, Y, 0));
+        let actions = run(&mut w, &mut r, &d, &mut t, 1);
+        assert!(actions.contains(&Action::PistonAsk {
+            pos: (0, Y, 0),
+            face: 5,
+            sticky: true,
+            extend: false,
+            moved: vec![(2, Y, 0)],
+        }));
+        assert_eq!(name(&w, &d, (1, Y, 0)), "sticky_piston_arm_collision");
     }
 
     #[test]

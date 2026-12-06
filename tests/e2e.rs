@@ -1471,6 +1471,52 @@ end)
 }
 
 #[test]
+fn a_cancelled_move_sends_the_player_back_and_blocks_know_their_world() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-zone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deplacements-libres"), "").unwrap();
+    write_plugin(
+        &dir,
+        "zone",
+        r#"
+local Zone = {}
+function Zone:onPlayerMove(event)
+  local x = event:getTo()
+  if x > 100 then
+    event:cancel()
+    local bloc = server.getWorld():getBlock(0, -61, 0)
+    event:getPlayer():sendMessage("refus " .. bloc:getWorldName() .. " " .. bloc:getWorld():getName())
+  end
+end
+server.registerEvents(Zone)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(200.5, 0.5);
+    // Le serveur le renvoie d'où il venait (MovePlayer), et le bloc connaît son monde
+    let mut seen = false;
+    for _ in 0..30 {
+        if String::from_utf8_lossy(&steve.wait_for(9)).contains("refus world world") {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "message du plugin jamais reçu");
+    // (le message part avant la téléportation, appliquée après l'écouteur)
+    let back = steve.wait_for(0x13);
+    let x = f32::from_le_bytes([back[1], back[2], back[3], back[4]]);
+    assert!(x < 2.0, "renvoyé en x = {}", x);
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_plugin_inventory_opens_reports_clicks_and_gives_nothing() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-menu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -9326,4 +9372,74 @@ fn rcon_runs_commands_and_query_lists_players() {
     assert!(saved.join("world").is_dir(), "{:?}", saved);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
+}
+
+/// Les pistons demandent aux plugins avant de bouger : annulé, le piston ne pousse rien.
+#[test]
+fn a_plugin_can_stop_a_piston_before_it_moves() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-piston-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "garde",
+        r#"
+local permis = false
+local G = {}
+function G:onBlockPistonExtend(e)
+  local noms = {}
+  for _, b in ipairs(e:getBlocks()) do noms[#noms + 1] = b:getName() .. "@" .. b:getX() end
+  local dx = e:getDirection()
+  server.broadcast("piston " .. table.concat(noms, ",") .. " vers " .. dx .. " " .. e:getBlock():getWorldName())
+  if not permis then e:cancel() end
+end
+server.registerEvents(G)
+server.command("permettre", "", function() permis = true end)
+server.command("poser", "", function(a) server.getWorld():setBlock(tonumber(a[1]), tonumber(a[2]), tonumber(a[3]), a[4]) end)
+server.command("lire", "", function(a) server.broadcast("bloc " .. server.getWorld():getBlock(tonumber(a[1]), tonumber(a[2]), tonumber(a[3])):getName()) end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+        // (8 commandes au plus par 5 secondes et par joueur)
+        std::thread::sleep(Duration::from_millis(650));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let mut steve = Client::join(addr, "Steve");
+    // Piston dont la tête regarde l'est, une pierre devant lui
+    command(
+        &mut steve,
+        "/poser 3 -60 0 minecraft:piston[facing_direction=4]",
+    );
+    command(&mut steve, "/poser 4 -60 0 minecraft:stone");
+    command(&mut steve, "/poser 2 -60 0 minecraft:redstone_block");
+    expect_text(&mut steve, "piston minecraft:stone@4 vers 1 world");
+    command(&mut steve, "/lire 4 -60 0");
+    expect_text(&mut steve, "bloc minecraft:stone");
+    // Permis : au courant suivant, il pousse la pierre
+    command(&mut steve, "/permettre");
+    command(&mut steve, "/poser 2 -60 0 minecraft:air");
+    command(&mut steve, "/poser 2 -60 0 minecraft:redstone_block");
+    command(&mut steve, "/lire 4 -60 0");
+    expect_text(&mut steve, "bloc minecraft:piston_arm_collision");
+    command(&mut steve, "/lire 5 -60 0");
+    expect_text(&mut steve, "bloc minecraft:stone");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

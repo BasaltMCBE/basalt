@@ -136,6 +136,10 @@ function Block:getY() end
 function Block:getZ() end
 ---@return integer x, integer y, integer z
 function Block:getPosition() end
+---@return string nom du monde du bloc ("world", "lobby"…)
+function Block:getWorldName() end
+---@return World monde du bloc
+function Block:getWorld() end
 
 ---@class Item
 ---@field name string nom complet de l'objet
@@ -698,6 +702,10 @@ function Creature:isCustom() end
 function Creature:isBaby() end
 ---@return number x, number y, number z
 function Creature:getPosition() end
+---@return string nom du monde de la créature
+function Creature:getWorldName() end
+---@return World monde de la créature
+function Creature:getWorld() end
 ---@return number
 function Creature:getHealth() end
 ---@return number

@@ -2521,6 +2521,8 @@ impl Server {
         let packet = match self.clients.get_mut(addr) {
             Some(c) => {
                 c.pos = pos;
+                // (le prochain PlayerMoveEvent part d'ici, pas d'avant la téléportation)
+                c.event_pos = Some((pos.0, pos.1 - EYE, pos.2));
                 c.move_budget = SPEED_CREATIVE * 2.0;
                 c.fly_score = 0.0;
                 c.fly_safe = None;
@@ -6789,6 +6791,7 @@ impl Server {
             ("x".into(), Json::Num(pos.0 as f64)),
             ("y".into(), Json::Num(pos.1 as f64)),
             ("z".into(), Json::Num(pos.2 as f64)),
+            ("world".into(), Json::Str(self.realm.clone())),
         ])
     }
 
@@ -15607,6 +15610,12 @@ impl Server {
                             );
                         }
                     }
+                    // (position des pieds avant ce mouvement : point de départ du premier
+                    // PlayerMoveEvent, où le renvoyer si un plugin l'annule)
+                    let before = self
+                        .clients
+                        .get(&addr)
+                        .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2));
                     if let Some(input) = parsed {
                         let _t = timings::scope("Mouvement — déplacement (contrôle, chute)");
                         self.on_move(&addr, input);
@@ -15625,7 +15634,7 @@ impl Server {
                                     feet.1.floor() as i32,
                                     feet.2.floor() as i32,
                                 );
-                                let from = c.event_pos;
+                                let from = c.event_pos.or(before);
                                 (from.map(|f| {
                                     (f.0.floor() as i32, f.1.floor() as i32, f.2.floor() as i32)
                                 }) != Some(block))
@@ -15642,7 +15651,7 @@ impl Server {
                                     ("z".into(), Json::Num(p.2 as f64)),
                                 ])
                             };
-                            self.fire(
+                            let out = self.fire(
                                 "PlayerMoveEvent",
                                 vec![
                                     ("player", self.name_json(&addr)),
@@ -15650,6 +15659,14 @@ impl Server {
                                     ("to", at(to)),
                                 ],
                             );
+                            // Annulé (entrée interdite dans une zone, par exemple) : le joueur
+                            // revient là d'où il venait, comme sur PocketMine
+                            if cancelled(&out) {
+                                if let Some(c) = self.clients.get_mut(&addr) {
+                                    c.event_pos = Some(from);
+                                }
+                                self.teleport(&addr, (from.0, from.1 + EYE, from.2));
+                            }
                         }
                     }
                     if self.cfg.debug {

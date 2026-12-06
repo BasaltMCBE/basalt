@@ -302,7 +302,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `InventoryOpenEvent` | oui (le conteneur ne s'ouvre pas) | `getPlayer()`, `getBlock()`, `getInventoryType()` (`"Chest"`, `"Furnace"`, `"EnderChest"`…), `getInventory()`, `getTile()` | — |
 | `InventoryCloseEvent` | non | mêmes lectures, à la fermeture | — |
 | `BlockRedstoneEvent` | non | `getBlock()`, `getPower()`, `getOldPower()` — le courant allume ou éteint un bloc (lampe, porte, torche, répéteur…), ou change la puissance reçue par un bloc de plugin | — |
-| `BlockPistonExtendEvent`, `BlockPistonRetractEvent` | non | `getBlock()` (le piston), `getFace()` (direction, 0 à 5), `getSticky()` | — |
+| `BlockPistonExtendEvent`, `BlockPistonRetractEvent` | oui (le piston ne bouge pas) | `getBlock()` (le piston), `getFace()` (0 bas, 1 haut, 2 nord, 3 sud, 4 ouest, 5 est), `getSticky()`, `getBlocks()` (les blocs qu'il va déplacer, à leur place avant le mouvement), `getDirection()` (`dx, dy, dz` : le sens où ils vont) — envoyé avant le mouvement | — |
 | `BlockUpdateEvent` | non | `getBlock()`, `getCause()` (`"random"` : tick aléatoire d'un bloc de plugin ; `"scheduled"` : après `monde:scheduleBlockUpdate`) | — |
 | `EntityExplodeEvent` | oui (aucun bloc ne saute) | `getPosition()`, `getCause()`, `getBlockList()` | `setBlockList(blocs)` |
 | `BlockBurnEvent` | oui (le bloc ne brûle pas) | `getBlock()`, `getSource()` (le feu) | — |
@@ -319,7 +319,9 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `ProjectileHitEvent`, `ExplosionEvent` | voir [Tirer un projectile](#tirer-un-projectile-depuis-un-plugin) | | `setPower(n)` |
 
 `getBlock()` renvoie un bloc : `bloc:getName()` (`"minecraft:stone"`), `bloc:getX()`,
-`getY()`, `getZ()`, `getPosition()`. `getItem()` et `getDrops()` renvoient des tables
+`getY()`, `getZ()`, `getPosition()`, et son monde : `bloc:getWorldName()` (`"world"`, `"lobby"`)
+ou `bloc:getWorld()` (l'objet monde). Un plugin de protection sait ainsi dans quel monde un
+bloc est cassé, brûle ou saute, même quand aucun joueur n'y est pour rien. `getItem()` et `getDrops()` renvoient des tables
 `{ name = "minecraft:stone", count = 3 }`. Les causes de dégâts sont dans
 `EntityDamageEvent.CAUSE_FALL`, `CAUSE_VOID`, `CAUSE_ENTITY_ATTACK`, `CAUSE_SUICIDE`
 (`/kill`), `CAUSE_CUSTOM` (vie changée par un plugin), `CAUSE_STARVATION` (faim),
@@ -554,7 +556,7 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
 | `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
 
-| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc |
+| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas |
 
 **Un plugin comme une classe (à la façon de PocketMine).** Le fichier principal peut rendre
 une classe héritée de `PluginBase` ; Basalt en crée l'objet et appelle `onLoad`, puis
@@ -1348,6 +1350,11 @@ server.registerEvents(Monde)
 - `BlockRedstoneEvent` part quand un bloc change d'état sous le courant (lampe, porte,
   trappe, torche, répéteur, comparateur, rail…), 256 fois au plus par tick ; le fil de
   redstone lui-même n'en envoie pas.
+- `BlockPistonExtendEvent` et `BlockPistonRetractEvent` partent **avant** que le piston
+  bouge : annulés, il reste tel quel (un plugin de zones empêche ainsi un piston du dehors de
+  pousser ou de tirer des blocs dans une zone protégée). Chaque bloc de `getBlocks()` arrive
+  en `x + dx, y + dy, z + dz` (`getDirection()`) ; un piston qui sort occupe aussi la case
+  devant lui.
 - `BlockSpreadEvent` vaut pour le feu qui gagne un bloc et pour l'eau et la lave qui
   coulent ; `BlockBurnEvent` pour un bloc que le feu détruit.
 - `EntityExplodeEvent` donne les blocs qui vont sauter : `setBlockList` en retire ou en
@@ -2271,7 +2278,7 @@ Deux événements suivent les projectiles et les explosions :
 | Événement | Annulable | Méthodes | Modifiable |
 |---|---|---|---|
 | `ProjectileHitEvent` | oui (il disparaît sans blesser ni exploser) | `getProjectile()`, `getX()`, `getY()`, `getZ()`, `getTarget()` (`"block"`, `"player"`, `"creature"`), `getPlayer()`, `getEntity()` | — |
-| `ExplosionEvent` | oui (rien n'explose) | `getX()`, `getY()`, `getZ()`, `getPower()` | `setPower(n)` |
+| `ExplosionEvent` | oui (rien n'explose) | `getX()`, `getY()`, `getZ()`, `getPower()`, `getWorld()` (nom du monde) — toute explosion : TNT, creeper, boule de feu, lit ou ancre qui saute | `setPower(n)` |
 
 ```lua
 -- Une baguette : clic avec un bâton, une boule de feu part là où on regarde
@@ -2449,6 +2456,7 @@ Trois événements concernent toutes les créatures, celles du jeu comme celles 
 | `isCustom()` | vrai si elle vient d'un plugin |
 | `isBaby()` | vrai pour un petit |
 | `getPosition()` | `x, y, z` |
+| `getWorldName()`, `getWorld()` | le nom de son monde, l'objet monde |
 | `getHealth()`, `getMaxHealth()` | sa vie, au moment de l'événement |
 | `getNameTag()` | le nom affiché au-dessus d'elle |
 | `getId()` | son numéro, le temps qu'elle existe |

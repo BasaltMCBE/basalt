@@ -1941,6 +1941,7 @@ impl Server {
                     ("y", Json::Num(at.1 as f64)),
                     ("z", Json::Num(at.2 as f64)),
                     ("power", Json::Num(power as f64)),
+                    ("world", Json::Str(self.realm.clone())),
                 ],
             );
             if cancelled(&out) {
