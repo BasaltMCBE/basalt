@@ -315,7 +315,8 @@ impl Skin {
         // nouvelle rangée au besoin. Trois pièces de 64 × 64 tiennent ainsi dans 128 × 128.
         let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
         let (mut x, mut y, mut row) = (64usize, 0usize, 64usize);
-        let line = if paths.len() <= 3 { 128 } else { 256 };
+        // (128 de large tant que tout tient en 128 × 128, sinon 256)
+        let mut line = if paths.len() <= 3 { 128 } else { 256 };
         for (rank, path) in paths.iter().enumerate() {
             let image = read_image(&format!("{path}.png"))?;
             if image.w > 256 || image.h > 256 {
@@ -323,6 +324,9 @@ impl Skin {
                     "{path}.png : {} × {} points (256 × 256 au plus pour une pièce)",
                     image.w, image.h
                 ));
+            }
+            if image.w > 64 {
+                line = 256;
             }
             if x + image.w > line.max(image.w) {
                 x = 0;
@@ -770,6 +774,17 @@ mod tests {
         assert_eq!((hd_hat.width, hd_hat.height), (256, 256));
         assert_eq!(hd_hat.data[(127 * 256 + 127) * 4], 0x22, "le skin HD est gardé tel quel");
         assert_eq!(hd_hat.data[(31 * 256 + 128 + 63) * 4], 0x44, "la pièce est agrandie");
+        // Pièces HD (128 × 128) : trois tiennent dans 256 × 256
+        std::fs::write(at("grande.png"), png(128, 128, 0x55)).unwrap();
+        std::fs::write(
+            at("grande.geo.json"),
+            br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.grande","texture_width":128,"texture_height":128},"bones":[{"name":"g","parent":"head","pivot":[0,24,0],"cubes":[{"origin":[0,32,0],"size":[1,1,0],"uv":{"north":{"uv":[0,0],"uv_size":[4,4]}}}]}]}]}"#,
+        )
+        .unwrap();
+        let big = roi
+            .with_parts(&[at("grande"), at("grande"), at("grande")])
+            .unwrap();
+        assert_eq!((big.width, big.height), (256, 256));
         assert!(Skin { width: 64, height: 32, ..roi.clone() }
             .parts_refusal()
             .unwrap()
