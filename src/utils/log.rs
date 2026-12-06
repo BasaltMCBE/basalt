@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy)]
 pub enum Level {
+    /// Mise au point (`debug=true`) : toute la ligne en gris
+    Debug,
     Info,
     Warn,
     Error,
@@ -87,6 +89,7 @@ pub fn write(level: Level, msg: &str) {
     };
     let english = crate::lang::console_translated();
     let (label, color, text_color) = match level {
+        Level::Debug => ("DEBUG", "\x1b[90m", "\x1b[90m"),
         Level::Info => ("INFO", "\x1b[36m", ""),
         Level::Warn => (
             if english { "WARNING" } else { "ATTENTION" },
@@ -169,6 +172,11 @@ pub fn clean(s: &str, max: usize) -> String {
 #[macro_export]
 macro_rules! info {
     ($($a:tt)*) => { $crate::log::write($crate::log::Level::Info, &format!($($a)*)) };
+}
+/// Ligne de mise au point (relevés de paquets, traces) : écrite en gris dans la console.
+#[macro_export]
+macro_rules! debug {
+    ($($a:tt)*) => { $crate::log::write($crate::log::Level::Debug, &format!($($a)*)) };
 }
 #[macro_export]
 macro_rules! warn {

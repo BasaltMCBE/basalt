@@ -4729,7 +4729,7 @@ impl Server {
                 return;
             }
             if self.cfg.debug {
-                info!(
+                debug!(
                     "{} lance la commande /{}",
                     name,
                     crate::log::clean(line.trim().trim_start_matches('/'), 200)
@@ -4771,7 +4771,7 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} lance la commande /{} {}",
                 name,
                 command,
@@ -7025,7 +7025,7 @@ impl Server {
         }
         if self.cfg.debug {
             if id != bedrock::ID_LEVEL_CHUNK {
-                info!("[paquets] -> {} : id {} ({} octets)", addr, id, body.len());
+                debug!("[paquets] -> {} : id {} ({} octets)", addr, id, body.len());
             }
         }
         // Gros paquets identiques pour tous (recettes, objets, biomes, menu créatif : plus
@@ -7334,7 +7334,7 @@ impl Server {
             None => {
                 if self.cfg.debug {
                     let hex: String = body.iter().take(96).map(|b| format!("{:02x}", b)).collect();
-                    info!(
+                    debug!(
                         "{} : message de chat illisible ({} octets) {}",
                         addr,
                         body.len(),
@@ -8886,7 +8886,7 @@ impl Server {
                 .values()
                 .find(|c| c.id as u64 == target)
                 .map(|c| (c.name.clone().unwrap_or_default(), c.mode.label(), c.pos));
-            info!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
+            debug!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
         }
         // Anti-triche : clics par seconde (un coup au-delà de la limite ne compte pas)
         if !self.cps_check(addr) {
@@ -9244,7 +9244,7 @@ impl Server {
         self.next_id += 1;
         let block = self.net_block(item);
         if self.cfg.debug {
-            info!(
+            debug!(
                 "[objets] objet {} lâché : objet n°{} ×{} en {:.1} {:.1} {:.1}",
                 id, item, count, at.0, at.1, at.2
             );
@@ -10057,7 +10057,7 @@ impl Server {
         // modifié qui « casse tout autour de lui » est ainsi refusé, et retrouve le bloc.
         if !creative && self.cfg.break_check && !self.mined_long_enough(addr, (x, y, z), old) {
             if self.cfg.debug {
-                info!(
+                debug!(
                     "{} : bloc cassé trop vite en {} {} {} — refusé",
                     addr, x, y, z
                 );
@@ -10327,7 +10327,7 @@ impl Server {
             return;
         }
         if self.cfg.debug {
-            info!("{} : bloc cassé en {} {} {}", addr, x, y, z);
+            debug!("{} : bloc cassé en {} {} {}", addr, x, y, z);
         }
         // Casser un bloc fatigue un peu et use l'outil (sauf un bloc qui cède d'un coup) ; un
         // minerai qui livre son contenu donne de l'expérience
@@ -11190,7 +11190,7 @@ impl Server {
             .map(|c| c.inv.trade_mob.is_some())
             .unwrap_or(false);
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : fermeture de la fenêtre {} (type {}), fenêtre ouverte {}, échange {}",
                 addr, window, kind, open, trading
             );
@@ -11216,7 +11216,7 @@ impl Server {
                     .unwrap_or(false);
             if refused {
                 if self.cfg.debug {
-                    info!("{} : écran {} refusé par le jeu, oublié", addr, open);
+                    debug!("{} : écran {} refusé par le jeu, oublié", addr, open);
                 }
                 self.reset_screen(addr);
             }
@@ -11246,7 +11246,7 @@ impl Server {
             _ => return false,
         };
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : écran {} resté ouvert sans que le jeu le montre, oublié",
                 addr, window
             );
@@ -11344,7 +11344,7 @@ impl Server {
                         .take(200)
                         .map(|b| format!("{:02x}", b))
                         .collect();
-                    info!(
+                    debug!(
                         "{} : demande d'inventaire illisible ({} octets) {}",
                         addr,
                         body.len(),
@@ -11377,7 +11377,7 @@ impl Server {
                 .take(200)
                 .map(|b| format!("{:02x}", b))
                 .collect();
-            info!("{} : demande d'inventaire {:?} — {}", addr, requests, hex);
+            debug!("{} : demande d'inventaire {:?} — {}", addr, requests, hex);
         }
         for request in requests {
             // Inventaire d'un plugin : les clics lui sont rapportés, et rien n'en sort s'il est verrouillé
@@ -11406,7 +11406,7 @@ impl Server {
                     .map(|c| tick.saturating_sub(c.armor_at) < 6)
                     .unwrap_or(false);
                 if debug {
-                    info!(
+                    debug!(
                         "demande d'inventaire sur l'armure{} : {:?}",
                         if just_equipped {
                             " (ignorée : pièce enfilée à l'instant d'un clic droit)"
@@ -11476,7 +11476,7 @@ impl Server {
             };
             if crafting && craft.is_none() && trade.is_none() && station.is_none() && self.cfg.debug
             {
-                info!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
+                debug!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
             }
             // Contenu d'un sac : chargé le temps de la demande
             let bundle = match self.prepare_bundle(addr, &request) {
@@ -11643,7 +11643,7 @@ impl Server {
             (c.pos.0, c.pos.1 - 0.3, c.pos.2)
         };
         if self.cfg.debug {
-            info!("[objets] lancer : yeux {:.2} {:.2} {:.2}, regard {:.0}° / {:.0}°, départ {:.2} {:.2} {:.2}", c.pos.0, c.pos.1, c.pos.2, c.yaw, c.pitch, at.0, at.1, at.2);
+            debug!("[objets] lancer : yeux {:.2} {:.2} {:.2}, regard {:.0}° / {:.0}°, départ {:.2} {:.2} {:.2}", c.pos.0, c.pos.1, c.pos.2, c.yaw, c.pitch, at.0, at.1, at.2);
         }
         Some((at, item_physics::throw_velocity(c.yaw, c.pitch)))
     }
@@ -11678,7 +11678,7 @@ impl Server {
                     .or_else(|| (0..36).find(|s| fits(*s)))
                     .unwrap_or(held);
                 if debug {
-                    info!("[objets] Q : objet n°{} ×{}, case lue {:?}, case tenue {}, case retenue {}", d.id, d.count, d.slot, held, slot);
+                    debug!("[objets] Q : objet n°{} ×{}, case lue {:?}, case tenue {}, case retenue {}", d.id, d.count, d.slot, held, slot);
                 }
                 match c.inv.get((Target::Player, slot)) {
                     Some(stack)
@@ -12559,7 +12559,7 @@ impl Server {
             Interaction::Toggle => self.toggle_block(addr, pos),
             other => {
                 if self.cfg.debug {
-                    info!(
+                    debug!(
                         "{} : clic sur {} en {} {} {} — {:?} (pas encore géré)",
                         addr, name, pos.0, pos.1, pos.2, other
                     );
@@ -12617,7 +12617,7 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!(
+            debug!(
                 "Coffre de structure ({:?}) ouvert pour la première fois en {} {} {}",
                 loot, pos.0, pos.1, pos.2
             );
@@ -12677,7 +12677,7 @@ impl Server {
             Some(s) => s,
             None => {
                 if self.cfg.debug {
-                    info!(
+                    debug!(
                         "{} : clic sur {} — cet écran n'est pas encore géré",
                         addr, name
                     );
@@ -12776,7 +12776,7 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : ouverture de {} en {} {} {} (écran {}, {} emplacements)",
                 addr,
                 name,
@@ -13521,7 +13521,7 @@ impl Server {
                 .unwrap_or("?")
                 .to_string();
             let side = ["bas", "haut", "nord", "sud", "ouest", "est"][looks.min(5) as usize];
-            info!("{} : bloc posé en {} {} {} — {}, face cliquée {}, regard vers {} (angle annoncé {:.0})", addr, x, y, z, name, face, side, yaw);
+            debug!("{} : bloc posé en {} {} {} — {}, face cliquée {}, regard vers {} (angle annoncé {:.0})", addr, x, y, z, name, face, side, yaw);
         }
         // Poudre de redstone : reliée à ses voisines dès la pose
         self.shape_wires_now((x, y, z));
@@ -13959,7 +13959,7 @@ impl Server {
             );
         }
         if self.cfg.debug {
-            info!("{} : double dalle en {} {} {}", addr, x, y, z);
+            debug!("{} : double dalle en {} {} {}", addr, x, y, z);
         }
     }
 
@@ -14120,7 +14120,7 @@ impl Server {
         self.send_inventory(addr);
         self.show_held(addr);
         if self.cfg.debug {
-            info!(
+            debug!(
                 "{} : seau ({}) en {} {} {}",
                 addr, name, pos.0, pos.1, pos.2
             );
@@ -14585,7 +14585,7 @@ impl Server {
                 .take(200)
                 .map(|b| format!("{:02x}", b))
                 .collect();
-            info!(
+            debug!(
                 "{} : packs de ressources proposés ({} octets) — {}",
                 addr,
                 info.len(),
@@ -14738,7 +14738,7 @@ impl Server {
             if self.cfg.debug && id != 144 {
                 if body.len() <= 48 {
                     let hex: String = body.iter().map(|b| format!("{:02x}", b)).collect();
-                    info!(
+                    debug!(
                         "[paquets] <- {} : id {} ({} octets) {}",
                         addr,
                         id,
@@ -14746,7 +14746,7 @@ impl Server {
                         hex
                     );
                 } else {
-                    info!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
+                    debug!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
                 }
             }
             if id == 156 {
@@ -14936,7 +14936,7 @@ impl Server {
                             .take(110)
                             .map(|b| format!("{:02x}", b))
                             .collect();
-                        info!(
+                        debug!(
                             "[trace] {} : paquet {} ({} octets) {}",
                             addr,
                             id,
@@ -14974,7 +14974,7 @@ impl Server {
                         return;
                     }
                     if self.cfg.debug {
-                        info!(
+                        debug!(
                             "{} : client Bedrock {} (protocole {})",
                             addr,
                             crate::versions::name(proto),
@@ -15087,7 +15087,7 @@ impl Server {
                             }
                             None => {
                                 if self.cfg.debug {
-                                    info!(
+                                    debug!(
                                         "{} : morceau {} du pack {} demandé, mais il n'existe pas",
                                         addr, index, id
                                     );
@@ -15122,7 +15122,7 @@ impl Server {
                                 .take(120)
                                 .map(|b| format!("{:02x}", b))
                                 .collect();
-                            info!("{} : réponse aux packs de ressources : état {}, demandés {:?} — {}", addr, status, wanted, hex);
+                            debug!("{} : réponse aux packs de ressources : état {}, demandés {:?} — {}", addr, status, wanted, hex);
                         }
                         match status {
                             // Refusés. S'ils sont obligatoires, le joueur ne peut pas entrer ;
@@ -15263,7 +15263,7 @@ impl Server {
                     }
                     self.send(&addr, bedrock::ID_START_GAME, &start);
                     if self.cfg.debug {
-                        info!(
+                        debug!(
                             "{} : envoi du monde, variante de chunks {} ({})",
                             addr,
                             self.chunk_variant,
@@ -15549,13 +15549,13 @@ impl Server {
                         c.last_input = Instant::now();
                         if debug && c.inputs % 100 == 0 {
                             if let Some(i) = &parsed {
-                                info!("{} : position envoyée par le jeu : {:.2} {:.2} {:.2} ({} mouvements)", addr, i.pos.0, i.pos.1, i.pos.2, c.inputs);
+                                debug!("{} : position envoyée par le jeu : {:.2} {:.2} {:.2} ({} mouvements)", addr, i.pos.0, i.pos.1, i.pos.2, c.inputs);
                             }
                         }
                         if debug && c.inputs == 1 {
                             let hex: String =
                                 body.iter().take(64).map(|b| format!("{:02x}", b)).collect();
-                            info!(
+                            debug!(
                                 "{} : premier paquet de mouvement reçu (après la sonde {}, lisible : {}, {} octets) {}",
                                 addr,
                                 c.probe,
@@ -15624,7 +15624,7 @@ impl Server {
                                     .take(160)
                                     .map(|b| format!("{:02x}", b))
                                     .collect();
-                                info!(
+                                debug!(
                                     "[trace] {} : mouvement, drapeaux {:?} ({} octets) {}",
                                     addr,
                                     flags,
@@ -15643,7 +15643,7 @@ impl Server {
                                         .take(120)
                                         .map(|b| format!("{:02x}", b))
                                         .collect();
-                                    info!(
+                                    debug!(
                                         "{} : minage, drapeaux {:?}, lu comme {:?} ({} octets) {}",
                                         addr,
                                         flags,
@@ -15664,7 +15664,7 @@ impl Server {
                                         .take(300)
                                         .map(|b| format!("{:02x}", b))
                                         .collect();
-                                    info!(
+                                    debug!(
                                         "{} : mouvement avec gestes, drapeaux {:?} ({} octets) {}",
                                         addr,
                                         flags,
@@ -15705,7 +15705,7 @@ impl Server {
                                         .take(400)
                                         .map(|b| format!("{:02x}", b))
                                         .collect();
-                                    info!(
+                                    debug!(
                                         "{} : interaction reçue, lue comme {:?} ({} octets) {}",
                                         addr,
                                         block_use,
@@ -15939,7 +15939,7 @@ impl Server {
                                     .take(260)
                                     .map(|b| format!("{:02x}", b))
                                     .collect();
-                                info!(
+                                debug!(
                                     "{} : transaction reçue, lue comme {:?} ({} octets) {}",
                                     addr,
                                     block_use,
@@ -16145,7 +16145,7 @@ impl Server {
         match ev {
             NetEvent::Connected(addr) => {
                 if self.cfg.debug {
-                    info!("{} : connexion réseau établie", addr);
+                    debug!("{} : connexion réseau établie", addr);
                 }
                 // Transport de test : la limite de connexions par adresse s'y applique aussi
                 // (NetherNet l'applique dès la demande d'entrée)
@@ -16368,7 +16368,7 @@ impl Server {
                             Stage::InGame => "en jeu",
                             Stage::Done => "après un refus du serveur",
                         };
-                        info!(
+                        debug!(
                             "{} ({}) : connexion terminée {}",
                             c.name.as_deref().unwrap_or("client non identifié"),
                             addr,
@@ -16986,7 +16986,7 @@ impl Server {
             match auth::verify_offer(identity, &sdp_fingerprints(&offer), &keys, now) {
                 Ok(id) => {
                     if self.cfg.debug {
-                        info!(
+                        debug!(
                             "[nethernet] {} : identité de {} vérifiée",
                             req.addr, id.name
                         );
@@ -17105,7 +17105,7 @@ impl Server {
         };
         for req in requests {
             if self.cfg.debug {
-                info!(
+                debug!(
                     "[signalisation] {} : {} {}{}{}",
                     req.addr,
                     crate::log::clean(&req.method, 8),
@@ -17211,7 +17211,7 @@ impl Server {
         if compression {
             if let Some(ready) = self.captured_ready.get(&(protocol, id)).cloned() {
                 if self.cfg.debug {
-                    info!(
+                    debug!(
                         "[paquets] -> {} : id {} (relevé, {} octets compressés)",
                         addr,
                         id,

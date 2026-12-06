@@ -320,7 +320,7 @@ impl Signaling {
                         };
                         req.respond(status, "text/plain", b"");
                     } else if self.debug {
-                        info!("[signalisation] {} : tentative HTTPS ignorée (le jeu réessaie en HTTP)", c.addr);
+                        debug!("[signalisation] {} : tentative HTTPS ignorée (le jeu réessaie en HTTP)", c.addr);
                     }
                 }
                 Parsed::Complete {
