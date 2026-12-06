@@ -101,18 +101,13 @@ pub fn pick<T: Copy>(
         sel.y.unwrap_or(origin.1),
         sel.z.unwrap_or(origin.2),
     );
-    if sel.kind == 's' {
-        return candidates
-            .into_iter()
-            .filter(|c| c.is_sender)
-            .map(|c| c.id)
-            .collect();
-    }
     let dist = |p: (f32, f32, f32)| {
         ((p.0 - center.0).powi(2) + (p.1 - center.1).powi(2) + (p.2 - center.2).powi(2)).sqrt()
     };
     let mut kept: Vec<(f32, T)> = candidates
         .into_iter()
+        // (`@s` : celui qui lance, s'il passe les filtres)
+        .filter(|c| sel.kind != 's' || c.is_sender)
         .filter(|c| match &sel.name {
             Some((neg, n)) => c.name.eq_ignore_ascii_case(n) != *neg,
             None => true,
@@ -181,6 +176,8 @@ mod tests {
         let get = |w: &str| pick(&parse(w).unwrap(), people(), (0.0, 0.0, 0.0), |n| n - 1);
         assert_eq!(get("@a"), vec![1, 2, 3]);
         assert_eq!(get("@s"), vec![1]);
+        assert!(get("@s[m=survival]").is_empty());
+        assert_eq!(get("@s[m=creative,r=1]"), vec![1]);
         assert_eq!(get("@p"), vec![1]);
         assert_eq!(get("@p[name=!Zoe]"), vec![2]);
         assert_eq!(get("@a[r=10]"), vec![1, 2]);

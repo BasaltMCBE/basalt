@@ -169,18 +169,30 @@ impl BanList {
         if self.entries.len() >= MAX_ENTRIES && !self.entries.contains_key(&key) {
             return Err(std::io::Error::other("liste pleine"));
         }
-        self.entries.insert(key, ban.clone());
-        self.save()?;
+        // (si le fichier ne s'écrit pas, le bannissement n'est pas gardé en mémoire non plus :
+        // la commande dit qu'il n'est pas enregistré, il ne doit pas agir)
+        let before = self.entries.insert(key.clone(), ban.clone());
+        if let Err(e) = self.save() {
+            match before {
+                Some(old) => self.entries.insert(key, old),
+                None => self.entries.remove(&key),
+            };
+            return Err(e);
+        }
         Ok(ban)
     }
 
     /// Lève un bannissement. Vrai s'il y en avait un.
     pub fn remove(&mut self, target: &str) -> std::io::Result<bool> {
-        let removed = self.entries.remove(&target.trim().to_lowercase()).is_some();
-        if removed {
-            self.save()?;
+        let key = target.trim().to_lowercase();
+        let Some(old) = self.entries.remove(&key) else {
+            return Ok(false);
+        };
+        if let Err(e) = self.save() {
+            self.entries.insert(key, old);
+            return Err(e);
         }
-        Ok(removed)
+        Ok(true)
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -273,6 +285,18 @@ mod tests {
         assert_eq!(parse_duration("0m"), None);
         assert_eq!(describe(93_600), "1d 2h");
         assert_eq!(describe(2_700), "45min");
+    }
+
+    #[test]
+    fn a_ban_that_cannot_be_saved_does_not_apply() {
+        // Le dossier du fichier est un fichier : l'écriture échoue
+        let blocker =
+            std::env::temp_dir().join(format!("basalt-bans-bloque-{}", std::process::id()));
+        std::fs::write(&blocker, "x").unwrap();
+        let mut list = BanList::load(&blocker.join("banned-players.txt"));
+        assert!(list.add("Steve", "console", "", None).is_err());
+        assert!(list.list().is_empty());
+        let _ = std::fs::remove_file(&blocker);
     }
 
     #[test]
