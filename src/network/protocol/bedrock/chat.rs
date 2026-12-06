@@ -7,6 +7,23 @@ use super::*;
 pub const ID_TEXT: u32 = 9;
 pub const ID_UPDATE_BLOCK: u32 = 21;
 pub const ID_TRANSFER: u32 = 0x55;
+pub const ID_SET_SPAWN_POSITION: u32 = 0x2b;
+
+/// SetSpawnPosition (0x2b) : point d'apparition du monde (type 1), celui que vise la boussole.
+/// Type, position, dimension, puis le bloc qui l'a fixé (aucun : INT32_MIN partout).
+/// Disposition de SetSpawnPositionPacket dans pmmp/BedrockProtocol.
+pub fn world_spawn(x: i32, y: i32, z: i32, dimension: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.vari32(1);
+    w.vari32(x);
+    w.vari32(y);
+    w.vari32(z);
+    w.vari32(dimension);
+    for _ in 0..3 {
+        w.vari32(i32::MIN);
+    }
+    w.0
+}
 
 /// Transfer (0x55) : envoie le joueur sur un autre serveur (adresse, port en u16 petit-boutiste,
 /// « recharger le monde »). Disposition de TransferPacket dans pmmp/BedrockProtocol.
