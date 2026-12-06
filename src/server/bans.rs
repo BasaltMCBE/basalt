@@ -81,7 +81,11 @@ impl Server {
     fn ip_of_player(&self, name: &str) -> Option<String> {
         self.everyone()
             .into_iter()
-            .find(|(_, _, c)| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .find(|(_, _, c)| {
+                c.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
             .map(|(_, a, _)| a.ip().to_string())
     }
 
@@ -100,9 +104,12 @@ impl Server {
             match target.parse::<std::net::IpAddr>() {
                 Ok(ip) => ip.to_string(),
                 // (le pseudo d'un joueur en jeu : son adresse)
-                Err(_) => self
-                    .ip_of_player(target)
-                    .ok_or_else(|| format!("« {} » n'est ni une adresse IP ni un joueur en jeu", crate::log::clean(target, 40)))?,
+                Err(_) => self.ip_of_player(target).ok_or_else(|| {
+                    format!(
+                        "« {} » n'est ni une adresse IP ni un joueur en jeu",
+                        crate::log::clean(target, 40)
+                    )
+                })?,
             }
         } else {
             if target.is_empty()

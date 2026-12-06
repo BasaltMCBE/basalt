@@ -546,7 +546,10 @@ impl Server {
                 self.world.dirty = true;
             }
             "spawn" => {
-                let v: Vec<i32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                let v: Vec<i32> = value
+                    .split_whitespace()
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
                 if v.len() == 3 {
                     if let Err(e) = self.set_world_spawn((v[0], v[1], v[2])) {
                         warn!("[{}] monde:setSpawn : {}", plugin, e);

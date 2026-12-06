@@ -458,6 +458,9 @@ pub struct PlayerSnap {
     pub xuid: String,
     /// Adresse IP de sa connexion
     pub address: String,
+    /// Joueurs qui lui sont cachés (pseudos en minuscules), et caché à tous
+    pub hidden: Vec<String>,
+    pub vanished: bool,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur), et les pieds sur un bloc
@@ -1303,7 +1306,10 @@ unsafe extern "C" fn l_gameset(l: L) -> c_int {
             }
             "daycycle" => g.day_cycle = value == "true",
             "spawn" => {
-                let v: Vec<i32> = value.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                let v: Vec<i32> = value
+                    .split_whitespace()
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
                 if v.len() == 3 {
                     g.spawn = (v[0], v[1], v[2]);
                 }
@@ -1708,6 +1714,11 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "armor" => text(&p.armor.join("\n")),
         "xuid" => text(&p.xuid),
         "address" => text(&p.address),
+        "vanished" => {
+            (c.api.pushboolean)(l, p.vanished as c_int);
+            1
+        }
+        "hidden" => text(&p.hidden.join("\n")),
         "riding" | "flying" | "on_ground" | "parts_ok" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
@@ -2146,13 +2157,22 @@ unsafe extern "C" fn l_http(l: L) -> c_int {
         return refuse("corps trop long (1 Mo au plus)".into());
     }
     let mut headers = Vec::new();
-    for line in headers_text.lines().filter(|l| !l.trim().is_empty()).take(64) {
+    for line in headers_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(64)
+    {
         let Some((k, v)) = line.split_once(':') else {
-            return refuse(format!("en-tête invalide : {}", crate::log::clean(line, 64)));
+            return refuse(format!(
+                "en-tête invalide : {}",
+                crate::log::clean(line, 64)
+            ));
         };
         let (k, v) = (k.trim(), v.trim());
         if k.is_empty()
-            || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !k
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             || v.chars().any(|ch| ch.is_control())
             || v.len() > 8192
         {
@@ -2174,7 +2194,13 @@ unsafe extern "C" fn l_http(l: L) -> c_int {
         body,
         timeout,
     };
-    if !super::http::spawn(c.protected, req, ticket, c.db_done.clone(), c.http_running.clone()) {
+    if !super::http::spawn(
+        c.protected,
+        req,
+        ticket,
+        c.db_done.clone(),
+        c.http_running.clone(),
+    ) {
         return refuse("fil de la requête impossible à lancer".into());
     }
     c.db_ticket = ticket;
@@ -2386,7 +2412,8 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "save" => c.actions.push(Action::PlayerSave(name)),
         "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
-        | "resetskin" | "part" | "unpart" | "noparts" => {
+        | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
+        | "transfer" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()

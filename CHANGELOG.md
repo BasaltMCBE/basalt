@@ -9,6 +9,11 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : RCON (`rcon.password`, 12 caractères au moins, port TCP `25575`) pour lancer des commandes de console à distance (panneaux d'hébergement, outils d'administration) avec leur réponse ; Query (`query.enabled: true`, UDP, port du serveur par défaut) pour les sites de classement : nom, joueurs connectés, version.
+- **Ajouté** : `/transfer <joueur> <adresse> [port]` et `joueur:transfer(adresse, port)` envoient un joueur sur un autre serveur.
+- **Ajouté** : `/gamerule` connaît toutes les règles du serveur (`keepInventory`, `pvp`, `fallDamage`, `doMobSpawning`, `mobGriefing`, `naturalRegeneration`…), sans argument il les liste ; une règle changée est gardée au redémarrage.
+- **Ajouté** : mouvement imposé et recul : `joueur:setMotion(x, y, z)`, `joueur:launch(force, hauteur)` (tremplins, boules de feu) ; recul et délai entre deux coups entre joueurs réglables (`players.knockback`, `knockback-vertical`, `hit-delay`) et coup par coup (`event:setKnockback()` dans `EntityDamageByEntityEvent`).
+- **Ajouté** : cacher un joueur à un autre (`joueur:hidePlayer`, `showPlayer`, `canSee`) ou à tous (`joueur:setVanished`) : Hide and Seek, spectateurs.
 - **Ajouté** : arènes. `server.worlds.copy(modèle, copie)`, `server.worlds.reset(monde, modèle)` (ferme, recopie et rouvre d'un coup) et `server.worlds.delete(nom)` recopient un monde modèle en arrière-plan, sans arrêter le serveur ; `server.worlds.load` d'un monde en cours de copie attend sa fin. Événements `WorldLoadEvent` et `WorldUnloadEvent`. À la console : `/world copy`, `/world reset`, `/world delete`.
 - **Corrigé** : un monde fermé (`/world unload`, `server.worlds.unload`) restait en mémoire, base ouverte, jusqu'à l'arrêt du serveur : ses fils de génération le tenaient. Ils s'arrêtent maintenant avec lui.
 - **Ajouté** : requêtes HTTP des plugins (`server.http.get`, `post`, `request`), sans bloquer : la fonction se met en pause jusqu'à la réponse, ou une fonction la reçoit plus tard. JSON : `server.json.decode` / `encode`, `réponse:json()`. Un plugin protégé ne joint ni cette machine ni le réseau local (sauf `plugins.http-hosts`) ; `plugins.http: false` coupe tout.

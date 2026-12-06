@@ -6,6 +6,17 @@ use super::*;
 
 pub const ID_TEXT: u32 = 9;
 pub const ID_UPDATE_BLOCK: u32 = 21;
+pub const ID_TRANSFER: u32 = 0x55;
+
+/// Transfer (0x55) : envoie le joueur sur un autre serveur (adresse, port en u16 petit-boutiste,
+/// « recharger le monde »). Disposition de TransferPacket dans pmmp/BedrockProtocol.
+pub fn transfer(address: &str, port: u16) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(address);
+    w.0.extend_from_slice(&port.to_le_bytes());
+    w.bool(false);
+    w.0
+}
 
 /// Message du serveur, sans auteur (variante « message seul », type 0).
 pub fn text_raw(message: &str) -> Vec<u8> {

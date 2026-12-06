@@ -35,7 +35,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 42] = [
+        static ALL: [CommandDef; 43] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -77,6 +77,7 @@ impl VanillaCommands {
             def("pardon", "Lève le bannissement d'un joueur", "/pardon <name:text>", true),
             def("pardon-ip", "Lève le bannissement d'une adresse IP", "/pardon-ip <address:text>", true),
             def("banlist", "Liste les bannissements", "/banlist [type:players|ips]", true),
+            def("transfer", "Envoie un joueur sur un autre serveur", "/transfer <player:player> <address:text> [port:int]", true),
             def("setworldspawn", "commands.setworldspawn.description", "/setworldspawn [spawnPoint:pos]", true),
             def("op", "commands.op.description", "/op <player:player>", true),
             def("deop", "commands.deop.description", "/deop <player:player>", true),

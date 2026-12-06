@@ -360,6 +360,15 @@ fn start_opts(
         cfg.spawn_animals = dir.join("animaux").exists();
         cfg.spawn_monsters = dir.join("monstres").exists();
         cfg.api_test = dir.join("api").exists();
+        // RCON et Query : « port-rcon port-query mot-de-passe » dans ce fichier témoin
+        if let Ok(text) = std::fs::read_to_string(dir.join("rcon-query")) {
+            let parts: Vec<&str> = text.split_whitespace().collect();
+            cfg.rcon_bind = "127.0.0.1".into();
+            cfg.rcon_port = parts[0].parse().unwrap();
+            cfg.query_enabled = true;
+            cfg.query_port = parts[1].parse().unwrap();
+            cfg.rcon_password = parts[2].into();
+        }
         // Déplacements libres (grands pas d'un coup), sur fichier témoin
         cfg.movement_check = !dir.join("deplacements-libres").exists();
         // Contrôle du vol (coupé par défaut), sur fichier témoin
@@ -1061,7 +1070,10 @@ end)
     let kicked = kicked_of(&mut steve);
     assert!(kicked.contains("banni"), "expulsé : {kicked}");
     assert!(kicked.contains("triche au combat"), "raison : {kicked}");
-    assert!(kicked.contains("2h") || kicked.contains("1h"), "durée : {kicked}");
+    assert!(
+        kicked.contains("2h") || kicked.contains("1h"),
+        "durée : {kicked}"
+    );
     drop(steve);
     let again = refused("STEVE");
     assert!(again.contains("banni"), "refusé : {again}");
@@ -1089,7 +1101,10 @@ end)
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let ips = std::fs::read_to_string(dir.join("banned-ips.txt")).unwrap();
-    assert!(ips.contains("127.0.0.1|") && ips.contains("Forever"), "{ips}");
+    assert!(
+        ips.contains("127.0.0.1|") && ips.contains("Forever"),
+        "{ips}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2693,6 +2708,76 @@ end)
     command(&mut steve, "/ou");
     expect_text(&mut steve, "spawn -7 70 12");
     drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin cache un joueur à un autre puis le lui remontre, le cache à tous, et donne un
+/// élan à un joueur ; le recul des coups se règle dans EntityDamageByEntityEvent.
+#[test]
+fn players_are_hidden_and_launched_by_plugins() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "cache",
+        r#"
+server.command("cacher", "", function(args, joueur) joueur:hidePlayer(args[1]) end)
+server.command("montrer", "", function(args, joueur) joueur:showPlayer(args[1]) end)
+server.command("voit", "", function(args, joueur) joueur:sendMessage("voit " .. tostring(joueur:canSee(args[1]))) end)
+server.command("vanish", "", function(args, joueur) joueur:setVanished(args[1] == "on") end)
+server.command("saut", "", function(args, joueur) joueur:setMotion(0, 1.5, 0) end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        for _ in 0..40 {
+            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
+                return;
+            }
+        }
+        panic!("message « {} » jamais reçu", needle);
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    steve.walk_to(0.5, 0.5);
+    alex.walk_to(1.5, 0.5);
+    alex.wait_for(12);
+    // Caché à Alex : il disparaît de son écran
+    command(&mut alex, "/cacher Steve");
+    alex.wait_for(14);
+    std::thread::sleep(Duration::from_millis(200));
+    command(&mut alex, "/voit Steve");
+    expect_text(&mut alex, "voit false");
+    // Remontré : il réapparaît
+    command(&mut alex, "/montrer steve");
+    alex.wait_for(12);
+    // Caché à tous
+    command(&mut steve, "/vanish on");
+    alex.wait_for(14);
+    command(&mut steve, "/vanish off");
+    alex.wait_for(12);
+    // Un élan vers le haut : SetActorMotion pour lui
+    command(&mut steve, "/saut");
+    let motion = steve.wait_for(40);
+    let y = f32::from_le_bytes([motion[5], motion[6], motion[7], motion[8]]);
+    assert!(
+        (y - 1.5).abs() < 1e-4,
+        "élan reçu : {:?}",
+        &motion[..13.min(motion.len())]
+    );
+    drop(steve);
+    drop(alex);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -9053,4 +9138,89 @@ fn a_placed_spawner_takes_a_creature_from_a_spawn_egg() {
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rcon_runs_commands_and_query_lists_players() {
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-rcon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rcon_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let query_port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::fs::write(
+        dir.join("rcon-query"),
+        format!("{} {} mot-de-passe-solide", rcon_port, query_port),
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let mut c = Client::join(addr, "steve");
+    let packet = |id: i32, kind: i32, text: &str| {
+        let mut out = ((text.len() + 10) as i32).to_le_bytes().to_vec();
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    };
+    let read = |s: &mut std::net::TcpStream| {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).unwrap();
+        let mut body = vec![0u8; i32::from_le_bytes(len) as usize];
+        s.read_exact(&mut body).unwrap();
+        let id = i32::from_le_bytes(body[0..4].try_into().unwrap());
+        (
+            id,
+            String::from_utf8_lossy(&body[8..body.len() - 2]).into_owned(),
+        )
+    };
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", rcon_port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(&packet(1, 3, "mot-de-passe-solide")).unwrap();
+    assert_eq!(read(&mut s).0, 1);
+    s.write_all(&packet(2, 2, "list")).unwrap();
+    let (id, text) = read(&mut s);
+    assert_eq!(id, 2);
+    assert!(text.contains("steve"), "réponse RCON : {:?}", text);
+    // Une commande qui touche le jeu : le message arrive au joueur
+    s.write_all(&packet(3, 2, "say coucou depuis la console"))
+        .unwrap();
+    let _ = read(&mut s);
+    let mut seen = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&c.wait_for(9)).contains("coucou depuis la console") {
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "le message de /say n'est pas arrivé");
+    // Query : poignée de main puis état complet
+    let q = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    q.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    q.send_to(&[0xFE, 0xFD, 9, 0, 0, 0, 5], ("127.0.0.1", query_port))
+        .unwrap();
+    let mut buf = [0u8; 2048];
+    let n = q.recv(&mut buf).unwrap();
+    let tok: i32 = std::str::from_utf8(&buf[5..n - 1])
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut req = vec![0xFE, 0xFD, 0, 0, 0, 0, 5];
+    req.extend_from_slice(&tok.to_be_bytes());
+    req.extend_from_slice(&[0, 0, 0, 0]);
+    q.send_to(&req, ("127.0.0.1", query_port)).unwrap();
+    let n = q.recv(&mut buf).unwrap();
+    let text = String::from_utf8_lossy(&buf[5..n]).into_owned();
+    assert!(text.contains("numplayers\x001\0"), "{:?}", text);
+    assert!(text.contains("player_\0\0steve\0"), "{:?}", text);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
 }

@@ -14,8 +14,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Plusieurs versions du jeu en même temps (1.26.60 à la préversion 1.26.70), et les versions publiées par bedrock-data sans nouvelle version de Basalt (`versions.max-protocol: auto`)
 - [x] Packs de ressources envoyés aux joueurs, chiffrés ou non (`resource_packs.yml`)
 - [ ] Packs de comportement (addons) : non prévus, la logique se fait dans les plugins
-- [ ] Transfert vers un autre serveur
-- [ ] Query et RCON
+- [x] Transfert vers un autre serveur (`/transfer`, `joueur:transfer`)
+- [x] Query et RCON
 
 ## 2. Administration
 
@@ -43,7 +43,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Bannissements (joueur, adresse, temporaires ; commandes et plugins)
 - [ ] Sauvegardes planifiées
 - [x] Difficulté (`difficulty` dans server.properties, `/difficulty`, plugins)
-- [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo)
+- [x] Règles du jeu au complet (`/gamerule` : toutes les règles connues, enregistrées)
 
 ## 3. Monde
 

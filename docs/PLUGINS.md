@@ -286,7 +286,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
-| `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs | `setBaseDamage(n)` |
+| `EntityDamageByEntityEvent` | oui | comme `EntityDamageEvent`, seulement pour les coups entre joueurs ; `getKnockback()`, `getKnockbackVertical()` | `setBaseDamage(n)`, `setKnockback(n)`, `setKnockbackVertical(n)` |
 | `PlayerDeathEvent` | non | `getPlayer()`, `getDeathMessage()`, `getKeepInventory()` | `setDeathMessage(texte)` (`""` : aucun message), `setKeepInventory(vrai)` |
 | `PlayerRespawnEvent` | non | `getPlayer()`, `getRespawnPosition()` (x, y, z aux pieds) | `setRespawnPosition(x, y, z)` |
 | `PlayerDropItemEvent` | oui (l'objet revient dans l'inventaire) | `getPlayer()`, `getItem()` | — |
@@ -416,8 +416,29 @@ conduit_power, slow_falling, bad_omen, village_hero, darkness`.
   soin et dégâts instantanés, faim, satiété, force (+3 par niveau), faiblesse (−4),
   résistance (−20 % de dégâts par niveau).
 - Les autres ne font encore que s'afficher : absorption, bonus de vie, résistance au feu,
-  respiration aquatique, invisibilité (les autres joueurs vous voient toujours).
+  respiration aquatique, invisibilité (les autres joueurs vous voient toujours : pour cacher
+  un joueur, `joueur:setVanished(true)` ou `joueur:hidePlayer(autre)`).
 - La mort efface tous les effets ; ils ne survivent pas à une déconnexion.
+
+Élan, recul et visibilité :
+
+```lua
+joueur:setMotion(0, 1.2, 0)        -- un élan (blocs par tick) : tremplin, boule de feu de BedWars
+joueur:launch(1.5, 0.5)            -- vers où il regarde, avec 0,5 de hauteur en plus
+joueur:hidePlayer(autre)           -- l'autre disparaît de son écran (Hide and Seek, spectateurs)
+joueur:showPlayer(autre)
+joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
+joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
+```
+
+Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
+et le fait d'être caché, cessent à sa déconnexion. L'anti-triche compte l'élan donné par le
+serveur : un joueur lancé n'est pas pris pour un tricheur.
+
+Le recul des coups entre joueurs se règle pour tout le serveur (`knockback`,
+`knockback-vertical` et `hit-delay`, section `players` de `basalt.yml`) ou coup par coup dans
+`EntityDamageByEntityEvent` : `event:setKnockback(0.6)`, `event:setKnockbackVertical(0.35)`
+(0 : pas de recul).
 
 Regard et main : `joueur:getItemInHand()` (nom de l'objet tenu, vide si la main est vide),
 `joueur:getItemInHandName()` (le nom propre à cet objet, donné à l'enclume ou par un plugin ;

@@ -130,7 +130,10 @@ pub fn split_url(url: &str) -> Result<(bool, String, u16), String> {
 fn resolve(protected: bool, host: &str, port: u16) -> Result<Option<IpAddr>, String> {
     let listed = HOSTS
         .read()
-        .map(|h| h.iter().any(|x| *x == host || *x == format!("{host}:{port}")))
+        .map(|h| {
+            h.iter()
+                .any(|x| *x == host || *x == format!("{host}:{port}"))
+        })
         .unwrap_or(false);
     if !protected || listed {
         return Ok(None);
@@ -175,7 +178,9 @@ const MARK: &str = "\n\u{1}basalt-http\u{1}";
 /// Fait la requête (sur le fil de l'appelant). Rend (code, type du contenu, corps).
 pub fn perform(protected: bool, req: &Request) -> Result<(u16, String, Vec<u8>), String> {
     if !ENABLED.load(Ordering::Relaxed) {
-        return Err("les requêtes HTTP des plugins sont coupées (plugins.http dans basalt.yml)".into());
+        return Err(
+            "les requêtes HTTP des plugins sont coupées (plugins.http dans basalt.yml)".into(),
+        );
     }
     let (_, host, port) = split_url(&req.url)?;
     let pinned = resolve(protected, &host, port)?;
@@ -193,7 +198,10 @@ pub fn perform(protected: bool, req: &Request) -> Result<(u16, String, Vec<u8>),
             IpAddr::V6(v) => format!("[{v}]"),
             v => v.to_string(),
         };
-        cfg.push_str(&format!("resolve = {}\n", quoted(&format!("{host}:{port}:{ip}"))));
+        cfg.push_str(&format!(
+            "resolve = {}\n",
+            quoted(&format!("{host}:{port}:{ip}"))
+        ));
     }
     let mut agent = false;
     for (k, v) in &req.headers {
@@ -208,7 +216,10 @@ pub fn perform(protected: bool, req: &Request) -> Result<(u16, String, Vec<u8>),
             .map_err(|_| "le corps envoyé doit être du texte (UTF-8)".to_string())?;
         cfg.push_str(&format!("data-binary = {}\n", quoted(body)));
     }
-    cfg.push_str(&format!("write-out = {}\n", quoted(&format!("{MARK}%{{http_code}} %{{content_type}}"))));
+    cfg.push_str(&format!(
+        "write-out = {}\n",
+        quoted(&format!("{MARK}%{{http_code}} %{{content_type}}"))
+    ));
     let mut child = Command::new("curl")
         .args(["--disable", "--config", "-"])
         .stdin(Stdio::piped())
@@ -311,7 +322,10 @@ mod tests {
             split_url("http://Exemple.fr:8080/a").unwrap(),
             (false, "exemple.fr".into(), 8080)
         );
-        assert_eq!(split_url("http://[::1]:9/").unwrap(), (false, "::1".into(), 9));
+        assert_eq!(
+            split_url("http://[::1]:9/").unwrap(),
+            (false, "::1".into(), 9)
+        );
         assert!(split_url("ftp://exemple.fr").is_err());
         assert!(split_url("https://user:pass@exemple.fr/").is_err());
         assert!(split_url("https://exem ple.fr/").is_err());
@@ -320,7 +334,19 @@ mod tests {
 
     #[test]
     fn local_addresses_are_refused_to_protected_plugins() {
-        for ip in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "0.0.0.0"] {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+            "0.0.0.0",
+        ] {
             assert!(private(ip.parse().unwrap()), "{ip}");
         }
         for ip in ["1.1.1.1", "8.8.8.8", "2606:4700::1111"] {
@@ -366,7 +392,9 @@ mod tests {
             timeout: 5,
         };
         // (un plugin protégé n'a pas le droit de joindre la machine elle-même)
-        assert!(perform(true, &req).unwrap_err().contains("plugins.http-hosts"));
+        assert!(perform(true, &req)
+            .unwrap_err()
+            .contains("plugins.http-hosts"));
         let (code, kind, body) = perform(false, &req).unwrap();
         let seen = server.join().unwrap();
         assert_eq!(code, 201);

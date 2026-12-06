@@ -499,6 +499,20 @@ function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
 function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
+-- boules de feu de BedWars, recul sur mesure
+function Player:setMotion(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    error("joueur:setMotion(x, y, z) : trois nombres attendus", 2)
+  end
+  pdo(self.name, "motion", "", x, y, z)
+end
+-- Le pousse dans la direction de son regard (force en blocs par tick, hauteur en plus)
+function Player:launch(force, height)
+  local yaw, pitch = math.rad(self:getYaw()), math.rad(self:getPitch())
+  local f = tonumber(force) or 1
+  self:setMotion(-math.sin(yaw) * math.cos(pitch) * f, -math.sin(pitch) * f + (tonumber(height) or 0), math.cos(yaw) * math.cos(pitch) * f)
+end
 -- Date de première connexion, en secondes comme server.time().
 function Player:getFirstPlayed() return pget(self.name, "first_played") end
 -- Actions sur le joueur, exécutées par le serveur quand l'appel du plugin se termine.
@@ -648,6 +662,31 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Cacher un joueur à celui-ci (Hide and Seek, spectateurs), le lui remontrer
+local function pname(p, usage)
+  if type(p) == "table" and p.name then return p.name end
+  if type(p) == "string" and p ~= "" then return p end
+  error(usage .. " : un joueur ou un pseudo attendu", 3)
+end
+function Player:hidePlayer(other) pdo(self.name, "hide", pname(other, "joueur:hidePlayer(autre)")) end
+function Player:showPlayer(other) pdo(self.name, "show", pname(other, "joueur:showPlayer(autre)")) end
+-- Ce joueur voit-il l'autre (ni caché à lui, ni caché à tous) ?
+function Player:canSee(other)
+  local name = s_lower(pname(other, "joueur:canSee(autre)"))
+  if server.getPlayer(name) and server.getPlayer(name):isVanished() then return false end
+  for hidden in s_gmatch(pget(self.name, "hidden") or "", "[^\n]+") do
+    if hidden == name then return false end
+  end
+  return true
+end
+-- Envoie le joueur sur un autre serveur du réseau (ses données sont enregistrées avant)
+function Player:transfer(address, port)
+  if type(address) ~= "string" or address == "" then error("joueur:transfer(adresse, port) : adresse attendue", 2) end
+  pdo(self.name, "transfer", address, tonumber(port) or 19132)
+end
+-- Caché à tous les autres joueurs (il voit toujours les autres)
+function Player:setVanished(on) pdo(self.name, "vanish", on and "true" or "false") end
+function Player:isVanished() return pget(self.name, "vanished") == true end
 -- Adresse IP de sa connexion
 function Player:getAddress() return pget(self.name, "address") or "" end
 Player.getIp = Player.getAddress
@@ -1508,7 +1547,7 @@ local EVENTS = {
   BlockPlaceEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" } } },
   SignChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "text", "string", true } } },
   PlayerInteractEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "action", "number" } } },
-  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" } } },
+  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" }, { "knockback", "number", true }, { "knockbackVertical", "number", true } } },
   PlayerDeathEvent = { fields = { { "player", "player" }, { "deathMessage", "string", true }, { "keepInventory", "boolean", true } } },
   PlayerRespawnEvent = { fields = { { "player", "player" }, { "respawnPosition", "position", true } } },
   PlayerDropItemEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },

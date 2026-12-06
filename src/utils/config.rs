@@ -75,6 +75,12 @@ pub struct Config {
     pub max_speed: f32,
     /// Chaque connexion arrive au point d'apparition du monde principal (`players.join-at-spawn`)
     pub join_at_spawn: bool,
+    /// Recul d'un coup entre joueurs : poussée horizontale et vers le haut
+    /// (`players.knockback`, `players.knockback-vertical`)
+    pub knockback: f32,
+    pub knockback_vertical: f32,
+    /// Ticks d'invulnérabilité après un coup entre joueurs (`players.hit-delay`, le jeu : 10)
+    pub hit_delay: u64,
     /// Portée d'un coup entre joueurs, des yeux à la boîte de la cible (`players.combat-reach`,
     /// 0 : pas de contrôle)
     pub combat_reach: f32,
@@ -100,6 +106,13 @@ pub struct Config {
     pub api_bind: String,
     /// Tests : ouvre l'API sur un port choisi par le système, écrit dans api-port.txt
     pub api_test: bool,
+    /// Port RCON (TCP) ; fermé tant que `rcon_password` est vide
+    pub rcon_port: u16,
+    pub rcon_bind: String,
+    pub rcon_password: String,
+    /// Query (UDP, sites de classement) ; port 0 : celui du serveur
+    pub query_enabled: bool,
+    pub query_port: u16,
     /// Les explosions des monstres cassent les blocs
     pub mob_griefing: bool,
     /// Le feu brûle les blocs et gagne du terrain (`fire-spreads`)
@@ -193,6 +206,9 @@ impl Default for Config {
             wall_check: false,
             max_speed: 10.0,
             join_at_spawn: false,
+            knockback: 0.4,
+            knockback_vertical: 0.4,
+            hit_delay: 10,
             combat_reach: 3.6,
             max_cps: 20,
             combat_angle: 90.0,
@@ -203,6 +219,11 @@ impl Default for Config {
             difficulty: crate::utils::difficulty::Difficulty::Normal,
             api_port: 0,
             api_bind: "127.0.0.1".into(),
+            rcon_port: 25575,
+            rcon_bind: "0.0.0.0".into(),
+            rcon_password: String::new(),
+            query_enabled: false,
+            query_port: 0,
             api_test: false,
             mob_griefing: true,
             fire_spreads: true,
@@ -327,6 +348,9 @@ const LEGACY: &[(&str, &str)] = &[
     ("wall-check", "players.wall-check"),
     ("max-speed", "players.max-speed"),
     ("join-at-spawn", "players.join-at-spawn"),
+    ("knockback", "players.knockback"),
+    ("knockback-vertical", "players.knockback-vertical"),
+    ("hit-delay", "players.hit-delay"),
     ("combat-reach", "players.combat-reach"),
     ("max-cps", "players.max-cps"),
     ("combat-angle", "players.combat-angle"),
@@ -344,6 +368,11 @@ const LEGACY: &[(&str, &str)] = &[
     ("commands-in-game", "plugins.commands-in-game"),
     ("api-port", "api.port"),
     ("api-bind", "api.bind"),
+    ("rcon.port", "rcon.port"),
+    ("rcon.password", "rcon.password"),
+    ("enable-rcon", "rcon.enabled"),
+    ("enable-query", "query.enabled"),
+    ("query.port", "query.port"),
     ("debug-packets", "debug.packets"),
     ("debug-probes", "debug.probes"),
     ("keep-inventory", "gameplay.keep-inventory"),
@@ -458,6 +487,12 @@ players:
   # Vitesse au sol acceptée en survie (blocs par seconde ; courir en sautant : environ 7).
   # Rapidité, glace et élans donnés par le serveur (recul, tremplins) sont comptés en plus
   max-speed: 10
+  # Recul d'un coup entre joueurs : poussée horizontale et vers le haut (le jeu : 0.4 et 0.4)
+  knockback: 0.4
+  knockback-vertical: 0.4
+  # Ticks d'invulnérabilité après un coup entre joueurs (le jeu : 10, une demi-seconde ;
+  # moins pour un PvP en combo)
+  hit-delay: 10
   # Anti-triche au combat entre joueurs. Portée d'un coup, des yeux à la cible (le jeu : 3) ;
   # 0 : pas de contrôle
   combat-reach: 3.6
@@ -516,6 +551,19 @@ api:
   # 127.0.0.1 : accessible depuis cette machine seulement. Les échanges ne sont pas
   # chiffrés : pour un accès distant, passez par un tunnel SSH ou un serveur HTTPS
   bind: \"127.0.0.1\"
+
+rcon:
+  # Mot de passe RCON (12 caractères au moins) ; vide : RCON fermé. Les échanges ne sont pas
+  # chiffrés : réservez-le à un réseau de confiance ou à un tunnel
+  password: \"\"
+  port: 25575
+  bind: \"0.0.0.0\"
+
+query:
+  # Répond aux sites de classement (protocole Query, UDP) : nom, joueurs, version
+  enabled: false
+  # 0 : le port du serveur
+  port: 0
 
 debug:
   # true : journalise chaque paquet reçu et envoyé
@@ -1018,6 +1066,20 @@ impl Config {
         if let Some(v) = map.get("api.bind").filter(|v| !v.is_empty()) {
             c.api_bind = v.clone();
         }
+        if let Some(p) = map.get("rcon.port").and_then(|v| v.parse().ok()) {
+            c.rcon_port = p;
+        }
+        if let Some(v) = map.get("rcon.bind").filter(|v| !v.is_empty()) {
+            c.rcon_bind = v.clone();
+        }
+        if on("rcon.enabled", true) {
+            c.rcon_password = map.get("rcon.password").cloned().unwrap_or_default();
+        }
+        c.query_enabled = on("query.enabled", false);
+        c.query_port = map
+            .get("query.port")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
         c.spawn_monsters = on("gameplay.spawn-monsters", true);
         if let Some(v) = map.get("world.difficulty") {
             match crate::utils::difficulty::Difficulty::parse(v) {
@@ -1148,6 +1210,12 @@ impl Config {
         num!("players.combat-reach", combat_reach);
         num!("players.max-cps", max_cps);
         num!("players.combat-angle", combat_angle);
+        num!("players.knockback", knockback);
+        num!("players.knockback-vertical", knockback_vertical);
+        num!("players.hit-delay", hit_delay);
+        c.knockback = c.knockback.clamp(-5.0, 5.0);
+        c.knockback_vertical = c.knockback_vertical.clamp(-5.0, 5.0);
+        c.hit_delay = c.hit_delay.min(100);
         c.max_speed = c.max_speed.clamp(5.0, 100.0);
         num!("world.view-distance", view_distance);
         num!("world.tick-distance", tick_distance);

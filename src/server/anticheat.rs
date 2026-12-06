@@ -109,7 +109,8 @@ impl Server {
         victim_eye: (f32, f32, f32),
     ) -> bool {
         let tick = self.tick;
-        let Some((eye, yaw, pitch)) = self.clients.get(addr).map(|c| (c.pos, c.yaw, c.pitch)) else {
+        let Some((eye, yaw, pitch)) = self.clients.get(addr).map(|c| (c.pos, c.yaw, c.pitch))
+        else {
             return false;
         };
         // La boîte de la cible (0,6 × 1,8), agrandie de son dernier pas : le jeu de
@@ -153,7 +154,9 @@ impl Server {
                 let mut seen: Vec<u64> = c
                     .recent_targets
                     .iter()
-                    .filter(|(t, at)| *t != target && *t != u64::MAX && tick.saturating_sub(*at) <= 5)
+                    .filter(|(t, at)| {
+                        *t != target && *t != u64::MAX && tick.saturating_sub(*at) <= 5
+                    })
                     .map(|(t, _)| *t)
                     .collect();
                 seen.sort_unstable();

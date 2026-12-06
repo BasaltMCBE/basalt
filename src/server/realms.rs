@@ -482,7 +482,11 @@ impl Server {
         }
         // Une copie vers ce monde est en cours : il s'ouvrira quand elle sera terminée
         if self.world_busy(name) {
-            if !self.deferred_loads.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name)) {
+            if !self
+                .deferred_loads
+                .iter()
+                .any(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            {
                 self.deferred_loads.push((
                     name.to_string(),
                     kind.map(str::to_string),
@@ -884,7 +888,11 @@ impl Server {
         if target.eq_ignore_ascii_case(&self.main_realm) {
             return Err("le monde principal ne peut pas être remplacé".into());
         }
-        if self.world_names().iter().any(|n| n.eq_ignore_ascii_case(target)) {
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(target))
+        {
             return Err(format!(
                 "le monde « {} » est ouvert : fermez-le avant de le remplacer (ou utilisez reset)",
                 target
@@ -893,7 +901,11 @@ impl Server {
         if self.world_busy(target) || self.world_busy(source) {
             return Err(format!(
                 "une copie vers « {} » est déjà en cours",
-                if self.world_busy(target) { target } else { source }
+                if self.world_busy(target) {
+                    target
+                } else {
+                    source
+                }
             ));
         }
         let from = self.world_folder(source);
@@ -910,7 +922,11 @@ impl Server {
             self.with_world(&open, |s| s.save_world());
         }
         let to = self.cfg.root.join(WORLDS_DIR).join(target);
-        let staging = self.cfg.root.join(WORLDS_DIR).join(format!(".{}.copie", target));
+        let staging = self
+            .cfg
+            .root
+            .join(WORLDS_DIR)
+            .join(format!(".{}.copie", target));
         let done = std::sync::Arc::new(std::sync::Mutex::new(None));
         let out = done.clone();
         crate::background::DISK.run(move || {
@@ -931,7 +947,8 @@ impl Server {
                     std::fs::remove_dir_all(&to)
                         .map_err(|e| format!("ancien monde non supprimé : {}", e))?;
                 }
-                std::fs::rename(&staging, &to).map_err(|e| format!("copie non mise en place : {}", e))
+                std::fs::rename(&staging, &to)
+                    .map_err(|e| format!("copie non mise en place : {}", e))
             })();
             if result.is_err() {
                 let _ = std::fs::remove_dir_all(&staging);
@@ -955,8 +972,15 @@ impl Server {
         if name.eq_ignore_ascii_case(&self.main_realm) {
             return Err("le monde principal ne se supprime pas".into());
         }
-        if self.world_names().iter().any(|n| n.eq_ignore_ascii_case(name)) {
-            return Err(format!("le monde « {} » est ouvert : fermez-le d'abord", name));
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+        {
+            return Err(format!(
+                "le monde « {} » est ouvert : fermez-le d'abord",
+                name
+            ));
         }
         if self.world_busy(name) {
             return Err(format!("une copie vers « {} » est en cours", name));
@@ -993,7 +1017,11 @@ impl Server {
         if !from.join("level.dat").exists() && !from.join("level.nbt").exists() {
             return Err(format!("pas de monde « {} » dans worlds/", template));
         }
-        if self.world_names().iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        if self
+            .world_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+        {
             self.unload_realm(name)?;
             self.world_event_unload(name);
         }

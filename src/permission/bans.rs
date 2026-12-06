@@ -81,10 +81,19 @@ impl BanList {
                     target.clone(),
                     Ban {
                         target,
-                        created: parts.get(1).and_then(|s| s.trim().parse().ok()).unwrap_or(0),
-                        by: parts.get(2).map(|s| s.trim().to_string()).unwrap_or_default(),
+                        created: parts
+                            .get(1)
+                            .and_then(|s| s.trim().parse().ok())
+                            .unwrap_or(0),
+                        by: parts
+                            .get(2)
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
                         expires,
-                        reason: parts.get(4).map(|s| s.trim().to_string()).unwrap_or_default(),
+                        reason: parts
+                            .get(4)
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default(),
                     },
                 );
             }
@@ -272,7 +281,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("banned-players.txt");
         let mut list = BanList::load(&path);
-        list.add("Steve", "console", "triche | aimbot", None).unwrap();
+        list.add("Steve", "console", "triche | aimbot", None)
+            .unwrap();
         list.add("alex", "Modo", "spam", Some(3600)).unwrap();
         let mut again = BanList::load(&path);
         let steve = again.get("STEVE").unwrap();
