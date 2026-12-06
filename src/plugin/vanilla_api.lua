@@ -46,11 +46,12 @@ local function make_item(name, count, options)
     end
     item.meta = math.max(0, math.min(65535, math.floor(tonumber(options.meta) or 0)))
     item.damage = math.max(0, math.min(65535, math.floor(tonumber(options.damage) or 0)))
+    if options.unbreakable then item:setUnbreakable(true) end
   end
   return item
 end
 -- Un objet : server.item("minecraft:diamond", 3) ; options : customName, lore, enchantments,
--- meta (variante), damage (usure).
+-- meta (variante), damage (usure), unbreakable (incassable).
 function server.item(name, count, options)
   if name ~= nil and type(name) ~= "string" then error("server.item(nom, quantité, options)", 2) end
   return make_item(name, count, options)
@@ -104,11 +105,37 @@ function Item:hasCustomName() return self.customName ~= "" end
 function Item:getCustomName() return self.customName end
 function Item:setCustomName(text) self.customName = clean_text(text or "") return self end
 function Item:clearCustomName() self.customName = "" return self end
-function Item:getLore() local copy = {} for i, l in ipairs(self.lore) do copy[i] = l end return copy end
+-- Lignes que seul Basalt lit (incassable, livre, couleur…) : cachées à getLore, gardées par setLore
+local HIDDEN = "\u{E000}"
+local UNBREAKABLE = HIDDEN .. "unbreakable"
+local function hidden(line) return s_find(line, HIDDEN, 1, true) == 1 end
+function Item:getLore()
+  local copy = {}
+  for _, l in ipairs(self.lore) do if not hidden(l) then copy[#copy + 1] = l end end
+  return copy
+end
 function Item:setLore(lines)
   if type(lines) == "string" then lines = { lines } end
+  local kept = {}
+  for _, l in ipairs(self.lore) do if hidden(l) then kept[#kept + 1] = l end end
   self.lore = {}
-  for _, l in ipairs(lines or {}) do self.lore[#self.lore + 1] = clean_text(l) end
+  for _, l in ipairs(lines or {}) do
+    l = clean_text(l)
+    if not hidden(l) then self.lore[#self.lore + 1] = l end
+  end
+  for _, l in ipairs(kept) do self.lore[#self.lore + 1] = l end
+  return self
+end
+-- Incassable : l'objet ne s'use plus (comme Durable::setUnbreakable de PocketMine)
+function Item:isUnbreakable()
+  for _, l in ipairs(self.lore) do if l == UNBREAKABLE then return true end end
+  return false
+end
+function Item:setUnbreakable(value)
+  local lore = {}
+  for _, l in ipairs(self.lore) do if l ~= UNBREAKABLE then lore[#lore + 1] = l end end
+  if value ~= false then lore[#lore + 1] = UNBREAKABLE end
+  self.lore = lore
   return self
 end
 function Item:getEnchantments() local copy = {} for k, v in pairs(self.enchantments) do copy[k] = v end return copy end

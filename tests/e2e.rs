@@ -8362,7 +8362,7 @@ function T:onPlayerJoin(e)
     local j = server.getPlayer(nom)
     local monde = server.getWorld()
     local inv = j:getInventory()
-    inv:setItem(0, server.item("minecraft:diamond_sword", 1, { customName = "Lame", enchantments = { sharpness = 3 } }))
+    inv:setItem(0, server.item("minecraft:diamond_sword", 1, { customName = "Lame", enchantments = { sharpness = 3 }, unbreakable = true }))
     inv:setItem(4, "minecraft:apple", 12)
     -- (relu tout de suite, dans le même appel)
     j:sendMessage("aussitot " .. inv:getItem(4):getName() .. " " .. inv:getItem(4):getCount())
@@ -8384,7 +8384,7 @@ function T:onPlayerJoin(e)
         local j2 = server.getPlayer(nom)
         local inv2 = j2:getInventory()
         local epee = inv2:getItem(0)
-        j2:sendMessage("epee " .. epee:getName() .. " " .. epee:getCustomName() .. " " .. epee:getEnchantmentLevel("sharpness"))
+        j2:sendMessage("epee " .. epee:getName() .. " " .. epee:getCustomName() .. " " .. epee:getEnchantmentLevel("sharpness") .. " " .. tostring(epee:isUnbreakable()) .. " " .. #epee:getLore())
         j2:sendMessage("pomme " .. inv2:getItem(4):getCount() .. " contient " .. tostring(inv2:contains("minecraft:apple", 10)))
         j2:sendMessage("ender " .. j2:getEnderInventory():getItem(2):getName() .. " " .. j2:getEnderInventory():getItem(2):getCount())
         j2:sendMessage("casque " .. j2:getArmorInventory():getHelmet():getName())
@@ -8406,7 +8406,7 @@ server.registerEvents(T)
     let mut steve = Client::join(addr, "Steve");
     let wanted: [&[u8]; 9] = [
         b"aussitot minecraft:apple 12",
-        b"epee minecraft:diamond_sword Lame 3",
+        b"epee minecraft:diamond_sword Lame 3 true 0",
         b"pomme 12 contient true",
         b"ender minecraft:emerald 9",
         b"casque minecraft:iron_helmet",

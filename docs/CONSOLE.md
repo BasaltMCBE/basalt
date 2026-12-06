@@ -13,6 +13,7 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `give <joueur> <objet> [quantité] [variante]` | la variante est un numéro ; pour une potion, son nom convient aussi : `give Alex splash_potion 1 poison` |
 | `effect <joueur> <effet> [secondes] [niveau] [true]`, `effect <joueur> clear [effet]` | effets d'un joueur (30 s et niveau 0 par défaut ; le niveau commence à 0, comme dans le jeu ; `true` : sans particules) |
 | `enchant <joueur> <enchantement> [niveau]` | enchante l'objet qu'il tient en main (niveau 1 par défaut, 0 pour retirer ; cinq enchantements au plus par objet). Les règles du jeu s'appliquent : niveau maximal, objet qui accepte l'enchantement (`sharpness` sur une épée ou une hache, pas sur une pioche), et enchantements qui s'excluent (`fortune` et `silk_touch`, `sharpness` et `smite`, les quatre protections, `mending` et `infinity`). Un objet créé par un plugin accepte tout. Noms du jeu : `sharpness`, `protection`, `unbreaking`, `efficiency`, `power`… |
+| `unbreakable <joueur> [true\|false]` | rend l'objet qu'il tient en main incassable : il ne s'use plus (outil, arme, armure, élytres, bouclier, trident). `false` le rend de nouveau cassable. Le jeu reçoit « Unbreakable ». |
 | `setblock`, `fill`, `time` | monde |
 | `weather clear\|rain\|thunder [secondes]`, `weather query` | la météo : beau temps, pluie, orage (sans durée : une durée naturelle) |
 | `gamerule`, `gamerule dodaylightcycle\|doweathercycle [true\|false]` | règles du monde où l'on se trouve, enregistrées avec lui : l'heure avance, la météo change d'elle-même |
