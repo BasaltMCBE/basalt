@@ -113,6 +113,10 @@ pub struct Config {
     /// Query (UDP, sites de classement) ; port 0 : celui du serveur
     pub query_enabled: bool,
     pub query_port: u16,
+    /// Sauvegardes planifiées : toutes les N minutes (0 : jamais), en gardant les K dernières
+    pub backup_interval: u32,
+    pub backup_keep: usize,
+    pub backup_dir: String,
     /// Les explosions des monstres cassent les blocs
     pub mob_griefing: bool,
     /// Le feu brûle les blocs et gagne du terrain (`fire-spreads`)
@@ -224,6 +228,9 @@ impl Default for Config {
             rcon_password: String::new(),
             query_enabled: false,
             query_port: 0,
+            backup_interval: 0,
+            backup_keep: 5,
+            backup_dir: "backups".into(),
             api_test: false,
             mob_griefing: true,
             fire_spreads: true,
@@ -558,6 +565,14 @@ rcon:
   password: \"\"
   port: 25575
   bind: \"0.0.0.0\"
+
+backups:
+  # Sauvegarde des mondes, des données des plugins et des réglages toutes les N minutes
+  # (0 : jamais ; « backup » à la console en fait une tout de suite), dans backups/<date>/
+  interval: 0
+  # Nombre de sauvegardes gardées (les plus anciennes sont effacées)
+  keep: 5
+  dir: \"backups\"
 
 query:
   # Répond aux sites de classement (protocole Query, UDP) : nom, joueurs, version
@@ -1080,6 +1095,18 @@ impl Config {
             .get("query.port")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        c.backup_interval = map
+            .get("backups.interval")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        c.backup_keep = map
+            .get("backups.keep")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(5)
+            .clamp(1, 1000);
+        if let Some(v) = map.get("backups.dir").filter(|v| !v.is_empty()) {
+            c.backup_dir = v.clone();
+        }
         c.spawn_monsters = on("gameplay.spawn-monsters", true);
         if let Some(v) = map.get("world.difficulty") {
             match crate::utils::difficulty::Difficulty::parse(v) {

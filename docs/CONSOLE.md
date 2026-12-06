@@ -9,6 +9,7 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `say`, `me`, `tell` | messages |
 | `gamemode`, `give`, `clear`, `kill`, `tp` | joueurs |
 | `encryptpack <fichier>` | chiffre un pack de `resource_packs/` (console seulement ; voir [PACKS.md](PACKS.md)) |
+| `backup` | sauvegarde tout de suite les mondes, les données des plugins et les réglages dans `backups/<date>/` (voir `backups` dans [INSTALLER.md](INSTALLER.md)) |
 | `apitoken reset` | crée deux nouveaux jetons pour l'API de gestion ; les anciens cessent de fonctionner (console seulement ; voir [API.md](API.md)) |
 | `give <joueur> <objet> [quantité] [variante]` | la variante est un numéro ; pour une potion, son nom convient aussi : `give Alex splash_potion 1 poison` |
 | `effect <joueur> <effet> [secondes] [niveau] [true]`, `effect <joueur> clear [effet]` | effets d'un joueur (30 s et niveau 0 par défaut ; le niveau commence à 0, comme dans le jeu ; `true` : sans particules) |
@@ -134,3 +135,20 @@ Une erreur déclenchée par le paquet d'un joueur ne ferme que ce joueur : le ra
 et le serveur continue. Une erreur dans la boucle principale arrête le serveur, après un
 enregistrement de secours des joueurs et des mondes.
 
+## Sélecteurs
+
+Partout où une commande attend un joueur, on peut écrire un sélecteur à la place du pseudo :
+`@a` (tous), `@p` (le plus proche), `@r` (un au hasard), `@s` (soi-même), `@e` (tous ; seuls
+les joueurs sont visés). Des filtres entre crochets les précisent, séparés par des virgules :
+
+| Filtre | Effet |
+|---|---|
+| `name=Alex`, `name=!Alex` | ce pseudo, ou tous sauf lui |
+| `m=survival`, `m=!creative` | ce mode de jeu (`s`, `c`, `a`, `sp` aussi), ou tous sauf lui |
+| `r=10`, `rm=3` | à 10 blocs au plus, à 3 blocs au moins |
+| `x=0,y=64,z=0` | centre des distances (sinon : là où se tient celui qui lance ; la console : le point d'apparition) |
+| `c=2`, `c=-1` | les 2 plus proches (ou 2 au hasard avec `@r`) ; négatif : les plus éloignés |
+| `l=30`, `lm=10` | niveau d'expérience au plus, au moins |
+| `type=player` | joueurs seulement (avec `@e`) |
+
+Par exemple : `/tp @r[m=survival] 0 100 0`, `/give @a[r=5] diamond`, `/kill @p[name=!Zoumi]`.

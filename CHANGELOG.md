@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : sélecteurs complets pour les joueurs : `@r` tire au hasard, `@p` prend vraiment le plus proche, et les filtres `[name=…, m=…, r=…, rm=…, x/y/z=…, c=…, l=…, lm=…, type=player]` marchent (espaces permis entre les crochets).
+- **Ajouté** : image Docker (`Dockerfile`, voir « Docker » dans docs/INSTALLER.md) : mondes, réglages et sauvegardes dans le volume `/srv/basalt`.
+- **Ajouté** : sauvegardes. `backup` à la console, ou toutes les N minutes avec `backups.interval` : les mondes, les données des plugins et les réglages sont copiés dans `backups/<date>/` sans arrêter le serveur ; les `backups.keep` plus récentes sont gardées.
 - **Ajouté** : RCON (`rcon.password`, 12 caractères au moins, port TCP `25575`) pour lancer des commandes de console à distance (panneaux d'hébergement, outils d'administration) avec leur réponse ; Query (`query.enabled: true`, UDP, port du serveur par défaut) pour les sites de classement : nom, joueurs connectés, version.
 - **Ajouté** : `/transfer <joueur> <adresse> [port]` et `joueur:transfer(adresse, port)` envoient un joueur sur un autre serveur.
 - **Ajouté** : `/gamerule` connaît toutes les règles du serveur (`keepInventory`, `pvp`, `fallDamage`, `doMobSpawning`, `mobGriefing`, `naturalRegeneration`…), sans argument il les liste ; une règle changée est gardée au redémarrage.

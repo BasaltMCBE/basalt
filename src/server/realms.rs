@@ -29,7 +29,11 @@ pub(super) struct WorldJob {
 }
 
 /// Copie un dossier de monde, sans le verrou de sa base (`LOCK`) ni les fichiers temporaires.
-fn copy_dir(from: &std::path::Path, to: &std::path::Path, depth: u32) -> std::io::Result<u64> {
+pub(super) fn copy_dir(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    depth: u32,
+) -> std::io::Result<u64> {
     if depth > 8 {
         return Ok(0);
     }

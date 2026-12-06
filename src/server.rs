@@ -4,6 +4,7 @@ mod actors;
 mod anticheat;
 mod api;
 mod archaeology;
+mod backups;
 mod bans;
 mod beacon;
 mod block_use;
@@ -1018,6 +1019,10 @@ pub struct Server {
     pub rcon_addr: Option<SocketAddr>,
     /// Ce que Query publie (None : fermé)
     query_info: Option<crate::network::query::Shared>,
+    /// Une sauvegarde est en cours sur le fil du disque
+    backup_running: Arc<std::sync::atomic::AtomicBool>,
+    /// Début de la dernière sauvegarde (ou démarrage du serveur)
+    backup_at: Instant,
     /// Projectiles en vol
     shots: HashMap<i64, shots::Shot>,
     /// Nuages des potions persistantes : (lieu, potion, tick de fin, lanceur)
@@ -1739,6 +1744,8 @@ impl Server {
             rcon_rx: None,
             rcon_addr: None,
             query_info: None,
+            backup_running: Default::default(),
+            backup_at: Instant::now(),
             shots: HashMap::new(),
             clouds: Vec::new(),
             trader_visit: None,
@@ -4918,31 +4925,52 @@ impl Server {
         }
     }
 
-    /// Joueurs désignés par un argument : un pseudo, `@s` (soi-même), `@p` (le plus proche,
-    /// donc soi-même) ou `@a` (tout le monde).
+    /// Joueurs désignés par un argument : un pseudo, ou un sélecteur (`@a`, `@p`, `@r`, `@s`,
+    /// `@e`) avec ses filtres entre crochets (voir `command::selector`).
     fn targets(&self, sender: Option<SocketAddr>, word: &str) -> Vec<SocketAddr> {
         let in_game = |c: &Client| c.joined && c.stage == Stage::InGame;
-        match word {
-            "@a" | "@e" => self
-                .clients
-                .iter()
-                .filter(|(_, c)| in_game(c))
-                .map(|(a, _)| *a)
-                .collect(),
-            "@s" | "@p" | "@r" => sender.into_iter().collect(),
-            name => self
+        let Some(sel) = crate::command::selector::parse(word) else {
+            return self
                 .clients
                 .iter()
                 .filter(|(_, c)| {
                     in_game(c)
                         && c.name
                             .as_deref()
-                            .map(|n| n.eq_ignore_ascii_case(name))
+                            .map(|n| n.eq_ignore_ascii_case(word))
                             .unwrap_or(false)
                 })
                 .map(|(a, _)| *a)
-                .collect(),
-        }
+                .collect();
+        };
+        let origin = sender
+            .and_then(|a| self.clients.get(&a))
+            .map(|c| c.pos)
+            .unwrap_or_else(|| self.spawn_point());
+        let candidates = self
+            .clients
+            .iter()
+            .filter(|(_, c)| in_game(c))
+            .map(|(a, c)| crate::command::selector::Candidate {
+                id: *a,
+                name: c.name.as_deref().unwrap_or(""),
+                pos: c.pos,
+                mode: c.mode,
+                level: c.data.as_ref().map(|d| d.xp_level).unwrap_or(0),
+                is_sender: Some(*a) == sender,
+            })
+            .collect();
+        let mut seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1)
+            | 1;
+        crate::command::selector::pick(&sel, candidates, origin, |n| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        })
     }
 
     /// Pseudo du joueur à cette adresse (vide avant le login).
@@ -16415,6 +16443,7 @@ impl Server {
                 info!("{}/{} joueur(s) : {}", p.len(), self.cfg.max_players, p.join(", "));
             }
             "status" | "tps" => self.run_vanilla(None, "status", &[]),
+            "backup" => self.backup_command(),
             "apitoken" => {
                 // Renouvelle les deux jetons de l'API : les anciens ne valent plus rien aussitôt
                 if args.first().copied() != Some("reset") {
@@ -18076,6 +18105,7 @@ impl Server {
                     next_tick = now + TICK;
                 }
                 self.poll_world_jobs();
+                self.backup_tick();
                 let info = self.info();
                 self.plugins.set_info(&info, self.tick);
                 self.collect_chunks();

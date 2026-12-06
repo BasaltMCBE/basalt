@@ -9221,6 +9221,28 @@ fn rcon_runs_commands_and_query_lists_players() {
     let text = String::from_utf8_lossy(&buf[5..n]).into_owned();
     assert!(text.contains("numplayers\x001\0"), "{:?}", text);
     assert!(text.contains("player_\0\0steve\0"), "{:?}", text);
+    // Sauvegarde lancée à distance : un dossier daté avec le monde
+    s.write_all(&packet(4, 2, "backup")).unwrap();
+    let (_, text) = read(&mut s);
+    assert!(
+        text.contains("Sauvegarde") || text.contains("Backup"),
+        "{:?}",
+        text
+    );
+    let mut saved = None;
+    for _ in 0..100 {
+        saved = std::fs::read_dir(dir.join("backups"))
+            .ok()
+            .and_then(|mut it| it.find_map(|e| e.ok()))
+            .map(|e| e.path())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'));
+        if saved.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let saved = saved.expect("pas de sauvegarde dans backups/");
+    assert!(saved.join("world").is_dir(), "{:?}", saved);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
 }

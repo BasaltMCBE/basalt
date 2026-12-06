@@ -253,6 +253,28 @@ depuis le dossier du code : il compile dans `./dist`.
 
 ---
 
+## Docker
+
+Le dépôt contient un `Dockerfile`. L'image compile Basalt, puis le lance avec Lua, SQLite et
+curl ; tout ce que le serveur écrit (mondes, réglages, plugins, sauvegardes, journaux) est
+dans `/srv/basalt`, à garder dans un volume.
+
+```sh
+docker build -t basalt .
+docker run -it --name basalt \
+    -p 19132:19132/tcp -p 19140:19140/udp \
+    -v basalt-data:/srv/basalt basalt
+```
+
+- Les joueurs passent par NetherNet : le jeu reçoit l'adresse de la liaison WebRTC. Dans un
+  conteneur, mettez l'adresse publique de la machine dans `network.public-ip` (fichier
+  `basalt.yml` du volume), ou lancez le conteneur avec `--network host`.
+- `-it` donne la console (`docker attach basalt`, puis Ctrl-P Ctrl-Q pour la quitter sans
+  arrêter le serveur). Sans console, utilisez RCON (`rcon.password`) ou l'API de gestion.
+- À chaque nouvelle image, les données du jeu (`data/`) et le code des plugins fournis sont
+  remplacés ; le reste du volume est gardé.
+- Ports facultatifs : `19132/udp` pour Query, `25575/tcp` pour RCON.
+
 ## Se connecter au serveur
 
 Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
@@ -354,6 +376,7 @@ décalés de deux espaces. Les plus utiles :
 | `api` | `port`, `bind` | API de gestion à distance ; port `0` : éteinte (voir [API.md](API.md)) | `0`, `127.0.0.1` |
 | `rcon` | `password`, `port`, `bind` | commandes de console à distance (protocole Source RCON, non chiffré) ; mot de passe vide : fermé, 12 caractères au moins | vide, `25575`, `0.0.0.0` |
 | `query` | `enabled`, `port` | réponses aux sites de classement (Query, UDP) : nom, joueurs, version ; port `0` : celui du serveur | `false`, `0` |
+| `backups` | `interval`, `keep`, `dir` | sauvegardes planifiées des mondes, des données des plugins et des réglages, toutes les N minutes (`0` : jamais ; `backup` à la console en lance une) | `0`, `5`, `backups` |
 | `debug` | `packets` | journalise chaque paquet (diagnostic) | `false` |
 | `gameplay` | voir ci-dessous | les mécaniques du jeu | tout activé |
 

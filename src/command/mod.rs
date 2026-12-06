@@ -3,6 +3,8 @@
 //! Ce module décrit les commandes (`VanillaCommands`) et fournit de quoi lire leurs arguments ;
 //! leur exécution, qui touche au monde et aux joueurs, est faite par le serveur.
 
+pub mod selector;
+
 /// Description d'une commande du jeu.
 pub struct CommandDef {
     pub name: &'static str,
@@ -106,8 +108,20 @@ pub fn tokens(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let (mut quoted, mut started) = (false, false);
+    // (dans les crochets d'un sélecteur, `@a[r=10, m=s]`, les espaces ne coupent pas)
+    let mut brackets = 0u32;
     for c in line.chars() {
         match c {
+            '[' if !quoted && current.starts_with('@') => {
+                brackets += 1;
+                current.push(c);
+                started = true;
+            }
+            ']' if !quoted && brackets > 0 => {
+                brackets -= 1;
+                current.push(c);
+            }
+            c if c.is_whitespace() && brackets > 0 => {}
             '"' => {
                 quoted = !quoted;
                 started = true;

@@ -41,7 +41,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] Gardien : gérer le serveur quand le jeu est arrêté
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
 - [x] Bannissements (joueur, adresse, temporaires ; commandes et plugins)
-- [ ] Sauvegardes planifiées
+- [x] Sauvegardes planifiées (`backups.interval`, `backup`)
 - [x] Difficulté (`difficulty` dans server.properties, `/difficulty`, plugins)
 - [x] Règles du jeu au complet (`/gamerule` : toutes les règles connues, enregistrées)
 
@@ -218,7 +218,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] `/xp`
 - [ ] `/scoreboard` `/title` `/bossbar`
 - [x] Sélecteurs simples : `@s`, `@p`, `@a`
-- [ ] Sélecteurs complets (`@e`, `@r`, arguments `[type=…, r=…]`)
+- [x] Sélecteurs complets pour les joueurs (`@r`, `@e[type=player]`, arguments `name`, `m`, `r`, `rm`, `x`, `y`, `z`, `c`, `l`, `lm`)
 - [ ] Blocs de commande
 
 ## 10. Plugins (Lua)
@@ -266,6 +266,6 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 
 - [x] Tests automatiques et faux client de bout en bout
 - [x] Journal des changements et versions publiées sur GitHub (Linux, Windows, macOS)
-- [ ] Image Docker
+- [x] Image Docker
 - [x] Site de documentation
 - [ ] Version 1.0 : une survie complète, jouable de bout en bout
