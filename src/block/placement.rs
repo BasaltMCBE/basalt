@@ -304,37 +304,78 @@ pub fn placed_state(data: &GameData, default: u32, p: Placement) -> u32 {
     data.with_props(default, &changes).unwrap_or(default)
 }
 
-/// Piston, observateur, distributeur, dropper : tournés vers le joueur, y compris vers le
-/// haut ou le bas selon l'inclinaison de son regard (`pitch` en degrés, positif vers le bas).
-/// None pour les autres blocs.
-pub fn facing_player(data: &GameData, state: u32, looks: u8, pitch: f32) -> Option<u32> {
-    let name = data.block_name(state)?.trim_start_matches("minecraft:");
-    if !matches!(
-        name,
-        "piston" | "sticky_piston" | "observer" | "dispenser" | "dropper"
-    ) {
-        return None;
-    }
-    let toward = if pitch > 50.0 {
-        UP
-    } else if pitch < -50.0 {
-        DOWN
+/// Où se tient le joueur par rapport au bloc qu'il pose, pour les blocs tournés vers lui.
+/// Règle de Bedrock (celle de PowerNukkitX et Nukkit) : seulement tout près du bloc (une case
+/// autour), des yeux plus de deux blocs au-dessus de sa base, c'est « au-dessus » ; des yeux
+/// plus bas que sa base, « en dessous ». Ailleurs, seul le sens du regard compte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stance {
+    Above,
+    Below,
+    Level,
+}
+
+/// `eyes` : position des yeux du joueur ; `block` : le bloc posé.
+pub fn stance(eyes: (f32, f32, f32), block: (i32, i32, i32)) -> Stance {
+    let near = (eyes.0.floor() as i32 - block.0).abs() <= 1
+        && (eyes.2.floor() as i32 - block.2).abs() <= 1;
+    if !near {
+        Stance::Level
+    } else if eyes.1 - block.1 as f32 > 2.0 {
+        Stance::Above
+    } else if (block.1 as f32) - eyes.1 > 0.0 {
+        Stance::Below
     } else {
-        opposite(looks)
+        Stance::Level
+    }
+}
+
+/// Piston, observateur, distributeur, dropper : orientés d'après le regard du joueur (`looks`,
+/// la face horizontale vers laquelle il regarde) et sa place (`stance`). None pour les autres
+/// blocs.
+///
+/// Les valeurs ne sont pas les mêmes pour tous (relevé dans PowerNukkitX, qui suit le jeu) :
+/// - distributeur, dropper : `facing_direction` = la face qui regarde le joueur (vers le haut
+///   s'il est au-dessus) ;
+/// - piston : la tête regarde le joueur, mais Bedrock note à l'horizontale le côté opposé (le
+///   sens du regard du joueur) ; en hauteur, la valeur est le côté de la tête (1 vers le haut) ;
+/// - observateur : `minecraft:facing_direction` = la face qui détecte, tournée à l'opposé du
+///   joueur (vers le bas s'il est au-dessus) ; il émet vers le joueur.
+pub fn facing_player(data: &GameData, state: u32, looks: u8, stance: Stance) -> Option<u32> {
+    let name = data.block_name(state)?.trim_start_matches("minecraft:");
+    // Face tournée vers le joueur
+    let toward = match stance {
+        Stance::Above => UP,
+        Stance::Below => DOWN,
+        Stance::Level => opposite(looks),
     };
-    if name == "observer" {
-        // L'observateur regarde dans le sens du joueur : sa sortie est tournée vers lui
-        // (supposé d'après Java, à vérifier en jeu)
-        let away = opposite(toward);
-        return data.with_props(
+    match name {
+        "observer" => data.with_props(
             state,
             &[(
                 "minecraft:facing_direction",
-                Prop::Str(word(away).to_string()),
+                Prop::Str(word(opposite(toward)).to_string()),
             )],
-        );
+        ),
+        "piston" | "sticky_piston" => data.with_props(
+            state,
+            &[("facing_direction", Prop::Int(piston_value(toward) as i32))],
+        ),
+        "dispenser" | "dropper" => {
+            data.with_props(state, &[("facing_direction", Prop::Int(toward as i32))])
+        }
+        _ => None,
     }
-    data.with_props(state, &[("facing_direction", Prop::Int(toward as i32))])
+}
+
+/// `facing_direction` d'un piston (et de sa tête) dont la tête regarde vers `head` : Bedrock
+/// inverse les faces horizontales, pas le haut ni le bas.
+pub fn piston_value(head: u8) -> u8 {
+    if head > UP {
+        opposite(head)
+    } else {
+        head
+    }
 }
 
 /// Nature du changement produit par un clic.
@@ -408,6 +449,66 @@ pub fn is_door(data: &GameData, state: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Relevé dans PowerNukkitX : un piston posé par un joueur qui regarde vers le nord porte
+    /// `facing_direction` = 2 (nord) et sa tête regarde le sud, vers le joueur ; au-dessus de
+    /// lui, tout près, 1 (tête vers le haut). Distributeur : la face vers le joueur.
+    #[test]
+    fn pistons_face_the_player_with_bedrock_values() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let data = GameData::load(&dir).unwrap();
+        let value = |block: &str, looks: u8, stance: Stance| {
+            let s = data.default_state(block).unwrap();
+            let s = facing_player(&data, s, looks, stance).unwrap();
+            data.prop(s, "facing_direction")
+        };
+        assert_eq!(
+            value("minecraft:piston", NORTH, Stance::Level),
+            Some(Prop::Int(2))
+        );
+        assert_eq!(
+            value("minecraft:sticky_piston", EAST, Stance::Level),
+            Some(Prop::Int(5))
+        );
+        assert_eq!(
+            value("minecraft:piston", NORTH, Stance::Above),
+            Some(Prop::Int(1))
+        );
+        assert_eq!(
+            value("minecraft:piston", NORTH, Stance::Below),
+            Some(Prop::Int(0))
+        );
+        assert_eq!(
+            value("minecraft:dispenser", NORTH, Stance::Level),
+            Some(Prop::Int(3))
+        );
+        assert_eq!(
+            value("minecraft:dropper", NORTH, Stance::Above),
+            Some(Prop::Int(1))
+        );
+        let observer = data.default_state("minecraft:observer").unwrap();
+        let o = facing_player(&data, observer, NORTH, Stance::Level).unwrap();
+        assert_eq!(
+            data.prop(o, "minecraft:facing_direction"),
+            Some(Prop::Str("north".into()))
+        );
+        let o = facing_player(&data, observer, NORTH, Stance::Above).unwrap();
+        assert_eq!(
+            data.prop(o, "minecraft:facing_direction"),
+            Some(Prop::Str("down".into()))
+        );
+    }
+
+    #[test]
+    fn up_or_down_only_when_the_player_stands_close() {
+        // Yeux à 1,62 au-dessus des pieds ; bloc posé en (0, 0, 0)
+        assert_eq!(stance((0.5, 3.0, 0.5), (0, 0, 0)), Stance::Above);
+        assert_eq!(stance((0.5, 1.62, 0.5), (0, 0, 0)), Stance::Level);
+        assert_eq!(stance((0.5, -0.5, 0.5), (0, 0, 0)), Stance::Below);
+        assert_eq!(stance((1.5, 3.0, -0.5), (0, 0, 0)), Stance::Above);
+        // Deux cases plus loin, le regard seul compte
+        assert_eq!(stance((2.5, 3.0, 0.5), (0, 0, 0)), Stance::Level);
+    }
 
     #[test]
     fn gate_opens_away_from_the_player() {

@@ -26,6 +26,7 @@ mod menus;
 mod mob_store;
 mod mobs;
 mod nature;
+mod pick;
 mod plugin_world;
 mod portals;
 mod realms;
@@ -10465,6 +10466,8 @@ impl Server {
 
     /// Idem ; `worn` : l'armure et la seconde main sont envoyées même vides (après les avoir vidées).
     fn send_inventory_with(&mut self, addr: &SocketAddr, worn: bool) {
+        // (un sac sans numéro n'est utilisable par le jeu qu'une fois numéroté)
+        self.number_bundles(addr);
         let (windows, protocol) = match self.clients.get(addr) {
             // Objets : écriture relevée en 1.26.60 et plus seulement (avant, un objet vide et
             // l'identifiant du conteneur s'écrivent autrement : le jeu 1.26.40 quittait la partie)
@@ -10977,6 +10980,10 @@ impl Server {
                     self.send_inventory(addr);
                     self.send_bundles(addr);
                 }
+            } else if outcome.is_some() && self.number_bundles(addr) {
+                // (un sac neuf vient d'arriver, de l'inventaire créatif par exemple : le jeu
+                // reçoit son numéro, sans quoi il ne laisse rien y mettre)
+                self.send_inventory(addr);
             }
             if outcome.is_none() {
                 // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
@@ -12527,9 +12534,11 @@ impl Server {
                     default,
                     placement::Placement { face, click, looks },
                 );
-                // Piston, observateur, distributeur : tournés vers le joueur, même en hauteur
-                let pitch = self.clients.get(addr).map(|c| c.pitch).unwrap_or(0.0);
-                if let Some(p) = placement::facing_player(d, placed, looks, pitch) {
+                // Piston, observateur, distributeur : tournés vers le joueur, vers le haut ou le
+                // bas seulement s'il se tient tout près (règle de Bedrock)
+                let eyes = self.clients.get(addr).map(|c| c.pos).unwrap_or_default();
+                let stance = placement::stance(eyes, (x, y, z));
+                if let Some(p) = placement::facing_player(d, placed, looks, stance) {
                     placed = p;
                 }
                 // Bloc créé par un plugin : son orientation, d'après la face cliquée et le regard
@@ -15021,6 +15030,7 @@ impl Server {
                 // PlayerToggleCrafterSlotRequest
                 (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
+                (Stage::InGame, pick::ID_BLOCK_PICK_REQUEST) => self.on_block_pick(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (
                         bedrock::read_selected_slot(&body),

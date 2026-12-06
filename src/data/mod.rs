@@ -653,6 +653,68 @@ impl GameData {
         self.item(dropped).map(|i| i.id)
     }
 
+    /// Objet que donne « choisir le bloc » (clic molette) : l'objet qui pose ce bloc, pas ce que
+    /// le bloc lâche (de l'herbe donne de l'herbe, la poudre de redstone l'objet redstone).
+    /// None pour l'air, les liquides, le feu et les portails.
+    pub fn pick_item_for(&self, state: u32) -> Option<i16> {
+        let name = self.block_name(state)?;
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let id = |n: &str| self.item(n).map(|i| i.id);
+        let picked = match short {
+            "air" | "water" | "flowing_water" | "lava" | "flowing_lava" | "fire" | "soul_fire"
+            | "portal" | "end_portal" | "end_gateway" | "moving_block" | "bubble_column"
+            | "light_block" => return None,
+            "redstone_wire" => "redstone",
+            "unpowered_repeater" | "powered_repeater" => "repeater",
+            "unpowered_comparator" | "powered_comparator" => "comparator",
+            "unlit_redstone_torch" => "redstone_torch",
+            "lit_redstone_lamp" => "redstone_lamp",
+            "lit_redstone_ore" => "redstone_ore",
+            "lit_deepslate_redstone_ore" => "deepslate_redstone_ore",
+            "lit_furnace" => "furnace",
+            "lit_blast_furnace" => "blast_furnace",
+            "lit_smoker" => "smoker",
+            "piston_arm_collision" => "piston",
+            "sticky_piston_arm_collision" => "sticky_piston",
+            "wheat" => "wheat_seeds",
+            "carrots" => "carrot",
+            "potatoes" => "potato",
+            "beetroot" => "beetroot_seeds",
+            "melon_stem" => "melon_seeds",
+            "pumpkin_stem" => "pumpkin_seeds",
+            "torchflower_crop" => "torchflower_seeds",
+            "pitcher_crop" => "pitcher_pod",
+            "cocoa" => "cocoa_beans",
+            "cave_vines" | "cave_vines_body_with_berries" | "cave_vines_head_with_berries" => {
+                "glow_berries"
+            }
+            "sweet_berry_bush" => "sweet_berries",
+            "tripwire" | "trip_wire" => "string",
+            "standing_banner" | "wall_banner" => "banner",
+            n if n.ends_with("_double_slab") => {
+                let single = format!("{}_slab", n.trim_end_matches("_double_slab"));
+                if let Some(i) = id(&single) {
+                    return Some(i);
+                }
+                n
+            }
+            n if n.ends_with("standing_sign") || n.ends_with("wall_sign") => {
+                return self.drop_for_block(state)
+            }
+            _ => {
+                // L'objet du bloc (« item.bed » pour le lit : l'objet « bed »)
+                let mapped = self
+                    .block_to_item
+                    .get(name)
+                    .map(|s| s.as_str())
+                    .unwrap_or(name);
+                let mapped = mapped.replacen("minecraft:item.", "minecraft:", 1);
+                return id(&mapped).or_else(|| id(name));
+            }
+        };
+        id(picked)
+    }
+
     /// Objet correspondant à un bloc d'après son nom (le nom de l'objet diffère parfois).
     pub fn item_for_block_name(&self, name: &str) -> Option<i16> {
         let item = self
@@ -689,6 +751,26 @@ mod tests {
 
     fn data() -> GameData {
         GameData::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).expect("données du jeu")
+    }
+
+    #[test]
+    fn picking_a_block_gives_the_item_that_places_it() {
+        let d = data();
+        let pick = |spec: &str| {
+            let s = d.state_from_spec(spec).expect(spec);
+            d.pick_item_for(s)
+                .map(|id| d.item_by_id(id).map(|i| i.name.clone()).unwrap_or_default())
+        };
+        let item = |n: &str| Some(format!("minecraft:{}", n));
+        assert_eq!(pick("minecraft:grass_block"), item("grass_block"));
+        assert_eq!(pick("minecraft:redstone_wire"), item("redstone"));
+        assert_eq!(pick("minecraft:unpowered_repeater"), item("repeater"));
+        assert_eq!(pick("minecraft:wheat"), item("wheat_seeds"));
+        assert_eq!(pick("minecraft:lit_furnace"), item("furnace"));
+        assert_eq!(pick("minecraft:bed"), item("bed"));
+        assert_eq!(pick("minecraft:oak_double_slab"), item("oak_slab"));
+        assert_eq!(pick("minecraft:piston_arm_collision"), item("piston"));
+        assert_eq!(pick("minecraft:water"), None);
     }
 
     #[test]
