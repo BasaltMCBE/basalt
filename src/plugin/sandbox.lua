@@ -2052,6 +2052,16 @@ local function closest_event(name)
   return ""
 end
 
+-- Un nom en « …Event » qui n'est pas un événement du jeu, ni presque (deux lettres d'écart au
+-- plus : sans doute une faute de frappe) : un événement de plugin.
+local function plugin_event_name(name)
+  if not custom.name(name) or EVENTS[name] or CHILDREN[name] then return false end
+  for k in pairs(EVENTS) do
+    if distance(name:lower(), k:lower()) <= 2 then return false end
+  end
+  return true
+end
+
 -- Enregistre une fonction pour un événement. `priority` : EventPriority (NORMAL par défaut) ;
 -- `handleCancelled` : reçoit aussi les événements déjà annulés (non par défaut).
 function server.registerEvent(name, fn, priority, handleCancelled)
@@ -2059,7 +2069,7 @@ function server.registerEvent(name, fn, priority, handleCancelled)
   local target, when = name, nil
   if CHILDREN[name] then target, when = CHILDREN[name].parent, CHILDREN[name].when end
   local spec = EVENTS[target]
-  if not spec and not custom.name(name) then error("événement inconnu : " .. name .. closest_event(name), 2) end
+  if not spec and not plugin_event_name(name) then error("événement inconnu : " .. name .. closest_event(name), 2) end
   if type(fn) ~= "function" then error("fonction attendue pour " .. name, 2) end
   priority = priority or "NORMAL"
   if not EventPriority[priority] then error("priorité inconnue : " .. tostring(priority), 2) end
@@ -2159,7 +2169,7 @@ function server.registerEvents(listener)
       if key == "onEnable" then name = "PluginEnableEvent"
       elseif key == "onDisable" then name = "PluginDisableEvent"
       elseif key:match("^on%u") then name = key:sub(3) .. "Event" end
-      if EVENTS[name] or CHILDREN[name] or (key:match("^on%u") and custom.name(name)) then
+      if EVENTS[name] or CHILDREN[name] or (key:match("^on%u") and plugin_event_name(name)) then
         -- (un nom qui ressemble à un événement du jeu est sans doute mal écrit : prévenir,
         -- mais l'écouter quand même comme événement de plugin)
         if not (EVENTS[name] or CHILDREN[name]) and closest_event(name) ~= "" then
@@ -2183,6 +2193,7 @@ end
 function server.callEvent(name, fields, cancellable)
   if not custom.name(name) then error("server.callEvent(nom, champs, annulable) : nom en « …Event » (ShopBuyEvent par exemple), 64 caractères au plus", 2) end
   if EVENTS[name] or CHILDREN[name] then error("server.callEvent : " .. name .. " est un événement du jeu, seul le serveur le lance", 2) end
+  if not plugin_event_name(name) then error("server.callEvent : " .. name .. " ressemble trop à un événement du jeu" .. closest_event(name) .. ", choisissez un autre nom", 2) end
   if fields ~= nil and type(fields) ~= "table" then error("server.callEvent(nom, champs, annulable) : champs en table", 2) end
   local stored = {}
   for k, v in pairs(fields or {}) do

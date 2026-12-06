@@ -780,7 +780,8 @@ server.registerEvents(Promo)
 - Le nom finit par `Event` et commence par une majuscule (64 caractères au plus). On
   l'écoute avec `onShopBuy` (dans `registerEvents`) ou
   `server.registerEvent("ShopBuyEvent", fonction, priorité, handleCancelled)`. Un nom du
-  jeu (`PlayerJoinEvent`…) est refusé : seul le serveur lance ceux-là.
+  jeu (`PlayerJoinEvent`…) est refusé : seul le serveur lance ceux-là ; un nom à deux lettres
+  près d'un événement du jeu aussi (`PlayerJionEvent` est pris pour une faute de frappe).
 - Les champs se lisent avec `get<Champ>` (ou `is<Champ>` pour un oui/non) et se changent
   avec `set<Champ>` : `price` donne `getPrice()` et `setPrice(60)`. `event:get("price")`,
   `event:set("price", 60)` et `event:getFields()` marchent aussi. `event:getSender()` dit
