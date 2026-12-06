@@ -258,7 +258,7 @@ impl Server {
                     s.id,
                     s.count,
                     s.net_id,
-                    self.block_for(s.id).unwrap_or(0),
+                    self.net_block(s.id),
                     s.meta,
                     s.damage,
                     s.ench.0,

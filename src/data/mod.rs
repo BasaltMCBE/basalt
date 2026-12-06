@@ -612,6 +612,20 @@ impl GameData {
         })
     }
 
+    /// Bloc à joindre à l'objet quand il est envoyé au jeu : seulement pour un objet-bloc (pierre,
+    /// planches…), jamais pour un objet qui pose un bloc d'un autre nom (la redstone pose de la
+    /// poudre, les graines du blé) : avec, le jeu montrait le bloc au lieu de l'objet (vu en jeu
+    /// en choisissant de la poudre de redstone au clic molette).
+    pub fn net_block_of_item(&self, id: i16) -> Option<u32> {
+        let item = self.item_by_id(id)?;
+        let block = self
+            .item_to_block
+            .get(&item.name)
+            .map(|s| s.as_str())
+            .unwrap_or(item.name.as_str());
+        self.default_state(block)
+    }
+
     /// Objet obtenu en cassant un bloc à la main. Par défaut, le bloc lui-même ; quelques
     /// règles du jeu normal sont appliquées (herbe, pierre, verre, feuillages, bloc incassable).
     pub fn drop_for_block(&self, state: u32) -> Option<i16> {
@@ -751,6 +765,18 @@ mod tests {
 
     fn data() -> GameData {
         GameData::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).expect("données du jeu")
+    }
+
+    #[test]
+    fn only_block_items_carry_a_block_when_sent() {
+        let d = data();
+        let id = |n: &str| d.item(n).unwrap().id;
+        assert!(d.net_block_of_item(id("stone")).is_some());
+        assert_eq!(d.net_block_of_item(id("redstone")), None);
+        assert_eq!(d.net_block_of_item(id("wheat_seeds")), None);
+        assert_eq!(d.net_block_of_item(id("repeater")), None);
+        // (la redstone pose quand même de la poudre)
+        assert!(d.block_for_item(id("redstone")).is_some());
     }
 
     #[test]

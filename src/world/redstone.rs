@@ -864,6 +864,16 @@ impl Redstone {
         (next != s).then_some(next)
     }
 
+    /// La forme que doit prendre tout de suite la poudre en `p` (None si ce n'est pas de la
+    /// poudre ou si elle l'a déjà) : le serveur l'envoie dès la pose, sans attendre le tick.
+    pub fn wire_shape_now(&self, w: &World, data: &GameData, p: Pos) -> Option<u32> {
+        let s = w.get(p.0, p.1, p.2);
+        if self.info(data, s).kind != Kind::Wire {
+            return None;
+        }
+        self.wire_shape(w, data, p, s)
+    }
+
     /// Poudres reliées directement à celle-ci (même hauteur, marche montante ou descendante).
     fn wire_neighbours(&self, w: &World, data: &GameData, p: Pos) -> Vec<Pos> {
         let mut out = Vec::new();

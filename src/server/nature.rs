@@ -230,9 +230,17 @@ impl Server {
         let Some(name) = d.block_name(support) else {
             return true;
         };
-        // Canne sur canne, cactus sur cactus, moitié haute sur moitié basse
+        // Canne sur canne, cactus sur cactus, moitié haute sur moitié basse. Pas la poudre de
+        // redstone, les rails, les tapis ni les plaques : jamais l'un sur l'autre (vu en jeu :
+        // de la poudre se posait sur de la poudre)
         if name == leaning {
-            return true;
+            let short = name.trim_start_matches("minecraft:");
+            return !(short == "redstone_wire"
+                || short.ends_with("rail")
+                || short.ends_with("carpet")
+                || short.ends_with("pressure_plate")
+                || short.ends_with("repeater")
+                || short.ends_with("comparator"));
         }
         !(name.contains("water") || name.contains("lava") || support_of(d, support, name).is_some())
     }

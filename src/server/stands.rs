@@ -197,7 +197,7 @@ impl Server {
         let block = if s.is_empty() {
             0
         } else {
-            self.block_for(s.id).unwrap_or(0)
+            self.net_block(s.id)
         };
         (
             s.id,
