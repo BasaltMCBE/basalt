@@ -105,6 +105,8 @@ struct Buf {
     sx: i32,
     sz: i32,
     srng: Rng,
+    /// Coffres de butin posés par le générateur : (x local, y, z local, butin)
+    chests: Vec<(u8, i16, u8, crate::world::structures::Loot)>,
 }
 
 impl Buf {
@@ -225,6 +227,7 @@ impl LuaGenerator {
             ("vanilla", c_vanilla),
             ("random", c_random),
             ("setAt", s_set),
+            ("loot", s_loot),
         ]);
         let structure = table(&[
             ("set", s_set),
@@ -232,6 +235,7 @@ impl LuaGenerator {
             ("get", s_get),
             ("random", s_random),
             ("height", s_height),
+            ("loot", s_loot),
         ]);
         // Bac à sable : le langage, sans accès au système ; un hasard déterministe
         let prelude = "io, os, package, require, dofile, loadfile, load, debug, collectgarbage = nil, nil, nil, nil, nil, nil, nil, nil, nil\n\
@@ -395,6 +399,7 @@ impl LuaGenerator {
             sx: 0,
             sz: 0,
             srng: Rng::new(0),
+            chests: Vec::new(),
         });
         // chunk.x, chunk.z
         (api.rawgeti)(l, REGISTRY, st.chunk as i64);
@@ -493,6 +498,7 @@ impl LuaGenerator {
         }
         let buf = ctx.buf.take().unwrap_or_else(|| unreachable!());
         let mut column = Column::from_blocks(&buf.blocks, palette.air, Biome::Plains);
+        column.chests = buf.chests;
         column.biome_ids = Some(match (buf.biome_ids, buf.biome_set) {
             (Some(ids), false) => ids,
             _ => {
@@ -935,6 +941,40 @@ unsafe extern "C" fn s_set(l: L) -> c_int {
     0
 }
 
+/// `structure:loot(x, y, z, butin)` (et `chunk:loot`) : le coffre posé là (coordonnées du
+/// monde) se remplit, à sa première ouverture, du butin de ce nom (« desert_pyramid »…),
+/// comme un coffre de structure du jeu ; `LootGenerateEvent` le voit passer.
+unsafe extern "C" fn s_loot(l: L) -> c_int {
+    let c = ctx(l);
+    let (x, y, z) = match (int(c, l, 2), int(c, l, 3), int(c, l, 4)) {
+        (Some(x), Some(y), Some(z)) => (x, y, z),
+        _ => return fail(c, "structure:loot(x, y, z, \"desert_pyramid\")"),
+    };
+    let mut len = 0usize;
+    let p = (c.api.tolstring)(l, 5, &mut len);
+    let name = if p.is_null() {
+        String::new()
+    } else {
+        String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).to_string()
+    };
+    let Some(loot) = crate::world::structures::Loot::from_name(&name) else {
+        return fail(
+            c,
+            "structure:loot(x, y, z, butin) : butin inconnu (village, desert_pyramid, dungeon…)",
+        );
+    };
+    if let Some(buf) = c.buf.as_mut() {
+        if let Some((lx, y, lz)) = local(x - buf.cx as i64 * 16, y, z - buf.cz as i64 * 16) {
+            if buf.chests.len() < 4096 {
+                buf.chests
+                    .retain(|ch| (ch.0, ch.1, ch.2) != (lx as u8, y as i16, lz as u8));
+                buf.chests.push((lx as u8, y as i16, lz as u8, loot));
+            }
+        }
+    }
+    0
+}
+
 /// structure:fill(…), en coordonnées du monde.
 unsafe extern "C" fn s_fill(l: L) -> c_int {
     fill(ctx(l), l, true)
@@ -1183,6 +1223,31 @@ mod tests {
         let gold = (MIN_Y..=MAX_Y)
             .any(|y| data.block_name(col.get(8, y, 8)) == Some("minecraft:gold_block"));
         assert!(gold, "bloc d'or posé au sommet");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_generator_can_fill_its_chests_with_loot() {
+        let Some((data, p)) = setup() else { return };
+        let dir = std::env::temp_dir().join(format!("basalt-gen-l-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_gen(
+            &dir,
+            "butin",
+            "local CHEST = block('chest')\n\
+             return { terrain = function(chunk)\n\
+               chunk:set(3, 70, 4, CHEST)\n\
+               chunk:loot(chunk.x * 16 + 3, 70, chunk.z * 16 + 4, 'desert_pyramid')\n\
+               chunk:loot(chunk.x * 16 + 40, 70, chunk.z * 16, 'village')\n\
+             end }",
+        );
+        let g = LuaGenerator::load(&dir, "butin", 7, data.clone(), 32).unwrap();
+        let col = g.generate(&p, 2, -1);
+        assert_eq!(
+            col.chests,
+            vec![(3, 70, 4, crate::world::structures::Loot::DesertPyramid)],
+            "le coffre du chunk, pas celui d'à côté"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

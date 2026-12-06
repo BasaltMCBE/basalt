@@ -69,6 +69,19 @@ impl Server {
         let (changed, actions) = engine.tick(&mut self.world, &data, self.tick);
         self.redstone = Some(engine);
         let air = self.world.air;
+        // Les plugins apprennent ce que le courant a changé (la poudre exceptée : elle change
+        // à chaque signal)
+        let mut told: Vec<(Pos, u32)> = Vec::new();
+        if self.plugins.listens("BlockRedstoneEvent") {
+            told = changed
+                .iter()
+                .filter(|(_, _, _, s)| {
+                    *s != air && data.block_name(*s) != Some("minecraft:redstone_wire")
+                })
+                .map(|(x, y, z, s)| ((*x, *y, *z), *s))
+                .take(256)
+                .collect();
+        }
         for (x, y, z, state) in changed {
             self.broadcast(
                 bedrock::ID_UPDATE_BLOCK,
@@ -97,8 +110,50 @@ impl Server {
                     face,
                     sticky,
                     extended,
-                } => self.show_piston(pos, face, sticky, extended),
+                } => {
+                    self.show_piston(pos, face, sticky, extended);
+                    let event = if extended {
+                        "BlockPistonExtendEvent"
+                    } else {
+                        "BlockPistonRetractEvent"
+                    };
+                    if self.plugins.listens(event) {
+                        let state = self.world.get(pos.0, pos.1, pos.2);
+                        let fields = vec![
+                            ("block", self.block_json(state, pos)),
+                            ("face", Json::Num(face as f64)),
+                            ("sticky", Json::Bool(sticky)),
+                            ("world", Json::Str(self.realm.clone())),
+                        ];
+                        self.fire(event, fields);
+                    }
+                }
+                Action::PluginPower(pos, power, before) => {
+                    if self.plugins.listens("BlockRedstoneEvent") {
+                        let state = self.world.get(pos.0, pos.1, pos.2);
+                        let fields = vec![
+                            ("block", self.block_json(state, pos)),
+                            ("power", Json::Num(power as f64)),
+                            ("oldPower", Json::Num(before as f64)),
+                            ("world", Json::Str(self.realm.clone())),
+                        ];
+                        self.fire("BlockRedstoneEvent", fields);
+                    }
+                }
             }
+        }
+        for (pos, state) in told {
+            let power = self
+                .redstone
+                .as_ref()
+                .map(|r| r.power_at(&self.world, &data, pos))
+                .unwrap_or(0);
+            let fields = vec![
+                ("block", self.block_json(state, pos)),
+                ("power", Json::Num(power as f64)),
+                ("world", Json::Str(self.realm.clone())),
+            ];
+            self.fire("BlockRedstoneEvent", fields);
         }
         if self.tick % HOPPER_EVERY == 5 {
             self.hoppers_tick();

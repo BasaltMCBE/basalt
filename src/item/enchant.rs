@@ -611,7 +611,7 @@ pub fn table_roll(short: &str, level: u32, roll: &mut dyn FnMut(u32) -> u32) -> 
     let book = short == "book";
     let mut pool: Vec<(u8, u8)> = ENCHANTS
         .iter()
-        .filter(|e| table_weight(e.0) > 0 && (book || fits(e.0, short)))
+        .filter(|e| table_weight(e.0) > 0 && (book || fits(e.0, short)) && !is_disabled(e.0))
         .filter_map(|e| {
             (1..=e.2)
                 .rev()
@@ -732,5 +732,112 @@ mod table_tests {
         assert!(table_roll("stick", 30, &mut roll).is_empty());
         assert!(table_roll("diamond_sword", 0, &mut roll).is_empty());
         assert_eq!(enchantability("golden_chestplate"), 25);
+    }
+}
+
+/// Enchantements créés par les plugins : (numéro, nom, nom affiché, niveau maximal). Leurs
+/// numéros commencent à `FIRST_CUSTOM`, au-dessus de ceux du jeu. Le jeu ne les connaît pas :
+/// ils s'affichent dans la description de l'objet, et leur effet est celui que leur donne le
+/// plugin (en lisant `objet:getEnchantmentLevel(nom)` dans ses événements).
+#[allow(clippy::type_complexity)]
+static CUSTOM: std::sync::RwLock<Vec<(u8, String, String, u8)>> =
+    std::sync::RwLock::new(Vec::new());
+
+/// Enchantements du jeu retirés par les plugins (table d'enchantement).
+static DISABLED: std::sync::RwLock<Vec<u8>> = std::sync::RwLock::new(Vec::new());
+
+/// Premier numéro donné à un enchantement de plugin.
+pub const FIRST_CUSTOM: u8 = 64;
+/// Dernier numéro possible (les piles en gardent 126).
+const LAST_CUSTOM: u8 = 125;
+
+/// Nom d'un enchantement de plugin d'après son numéro.
+pub fn custom_name(id: u8) -> Option<String> {
+    CUSTOM
+        .read()
+        .ok()?
+        .iter()
+        .find(|e| e.0 == id)
+        .map(|e| e.1.clone())
+}
+
+/// Numéro d'un enchantement de plugin d'après son nom.
+pub fn custom_id(name: &str) -> Option<u8> {
+    CUSTOM
+        .read()
+        .ok()?
+        .iter()
+        .find(|e| e.1 == name)
+        .map(|e| e.0)
+}
+
+/// Nom affiché et niveau maximal d'un enchantement de plugin.
+pub fn custom_display(id: u8) -> Option<(String, u8)> {
+    CUSTOM
+        .read()
+        .ok()?
+        .iter()
+        .find(|e| e.0 == id)
+        .map(|e| (e.2.clone(), e.3))
+}
+
+/// Crée (ou change) un enchantement de plugin ; rend son numéro. None : plus de place, ou
+/// le nom d'un enchantement du jeu.
+pub fn register_custom(name: &str, display: &str, max_level: u8) -> Option<u8> {
+    if ENCHANTS.iter().any(|e| e.1 == name) || name.is_empty() {
+        return None;
+    }
+    let mut list = CUSTOM.write().ok()?;
+    let display: String = display
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    if let Some(e) = list.iter_mut().find(|e| e.1 == name) {
+        e.2 = display;
+        e.3 = max_level.clamp(1, 31);
+        return Some(e.0);
+    }
+    let id = (FIRST_CUSTOM..=LAST_CUSTOM).find(|id| !list.iter().any(|e| e.0 == *id))?;
+    list.push((id, name.to_string(), display, max_level.clamp(1, 31)));
+    Some(id)
+}
+
+/// Plugins rechargés : plus d'enchantement de plugin, et ceux du jeu reviennent.
+pub fn clear_custom() {
+    if let Ok(mut l) = CUSTOM.write() {
+        l.clear();
+    }
+    if let Ok(mut d) = DISABLED.write() {
+        d.clear();
+    }
+}
+
+/// Retire (ou rend) un enchantement du jeu à la table d'enchantement. Faux si inconnu.
+pub fn set_disabled(name: &str, disabled: bool) -> bool {
+    let Some(id) = ENCHANTS.iter().find(|e| e.1 == name).map(|e| e.0) else {
+        return false;
+    };
+    if let Ok(mut d) = DISABLED.write() {
+        d.retain(|e| *e != id);
+        if disabled {
+            d.push(id);
+        }
+    }
+    true
+}
+
+/// Cet enchantement du jeu est-il retiré par un plugin ?
+pub fn is_disabled(id: u8) -> bool {
+    DISABLED.read().map(|d| d.contains(&id)).unwrap_or(false)
+}
+
+/// Niveau en chiffres romains (comme le jeu les affiche).
+pub fn roman(level: u8) -> String {
+    const R: [&str; 10] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+    match level {
+        1..=9 => R[level as usize].to_string(),
+        10 => "X".into(),
+        n => n.to_string(),
     }
 }

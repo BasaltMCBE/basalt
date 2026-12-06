@@ -108,12 +108,22 @@ impl Server {
                     .get(&c.protocol)
                     .and_then(|ids| ids.get(&recipe))
                     .map(|n| n.as_str());
-                let (out, count) = data.recipes.stonecut_named(
-                    named,
-                    recipe,
-                    &name(&input)?,
-                    request.created.as_deref(),
-                )?;
+                let input_name = name(&input)?;
+                // Recettes de plugin d'abord (leur numéro, ou l'objet annoncé), puis celles
+                // du jeu que les plugins n'ont pas retirées
+                use crate::data::plugin_recipes as pr;
+                let (out, count) = pr::cut_by_net_id(recipe, &input_name)
+                    .or_else(|| {
+                        data.recipes
+                            .stonecut_named(named, recipe, &input_name, request.created.as_deref())
+                            .filter(|(out, _)| !pr::cut_removed(out))
+                    })
+                    .or_else(|| {
+                        request
+                            .created
+                            .as_deref()
+                            .and_then(|a| pr::cut_by_output(&input_name, a))
+                    })?;
                 let id = data.item(&out)?.id;
                 let total = count as u32 * times as u32;
                 if total > crate::item::max_stack_of(id) as u32 {

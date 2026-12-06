@@ -1938,6 +1938,211 @@ fn crafting_is_checked_against_real_recipes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Recettes de plugin : une recette ajoutée se fabrique et part au jeu dans le paquet des
+/// recettes ; une recette retirée (l'établi) est refusée.
+#[test]
+fn plugins_add_and_remove_crafting_recipes() {
+    if basalt::data::GameData::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"))
+        .is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-recettes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let plugin = r##"
+local crafting = server.getCraftingManager()
+local id = crafting:registerShapedRecipe({ "P", "P" }, { P = "#minecraft:planks" }, server.item("minecraft:emerald", 2), "emeraude")
+crafting:removeRecipe("minecraft:crafting_table")
+crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { xp = 0.5 })
+crafting:registerStonecutterRecipe("minecraft:dirt", server.item("minecraft:stick", 4), "taille")
+crafting:registerSmithingRecipe("minecraft:netherite_upgrade_smithing_template", "minecraft:wooden_sword", "minecraft:emerald", "minecraft:diamond_sword", "forge")
+server.log("recette " .. id)
+server.command("tardive", "ajoute une recette", function(args, joueur)
+  crafting:registerShapelessRecipe({ "minecraft:emerald", "minecraft:emerald" }, "minecraft:diamond", "tardive")
+  server.trades.add("librarian", { buy = server.item("minecraft:emerald", 5), sell = "minecraft:name_tag", level = 2 })
+  server.trades:remove("librarian", "minecraft:bookshelf")
+  joueur:sendMessage("commerce ok")
+end)
+local L = {}
+function L:onLootGenerate(event)
+  local loot = event:getLoot()
+  loot[#loot + 1] = server.item("minecraft:diamond", 3)
+  event:setLoot(loot)
+end
+server.registerEvents(L)
+"##;
+    write_plugin(&dir, "recettes", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let give = b"/give Steve oak_planks 8";
+    let mut body = vec![give.len() as u8];
+    body.extend_from_slice(give);
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+
+    let slot = |container: u8, slot: u8| vec![container, 0, slot, 0, 0, 0, 0];
+    let request = |id: u8, actions: Vec<Vec<u8>>| {
+        let mut r = vec![1, id * 2, actions.len() as u8];
+        for (i, a) in actions.into_iter().enumerate() {
+            r.push(i as u8);
+            r.extend(a);
+        }
+        r.extend_from_slice(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+        r
+    };
+    let place = |count: u8, from: Vec<u8>, to: Vec<u8>| {
+        let mut a = vec![1, count];
+        a.extend(from);
+        a.extend(to);
+        a
+    };
+    let results = |name: &str, count: u16| {
+        let mut a = vec![20, 1, 1, 1, name.len() as u8];
+        a.extend_from_slice(name.as_bytes());
+        a.push(0);
+        a.extend_from_slice(&count.to_le_bytes());
+        a.extend_from_slice(&[0, 0, 1]);
+        a
+    };
+    let consume = |from: Vec<u8>| {
+        let mut a = vec![5, 1];
+        a.extend(from);
+        a
+    };
+    let status = |steve: &mut Client| steve.wait_for(148)[1];
+
+    steve.game(
+        147,
+        &request(
+            1,
+            vec![
+                place(1, slot(12, 0), slot(13, 28)),
+                place(1, slot(12, 0), slot(13, 30)),
+            ],
+        ),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 0, "planches posées");
+    let emeralds = request(
+        2,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:emerald", 2),
+            consume(slot(13, 28)),
+            consume(slot(13, 30)),
+            place(2, slot(60, 50), slot(12, 5)),
+        ],
+    );
+    steve.game(147, &emeralds, Some(0xff));
+    assert_eq!(status(&mut steve), 0, "émeraudes de la recette du plugin");
+
+    steve.game(
+        147,
+        &request(
+            3,
+            vec![
+                place(1, slot(12, 0), slot(13, 28)),
+                place(1, slot(12, 0), slot(13, 29)),
+                place(1, slot(12, 0), slot(13, 30)),
+                place(1, slot(12, 0), slot(13, 31)),
+            ],
+        ),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 0, "quatre planches posées");
+    let table = request(
+        4,
+        vec![
+            vec![12, 1, 1],
+            results("minecraft:crafting_table", 1),
+            consume(slot(13, 28)),
+            consume(slot(13, 29)),
+            consume(slot(13, 30)),
+            consume(slot(13, 31)),
+            place(1, slot(60, 50), slot(12, 6)),
+        ],
+    );
+    steve.game(147, &table, Some(0xff));
+    assert_eq!(status(&mut steve), 1, "l'établi n'a plus de recette");
+
+    // Une recette ajoutée en cours de partie part aussitôt au jeu (paquet des recettes)
+    let cmd = b"/tardive";
+    let mut body = vec![cmd.len() as u8];
+    body.extend_from_slice(cmd);
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    let wanted = b"recettes:tardive";
+    let (mut seen, mut trades) = (false, false);
+    let started = std::time::Instant::now();
+    while !(seen && trades) && started.elapsed() < Duration::from_secs(5) {
+        match steve.poll_game(Duration::from_millis(200)) {
+            Some((52, body)) => {
+                seen |= body.windows(wanted.len()).any(|w| w == wanted)
+                    && body.windows(17).any(|w| w == b"recettes:emeraude")
+                    && body.windows(15).any(|w| w == b"recettes:taille")
+                    && body.windows(14).any(|w| w == b"recettes:forge");
+            }
+            Some((9, body)) => trades |= body.windows(11).any(|w| w == b"commerce ok"),
+            _ => {}
+        }
+    }
+    assert!(seen, "recettes du plugin envoyées au jeu");
+    assert!(trades, "server.trades sans erreur");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Créatures de plugin : elles apparaissent d'elles-mêmes autour du joueur (règle `spawn`),
+/// et leur `onTick` les fait réfléchir chaque seconde.
+#[test]
+fn plugin_creatures_spawn_by_themselves_and_think() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pensee-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("animaux"), "").unwrap();
+    let plugin = r#"
+local dit = false
+server.entities.create("essai:mouton_errant", {
+  looks = "minecraft:sheep", name = "Errant",
+  spawn = { weight = 1000, group = { 1, 2 }, light = "any", maxNearby = 2 },
+  onTick = function(creature)
+    creature:walkTo(creature.x + 3, creature.z)
+    if not dit then
+      dit = true
+      server.broadcast("pense " .. creature:getType())
+    end
+  end,
+})
+"#;
+    write_plugin(&dir, "pensee", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let wanted = b"pense essai:mouton_errant";
+    let mut seen = false;
+    let started = std::time::Instant::now();
+    while !seen && started.elapsed() < Duration::from_secs(15) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
+            seen = body.windows(wanted.len()).any(|w| w == wanted);
+        }
+    }
+    assert!(
+        seen,
+        "une créature du plugin est apparue d'elle-même et a réfléchi"
+    );
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Monde généré : le joueur apparaît sur la terre ferme, au-dessus du niveau de la mer, et
 /// reçoit des chunks en relief (plusieurs sous-chunks), générés en arrière-plan.
 #[test]
@@ -8135,6 +8340,169 @@ fn a_lone_false_refusal_does_not_degrade_the_server() {
     assert!(seen.windows(7).any(|w| w == b"Menteur"));
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Les plugins lisent et changent ce que le jeu garde : inventaire du joueur et coffre de
+/// l'Ender, contenu d'un coffre posé et texte d'un panneau, heure, météo et règles du jeu.
+#[test]
+fn a_plugin_reads_and_changes_inventories_chests_signs_and_time() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-vanilla-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local T = {}
+function T:onPlayerJoin(e)
+  local nom = e:getPlayer():getName()
+  server.getScheduler():scheduleDelayedTask(function()
+    local j = server.getPlayer(nom)
+    local monde = server.getWorld()
+    local inv = j:getInventory()
+    inv:setItem(0, server.item("minecraft:diamond_sword", 1, { customName = "Lame", enchantments = { sharpness = 3 } }))
+    inv:setItem(4, "minecraft:apple", 12)
+    -- (relu tout de suite, dans le même appel)
+    j:sendMessage("aussitot " .. inv:getItem(4):getName() .. " " .. inv:getItem(4):getCount())
+    j:getEnderInventory():setItem(2, "minecraft:emerald", 9)
+    j:getArmorInventory():setHelmet("minecraft:iron_helmet")
+    local x, y, z = j:getPosition()
+    x, y, z = math.floor(x) + 2, math.floor(y), math.floor(z)
+    monde:setBlock(x, y, z, "minecraft:chest")
+    monde:setBlock(x, y, z + 2, "minecraft:standing_sign")
+    monde:setTime(6000)
+    monde:stopTime()
+    monde:setWeather("rain", 60)
+    monde:setGameRule("keepInventory", true)
+    server.getScheduler():scheduleDelayedTask(function()
+      local coffre = monde:getTile(x, y, z)
+      coffre:getInventory():setItem(3, "minecraft:gold_ingot", 7)
+      monde:getTile(x, y, z + 2):setText({ "Bonjour", "toi" })
+      server.getScheduler():scheduleDelayedTask(function()
+        local j2 = server.getPlayer(nom)
+        local inv2 = j2:getInventory()
+        local epee = inv2:getItem(0)
+        j2:sendMessage("epee " .. epee:getName() .. " " .. epee:getCustomName() .. " " .. epee:getEnchantmentLevel("sharpness"))
+        j2:sendMessage("pomme " .. inv2:getItem(4):getCount() .. " contient " .. tostring(inv2:contains("minecraft:apple", 10)))
+        j2:sendMessage("ender " .. j2:getEnderInventory():getItem(2):getName() .. " " .. j2:getEnderInventory():getItem(2):getCount())
+        j2:sendMessage("casque " .. j2:getArmorInventory():getHelmet():getName())
+        local c = monde:getTile(x, y, z)
+        j2:sendMessage("coffre " .. c:getType() .. " " .. c:getInventory():getSize() .. " " .. c:getInventory():getItem(3):getName() .. " " .. c:getInventory():getItem(3):getCount())
+        j2:sendMessage("panneau " .. monde:getTile(x, y, z + 2):getText()[1] .. "/" .. monde:getTile(x, y, z + 2):getText()[2])
+        j2:sendMessage("heure " .. monde:getTimeOfDay() .. " " .. tostring(monde:isTimeStopped()) .. " " .. monde:getWeather() .. " " .. tostring(monde:getGameRule("keepInventory")))
+        local reste = inv2:addItem(server.item("minecraft:apple", 60))
+        j2:sendMessage("ajout " .. #reste)
+      end, 10)
+    end, 10)
+  end, 10)
+end
+server.registerEvents(T)
+"#;
+    write_plugin(&dir, "vanille", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let wanted: [&[u8]; 9] = [
+        b"aussitot minecraft:apple 12",
+        b"epee minecraft:diamond_sword Lame 3",
+        b"pomme 12 contient true",
+        b"ender minecraft:emerald 9",
+        b"casque minecraft:iron_helmet",
+        b"coffre Chest 27 minecraft:gold_ingot 7",
+        b"panneau Bonjour/toi",
+        b"heure 6000 true rain true",
+        b"ajout 0",
+    ];
+    let mut seen = [false; 9];
+    let started = std::time::Instant::now();
+    while !seen.iter().all(|s| *s) && started.elapsed() < Duration::from_secs(10) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
+            for (i, w) in wanted.iter().enumerate() {
+                seen[i] |= body.windows(w.len()).any(|x| x == *w);
+            }
+        }
+    }
+    for (i, w) in wanted.iter().enumerate() {
+        assert!(seen[i], "attendu : {}", String::from_utf8_lossy(w));
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Blocs de plugin vivants et événements du monde : un bloc qui émet du courant allume une
+/// lampe, un bloc qui écoute le courant l'apprend, une mise à jour programmée arrive, et un
+/// plugin empêche l'eau de couler.
+#[test]
+fn plugin_blocks_feel_redstone_and_plugins_stop_water() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-courant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.blocks.create("essai:pile", { name = "Pile", texture = "redstone_block", power = 15, creative = false })
+server.blocks.create("essai:capteur", { name = "Capteur", texture = "observer_front", creative = false,
+  onRedstone = function(bloc, puissance, avant)
+    server.broadcast("capteur " .. puissance .. " " .. avant)
+  end,
+  onScheduledUpdate = function(bloc)
+    server.broadcast("programme " .. bloc:getName())
+  end,
+})
+local T = {}
+local lampe_vue = false
+function T:onBlockRedstone(event)
+  if event:getBlock():getName() == "minecraft:lit_redstone_lamp" and not lampe_vue then
+    lampe_vue = true
+    server.broadcast("lampe allumee " .. event:getPower())
+  end
+end
+function T:onBlockSpread(event)
+  if event:getNewBlock():find("water") then event:cancel() end
+end
+function T:onPlayerJoin(e)
+  local nom = e:getPlayer():getName()
+  server.getScheduler():scheduleDelayedTask(function()
+    local monde = server.getWorld()
+    local x, y, z = server.getPlayer(nom):getPosition()
+    x, y, z = math.floor(x) + 3, math.floor(y), math.floor(z)
+    monde:setBlock(x, y, z, "minecraft:redstone_lamp")
+    monde:setBlock(x + 1, y, z, "essai:pile")
+    monde:setBlock(x, y, z + 3, "essai:capteur")
+    monde:setBlock(x - 4, y, z + 6, "minecraft:water")
+    server.getScheduler():scheduleDelayedTask(function()
+      monde:setBlock(x + 1, y, z + 3, "minecraft:redstone_block")
+      monde:scheduleBlockUpdate(x, y, z + 3, 10)
+      server.getScheduler():scheduleDelayedTask(function()
+        local voisin = monde:getBlock(x - 3, y, z + 6):getName()
+        server.broadcast("eau " .. voisin)
+      end, 30)
+    end, 10)
+  end, 10)
+end
+server.registerEvents(T)
+"#;
+    write_plugin(&dir, "courant", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let wanted: [&[u8]; 4] = [
+        b"lampe allumee 15",
+        b"capteur 15 0",
+        b"programme essai:capteur",
+        b"eau minecraft:air",
+    ];
+    let mut seen = [false; 4];
+    let started = std::time::Instant::now();
+    while !seen.iter().all(|s| *s) && started.elapsed() < Duration::from_secs(10) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(200)) {
+            for (i, w) in wanted.iter().enumerate() {
+                seen[i] |= body.windows(w.len()).any(|x| x == *w);
+            }
+        }
+    }
+    for (i, w) in wanted.iter().enumerate() {
+        assert!(seen[i], "attendu : {}", String::from_utf8_lossy(w));
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

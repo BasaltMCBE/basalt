@@ -60,6 +60,86 @@ pub struct CustomEntity {
     pub potion: Option<u16>,
     /// Son nom dans le message de mort d'un joueur (« tué par … »)
     pub cause: &'static str,
+    /// Elle apparaît d'elle-même autour des joueurs (`spawn` du plugin)
+    pub spawn: Option<SpawnRule>,
+    /// Le plugin la fait réfléchir chaque seconde (`onTick` : CreatureTickEvent)
+    pub think: bool,
+}
+
+/// Apparition naturelle d'une créature de plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpawnRule {
+    /// Chances d'un essai par joueur et par seconde, en millièmes (10 : une fois sur cent)
+    pub weight: u32,
+    /// Taille du groupe (de … à …)
+    pub group: (u32, u32),
+    /// 0 : n'importe quelle lumière, 1 : dans le noir (comme les monstres), 2 : à la lumière
+    pub light: u8,
+    /// Biomes permis (« plains »…) ; vide : tous
+    pub biomes: Vec<String>,
+    /// Au plus autant des siennes à 64 blocs d'un joueur
+    pub max_nearby: u32,
+    /// Monde : « overworld », « nether » ou « end » ; vide : tous
+    pub dimension: String,
+}
+
+impl SpawnRule {
+    /// « weight=10;min=1;max=3;light=dark;biomes=plains,forest;max_nearby=4;dimension=overworld »
+    fn parse(text: &str) -> Result<SpawnRule, String> {
+        let mut r = SpawnRule {
+            weight: 10,
+            group: (1, 1),
+            light: 0,
+            biomes: Vec::new(),
+            max_nearby: 4,
+            dimension: "overworld".into(),
+        };
+        for part in text.split(';').filter(|p| !p.is_empty()) {
+            let (k, v) = part.split_once('=').unwrap_or((part, ""));
+            let n = || {
+                v.parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(|| format!("spawn.{} attend un nombre positif", k))
+            };
+            match k {
+                "weight" => r.weight = n()?.min(1000.0) as u32,
+                "min" => r.group.0 = (n()? as u32).clamp(1, 16),
+                "max" => r.group.1 = (n()? as u32).clamp(1, 16),
+                "max_nearby" => r.max_nearby = (n()? as u32).clamp(1, 64),
+                "light" => {
+                    r.light = match v {
+                        "any" | "" => 0,
+                        "dark" => 1,
+                        "bright" | "light" => 2,
+                        _ => return Err("spawn.light : any, dark ou bright".into()),
+                    }
+                }
+                "biomes" => {
+                    r.biomes = v
+                        .split(',')
+                        .map(|b| {
+                            b.trim()
+                                .trim_start_matches("minecraft:")
+                                .to_ascii_lowercase()
+                        })
+                        .filter(|b| !b.is_empty())
+                        .take(64)
+                        .collect()
+                }
+                "dimension" => {
+                    r.dimension = match v {
+                        "" | "any" => String::new(),
+                        "overworld" | "nether" | "end" => v.to_string(),
+                        _ => return Err("spawn.dimension : overworld, nether, end ou any".into()),
+                    }
+                }
+                _ => return Err(format!("spawn : réglage inconnu « {} »", k)),
+            }
+        }
+        r.group.1 = r.group.1.max(r.group.0);
+        Ok(r)
+    }
 }
 
 impl CustomEntity {
@@ -101,6 +181,8 @@ impl CustomEntity {
             explosion: None,
             potion: None,
             cause: "",
+            spawn: None,
+            think: false,
         };
         let (mut width, mut height) = (None, None);
         let (mut projectile, mut shot_damage, mut shot_every, mut shot_range) =
@@ -115,6 +197,8 @@ impl CustomEntity {
                     .ok_or_else(|| format!("{} attend un nombre positif, reçu « {} »", key, value))
             };
             match key {
+                "_spawn" => def.spawn = Some(SpawnRule::parse(value)?),
+                "_think" => def.think = value == "true",
                 "looks" => {
                     def.looks = if value.contains(':') {
                         value.to_string()

@@ -25,6 +25,7 @@ mod menus;
 mod mob_store;
 mod mobs;
 mod nature;
+mod plugin_world;
 mod portals;
 mod realms;
 mod redstone;
@@ -601,6 +602,11 @@ enum Stage {
 }
 
 struct Client {
+    /// Photo de ses inventaires donnée aux plugins, et ce dont elle a été tirée (elle n'est
+    /// refaite que s'ils ont changé)
+    plugin_inv: std::sync::Mutex<Option<(Vec<inventory::ItemStack>, u8, Arc<crate::lua::InvSnap>)>>,
+    /// Conteneur ouvert annoncé aux plugins (InventoryOpenEvent) : sa position et sa sorte
+    plugin_open: Option<((i32, i32, i32), String)>,
     stage: Stage,
     compression: bool,
     /// Jeton de chiffrement envoyé, réponse du jeu attendue : rien d'autre n'est accepté
@@ -871,6 +877,14 @@ pub struct Server {
     /// Règle `doweathercycle` de ce monde : la météo change d'elle-même
     do_weather: bool,
     plugins: PluginHost,
+    /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
+    tile_mirrors: HashMap<String, crate::lua::TileChunks>,
+    /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
+    block_updates: std::collections::BTreeMap<u64, Vec<(String, (i32, i32, i32))>>,
+    /// Paquet de recettes du serveur officiel par protocole, avant les changements des
+    /// plugins, et l'état du registre des recettes de plugin déjà envoyé
+    crafting_vanilla: HashMap<i32, Vec<u8>>,
+    recipes_stamp: u64,
     motd: String,
     tick: u64,
     running: bool,
@@ -1548,6 +1562,10 @@ impl Server {
             time_frozen: None,
             do_weather: true,
             plugins,
+            tile_mirrors: HashMap::new(),
+            block_updates: std::collections::BTreeMap::new(),
+            crafting_vanilla: HashMap::new(),
+            recipes_stamp: 0,
             tick: 0,
             running: true,
             next_id: 1,
@@ -1806,7 +1824,9 @@ impl Server {
     }
 
     /// Photo de l'état du serveur donnée aux plugins à chaque appel.
-    fn info(&self) -> Info {
+    fn info(&mut self) -> Info {
+        let tiles = self.plugin_tiles();
+        let games = self.plugin_games();
         let (mut players, mut positions, mut pdata) = (Vec::new(), Vec::new(), Vec::new());
         for (world, _, c) in self.everyone() {
             if let Some(n) = &c.name {
@@ -1854,6 +1874,7 @@ impl Server {
                     gamemode: c.mode.save_id(),
                     perms: d.permissions.clone(),
                     world: world.to_string(),
+                    inv: Some(self.inv_snap(c)),
                 });
             }
         }
@@ -1869,6 +1890,9 @@ impl Server {
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
             mobs: self.all_mob_snaps(),
+            tiles,
+            games,
+            tile_edits: HashMap::new(),
         }
     }
 
@@ -3754,8 +3778,18 @@ impl Server {
                     true
                 }
                 Action::SetBlocks(_) => go(self),
-                Action::Modify(_, kind, _, _, _) if kind == "spawn-entity" || kind == "shoot" => {
+                Action::Modify(_, kind, _, _, _)
+                    if kind == "spawn-entity"
+                        || kind == "shoot"
+                        || kind == "tile"
+                        || kind == "game"
+                        || kind == "schedule" =>
+                {
                     go(self)
+                }
+                Action::Modify(_, kind, n, _, _) if kind == "inv" => {
+                    self.enter_player(n);
+                    true
                 }
                 // Une créature est là où elle est : l'ordre la suit dans son monde
                 Action::Modify(plugin, kind, id, _, _) if kind == "mob-act" => {
@@ -3865,6 +3899,69 @@ impl Server {
                         Err(why) => {
                             warn!("[{}] server.items.create(\"{}\") : {}", plugin, name, why)
                         }
+                    }
+                }
+                Action::Modify(plugin, kind, name, key, value) if kind == "inv" => {
+                    self.plugin_inv_action(&plugin, &name, &key, &value)
+                }
+                Action::Modify(plugin, kind, at, key, value) if kind == "tile" => {
+                    self.plugin_tile_action(&plugin, &at, &key, &value)
+                }
+                Action::Modify(plugin, kind, key, _, value) if kind == "game" => {
+                    self.plugin_game_action(&plugin, &key, &value)
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "enchant" => {
+                    let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+                    let ok = match op.as_str() {
+                        "register" => {
+                            let (display, max) = value.split_once('\t').unwrap_or((&value, "1"));
+                            crate::item::enchant::register_custom(
+                                &short,
+                                if display.is_empty() { &short } else { display },
+                                max.parse().unwrap_or(1),
+                            )
+                            .is_some()
+                        }
+                        "disable" => crate::item::enchant::set_disabled(&short, true),
+                        "enable" => crate::item::enchant::set_disabled(&short, false),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.enchantments.{} : « {} » refusé (enchantement du jeu, inconnu, ou plus de place)", plugin, op, name);
+                    }
+                }
+                Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
+                    self.plugin_trade_action(&plugin, &job, &op, &value)
+                }
+                Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
+                    self.plugin_recipe_action(&plugin, &id, &op, &value)
+                }
+                Action::Modify(_, kind, name, _, value) if kind == "block-behaviour" => {
+                    let mut b = crate::block::custom::Behaviour::default();
+                    for word in value.split_whitespace() {
+                        match word.split_once('=') {
+                            Some(("power", n)) => b.power = n.parse::<u8>().unwrap_or(0).min(15),
+                            Some(("redstone", v)) => b.redstone = v == "1",
+                            Some(("random", v)) => b.random_tick = v == "1",
+                            _ => {}
+                        }
+                    }
+                    crate::block::custom::set_behaviour(&name, b);
+                }
+                Action::Modify(plugin, kind, at, _, ticks) if kind == "schedule" => {
+                    let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    let ticks = ticks.parse::<u64>().unwrap_or(1).clamp(1, 20 * 3600);
+                    let queued: usize = self.block_updates.values().map(|v| v.len()).sum();
+                    if let (&[x, y, z], true) = (&v[..], queued < 65_536) {
+                        self.block_updates
+                            .entry(self.tick + ticks)
+                            .or_default()
+                            .push((self.realm.clone(), (x, y, z)));
+                    } else {
+                        warn!(
+                            "[{}] scheduleBlockUpdate : trop de mises à jour en attente",
+                            plugin
+                        );
                     }
                 }
                 Action::Modify(plugin, kind, name, key, sheet) if kind == "menu" => {
@@ -4353,6 +4450,8 @@ impl Server {
         self.refresh_after_edit(&outcome);
         for p in linked {
             self.settle_links(p);
+            // (de l'eau ou de la lave posée par un plugin coule, comme avec /setblock)
+            self.liquid_neighbours(p);
         }
     }
 
@@ -7927,7 +8026,35 @@ impl Server {
             };
             liquids.tick(&mut self.world, self.tick, &washable)
         };
+        let before = std::mem::take(&mut liquids.before);
         self.liquids = Some(liquids);
+        // Les plugins peuvent refuser que l'eau ou la lave gagne un bloc (BlockSpreadEvent) :
+        // le bloc redevient ce qu'il était
+        let changed: Vec<(i32, i32, i32, u32)> =
+            if self.plugins.listens("BlockSpreadEvent") && before.len() == changed.len() {
+                let mut kept = Vec::with_capacity(changed.len());
+                for ((x, y, z, state), old) in changed.into_iter().zip(before) {
+                    let name = self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.block_name(state))
+                        .unwrap_or("")
+                        .to_string();
+                    let fields = vec![
+                        ("block", self.block_json(old, (x, y, z))),
+                        ("newBlock", Json::Str(name)),
+                        ("world", Json::Str(self.realm.clone())),
+                    ];
+                    if cancelled(&self.fire("BlockSpreadEvent", fields)) {
+                        self.world.set(x, y, z, old);
+                    } else {
+                        kept.push((x, y, z, state));
+                    }
+                }
+                kept
+            } else {
+                changed
+            };
         for (x, y, z, state) in changed {
             self.broadcast(
                 bedrock::ID_UPDATE_BLOCK,
@@ -10220,7 +10347,7 @@ impl Server {
     /// ramené entre 1 et 31).
     fn plugin_ench(sheet: &str) -> crate::item::Ench {
         let mut ench = crate::item::Ench(0);
-        for pair in sheet.splitn(4, '\t').nth(3).unwrap_or("").split(',') {
+        for pair in sheet.split('\t').nth(3).unwrap_or("").split(',') {
             let Some((name, level)) = pair.split_once('=') else {
                 continue;
             };
@@ -10464,6 +10591,22 @@ impl Server {
             );
         }
         self.menu_closed(addr);
+        if let Some((pos, kind)) = self
+            .clients
+            .get_mut(addr)
+            .and_then(|c| c.plugin_open.take())
+        {
+            if self.plugins.listens("InventoryCloseEvent") {
+                let state = self.world.get(pos.0, pos.1, pos.2);
+                let fields = vec![
+                    ("player", self.name_json(addr)),
+                    ("block", self.block_json(state, pos)),
+                    ("inventoryType", Json::Str(kind)),
+                    ("world", Json::Str(self.realm.clone())),
+                ];
+                self.fire("InventoryCloseEvent", fields);
+            }
+        }
         let mut resend = false;
         let mut cursor = false;
         if let Some(c) = self.clients.get_mut(addr) {
@@ -11595,12 +11738,27 @@ impl Server {
         pos: (i32, i32, i32),
     ) {
         let seed = self.world.generator().seed;
-        let items: Vec<(usize, i16, u8)> = crate::world::structures::loot(loot, seed, pos)
-            .into_iter()
-            .filter_map(|(slot, name, count)| Some((slot, self.item_id(name)?, count)))
-            .collect();
+        let mut items: Vec<(usize, crate::item::ItemStack)> =
+            crate::world::structures::loot(loot, seed, pos)
+                .into_iter()
+                .filter_map(|(slot, name, count)| {
+                    Some((
+                        slot,
+                        crate::item::ItemStack::new(self.item_id(name)?, count, 0),
+                    ))
+                })
+                .collect();
+        // Les plugins voient le butin avant qu'il soit rangé : ils peuvent le changer, ou
+        // laisser le coffre vide (LootGenerateEvent annulé)
+        if self.plugins.listens("LootGenerateEvent") {
+            items = self.loot_event(loot, pos, items);
+        }
         if let Some(inv) = tile.inventory_mut() {
-            for (slot, id, count) in items {
+            let size = inv.slots().len();
+            for (slot, stack) in items {
+                if slot >= size || stack.is_empty() {
+                    continue;
+                }
                 self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 {
                     1_000_000_000
                 } else {
@@ -11608,7 +11766,10 @@ impl Server {
                 };
                 inv.set_item(
                     slot,
-                    crate::item::ItemStack::new(id, count, self.tile_net_id),
+                    crate::item::ItemStack {
+                        net_id: self.tile_net_id,
+                        ..stack
+                    },
                 );
             }
         }
@@ -11687,6 +11848,22 @@ impl Server {
             // Le jeu répète le clic tant que le bouton est tenu : un seul écran à la fois
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
             _ => return,
+        }
+        // Les plugins peuvent refuser l'ouverture (coffre protégé…)
+        if self.plugins.listens("InventoryOpenEvent") {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(state, pos)),
+                ("inventoryType", Json::Str(format!("{:?}", container))),
+                ("world", Json::Str(self.realm.clone())),
+            ];
+            if cancelled(&self.fire("InventoryOpenEvent", fields)) {
+                return;
+            }
+        }
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.plugin_open = Some((pos, format!("{:?}", container)));
         }
         // Coffre de l'Ender : l'inventaire du joueur lui-même, quel que soit le coffre ; chacun
         // ouvre le sien, à plusieurs en même temps
@@ -15129,6 +15306,8 @@ impl Server {
                 self.clients.insert(
                     addr,
                     Client {
+                        plugin_inv: std::sync::Mutex::new(None),
+                        plugin_open: None,
                         stage: Stage::Handshake,
                         compression: false,
                         name: None,
@@ -15532,6 +15711,10 @@ impl Server {
                 crate::item::custom::clear();
                 let blocks: Vec<String> = crate::block::custom::all().into_iter().map(|(b, _)| b.name).collect();
                 crate::block::custom::clear();
+                crate::block::custom::clear_behaviours();
+                crate::data::plugin_recipes::clear();
+                mobs::plugin_trades::clear_all();
+                crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
                     let data = Arc::make_mut(data);
@@ -16244,6 +16427,9 @@ impl Server {
                     }
                 }
                 // Recettes du tailleur de pierre : le jeu ne cite que leur numéro
+                if let Some(packet) = found.get(&52) {
+                    self.crafting_vanilla.insert(protocol, packet.clone());
+                }
                 if let (Some(d), Some(packet)) = (&self.data, found.get(&52)) {
                     let ids = d.recipes.cut_net_ids(packet);
                     if !ids.is_empty() {
@@ -16673,6 +16859,14 @@ impl Server {
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");
             self.random_ticks();
+        }
+        if !self.block_updates.is_empty() {
+            let _t = timings::scope("Plugins — mises à jour de blocs programmées");
+            self.scheduled_block_updates();
+        }
+        if crate::data::plugin_recipes::stamp() != self.recipes_stamp {
+            let _t = timings::scope("Plugins — recettes envoyées aux joueurs");
+            self.refresh_plugin_recipes();
         }
         {
             let _t = timings::scope("Tick — eau et lave");

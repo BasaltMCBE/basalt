@@ -256,8 +256,23 @@ impl Server {
                 {
                     continue;
                 }
+                // (un plugin peut sauver le bloc : BlockBurnEvent)
+                if self.plugins.listens("BlockBurnEvent") {
+                    let state = self.world.get(p.0, p.1, p.2);
+                    let fields = vec![
+                        ("block", self.block_json(state, p)),
+                        (
+                            "source",
+                            self.block_json(self.world.get(x, y, z), (x, y, z)),
+                        ),
+                        ("world", Json::Str(self.realm.clone())),
+                    ];
+                    if cancelled(&self.fire("BlockBurnEvent", fields)) {
+                        continue;
+                    }
+                }
                 self.change_block(p, air);
-                if self.mob_rng.below(10) < 7 {
+                if self.mob_rng.below(10) < 7 && self.spread_allowed(p, (x, y, z)) {
                     self.light_fire(p);
                 }
             }
@@ -272,6 +287,7 @@ impl Server {
                     && AROUND
                         .iter()
                         .any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0)
+                    && self.spread_allowed(p, (x, y, z))
                 {
                     self.light_fire(p);
                 }
@@ -292,9 +308,28 @@ impl Server {
         if AROUND
             .iter()
             .any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0)
+            && self.spread_allowed(p, (x, y, z))
         {
             self.light_fire(p);
         }
+    }
+
+    /// Le feu peut-il gagner ce bloc ? Les plugins peuvent l'en empêcher (BlockSpreadEvent).
+    fn spread_allowed(&mut self, to: (i32, i32, i32), from: (i32, i32, i32)) -> bool {
+        if !self.plugins.listens("BlockSpreadEvent") {
+            return true;
+        }
+        let state = self.world.get(to.0, to.1, to.2);
+        let fields = vec![
+            ("block", self.block_json(state, to)),
+            (
+                "source",
+                self.block_json(self.world.get(from.0, from.1, from.2), from),
+            ),
+            ("newBlock", Json::Str("minecraft:fire".into())),
+            ("world", Json::Str(self.realm.clone())),
+        ];
+        !cancelled(&self.fire("BlockSpreadEvent", fields))
     }
 
     /// Amorce la TNT de cette position : le bloc devient une entité qui clignote, tombe et

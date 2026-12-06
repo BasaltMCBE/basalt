@@ -16,6 +16,9 @@ plugin peut faire aujourd'hui, avec des exemples vérifiés sur le serveur.
 - [L'objet joueur](#lobjet-joueur), puis [le monde : lire et poser des blocs](#le-monde--lire-et-poser-des-blocs)
 - [Commandes](#commandes)
 - [Tâches planifiées](#tâches-planifiées) et [tâches asynchrones](#tâches-asynchrones-asynctask)
+- [Objets, inventaires des joueurs et coffres posés](#objets-inventaires-des-joueurs-et-coffres-posés), avec l'heure, la météo et les règles du jeu
+- [Redstone, pistons, feu, eau et explosions](#redstone-pistons-feu-eau-et-explosions)
+- [Recettes](#recettes) (établi, four, alambic), [butin des coffres de structure](#butin-des-coffres-de-structure), [échanges des villageois](#échanges-des-villageois) et [enchantements](#enchantements)
 - [Formulaires](#formulaires)
 - [Personnages non joueurs (PNJ)](#personnages-non-joueurs-pnj)
 - [Référence de l'API](#référence-de-lapi)
@@ -296,6 +299,16 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerBedEnterEvent` | oui (le joueur ne se couche pas) | `getPlayer()`, `getBed()` | — |
 | `PlayerBedLeaveEvent` | non | `getPlayer()`, `getBed()` | — |
 | `PlayerPortalEvent` | oui (le joueur reste où il est) | `getPlayer()`, `getPortal()` (`"nether"`, `"end"` ou `"gateway"`), `getWorld()` (nom du monde), `getBlock()` — le portail de l'End mène à l'End du monde (`<monde>_the_end`, créé au premier passage) et en revient, une passerelle de l'End mène aux îles lointaines ; le portail du Nether mène au Nether du monde (`<monde>_nether`) et en revient, aux positions correspondantes (divisées ou multipliées par huit). Un écouteur qui annule l'événement ou envoie le joueur ailleurs remplace le voyage du jeu | — |
+| `InventoryOpenEvent` | oui (le conteneur ne s'ouvre pas) | `getPlayer()`, `getBlock()`, `getInventoryType()` (`"Chest"`, `"Furnace"`, `"EnderChest"`…), `getInventory()`, `getTile()` | — |
+| `InventoryCloseEvent` | non | mêmes lectures, à la fermeture | — |
+| `BlockRedstoneEvent` | non | `getBlock()`, `getPower()`, `getOldPower()` — le courant allume ou éteint un bloc (lampe, porte, torche, répéteur…), ou change la puissance reçue par un bloc de plugin | — |
+| `BlockPistonExtendEvent`, `BlockPistonRetractEvent` | non | `getBlock()` (le piston), `getFace()` (direction, 0 à 5), `getSticky()` | — |
+| `BlockUpdateEvent` | non | `getBlock()`, `getCause()` (`"random"` : tick aléatoire d'un bloc de plugin ; `"scheduled"` : après `monde:scheduleBlockUpdate`) | — |
+| `EntityExplodeEvent` | oui (aucun bloc ne saute) | `getPosition()`, `getCause()`, `getBlockList()` | `setBlockList(blocs)` |
+| `BlockBurnEvent` | oui (le bloc ne brûle pas) | `getBlock()`, `getSource()` (le feu) | — |
+| `BlockSpreadEvent` | oui (rien ne se répand) | `getBlock()` (la place gagnée), `getSource()`, `getNewBlock()` (ce qu'elle va devenir : feu, eau, lave) | — |
+| `LootGenerateEvent` | oui (le coffre reste vide) | `getLootTable()` (`"village"`, `"desert_pyramid"`, `"shipwreck_treasure"`…), `getPosition()`, `getWorld()`, `getLoot()` | `setLoot(objets)` |
+| `CreatureTickEvent` | non | `getEntities()` — chaque seconde, les créatures de plugin qui ont un `onTick` | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
@@ -1025,6 +1038,301 @@ voulez le retrouver après un redémarrage (voir « Fichiers et configuration »
 - Ouvrir un autre inventaire depuis `onClick` fonctionne : c'est ainsi qu'on fait des pages.
 - 512 inventaires au plus par serveur : appelez `destroy()` sur ceux que vous créez à la volée.
 
+## Objets, inventaires des joueurs et coffres posés
+
+Comme dans PocketMine, un objet est un `Item` et chaque inventaire a les mêmes méthodes, qu'il
+soit celui d'un joueur, son coffre de l'Ender ou un coffre posé dans le monde.
+
+```lua
+local epee = server.item("minecraft:diamond_sword", 1, {
+  customName = "§bLame du roi",              -- nom propre
+  lore = { "§7Forgée au nord" },             -- description
+  enchantments = { sharpness = 3, unbreaking = 2 },
+})
+local inv = joueur:getInventory()
+inv:setItem(0, epee)                          -- case 0 : la première de la barre
+inv:addItem(server.item("minecraft:apple", 16))
+if inv:contains("minecraft:diamond", 3) then inv:removeItem(server.item("minecraft:diamond", 3)) end
+
+local coffre = server.getWorld():getTile(10, 64, 20)       -- nil s'il n'y a pas de coffre
+if coffre then
+  for case, objet in pairs(coffre:getInventory():getContents()) do
+    server.log(case .. " : " .. objet:getName() .. " x" .. objet:getCount())
+  end
+end
+```
+
+**Les cases se comptent à partir de 0**, comme dans le jeu et dans PocketMine : la barre
+d'objets va de 0 à 8, le sac de 9 à 35 ; l'armure de 0 (casque) à 3 (bottes). (Les menus de
+`server.inventory`, plus haut, gardent leurs cases à partir de 1.)
+
+### L'objet (`Item`)
+
+| Fonction | Effet |
+|---|---|
+| `server.item(nom, quantité, options)` | un objet ; `options` : `customName`, `lore` (liste de lignes), `enchantments` (`{ sharpness = 3 }`), `meta` (variante), `damage` (usure) |
+| `server.air()` | une case vide |
+| `item:getName()`, `getCount()`, `setCount(n)`, `pop(n)`, `isNull()` | nom du jeu, quantité ; `isNull()` est vrai pour une case vide |
+| `item:getCustomName()`, `setCustomName(texte)`, `hasCustomName()`, `clearCustomName()` | nom propre |
+| `item:getLore()`, `setLore({ … })` | description |
+| `item:getEnchantments()`, `getEnchantmentLevel(nom)`, `hasEnchantment(nom)`, `addEnchantment(nom, niveau)`, `removeEnchantment(nom)`, `removeEnchantments()` | enchantements, par leur nom du jeu (`sharpness`, `efficiency`, `mending`…) |
+| `item:getMeta()`, `setMeta(n)`, `getDamage()`, `setDamage(n)` | variante (couleur d'une laine…) et usure |
+| `item:equals(autre)`, `equalsExact(autre)`, `clone()` | même objet (sans ou avec la quantité), copie |
+
+Partout où un objet est attendu, on peut aussi donner un nom (`"minecraft:apple"`, avec la
+quantité à part) ou une table `{ name = …, count = … }`.
+
+### Les inventaires
+
+| Fonction | Effet |
+|---|---|
+| `joueur:getInventory()` | sac et barre (36 cases) ; en plus : `getHeldItemIndex()`, `getItemInHand()`, `setItemInHand(objet)` |
+| `joueur:getArmorInventory()` | armure (4 cases) ; en plus : `getHelmet()`, `setHelmet(objet)`, et de même `Chestplate`, `Leggings`, `Boots` |
+| `joueur:getOffHandInventory()` | seconde main (1 case) |
+| `joueur:getEnderInventory()` | son coffre de l'Ender (27 cases), le même dans tous les coffres de l'Ender |
+| `tile:getInventory()` | le contenu d'un bloc posé (voir plus bas) |
+| `inv:getSize()` | nombre de cases |
+| `inv:getItem(case)`, `inv:setItem(case, objet)`, `inv:clear(case)`, `inv:clearAll()` | lire, poser, vider |
+| `inv:getContents(avecVides)`, `inv:setContents({ [case] = objet })` | tout le contenu (table case → objet) |
+| `inv:addItem(objet, …)` | range sur les piles semblables puis dans les cases vides ; rend la liste de ce qui n'a pas trouvé de place |
+| `inv:removeItem(objet, …)` | retire ces quantités où qu'elles soient ; rend ce qui manquait |
+| `inv:contains(objet, quantité)`, `inv:first(objet)`, `inv:all(objet)`, `inv:firstEmpty()`, `inv:isSlotEmpty(case)`, `inv:canAddItem(objet)` | chercher |
+
+### Les blocs à données : coffres, fours, entonnoirs, panneaux
+
+`monde:getTile(x, y, z)` rend le bloc à données de cette position (`nil` si le bloc n'en porte
+pas) : coffre, coffre piégé, tonneau, boîte de Shulker, entonnoir, distributeur, dropper,
+crafter, alambic, four, haut fourneau, fumoir, panneau, juke-box, pot de fleurs…
+
+| Fonction | Effet |
+|---|---|
+| `tile:getType()` | sorte de données du jeu : `"Chest"`, `"Furnace"`, `"Hopper"`, `"Sign"`… |
+| `tile:getPosition()`, `getX()`, `getY()`, `getZ()`, `getWorld()`, `getBlock()` | où il est |
+| `tile:getInventory()` | son contenu (`nil` s'il n'en a pas) ; four : 0 à cuire, 1 combustible, 2 résultat ; alambic : 0 ingrédient, 1 à 3 flacons, 4 poudre de blaze |
+| `tile:getText()`, `tile:setText({ "ligne 1", "ligne 2" })` | panneau : ses quatre lignes |
+| `tile:getData(clé)`, `tile:setData(clé, valeur)`, `tile:getAllData()` | ses autres données : `BurnTime` et `CookTime` d'un four, `Text` d'un panneau… |
+| `tile:save()`, `autre:load(copie)` | tout ce qu'il porte, pour le recopier ailleurs |
+| `monde:getTiles(x1, y1, z1, x2, y2, z2)` | tous les blocs à données d'un volume (pour copier une zone) |
+| `bloc:getTile()` | le bloc à données d'un bloc reçu dans un événement |
+
+Un coffre de village ou de temple jamais ouvert reçoit son butin au premier changement fait
+par un plugin, comme à la première ouverture par un joueur. Un joueur qui regarde le coffre
+voit aussitôt ce que le plugin y change.
+
+Deux événements suivent les conteneurs : `InventoryOpenEvent` (annulable : le conteneur ne
+s'ouvre pas) et `InventoryCloseEvent`. Tous deux donnent `getPlayer()`, `getBlock()`,
+`getInventoryType()` (`"Chest"`, `"Furnace"`, `"EnderChest"`…) et `getInventory()`.
+
+```lua
+function Protection:onInventoryOpen(event)
+  if event:getInventoryType() == "Chest" and not event:getPlayer():hasPermission("coffres.ouvrir") then
+    event:cancel()
+  end
+end
+```
+
+### Heure, météo et règles du jeu
+
+Chaque monde a son heure, sa météo et ses règles, comme avec `/time`, `/weather` et
+`/gamerule` :
+
+```lua
+local monde = server.getWorld()
+monde:setTime(6000)                 -- midi
+monde:stopTime()                     -- l'heure ne bouge plus (startTime() la relance)
+monde:setWeather("thunder", 120)     -- "clear", "rain" ou "thunder", pendant 120 secondes
+monde:setGameRule("keepInventory", true)
+if monde:getGameRule("doDaylightCycle") then … end
+```
+
+| Fonction | Effet |
+|---|---|
+| `monde:getTime()`, `monde:setTime(ticks)` | heure en ticks depuis la création du monde (une journée dure 24 000 ticks) |
+| `monde:getTimeOfDay()` | heure du jour : 0 lever du soleil, 6000 midi, 12000 coucher, 18000 minuit |
+| `monde:stopTime()`, `monde:startTime()`, `monde:isTimeStopped()` | arrêter ou relancer l'heure |
+| `monde:getWeather()`, `monde:setWeather(temps, secondes)`, `isRaining()`, `isThundering()`, `getWeatherDuration()` | météo ; sans durée, une durée naturelle |
+| `monde:getGameRules()`, `monde:getGameRule(nom)`, `monde:setGameRule(nom, valeur)` | règles du jeu |
+| `server.getGameRule(nom)`, `server.setGameRule(nom, valeur)` | même chose dans le monde principal |
+
+Règles connues, sous leur nom du jeu : `keepInventory`, `mobGriefing`, `doFireTick`,
+`doMobSpawning`, `doDaylightCycle`, `doWeatherCycle` (propres à chaque monde),
+`naturalRegeneration`, `fallDamage`, `fireDamage`, `drowningDamage`, `pvp`, `doTileDrops`,
+`doMobLoot`, `doEntityDrops`, `tntExplodes`, `doInsomnia`, `doLimitedCrafting`. Toutes les
+mécaniques de la section `gameplay` de `basalt.yml` sont aussi des règles, sous leur nom
+(`"hunger"`, `"crop-growth"`, `"redstone"`, `"trading"`…). Les règles autres que l'heure et la
+météo valent pour tout le serveur et ne sont pas enregistrées : un plugin les remet à son
+démarrage s'il veut les garder.
+
+## Redstone, pistons, feu, eau et explosions
+
+Les événements du monde suivent la redstone, les pistons, le feu, l'eau et la lave, et les
+explosions (voir la [liste des événements](#liste-des-événements)) :
+
+```lua
+local Monde = {}
+
+-- Une porte qui s'ouvre au courant prévient tout le monde
+function Monde:onBlockRedstone(event)
+  if event:getBlock():getName():find("door") and event:getPower() > 0 then
+    server.broadcast("Une porte s'ouvre en " .. event:getBlock():getX())
+  end
+end
+
+-- Pas de feu qui se répand ni d'eau qui coule hors des zones permises
+function Monde:onBlockSpread(event)
+  if event:getNewBlock():find("water") and event:getBlock():getY() > 100 then event:cancel() end
+end
+
+-- Les explosions épargnent les coffres
+function Monde:onEntityExplode(event)
+  local gardes = {}
+  for _, bloc in ipairs(event:getBlockList()) do
+    if bloc:getName() ~= "minecraft:chest" then gardes[#gardes + 1] = bloc end
+  end
+  event:setBlockList(gardes)
+end
+
+server.registerEvents(Monde)
+```
+
+- `BlockRedstoneEvent` part quand un bloc change d'état sous le courant (lampe, porte,
+  trappe, torche, répéteur, comparateur, rail…), 256 fois au plus par tick ; le fil de
+  redstone lui-même n'en envoie pas.
+- `BlockSpreadEvent` vaut pour le feu qui gagne un bloc et pour l'eau et la lave qui
+  coulent ; `BlockBurnEvent` pour un bloc que le feu détruit.
+- `EntityExplodeEvent` donne les blocs qui vont sauter : `setBlockList` en retire ou en
+  ajoute (dans le rayon de l'explosion ou non ; les blocs incassables restent).
+- `monde:scheduleBlockUpdate(x, y, z, ticks)` programme un `BlockUpdateEvent` (cause
+  `"scheduled"`) sur ce bloc dans `ticks` ticks.
+
+## Recettes
+
+Comme le `CraftingManager` de PocketMine, `server.getCraftingManager()` ajoute et retire des
+recettes. Le jeu reçoit aussitôt les recettes d'établi, de tailleur et de forgeron ajoutées : elles apparaissent dans
+son livre de recettes, et le serveur vérifie chaque fabrication avec elles.
+
+```lua
+local crafting = server.getCraftingManager()
+
+-- Avec forme : jusqu'à 3 lignes de 3 lettres, une espace pour une case vide
+crafting:registerShapedRecipe(
+  { "EEE", " S ", " S " },
+  { E = "minecraft:emerald", S = "#minecraft:planks" },   -- « # » : une famille d'objets
+  server.item("minecraft:diamond_pickaxe", 1, { customName = "§aPioche d'émeraude" })
+)
+
+-- Sans forme : les ingrédients n'importe où dans la grille
+crafting:registerShapelessRecipe({ "minecraft:dirt", "minecraft:sand" }, server.item("minecraft:clay", 4))
+
+-- Four : la chair putréfiée cuit en cuir (type "food" : aussi au fumoir)
+crafting:registerFurnaceRecipe("minecraft:rotten_flesh", "minecraft:leather", { xp = 0.2 })
+
+-- Alambic : une potion d'eau (variante 0) et du sucre donnent une potion de rapidité (14)
+crafting:registerBrewingRecipe(server.item("minecraft:potion", 1, { meta = 0 }), "minecraft:sugar", server.item("minecraft:potion", 1, { meta = 14 }))
+
+-- Tailleur de pierre : un bloc de terre donne quatre bâtons
+crafting:registerStonecutterRecipe("minecraft:dirt", server.item("minecraft:stick", 4))
+
+-- Table de forgeron : modèle + objet + matière ; le résultat garde l'usure et les enchantements
+crafting:registerSmithingRecipe("minecraft:netherite_upgrade_smithing_template", "minecraft:iron_sword", "minecraft:emerald", "minecraft:diamond_sword")
+
+-- Retirer : toutes les recettes d'établi d'un objet, celles du jeu comprises
+crafting:removeRecipe("minecraft:enchanting_table")
+crafting:removeFurnaceRecipe("minecraft:iron_ore")
+crafting:removeBrewingRecipe("minecraft:potion", "minecraft:nether_wart")
+```
+
+| Fonction | Effet |
+|---|---|
+| `registerShapedRecipe(forme, clés, résultat[, nom])` | recette d'établi avec forme ; rend son nom (`"monplugin:diamond_pickaxe_1"`, ou `"monplugin:" .. nom`) |
+| `registerShapelessRecipe(ingrédients, résultat[, nom])` | recette sans forme, de 1 à 9 ingrédients (un `Item` de quantité 3 compte pour 3 cases) |
+| `removeRecipe(nom ou objet)` | retire la recette de plugin de ce nom, sinon toutes les recettes d'établi qui donnent cet objet |
+| `registerFurnaceRecipe(objet, résultat[, options])` | cuisson au four ; options : `xp` (expérience par objet), `type` (`"ore"` : aussi au haut fourneau, `"food"` : aussi au fumoir et au feu de camp) |
+| `removeFurnaceRecipe(objet)` | le four ne cuit plus cet objet |
+| `registerBrewingRecipe(flacon, ingrédient, résultat)` | mélange à l'alambic ; un `Item` garde sa variante, un nom vaut pour toutes |
+| `removeBrewingRecipe(flacon, ingrédient)` | retire un mélange |
+| `registerStonecutterRecipe(bloc, résultat[, nom])` | recette du tailleur de pierre (le résultat avec sa quantité) |
+| `removeStonecutterRecipe(nom ou objet)` | retire la recette de tailleur de ce nom, sinon toutes celles qui donnent cet objet |
+| `registerSmithingRecipe(modèle, objet, matière, résultat[, nom])` | recette de la table de forgeron |
+| `removeSmithingRecipe(nom ou objet)` | retire la recette de forgeron de ce nom, sinon toutes celles qui donnent cet objet |
+
+Un ingrédient est un nom d'objet, un `Item` ou une famille : `"#minecraft:planks"`,
+`"#minecraft:logs"`, `"#minecraft:wool"`, `"#minecraft:coals"`, `"#minecraft:stone_tool_materials"`…
+Le résultat d'une recette d'établi est un objet ordinaire du jeu, avec sa quantité et sa
+variante (le nom et la description donnés par `server.item` ne passent pas dans la
+recette). 4 096 recettes de chaque sorte au plus ; `reload` les retire toutes.
+
+## Butin des coffres de structure
+
+Les coffres des villages, temples, épaves, mines, forteresses… sont remplis à leur première
+ouverture. `LootGenerateEvent` donne ce butin avant qu'il soit rangé :
+
+```lua
+local Butin = {}
+function Butin:onLootGenerate(event)
+  if event:getLootTable() == "desert_pyramid" then
+    local objets = event:getLoot()                       -- des Item ; objet.slot : sa case
+    objets[#objets + 1] = server.item("minecraft:diamond", 2)   -- sans slot : une case libre au hasard
+    event:setLoot(objets)
+  end
+end
+server.registerEvents(Butin)
+```
+
+Tables connues : `village`, `desert_pyramid`, `jungle_temple`, `mineshaft`,
+`pillager_outpost`, `ancient_city`, `trial_corridor`, `trial_supply`, `shipwreck_supply`,
+`shipwreck_treasure`, `shipwreck_map`, `ocean_ruin`, `igloo`, `ruined_portal`,
+`woodland_mansion`, `nether_fortress`, `bastion_other`, `bastion_bridge`,
+`bastion_hoglin_stable`, `bastion_treasure`, `stronghold_corridor`, `stronghold_crossing`,
+`stronghold_library`, `end_city`, `buried_treasure`, `dungeon`. Annulé, le coffre reste
+vide. Un générateur de plugin donne un butin à ses coffres avec `s:loot` (voir
+[Structures](#structures)).
+
+## Échanges des villageois
+
+`server.trades` change ce que vendent et achètent les villageois de chaque métier (et le
+marchand ambulant) :
+
+```lua
+server.trades.add("librarian", {
+  buy = server.item("minecraft:emerald", 5), buy2 = "minecraft:book",   -- buy2 : facultatif
+  sell = "minecraft:name_tag", maxUses = 12, level = 2,
+})
+server.trades.remove("librarian", "minecraft:bookshelf")   -- plus d'offre qui vend ceci
+server.trades.clear("fisherman")                            -- plus aucune offre du jeu
+server.trades.reset("fisherman")                            -- les offres du jeu reviennent
+```
+
+Métiers : `farmer`, `fisherman`, `shepherd`, `fletcher`, `librarian`, `cartographer`,
+`cleric`, `armorer`, `weaponsmith`, `toolsmith`, `butcher`, `leatherworker`, `mason`,
+`wandering_trader`. `level` (1 à 5) est le niveau du villageois qui débloque l'offre. Les
+offres sont faites d'objets ordinaires et de quantités ; `reload` rend celles du jeu.
+
+## Enchantements
+
+```lua
+-- Un enchantement de plugin, porté comme les autres
+server.enchantments.register("vampire", { name = "Vampirisme", maxLevel = 3 })
+local epee = server.item("minecraft:iron_sword", 1, { enchantments = { vampire = 2 } })
+
+-- Son effet : c'est le plugin qui le donne
+local Vampire = {}
+function Vampire:onEntityDamageByEntity(event)
+  local joueur = event:getDamager()
+  local niveau = joueur and joueur:getInventory():getItemInHand():getEnchantmentLevel("vampire") or 0
+  if niveau > 0 then joueur:setHealth(math.min(joueur:getMaxHealth(), joueur:getHealth() + niveau)) end
+end
+server.registerEvents(Vampire)
+
+-- Un enchantement du jeu que la table d'enchantement ne donne plus
+server.enchantments.disable("mending")
+```
+
+- Le jeu ne connaît pas les enchantements de plugin : il les affiche en tête de la
+  description de l'objet (« Vampirisme II »), avec l'éclat des objets enchantés.
+- 62 enchantements de plugin au plus ; un objet en porte 5 au plus, tous confondus.
+- `enable(nom)` rend un enchantement du jeu ; `reload` oublie tout.
+
 ## Formulaires
 
 Les fenêtres du jeu : des boutons (`server.form`), une question oui/non (`server.modal`) ou
@@ -1465,6 +1773,41 @@ server.blocks.create("monserveur:baie_rubis", {
 - Il pousse sur n'importe quel bloc : pour exiger un sol particulier, écoutez
   `BlockPlaceEvent`.
 
+### Le faire réagir : clic, courant, ticks
+
+Un bloc créé peut avoir un comportement, donné à sa création ou plus tard par
+`server.blocks.setBehaviour(nom, réglages)` :
+
+```lua
+server.blocks.create("monserveur:generateur", {
+  name = "Générateur", texture = "redstone_block",
+  power = 15,                                -- il alimente la redstone autour de lui
+})
+
+server.blocks.create("monserveur:alarme", {
+  name = "Alarme", texture = "note_block",
+  onRedstone = function(bloc, puissance, avant)        -- le courant reçu change
+    if puissance > 0 and avant == 0 then server.broadcast("§cAlarme !") end
+  end,
+  onInteract = function(joueur, bloc, event)            -- clic droit
+    joueur:sendMessage("Alarme en " .. bloc:getX() .. " " .. bloc:getY() .. " " .. bloc:getZ())
+    return true                                         -- true : le clic du jeu est annulé
+  end,
+  randomTick = true,
+  onRandomTick = function(bloc) end,                    -- de temps en temps, comme une culture
+  onScheduledUpdate = function(bloc) end,               -- après monde:scheduleBlockUpdate
+})
+```
+
+| Réglage | Effet |
+|---|---|
+| `power` | puissance de redstone qu'il émet (0 à 15), comme un bloc de redstone |
+| `onRedstone(bloc, puissance, avant)` | le courant qu'il reçoit change ; il réagit au courant comme une lampe |
+| `onInteract(joueur, bloc, event)` | clic droit ; rendre `true` annule le clic du jeu |
+| `onBreak(joueur, bloc, event)`, `onPlace(joueur, bloc, event)` | cassé, posé (`event:cancel()` l'empêche) |
+| `randomTick`, `onRandomTick(bloc)` | il reçoit les ticks aléatoires, comme une culture |
+| `onScheduledUpdate(bloc)` (ou `onUpdate`) | appelé après `monde:scheduleBlockUpdate(x, y, z, ticks)` |
+
 ### L'image d'un bloc
 
 Dans le pack de ressources, à côté de `item_texture.json` :
@@ -1620,8 +1963,8 @@ Basalt connaît dix-neuf monstres du jeu, hostiles d'eux-mêmes :
 Zombies, squelettes, creepers et araignées apparaissent d'eux-mêmes dans le noir autour des
 joueurs en survie (voir [MONDE.md](MONDE.md), « Monstres dans le noir ») ; les autres
 s'obtiennent par `summon` ou `server.entities.spawn`. `CreatureSpawnEvent` est appelé pour
-chacun : l'annuler l'empêche d'apparaître. Les créatures créées, elles, n'apparaissent que
-si un plugin les fait apparaître.
+chacun : l'annuler l'empêche d'apparaître. Les créatures créées n'apparaissent d'elles-mêmes
+qu'avec une règle `spawn` (voir « Apparition naturelle »).
 
 ### Tireurs et explosifs
 
@@ -1778,6 +2121,63 @@ end
 server.registerEvents(Accueil)
 ```
 
+### Apparition naturelle
+
+Avec `spawn`, la créature apparaît d'elle-même autour des joueurs, de 24 à 48 blocs, et
+disparaît loin de tout joueur comme les monstres de la nuit :
+
+```lua
+server.entities.create("monserveur:spectre", {
+  looks = "minecraft:zombie", name = "Spectre", health = 30,
+  spawn = {
+    weight = 20,              -- chances d'un essai par joueur et par seconde, en millièmes
+    group = { 1, 3 },         -- taille du groupe
+    light = "dark",           -- "dark" (comme les monstres), "bright", ou "any"
+    biomes = { "swamp", "dark_forest" },   -- facultatif : tous les biomes sinon
+    maxNearby = 4,            -- au plus 4 des siens près d'un joueur
+    dimension = "overworld",  -- "overworld" (par défaut), "nether", "end" ou "any"
+  },
+})
+```
+
+Une créature hostile n'apparaît que si `spawn-monsters` est actif, une paisible si
+`spawn-animals` l'est. `CreatureSpawnEvent` est appelé pour chacune.
+
+### Une IA sur mesure
+
+`onTick` est appelé chaque seconde pour chaque créature de cette sorte : le plugin décide de
+ce qu'elle fait.
+
+```lua
+server.entities.create("monserveur:garde", {
+  looks = "minecraft:vindicator", name = "Garde", hostile = true,
+  onTick = function(garde)
+    local x, y, z = garde:getPosition()
+    local intrus
+    for _, joueur in ipairs(server.getOnlinePlayers()) do
+      local px, _, pz = joueur:getPosition()
+      if (px - 100) ^ 2 + (pz - 100) ^ 2 < 15 ^ 2 then intrus = joueur end
+    end
+    if intrus then
+      garde:attack(intrus)       -- il s'en prend à l'intrus
+    else
+      garde:calm()
+      garde:walkTo(100, 100)     -- et revient à son poste
+    end
+  end,
+})
+```
+
+| Ordre | Effet |
+|---|---|
+| `creature:walkTo(x, z)` | marche jusqu'à ce point |
+| `creature:attack(joueur)` | s'en prend à ce joueur (créature hostile : `hostile = true` ou un monstre) |
+| `creature:calm()` | oublie sa cible |
+| `follow(joueur)`, `teleport(x, y, z)`, `setHealth(n)`, `setNameTag(texte)`, `kill()`, `remove()` | comme plus bas |
+
+256 créatures au plus réfléchissent chaque seconde. `onTick` passe par `CreatureTickEvent`
+(`event:getEntities()`), qu'un écouteur peut aussi recevoir.
+
 ### Réagir à ce qui arrive aux créatures
 
 Trois événements concernent toutes les créatures, celles du jeu comme celles des plugins :
@@ -1792,8 +2192,9 @@ Trois événements concernent toutes les créatures, celles du jeu comme celles 
   (un loup, une chute).
 - `getCause()` vaut `"PLAYER_ATTACK"` ou `"CREATURE_ATTACK"`.
 - `CreatureSpawnEvent` est appelé pour les créatures qu'on fait apparaître (`summon`,
-  `server.entities.spawn`) et pour les monstres de la nuit ; pas encore pour les animaux
-  que le monde place tout seul ni pour les naissances.
+  `server.entities.spawn`), pour les monstres de la nuit et pour les créatures de plugin qui
+  apparaissent d'elles-mêmes ; pas encore pour les animaux que le monde place tout seul ni
+  pour les naissances.
 
 `getEntity()` rend la créature :
 
@@ -1854,10 +2255,10 @@ de l'événement, et `setHealth` ou `setNameTag` sont appliqués juste après le
   redevient une créature ordinaire de son espèce.
 - Deux créatures créées à partir de la même espèce se reproduisent entre elles comme
   celle-ci ; le petit est une créature ordinaire de l'espèce.
-- Elles n'apparaissent pas toutes seules dans le monde : c'est le plugin qui les fait
+- Sans `spawn`, elles n'apparaissent pas toutes seules : c'est le plugin qui les fait
   apparaître.
-- Pas encore possible : attaques à distance (flèches, projectiles), créatures qui volent
-  ou nagent, et créatures créées qui apparaissent d'elles-mêmes.
+- Une créature créée à partir d'une créature aquatique (`cod`, `salmon`, `squid`, `dolphin`,
+  `axolotl`, `guardian`…) nage comme elle ; avec `spawn`, elle apparaît dans l'eau.
 
 ## Écrire ses plugins dans VS Code
 
@@ -2400,6 +2801,7 @@ gen.structures = {
 | `s:get(x, y, z)` | bloc à cet endroit (seulement dans le chunk en cours, sinon `nil`) |
 | `s:height(x, z)` | hauteur du sol n'importe où : appelle `height(x, z)` du générateur, à défaut le relief du jeu |
 | `s:random(...)` | hasard propre à la structure : le même à chaque appel |
+| `s:loot(x, y, z, butin)` | le coffre posé là se remplit à sa première ouverture, comme un coffre de structure du jeu : `"village"`, `"desert_pyramid"`, `"dungeon"`, `"end_city"`… (voir [Butin des coffres de structure](#butin-des-coffres-de-structure)) ; aussi `chunk:loot` |
 
 `build` est appelée **pour chaque chunk que la structure touche** ; seuls les blocs du
 chunk en cours sont posés. Pour que les morceaux se raccordent, `build` doit faire
@@ -2423,11 +2825,12 @@ prend environ 0,6 milliseconde par chunk, contre 3 pour le terrain du jeu : pré
 
 ## Ce qui n'existe pas encore
 
-L'API suit l'avancement du serveur. Ne sont pas encore accessibles aux plugins :
+L'API suit l'avancement du serveur. Les grands manques du bilan de décembre sont comblés ;
+restent des détails :
 
-- pour les créatures : attaques à distance, vol, et apparition naturelle des monstres ;
-- le contenu des inventaires (seuls `joueur:give` et `joueur:getItemInHand` existent) ;
-- les coffres remplis par un générateur (ses structures peuvent poser des coffres, vides).
+- les tables de butin propres à un plugin (un plugin remplit ses coffres avec
+  `LootGenerateEvent` ou `monde:getTile`) ;
+- les ornements d'armure de la table de forgeron (ajouter un motif ou une matière).
 
 Ces fonctions seront ajoutées à mesure que le serveur les prendra en charge ; ce
 document sera mis à jour en même temps.
