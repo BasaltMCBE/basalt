@@ -159,10 +159,23 @@ impl Server {
             }
             let Some(d) = c.data.as_mut() else { continue };
             let mut dirty = false;
-            if spared.contains(addr) || !self.cfg.vanilla.hunger {
+            let peaceful = self.cfg.difficulty == Difficulty::Peaceful;
+            if spared.contains(addr) || !self.cfg.vanilla.hunger || peaceful {
                 c.exhaustion = 0.0;
             }
             let regenerates = self.cfg.vanilla.natural_regeneration;
+            // Paisible : la vie remonte d'un demi-cœur par seconde et la faim d'un point
+            // toutes les demi-secondes, comme dans le jeu
+            if peaceful {
+                if regenerates && d.health < d.max_health && tick % 20 == 0 {
+                    d.heal(1.0);
+                    dirty = true;
+                }
+                if d.food < 20.0 && tick % 10 == 0 {
+                    d.food = (d.food + 1.0).min(20.0);
+                    dirty = true;
+                }
+            }
             while c.exhaustion >= EXHAUSTION_STEP {
                 c.exhaustion -= EXHAUSTION_STEP;
                 if c.saturation > 0.0 {
@@ -197,8 +210,9 @@ impl Server {
             } else if d.food <= 0.0 {
                 if c.food_timer >= 80 {
                     c.food_timer = 0;
-                    // Difficulté normale : la faim laisse un demi-cœur
-                    if d.health > 1.0 {
+                    // La faim laisse cinq cœurs en facile, un demi-cœur en normale, et
+                    // tue en difficile
+                    if d.health > self.cfg.difficulty.starvation_floor() {
                         starving.push(*addr);
                     }
                 }

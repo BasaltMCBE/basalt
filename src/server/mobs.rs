@@ -3547,7 +3547,7 @@ impl Server {
                         ));
                         let night =
                             (13_000..23_000).contains(&self.world_time().rem_euclid(24_000));
-                        if night && self.cfg.spawn_monsters && self.light_at(x, y, z).block == 0 {
+                        if night && self.monsters_spawn() && self.light_at(x, y, z).block == 0 {
                             table.push((S::ZombieNautilus, 5));
                         }
                     }
@@ -3717,7 +3717,7 @@ impl Server {
                     }
                     // Les habitants des structures : grands gardiens, sorcière et son chat,
                     // illageois des manoirs, prisonniers des igloos
-                    if self.cfg.spawn_monsters {
+                    if self.monsters_spawn() {
                         for (pos, id) in self.world.generator().structure_mobs(cx, cz) {
                             if self.mobs.len() >= MAX_MOBS {
                                 break;
@@ -3849,7 +3849,7 @@ impl Server {
     /// brutes et hoglins des bastions), posés une fois pour toutes quand un joueur découvre
     /// leur chunk (ils ne disparaissent pas d'eux-mêmes).
     fn populate_structures(&mut self) {
-        if !self.cfg.spawn_monsters {
+        if !self.monsters_spawn() {
             return;
         }
         let players: Vec<(f32, f32, f32)> = self
@@ -3912,7 +3912,7 @@ impl Server {
     /// Une tentative par joueur et par seconde ; six gardiens, deux sorcières et quatre
     /// pillards au plus autour de chaque joueur.
     pub(super) fn structure_spawns_tick(&mut self) {
-        if !self.cfg.spawn_monsters
+        if !self.monsters_spawn()
             || self.other_dimension()
             || self.world.generator().vanilla().is_none()
         {
@@ -3984,7 +3984,7 @@ impl Server {
     /// de 16 blocs d'un joueur, ils font naître de temps en temps jusqu'à quatre créatures
     /// autour d'eux (une fois toutes les vingt secondes en moyenne, six au plus alentour).
     fn spawners_tick(&mut self) {
-        if !self.cfg.spawn_monsters || self.mob_rng.below(20) != 0 {
+        if !self.monsters_spawn() || self.mob_rng.below(20) != 0 {
             return;
         }
         let players: Vec<(f32, f32, f32)> = self
@@ -5493,6 +5493,41 @@ impl Server {
             ];
             self.trader_visit = Some((vec![trader, llamas[0], llamas[1]], tick + TRADER_STAY));
             return;
+        }
+    }
+
+    /// Des monstres apparaissent : réglage `spawn-monsters` (ou règle doMobSpawning), et pas
+    /// en paisible.
+    pub(super) fn monsters_spawn(&self) -> bool {
+        self.cfg.spawn_monsters && self.cfg.difficulty != Difficulty::Peaceful
+    }
+
+    /// Paisible : les monstres disparaissent, comme dans le jeu (une fois par seconde, pour
+    /// ceux d'une commande, d'un plugin ou d'un chunk relu). Restent les créatures neutres
+    /// (ours polaire, abeille, dauphin, nautile) et les boss, dont la barre est à part.
+    pub(super) fn peaceful_sweep(&mut self) {
+        if self.cfg.difficulty != Difficulty::Peaceful || !self.tick.is_multiple_of(20) {
+            return;
+        }
+        let gone: Vec<i64> = self
+            .mobs
+            .values()
+            .filter(|m| {
+                m.hostile().is_some()
+                    && !matches!(
+                        m.species,
+                        Species::PolarBear
+                            | Species::Bee
+                            | Species::Dolphin
+                            | Species::Nautilus
+                            | Species::Wither
+                            | Species::EnderDragon
+                    )
+            })
+            .map(|m| m.id)
+            .collect();
+        for id in gone {
+            self.remove_mob(id);
         }
     }
 
@@ -7320,7 +7355,7 @@ impl Server {
         // Phantoms : la nuit, ils viennent chercher les joueurs restés trois jours sans dormir
         // (les phantoms : à la surface seulement)
         let surface = !self.other_dimension();
-        if night && self.cfg.spawn_monsters && surface {
+        if night && self.monsters_spawn() && surface {
             let now = self.world_time();
             let sleepless: Vec<(f32, f32, f32)> = self
                 .clients
@@ -7388,7 +7423,7 @@ impl Server {
         }
         // Apparition : là où il fait noir, autour des joueurs en survie ou en aventure.
         // La nuit, c'est toute la surface sans torche ; le jour, les grottes.
-        if !self.cfg.spawn_monsters {
+        if !self.monsters_spawn() {
             return;
         }
         // (au Nether et dans l'End : leurs propres créatures, quelle que soit la lumière)
@@ -7876,9 +7911,10 @@ impl Server {
             if let Some(back) = self.thorns_roll(&a).filter(|_| !self.hurt_blocked) {
                 self.thorned.push((m.id, back));
             }
-            // Araignée venimeuse : sept secondes de poison
-            if m.species == Species::CaveSpider {
-                self.give_effect(&a, super::effects::POISON, 0, 140, true);
+            // Araignée venimeuse : sept secondes de poison en normale, quinze en difficile
+            let venom = self.cfg.difficulty.cave_spider_poison();
+            if m.species == Species::CaveSpider && venom > 0 {
+                self.give_effect(&a, super::effects::POISON, 0, venom as u64 * 20, true);
             }
             // Le coup repousse un peu sa victime
             if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
@@ -8061,8 +8097,16 @@ impl Server {
                             m.bite_in = 20;
                             self.hurt_from(&a, damage, Cause::Mob(name), m.pos);
                             if m.species == Species::Bee {
-                                // Le dard : dix secondes de poison, puis l'abeille meurt
-                                self.give_effect(&a, super::effects::POISON, 0, 200, true);
+                                // Le dard : dix secondes de poison (dix-huit en difficile, aucun
+                                // en facile), puis l'abeille meurt
+                                let sting = match self.cfg.difficulty {
+                                    Difficulty::Peaceful | Difficulty::Easy => 0,
+                                    Difficulty::Normal => 200,
+                                    Difficulty::Hard => 360,
+                                };
+                                if sting > 0 {
+                                    self.give_effect(&a, super::effects::POISON, 0, sting, true);
+                                }
                                 m.barter = 600 + self.mob_rng.below(600);
                                 m.attack = None;
                             }
@@ -9976,7 +10020,7 @@ impl Server {
             .collect();
         let water = self.world.generator().blocks.water;
         for (name, rule, hostile, swims) in rules {
-            if (hostile && !self.cfg.spawn_monsters) || (!hostile && !self.cfg.spawn_animals) {
+            if (hostile && !self.monsters_spawn()) || (!hostile && !self.cfg.spawn_animals) {
                 continue;
             }
             if !rule.dimension.is_empty() && rule.dimension != dimension {

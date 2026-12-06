@@ -912,7 +912,7 @@ impl Server {
             if !night
                 || !alive
                 || living.is_some()
-                || !self.cfg.spawn_monsters
+                || !self.monsters_spawn()
                 || self.mobs.len() >= MAX_MOBS
             {
                 continue;
@@ -1494,8 +1494,8 @@ impl Server {
             _ => {}
         }
         let _ = from;
-        // Villageois tué par un zombie : une fois sur deux (difficulté normale), il se relève
-        // en zombie villageois, avec son métier
+        // Villageois tué par un zombie : il se relève en zombie villageois, avec son métier,
+        // jamais en facile, une fois sur deux en normale, toujours en difficile
         if let (true, Species::Villager, Attacker::Mob(o)) = (dead, species, by) {
             let zombie = self
                 .mobs
@@ -1510,7 +1510,7 @@ impl Server {
                     )
                 })
                 .unwrap_or(false);
-            if zombie && self.mob_rng.below(2) == 0 {
+            if zombie && self.mob_rng.below(100) < self.cfg.difficulty.zombie_conversion() {
                 let (job, baby) = self
                     .mobs
                     .get(&id)
@@ -1570,6 +1570,7 @@ impl Server {
             self.trials_tick(&chunks);
         }
         self.raids_tick();
+        self.peaceful_sweep();
         for id in std::mem::take(&mut self.kin.vanish) {
             self.remove_mob(id);
         }

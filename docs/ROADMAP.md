@@ -42,7 +42,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] API de gestion : droits plus fins, plusieurs serveurs
 - [ ] Bannissements (joueur, adresse)
 - [ ] Sauvegardes planifiées
-- [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo) et difficulté
+- [x] Difficulté (`difficulty` dans server.properties, `/difficulty`, plugins)
+- [ ] Règles du jeu au complet (`/gamerule` ne connaît que le cycle du jour et la météo)
 
 ## 3. Monde
 

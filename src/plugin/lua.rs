@@ -662,6 +662,8 @@ pub struct GameSnap {
     pub weather_left: u64,
     /// Règles du jeu : (nom, valeur)
     pub rules: Vec<(String, LVal)>,
+    /// Difficulté du serveur : « peaceful », « easy », « normal » ou « hard »
+    pub difficulty: String,
 }
 
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
@@ -1256,25 +1258,33 @@ unsafe extern "C" fn l_game(l: L) -> c_int {
             ("weather".into(), LVal::Str(g.weather)),
             ("weatherLeft".into(), LVal::Int(g.weather_left as i64)),
             ("rules".into(), LVal::Obj(g.rules)),
+            ("difficulty".into(), LVal::Str(g.difficulty)),
         ]),
     );
     1
 }
 
 /// `server._gameset(clé, valeur)` : change l'heure (« time »), son cours (« daycycle »), la
-/// météo (« weather », valeur « rain 600 » : temps et durée en ticks) ou une règle
-/// (« rule:keepInventory »). Appliqué par le serveur à la fin de l'appel, dans le monde visé.
+/// météo (« weather », valeur « rain 600 » : temps et durée en ticks), une règle
+/// (« rule:keepInventory ») ou la difficulté de tout le serveur (« difficulty »). Appliqué par le serveur à la fin de l'appel, dans le monde visé.
 unsafe extern "C" fn l_gameset(l: L) -> c_int {
     let c = ctx(l);
     let (Some(key), Some(value)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
         return bad_call(c, "world:setTime(heure)");
     };
     let world = c.target_world();
+    // (la difficulté vaut pour tous les mondes)
+    if key == "difficulty" {
+        for (_, g) in std::sync::Arc::make_mut(&mut c.info.games).iter_mut() {
+            g.difficulty = value.clone();
+        }
+    }
     if let Some((_, g)) = std::sync::Arc::make_mut(&mut c.info.games)
         .iter_mut()
         .find(|(w, _)| w.eq_ignore_ascii_case(&world))
     {
         match key.as_str() {
+            "difficulty" => {}
             "time" => {
                 if let Ok(t) = value.parse() {
                     g.time = t;

@@ -23,6 +23,13 @@ pub fn cursor_cleared() -> Vec<u8> {
 pub const ID_CREATIVE_CONTENT: u32 = 145;
 pub const ID_UPDATE_ABILITIES: u32 = 187;
 
+/// SetDifficulty : la difficulté (0 paisible à 3 difficile), en varint non signé.
+pub fn set_difficulty(difficulty: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu32(difficulty.clamp(0, 3) as u32);
+    w.0
+}
+
 /// SetTime : heure du jour.
 pub fn set_time(time: i32) -> Vec<u8> {
     let mut w = W::default();

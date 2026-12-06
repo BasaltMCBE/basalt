@@ -13,6 +13,8 @@ const FULL: i32 = 65_535;
 
 /// Dégâts d'un éclair, et rayon (en blocs) où il blesse.
 const BOLT_DAMAGE: f32 = 5.0;
+/// La foudre dans les messages de mort (ses dégâts ne suivent pas la difficulté)
+pub(super) const BOLT_NAME: &str = "la foudre";
 const BOLT_REACH: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -460,7 +462,7 @@ impl Server {
             .collect();
         for addr in struck {
             self.hurt_kind = "death.lightning";
-            self.hurt(&addr, BOLT_DAMAGE, Cause::Mob("la foudre"));
+            self.hurt(&addr, BOLT_DAMAGE, Cause::Mob(BOLT_NAME));
             self.hurt_kind = "";
             self.ignite(&addr, 160);
         }

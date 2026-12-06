@@ -307,6 +307,7 @@ impl Server {
                         .to_string(),
                         weather_left: until.saturating_sub(self.tick),
                         rules,
+                        difficulty: self.cfg.difficulty.name().to_string(),
                     },
                 )
             })
@@ -538,6 +539,13 @@ impl Server {
                 self.set_daylight_cycle(value == "true");
                 self.world.dirty = true;
             }
+            "difficulty" => match crate::utils::difficulty::Difficulty::parse(value) {
+                Some(d) => self.set_difficulty(d),
+                None => warn!(
+                    "[{}] server.setDifficulty : peaceful, easy, normal ou hard",
+                    plugin
+                ),
+            },
             "weather" => {
                 let mut words = value.split(' ');
                 let Some(sky) = words.next().and_then(weather::Sky::parse) else {

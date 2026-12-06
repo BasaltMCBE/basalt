@@ -6,7 +6,8 @@
 //! - boire la fiole donne le **Mauvais présage** (niveau 1 à 5) ; entrer dans un village avec
 //!   ce présage le change en **Présage de raid** pour trente secondes, au bout desquelles le
 //!   raid commence là où se tenait le joueur ;
-//! - le raid : cinq vagues (difficulté normale), plus une vague bonus au-delà du niveau 1,
+//! - le raid : trois, cinq ou sept vagues (difficulté facile, normale, difficile), plus une
+//!   vague bonus au-delà du niveau 1 ; aucun raid en paisible,
 //!   de pillards, vindicateurs, ravageurs, sorcières et évocateurs, annoncées au cor ; une
 //!   barre « Raid » suit la vie de la vague ; les villageois se réfugient chez eux et les
 //!   pillards s'en prennent aux villageois, aux golems et aux marchands ;
@@ -22,8 +23,6 @@ const RAID_RADIUS: f32 = 64.0;
 const RAID_VIEW: f32 = 96.0;
 /// Pause avant chaque vague (quinze secondes)
 const WAVE_PAUSE: u32 = 300;
-/// Vagues d'un raid en difficulté normale
-const NORMAL_WAVES: u32 = 5;
 /// Durée du présage de raid (trente secondes) et du mauvais présage (cent minutes)
 const RAID_OMEN_TICKS: u64 = 600;
 const BAD_OMEN_TICKS: u64 = 120_000;
@@ -74,9 +73,10 @@ pub(in crate::server) fn wave_mobs(wave: u32) -> Vec<(Species, u8)> {
         .collect()
 }
 
-/// Vagues d'un raid de ce niveau (présage 1 à 5) : une de plus au-delà du premier niveau.
-pub(in crate::server) fn wave_count(level: i32) -> u32 {
-    NORMAL_WAVES + u32::from(level > 1)
+/// Vagues d'un raid de ce niveau (présage 1 à 5) : celles de la difficulté (`regular`), et
+/// une de plus au-delà du premier niveau.
+pub(in crate::server) fn wave_count(regular: u32, level: i32) -> u32 {
+    regular + u32::from(level > 1)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +95,8 @@ pub(in crate::server) struct Raid {
     pub id: u32,
     pub centre: (f32, f32, f32),
     pub level: i32,
+    /// Vagues ordinaires, d'après la difficulté au début du raid (3, 5 ou 7)
+    regular: u32,
     /// Vagues déjà lancées
     wave: u32,
     state: RaidState,
@@ -109,7 +111,7 @@ pub(in crate::server) struct Raid {
 
 impl Raid {
     pub(in crate::server) fn waves(&self) -> u32 {
-        wave_count(self.level)
+        wave_count(self.regular, self.level)
     }
 }
 
@@ -191,6 +193,11 @@ impl Server {
     /// Mauvais présage en entrant dans un village : il devient présage de raid ; le présage de
     /// raid fini, le raid commence (ou le raid voisin monte d'un niveau).
     fn omens_tick(&mut self) {
+        // (paisible : pas de raid, le présage reste sans suite)
+        if self.cfg.difficulty == Difficulty::Peaceful {
+            self.kin.omens.pending.clear();
+            return;
+        }
         let tick = self.tick;
         let players: Vec<(SocketAddr, (f32, f32, f32))> = self
             .clients
@@ -267,6 +274,7 @@ impl Server {
             id,
             centre,
             level: level.clamp(1, 5),
+            regular: self.cfg.difficulty.raid_waves().max(1),
             wave: 0,
             state: RaidState::Pause(WAVE_PAUSE),
             raiders: Vec::new(),
@@ -318,6 +326,11 @@ impl Server {
                         < RAID_RADIUS * RAID_RADIUS
             })
             .count();
+        // Passé en paisible : le raid s'arrête (ses pillards ont disparu)
+        if self.cfg.difficulty == Difficulty::Peaceful && !matches!(raid.state, RaidState::Over(..))
+        {
+            raid.state = RaidState::Over(false, 20);
+        }
         match raid.state {
             RaidState::Pause(left) => {
                 if near.is_empty() || villagers == 0 {
@@ -426,7 +439,7 @@ impl Server {
 
     /// Fait arriver la vague suivante, au cor, à une trentaine de blocs du village.
     fn spawn_wave(&mut self, raid: &mut Raid) {
-        let bonus = raid.wave > NORMAL_WAVES;
+        let bonus = raid.wave > raid.regular;
         let mobs = wave_mobs(if bonus { 7 } else { raid.wave });
         let spot = self.raid_spot(raid.centre);
         for a in raid.viewers.clone() {
@@ -679,8 +692,10 @@ mod tests {
 
     #[test]
     fn raid_waves_follow_the_game() {
-        assert_eq!(wave_count(1), 5);
-        assert_eq!(wave_count(3), 6);
+        assert_eq!(wave_count(Difficulty::Normal.raid_waves(), 1), 5);
+        assert_eq!(wave_count(Difficulty::Normal.raid_waves(), 3), 6);
+        assert_eq!(wave_count(Difficulty::Easy.raid_waves(), 1), 3);
+        assert_eq!(wave_count(Difficulty::Hard.raid_waves(), 2), 8);
         assert_eq!(wave_mobs(1), vec![(Species::Pillager, 4)]);
         assert!(wave_mobs(3).contains(&(Species::Ravager, 1)));
         assert!(wave_mobs(4).contains(&(Species::Witch, 3)));
