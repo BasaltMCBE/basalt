@@ -56,6 +56,8 @@ fn digp_key(cx: i32, cz: i32, dimension: i32) -> Vec<u8> {
 const TAG_ENTITIES: u8 = 0x32;
 const TAG_FINALIZED: u8 = 0x36;
 const TAG_OLD_VERSION: u8 = 0x76;
+/// Tout un chunk d'avant la 1.0 (blocs numérotés, 128 de haut)
+const TAG_LEGACY_TERRAIN: u8 = 0x30;
 
 /// Indice du sous-chunk le plus bas (y = -64).
 const LOWEST: i32 = MIN_Y >> 4;
@@ -92,6 +94,8 @@ pub struct BlockTable {
     version: i32,
     pub air: u32,
     pub water: u32,
+    /// Blocs des mondes d'avant la 1.2.13 : (numéro << 4 | variante) -> identifiant
+    legacy: std::sync::OnceLock<Vec<u32>>,
 }
 
 impl BlockTable {
@@ -104,6 +108,7 @@ impl BlockTable {
             version: 0,
             air: 0,
             water: 0,
+            legacy: std::sync::OnceLock::new(),
         };
         for entry in list {
             let (Some(name), Some(id)) = (
@@ -233,6 +238,105 @@ impl BlockTable {
             .find_map(|n| self.states.get(n))
             .map(|states| closest(states, &old))
     }
+}
+
+/// Correspondance des blocs numérotés (mondes d'avant la 1.2.13 : numéro de 0 à 255 et
+/// variante de 0 à 15) avec leur description d'aujourd'hui. Tirée de `block_id_map.json` et
+/// `r12_to_current_block_map.bin` de PocketMine-MP/BedrockData (domaine public, CC0).
+const LEGACY_BLOCKS: &str = include_str!("legacy_blocks.txt");
+
+impl BlockTable {
+    /// Identifiant d'un bloc numéroté (`id` de 0 à 255, `meta` de 0 à 15). Une variante
+    /// inconnue donne la variante 0 ; un bloc inconnu, de l'air.
+    pub fn legacy(&self, id: u8, meta: u8) -> u32 {
+        let table = self.legacy.get_or_init(|| {
+            let mut out = vec![u32::MAX; 256 * 16];
+            for line in LEGACY_BLOCKS.lines() {
+                let mut f = line.split('\t');
+                let (Some(id), Some(meta), Some(name)) = (
+                    f.next().and_then(|v| v.parse::<usize>().ok()),
+                    f.next().and_then(|v| v.parse::<usize>().ok()),
+                    f.next(),
+                ) else {
+                    continue;
+                };
+                if id > 255 || meta > 15 {
+                    continue;
+                }
+                let states: Vec<(String, Tag)> = f
+                    .next()
+                    .unwrap_or("")
+                    .split(',')
+                    .filter_map(|kv| {
+                        let mut p = kv.splitn(3, ':');
+                        let (k, t, v) = (p.next()?, p.next()?, p.next()?);
+                        let tag = match t {
+                            "b" => Tag::Byte(v.parse().ok()?),
+                            "i" => Tag::Int(v.parse().ok()?),
+                            _ => Tag::string(v),
+                        };
+                        Some((k.to_string(), tag))
+                    })
+                    .collect();
+                let entry = Tag::Compound(vec![
+                    ("name".to_string(), Tag::string(name)),
+                    ("states".to_string(), Tag::Compound(states)),
+                ]);
+                if let Some(state) = self.id_of(&entry) {
+                    if self.entries.contains_key(&state) {
+                        out[id << 4 | meta] = state;
+                    }
+                }
+            }
+            // Variante inconnue : la première du bloc ; bloc inconnu : de l'air
+            for id in 0..256 {
+                let first = out[id << 4];
+                for meta in 0..16 {
+                    if out[id << 4 | meta] == u32::MAX {
+                        out[id << 4 | meta] = if first == u32::MAX { self.air } else { first };
+                    }
+                }
+            }
+            out
+        });
+        table[(id as usize) << 4 | (meta as usize & 15)]
+    }
+}
+
+/// Sous-chunk d'avant la 1.2.13 (versions 0, 2 à 7) : 4 096 numéros de blocs, puis leurs
+/// variantes sur un demi-octet chacune, dans l'ordre x, z, y.
+fn read_legacy_sub_chunk(data: &[u8], table: &BlockTable) -> Option<SubChunk> {
+    let ids = data.get(1..1 + 4096)?;
+    let metas = data.get(1 + 4096..1 + 4096 + 2048)?;
+    let blocks = (0..4096)
+        .map(|i| table.legacy(ids[i], (metas[i >> 1] >> ((i & 1) * 4)) & 15))
+        .collect();
+    Some(SubChunk {
+        blocks,
+        wet: Vec::new(),
+    })
+}
+
+/// Chunk d'avant la 1.0 (« LegacyTerrain », étiquette 0x30) : 16 × 16 × 128 numéros (ordre
+/// x, z, y), leurs variantes, puis la lumière et les hauteurs. Rend les huit sous-chunks.
+fn read_legacy_terrain(data: &[u8], table: &BlockTable) -> Option<Vec<SubChunk>> {
+    const CELLS: usize = 16 * 16 * 128;
+    let ids = data.get(..CELLS)?;
+    let metas = data.get(CELLS..CELLS + CELLS / 2)?;
+    let mut subs = Vec::with_capacity(8);
+    for s in 0..8 {
+        let mut blocks = vec![table.air; 4096];
+        for (i, cell) in blocks.iter_mut().enumerate() {
+            let (xz, y) = (i >> 4, i & 15);
+            let j = xz * 128 + s * 16 + y;
+            *cell = table.legacy(ids[j], (metas[j >> 1] >> ((j & 1) * 4)) & 15);
+        }
+        subs.push(SubChunk {
+            blocks,
+            wet: Vec::new(),
+        });
+    }
+    Some(subs)
 }
 
 /// Propriétés d'un bloc, en texte (pour comparer deux descriptions sans se soucier des types).
@@ -386,7 +490,8 @@ fn read_sub_chunk(data: &[u8], table: &BlockTable, unknown: &mut Vec<String>) ->
             pos += 2;
             *data.get(1)? as usize
         }
-        // (les formats d'avant la 1.2.13 du jeu, par identifiants numériques, ne sont pas lus)
+        // Formats d'avant la 1.2.13 : des numéros de blocs
+        0 | 2..=7 => return read_legacy_sub_chunk(data, table),
         _ => return None,
     };
     if layers == 0 {
@@ -736,6 +841,20 @@ impl Store {
                 }));
                 Section::from_cells(&sub.blocks)
             }));
+        }
+        // Chunk d'avant la 1.0 : tout est dans « LegacyTerrain »
+        if sections.iter().all(|s| s.is_none()) {
+            if let Some(subs) = db
+                .get(&self.key(cx, cz, TAG_LEGACY_TERRAIN, None))
+                .and_then(|d| read_legacy_terrain(&d, &self.table))
+            {
+                let first = (0 - LOWEST) as usize;
+                for (i, sub) in subs.into_iter().enumerate() {
+                    if let Some(slot) = sections.get_mut(first + i) {
+                        *slot = Some(Section::from_cells(&sub.blocks));
+                    }
+                }
+            }
         }
         let data_3d = db.get(&self.key(cx, cz, TAG_DATA_3D, None));
         let biome_ids = match &data_3d {
@@ -1374,6 +1493,56 @@ mod tests {
     fn table() -> Option<Arc<BlockTable>> {
         let data = crate::data::GameData::load(Path::new("data")).ok()?;
         Some(data.table.clone())
+    }
+
+    /// Mondes d'avant la 1.2.13 : blocs numérotés, en sous-chunks (version 0 à 7) ou en
+    /// « LegacyTerrain » (avant la 1.0).
+    #[test]
+    fn numbered_blocks_of_old_worlds_are_read() {
+        let Ok(data) = crate::data::GameData::load(Path::new("data")) else {
+            return;
+        };
+        let t = data.table.clone();
+        let name = |id: u32| data.block_name(id).unwrap_or("?").to_string();
+        assert_eq!(name(t.legacy(1, 0)), "minecraft:stone");
+        assert_eq!(name(t.legacy(1, 1)), "minecraft:granite");
+        assert_eq!(name(t.legacy(35, 14)), "minecraft:red_wool");
+        assert_eq!(name(t.legacy(5, 2)), "minecraft:birch_planks");
+        assert_eq!(name(t.legacy(17, 0)), "minecraft:oak_log");
+        assert_eq!(name(t.legacy(2, 0)), "minecraft:grass_block");
+        assert_eq!(name(t.legacy(9, 0)), "minecraft:water");
+        // Variante inconnue : la première ; numéro inconnu : de l'air
+        assert_eq!(name(t.legacy(3, 15)), name(t.legacy(3, 0)));
+        assert_eq!(t.legacy(242, 0), t.air);
+        // Un sous-chunk de version 0 : pierre en bas, laine rouge au-dessus
+        let mut sub = vec![0u8; 1 + 4096 + 2048];
+        for i in 0..4096 {
+            let y = i & 15;
+            sub[1 + i] = if y == 0 {
+                1
+            } else if y == 1 {
+                35
+            } else {
+                0
+            };
+            if y == 1 {
+                sub[1 + 4096 + (i >> 1)] |= 14 << ((i & 1) * 4);
+            }
+        }
+        let mut unknown = Vec::new();
+        let read = read_sub_chunk(&sub, &t, &mut unknown).expect("sous-chunk lu");
+        assert_eq!(name(read.blocks[0]), "minecraft:stone");
+        assert_eq!(name(read.blocks[1]), "minecraft:red_wool");
+        assert_eq!(read.blocks[2], t.air);
+        // LegacyTerrain : 128 de haut, un bloc d'or en y = 70
+        let mut old = vec![0u8; 16 * 16 * 128 * 2 + 16 * 16 * 128 + 256 + 1024];
+        old[(3 * 16 + 5) * 128 + 70] = 41;
+        let subs = read_legacy_terrain(&old, &t).expect("chunk lu");
+        assert_eq!(subs.len(), 8);
+        assert_eq!(
+            name(subs[4].blocks[(3 * 16 + 5) * 16 + 6]),
+            "minecraft:gold_block"
+        );
     }
 
     #[test]

@@ -59,7 +59,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Nether jouable de lui-même : passage par le portail sans plugin, retour, position correspondante, portail ouvert à l'arrivée
 - [x] Mondes multiples (ouverts à la fois, `/world`, API des plugins)
 - [x] Mondes au format du jeu (LevelDB) : enregistrement, ouverture d'un monde du jeu ou d'un `.mcworld` (blocs, coffres, fours, panneaux et créatures ; bannières, têtes et autres blocs à données gardés tels quels sans être gérés), Nether et End lus et écrits dans la même base, créatures réécrites dans la base, mondes d'avant la 1.18
-- [ ] Mondes du jeu d'avant 2018 (blocs par numéros) ; joueurs du monde d'origine (inventaire, position)
+- [x] Mondes du jeu d'avant 2018 (blocs par numéros), jusqu'à ceux d'avant la 1.0
+- Joueurs du monde d'origine (inventaire, position) : non repris, les joueurs repartent de zéro sur le serveur
 - [x] Structures générées : villages, pyramides du désert, temples de la jungle, mines, avant-postes de pillards, ruines de piste, chambres des épreuves, cités antiques, épaves, ruines sous-marines, igloos, portails en ruine, manoirs
 - [x] Forts (stronghold), cités et navires de l'End
 - [x] Forteresses du Nether, vestiges de bastion et portails en ruine du Nether (/locate), fossiles du Nether
