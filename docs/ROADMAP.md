@@ -228,7 +228,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Personnages non joueurs qui marchent seuls
 - [x] Générateurs de terrain
 - [x] Tâches planifiées et asynchrones (comme PocketMine), données enregistrées, `config.yml`
-- [x] Aucun plugin installé par défaut ; plugins d'exemple (non livrés) : EasyEdit, MultiWorld, Gardien, Archipel
+- [x] Aucun plugin installé par défaut ; plugins d'exemple (non livrés) : EasyEdit, MultiWorld, Area, Gardien, Archipel
 - [x] Inventaires et coffres personnalisés (`server.inventory`), objets nommés et décrits
 - [x] Formulaires (menus à boutons, oui/non, champs) et pack de menus redessinés
 - [ ] Scoreboards, titres, barres de boss
