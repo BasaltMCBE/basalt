@@ -144,8 +144,8 @@ if [ -d data ]; then
     mkdir -p "$DEST/data"
     cp -r data/. "$DEST/data/"
 fi
-# Plugins fournis (Archipel…) : leur code suit la version du serveur ; leurs données sont
-# dans plugin_data/, jamais touché
+# Plugins livrés dans l'archive (aucun par défaut) : leur code suit la version du serveur ;
+# leurs données sont dans plugin_data/, jamais touché
 for d in plugins/*/; do
     [ -f "$d/plugin.yml" ] || continue
     t="$DEST/plugins/$(basename "$d")"

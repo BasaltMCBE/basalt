@@ -150,7 +150,7 @@ Dans `server.properties` :
 - `level-type=vanilla` (comme le jeu ; `normal` est accepté et veut dire la même chose),
   `level-type=flat` (plat), `level-type=void` (vide, avec une plateforme), ou `level-type=plugin:<nom>`
   pour un générateur écrit en Lua par un plugin (relief, décorations, structures : voir
-  [docs/PLUGINS.md](PLUGINS.md#générateurs-de-terrain) et l'exemple `plugins/Archipel`) ;
+  [docs/PLUGINS.md](PLUGINS.md#générateurs-de-terrain) et l'exemple `examples/plugins/Archipel`) ;
 - `level-seed=` : un nombre ou un texte ; vide, la graine est tirée au hasard.
 
 Ces deux réglages ne servent qu'à la création d'un monde : le type de terrain et la graine

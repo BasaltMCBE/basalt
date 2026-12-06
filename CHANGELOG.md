@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** : Basalt n'installe plus aucun plugin par défaut. Archipel devient un plugin d'exemple (`examples/plugins/Archipel`), comme EasyEdit, MultiWorld et Gardien : il n'est plus dans les archives ni copié par `install.sh` et `get.sh`. Un serveur déjà installé garde son dossier `plugins/Archipel` (il ne sera plus mis à jour) : supprimez-le si vous n'en voulez pas.
 - **Corrigé** (vu en jeu) : feux d'artifice. La fusée lancée du sol monte la tête vers le haut, dans le sens de son vol (elle partait couchée). Elle éclate avec les étincelles de ses étoiles, avec leurs bruits (grosse boule, scintillement), et blesse ce qui est à moins de 5 blocs (5 + 2 par étoile). Une fusée sans étoile s'éteint sans éclat, comme dans le jeu.
 - **Ajouté** : étoiles et fusées de feu d'artifice composées à l'établi : couleurs, forme (charge de feu, pépite d'or, tête, plume), diamant (traînée), poudre lumineuse (scintillement), couleurs de fondu (étoile + teintures), durée de vol (1 à 3 poudres à canon) et 0 à 7 étoiles par fusée. Le jeu reçoit « Fireworks » et « FireworksItem ».
 - **Corrigé** (vu en jeu) : un sac dont on retire les objets ne les montre plus : le serveur envoie ses 64 cases, vides comprises, et plus seulement celles qui sont pleines.

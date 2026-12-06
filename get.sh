@@ -154,8 +154,8 @@ if [ -d "$SRC/data" ]; then
     rm -rf ./data
     mv ./data.new ./data
 fi
-# Plugins fournis (Archipel…) : leur code suit la version ; leurs données sont dans
-# plugin_data/, jamais touché. Vos propres plugins ne sont pas modifiés.
+# Plugins livrés dans l'archive (aucun par défaut) : leur code suit la version ; leurs
+# données sont dans plugin_data/, jamais touché. Vos propres plugins ne sont pas modifiés.
 mkdir -p plugins
 if [ -d "$SRC/plugins" ]; then
     for d in "$SRC"/plugins/*/; do

@@ -1057,7 +1057,9 @@ mod tests {
     }
 
     fn plugins() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins")
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("plugins")
     }
 
     /// Le générateur d'exemple : îles, eau, phares ; le même résultat sur tous les fils.
