@@ -5783,14 +5783,16 @@ impl Server {
             }
             "tp" | "teleport" => {
                 // Formes : <position> | <joueur> | <victime> <position> | <victime> <joueur>
+                // (vers un joueur : le message le nomme, plutôt que sa position)
+                let mut toward: Option<String> = None;
                 let (victims, destination) =
                     if let Some(p) = crate::command::position(args, 0, here) {
                         (sender.into_iter().collect::<Vec<_>>(), Some(p))
                     } else if args.len() == 1 {
-                        let to = self
-                            .targets(sender, arg(0))
-                            .first()
-                            .and_then(|a| self.clients.get(a))
+                        let target = self.targets(sender, arg(0)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
                             .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
                         (sender.into_iter().collect(), to)
                     } else if args.len() >= 4 {
@@ -5800,10 +5802,10 @@ impl Server {
                         )
                     } else if args.len() == 2 {
                         // Un joueur (ou plusieurs : @a) auprès d'un autre
-                        let to = self
-                            .targets(sender, arg(1))
-                            .first()
-                            .and_then(|a| self.clients.get(a))
+                        let target = self.targets(sender, arg(1)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
                             .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
                         (self.targets(sender, arg(0)), to)
                     } else {
@@ -5819,13 +5821,14 @@ impl Server {
                 for v in victims {
                     let name = self.name_at(&v);
                     self.teleport(&v, (destination.0, destination.1 + 1.62, destination.2));
-                    self.reply(
-                        sender,
-                        &format!(
+                    let text = match &toward {
+                        Some(to) => format!("{} téléporté vers {}", name, to),
+                        None => format!(
                             "{} téléporté en {:.2}, {:.2}, {:.2}",
                             name, destination.0, destination.1, destination.2
                         ),
-                    );
+                    };
+                    self.reply(sender, &text);
                 }
             }
             "summon" => {
