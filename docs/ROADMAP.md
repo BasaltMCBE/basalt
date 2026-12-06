@@ -66,7 +66,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Monuments océaniques, cabanes de sorcière, trésors enfouis, puits du désert, donjons
 - [x] Épaves, ruines océaniques, igloos, portails en ruine, fossiles et manoirs même sans les plans officiels
 - [x] Sous-sol des versions récentes : aquifères, filons de fer et de cuivre, minerais 1.18+, géodes, ravins, décor des grottes luxuriantes, de concrétions et du deep dark
-- [ ] Lacs de surface
+- [x] Lacs de surface (eau, gelée dans le froid ; lave bordée de pierre, plus rare)
 - [ ] Forêt tachetée (Bedrock 26.50) : peupliers rouges, orange et jaunes, arbustes rouges, campements abandonnés
 
 ## 4. Blocs et physique
