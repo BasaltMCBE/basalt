@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : les pièces de skin des plugins (ailes, chapeaux…) restaient invisibles : l'image assemblée est maintenant carrée, de côté puissance de deux (128 × 128, 256 × 256), seule taille que le jeu affiche.
 - **Ajouté** : plugin d'exemple Area (`examples/plugins/Area`) : zones protégées en sphère (centre + rayon), en cuboïde (deux coins, baguette ou `/area pos1` `/area pos2`) ou sur tout un monde, avec 20 flags à permettre ou refuser (cassage, pose, interaction, conteneurs, explosion, pistons, feu, liquides, dégâts, PvP, chute, faim, entrée, sortie…), membres, priorités, sélection montrée en particules. Tout passe par `/area`.
 - **Ajouté** (plugins) : particules avec options. `spawnParticle(nom, x, y, z, { color = "#ff3030", size = 0.2, follow = joueur })` passe des variables Molang à la particule (nombres, couleurs, vecteurs) et peut l'accrocher à un joueur ou une créature ; guide « Créer sa propre particule » dans docs/PACKS.md.
 - **Ajouté** : les blocs et les créatures des événements connaissent leur monde (`bloc:getWorldName()`, `bloc:getWorld()`, `creature:getWorldName()`, `creature:getWorld()`, `getWorld()` dans `ExplosionEvent`), comme `Position::getWorld()` sur PocketMine : un plugin de protection sait où un bloc est cassé, brûle ou saute.
