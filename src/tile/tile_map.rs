@@ -18,6 +18,8 @@ pub struct TileMap {
     tiles: HashMap<Pos, Box<dyn Tile>>,
     /// Blocs dont les données se montrent aux joueurs (têtes, bannières)
     decor: std::collections::HashSet<Pos>,
+    /// Générateurs de monstres, pour les réveiller sans parcourir tous les blocs
+    spawners: std::collections::HashSet<Pos>,
     /// Modifié depuis le dernier enregistrement
     pub dirty: bool,
     /// Alambics dont l'apparence a changé pendant le dernier tick : (position, flacons posés,
@@ -67,6 +69,11 @@ impl TileMap {
         } else {
             self.decor.remove(&pos);
         }
+        if tile.tile_type() == TileType::MobSpawner {
+            self.spawners.insert(pos);
+        } else {
+            self.spawners.remove(&pos);
+        }
         self.tiles.insert(pos, tile);
         self.dirty = true;
         true
@@ -79,7 +86,13 @@ impl TileMap {
             self.dirty = true;
         }
         self.decor.remove(&pos);
+        self.spawners.remove(&pos);
         tile
+    }
+
+    /// Positions des générateurs de monstres.
+    pub fn spawners(&self) -> &std::collections::HashSet<Pos> {
+        &self.spawners
     }
 
     /// Blocs dont les données se montrent aux joueurs (têtes, bannières).
@@ -445,6 +458,42 @@ mod tests {
         fn next_net_id(&mut self) -> i32 {
             1
         }
+    }
+
+    /// Générateur d'un monde du jeu : sa créature et ses réglages sont lus, il est compté
+    /// parmi les générateurs, et en sort une fois retiré.
+    #[test]
+    fn a_spawner_from_a_game_world_is_read_and_tracked() {
+        let mut map = TileMap::new();
+        let entry = Tag::compound(vec![
+            ("id", Tag::string("MobSpawner")),
+            ("x", Tag::Int(10)),
+            ("y", Tag::Int(-20)),
+            ("z", Tag::Int(30)),
+            ("EntityIdentifier", Tag::string("minecraft:cave_spider")),
+            ("Delay", Tag::Short(150)),
+            ("SpawnCount", Tag::Short(3)),
+        ]);
+        assert!(map.restore(&entry, &mut Names));
+        let pos = (10, -20, 30);
+        assert!(map.spawners().contains(&pos));
+        assert!(
+            map.decor().contains(&pos),
+            "la créature se montre aux joueurs"
+        );
+        let s = map.get(pos).and_then(|t| t.as_spawner()).unwrap();
+        assert_eq!(s.mob, "minecraft:cave_spider");
+        assert_eq!((s.delay, s.count, s.max_delay), (150, 3, 800));
+        // Enregistré au format du jeu, il se relit pareil
+        let chunks = map.snapshot_chunks(&Names);
+        let raw = &chunks[&(0, 1)];
+        let tag = crate::nbt::read_le(raw, &mut 0).unwrap();
+        assert_eq!(
+            tag.str_of("EntityIdentifier"),
+            Some("minecraft:cave_spider")
+        );
+        map.remove(pos);
+        assert!(map.spawners().is_empty());
     }
 
     /// Coffre, four et panneau écrits au format du jeu, puis relus : rien ne se perd.

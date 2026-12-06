@@ -16698,6 +16698,8 @@ impl Server {
                     .sum();
                 self.world.keep_chunks(wanted);
             }
+            // Générateurs de monstres : leur attente se compte en ticks, comme dans le jeu
+            self.spawners_tick();
             if self.tick % 20 == 7 {
                 self.stream_mobs();
                 self.populate_chunks();

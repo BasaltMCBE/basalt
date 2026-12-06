@@ -3524,7 +3524,6 @@ impl Server {
     }
 
     pub(super) fn populate_chunks(&mut self) {
-        self.spawners_tick();
         self.structure_spawns_tick();
         if self.other_dimension() {
             return self.populate_structures();
@@ -3833,65 +3832,191 @@ impl Server {
         }
     }
 
-    /// Les générateurs de monstres des structures (la salle du portail d'un fort) : à moins
-    /// de 16 blocs d'un joueur, ils font naître de temps en temps jusqu'à quatre créatures
-    /// autour d'eux (une fois toutes les vingt secondes en moyenne, six au plus alentour).
-    fn spawners_tick(&mut self) {
-        if !self.cfg.spawn_monsters || self.mob_rng.below(20) != 0 {
-            return;
-        }
+    /// Les générateurs de monstres, comme dans le jeu : réveillés par un joueur (hors
+    /// spectateur) à moins de `RequiredPlayerRange` blocs, ils comptent leur attente
+    /// (`Delay`), puis tentent `SpawnCount` naissances à `SpawnRange` blocs au plus (en
+    /// losange, comme le jeu Bedrock), sur leur étage ou un étage près. Ils réessaient à chaque
+    /// tick tant qu'aucune créature n'a pu naître, et attendent de nouveau (entre
+    /// `MinSpawnDelay` et `MaxSpawnDelay`) dès qu'une est née ou que `MaxNearbyEntities`
+    /// créatures pareilles sont déjà là. Ceux des structures reçoivent leurs données au premier
+    /// passage d'un joueur, et vivent ensuite comme ceux posés à la main.
+    pub(super) fn spawners_tick(&mut self) {
         let players: Vec<(f32, f32, f32)> = self
             .clients
             .values()
             .filter(|c| {
-                c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()
+                c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator()
             })
             .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2))
             .collect();
-        let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
-        for p in players {
+        if players.is_empty() {
+            return;
+        }
+        // Les générateurs des structures autour des joueurs prennent leurs propres données
+        // (une fois par seconde suffit)
+        let mut chunks: HashSet<(i32, i32)> = HashSet::new();
+        for p in &players {
             let (pcx, pcz) = ((p.0.floor() as i32) >> 4, (p.2.floor() as i32) >> 4);
             for cx in pcx - 1..=pcx + 1 {
                 for cz in pcz - 1..=pcz + 1 {
-                    for (pos, mob) in self.world.structure_spawners(cx, cz) {
-                        let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-                        let near = (centre.0 - p.0).powi(2)
-                            + (centre.1 - p.1).powi(2)
-                            + (centre.2 - p.2).powi(2)
-                            < 16.0 * 16.0;
-                        if !near || !seen.insert(pos) {
-                            continue;
-                        }
-                        let Some(species) = Species::from_id(mob) else {
-                            continue;
-                        };
-                        let crowd = self
-                            .mobs
-                            .values()
-                            .filter(|m| {
-                                m.species == species
-                                    && m.dead.is_none()
-                                    && (m.pos.0 - centre.0).abs() < 9.0
-                                    && (m.pos.2 - centre.2).abs() < 9.0
-                                    && (m.pos.1 - centre.1).abs() < 5.0
-                            })
-                            .count();
-                        for _ in crowd..(crowd + 4).min(6) {
-                            if self.mobs.len() >= MAX_MOBS {
-                                break;
-                            }
-                            let at = (
-                                pos.0 + self.mob_rng.below(9) as i32 - 4,
-                                pos.1,
-                                pos.2 + self.mob_rng.below(9) as i32 - 4,
-                            );
-                            if let Some((x, y, z)) = self.floor_near(at, 1) {
-                                self.add_mob(species, (x as f32 + 0.5, y as f32, z as f32 + 0.5));
-                            }
-                        }
-                    }
+                    chunks.insert((cx, cz));
                 }
             }
+        }
+        for (cx, cz) in chunks.into_iter().filter(|_| self.tick % 20 == 7) {
+            for (pos, mob) in self.world.structure_spawners(cx, cz) {
+                self.world
+                    .tiles
+                    .insert(pos, Box::new(crate::tile::SpawnerTile::with_mob(mob)));
+            }
+        }
+        let mut positions: Vec<(i32, i32, i32)> =
+            self.world.tiles.spawners().iter().copied().collect();
+        positions.sort_unstable();
+        for pos in positions {
+            if !self.world.is_ready(pos.0 >> 4, pos.2 >> 4) {
+                continue;
+            }
+            let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            let near = players.iter().any(|p| {
+                (centre.0 - p.0).abs() < 64.0
+                    && (centre.1 - p.1).abs() < 64.0
+                    && (centre.2 - p.2).abs() < 64.0
+            });
+            if !near {
+                continue;
+            }
+            // (bloc remplacé autrement qu'en le cassant : ses données s'en vont)
+            let still = self
+                .block_name_of(self.world.get(pos.0, pos.1, pos.2))
+                .map(|n| n.ends_with("mob_spawner"))
+                .unwrap_or(true);
+            if !still {
+                self.world.tiles.remove(pos);
+                continue;
+            }
+            let Some(tile) = self.world.tiles.get(pos).and_then(|t| t.as_spawner()) else {
+                continue;
+            };
+            let (count, max_nearby, player_range, range) = tile.clamped();
+            let reach2 = (player_range as f32).powi(2);
+            let awake = players.iter().any(|p| {
+                (centre.0 - p.0).powi(2) + (centre.1 - p.1).powi(2) + (centre.2 - p.2).powi(2)
+                    < reach2
+            });
+            if !awake {
+                continue;
+            }
+            let species = Species::from_id(&tile.mob);
+            // (l'attente ne se compte que joueur à portée ; `get_mut` marque le monde changé)
+            let ready = match self
+                .world
+                .tiles
+                .get_mut(pos)
+                .and_then(|t| t.as_spawner_mut())
+            {
+                Some(t) => t.tick_delay(),
+                None => continue,
+            };
+            let Some(species) = species.filter(|_| ready) else {
+                continue;
+            };
+            // (paisible : il s'éveille, mais aucun monstre ne naît)
+            if species.hostile().is_some() && !self.cfg.spawn_monsters {
+                continue;
+            }
+            let mut restart = false;
+            for _ in 0..count {
+                if self.spawner_crowd(species, pos) >= max_nearby as usize {
+                    restart = true;
+                    break;
+                }
+                if self.mobs.len() >= MAX_MOBS {
+                    break;
+                }
+                let r = range as i32;
+                let dx = self.mob_rng.below(2 * r as u32 + 1) as i32 - r;
+                let dz = self.mob_rng.below(2 * r as u32 + 1) as i32 - r;
+                let dy = self.mob_rng.below(3) as i32 - 1;
+                if dx.abs() + dz.abs() > r {
+                    continue;
+                }
+                let at = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+                if !self.spawner_spot(species, at) {
+                    continue;
+                }
+                let feet = (at.0 as f32 + 0.5, at.1 as f32, at.2 as f32 + 0.5);
+                let id = self.add_mob(species, feet);
+                if self.plugins.listens("CreatureSpawnEvent") {
+                    let out = self.fire("CreatureSpawnEvent", vec![("entity", self.mob_json(id))]);
+                    if super::cancelled(&out) {
+                        self.remove_mob(id);
+                        continue;
+                    }
+                }
+                self.send_near(
+                    feet,
+                    bedrock::ID_LEVEL_EVENT,
+                    &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_MOB_SPAWN, feet, 0),
+                );
+                restart = true;
+            }
+            if restart {
+                let roll = &mut self.mob_rng;
+                if let Some(t) = self
+                    .world
+                    .tiles
+                    .get_mut(pos)
+                    .and_then(|t| t.as_spawner_mut())
+                {
+                    t.restart(|n| roll.below(n.max(1)));
+                }
+            }
+        }
+    }
+
+    /// Créatures de cette espèce autour d'un générateur : dans la boîte de 16 × 10 × 16
+    /// blocs centrée sur le coin bas nord-ouest du bloc (celle du jeu Bedrock).
+    fn spawner_crowd(&self, species: Species, pos: (i32, i32, i32)) -> usize {
+        let (x, y, z) = (pos.0 as f32, pos.1 as f32, pos.2 as f32);
+        self.mobs
+            .values()
+            .filter(|m| {
+                m.species == species
+                    && m.dead.is_none()
+                    && (x - 8.0..x + 8.0).contains(&m.pos.0)
+                    && (y - 5.0..y + 5.0).contains(&m.pos.1)
+                    && (z - 8.0..z + 8.0).contains(&m.pos.2)
+            })
+            .count()
+    }
+
+    /// Une créature de générateur peut-elle naître ici ? De la place pour sa hauteur (le sol
+    /// n'est pas exigé), et la lumière du jeu : le noir complet pour les monstres (une
+    /// torche suffit à les empêcher), 11 au plus pour le blaze et le poisson d'argent, 7 au
+    /// moins pour le poulet, le mouton, la vache et le lapin, de l'herbe sous le cochon.
+    fn spawner_spot(&self, species: Species, (x, y, z): (i32, i32, i32)) -> bool {
+        if !crate::world::World::in_bounds(y) || !self.world.is_ready(x >> 4, z >> 4) {
+            return false;
+        }
+        let tall = species.size().1.ceil().max(1.0) as i32;
+        if !(0..tall).all(|h| self.mob_free(x, y + h, z)) {
+            return false;
+        }
+        let night = (13_000..23_000).contains(&self.world_time().rem_euclid(24_000));
+        match species {
+            Species::Blaze | Species::Silverfish => self.light_at(x, y, z).level(night) <= 11,
+            Species::Chicken | Species::Sheep | Species::Cow | Species::Rabbit => {
+                self.light_at(x, y, z).level(night) >= 7
+            }
+            Species::Pig => {
+                self.block_name_of(self.mob_get(x, y - 1, z))
+                    .map(|n| n.ends_with("grass_block"))
+                    .unwrap_or(false)
+                    && self.light_at(x, y, z).level(night) >= 7
+            }
+            s if s.hostile().is_some() => self.dark_for_monsters(x, y, z, night),
+            _ => true,
         }
     }
 

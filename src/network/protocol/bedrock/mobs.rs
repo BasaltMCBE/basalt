@@ -559,6 +559,8 @@ pub const LEVEL_EVENT_PARTICLE_SPLASH: i32 = 2002;
 pub const LEVEL_EVENT_PARTICLE_EXPLOSION: i32 = 0x4000 | 17;
 /// Sifflement d'une mèche de TNT qui s'allume
 pub const LEVEL_EVENT_SOUND_FUSE: i32 = 1005;
+/// La fumée d'une créature qui sort d'un générateur de monstres (ParticlesMobBlockSpawn)
+pub const LEVEL_EVENT_PARTICLE_MOB_SPAWN: i32 = 2004;
 /// Les étincelles vertes de la poudre d'os
 pub const LEVEL_EVENT_PARTICLE_BONE_MEAL: i32 = 2005;
 /// Bruit de la boule de feu du ghast
