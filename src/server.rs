@@ -3711,6 +3711,9 @@ impl Server {
                 bedrock::ID_PLAY_STATUS,
                 &bedrock::play_status(bedrock::STATUS_PLAYER_SPAWN),
             );
+            // Le point d'apparition du monde : sans lui la boussole n'a rien à viser et tourne
+            // sans fin dans la main
+            self.send_world_spawn(&addr);
             // D'une dimension à l'autre, le jeu attend aussi « changement terminé » : sans lui
             // le joueur ne peut plus bouger
             if changed_dimension {
@@ -8632,6 +8635,15 @@ impl Server {
         }
         self.spawn = at;
         self.world.dirty = true;
+        let players: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.stage == Stage::InGame)
+            .map(|(a, _)| *a)
+            .collect();
+        for a in players {
+            self.send_world_spawn(&a);
+        }
         let path = std::path::PathBuf::from(&self.cfg.world_dir).join("spawn.txt");
         let text = format!("{} {} {}\n", at.0, at.1, at.2);
         crate::background::DISK.run(move || {
@@ -8645,6 +8657,18 @@ impl Server {
             self.realm, at.0, at.1, at.2
         );
         Ok(())
+    }
+
+    /// Dit au jeu où est le point d'apparition du monde (ce que vise la boussole). Il est
+    /// toujours dans le monde normal : au Nether et dans l'End, la boussole tourne, comme en
+    /// vanilla.
+    fn send_world_spawn(&mut self, addr: &SocketAddr) {
+        let (x, y, z) = self.spawn;
+        self.send(
+            addr,
+            bedrock::ID_SET_SPAWN_POSITION,
+            &bedrock::world_spawn(x, y, z, 0),
+        );
     }
 
     /// Point de réapparition (à hauteur des yeux).
