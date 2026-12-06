@@ -69,6 +69,7 @@ use crate::signaling::{
 use crate::tile::{self, TileContext};
 use crate::timings;
 use crate::transport::{LocalServer, NetEvent};
+use crate::utils::difficulty::Difficulty;
 
 const TICK: Duration = Duration::from_millis(50);
 /// Retard rattrapé au plus (ticks enchaînés sans pause) ; au-delà, il est abandonné.
@@ -1934,6 +1935,20 @@ impl Server {
     /// y être inscrit ou être opérateur.
     fn is_whitelisted(&self, name: &str) -> bool {
         !self.cfg.white_list || self.whitelist.contains(name) || self.ops.is_op(name)
+    }
+
+    /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
+    /// joueurs (dans tous les mondes) et enregistrée dans server.properties.
+    fn set_difficulty(&mut self, d: Difficulty) {
+        if self.cfg.difficulty == d {
+            return;
+        }
+        self.cfg.difficulty = d;
+        if let Err(e) = self.cfg.store("world.difficulty", d.name()) {
+            warn!("Difficulté non enregistrée dans server.properties : {}", e);
+        }
+        self.broadcast_all(bedrock::ID_SET_DIFFICULTY, &bedrock::set_difficulty(d.id()));
+        info!("Difficulté : {}", d.label());
     }
 
     /// Commande `whitelist` de la console.
@@ -5346,6 +5361,27 @@ impl Server {
                 self.world.dirty = true;
                 self.reply(sender, &format!("Règle {} mise à jour : {}", rule, value));
             }
+            "difficulty" => {
+                // Sans argument : la difficulté actuelle
+                if arg(0).is_empty() {
+                    let d = self.cfg.difficulty;
+                    return self.reply(
+                        sender,
+                        &format!("Difficulté : {} ({})", d.label(), d.name()),
+                    );
+                }
+                let Some(d) = Difficulty::parse(arg(0)) else {
+                    return self.reply(
+                        sender,
+                        "§cDifficulté inconnue : peaceful, easy, normal ou hard (ou 0 à 3)",
+                    );
+                };
+                self.set_difficulty(d);
+                self.reply(
+                    sender,
+                    &format!("Difficulté réglée sur {} ({})", d.label(), d.name()),
+                );
+            }
             "weather" => {
                 if arg(0) == "query" {
                     let left = self.weather.until.saturating_sub(self.tick) / 20;
@@ -7346,6 +7382,17 @@ impl Server {
         if off {
             return;
         }
+        // Les coups des créatures suivent la difficulté (pas la foudre) ; en paisible, ils ne
+        // font rien
+        let amount = match &cause {
+            Cause::Mob(by) if *by != weather::BOLT_NAME => {
+                if self.cfg.difficulty == Difficulty::Peaceful {
+                    return;
+                }
+                self.cfg.difficulty.scale_damage(amount)
+            }
+            _ => amount,
+        };
         let tick = self.tick;
         let unstoppable = matches!(cause, Cause::Void | Cause::Command);
         // Coup reçu pendant l'invulnérabilité : ce que le coup précédent avait déjà fait
@@ -14380,6 +14427,7 @@ impl Server {
                     }
                     let start = bedrock::start_game(&bedrock::StartGame {
                         entity_id: id,
+                        difficulty: self.cfg.difficulty.id(),
                         gamemode: self
                             .clients
                             .get(&addr)
@@ -15956,7 +16004,10 @@ impl Server {
                 bedrock::ID_SET_PLAYER_GAME_TYPE,
                 Some(bedrock::set_time(mode.bedrock_id())),
             ),
-            (bedrock::ID_SET_DIFFICULTY, Some(vec![1])),
+            (
+                bedrock::ID_SET_DIFFICULTY,
+                Some(bedrock::set_difficulty(self.cfg.difficulty.id())),
+            ),
             (bedrock::ID_SET_COMMANDS_ENABLED, Some(vec![1])),
             (
                 bedrock::ID_UPDATE_ADVENTURE_SETTINGS,

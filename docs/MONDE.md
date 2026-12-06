@@ -268,8 +268,27 @@ poursuivent et frappent les joueurs qu'ils voient.
   jeu sans dormir ni mourir, quand ils sont à ciel ouvert. Une nuit dormie les écarte.
 - Les créatures ne se traversent plus : elles se poussent, et un joueur les pousse aussi.
 - Aucun n'apparaît autour d'un joueur en créatif ou en spectateur.
-- `spawn-monsters: false` (section `gameplay` de `basalt.yml`) donne un monde paisible. Les monstres
-  qu'on fait apparaître soi-même (`summon zombie`) restent possibles.
+- `spawn-monsters: false` (section `gameplay` de `basalt.yml`) retire les monstres sans changer
+  la difficulté : ceux qu'on fait apparaître soi-même (`summon zombie`) restent possibles. La
+  difficulté paisible, elle, les fait aussi disparaître (voir plus bas).
+
+### Difficulté
+
+`difficulty` dans `server.properties` (`normal` par défaut), ou `/difficulty <peaceful|easy|normal|hard>`
+en jeu ou à la console (opérateurs), pour tout le serveur, tous les mondes compris. Le jeu des
+joueurs l'affiche dans ses réglages, et la commande l'enregistre dans `server.properties`.
+
+| | Paisible | Facile | Normale | Difficile |
+|---|---|---|---|---|
+| Monstres | aucun : ceux qui sont là disparaissent (sauf le Wither et l'Ender Dragon), ni patrouilles ni raids | oui | oui | oui |
+| Coups des créatures (d : dégâts normaux) | aucun | min(d / 2 + 1, d) | d | d × 1,5 |
+| Faim | ne baisse pas ; la vie et la faim remontent seules | le ventre vide laisse 5 cœurs | laisse un demi-cœur | tue |
+| Vagues d'un raid (sans la vague bonus) | — | 3 | 5 | 7 |
+| Villageois tué par un zombie, relevé en zombie-villageois | — | jamais | une fois sur deux | toujours |
+| Poison de l'araignée venimeuse, de l'abeille | — | aucun | 7 s, 10 s | 15 s, 18 s |
+
+La foudre et les dégâts qui ne viennent pas d'une créature (chute, feu, noyade…) ne dépendent
+pas de la difficulté.
 
 **D'où viennent les taux d'apparition.** Les poids (quelle espèce, à quelle fréquence), les
 tailles de groupe, les densités et les distances des animaux, des monstres de la surface et de

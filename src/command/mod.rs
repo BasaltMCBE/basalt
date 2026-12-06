@@ -35,7 +35,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 35] = [
+        static ALL: [CommandDef; 36] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -52,6 +52,7 @@ impl VanillaCommands {
             def("fill", "commands.fill.description", "/fill <from:pos> <to:pos> <tileName:block>", true),
             def("world", "Mondes ouverts : liste, ouverture, fermeture, téléportation", "/world <action:list> | /world <action:load|unload> <name:text> | /world <action:tp> <name:text> [player:player]", true),
             def("gamerule", "commands.gamerule.description", "/gamerule | /gamerule <rule:dodaylightcycle|doweathercycle> [value:true|false]", true),
+            def("difficulty", "commands.difficulty.description", "/difficulty <difficulty:peaceful|easy|normal|hard|p|e|n|h|0|1|2|3> | /difficulty", true),
             def("weather", "commands.weather.description", "/weather <type:clear|rain|thunder> [duration:int] | /weather <type:query>", true),
             def("time", "commands.time.description", "/time <mode:set> <time:day|night|noon|midnight|sunrise|sunset> | /time <mode:set> <amount:int> | /time <mode:add> <amount:int> | /time <mode:query>", true),
             def("tp", "commands.tp.description", "/tp <destination:pos> | /tp <destination:player> | /tp <victim:player> <destination:pos> | /tp <victim:player> <destination:player>", true),

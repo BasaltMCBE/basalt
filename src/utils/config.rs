@@ -80,6 +80,8 @@ pub struct Config {
     pub spawn_animals: bool,
     /// Des monstres apparaissent la nuit autour des joueurs en survie
     pub spawn_monsters: bool,
+    /// Difficulté du jeu (`difficulty` dans server.properties), changée en jeu par `/difficulty`
+    pub difficulty: crate::utils::difficulty::Difficulty,
     /// Port de l'API de gestion à distance (0 : éteinte)
     pub api_port: u16,
     /// Adresse sur laquelle l'API écoute (127.0.0.1 : la machine elle-même seulement)
@@ -176,6 +178,7 @@ impl Default for Config {
             show_players: true,
             spawn_animals: true,
             spawn_monsters: true,
+            difficulty: crate::utils::difficulty::Difficulty::Normal,
             api_port: 0,
             api_bind: "127.0.0.1".into(),
             api_test: false,
@@ -237,6 +240,11 @@ const PROPERTIES: &[(&str, &str, &str)] = &[
         "xbox-auth",
         "players.xbox-auth",
         "on : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié",
+    ),
+    (
+        "difficulty",
+        "world.difficulty",
+        "Difficulté : peaceful, easy, normal ou hard (ou 0 à 3)",
     ),
     (
         "pvp",
@@ -509,6 +517,7 @@ fn default_of(name: &str) -> &'static str {
         "players.white-list" => "off",
         "players.xbox-auth" => "on",
         "gameplay.pvp" => "on",
+        "world.difficulty" => "normal",
         "world.name" => "world",
         "world.type" => "vanilla",
         "world.seed" => "",
@@ -961,6 +970,15 @@ impl Config {
             c.api_bind = v.clone();
         }
         c.spawn_monsters = on("gameplay.spawn-monsters", true);
+        if let Some(v) = map.get("world.difficulty") {
+            match crate::utils::difficulty::Difficulty::parse(v) {
+                Some(d) => c.difficulty = d,
+                None => warn!(
+                    "difficulty : « {} » inconnue (peaceful, easy, normal ou hard), normal gardée",
+                    crate::log::clean(v, 32)
+                ),
+            }
+        }
         c.mob_griefing = on("gameplay.mob-griefing", true);
         c.fire_spreads = on("gameplay.fire-spreads", true);
         c.weather_cycle = on("gameplay.weather-cycle", true);
@@ -1108,6 +1126,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn difficulty_is_normal_unless_asked() {
+        use crate::utils::difficulty::Difficulty;
+        assert_eq!(Config::parse("").difficulty, Difficulty::Normal);
+        assert_eq!(
+            Config::parse("difficulty=hard").difficulty,
+            Difficulty::Hard
+        );
+        assert_eq!(
+            Config::parse("difficulty=0").difficulty,
+            Difficulty::Peaceful
+        );
+        assert_eq!(
+            Config::parse("difficulty=nope").difficulty,
+            Difficulty::Normal
+        );
+    }
 
     #[test]
     fn keep_inventory_is_off_unless_asked() {

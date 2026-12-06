@@ -8428,6 +8428,121 @@ server.registerEvents(T)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Difficulté : le jeu la reçoit, `/difficulty` la change (SetDifficulty pour tous), le
+/// paisible fait disparaître les monstres, et un plugin la lit et la change.
+#[test]
+fn difficulty_is_sent_changed_and_peaceful_clears_monsters() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-difficulty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "difficulte",
+        r#"
+local D = {}
+function D:onPlayerChat(event)
+  local m = event:getMessage()
+  if m == "quelle" then
+    event:getPlayer():sendMessage("diff " .. server.getDifficulty() .. " " .. server.getDifficultyLevel())
+  elseif m == "facile" then
+    server.setDifficulty("e")
+    event:getPlayer():sendMessage("aussitot " .. server.getWorld():getDifficulty())
+  end
+end
+server.registerEvents(D)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let chat = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1];
+        body.push(5);
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    // Attend un paquet de ce numéro dont le contenu remplit la condition
+    let expect = |c: &mut Client, id: u32, what: &str, ok: &dyn Fn(&[u8]) -> bool| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if let Some((got, body)) = c.poll_game(Duration::from_millis(200)) {
+                if got == id && ok(&body) {
+                    return body;
+                }
+            }
+        }
+        panic!("jamais reçu : {}", what);
+    };
+    let has = |needle: &'static str| {
+        move |b: &[u8]| b.windows(needle.len()).any(|w| w == needle.as_bytes())
+    };
+
+    command(&mut steve, "/difficulty");
+    expect(
+        &mut steve,
+        9,
+        "difficulté normale",
+        &has("normale (normal)"),
+    );
+    chat(&mut steve, "quelle");
+    expect(&mut steve, 9, "plugin : normal", &has("diff normal 2"));
+
+    command(&mut steve, "/difficulty hard");
+    expect(&mut steve, 60, "SetDifficulty difficile", &|b| b == [3]);
+    expect(
+        &mut steve,
+        9,
+        "réponse de /difficulty",
+        &has("difficile (hard)"),
+    );
+    command(&mut steve, "/difficulty licorne");
+    expect(&mut steve, 9, "refus", &has("inconnue"));
+
+    // Un zombie invoqué disparaît en paisible
+    command(&mut steve, "/summon zombie ~3 ~ ~3");
+    let added = expect(&mut steve, 13, "le zombie", &has("minecraft:zombie"));
+    command(&mut steve, "/difficulty 0");
+    expect(&mut steve, 60, "SetDifficulty paisible", &|b| b == [0]);
+    let zombie = added[0];
+    expect(&mut steve, 14, "le zombie retiré", &|b| {
+        b.first() == Some(&zombie)
+    });
+
+    // Un plugin la change
+    chat(&mut steve, "facile");
+    let (mut read, mut sent) = (false, false);
+    let started = std::time::Instant::now();
+    while !(read && sent) && started.elapsed() < Duration::from_secs(10) {
+        match steve.poll_game(Duration::from_millis(200)) {
+            Some((9, b)) => read |= has("aussitot easy")(&b),
+            Some((60, b)) => sent |= b == [1],
+            _ => {}
+        }
+    }
+    assert!(
+        read,
+        "le plugin relit aussitôt la difficulté qu'il a changée"
+    );
+    assert!(sent, "SetDifficulty facile");
+    chat(&mut steve, "quelle");
+    expect(&mut steve, 9, "plugin : easy", &has("diff easy 1"));
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Blocs de plugin vivants et événements du monde : un bloc qui émet du courant allume une
 /// lampe, un bloc qui écoute le courant l'apprend, une mise à jour programmée arrive, et un
 /// plugin empêche l'eau de couler.

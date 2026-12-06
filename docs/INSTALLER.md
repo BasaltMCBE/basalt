@@ -311,6 +311,7 @@ convertis tout seuls au démarrage : les valeurs sont gardées, et les anciens f
 | `gamemode` | mode des nouveaux joueurs : `survival`, `creative`, `adventure`, `spectator` | `survival` |
 | `white-list` | `on` : seuls les joueurs de `white-list.txt` (et les opérateurs) entrent ; console : `whitelist on` | `off` |
 | `xbox-auth` | `on` : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié | `on` |
+| `difficulty` | difficulté : `peaceful`, `easy`, `normal`, `hard` (ou `0` à `3`) ; en jeu ou à la console : `/difficulty hard`, enregistré ici (voir [MONDE.md](MONDE.md#difficulté)) | `normal` |
 | `pvp` | `off` : les joueurs ne peuvent pas se blesser entre eux | `on` |
 | `level-name` | monde principal : son dossier est `worlds/<level-name>`, avec les autres mondes (voir [MONDE.md](MONDE.md#où-et-comment-le-monde-est-enregistré)) | `world` |
 | `level-type` | terrain d'un **nouveau** monde : `vanilla`, `flat`, `void` (vide, avec une plateforme au point d'apparition) ou `plugin:<nom>` | `vanilla` |

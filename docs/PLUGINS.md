@@ -1153,6 +1153,9 @@ if monde:getGameRule("doDaylightCycle") then … end
 | `monde:getWeather()`, `monde:setWeather(temps, secondes)`, `isRaining()`, `isThundering()`, `getWeatherDuration()` | météo ; sans durée, une durée naturelle |
 | `monde:getGameRules()`, `monde:getGameRule(nom)`, `monde:setGameRule(nom, valeur)` | règles du jeu |
 | `server.getGameRule(nom)`, `server.setGameRule(nom, valeur)` | même chose dans le monde principal |
+| `server.getDifficulty()`, `server.setDifficulty(d)` | difficulté de tout le serveur : `"peaceful"`, `"easy"`, `"normal"` ou `"hard"` ; `setDifficulty` accepte aussi `0` à `3` (enregistrée dans server.properties, annoncée aux joueurs) |
+| `server.getDifficultyLevel()` | la même, en nombre : 0 paisible à 3 difficile |
+| `monde:getDifficulty()`, `monde:getDifficultyLevel()`, `monde:setDifficulty(d)` | même chose (comme dans PocketMine ; la difficulté est la même pour tous les mondes) |
 
 Règles connues, sous leur nom du jeu : `keepInventory`, `mobGriefing`, `doFireTick`,
 `doMobSpawning`, `doDaylightCycle`, `doWeatherCycle` (propres à chaque monde),

@@ -167,6 +167,8 @@ pub struct StartGame<'a> {
     pub op: bool,
     /// Expériences du jeu activées (`server.experiments`), par leur nom
     pub experiments: &'a [String],
+    /// Difficulté (0 paisible à 3 difficile)
+    pub difficulty: i32,
 }
 
 /// Liste des expériences activées : leur nombre, puis nom et « activée » pour chacune, et
@@ -202,7 +204,7 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.vari32(if s.flat { 2 } else { 1 }); // générateur : plat ou normal
     w.vari32(s.gamemode); // mode de jeu du monde
     w.bool(false); // hardcore
-    w.vari32(1); // difficulté : facile
+    w.vari32(s.difficulty); // difficulté
     w.vari32(s.spawn.0); // point d'apparition
     w.vari32(s.spawn.1);
     w.vari32(s.spawn.2);

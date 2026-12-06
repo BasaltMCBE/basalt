@@ -512,6 +512,25 @@ function World:setGameRule(name, value)
   if self:getGameRule(name) == nil then error("règle inconnue : " .. tostring(name), 2) end
   game_set(self, "rule:" .. tostring(name), value == true and "true" or (value == false and "false" or tostring(value)))
 end
+-- Difficulté, pour tout le serveur : "peaceful", "easy", "normal" ou "hard" (comme dans
+-- server.properties). setDifficulty accepte aussi 0 à 3 ou p, e, n, h.
+local DIFFICULTIES = { "peaceful", "easy", "normal", "hard" }
+local DIFFICULTY_OF = { p = "peaceful", e = "easy", n = "normal", h = "hard" }
+for i, d in ipairs(DIFFICULTIES) do DIFFICULTY_OF[d] = d; DIFFICULTY_OF[tostring(i - 1)] = d end
+function World:getDifficulty() return game_of(self).difficulty or "normal" end
+function World:getDifficultyLevel()
+  local d = self:getDifficulty()
+  for i, name in ipairs(DIFFICULTIES) do if name == d then return i - 1 end end
+  return 2
+end
+function World:setDifficulty(d)
+  local name = DIFFICULTY_OF[s_lower(tostring(d))]
+  if not name then error("setDifficulty(\"peaceful\", \"easy\", \"normal\" ou \"hard\", ou 0 à 3)", 2) end
+  game_set(self, "difficulty", name)
+end
+function server.getDifficulty() return server.getWorld():getDifficulty() end
+function server.getDifficultyLevel() return server.getWorld():getDifficultyLevel() end
+function server.setDifficulty(d) return server.getWorld():setDifficulty(d) end
 function server.getGameRule(name) return server.getWorld():getGameRule(name) end
 function server.setGameRule(name, value) return server.getWorld():setGameRule(name, value) end
 
