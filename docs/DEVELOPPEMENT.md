@@ -31,7 +31,7 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `src/plugin/` | fiche `plugin.yml` (`manifest.rs`), moteur Lua et API (`lua.rs`), préambule et bac à sable (`sandbox.lua`), fil d'exécution dédié (`host.rs`), générateurs de terrain en Lua (`generator.rs`) |
 | `examples/stress.rs` | outil de charge : simule des centaines ou milliers de joueurs |
 | `tests/e2e.rs` | faux client : connexion, login, entrée en jeu, combat, objets, fabrication, coffres, plugins, terrain, `/locate`, générateur d'un plugin, PNJ |
-| `examples/plugins/` | plugins d'exemple (non livrés : Basalt n'installe aucun plugin) : EasyEdit (édition du monde en volume, plugin en plusieurs fichiers), MultiWorld, Gardien, Archipel (générateur de terrain : îles, palmiers, phares, `level-type=plugin:archipel`) |
+| `examples/plugins/` | plugins d'exemple (non livrés : Basalt n'installe aucun plugin) : EasyEdit (édition du monde en volume, plugin en plusieurs fichiers), MultiWorld, Area (zones protégées : sphères, cuboïdes, mondes, flags), Gardien, Archipel (générateur de terrain : îles, palmiers, phares, `level-type=plugin:archipel`) |
 
 Tests : `cargo test`
 

@@ -1,0 +1,22 @@
+# Zones protégées pour Basalt. Pour l'utiliser, copiez le dossier « Area » dans le dossier
+# « plugins » du serveur.
+name: Area
+version: 1.0.0
+main: main.lua
+api: 1
+description: Zones protégées (sphères, cuboïdes, mondes entiers) avec des flags à activer ou couper
+author: Basalt
+
+commands:
+  area:
+    description: Gère les zones protégées
+    usage: "/area <action:creer|supprimer|info|voir|tp> [nom] | /area <action:sphere> <nom> <rayon:int> [x:int] [y:int] [z:int] [monde] | /area <action:pos1|pos2> [x:int] [y:int] [z:int] | /area <action:cuboide> <nom> <x1:int> <y1:int> <z1:int> <x2:int> <y2:int> <z2:int> [monde] | /area <action:flag> <nom> <flag:cassage|pose|interaction|conteneurs|explosion|pistons|feu|liquides|degats|pvp|chute|faim|animaux|creatures|lacher|ramasser|feuilles|pousse|entree|sortie|tout> <valeur:on|off|defaut> | /area <action:membre> <nom> <quoi:ajouter|retirer> <joueur:player> | /area <action:message> <nom> <quoi:accueil|adieu> [texte:text] | /area [action:liste|selection|baguette|flags|contourner|aide|monde|priorite|renommer] [arguments:text]"
+    permission: area.gerer
+
+permissions:
+  area.gerer:
+    description: Créer, modifier et supprimer des zones
+    default: op
+  area.contourner:
+    description: Casser, poser et ouvrir partout, même dans les zones protégées
+    default: op

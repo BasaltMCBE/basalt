@@ -1,0 +1,12 @@
+# Réglages d'Area, copiés dans plugin_data/Area/config.yml au premier lancement.
+# Modifiez cette copie, puis tapez « reload » dans la console.
+
+# Objet qui sert à choisir les coins d'une zone : clic gauche = coin 1, clic droit = coin 2
+# (seulement pour ceux qui ont la permission area.gerer)
+baguette: "minecraft:golden_axe"
+
+# Flags refusés d'office dans une nouvelle zone (voir /area flags pour la liste)
+refuses: [cassage, pose, interaction, conteneurs, explosion, pistons, feu, liquides]
+
+# Message montré au joueur bloqué ; {zone} et {flag} sont remplacés. "" : aucun message
+message: "§cZone protégée : {zone} ({flag})"
