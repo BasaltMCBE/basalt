@@ -156,6 +156,60 @@ server.items.create("monserveur:rubis", { name = "Rubis", icon = "rubis" })
 Quand vous modifiez le pack, **augmentez sa version** dans `manifest.json` : c'est ce qui
 dit au jeu de le télécharger de nouveau.
 
+## Créer sa propre particule
+
+Une particule se décrit dans le pack, dans `particles/` (un fichier par particule, le nom du
+fichier est libre). Exemple, `particles/etincelle.json` : une gerbe de petits carrés dont la
+couleur et la taille viennent du plugin (`variable.color`, `variable.size`) ; l'image est
+celle des particules du jeu, inutile d'en fournir une.
+
+```json
+{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "monserveur:etincelle",
+      "basic_render_parameters": { "material": "particles_alpha", "texture": "textures/particle/particles" }
+    },
+    "components": {
+      "minecraft:emitter_rate_instant": { "num_particles": 12 },
+      "minecraft:emitter_lifetime_once": { "active_time": 1 },
+      "minecraft:emitter_shape_sphere": { "radius": 0.3, "direction": "outwards" },
+      "minecraft:particle_initial_speed": 2,
+      "minecraft:particle_lifetime_expression": { "max_lifetime": 0.8 },
+      "minecraft:particle_motion_dynamic": { "linear_acceleration": [0, -4, 0] },
+      "minecraft:particle_appearance_billboard": {
+        "size": ["variable.size ?? 0.1", "variable.size ?? 0.1"],
+        "facing_camera_mode": "rotate_xyz",
+        "uv": { "texture_width": 128, "texture_height": 128, "uv": [0, 0], "uv_size": [8, 8] }
+      },
+      "minecraft:particle_appearance_tinting": {
+        "color": ["variable.color.r ?? 1", "variable.color.g ?? 1", "variable.color.b ?? 1", "variable.color.a ?? 1"]
+      }
+    }
+  }
+}
+```
+
+Ajoutez ce fichier au pack (avec le `manifest.json` ci-dessus), puis, dans le plugin :
+
+```lua
+-- Une gerbe rouge, assez grosse, à l'endroit donné, pour les joueurs à moins de 64 blocs
+monde:spawnParticle("monserveur:etincelle", x, y, z, { color = "#ff3030", size = 0.2 })
+-- Pour un seul joueur, et qui le suit
+joueur:spawnParticle("monserveur:etincelle", x, y, z, { color = "#30a0ff", follow = joueur })
+```
+
+- `identifier` est le nom passé à `spawnParticle`.
+- Chaque option devient `variable.<nom>` dans le fichier : un nombre (`size = 0.2`), une
+  couleur (`"#rrggbb"`, `"#rrggbbaa"` ou `{ r = 1, g = 0.2, b = 0.2, a = 1 }`, lue par
+  `variable.color.r` … `.a`, de 0 à 1) ou un vecteur (`{ 0, 1, 0 }` ou `{ x = 0, y = 1, z = 0 }`,
+  lu par `.x`, `.y`, `.z`). 16 variables au plus.
+- `??` donne une valeur par défaut quand le plugin ne passe pas la variable.
+- `follow` (un joueur ou une créature) accroche la particule à lui.
+- Les particules du jeu qui lisent des variables marchent aussi (par exemple
+  `minecraft:colored_flame_particle` ou les poussières de couleur).
+
 ## Pack d'exemple
 
 `docs/exemples/pack-exemple.mcpack` contient deux images d'objets (`exemple_rubis`,

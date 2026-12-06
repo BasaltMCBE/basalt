@@ -454,8 +454,8 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 
 | | | |
 |---|---|---|
-| Particule | `joueur:spawnParticle(nom, x, y, z)` | visible de ce joueur seulement ; sans position, à ses pieds |
-| | `monde:spawnParticle(nom, x, y, z)` | pour tous les joueurs du monde à moins de 64 blocs |
+| Particule | `joueur:spawnParticle(nom, x, y, z, options)` | visible de ce joueur seulement ; sans position, à ses pieds |
+| | `monde:spawnParticle(nom, x, y, z, options)` | pour tous les joueurs du monde à moins de 64 blocs |
 | Son | `joueur:playSound(nom, volume, hauteur, x, y, z)` | entendu de ce joueur seulement ; volume et hauteur valent 1, la position est la sienne |
 | | `monde:playSound(nom, x, y, z, volume, hauteur)` | pour tous les joueurs du monde à moins de 64 blocs |
 | Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
@@ -468,6 +468,13 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 Les noms de particules et de sons sont ceux des packs de ressources du jeu
 (`minecraft:heart_particle`, `minecraft:villager_happy`, `random.orb`, `random.levelup`,
 `note.pling`…) ou des vôtres. Un nom inconnu ne fait rien.
+
+`options` (facultatif) donne des valeurs à la particule et la fait suivre quelqu'un :
+`{ color = "#ff3030", size = 0.2, follow = joueur }`. Chaque nom devient `variable.<nom>`
+dans le fichier de la particule : un nombre, une couleur (`"#rrggbb"`) ou un vecteur
+(`{ x, y, z }`) ; `follow` accroche la particule à un joueur ou à une créature. Pour créer
+votre propre particule dans un pack de ressources, voir « Créer sa propre particule » dans
+[PACKS.md](PACKS.md).
 
 ```lua
 -- Une traînée de cœurs derrière chaque joueur, deux fois par seconde (tous les 10 ticks)

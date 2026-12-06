@@ -551,16 +551,67 @@ function Player:give(item, count, options) pdo(self.name, "give", labelled(tostr
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
+-- Options d'une particule : ses variables Molang (variable.<nom> dans le fichier de la
+-- particule) et ce qu'elle suit. Rend (JSON des variables, joueur suivi, créature suivie).
+--   { color = "#ff4040", size = 0.3, speed = { 0, 1, 0 }, follow = joueur }
+-- Un nombre : float ; « #rrggbb » ou « #rrggbbaa », ou { r = 1, g = 0, b = 0, a = 1 } :
+-- couleur (.r .g .b .a de 0 à 1) ; { x, y, z } ou { x = …, y = …, z = … } : vecteur.
+local function particle_options(options, usage)
+  if options == nil then return "", "", 0 end
+  if type(options) ~= "table" then error(usage .. " : options en table", 3) end
+  local f = function(v) return string.format("%.6g", tonumber(v) or 0) end
+  local member = function(pairs_)
+    local parts = {}
+    for _, kv in ipairs(pairs_) do
+      parts[#parts + 1] = '{"name":".' .. kv[1] .. '","value":{"type":"float","value":' .. f(kv[2]) .. '}}'
+    end
+    return '{"type":"member_array","value":[' .. table.concat(parts, ",") .. ']}'
+  end
+  local vars, follow_player, follow_creature, count = {}, "", 0, 0
+  for key, v in pairs(options) do
+    if key == "follow" then
+      if type(v) == "table" and getmetatable(v) == Player then follow_player = v.name
+      elseif type(v) == "table" and tonumber(v.id) then follow_creature = tonumber(v.id)
+      elseif v ~= nil then error(usage .. " : follow attend un joueur ou une créature", 3) end
+    else
+      if type(key) ~= "string" or not key:match("^[%a_][%w_]*$") or #key > 32 then error(usage .. " : nom de variable invalide : " .. tostring(key), 3) end
+      count = count + 1
+      if count > 16 then error(usage .. " : 16 variables au plus", 3) end
+      local value
+      if type(v) == "number" then
+        value = '{"type":"float","value":' .. f(v) .. '}'
+      elseif type(v) == "string" and v:match("^#%x%x%x%x%x%x$") or type(v) == "string" and v:match("^#%x%x%x%x%x%x%x%x$") then
+        local c = function(i) return tonumber(v:sub(i, i + 1), 16) / 255 end
+        value = member({ { "r", c(2) }, { "g", c(4) }, { "b", c(6) }, { "a", #v == 9 and c(8) or 1 } })
+      elseif type(v) == "table" and v.r ~= nil then
+        value = member({ { "r", v.r }, { "g", v.g }, { "b", v.b }, { "a", v.a == nil and 1 or v.a } })
+      elseif type(v) == "table" and (v.x ~= nil or v[1] ~= nil) then
+        value = member({ { "x", v.x or v[1] }, { "y", v.y or v[2] }, { "z", v.z or v[3] } })
+      else
+        error(usage .. " : valeur de « " .. key .. " » : nombre, couleur « #rrggbb » ou vecteur { x, y, z }", 3)
+      end
+      vars[#vars + 1] = '{"name":"variable.' .. key .. '","value":' .. value .. '}'
+    end
+  end
+  return (#vars > 0 and "[" .. table.concat(vars, ",") .. "]" or ""), follow_player, follow_creature
+end
 -- Particule visible de ce joueur seulement : joueur:spawnParticle("minecraft:heart_particle") à
--- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources.
-function Player:spawnParticle(name, x, y, z)
-  if type(name) ~= "string" or name == "" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+-- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources. `options` :
+-- variables Molang et `follow` (voir particle_options).
+function Player:spawnParticle(name, x, y, z, options)
+  local usage = "joueur:spawnParticle(nom, x, y, z, options)"
+  if type(name) ~= "string" or name == "" or name:find("[\t%c]") then error(usage, 2) end
+  if type(x) == "table" and y == nil then options, x = x, nil end
   if x == nil then
     local px, py, pz = self:getPosition()
     x, y, z = px, py, pz
   end
-  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
-  pdo(self.name, "particle", name, x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error(usage, 2) end
+  local vars, follow_player, follow_creature = particle_options(options, usage)
+  if vars == "" and follow_player == "" and follow_creature == 0 then
+    return pdo(self.name, "particle", name, x, y, z)
+  end
+  pdo(self.name, "particle", name .. "\t" .. vars .. "\t" .. follow_player, x, y, z, follow_creature)
 end
 -- Son entendu de ce joueur seulement : joueur:playSound("random.orb"), avec au besoin le volume
 -- (1), la hauteur (1) et l'endroit (là où il est). Les noms sont ceux des packs de ressources.
@@ -1709,8 +1760,8 @@ local function nearby(world, x, y, z, usage)
   end
   return list
 end
-function World:spawnParticle(name, x, y, z)
-  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z)")) do p:spawnParticle(name, x, y, z) end
+function World:spawnParticle(name, x, y, z, options)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z, options)")) do p:spawnParticle(name, x, y, z, options) end
 end
 function World:playSound(name, x, y, z, volume, pitch)
   for _, p in ipairs(nearby(self, x, y, z, "monde:playSound(nom, x, y, z, volume, hauteur)")) do p:playSound(name, volume, pitch, x, y, z) end
