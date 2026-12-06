@@ -2529,11 +2529,36 @@ impl Server {
                 c.fall_peak = None;
                 // Les autres joueurs le voient à sa nouvelle place, même s'il ne bouge plus
                 c.moved_tick = self.tick + 1;
+                // Le terrain de sa nouvelle place part tout de suite, sans attendre qu'il bouge
+                Self::recenter_chunks(c, pos);
                 bedrock::teleport_player(c.protocol, c.id, pos, c.pitch, c.yaw, c.head_yaw)
             }
             None => return,
         };
         self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
+    }
+
+    /// Le joueur a changé de chunk (en marchant, ou téléporté) : les chunks de sa nouvelle zone
+    /// partent, ceux qui en sortent sont oubliés.
+    fn recenter_chunks(c: &mut Client, pos: (f32, f32, f32)) {
+        let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
+        if c.chunks_sent && center != c.center {
+            c.center = center;
+            // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
+            // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
+            // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
+            let r = c.radius;
+            c.loaded.retain(|(x, z)| {
+                (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1) <= r * r
+            });
+            let loaded = &c.loaded;
+            c.delivered.retain(|xz| loaded.contains(xz));
+            let wanted = Self::chunks_around(center, c.radius);
+            c.queue = wanted
+                .into_iter()
+                .filter(|xz| !c.loaded.contains(xz))
+                .collect();
+        }
     }
 
     /// Chunks d'un disque de rayon donné, du centre vers l'extérieur.
@@ -2792,25 +2817,7 @@ impl Server {
                             }
                         }
                     }
-                    let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
-                    if c.chunks_sent && center != c.center {
-                        c.center = center;
-                        // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
-                        // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
-                        // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
-                        let r = c.radius;
-                        c.loaded.retain(|(x, z)| {
-                            (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1)
-                                <= r * r
-                        });
-                        let loaded = &c.loaded;
-                        c.delivered.retain(|xz| loaded.contains(xz));
-                        let wanted = Self::chunks_around(center, c.radius);
-                        c.queue = wanted
-                            .into_iter()
-                            .filter(|xz| !c.loaded.contains(xz))
-                            .collect();
-                    }
+                    Self::recenter_chunks(c, pos);
                 }
             }
             None => return,
@@ -5776,14 +5783,16 @@ impl Server {
             }
             "tp" | "teleport" => {
                 // Formes : <position> | <joueur> | <victime> <position> | <victime> <joueur>
+                // (vers un joueur : le message le nomme, plutôt que sa position)
+                let mut toward: Option<String> = None;
                 let (victims, destination) =
                     if let Some(p) = crate::command::position(args, 0, here) {
                         (sender.into_iter().collect::<Vec<_>>(), Some(p))
                     } else if args.len() == 1 {
-                        let to = self
-                            .targets(sender, arg(0))
-                            .first()
-                            .and_then(|a| self.clients.get(a))
+                        let target = self.targets(sender, arg(0)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
                             .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
                         (sender.into_iter().collect(), to)
                     } else if args.len() >= 4 {
@@ -5793,10 +5802,10 @@ impl Server {
                         )
                     } else if args.len() == 2 {
                         // Un joueur (ou plusieurs : @a) auprès d'un autre
-                        let to = self
-                            .targets(sender, arg(1))
-                            .first()
-                            .and_then(|a| self.clients.get(a))
+                        let target = self.targets(sender, arg(1)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
                             .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
                         (self.targets(sender, arg(0)), to)
                     } else {
@@ -5812,13 +5821,14 @@ impl Server {
                 for v in victims {
                     let name = self.name_at(&v);
                     self.teleport(&v, (destination.0, destination.1 + 1.62, destination.2));
-                    self.reply(
-                        sender,
-                        &format!(
+                    let text = match &toward {
+                        Some(to) => format!("{} téléporté vers {}", name, to),
+                        None => format!(
                             "{} téléporté en {:.2}, {:.2}, {:.2}",
                             name, destination.0, destination.1, destination.2
                         ),
-                    );
+                    };
+                    self.reply(sender, &text);
                 }
             }
             "summon" => {
