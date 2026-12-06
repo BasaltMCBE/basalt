@@ -1968,6 +1968,85 @@ local function listen_bridged(name, fn, priority)
   table.insert(lists[priority], fn)
 end
 
+-- ---------------------------------------------------------------------------------------
+-- Événements de plugin, comme ceux de PocketMine : un plugin les lance, les autres (et
+-- lui-même) les écoutent comme ceux du jeu, avec priorités et annulation.
+--   local ev = server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)
+--   if not ev:isCancelled() then payer(ev:getPrice()) end
+--   function Eco:onShopBuy(event) event:setPrice(event:getPrice() * 2) end
+-- ---------------------------------------------------------------------------------------
+local custom = (function()
+local call_event = server._callevent
+server._callevent = nil
+local CustomEvent = setmetatable({}, { __index = Event })
+CustomEvent.__name = "CustomEvent"
+-- Une valeur rangée dans l'événement : un joueur passe par son pseudo
+local function custom_store(v, where)
+  local t = type(v)
+  if t == "function" or t == "userdata" or t == "thread" then error(where .. " : valeur de type " .. t .. " impossible dans un événement", 3) end
+  if t == "table" and getmetatable(v) == Player then return { __player = v.name } end
+  return v
+end
+local function custom_value(v)
+  if type(v) == "table" and v.__player then return wrap(v.__player) end
+  return v
+end
+local function custom_check(self, where)
+  if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 3) end
+  if type(where) ~= "string" or where == "" then error("nom de champ attendu", 3) end
+end
+-- event:get("price"), event:set("price", 60), event:getSender() (le plugin qui l'a lancé)
+function CustomEvent:get(field) return custom_value(self._data.fields[field]) end
+function CustomEvent:set(field, v)
+  custom_check(self, field)
+  self._data.fields[field] = custom_store(v, "event:set")
+end
+function CustomEvent:getSender() return self._data.sender end
+function CustomEvent:getFields()
+  local out = {}
+  for k, v in pairs(self._data.fields) do out[k] = custom_value(v) end
+  return out
+end
+-- event:getPrice(), event:isPaid(), event:setPrice(60) : d'après les champs passés à callEvent
+CustomEvent.__index = function(self, key)
+  local m = CustomEvent[key]
+  if m ~= nil or type(key) ~= "string" then return m end
+  local verb, rest = key:match("^(%l+)(%u.*)$")
+  if not verb then return nil end
+  local field = rest:sub(1, 1):lower() .. rest:sub(2)
+  if verb == "get" or verb == "is" then
+    return function(ev) return custom_value(ev._data.fields[field]) end
+  elseif verb == "set" then
+    return function(ev, v)
+      custom_check(ev, field)
+      ev._data.fields[field] = custom_store(v, "event:" .. key)
+    end
+  end
+  return nil
+end
+-- Les écouteurs de ce plugin pour ses propres événements : le serveur ne rappelle pas un
+-- plugin qui tourne déjà, il les appelle donc lui-même
+local own_custom = {}
+local function listen_custom(name, fn, priority, handleCancelled)
+  local handler = function(data)
+    if type(data) ~= "table" then return nil end
+    if data.cancelled and not handleCancelled then return nil end
+    if type(data.fields) ~= "table" then data.fields = {} end
+    fn(setmetatable({ _name = name, _spec = { cancellable = data.cancellable == true }, _data = data, _priority = priority }, CustomEvent))
+    if priority == "MONITOR" then return nil end
+    return encode(data)
+  end
+  raw_on(name .. "#" .. priority, handler)
+  own_custom[name] = own_custom[name] or {}
+  own_custom[name][priority] = own_custom[name][priority] or {}
+  table.insert(own_custom[name][priority], handler)
+end
+local function custom_name(name)
+  return type(name) == "string" and #name <= 64 and name:match("^%u[%w_]*Event$") ~= nil
+end
+return { listen = listen_custom, name = custom_name, store = custom_store, own = own_custom, class = CustomEvent, call = call_event }
+end)()
+
 -- Nom d'événement le plus proche d'un nom mal écrit, pour le message d'erreur.
 local function closest_event(name)
   local best, score = nil, 99
@@ -1979,6 +2058,16 @@ local function closest_event(name)
   return ""
 end
 
+-- Un nom en « …Event » qui n'est pas un événement du jeu, ni presque (deux lettres d'écart au
+-- plus : sans doute une faute de frappe) : un événement de plugin.
+local function plugin_event_name(name)
+  if not custom.name(name) or EVENTS[name] or CHILDREN[name] then return false end
+  for k in pairs(EVENTS) do
+    if distance(name:lower(), k:lower()) <= 2 then return false end
+  end
+  return true
+end
+
 -- Enregistre une fonction pour un événement. `priority` : EventPriority (NORMAL par défaut) ;
 -- `handleCancelled` : reçoit aussi les événements déjà annulés (non par défaut).
 function server.registerEvent(name, fn, priority, handleCancelled)
@@ -1986,10 +2075,12 @@ function server.registerEvent(name, fn, priority, handleCancelled)
   local target, when = name, nil
   if CHILDREN[name] then target, when = CHILDREN[name].parent, CHILDREN[name].when end
   local spec = EVENTS[target]
-  if not spec then error("événement inconnu : " .. name .. closest_event(name), 2) end
+  if not spec and not plugin_event_name(name) then error("événement inconnu : " .. name .. closest_event(name), 2) end
   if type(fn) ~= "function" then error("fonction attendue pour " .. name, 2) end
   priority = priority or "NORMAL"
   if not EventPriority[priority] then error("priorité inconnue : " .. tostring(priority), 2) end
+  -- (un nom inconnu du jeu : un événement de plugin, lancé par server.callEvent)
+  if not spec then return custom.listen(name, fn, priority, handleCancelled) end
   if BRIDGED[name] then return listen_bridged(name, fn, priority) end
   raw_on(target .. "#" .. priority, function(data)
     if type(data) ~= "table" then return nil end
@@ -2084,7 +2175,12 @@ function server.registerEvents(listener)
       if key == "onEnable" then name = "PluginEnableEvent"
       elseif key == "onDisable" then name = "PluginDisableEvent"
       elseif key:match("^on%u") then name = key:sub(3) .. "Event" end
-      if EVENTS[name] or CHILDREN[name] then
+      if EVENTS[name] or CHILDREN[name] or (key:match("^on%u") and plugin_event_name(name)) then
+        -- (un nom qui ressemble à un événement du jeu est sans doute mal écrit : prévenir,
+        -- mais l'écouter quand même comme événement de plugin)
+        if not (EVENTS[name] or CHILDREN[name]) and closest_event(name) ~= "" then
+          server.warn("écouteur : « " .. key .. " » écoute l'événement de plugin " .. name .. closest_event(name))
+        end
         local prio = listener.priorities and listener.priorities[key]
         local cancelled = listener.handleCancelled and listener.handleCancelled[key]
         server.registerEvent(name, function(event) return fn(listener, event) end, prio, cancelled)
@@ -2095,6 +2191,32 @@ function server.registerEvents(listener)
     end
   end
   return count
+end
+
+-- Lance un événement de plugin : ses écouteurs, dans tous les plugins, sont appelés tout de
+-- suite, par ordre de priorité. Rend l'événement tel qu'ils l'ont laissé (annulé ou non,
+-- champs modifiés). `cancellable` : vrai pour qu'on puisse l'annuler.
+function server.callEvent(name, fields, cancellable)
+  if not custom.name(name) then error("server.callEvent(nom, champs, annulable) : nom en « …Event » (ShopBuyEvent par exemple), 64 caractères au plus", 2) end
+  if EVENTS[name] or CHILDREN[name] then error("server.callEvent : " .. name .. " est un événement du jeu, seul le serveur le lance", 2) end
+  if not plugin_event_name(name) then error("server.callEvent : " .. name .. " ressemble trop à un événement du jeu" .. closest_event(name) .. ", choisissez un autre nom", 2) end
+  if fields ~= nil and type(fields) ~= "table" then error("server.callEvent(nom, champs, annulable) : champs en table", 2) end
+  local stored = {}
+  for k, v in pairs(fields or {}) do
+    if type(k) ~= "string" then error("server.callEvent : noms de champs en texte", 2) end
+    stored[k] = custom.store(v, "server.callEvent")
+  end
+  local data = { fields = stored, cancellable = cancellable == true, cancelled = false, sender = server.plugin and server.plugin.name or "" }
+  for _, prio in ipairs(PRIORITY_ORDER) do
+    local back = json_decode(custom.call(name, prio, encode(data)))
+    if type(back) == "table" then
+      data = back
+      if type(data.fields) ~= "table" then data.fields = {} end
+      data.cancellable = cancellable == true
+    end
+    for _, h in ipairs(custom.own[name] and custom.own[name][prio] or {}) do h(data) end
+  end
+  return setmetatable({ _name = name, _spec = { cancellable = cancellable == true }, _data = data }, custom.class)
 end
 
 -- ---------------------------------------------------------------------------------------

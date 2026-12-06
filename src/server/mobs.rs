@@ -11129,7 +11129,7 @@ impl Server {
         };
         if self.cfg.debug {
             if let Some(m) = self.mobs.get(&id) {
-                info!("{} : échange avec le villageois {} — métier {}, expérience {}, niveau {}, usure {:?}, {} offres", addr, id, m.variant, m.trade_xp, tier, m.trade_uses, offers.len());
+                debug!("{} : échange avec le villageois {} — métier {}, expérience {}, niveau {}, usure {:?}, {} offres", addr, id, m.variant, m.trade_xp, tier, m.trade_uses, offers.len());
             }
         }
         // Niveau du villageois, niveau le plus haut, expérience : l'en-tête de l'écran, et
@@ -11389,7 +11389,9 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(addr) {
                     let slot = (c.inv.selected as usize).min(8);
                     let stack = &mut c.inv.main.slots[slot];
-                    stack.damage = stack.damage.saturating_add(16);
+                    if !crate::item::label::unbreakable(stack.label) {
+                        stack.damage = stack.damage.saturating_add(16);
+                    }
                     if max > 0 && stack.damage >= max {
                         *stack = crate::inventory::ItemStack::EMPTY;
                     }
@@ -13620,7 +13622,7 @@ impl Server {
             return;
         };
         if self.cfg.debug && self.tick.is_multiple_of(20) {
-            info!(
+            debug!(
                 "[selle] le jeu déplace sa monture {} en {:.2} {:.2} {:.2}",
                 runtime, pos.0, pos.1, pos.2
             );
@@ -13784,7 +13786,7 @@ impl Server {
             }
         };
         if self.cfg.debug && tick.is_multiple_of(20) {
-            info!(
+            debug!(
                 "[selle] cavalier en {:.2} {:.2} {:.2}, monture en y={:.2}",
                 pos.0, pos.1, pos.2, y
             );
@@ -14021,7 +14023,7 @@ impl Server {
                             .min(u16::MAX as u32) as u16
                     })
                     .unwrap_or(0);
-                if max > 0 {
+                if max > 0 && !crate::item::label::unbreakable(stack.label) {
                     stack.damage = stack.damage.saturating_add(2);
                     if stack.damage >= max {
                         *stack = crate::inventory::ItemStack::EMPTY;
