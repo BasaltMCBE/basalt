@@ -9892,7 +9892,9 @@ end)
     };
     // 1. Sans permission : ramené au sol, et le plugin l'apprend (un saut d'abord : le
     // dernier endroit où il avait pied est connu)
-    for h in [0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0] {
+    for h in [
+        0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0,
+    ] {
         steve.move_to(0.5, ground + h, 0.5);
         pause();
     }
@@ -9919,7 +9921,10 @@ end)
             brought_down = true;
         }
     }
-    assert!(!brought_down, "un joueur qui a le droit de voler est laissé en l'air");
+    assert!(
+        !brought_down,
+        "un joueur qui a le droit de voler est laissé en l'air"
+    );
     // 3. Murs : entré dans le sol, replacé, et le plugin l'apprend
     command(&mut steve, "/vol non");
     assert!(text_seen(&mut steve, "vol permis:false"));
@@ -9934,7 +9939,10 @@ end)
     steve.move_to(0.9, ground, 0.5);
     pause();
     steve.move_to(1.3, ground - 1.0, 0.5);
-    assert!(text_seen(&mut steve, "triche:wall"), "PlayerCheatEvent wall");
+    assert!(
+        text_seen(&mut steve, "triche:wall"),
+        "PlayerCheatEvent wall"
+    );
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

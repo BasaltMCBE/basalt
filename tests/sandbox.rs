@@ -869,7 +869,13 @@ server.setMotd(dump(c))
     let said: Vec<String> = m
         .take_actions()
         .into_iter()
-        .filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None })
+        .filter_map(|a| {
+            if let Action::SetMotd(s) = a {
+                Some(s)
+            } else {
+                None
+            }
+        })
         .collect();
     let expected = "{autres={1=a,2=b},coffres={1={nom=commun,objets={1=pain,2=pomme}},2={nom=rare,poids=2}},flow={x=1,y={1=2,2={z=t # u}}},mondes={1=lobby,2=pvp: box},prix={pain=3},section={a=5,b=2}}";
     assert_eq!(said, vec![expected.to_string()]);
@@ -883,8 +889,13 @@ server.setMotd(dump(c))
     let mut m2 = PluginManager::new(&d);
     m2.set_sandbox(true, "", 16);
     m2.load_all(&Info::default(), &[]);
-    assert!(m2.take_actions().contains(&Action::SetMotd(expected.into())));
-    assert_eq!(std::fs::read_to_string(data.join("config.yml")).unwrap(), yml);
+    assert!(m2
+        .take_actions()
+        .contains(&Action::SetMotd(expected.into())));
+    assert_eq!(
+        std::fs::read_to_string(data.join("config.yml")).unwrap(),
+        yml
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
