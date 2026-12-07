@@ -2095,9 +2095,11 @@ function World:setBlocks(list) use_world(self.name) raw_setblocks(list) end
 -- Nom du monde, et joueurs qui s'y trouvent
 function World:getName() return self.name ~= "" and self.name or server.worlds.default() end
 function World:getPlayers()
-  local list, name = {}, self:getName():lower()
+  local list, name = {}, tostring(self:getName() or ""):lower()
   for _, p in ipairs(server.getOnlinePlayers()) do
-    if p:getWorld():lower() == name then list[#list + 1] = p end
+    -- (un joueur qui se connecte n'a pas encore de monde : il n'est dans aucun)
+    local world = p:getWorld()
+    if type(world) == "string" and world:lower() == name then list[#list + 1] = p end
   end
   return list
 end

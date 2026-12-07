@@ -2345,3 +2345,46 @@ server.registerEvents(Modo)
         ]
     );
 }
+
+/// Un joueur qui se connecte est en ligne avant d'avoir ses données (ni monde, ni position) :
+/// `monde:getPlayers()`, et donc particules et sons pour les joueurs proches, ne doivent pas
+/// planter sur lui.
+#[test]
+fn a_connecting_player_without_world_is_skipped() {
+    use basalt::lua::PlayerSnap;
+    let code = r#"
+server.command("monde", function()
+  local ok, err = pcall(function()
+    local w = server.getWorld()
+    local n = #w:getPlayers()
+    w:spawnParticle("minecraft:heart_particle", 0, 0, 0)
+    w:playSound("random.orb", 0, 0, 0)
+    return n
+  end)
+  server.setMotd(tostring(ok) .. "|" .. tostring(err))
+end)
+"#;
+    let (_, mut m, _d) = match run("sans-monde", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    let mut info = Info::default();
+    // « Arrivant » est en ligne mais n'a pas encore de données ; « Enzo » est dans le monde
+    std::sync::Arc::make_mut(&mut info.players).push("Arrivant".into());
+    std::sync::Arc::make_mut(&mut info.players).push("Enzo".into());
+    std::sync::Arc::make_mut(&mut info.pdata).push(PlayerSnap {
+        name: "Enzo".into(),
+        world: "world".into(),
+        ..Default::default()
+    });
+    m.set_info(&info, 1);
+    m.take_actions();
+    m.run_command("monde", &[]);
+    let said: Vec<String> = m
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None })
+        .collect();
+    assert_eq!(said.len(), 1, "{:?}", said);
+    assert!(said[0].starts_with("true|"), "{:?}", said);
+}
