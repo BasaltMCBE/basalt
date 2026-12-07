@@ -289,6 +289,7 @@ function Player:getDisplayName() end
 function Player:setDisplayName(texte) end
 ---@return string
 function Player:getNameTag() end
+---Texte au-dessus de la tête, vu par les autres (« \n » : ligne suivante, 3 lignes, 128 caractères au plus)
 ---@param texte string
 function Player:setNameTag(texte) end
 ---@return integer mode de jeu (GameMode.SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR)
@@ -401,6 +402,9 @@ function Player:spawnParticle(nom, x, y, z, options) end
 ---@param y? number
 ---@param z? number
 function Player:playSound(nom, volume, hauteur, x, y, z) end
+--- Coupe un son chez ce joueur (musique d'un lobby, disque…). Sans nom : tous ses sons et sa musique.
+---@param nom? string nom du son ("record.cat"), ou rien pour tout couper
+function Player:stopSound(nom) end
 --- Titre au milieu de l'écran.
 ---@param titre string
 ---@param sous_titre? string
@@ -1639,6 +1643,13 @@ function Player:canSee(autre) end
 function Player:setVanished(oui) end
 ---@return boolean
 function Player:isVanished() end
+--- Immobilise le joueur : son jeu ne le laisse plus avancer ni sauter (il tourne encore la tête),
+--- sans icône ni effet visible. `false` le libère.
+---@param oui boolean
+function Player:setImmobile(oui) end
+--- Immobilisé par `setImmobile(true)`.
+---@return boolean
+function Player:isImmobile() end
 --- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
 ---@param adresse string
 ---@param port? integer 19132 par défaut

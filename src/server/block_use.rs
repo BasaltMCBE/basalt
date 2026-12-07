@@ -11,7 +11,6 @@ use crate::tile::Tile;
 /// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
 /// n'existe pas : vu en jeu, la musique continuait).
 /// StopSound.
-const ID_STOP_SOUND: u32 = 0x57;
 
 pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
@@ -219,9 +218,9 @@ impl Server {
             .map(|d| d.name.trim_start_matches("minecraft:").to_string())
             .unwrap_or_default();
         if let Some(sound) = record_sound(&name) {
-            let w = bedrock::stop_sound(&sound);
+            let w = bedrock::stop_sound(&sound, false);
             let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-            self.send_near(at, ID_STOP_SOUND, &w);
+            self.send_near(at, bedrock::ID_STOP_SOUND, &w);
         }
     }
 

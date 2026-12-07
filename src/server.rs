@@ -692,6 +692,9 @@ struct Client {
     lang: String,
     /// Tête sous l'eau, telle que son jeu l'a reçue en dernier (indicateur « respire »)
     shown_under: bool,
+    /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
+    /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
+    immobile: bool,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -1960,6 +1963,7 @@ impl Server {
                         .name
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
+                    immobile: c.immobile,
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
@@ -2964,6 +2968,8 @@ impl Server {
             head_yaw: f32,
             moved_tick: u64,
             name: String,
+            /// Texte au-dessus de la tête (`joueur:setNameTag`) ; le pseudo par défaut
+            tag: String,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3007,6 +3013,12 @@ impl Server {
                     head_yaw: c.head_yaw,
                     moved_tick: c.moved_tick,
                     name: c.name.clone().unwrap_or_default(),
+                    tag: c
+                        .data
+                        .as_ref()
+                        .map(|d| d.name_tag.clone())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3089,6 +3101,7 @@ impl Server {
                 riding: None,
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
+                tag: n.name.clone(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3306,6 +3319,16 @@ impl Server {
                                             (0, 0, 0),
                                         ),
                                     ));
+                                    // (le texte au-dessus de sa tête, si un plugin l'a changé)
+                                    if o.tag != o.name {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[(4u32, bedrock::Meta::Text(o.tag.clone()))],
+                                            ),
+                                        ));
+                                    }
                                     // (sa taille, si un plugin l'a changée)
                                     if o.scale != 1.0 {
                                         packets.push((
@@ -4439,6 +4462,7 @@ impl Server {
                         continue;
                     }
                     let mut attributes = false;
+                    let mut tag = None;
                     if let Some(d) = self.clients.get_mut(&addr).and_then(|c| c.data.as_mut()) {
                         match (key.as_str(), &value) {
                             (k, v) if k.starts_with("perm:") => {
@@ -4454,7 +4478,11 @@ impl Server {
                                 continue;
                             }
                             ("display", LVal::Str(s)) => d.display_name = clean_text(s, 64),
-                            ("tag", LVal::Str(s)) => d.name_tag = clean_text(s, 64),
+                            ("tag", LVal::Str(s)) => {
+                                d.name_tag =
+                                    crate::entity::clean_tag(s, crate::entity::NAME_TAG_MAX);
+                                tag = Some(d.name_tag.clone());
+                            }
                             ("health", LVal::Num(v)) => d.health = *v as f32,
                             ("max_health", LVal::Num(v)) => d.max_health = *v as f32,
                             ("food", LVal::Num(v)) => d.food = *v as f32,
@@ -4466,6 +4494,10 @@ impl Server {
                         }
                         d.sanitize();
                         attributes = key != "display" && key != "tag";
+                    }
+                    // joueur:setNameTag : ceux qui le voient déjà reçoivent le nouveau texte
+                    if let Some(text) = tag {
+                        self.name_tag_changed(&addr, &text);
                     }
                     if attributes {
                         self.sync_attributes(&addr);
@@ -10496,6 +10528,33 @@ impl Server {
         }
     }
 
+    /// Nouveau texte au-dessus de la tête d'un joueur (`joueur:setNameTag`) : envoyé à ceux qui
+    /// le voient déjà ; les autres le reçoivent à son apparition.
+    fn name_tag_changed(&mut self, addr: &SocketAddr, text: &str) {
+        let Some((id, name)) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.id, c.name.clone().unwrap_or_default()))
+        else {
+            return;
+        };
+        let shown = if text.is_empty() {
+            name
+        } else {
+            text.to_string()
+        };
+        let packet = bedrock::set_actor_data(id, &[(4u32, bedrock::Meta::Text(shown))]);
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+        }
+    }
+
     /// Fait réapparaître un joueur ou un PNJ chez ceux qui le voient, après un changement
     /// d'apparence : le jeu ne prend le skin qu'à l'apparition, dans la liste des joueurs.
     /// Retiré ici, il revient au prochain tour de visibilité avec sa nouvelle entrée.
@@ -10648,6 +10707,26 @@ impl Server {
                     bedrock::ID_PLAY_SOUND,
                     &bedrock::play_sound(text, at(2), volume, pitch),
                 );
+            }
+            // Couper un bruit nommé chez ce joueur ; sans nom, tous ses bruits et sa musique
+            "stopsound" if !self.refused_extras.contains(&bedrock::ID_STOP_SOUND) => {
+                let name = text.trim();
+                self.send(
+                    addr,
+                    bedrock::ID_STOP_SOUND,
+                    &bedrock::stop_sound(name, name.is_empty()),
+                );
+            }
+            // Immobiliser le joueur (son jeu ne le laisse plus bouger), ou le libérer
+            "immobile" => {
+                let on = text == "true";
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.immobile != on {
+                    c.immobile = on;
+                    self.show_using(addr);
+                }
             }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
@@ -13684,6 +13763,11 @@ impl Server {
                 0
             })
             | (if using { 1 << 4 } else { 0 })
+            | (if c.immobile {
+                bedrock::FLAG_IMMOBILE
+            } else {
+                0
+            })
     }
 
     /// Indicateurs qu'un joueur reçoit pour lui-même : les siens, sa posture, et « respire »
@@ -16189,6 +16273,7 @@ impl Server {
                         swimming: false,
                         lang: String::new(),
                         shown_under: false,
+                        immobile: false,
                         contact_at: None,
                         in_wall: 0,
                         skin: None,

@@ -434,7 +434,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 |---|---|---|
 | `joueur:getName()` ou `joueur.name` | — | pseudo du compte |
 | `joueur:getDisplayName()` | `joueur:setDisplayName(texte)` | nom montré dans le chat et les messages |
-| `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête |
+| `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête, vu par les autres joueurs (pseudo par défaut). Couleurs `§` et icônes du pack permises, `\n` pour une 2e ou 3e ligne (128 caractères au plus) ; changé chez eux aussitôt |
 | `joueur:getGamemode()` | `joueur:setGamemode(n)` | mode de jeu : `GameMode.SURVIVAL` (0), `CREATIVE` (1), `ADVENTURE` (2), `SPECTATOR` (3) |
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
 | | `joueur:damage(n)` | blesse le joueur comme un coup : son armure, ses effets et les écouteurs de dégâts comptent |
@@ -495,7 +495,12 @@ joueur:hidePlayer(autre)           -- l'autre disparaît de son écran (Hide and
 joueur:showPlayer(autre)
 joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
 joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
+joueur:setImmobile(true)           -- figé sur place (compte à rebours, arrivée) ; isImmobile()
 ```
+
+`joueur:setImmobile(true)` fige le joueur sans rien afficher (pas d'icône d'effet ni de zoom,
+contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'accroupir, mais il
+tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
 
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
 et le fait d'être caché, cessent à sa déconnexion.
@@ -521,6 +526,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `monde:spawnParticle(nom, x, y, z, options)` | pour tous les joueurs du monde à moins de 64 blocs |
 | Son | `joueur:playSound(nom, volume, hauteur, x, y, z)` | entendu de ce joueur seulement ; volume et hauteur valent 1, la position est la sienne |
 | | `monde:playSound(nom, x, y, z, volume, hauteur)` | pour tous les joueurs du monde à moins de 64 blocs |
+| | `joueur:stopSound(nom)` | coupe ce son chez ce joueur (musique d'un lobby avant un transfert, disque…) ; sans nom, tous ses sons et sa musique |
 | Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
 | | `joueur:clearTitle()` | efface le titre affiché |

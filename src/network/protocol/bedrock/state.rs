@@ -201,6 +201,10 @@ pub const REMOTE_PLAYER_FLAGS: i64 = 0x0006_0000_0010_0000 | (1 << 14) | (1 << 1
 pub const FLAG_SNEAKING: i64 = 1 << 1;
 /// En train de courir.
 pub const FLAG_SPRINTING: i64 = 1 << 3;
+/// Immobile (16, aussi « sans IA » des créatures) : le jeu du joueur ne le laisse plus avancer,
+/// sauter ni s'accroupir ; il tourne encore la tête. Rien n'est affiché (Player::setImmobile de
+/// PocketMine).
+pub const FLAG_IMMOBILE: i64 = 1 << 16;
 /// En train de nager (sprint dans l'eau). (Le 56, juste avant, est l'attaque tournoyante du
 /// trident : envoyé à sa place, il faisait tourner le nageur comme une toupie.)
 pub const FLAG_SWIMMING: i64 = 1 << 57;
