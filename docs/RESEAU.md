@@ -72,6 +72,12 @@ négociation (jeton Xbox et signature qui le lie à la liaison chiffrée), et le
 ensuite porter la même clé : le login d'un autre joueur ne peut pas être rejoué. Avec
 NetherNet, le chiffrement propre à Minecraft n'est pas utilisé : DTLS chiffre la liaison.
 
+## Plusieurs serveurs derrière un proxy
+
+`basalt proxy` réunit plusieurs serveurs Basalt derrière une seule adresse, avec des
+transferts sans écran de chargement. Les serveurs ne sont alors joignables que par le proxy,
+par une liaison signée. Voir [PROXY.md](PROXY.md).
+
 ## Protection contre les paquets malveillants
 
 Chaque donnée reçue du réseau est traitée comme hostile. Un client qui dépasse une

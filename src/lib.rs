@@ -38,6 +38,7 @@ pub mod network;
 pub mod permission;
 pub mod player;
 pub mod plugin;
+pub mod proxy;
 pub mod security;
 pub mod server;
 pub mod tile;
@@ -47,7 +48,7 @@ pub mod world;
 #[cfg(feature = "nethernet")]
 pub use network::nethernet_client;
 pub use network::protocol::{self, bedrock, versions};
-pub use network::{framing, nethernet, signaling, transport};
+pub use network::{framing, nethernet, proxy_link, signaling, transport};
 pub use plugin::lua;
 #[cfg(feature = "nethernet")]
 pub use security::identity;

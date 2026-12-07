@@ -231,6 +231,24 @@ fn main() {
         }
         return;
     }
+    // « basalt proxy » : le proxy du réseau (proxy.yml), au lieu d'un serveur
+    if args.get(1).map(|a| a == "proxy").unwrap_or(false) {
+        basalt::console::init();
+        basalt::log::init_file();
+        basalt::utils::crash::install();
+        info!("Basalt {} — proxy du réseau", basalt::VERSION);
+        install_signals();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || basalt::console::read_commands(tx));
+        let result = basalt::proxy::run(&STOP, &rx);
+        if let Err(e) = &result {
+            error!("Proxy : {}", e);
+        }
+        basalt::log::flush();
+        basalt::console::restore();
+        DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
+    }
     // Lancé ailleurs que dans son dossier (double-clic dans le Finder de macOS : le Terminal
     // s'ouvre dans le dossier personnel) : il se place dans le dossier du programme, avant
     // d'écrire quoi que ce soit, pour ne pas semer server.properties, worlds/ et logs/ ailleurs
