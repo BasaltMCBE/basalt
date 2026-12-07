@@ -33,6 +33,7 @@ mod nature;
 mod pick;
 mod plugin_world;
 mod portals;
+mod proxied;
 mod realms;
 mod redstone;
 mod remote;
@@ -451,6 +452,8 @@ struct LoginJob {
     now: u64,
     /// Clé prouvée par le joueur à l'ouverture de sa liaison NetherNet
     bound_cpk: Option<String>,
+    /// Arrivé par le proxy : identité déjà vérifiée par lui (pseudo, xuid, compte vérifié)
+    trusted: Option<(String, String, bool)>,
 }
 
 enum LoginOutcome {
@@ -479,6 +482,16 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             )
         }
     };
+    if let Some((name, xuid, verified)) = &job.trusted {
+        // (le proxy a vérifié le jeton Xbox et la clé de la liaison : on reprend son identité,
+        // jamais celle que le login prétend)
+        login.name = name.clone();
+        login.xuid = xuid.clone();
+        if *verified && !xuid.is_empty() {
+            login.uuid = Some(crate::security::crypto::player_uuid(xuid));
+        }
+        return LoginOutcome::Accepted(Box::new(login), *verified);
+    }
     if !job.xbox_auth {
         return LoginOutcome::Accepted(Box::new(login), false);
     }
@@ -880,6 +893,10 @@ pub struct Server {
     pub cfg: Config,
     /// Transport de test (fermé hors des tests) ; les joueurs entrent par NetherNet
     local: LocalServer,
+    /// Joueurs amenés par le proxy (`proxy` dans basalt.yml ; fermé sinon)
+    link: crate::proxy_link::LinkServer,
+    /// Joueurs arrivés par transfert depuis un autre serveur du proxy, pas encore apparus
+    arriving: HashSet<SocketAddr>,
     clients: HashMap<SocketAddr, Client>,
     /// Le monde où le serveur se trouve en ce moment (voir `realms.rs`)
     realm: String,
@@ -1114,6 +1131,11 @@ pub struct Server {
     /// (`loot_chests.txt`)
     loot_chests: HashMap<(i32, i32, i32), crate::world::structures::Loot>,
     loot_chests_dirty: bool,
+    /// Tables de butin des plugins inscrites avant que les objets du jeu soient connus
+    /// (pendant le chargement des plugins) : vérifiées et inscrites juste après
+    loot_waiting: Vec<(String, String, String, String)>,
+    /// Vrai une fois les objets du jeu chargés (ou leur chargement manqué)
+    items_checked: bool,
     /// Coffres-forts ouverts : les objets qui restent à sortir, et quand sort le prochain
     vault_ejects: Vec<((i32, i32, i32), Vec<inventory::ItemStack>, u64)>,
     /// Le bouchon de chaque pêcheur
@@ -1602,6 +1624,7 @@ impl Server {
         } else {
             LocalServer::off()
         };
+        let link = proxied::open_link(&cfg);
         crate::plugin::set_database_hosts(&cfg.plugin_database_hosts);
         crate::plugin::http::configure(cfg.plugin_http, &cfg.plugin_http_hosts);
         let plugins = PluginHost::new(
@@ -1625,6 +1648,8 @@ impl Server {
             motd: cfg.server_name.clone(),
             cfg,
             local: rak,
+            link,
+            arriving: HashSet::new(),
             clients: HashMap::new(),
             realm: main_realm.clone(),
             main_realm,
@@ -1731,6 +1756,8 @@ impl Server {
             vaults_dirty: false,
             loot_chests: HashMap::new(),
             loot_chests_dirty: false,
+            loot_waiting: Vec::new(),
+            items_checked: false,
             vault_ejects: Vec::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -1910,6 +1937,11 @@ impl Server {
         self.local.local_addr().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotConnected, "transport de test fermé")
         })
+    }
+
+    /// Adresse de la liaison avec le proxy, si elle est ouverte (`proxy.enabled`).
+    pub fn link_addr(&self) -> Option<SocketAddr> {
+        self.link.local_addr()
     }
 
     /// Pseudos des joueurs connectés.
@@ -2211,6 +2243,57 @@ impl Server {
                     .is_some_and(|n| n.eq_ignore_ascii_case(name))
             })
             .map(|(a, _)| *a)
+    }
+
+    /// Charge le joueur et le place où il apparaîtra : là où il s'était arrêté, ou au point
+    /// d'apparition. Rend la position et le regard (lacet, tangage).
+    fn place_for_spawn(&mut self, addr: &SocketAddr) -> ((f32, f32, f32), f32, f32) {
+        // Le joueur est chargé dès maintenant : il apparaît directement là où il
+        // s'était arrêté, sans qu'il faille le déplacer après coup
+        self.load_player(addr);
+        let spawn = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .filter(|d| d.has_pos && d.pos.0.abs() < 3.0e7 && d.pos.2.abs() < 3.0e7)
+            // Hauteur exacte, même dans un trou creusé sous le niveau du sol
+            .map(|d| (d.pos.0, d.pos.1.clamp(-64.0 + 1.62, 400.0), d.pos.2))
+            // Un peu enfoncé (parti en selle, bloc posé depuis) : il remonte jusqu'à
+            // 8 blocs pour trouver de la place, au même endroit
+            .and_then(|p| {
+                let (x, z) = (p.0.floor() as i32, p.2.floor() as i32);
+                let feet = (p.1 - 1.62 + 0.01).floor() as i32;
+                (0..=8)
+                    .map(|up| feet + up)
+                    .find(|&y| {
+                        !self.blocks_movement(self.world.get(x, y, z))
+                            && !self.blocks_movement(self.world.get(x, y + 1, z))
+                    })
+                    .map(|y| {
+                        if y == feet {
+                            p
+                        } else {
+                            (p.0, y as f32 + 1.62, p.2)
+                        }
+                    })
+            })
+            // Position enregistrée dans un autre monde (ou bouchée depuis) : un joueur
+            // n'apparaît jamais coincé dans la roche
+            .unwrap_or_else(|| self.spawn_point());
+        // Il regarde aussi dans la direction où il regardait en partant
+        let (yaw, pitch) = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .map(|d| d.rotation)
+            .unwrap_or((0.0, 0.0));
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.pos = spawn;
+            c.yaw = yaw;
+            c.head_yaw = yaw;
+            c.pitch = pitch;
+        }
+        (spawn, yaw, pitch)
     }
 
     /// Chargement d'un joueur à son entrée (ou initialisation à sa première visite).
@@ -3765,6 +3848,11 @@ impl Server {
                     bedrock::ID_PLAYER_ACTION,
                     &bedrock::player_action(runtime as u64, bedrock::ACTION_DIMENSION_CHANGE_DONE),
                 );
+            }
+            // Arrivé par transfert : son jeu n'annoncera pas qu'il est prêt (il l'a déjà fait
+            // sur le serveur précédent), le serveur le fait à sa place
+            if self.arriving.contains(&addr) {
+                self.arrived(&addr, runtime);
             }
         }
     }
@@ -7258,7 +7346,11 @@ impl Server {
                 Some(n) if n.has(addr) => n.send_framed(addr, framed, compression),
                 _ => {
                     let batch = bedrock::encode_batch_with(&[], &framed, compression);
-                    self.local.send(addr, &batch);
+                    if self.link.has(addr) {
+                        self.link.send(addr, &batch);
+                    } else {
+                        self.local.send(addr, &batch);
+                    }
                 }
             }
         }
@@ -8711,6 +8803,10 @@ impl Server {
             return Err("joueur absent".into());
         };
         self.store_player(c);
+        if self.link.has(addr) {
+            // Derrière le proxy : transfert sans écran de chargement
+            return self.transfer_by_proxy(addr, host, port);
+        }
         info!(
             "{} part vers {}:{}",
             c.name.as_deref().unwrap_or("?"),
@@ -14742,6 +14838,11 @@ impl Server {
         }
         self.net_set_game_limits(&addr);
         self.update_pong();
+        if self.link.hello(&addr).map(|h| h.transfer).unwrap_or(false) {
+            // Venu d'un autre serveur du proxy : son jeu a déjà tout chargé
+            self.transfer_in(&addr);
+            return;
+        }
         // (pas de chiffrement propre au jeu : la liaison NetherNet est déjà chiffrée par DTLS,
         // et l'offre de connexion prouve que le joueur possède la clé de son jeton)
         self.send_login_success(&addr, login.protocol);
@@ -15198,6 +15299,10 @@ impl Server {
                                 .unwrap_or(true),
                         now,
                         bound_cpk: self.nether.as_ref().and_then(|n| n.bound_cpk(&addr)),
+                        trusted: self
+                            .link
+                            .hello(&addr)
+                            .map(|h| (h.name.clone(), h.xuid.clone(), h.authenticated)),
                     };
                     if self.logins.jobs.send(job).is_err() {
                         self.kick(&addr, "Connexion impossible pour le moment.");
@@ -15361,51 +15466,7 @@ impl Server {
                         self.send(&addr, bedrock::ID_RESOURCE_PACK_STACK, &stack);
                         continue;
                     }
-                    // Le joueur est chargé dès maintenant : il apparaît directement là où il
-                    // s'était arrêté, sans qu'il faille le déplacer après coup
-                    self.load_player(&addr);
-                    let spawn = self
-                        .clients
-                        .get(&addr)
-                        .and_then(|c| c.data.as_ref())
-                        .filter(|d| d.has_pos && d.pos.0.abs() < 3.0e7 && d.pos.2.abs() < 3.0e7)
-                        // Hauteur exacte, même dans un trou creusé sous le niveau du sol
-                        .map(|d| (d.pos.0, d.pos.1.clamp(-64.0 + 1.62, 400.0), d.pos.2))
-                        // Un peu enfoncé (parti en selle, bloc posé depuis) : il remonte jusqu'à
-                        // 8 blocs pour trouver de la place, au même endroit
-                        .and_then(|p| {
-                            let (x, z) = (p.0.floor() as i32, p.2.floor() as i32);
-                            let feet = (p.1 - 1.62 + 0.01).floor() as i32;
-                            (0..=8)
-                                .map(|up| feet + up)
-                                .find(|&y| {
-                                    !self.blocks_movement(self.world.get(x, y, z))
-                                        && !self.blocks_movement(self.world.get(x, y + 1, z))
-                                })
-                                .map(|y| {
-                                    if y == feet {
-                                        p
-                                    } else {
-                                        (p.0, y as f32 + 1.62, p.2)
-                                    }
-                                })
-                        })
-                        // Position enregistrée dans un autre monde (ou bouchée depuis) : un joueur
-                        // n'apparaît jamais coincé dans la roche
-                        .unwrap_or_else(|| self.spawn_point());
-                    // Il regarde aussi dans la direction où il regardait en partant
-                    let (yaw, pitch) = self
-                        .clients
-                        .get(&addr)
-                        .and_then(|c| c.data.as_ref())
-                        .map(|d| d.rotation)
-                        .unwrap_or((0.0, 0.0));
-                    if let Some(c) = self.clients.get_mut(&addr) {
-                        c.pos = spawn;
-                        c.yaw = yaw;
-                        c.head_yaw = yaw;
-                        c.pitch = pitch;
-                    }
+                    let (spawn, yaw, pitch) = self.place_for_spawn(&addr);
                     let start = bedrock::start_game(&bedrock::StartGame {
                         entity_id: id,
                         difficulty: self.cfg.difficulty.id(),
@@ -16013,9 +16074,12 @@ impl Server {
                         } else if bedrock::is_attack(action) {
                             self.on_attack(&addr, target);
                         } else if action == 0 {
+                            // Clic droit sur une créature : les plugins d'abord (PNJ, coffre…),
+                            // qui peuvent empêcher ce que fait le jeu
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64)
+                            if !self.creature_interact(&addr, target as i64)
+                                && !self.knot_clicked(target as i64)
                                 && !self.mount_boat(&addr, target as i64)
                                 && !self.open_cart(&addr, target as i64)
                                 && !self.mount_cart(&addr, target as i64)
@@ -16246,6 +16310,11 @@ impl Server {
                     }
                 }
                 (Stage::Spawning, bedrock::ID_SET_LOCAL_PLAYER_INITIALIZED) => {
+                    // (le proxy apprend que le joueur est arrivé : transfert réussi)
+                    self.arriving.remove(&addr);
+                    if self.link.has(&addr) {
+                        self.link.control(&addr, &crate::proxy_link::Control::Ready);
+                    }
                     let name = match self.clients.get_mut(&addr) {
                         Some(c) => {
                             c.stage = Stage::InGame;
@@ -16347,8 +16416,7 @@ impl Server {
                     && self.clients.keys().filter(|a| a.ip() == addr.ip()).count()
                         >= self.cfg.max_per_ip
                 {
-                    self.local
-                        .abort(&addr, "trop de connexions depuis cette adresse");
+                    self.net_abort(&addr, "trop de connexions depuis cette adresse");
                     return;
                 }
                 self.clients.insert(
@@ -16506,11 +16574,16 @@ impl Server {
                     },
                 );
                 self.next_id += 1;
+                // Venu du proxy : déjà au login, avec le numéro d'entité que le proxy lui a donné
+                if !self.link_connected(&addr) {
+                    return;
+                }
                 self.emit("connect", &[LVal::Str(addr.ip().to_string())]);
             }
             NetEvent::Packet(addr, data) => self.on_packet(addr, data),
             NetEvent::Disconnected(addr, fault) => {
                 let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
+                self.arriving.remove(&addr);
                 self.homes.remove(&addr);
                 self.forget_forms(&addr);
                 if let Some(c) = self.clients.remove(&addr) {
@@ -16823,6 +16896,16 @@ impl Server {
         if !self.cfg.http_signaling {
             return;
         }
+        if self.cfg.proxy_enabled && !self.link.is_on() {
+            self.start_failed = true;
+        }
+        if self.cfg.proxy_enabled && self.cfg.proxy_only {
+            info!("Joueurs admis par le proxy seulement (proxy.only) : signalisation et NetherNet fermés, le serveur n'est pas joignable en direct");
+            if !self.link.is_on() {
+                self.start_failed = true;
+            }
+            return;
+        }
         let port = self.cfg.port;
         match Signaling::bind(&self.cfg.ip, port) {
             Ok(mut sig) => {
@@ -16938,6 +17021,7 @@ impl Server {
         match self.nether.as_mut() {
             // NetherNet transporte les lots sans leur octet 0xfe de tête
             Some(n) if n.has(addr) => n.send(addr, &packet[1..]),
+            _ if self.link.has(addr) => self.link.send(addr, packet),
             _ => self.local.send(addr, packet),
         }
     }
@@ -16948,6 +17032,11 @@ impl Server {
         self.flush_outbox(addr);
         match self.nether.as_mut() {
             Some(n) if n.has(addr) => n.close(addr, delay),
+            _ if self.link.has(addr) => {
+                // (fin normale : le proxy fait partir le joueur au lieu de le ramener au lobby)
+                self.link.control(addr, &crate::proxy_link::Control::Close);
+                self.link.close(addr, delay)
+            }
             _ => self.local.close(addr, delay),
         }
     }
@@ -16956,6 +17045,7 @@ impl Server {
         self.outbox.remove(addr);
         match self.nether.as_mut() {
             Some(n) if n.has(addr) => n.abort(addr, reason),
+            _ if self.link.has(addr) => self.link.abort(addr, reason),
             _ => self.local.abort(addr, reason),
         }
     }
@@ -16963,6 +17053,7 @@ impl Server {
     fn net_set_game_limits(&mut self, addr: &SocketAddr) {
         match self.nether.as_mut() {
             Some(n) if n.has(addr) => n.set_game_limits(addr),
+            _ if self.link.has(addr) => self.link.set_game_limits(addr),
             _ => self.local.set_game_limits(addr),
         }
     }
@@ -17676,6 +17767,7 @@ impl Server {
         });
         crate::background::DISK.flush_all(|_| {});
         self.local.flush();
+        self.link.flush();
     }
 
     /// Ce que le serveur sait du monde, pour `level.dat`.
@@ -18274,6 +18366,9 @@ impl Server {
             }
             Err(e) => warn!("Données du jeu absentes ({}) : seuls quelques blocs sont disponibles. Placez le dossier « data » à côté du serveur.", e),
         }
+        // Les tables de butin inscrites au chargement des plugins, maintenant que les objets
+        // (du jeu et des plugins) sont connus
+        self.items_ready();
         self.load_captured(std::path::Path::new("data"));
         (self.packs, self.force_packs) =
             crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
@@ -18299,6 +18394,14 @@ impl Server {
                 if let Some(n) = self.nether.as_mut() {
                     let _t = timings::scope("Réseau — lecture NetherNet");
                     read += n.poll(&mut events);
+                }
+                if self.link.is_on() {
+                    let _t = timings::scope("Réseau — lecture de la liaison proxy");
+                    let (nether, clients) = (&self.nether, &self.clients);
+                    read += self.link.poll(&mut events, &|a| {
+                        clients.contains_key(a)
+                            || nether.as_ref().map(|n| n.in_use(a)).unwrap_or(false)
+                    });
                 }
                 read
             };
@@ -18433,6 +18536,7 @@ impl Server {
                 let _t = timings::scope("Réseau — envoi");
                 self.flush_outboxes();
                 self.local.flush();
+                self.link.flush();
                 if let Some(n) = self.nether.as_mut() {
                     n.flush(&mut events);
                 }
@@ -18478,6 +18582,13 @@ impl Server {
             .collect();
         let leaving = addrs.len();
         for (a, lang) in &addrs {
+            if self.link.has(a) {
+                // Derrière le proxy : pas de déconnexion, le proxy ramène le joueur sur le
+                // serveur de repli (écran vidé d'abord, comme pour un transfert)
+                self.enter_home(a);
+                self.clear_screen(a);
+                continue;
+            }
             self.send(
                 a,
                 bedrock::ID_DISCONNECT,
@@ -18504,6 +18615,7 @@ impl Server {
             std::thread::sleep(Duration::from_millis(400));
         }
         self.local.shutdown();
+        self.link.shutdown();
         if let Some(n) = self.nether.as_mut() {
             n.shutdown();
         }

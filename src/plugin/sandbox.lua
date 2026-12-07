@@ -1452,86 +1452,343 @@ end
 --   local config = server.getConfig({ message = "Bienvenue !", kit = true, diamants = 3 })
 -- Il vit dans plugin_data/<nom>/config.yml. Au premier lancement, le resources/config.yml
 -- du plugin y est copié (avec ses commentaires) ; les valeurs par défaut données ici
--- complètent ce qui manque. Forme reconnue : « clé: valeur » (texte, nombre, true/false, [liste]).
-local function yaml_value(raw)
-  raw = raw:gsub("%s+#.*$", ""):match("^%s*(.-)%s*$")
-  if raw == "true" or raw == "yes" or raw == "on" then return true end
-  if raw == "false" or raw == "no" or raw == "off" then return false end
-  if raw:match("^%-?%d+%.?%d*$") then return tonumber(raw) end
-  local quoted = raw:match('^"(.*)"$') or raw:match("^'(.*)'$")
-  if quoted then return (quoted:gsub('\\"', '"')) end
-  local list = raw:match("^%[(.*)%]$")
-  if list then
-    local out = {}
-    for item in list:gmatch("[^,]+") do
-      if item:match("%S") then out[#out + 1] = yaml_value(item) end
+-- complètent ce qui manque. Formes reconnues : « clé: valeur » (texte, nombre, true/false,
+-- null), sections en retrait, listes « - élément » (éléments simples ou sections), listes
+-- [a, b] et tables {clé: valeur} sur une ligne, imbriquées, textes entre guillemets.
+
+-- (dans un bloc : le préambule est près de la limite de 200 variables locales de Lua)
+do
+-- Coupe le commentaire d'une ligne (« # » en début ou après un blanc, hors guillemets).
+local function yaml_uncomment(line)
+  local quote, i, n = nil, 1, #line
+  while i <= n do
+    local c = s_sub(line, i, i)
+    if quote then
+      if c == "\\" and quote == '"' then i = i + 1
+      elseif c == quote then
+        if quote == "'" and s_sub(line, i + 1, i + 1) == "'" then i = i + 1 else quote = nil end
+      end
+    elseif c == '"' or c == "'" then quote = c
+    elseif c == "#" and (i == 1 or s_find(s_sub(line, i - 1, i - 1), "%s")) then
+      return s_sub(line, 1, i - 1)
     end
-    return out
+    i = i + 1
+  end
+  return line
+end
+
+local yaml_escapes = { n = "\n", t = "\t", r = "\r", ['"'] = '"', ["\\"] = "\\", ["/"] = "/", ["0"] = "\0" }
+local function yaml_unquote(raw)
+  local q = s_sub(raw, 1, 1)
+  if #raw >= 2 and q == '"' and s_sub(raw, -1) == '"' then
+    return (s_gsub(s_sub(raw, 2, -2), "\\(.)", function(c) return yaml_escapes[c] or c end))
+  elseif #raw >= 2 and q == "'" and s_sub(raw, -1) == "'" then
+    return (s_gsub(s_sub(raw, 2, -2), "''", "'"))
+  end
+end
+
+-- Une valeur simple : booléen, nombre, null, texte (entre guillemets ou non).
+local function yaml_scalar(raw)
+  raw = s_match(raw, "^%s*(.-)%s*$")
+  local quoted = yaml_unquote(raw)
+  if quoted then return quoted end
+  local low = s_lower(raw)
+  if low == "true" or low == "yes" or low == "on" then return true end
+  if low == "false" or low == "no" or low == "off" then return false end
+  if raw == "" or raw == "~" or low == "null" then return nil end
+  if s_match(raw, "^[%-+]?%d+%.?%d*$") or s_match(raw, "^[%-+]?%d*%.%d+$") or s_match(raw, "^[%-+]?%d+%.?%d*[eE][%-+]?%d+$") then
+    return tonumber(raw)
   end
   return raw
 end
 
--- Valeur -> texte YAML, pour écrire config.yml.
-local function yaml_text(v)
+-- Liste [a, b] et table {clé: valeur} écrites sur une ligne, imbriquées.
+local function yaml_flow(text, at)
+  local function skip(i) return (s_find(text, "[^%s]", i)) or #text + 1 end
+  local value
+  local function item(i, stop)
+    i = skip(i)
+    local c = s_sub(text, i, i)
+    if c == "[" or c == "{" then return value(i) end
+    if c == '"' or c == "'" then
+      local j = i + 1
+      while j <= #text do
+        local d = s_sub(text, j, j)
+        if d == "\\" and c == '"' then j = j + 1
+        elseif d == c then
+          if c == "'" and s_sub(text, j + 1, j + 1) == "'" then j = j + 1 else break end
+        end
+        j = j + 1
+      end
+      return yaml_unquote(s_sub(text, i, j)), j + 1
+    end
+    local j = s_find(text, stop, i) or #text + 1
+    return yaml_scalar(s_sub(text, i, j - 1)), j
+  end
+  value = function(i)
+    i = skip(i)
+    local open = s_sub(text, i, i)
+    local out = {}
+    i = skip(i + 1)
+    if open == "[" then
+      while i <= #text and s_sub(text, i, i) ~= "]" do
+        local v
+        v, i = item(i, "[,%]]")
+        if v ~= nil then out[#out + 1] = v end
+        i = skip(i)
+        if s_sub(text, i, i) == "," then i = skip(i + 1) end
+      end
+    else
+      while i <= #text and s_sub(text, i, i) ~= "}" do
+        local key
+        key, i = item(i, "[:,}]")
+        i = skip(i)
+        local v
+        if s_sub(text, i, i) == ":" then v, i = item(i + 1, "[,}]") end
+        if key ~= nil then out[tostring(key)] = v end
+        i = skip(i)
+        if s_sub(text, i, i) == "," then i = skip(i + 1) end
+      end
+    end
+    return out, i + 1
+  end
+  return (value(at or 1))
+end
+
+local function yaml_inline(raw)
+  raw = s_match(raw, "^%s*(.-)%s*$")
+  local c = s_sub(raw, 1, 1)
+  if c == "[" or c == "{" then return yaml_flow(raw) end
+  return yaml_scalar(raw)
+end
+
+-- « clé: reste » : la clé (entre guillemets ou non) et le reste, ou nil si ce n'en est pas une.
+local function yaml_key(content)
+  local q = s_sub(content, 1, 1)
+  if q == '"' or q == "'" then
+    local close = s_find(content, q .. "%s*:%f[%s%z]", 2)
+    if close then
+      local key = yaml_unquote(s_sub(content, 1, close))
+      local rest = s_match(content, "^%s*:(.*)$", close + 1)
+      return key, rest
+    end
+    return nil
+  end
+  if q == "[" or q == "{" or q == "-" and s_find(content, "^%-%s") then return nil end
+  local key, rest = s_match(content, "^(.-)%s*:%s+(.*)$")
+  if not key then key = s_match(content, "^(.-)%s*:$") rest = "" end
+  if key and key ~= "" then return key, rest end
+end
+
+-- Valeur -> texte YAML, pour écrire config.yml : une valeur simple ou une liste de valeurs
+-- simples tiennent sur la ligne de la clé ; une section ou une liste de sections s'écrit en
+-- lignes en retrait, que yaml_parse relit à l'identique.
+local function yaml_is_list(t)
+  local n = #t
+  for k in pairs(t) do
+    if m_type(k) ~= "integer" or k < 1 or k > n then return false end
+  end
+  return true
+end
+-- Lit le texte YAML (le sous-ensemble courant des config.yml) : rend une table.
+local function yaml_parse(text)
+  local lines = {}
+  for line in s_gmatch(text, "[^\r\n]+") do
+    local stripped = yaml_uncomment(line)
+    if s_find(stripped, "%S") and not s_find(stripped, "^%-%-%-") and not s_find(stripped, "^%.%.%.") then
+      local indent, content = s_match(stripped, "^(%s*)(.-)%s*$")
+      lines[#lines + 1] = { #indent, content }
+    end
+  end
+  -- Une liste ou une table sur une ligne peut continuer sur les lignes suivantes
+  local function balance(s)
+    local depth, quote = 0, nil
+    for i = 1, #s do
+      local c = s_sub(s, i, i)
+      if quote then if c == quote then quote = nil end
+      elseif c == '"' or c == "'" then quote = c
+      elseif c == "[" or c == "{" then depth = depth + 1
+      elseif c == "]" or c == "}" then depth = depth - 1 end
+    end
+    return depth
+  end
+  local function inline(raw, i)
+    local c = s_sub(raw, 1, 1)
+    if (c == "[" or c == "{") and balance(raw) > 0 then
+      while lines[i + 1] and balance(raw) > 0 do
+        i = i + 1
+        raw = raw .. " " .. lines[i][2]
+      end
+    end
+    return yaml_inline(raw), i
+  end
+
+  local block
+  -- Ce qui suit « clé: » ou « - » sans valeur : un bloc plus en retrait (ou une liste « - »
+  -- au même retrait que la clé, comme l'écrivent beaucoup d'outils).
+  local function child(i, indent, allow_same)
+    local nxt = lines[i + 1]
+    if nxt and (nxt[1] > indent or allow_same and nxt[1] == indent and s_find(nxt[2], "^%-%f[%s%z]")) then
+      return block(i + 1, nxt[1])
+    end
+    return nil, i + 1
+  end
+  block = function(i, indent)
+    local first = lines[i][2]
+    if s_find(first, "^%-%f[%s%z]") then
+      local out = {}
+      while lines[i] and lines[i][1] == indent and s_find(lines[i][2], "^%-%f[%s%z]") do
+        local content = lines[i][2]
+        local rest = s_match(content, "^%-%s*(.*)$")
+        local v
+        if rest == "" then
+          v, i = child(i, indent, false)
+        elseif yaml_key(rest) then
+          -- « - clé: valeur » : une section dont la première clé est sur la ligne du tiret
+          local at = indent + (#content - #rest)
+          lines[i] = { at, rest }
+          v, i = block(i, at)
+        elseif s_find(rest, "^%-%f[%s%z]") then
+          local at = indent + (#content - #rest)
+          lines[i] = { at, rest }
+          v, i = block(i, at)
+        else
+          v, i = inline(rest, i)
+          i = i + 1
+        end
+        if v ~= nil then out[#out + 1] = v end
+      end
+      return out, i
+    end
+    local out = {}
+    while lines[i] and lines[i][1] == indent and not s_find(lines[i][2], "^%-%f[%s%z]") do
+      local key, rest = yaml_key(lines[i][2])
+      if not key then
+        i = i + 1 -- ligne illisible : ignorée
+      elseif rest == "" then
+        out[key], i = child(i, indent, true)
+      else
+        out[key], i = inline(rest, i)
+        i = i + 1
+      end
+      -- Lignes plus en retrait sous une valeur simple : ignorées
+      while lines[i] and lines[i][1] > indent do i = i + 1 end
+    end
+    return out, i
+  end
+
+  -- Le haut du fichier ; un bloc décalé (retrait de travers) est lu et fusionné aussi
+  local out, i = {}, 1
+  while lines[i] do
+    local part
+    part, i = block(i, lines[i][1])
+    if type(part) == "table" and not (#part > 0 and yaml_is_list(part)) then
+      for k, v in pairs(part) do out[k] = v end
+    end
+  end
+  return out
+end
+
+local function yaml_simple(v)
   local t = type(v)
   if t == "boolean" or t == "number" then return tostring(v) end
-  if t == "table" then
-    local parts = {}
-    for i, x in ipairs(v) do parts[i] = yaml_text(x) end
-    return "[" .. table.concat(parts, ", ") .. "]"
+  return '"' .. s_gsub(s_gsub(s_gsub(tostring(v), "\\", "\\\\"), '"', '\\"'), "\n", "\\n") .. '"'
+end
+local function yaml_keyname(k)
+  k = tostring(k)
+  if s_find(k, "^[%w_][%w_%-%.]*$") then return k end
+  return yaml_simple(k)
+end
+local function yaml_sorted(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  return keys
+end
+local function yaml_flat(t)
+  for _, v in pairs(t) do if type(v) == "table" then return false end end
+  return true
+end
+local yaml_lines
+-- Lignes de `v` en retrait `pad`, sous une clé (rend nil si `v` tient sur la ligne de la clé)
+yaml_lines = function(v, pad, out)
+  if yaml_is_list(v) then
+    for _, x in ipairs(v) do
+      if type(x) ~= "table" then
+        out[#out + 1] = pad .. "- " .. yaml_simple(x)
+      elseif next(x) == nil then
+        out[#out + 1] = pad .. "- []"
+      elseif yaml_is_list(x) and yaml_flat(x) then
+        local parts = {}
+        for i, y in ipairs(x) do parts[i] = yaml_simple(y) end
+        out[#out + 1] = pad .. "- [" .. table.concat(parts, ", ") .. "]"
+      else
+        local inner = {}
+        yaml_lines(x, pad .. "  ", inner)
+        -- la première ligne de la section va sur la ligne du tiret
+        inner[1] = pad .. "- " .. s_sub(inner[1], #pad + 3)
+        for _, l in ipairs(inner) do out[#out + 1] = l end
+      end
+    end
+  else
+    for _, k in ipairs(yaml_sorted(v)) do
+      local x = v[k]
+      local head = pad .. yaml_keyname(k) .. ":"
+      if type(x) ~= "table" then
+        out[#out + 1] = head .. " " .. yaml_simple(x)
+      elseif next(x) == nil then
+        out[#out + 1] = head .. " []"
+      elseif yaml_is_list(x) and yaml_flat(x) then
+        local parts = {}
+        for i, y in ipairs(x) do parts[i] = yaml_simple(y) end
+        out[#out + 1] = head .. " [" .. table.concat(parts, ", ") .. "]"
+      else
+        out[#out + 1] = head
+        yaml_lines(x, pad .. "  ", out)
+      end
+    end
   end
-  return '"' .. tostring(v):gsub('"', '\\"') .. '"'
+  return out
+end
+
+-- Complète `values` avec ce qui manque dans `defaults`, sections comprises
+local function yaml_fill(values, defaults)
+  for k, v in pairs(defaults) do
+    if values[k] == nil then
+      values[k] = v
+    elseif type(values[k]) == "table" and type(v) == "table" and not yaml_is_list(v) then
+      yaml_fill(values[k], v)
+    end
+  end
 end
 
 -- Lit config.yml et complète le fichier avec les réglages qui y manquent.
 function server.getConfig(defaults)
   defaults = defaults or {}
   if type(defaults) ~= "table" then error("server.getConfig(valeurs par défaut) : une table est attendue", 2) end
-  local values, order = {}, {}
   server.saveDefaultConfig()
   local text = server.read("config.yml")
+  local values = {}
   if text then
-    -- Les lignes « clé: valeur » ; une clé sans valeur suivie de lignes en retrait ouvre une
-    -- section, rendue comme une table (prix: puis « pain: 3 » en retrait → values.prix.pain)
-    local lines = {}
-    for line in text:gmatch("[^\r\n]+") do
-      local indent, key, raw = line:match("^(%s*)([%w_%-%.]+)%s*:%s*(.-)%s*$")
-      if key and not line:match("^%s*#") then lines[#lines + 1] = { #indent, key, raw } end
-    end
-    local stack = { { -1, values } }
-    for i, line in ipairs(lines) do
-      local indent, key, raw = line[1], line[2], line[3]
-      while #stack > 1 and stack[#stack][1] >= indent do stack[#stack] = nil end
-      local parent = stack[#stack][2]
-      local next_line = lines[i + 1]
-      if raw == "" and next_line and next_line[1] > indent then
-        local section = {}
-        parent[key] = section
-        stack[#stack + 1] = { indent, section }
-      elseif #stack == 1 or indent > stack[#stack][1] then
-        parent[key] = yaml_value(raw)
-      end
-      if parent == values then order[#order + 1] = key end
-    end
+    local ok, parsed = pcall(yaml_parse, text)
+    if ok then values = parsed else server.warn("config.yml est mal écrit (" .. tostring(parsed) .. ") : valeurs par défaut utilisées") end
   end
   -- Réglages manquants : ajoutés au fichier avec leur valeur par défaut
   local missing = {}
   for key, value in pairs(defaults) do
-    if values[key] == nil then
-      values[key] = value
-      missing[#missing + 1] = key
-    end
+    if values[key] == nil then missing[key] = value end
   end
-  if #missing > 0 then
-    table.sort(missing)
+  yaml_fill(values, defaults)
+  if next(missing) then
     local add = {}
     if not text then add[1] = "# Réglages du plugin : modifiez les valeurs, puis tapez « reload » dans la console." end
-    for _, key in ipairs(missing) do add[#add + 1] = key .. ": " .. yaml_text(defaults[key]) end
+    yaml_lines(missing, "", add)
     local body = table.concat(add, "\n") .. "\n"
-    if text and text ~= "" and text:sub(-1) ~= "\n" then body = "\n" .. body end
+    if text and text ~= "" and s_sub(text, -1) ~= "\n" then body = "\n" .. body end
     server.append("config.yml", body)
   end
   return values
+end
 end
 
 -- Distance de Levenshtein, pour proposer l'événement au nom le plus proche.
@@ -1711,6 +1968,7 @@ local EVENTS = {
   CreatureSpawnEvent = { cancellable = true, fields = { { "entity", "creature" } } },
   CreatureDamageEvent = { cancellable = true, fields = { { "entity", "creature" }, { "damage", "number", true }, { "cause", "string" }, { "damager", "player" } } },
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
+  CreatureInteractEvent = { cancellable = true, fields = { { "entity", "creature" }, { "player", "player" }, { "item", "item" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
   ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true }, { "world", "string" } } },
   -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
@@ -1990,6 +2248,20 @@ function Creature:rideOn(player, seat)
   end
   modify("mob-act", string.format("%d", self.id), "perch", value)
 end
+-- Créature immobile : creature:setStatic(true) lui retire IA, gravité et recul (PNJ, coffre,
+-- décor) ; elle ne bouge plus que par teleport. creature:setStatic(false) lui rend sa vie.
+function Creature:setStatic(fixed)
+  modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
+end
+function Creature:isStatic() return self.static == true end
+-- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
+-- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
+-- CreatureInteractEvent. creature:setInteractText("") le retire.
+function Creature:setInteractText(text)
+  if type(text) ~= "string" then error("creature:setInteractText(texte)", 2) end
+  modify("mob-act", string.format("%d", self.id), "interact", (text:gsub("[%c]", " ")))
+end
+function Creature:getInteractText() return self.interact or "" end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
   modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r\n]", " ")))

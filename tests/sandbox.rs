@@ -832,6 +832,62 @@ end)
     );
 }
 
+/// config.yml : listes en lignes, tables {…}, sections dans des listes, et tables par défaut
+/// écrites lisiblement puis relues à l'identique.
+#[test]
+fn config_reads_lists_and_tables() {
+    let code = r#"
+local c = server.getConfig({
+  coffres = { { nom = "commun", objets = { "pain", "pomme" } }, { nom = "rare", poids = 2 } },
+  prix = { pain = 3 },
+  section = { a = 1, b = 2 },
+})
+local function dump(v)
+  if type(v) ~= "table" then return tostring(v) end
+  local ks = {} for k in pairs(v) do ks[#ks + 1] = k end
+  table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+  local o = {} for _, k in ipairs(ks) do o[#o + 1] = tostring(k) .. "=" .. dump(v[k]) end
+  return "{" .. table.concat(o, ",") .. "}"
+end
+server.setMotd(dump(c))
+"#;
+    let d = dir("config-listes");
+    write_plugin(&d, "essai", code);
+    let data = data_of(&d).join("essai");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("config.yml"),
+        "mondes:\n  - lobby\n  - \"pvp: box\" # commentaire\nautres:\n- a\n- b\nflow: {x: 1, y: [2, {z: \"t # u\"}]}\nsection:\n  a: 5\n",
+    )
+    .unwrap();
+    let mut m = PluginManager::new(&d);
+    if !m.available() {
+        return;
+    }
+    m.set_sandbox(true, "", 16);
+    m.load_all(&Info::default(), &[]);
+    let said: Vec<String> = m
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None })
+        .collect();
+    let expected = "{autres={1=a,2=b},coffres={1={nom=commun,objets={1=pain,2=pomme}},2={nom=rare,poids=2}},flow={x=1,y={1=2,2={z=t # u}}},mondes={1=lobby,2=pvp: box},prix={pain=3},section={a=5,b=2}}";
+    assert_eq!(said, vec![expected.to_string()]);
+    let yml = std::fs::read_to_string(data.join("config.yml")).unwrap();
+    assert!(
+        yml.contains("coffres:\n  - nom: \"commun\"\n    objets: [\"pain\", \"pomme\"]\n  - nom: \"rare\"\n    poids: 2\nprix:\n  pain: 3\n"),
+        "{}",
+        yml
+    );
+    // Relu par un second chargement : mêmes valeurs, rien d'ajouté
+    let mut m2 = PluginManager::new(&d);
+    m2.set_sandbox(true, "", 16);
+    m2.load_all(&Info::default(), &[]);
+    assert!(m2.take_actions().contains(&Action::SetMotd(expected.into())));
+    assert_eq!(std::fs::read_to_string(data.join("config.yml")).unwrap(), yml);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Les exemples du guide du débutant (docs/exemples) se chargent et font ce qu'ils disent.
 #[test]
 fn beginner_examples_work() {

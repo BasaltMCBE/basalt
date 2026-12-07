@@ -598,7 +598,7 @@ function Form:send(joueur) end
 ---| "SignChangeEvent" | "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
 ---| "PlayerRespawnEvent" | "PlayerDropItemEvent" | "EntityItemPickupEvent" | "PlayerGameModeChangeEvent"
 ---| "ProjectileHitEvent" | "ExplosionEvent"
----| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
+---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "CreatureInteractEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
 ---| "CommandBlockExecuteEvent" | "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
@@ -1049,6 +1049,23 @@ function server.setNpcSkin(pnj, nom, options) end
 ---@param joueur Player|string|nil
 ---@param place? { x: number, y: number, z: number } comptée depuis les yeux du joueur
 function Creature:rideOn(joueur, place) end
+
+--- `true` : créature immobile, sans IA, gravité ni recul (PNJ, coffre, décor). Elle ne bouge
+--- plus que par `teleport`. `false` lui rend sa vie.
+---@param immobile boolean
+function Creature:setStatic(immobile) end
+
+--- Vrai si la créature est immobile (`setStatic`).
+---@return boolean
+function Creature:isStatic() end
+
+--- Bouton d'interaction montré au joueur qui vise la créature (mobile, manette) ; au clavier,
+--- c'est le clic droit. Déclenche `CreatureInteractEvent`. `""` le retire.
+---@param texte string
+function Creature:setInteractText(texte) end
+
+---@return string
+function Creature:getInteractText() end
 
 --- `false` : la créature n'est jamais enregistrée dans le monde (familier, cosmétique).
 ---@param garder boolean

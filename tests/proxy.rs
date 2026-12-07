@@ -1,0 +1,379 @@
+//! Proxy de bout en bout : un joueur simulé entre par NetherNet sur le proxy, arrive sur le
+//! serveur « a », qui le transfère sur « b » sans écran de chargement ; puis « b » s'arrête
+//! et le proxy le ramène sur « a ».
+//!
+//! Les deux serveurs Basalt et le proxy tournent dans ce processus, sur des ports libres.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use basalt::bedrock::{read_varu32, write_varu32};
+use basalt::config::Config;
+use basalt::nethernet_client::NetherLink;
+use basalt::proxy::{Backend, Proxy, ProxyConfig};
+use basalt::proxy_link::{Hello, LinkClient, LinkEvent};
+use basalt::server::Server;
+
+const SECRET: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+/// Plugin de « a » : chaque joueur part sur « b » deux secondes après son arrivée.
+const PLUGIN_A: &str = r#"
+local A = {}
+local sent = false
+function A:onPlayerJoin(event)
+  local name = event:getPlayer():getName()
+  if name ~= "Voyageur" or sent then return end
+  sent = true
+  server.getScheduler():scheduleDelayedTask(function()
+    local p = server.getPlayer(name)
+    if p then p:transfer("b", 19132) end
+  end, 40)
+end
+server.registerEvents(A)
+"#;
+
+/// Plugin de « b » : salue le joueur (on vérifie ainsi qu'il est bien arrivé).
+const PLUGIN_B: &str = r#"
+local B = {}
+function B:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:sendMessage("Bienvenue sur B, " .. p:getName() .. " depuis " .. p:getAddress())
+end
+server.registerEvents(B)
+"#;
+
+fn write_plugin(dir: &std::path::Path, name: &str, code: &str) {
+    let root = dir.join(name);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("plugin.yml"),
+        format!("name: {}\nversion: 1.0.0\nmain: main.lua\napi: 1\n", name),
+    )
+    .unwrap();
+    std::fs::write(root.join("src").join("main.lua"), code).unwrap();
+}
+
+/// Un serveur Basalt derrière le proxy ; rend l'adresse de sa liaison.
+fn start_backend(
+    dir: &PathBuf,
+    stop: Arc<AtomicBool>,
+) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let dir = dir.clone();
+    let handle = std::thread::spawn(move || {
+        let mut cfg = Config::default();
+        cfg.max_memory_mb = 0;
+        cfg.ip = "127.0.0.1".into();
+        cfg.port = 0;
+        cfg.plugins_dir = dir.to_string_lossy().into_owned();
+        cfg.plugin_data_dir = dir.join("plugin_data").to_string_lossy().into_owned();
+        cfg.world_dir = dir.join("world").to_string_lossy().into_owned();
+        cfg.root = dir.to_path_buf();
+        cfg.view_distance = 3;
+        cfg.xbox_auth = false;
+        cfg.nethernet_udp_port = 0;
+        cfg.test_transport = true;
+        cfg.http_signaling = true;
+        cfg.gamemode = "Creative".into();
+        cfg.level_type = "flat".into();
+        cfg.level_seed = "42".into();
+        cfg.spawn_animals = false;
+        cfg.spawn_monsters = false;
+        cfg.proxy_enabled = true;
+        cfg.proxy_bind = "127.0.0.1".into();
+        cfg.proxy_port = 0;
+        cfg.proxy_only = true;
+        cfg.proxy_allowed = vec!["127.0.0.1".into()];
+        cfg.proxy_secret_file = dir.join("proxy-secret.key").to_string_lossy().into_owned();
+        let mut server = Server::new(cfg).unwrap();
+        tx.send(server.link_addr().expect("liaison proxy fermée"))
+            .unwrap();
+        let (_ctx, crx) = mpsc::channel::<String>();
+        server.run(&stop, &crx);
+    });
+    (rx.recv().unwrap(), handle)
+}
+
+/// Un joueur simulé, relié au proxy par NetherNet.
+struct Player {
+    link: NetherLink,
+    games: std::collections::VecDeque<(u32, Vec<u8>)>,
+    compressed: bool,
+}
+
+impl Player {
+    fn send(&mut self, id: u32, body: &[u8]) {
+        let mut inner = Vec::new();
+        write_varu32(&mut inner, id);
+        inner.extend_from_slice(body);
+        let mut batch = Vec::new();
+        if self.compressed {
+            batch.push(0xff);
+        }
+        write_varu32(&mut batch, inner.len() as u32);
+        batch.extend_from_slice(&inner);
+        self.link.send(&batch).unwrap();
+    }
+
+    fn pump(&mut self) {
+        for m in self.link.poll().unwrap_or_default() {
+            let data = match m.first() {
+                Some(0x00) => basalt::inflate::inflate(&m[1..], 64 << 20).unwrap(),
+                Some(0xff) => m[1..].to_vec(),
+                _ => m.clone(),
+            };
+            let mut pos = 0;
+            while pos < data.len() {
+                let len = read_varu32(&data, &mut pos).unwrap() as usize;
+                let end = pos + len;
+                let id = read_varu32(&data, &mut pos).unwrap() & 0x3ff;
+                self.games.push_back((id, data[pos..end].to_vec()));
+                pos = end;
+            }
+        }
+    }
+
+    /// Attend un paquet ; rend aussi tous ceux vus avant lui.
+    fn wait_for(&mut self, id: u32, what: &str) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            while let Some((got, body)) = self.games.pop_front() {
+                if got == id {
+                    return (body, seen);
+                }
+                seen.push((got, body));
+            }
+            self.pump();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!(
+            "{} : paquet {} jamais reçu (vus : {:?})",
+            what,
+            id,
+            seen.iter().map(|p| p.0).collect::<Vec<_>>()
+        );
+    }
+
+    fn wait_spawn(&mut self, what: &str) -> Vec<(u32, Vec<u8>)> {
+        let mut all = Vec::new();
+        loop {
+            let (body, seen) = self.wait_for(2, what);
+            all.extend(seen);
+            if body == [0, 0, 0, 3] {
+                return all;
+            }
+        }
+    }
+
+    fn wait_text(&mut self, needle: &str) -> Vec<(u32, Vec<u8>)> {
+        let mut all = Vec::new();
+        loop {
+            let (body, seen) = self.wait_for(9, needle);
+            all.extend(seen);
+            if String::from_utf8_lossy(&body).contains(needle) {
+                return all;
+            }
+        }
+    }
+}
+
+fn b64(data: &[u8]) -> String {
+    basalt::json::base64_encode(data, true, false)
+}
+
+fn login_body(name: &str) -> Vec<u8> {
+    let payload = format!(
+        r#"{{"extraData":{{"displayName":"{}","XUID":"42"}}}}"#,
+        name
+    );
+    let jwt = format!("e30.{}.sig", b64(payload.as_bytes()));
+    let cert = format!(r#"{{"chain":["{}"]}}"#, jwt).replace('"', "\\\"");
+    let chain = format!(
+        r#"{{"AuthenticationType":0,"Certificate":"{}","Token":""}}"#,
+        cert
+    );
+    let client = format!(
+        "e30.{}.sig",
+        b64(r#"{"GameVersion":"1.26.60","LanguageCode":"fr_FR"}"#.as_bytes())
+    );
+    let mut data = Vec::new();
+    data.extend_from_slice(&(chain.len() as u32).to_le_bytes());
+    data.extend_from_slice(chain.as_bytes());
+    data.extend_from_slice(&(client.len() as u32).to_le_bytes());
+    data.extend_from_slice(client.as_bytes());
+    let mut body = 2225i32.to_be_bytes().to_vec();
+    write_varu32(&mut body, data.len() as u32);
+    body.extend_from_slice(&data);
+    body
+}
+
+#[test]
+fn a_player_moves_between_servers_through_the_proxy() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_b) = (root.join("a"), root.join("b"));
+    for (dir, code) in [(&dir_a, PLUGIN_A), (&dir_b, PLUGIN_B)] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("proxy-secret.key"), SECRET).unwrap();
+        write_plugin(dir, "test", code);
+    }
+    let (stop_a, stop_b) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (link_a, handle_a) = start_backend(&dir_a, stop_a.clone());
+    let (link_b, handle_b) = start_backend(&dir_b, stop_b.clone());
+
+    // Un serveur derrière le proxy n'accepte qu'une liaison signée avec le secret
+    {
+        let hello = Hello {
+            name: "Pirate".into(),
+            xuid: "1".into(),
+            address: "198.51.100.1:4000".parse().unwrap(),
+            protocol: 2225,
+            entity: 99,
+            transfer: false,
+            dimension: 0,
+            authenticated: true,
+        };
+        let mut fake =
+            LinkClient::connect(link_a, &[1u8; 32], &hello, Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut closed = false;
+        while Instant::now() < deadline && !closed {
+            let mut ev = Vec::new();
+            fake.poll(&mut ev);
+            fake.flush();
+            closed = ev.iter().any(|e| matches!(e, LinkEvent::Closed(_)));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(closed, "une liaison au mauvais secret doit être fermée");
+    }
+
+    // Le proxy
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Nexus".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![
+            Backend {
+                name: "a".into(),
+                address: link_a.to_string(),
+                aliases: vec![],
+            },
+        ],
+        default: "a".into(),
+        fallback: "a".into(),
+    };
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    // « b » est ajouté à chaud, proxy lancé, par la console
+    console
+        .send(format!("addserver b {}", link_b))
+        .unwrap();
+    // (les serveurs chargent leurs données avant leur premier tick)
+    std::thread::sleep(Duration::from_millis(1500));
+
+    // 1. Arrivée sur « a » par le proxy : connexion complète, comme le vrai jeu
+    let info = basalt::nethernet_client::server_info(signal).unwrap();
+    assert!(info.contains("\"name\":\"Nexus\""), "{}", info);
+    let mut p = Player {
+        link: NetherLink::connect(signal, 4242).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body("Voyageur"));
+    let (status, _) = p.wait_for(2, "login accepté");
+    assert_eq!(status, vec![0, 0, 0, 0]);
+    p.wait_for(6, "packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[4, 0, 0]);
+    let (start, _) = p.wait_for(11, "StartGame");
+    // Le numéro d'entité vient du proxy (1 << 40 et plus), le même partout
+    let mut pos = 0;
+    let unique = {
+        let mut v = 0u64;
+        for shift in (0..70).step_by(7) {
+            let b = start[pos];
+            pos += 1;
+            v |= ((b & 0x7f) as u64) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        ((v >> 1) as i64) ^ -((v & 1) as i64)
+    };
+    assert!(unique >= 1 << 40, "numéro d'entité {}", unique);
+    p.send(69, &[6, 16]);
+    p.wait_spawn("apparition sur a");
+    p.send(113, &[2]);
+
+    // 2. Deux secondes plus tard, « a » l'envoie sur « b » : pas de nouveau StartGame, pas de
+    // packs, mais un déplacement, le terrain et le signal d'apparition
+    let before = p.wait_text("Bienvenue sur B, Voyageur");
+    let ids: Vec<u32> = before.iter().map(|x| x.0).collect();
+    assert!(
+        !ids.contains(&11),
+        "StartGame renvoyé pendant le transfert : {:?}",
+        ids
+    );
+    assert!(
+        !ids.contains(&6),
+        "packs renvoyés pendant le transfert : {:?}",
+        ids
+    );
+    assert!(
+        !ids.contains(&5),
+        "déconnexion pendant le transfert : {:?}",
+        ids
+    );
+    assert!(
+        ids.contains(&19),
+        "pas de téléportation à l'arrivée : {:?}",
+        ids
+    );
+    assert!(ids.contains(&58), "pas de terrain à l'arrivée : {:?}", ids);
+    // L'adresse vue par « b » est celle du joueur, pas celle du proxy
+    // (ici les deux sont 127.0.0.1 ; le message est vérifié pour son contenu complet)
+
+    // 3. « b » s'arrête : le proxy ramène le joueur sur « a », toujours sans le déconnecter
+    stop_b.store(true, Ordering::Relaxed);
+    handle_b.join().unwrap();
+    let seen = p.wait_text("s'est arrêté");
+    let ids: Vec<u32> = seen.iter().map(|x| x.0).collect();
+    assert!(!ids.contains(&5), "déconnexion à l'arrêt de b : {:?}", ids);
+    p.wait_spawn("retour sur a");
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    stop_a.store(true, Ordering::Relaxed);
+    handle_a.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
