@@ -49,6 +49,7 @@ pub(super) const EFFECTS: [(i32, &str); 37] = [
 ];
 
 pub(super) const SPEED: i32 = 1;
+pub(super) const JUMP_BOOST: i32 = 8;
 pub(super) const SLOWNESS: i32 = 2;
 pub(super) const MINING_FATIGUE: i32 = 4;
 pub(super) const STRENGTH: i32 = 5;

@@ -152,6 +152,18 @@ pub fn update_movement(runtime_id: u64, value: f32) -> Vec<u8> {
 /// `op` : un opérateur reçoit les permissions d'opérateur et le niveau de commandes
 /// correspondant ; le jeu affiche alors le « / » et propose les commandes (issue #4).
 pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool) -> Vec<u8> {
+    update_abilities_fly(unique_id, mode, op, false, false)
+}
+
+/// Capacités, avec le vol permis par un plugin en survie ou en aventure (`fly`), et l'état
+/// « en vol » (`flying`) à garder.
+pub fn update_abilities_fly(
+    unique_id: i64,
+    mode: crate::player::GameMode,
+    op: bool,
+    fly: bool,
+    flying: bool,
+) -> Vec<u8> {
     use crate::player::GameMode;
     let mut w = W::default();
     w.0.extend_from_slice(&unique_id.to_le_bytes());
@@ -169,6 +181,11 @@ pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool)
         GameMode::Creative => 0x3f | speeds | (1 << 8) | (1 << 10) | (1 << 11),
         GameMode::Adventure => (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | speeds,
         GameMode::Spectator => speeds | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 17),
+    };
+    let values = if fly && matches!(mode, GameMode::Survival | GameMode::Adventure) {
+        values | (1 << 10) | if flying { 1 << 9 } else { 0 }
+    } else {
+        values
     };
     w.u32(values);
     w.f32(0.05); // vitesse de vol

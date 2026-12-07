@@ -468,8 +468,10 @@ pub struct PlayerSnap {
     pub vanished: bool,
     /// En selle ou dans un bateau
     pub riding: bool,
-    /// En vol (créatif, spectateur), et les pieds sur un bloc
+    /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
     pub flying: bool,
+    /// Vol permis par un plugin en survie ou en aventure (`joueur:setAllowFlight`)
+    pub allow_flight: bool,
     pub on_ground: bool,
     /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
     pub parts_ok: bool,
@@ -1779,10 +1781,11 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "hidden" => text(&p.hidden.join("\n")),
-        "riding" | "flying" | "on_ground" | "parts_ok" => {
+        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
                 "flying" => p.flying,
+                "allow_flight" => p.allow_flight,
                 "on_ground" => p.on_ground,
                 _ => p.parts_ok,
             };
@@ -1829,6 +1832,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             _ => return bad_call(c, "joueur:setOp(true ou false)"),
         },
         k if k.starts_with("perm:") && k.len() > 5 && k.len() <= 69 => flag,
+        "allow_flight" => match flag {
+            LVal::Bool(_) => flag,
+            _ => return bad_call(c, "joueur:setAllowFlight(true ou false)"),
+        },
         "display" | "tag" | "effect" | "menu" | "world" => match arg_str(c, l, 3) {
             Some(s) => LVal::Str(s),
             None => return bad_call(c, "un texte est attendu"),
@@ -1862,6 +1869,12 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             ("xp_progress", LVal::Num(v)) => p.xp_progress = *v as f32,
             ("gamemode", LVal::Num(v)) => p.gamemode = *v as i32,
             ("op", LVal::Bool(b)) => p.op = *b,
+            ("allow_flight", LVal::Bool(b)) => {
+                p.allow_flight = *b;
+                if !*b {
+                    p.flying = false;
+                }
+            }
             (k, v) if k.starts_with("perm:") => {
                 let node = &k[5..];
                 p.perms.retain(|(n, _)| n != node);

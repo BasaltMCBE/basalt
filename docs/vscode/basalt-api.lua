@@ -1075,6 +1075,14 @@ function Creature:setPersistent(garder) end
 ---@return boolean
 function Player:isRiding() end
 
+--- Vol permis en survie ou en aventure : double saut pour s'envoler, pas de dégâts de chute
+--- en vol, et le contrôle du vol (`players.fly-check`) le laisse tranquille.
+---@param permis boolean
+function Player:setAllowFlight(permis) end
+
+---@return boolean
+function Player:getAllowFlight() end
+
 --- Ajoute au skin du joueur la pièce resources/parts/<nom>.png et <nom>.geo.json.
 ---@param nom string
 function Player:addSkinPart(nom) end

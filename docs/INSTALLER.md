@@ -362,8 +362,8 @@ décalés de deux espaces. Les plus utiles :
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |
-| `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison (à l'essai) | `false` |
-| `players` | `wall-check` | replace un joueur qui entre dans un bloc plein (à l'essai) | `false` |
+| `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison ; tient compte de la lévitation, de la chute lente, des élytres, du saut amélioré, des rebonds (slime, lit), des poussées du serveur et du vol permis par un plugin. Les plugins le savent par `PlayerCheatEvent` (`fly`) | `false` |
+| `players` | `wall-check` | replace un joueur qui entre dans un bloc plein ; les plugins le savent par `PlayerCheatEvent` (`wall`) | `false` |
 | `players` | `join-at-spawn` | chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu de l'endroit où le joueur s'était arrêté ; le point se règle avec `/setworldspawn` | `false` |
 | `players` | `max-speed` | vitesse au sol acceptée en survie, en blocs par seconde (rapidité, glace, nage et élans donnés par le serveur comptés en plus) | `10` |
 | `players` | `knockback`, `knockback-vertical`, `hit-delay` | recul d'un coup entre joueurs (poussée et hauteur) et ticks d'invulnérabilité après un coup (moins pour un PvP en combo) | `0.4`, `0.4`, `10` |

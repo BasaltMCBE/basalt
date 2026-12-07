@@ -9823,3 +9823,119 @@ server.registerEvents(L)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Vol et murs : les plugins apprennent ce qu'ont vu les contrôles (`PlayerCheatEvent`
+/// « fly », « wall »), et un joueur à qui un plugin permet de voler (`setAllowFlight`) peut
+/// tenir en l'air en survie sans être ramené au sol.
+#[test]
+fn movement_checks_tell_plugins_and_respect_allowed_flight() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-vol-permis-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(dir.join("controle-vol"), "").unwrap();
+    std::fs::write(dir.join("controle-murs"), "").unwrap();
+    write_plugin(
+        &dir,
+        "garde",
+        r#"
+local L = {}
+function L:onPlayerCheat(event)
+  event:getPlayer():sendMessage("triche:" .. event:getCheck())
+end
+server.registerEvents(L)
+server.command("vol", function(args, p)
+  p:setAllowFlight(args[1] == "oui")
+  p:sendMessage("vol permis:" .. tostring(p:getAllowFlight()))
+end)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let text_seen = |c: &mut Client, needle: &str| {
+        for _ in 0..4000 {
+            let (id, body) = c.recv_game(true);
+            if id == 9 && body.windows(needle.len()).any(|w| w == needle.as_bytes()) {
+                return true;
+            }
+        }
+        false
+    };
+    command(&mut steve, "/gamemode survival");
+    std::thread::sleep(Duration::from_millis(300));
+    let ground = -58.38f32;
+    let pause = || std::thread::sleep(Duration::from_millis(12));
+    let hover = |c: &mut Client| {
+        let mut y = ground;
+        while y < ground + 8.0 {
+            y += 0.4;
+            c.move_to(0.5, y, 0.5);
+            pause();
+        }
+        for _ in 0..40 {
+            c.move_to(0.5, y, 0.5);
+            pause();
+        }
+        y
+    };
+    // 1. Sans permission : ramené au sol, et le plugin l'apprend (un saut d'abord : le
+    // dernier endroit où il avait pied est connu)
+    for h in [0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0] {
+        steve.move_to(0.5, ground + h, 0.5);
+        pause();
+    }
+    hover(&mut steve);
+    assert!(text_seen(&mut steve, "triche:fly"), "PlayerCheatEvent fly");
+    std::thread::sleep(Duration::from_millis(300));
+    // 2. Vol permis : il tient en l'air sans être replacé
+    command(&mut steve, "/vol oui");
+    assert!(text_seen(&mut steve, "vol permis:true"));
+    steve.move_to(0.5, ground, 0.5);
+    std::thread::sleep(Duration::from_millis(200));
+    let y = hover(&mut steve);
+    let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+    let mut brought_down = false;
+    while std::time::Instant::now() < deadline {
+        let (id, body) = steve.recv_game(true);
+        if id == 19 && body.len() > 9 {
+            let at = f32::from_le_bytes([body[5], body[6], body[7], body[8]]);
+            if (at - y).abs() > 1.0 {
+                brought_down = true;
+            }
+        }
+        if id == 9 && body.windows(10).any(|w| w == b"triche:fly") {
+            brought_down = true;
+        }
+    }
+    assert!(!brought_down, "un joueur qui a le droit de voler est laissé en l'air");
+    // 3. Murs : entré dans le sol, replacé, et le plugin l'apprend
+    command(&mut steve, "/vol non");
+    assert!(text_seen(&mut steve, "vol permis:false"));
+    // (il redescend doucement, en tombant)
+    let mut down = y;
+    while down > ground {
+        down = (down - 0.5).max(ground);
+        steve.move_to(0.5, down, 0.5);
+        pause();
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    steve.move_to(0.9, ground, 0.5);
+    pause();
+    steve.move_to(1.3, ground - 1.0, 0.5);
+    assert!(text_seen(&mut steve, "triche:wall"), "PlayerCheatEvent wall");
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (anti-triche) : `fly-check` et `wall-check` préviennent les plugins (`PlayerCheatEvent` « fly » et « wall »), comme le contrôle de vitesse (« speed »). `fly-check` tient compte du saut amélioré et des rebonds sur le slime ou un lit, qui le faisaient se tromper.
+- **Ajouté** (plugins) : `joueur:setAllowFlight(true)` permet de voler en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, vitesse de vol acceptée, et le contrôle du vol le laisse tranquille ; `getAllowFlight()`.
 - **Ajouté** (plugins) : créatures immobiles. `creature:setStatic(true)` retire IA, gravité et recul (le jeu reçoit aussi « sans IA » et « sans gravité ») : la créature reste où on la met, même en l'air, et ne bouge plus que par `teleport`. Enregistré avec elle ; `isStatic()`.
 - **Ajouté** (plugins) : clic droit sur une créature. `CreatureInteractEvent` (annulable : le jeu ne nourrit, ne tond ni ne monte alors pas), avec `getEntity()`, `getPlayer()`, `getItem()` ; `creature:setInteractText("Ouvrir")` montre le bouton d'interaction du jeu sur mobile et manette. Un PNJ ou un coffre en créature s'ouvre enfin au clic droit.
 - **Corrigé** (plugins) : `server.lootTables.register` appelé au chargement du plugin perdait ses objets (« objet inconnu ») parce que les objets du jeu n'étaient pas encore chargés. La table attend maintenant qu'ils le soient (objets des plugins compris) ; plus besoin de la retarder.

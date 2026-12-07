@@ -778,6 +778,8 @@ struct Client {
     /// Les pieds sur un bloc (dernier déplacement), et en vol (annoncé par son jeu)
     grounded: bool,
     flying: bool,
+    /// Vol permis par un plugin en survie ou en aventure
+    allow_flight: bool,
     /// Tick où il s'est accroupi (le bouclier se lève cinq ticks après)
     sneak_since: u64,
     /// Bouclier abaissé de force jusqu'à ce tick (frappé à la hache)
@@ -884,7 +886,7 @@ struct Client {
     slide_until: u64,
     recent_targets: [(u64, u64); 4],
     combat_flags: [u32; 4],
-    cheat_told: [u64; 6],
+    cheat_told: [u64; 7],
 }
 
 pub struct Server {
@@ -2000,7 +2002,9 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     riding: c.riding.is_some(),
-                    flying: c.mode.is_spectator() || (c.flying && c.mode.may_fly()),
+                    flying: c.mode.is_spectator()
+                        || (c.flying && (c.mode.may_fly() || c.allow_flight)),
+                    allow_flight: c.allow_flight,
                     on_ground: c.grounded,
                     parts_ok: c
                         .plugin_skin
@@ -2199,13 +2203,7 @@ impl Server {
                 // Ses droits et ses commandes changent tout de suite : le jeu reçoit ses
                 // nouvelles capacités (le « / » du chat) et la nouvelle liste de commandes
                 if let Some(addr) = self.addr_of(name) {
-                    if let Some((id, mode)) = self.clients.get(&addr).map(|c| (c.id, c.mode)) {
-                        self.send(
-                            &addr,
-                            bedrock::ID_UPDATE_ABILITIES,
-                            &bedrock::update_abilities(id, mode, op),
-                        );
-                    }
+                    self.send_abilities(&addr);
                     self.send_commands(&addr);
                     // Le joueur concerné est prévenu, dans sa langue
                     let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
@@ -2717,7 +2715,7 @@ impl Server {
             * self.max_speed(
                 self.clients
                     .get(addr)
-                    .map(|c| c.mode.may_fly())
+                    .map(|c| c.mode.may_fly() || (c.allow_flight && c.flying))
                     .unwrap_or(false),
             )
             * self
@@ -2748,6 +2746,16 @@ impl Server {
         let fly_check = self.cfg.fly_check && !riding;
         let open_air = fly_check && footing == Footing::Air && self.open_air(input.pos);
         let mut fly_suspect = false;
+        // Saut amélioré : un saut monte plus haut et dure plus longtemps
+        let fly_limit = if fly_check {
+            FLY_LIMIT * (1.0 + 0.6 * self.effect_level(addr, effects::JUMP_BOOST).clamp(0, 10) as f32)
+        } else {
+            FLY_LIMIT
+        };
+        // Bloc de slime ou lit sous les pieds : il rebondit, parfois très haut
+        let bounced = fly_check && footing == Footing::Solid && self.on_bouncy(input.pos);
+        // Ce que les plugins apprennent (PlayerCheatEvent) : contrôle, valeur, nombre de fois
+        let mut cheat: Option<(usize, f32, u32)> = None;
         // Contrôle des murs : les pieds entrent dans un bloc plein alors qu'ils n'y étaient pas
         // (déjà dedans — sable tombé dessus, piston — on le laisse en sortir)
         let walled = self.cfg.wall_check && !riding && {
@@ -2824,6 +2832,7 @@ impl Server {
                         correction = Some(bedrock::teleport_player(
                             c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
                         ));
+                        cheat = Some((4, horizontal.max(dy.abs()), c.corrections));
                     } else {
                         c.move_budget -= horizontal;
                     }
@@ -2843,6 +2852,7 @@ impl Server {
                     correction = Some(bedrock::teleport_player(
                         c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
                     ));
+                    cheat = Some((6, pos.1 - player_eye_height(), c.wall_flags));
                 }
                 if correction.is_none() {
                     if horizontal > 0.0 || dy != 0.0 {
@@ -2858,6 +2868,7 @@ impl Server {
                         || footing == Footing::Liquid
                         || riding
                         || gliding
+                        || (c.allow_flight && c.flying)
                     {
                         c.fall_peak = None;
                     } else if footing == Footing::Air {
@@ -2891,9 +2902,13 @@ impl Server {
                     c.grounded = footing != Footing::Air;
                     c.falling = footing == Footing::Air
                         && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
+                    if bounced {
+                        c.fly_free_until = c.fly_free_until.max(tick + FLY_GRACE * 2);
+                    }
                     if fly_check {
                         if !c.mode.takes_damage()
                             || c.mode.may_fly()
+                            || c.allow_flight
                             || c.sleeping.is_some()
                             || gliding
                             || tick <= c.fly_free_until
@@ -2908,7 +2923,7 @@ impl Server {
                             } else {
                                 c.fly_score += 1.0 + dy.max(0.0) * 3.0;
                             }
-                            fly_suspect = c.fly_score >= FLY_LIMIT;
+                            fly_suspect = c.fly_score >= fly_limit;
                         } else if footing != Footing::Unknown {
                             c.fly_score = 0.0;
                             if footing != Footing::Air {
@@ -2923,6 +2938,9 @@ impl Server {
         }
         if let Some(packet) = correction {
             self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
+        }
+        if let Some((check, value, count)) = cheat {
+            self.move_cheat_seen(addr, check, value, count);
         }
         if riding {
             self.follow_rider(addr);
@@ -4569,6 +4587,10 @@ impl Server {
                         self.set_gamemode(&addr, GameMode::from_save_id(*v as i32));
                         continue;
                     }
+                    if let ("allow_flight", LVal::Bool(b)) = (key.as_str(), &value) {
+                        self.set_allow_flight(&addr, *b);
+                        continue;
+                    }
                     // Effet : « nom<TAB>niveau<TAB>secondes » ; zéro seconde le retire, « clear » les retire tous
                     if let ("effect", LVal::Str(sheet)) = (key.as_str(), &value) {
                         let parts: Vec<&str> = sheet.split('\t').collect();
@@ -5108,26 +5130,59 @@ impl Server {
         if cancelled(&out) {
             return false;
         }
-        let id = match self.clients.get_mut(addr) {
+        match self.clients.get_mut(addr) {
             Some(c) => {
                 c.mode = mode;
                 c.fall_peak = None;
-                c.id
             }
             None => return false,
-        };
+        }
         self.send(
             addr,
             bedrock::ID_SET_PLAYER_GAME_TYPE,
             &bedrock::set_time(mode.bedrock_id()),
         );
+        self.send_abilities(addr);
+        true
+    }
+
+    /// Envoie au jeu ses capacités : mode de jeu, opérateur, vol permis par un plugin.
+    fn send_abilities(&mut self, addr: &SocketAddr) {
+        let Some((id, mode, fly, flying)) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.id, c.mode, c.allow_flight, c.flying))
+        else {
+            return;
+        };
         let op = self.ops.is_op(&self.name_at(addr));
         self.send(
             addr,
             bedrock::ID_UPDATE_ABILITIES,
-            &bedrock::update_abilities(id, mode, op),
+            &bedrock::update_abilities_fly(id, mode, op, fly, flying),
         );
-        true
+    }
+
+    /// `joueur:setAllowFlight` : vol permis (ou retiré) en survie et en aventure. Retiré en
+    /// plein vol, le joueur tombe : sa chute compte à partir de là.
+    fn set_allow_flight(&mut self, addr: &SocketAddr, allow: bool) {
+        let tick = self.tick;
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        if c.allow_flight == allow {
+            return;
+        }
+        c.allow_flight = allow;
+        if !allow {
+            if c.flying && !c.mode.may_fly() {
+                c.flying = false;
+                c.fall_peak = None;
+                // (le temps de retomber : le contrôle du vol ne le prend pas pour un tricheur)
+                c.fly_free_until = tick + FLY_GRACE * 3;
+            }
+        }
+        self.send_abilities(addr);
     }
 
     /// Exécute une commande du jeu pour un joueur (`sender`) ou pour la console (`None`).
@@ -7570,6 +7625,7 @@ impl Server {
             return;
         }
         c.fly_flags += 1;
+        let flags = c.fly_flags;
         let feet = c.pos.1 - player_eye_height();
         // (ramené seulement à un endroit proche : après un long voyage, le dernier sol connu
         // n'a plus de sens)
@@ -7595,6 +7651,24 @@ impl Server {
                 c.fly_safe = Some(pos);
             }
         }
+        self.move_cheat_seen(addr, 5, feet, flags);
+    }
+
+    /// Bloc qui fait rebondir (slime, lit) sous les pieds.
+    fn on_bouncy(&self, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let (x, y, z) = (eye.0.floor() as i32, (feet - 0.2).floor() as i32, eye.2.floor() as i32);
+        let Some(data) = self.data.as_ref() else {
+            return false;
+        };
+        // (le lit est moins haut qu'un bloc : la case des pieds, puis celle du dessous)
+        [y + 1, y].iter().any(|&y| {
+            self.world
+                .get_loaded(x, y, z)
+                .and_then(|state| data.block_name(state))
+                .map(|n| n.contains("slime") || n.ends_with("_bed") || n == "minecraft:bed")
+                .unwrap_or(false)
+        })
     }
 
     /// Végétation qu'on traverse sans s'y appuyer : herbes, fougères, fleurs, pousses.
@@ -16388,6 +16462,7 @@ impl Server {
                         falling: false,
                         grounded: true,
                         flying: false,
+                        allow_flight: false,
                         sneak_since: 0,
                         shield_off_until: 0,
                         shown_blocking: false,
@@ -16495,7 +16570,7 @@ impl Server {
                         slide_until: 0,
                         recent_targets: [(u64::MAX, 0); 4],
                         combat_flags: [0; 4],
-                        cheat_told: [0; 6],
+                        cheat_told: [0; 7],
                     },
                 );
                 self.next_id += 1;
@@ -17006,7 +17081,13 @@ impl Server {
             ),
             (
                 bedrock::ID_UPDATE_ABILITIES,
-                Some(bedrock::update_abilities(id, mode, op)),
+                Some(bedrock::update_abilities_fly(
+                    id,
+                    mode,
+                    op,
+                    self.clients.get(addr).map(|c| c.allow_flight).unwrap_or(false),
+                    false,
+                )),
             ),
             (
                 bedrock::ID_SET_ACTOR_DATA,
