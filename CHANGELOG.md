@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs) : les bulles d'air restaient affichées hors de l'eau sur les clients récents (1.26.6x). Basalt envoie maintenant l'air et l'air maximum du joueur (300 ticks) à l'apparition et à la réapparition, au lieu de laisser le jeu deviner.
 - **Modifié** (documentation) : exemples neutres (noms de serveurs et de plugins génériques) dans la doc du proxy et des créatures ; section `proxy` de basalt.yml décrite dans docs/INSTALLER.md ; feuille de route à jour (proxy, fly-check, wall-check).
 - **Corrigé** (génération) : les barrières, murets, vitres et barreaux de fer posés par le générateur (villages, puits de mine, avant-postes, forts, manoirs, igloos, portails en ruine, forteresses…) se relient à leurs voisins, terrain compris et d'un chunk à l'autre ; les escaliers des structures prennent leurs coins. Les mondes déjà commencés en profitent à la lecture de leurs chunks.
 - **Corrigé** : `/fill`, `/setblock` et les blocs posés par un plugin (`world:setBlock(s)`, EasyEdit) relient aussi barrières, murets, vitres et escaliers posés et voisins, sans limite de nombre.
