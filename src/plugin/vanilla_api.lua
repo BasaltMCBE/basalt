@@ -399,7 +399,10 @@ function Tile:getX() return self.x end
 function Tile:getY() return self.y end
 function Tile:getZ() return self.z end
 function Tile:getWorld() return server.getWorld(self.world ~= "" and self.world or nil) end
-function Tile:getBlock() return self:getWorld():getBlock(self.x, self.y, self.z) end
+function Tile:getBlock()
+  local world = self:getWorld()
+  return world and world:getBlock(self.x, self.y, self.z) or nil
+end
 function Tile:isValid() return tile_read(self) ~= nil end
 -- Le contenu du bloc (nil s'il n'en a pas) : mêmes méthodes qu'un inventaire de joueur
 function Tile:getInventory()
