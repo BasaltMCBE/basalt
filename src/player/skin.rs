@@ -247,7 +247,8 @@ impl Skin {
         let slim = !self.wide_arms;
         let base = Skin {
             persona: false,
-            cape_on_classic: false,
+            // (le jeu ne montre la cape d'un skin classique que s'il est annoncé ainsi)
+            cape_on_classic: !self.cape.is_empty(),
             ..self.clone()
         };
         if let Some(skin) = image.and_then(|i| base.with_image(i, slim).ok()) {
@@ -970,7 +971,7 @@ mod tests {
             (stand_in.cape.len(), stand_in.cape_id.as_str()),
             (64 * 32 * 4, "minecon")
         );
-        assert!(stand_in.takes_parts());
+        assert!(stand_in.cape_on_classic && stand_in.takes_parts());
         // Sans image utilisable : le personnage gris
         let odd = Image {
             w: 10,
