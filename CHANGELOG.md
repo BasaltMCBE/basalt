@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (joueurs) : option `persona-skins` (section `players` de basalt.yml, `true` par défaut). Avec `false`, un joueur qui porte un skin du créateur de personnage (Persona) apparaît avec un skin classique, pour lui comme pour les autres, et garde sa cape : l'image de `persona-replacement`, sinon Steve ou Alex du pack du jeu, sinon un personnage gris.
 - **Corrigé** (joueurs) : les bulles d'air restaient affichées hors de l'eau sur les clients récents (1.26.6x). Basalt envoie maintenant l'air et l'air maximum du joueur (300 ticks) à l'apparition et à la réapparition, au lieu de laisser le jeu deviner.
 - **Modifié** (documentation) : exemples neutres (noms de serveurs et de plugins génériques) dans la doc du proxy et des créatures ; section `proxy` de basalt.yml décrite dans docs/INSTALLER.md ; feuille de route à jour (proxy, fly-check, wall-check).
 - **Corrigé** (génération) : les barrières, murets, vitres et barreaux de fer posés par le générateur (villages, puits de mine, avant-postes, forts, manoirs, igloos, portails en ruine, forteresses…) se relient à leurs voisins, terrain compris et d'un chunk à l'autre ; les escaliers des structures prennent leurs coins. Les mondes déjà commencés en profitent à la lecture de leurs chunks.

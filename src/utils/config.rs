@@ -79,6 +79,10 @@ pub struct Config {
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
     pub freeze_after: std::time::Duration,
     pub show_players: bool,
+    /// false : un skin du créateur de personnage (Persona) est remplacé par un skin classique
+    pub persona_skins: bool,
+    /// Image du skin classique qui le remplace (vide : Steve ou Alex du pack du jeu)
+    pub persona_replacement: String,
     /// Animaux (vaches, cochons, moutons, poules) autour des joueurs
     pub spawn_animals: bool,
     /// Des monstres apparaissent la nuit autour des joueurs en survie
@@ -206,6 +210,8 @@ impl Default for Config {
             hit_delay: 10,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
+            persona_skins: true,
+            persona_replacement: String::new(),
             spawn_animals: true,
             spawn_monsters: true,
             difficulty: crate::utils::difficulty::Difficulty::Normal,
@@ -483,6 +489,14 @@ players:
   hit-delay: 10
   # true : les joueurs se voient entre eux
   show-players: true
+  # false : les skins du créateur de personnage (Persona) sont refusés. Un joueur qui en porte
+  # un apparaît avec un skin classique, pour lui comme pour les autres (sa cape est gardée).
+  # Les skins classiques, ceux de la boutique et ceux donnés par un plugin ne changent pas
+  persona-skins: true
+  # Le skin classique donné à sa place : chemin d'une image PNG (64 × 64 points), depuis le
+  # dossier du serveur. Vide : Steve ou Alex (selon ses bras) du pack du jeu déposé dans
+  # vanilla_resource_pack/, à défaut un personnage gris
+  persona-replacement: \"\"
   # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
   view-distance: 4
   # Autres joueurs affichés à chacun, au plus (0 : pas de plafond). Dans une très grosse
@@ -1062,6 +1076,8 @@ impl Config {
         c.movement_check = on("players.movement-check", true);
         c.join_at_spawn = on("players.join-at-spawn", false);
         c.show_players = on("players.show-players", true);
+        c.persona_skins = on("players.persona-skins", true);
+        c.persona_replacement = text_of("players.persona-replacement", "");
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map
             .get("api.port")
@@ -1308,6 +1324,17 @@ mod tests {
         assert!(Config::parse("gameplay.keep-inventory=true").keep_inventory);
     }
 
+    #[test]
+    fn persona_skins_are_allowed_unless_asked() {
+        let c = Config::parse("");
+        assert!(c.persona_skins && c.persona_replacement.is_empty());
+        let c = Config::parse(
+            "players.persona-skins=false\nplayers.persona-replacement=skins/defaut.png",
+        );
+        assert!(!c.persona_skins);
+        assert_eq!(c.persona_replacement, "skins/defaut.png");
+    }
+
     /// Les deux modèles se relisent avec les valeurs par défaut ; server.properties ne garde
     /// que des noms de PocketMine-MP.
     #[test]
@@ -1344,6 +1371,8 @@ mod tests {
         );
         assert!(
             !c.keep_inventory
+                && c.persona_skins
+                && c.persona_replacement.is_empty()
                 && c.vanilla == crate::utils::vanilla::Vanilla::default()
                 && c.nethernet_threads == 0
         );

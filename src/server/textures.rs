@@ -383,6 +383,11 @@ impl Textures {
         self.read("textures/entity/steve")
     }
 
+    /// La peau d'Alex du pack du jeu (bras fins).
+    pub(super) fn alex(&self) -> Option<Arc<Vec<u8>>> {
+        self.read("textures/entity/alex")
+    }
+
     /// Une texture ramenée à une case de 16 points (la première image d'une texture animée),
     /// telle qu'elle est dans le fichier. Rend aussi : a-t-elle des trous ? est-elle grise ?
     fn cell(&self, path: &str, overlay: Option<[u32; 3]>) -> Option<(Vec<u8>, bool, bool)> {

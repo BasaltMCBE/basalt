@@ -571,7 +571,7 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 | `joueur:clearBossBar()` | la retire |
 | `joueur:setSkin(nom, { slim = true })` | donne au joueur le skin `resources/skins/<nom>.png` du plugin ; `slim` : bras fins |
 | `joueur:setCape(nom)` | lui donne la cape `resources/capes/<nom>.png` (64 × 32) |
-| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu |
+| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu (avec `persona-skins: false` dans basalt.yml, le skin classique qui remplace un skin du créateur de personnage) |
 | `server.setNpcSkin(pnj, nom)` | donne un skin du plugin à un PNJ ; sans nom, l'apparence par défaut |
 
 | `joueur:addSkinPart(nom)` | ajoute au skin du joueur la pièce `resources/parts/<nom>.png` et `<nom>.geo.json` (chapeau, ailes, queue…), sans remplacer son skin ; huit pièces au plus |

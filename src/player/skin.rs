@@ -156,7 +156,28 @@ impl Skin {
     /// l'image fait 64 × 32, 64 × 64 ou 128 × 128 points. La cape de `self` est gardée.
     pub fn with_files(&self, path: &str, slim: bool) -> Result<Skin, String> {
         let image = read_image(&format!("{path}.png"))?;
-        let geometry = match std::fs::metadata(format!("{path}.geo.json")) {
+        self.with_image_and_shape(image, Some(path), slim)
+    }
+
+    /// Le même skin avec l'image `image` sur le personnage ordinaire (bras fins si `slim`) :
+    /// 64 × 32, 64 × 64 ou 128 × 128 points. La cape de `self` est gardée.
+    pub fn with_image(
+        &self,
+        image: crate::utils::image::Image,
+        slim: bool,
+    ) -> Result<Skin, String> {
+        self.with_image_and_shape(image, None, slim)
+    }
+
+    fn with_image_and_shape(
+        &self,
+        image: crate::utils::image::Image,
+        files: Option<&str>,
+        slim: bool,
+    ) -> Result<Skin, String> {
+        let path = files.unwrap_or("image");
+        let shape = files.map(|p| std::fs::metadata(format!("{p}.geo.json")));
+        let geometry = match shape.unwrap_or_else(|| Err(std::io::ErrorKind::NotFound.into())) {
             Ok(m) if m.len() as usize > MAX_GEOMETRY => {
                 return Err(format!(
                     "{path}.geo.json : forme trop lourde ({} Ko au plus)",
@@ -217,6 +238,28 @@ impl Skin {
             forced: true,
             ..self.clone()
         })
+    }
+
+    /// Skin classique qui remplace un skin du créateur de personnage (`persona-skins: false`) :
+    /// `image` (Steve ou Alex, ou celle de l'administrateur) sur le personnage ordinaire, avec
+    /// des bras comme les siens et sa cape. Sans image utilisable : un personnage gris.
+    pub fn persona_stand_in(&self, image: Option<crate::utils::image::Image>) -> Skin {
+        let slim = !self.wide_arms;
+        let base = Skin {
+            persona: false,
+            cape_on_classic: false,
+            ..self.clone()
+        };
+        if let Some(skin) = image.and_then(|i| base.with_image(i, slim).ok()) {
+            return skin;
+        }
+        let grey = crate::utils::image::Image {
+            w: 64,
+            h: 64,
+            rgba: Skin::standard().data,
+        };
+        base.with_image(grey, slim)
+            .expect("une image de 64 × 64 points convient toujours")
     }
 
     /// Le même skin avec la cape `<chemin>.png` (64 × 32 points).
@@ -891,6 +934,53 @@ mod tests {
         assert!(roi.with_parts(&[at("absente")]).is_err());
         assert!(roi.takes_parts() && !hat.takes_parts());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_persona_skin_gets_a_classic_stand_in() {
+        use crate::utils::image::Image;
+        let persona = Skin {
+            persona: true,
+            wide_arms: false,
+            patch: br#"{"geometry":{"default":"geometry.persona_abc"}}"#.to_vec(),
+            width: 256,
+            height: 256,
+            data: vec![1; 256 * 256 * 4],
+            cape_width: 64,
+            cape_height: 32,
+            cape: vec![5; 64 * 32 * 4],
+            cape_id: "minecon".into(),
+            cape_on_classic: true,
+            ..Skin::standard()
+        };
+        let image = Image {
+            w: 64,
+            h: 64,
+            rgba: vec![9; 64 * 64 * 4],
+        };
+        let stand_in = persona.persona_stand_in(Some(image));
+        assert!(!stand_in.persona && stand_in.forced && !stand_in.wide_arms);
+        assert_eq!((stand_in.width, stand_in.height), (64, 64));
+        assert_eq!(stand_in.data, vec![9; 64 * 64 * 4]);
+        assert!(std::str::from_utf8(&stand_in.patch)
+            .unwrap()
+            .contains("geometry.humanoid.customSlim"));
+        // Sa cape est gardée, et le skin accepte des pièces comme un skin classique
+        assert_eq!(
+            (stand_in.cape.len(), stand_in.cape_id.as_str()),
+            (64 * 32 * 4, "minecon")
+        );
+        assert!(stand_in.takes_parts());
+        // Sans image utilisable : le personnage gris
+        let odd = Image {
+            w: 10,
+            h: 10,
+            rgba: vec![0; 400],
+        };
+        let grey = persona.persona_stand_in(Some(odd));
+        assert_eq!(grey.data, Skin::standard().data);
+        assert_eq!(persona.persona_stand_in(None).data, Skin::standard().data);
+        assert!(!grey.persona && grey.forced);
     }
 
     fn b64(data: &[u8]) -> String {

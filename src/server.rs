@@ -14424,6 +14424,38 @@ impl Server {
         }
     }
 
+    /// Le skin classique qui remplace un skin du créateur de personnage (`persona-skins:
+    /// false`) : l'image de `persona-replacement`, sinon Steve ou Alex (selon ses bras) du pack
+    /// du jeu, sinon un personnage gris.
+    fn persona_stand_in(&mut self, own: &crate::player::Skin) -> crate::player::Skin {
+        let file = self.cfg.persona_replacement.trim().to_string();
+        let mut image = None;
+        if !file.is_empty() {
+            let path = self.cfg.root.join(&file);
+            let png = std::fs::metadata(&path)
+                .ok()
+                .filter(|m| m.len() <= 2 * 1024 * 1024)
+                .and_then(|_| std::fs::read(&path).ok());
+            image = png.as_deref().and_then(crate::utils::image::decode);
+            if image.is_none() {
+                warn!(
+                    "persona-replacement : {} introuvable ou illisible (PNG de 64 × 64 points attendu)",
+                    path.display()
+                );
+            }
+        }
+        if image.is_none() {
+            let textures = self.textures();
+            let png = if own.wide_arms {
+                textures.steve()
+            } else {
+                textures.alex().or_else(|| textures.steve())
+            };
+            image = png.and_then(|p| crate::utils::image::decode(&p));
+        }
+        own.persona_stand_in(image)
+    }
+
     /// Suite du login une fois l'identité établie par un fil de travail.
     fn finish_login(&mut self, addr: SocketAddr, login: bedrock::Login, authenticated: bool) {
         if self.cfg.debug {
@@ -14435,7 +14467,18 @@ impl Server {
             }
         }
         // Apparence du joueur, gardée pour la montrer aux autres (ignorée si elle est incohérente)
-        let skin = crate::player::Skin::from_client_jwt(&login.client_jwt).map(Arc::new);
+        let mut skin = crate::player::Skin::from_client_jwt(&login.client_jwt).map(Arc::new);
+        // Skins du créateur de personnage refusés : un skin classique à la place
+        if let Some(own) = skin
+            .clone()
+            .filter(|s| s.persona && !self.cfg.persona_skins)
+        {
+            skin = Some(Arc::new(self.persona_stand_in(&own)));
+            info!(
+                "Skin de {} : skin du créateur de personnage remplacé par un skin classique (persona-skins: false)",
+                login.name
+            );
+        }
         if let Some(why) = skin.as_ref().and_then(|s| s.parts_refusal()) {
             info!(
                 "Skin de {} : pas de pièces de skin possibles ({})",

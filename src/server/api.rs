@@ -677,7 +677,7 @@ impl Server {
     }
 
     /// Les images, préparées à la première demande.
-    fn textures(&mut self) -> &mut textures::Textures {
+    pub(super) fn textures(&mut self) -> &mut textures::Textures {
         if self.textures.is_none() {
             self.textures = Some(textures::Textures::load(&self.packs, &self.cfg.root));
         }
