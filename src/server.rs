@@ -9008,8 +9008,15 @@ impl Server {
         // Le jeu garde la petite boîte du corps tombé à terre : sans ce rappel de ses
         // indicateurs, de sa boîte (0,6 sur 1,8) et de sa taille, le joueur revenu à la vie
         // passait sous un bloc comme s'il rampait ou nageait
+        // (air plein et son maximum : sans eux, le jeu montrait les bulles hors de l'eau)
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.air = bedrock::PLAYER_AIR as i32;
+            c.shown_under = false;
+        }
         let body = [
             (0u32, bedrock::Meta::Long(bedrock::OWN_PLAYER_FLAGS)),
+            (7, bedrock::Meta::Short(bedrock::PLAYER_AIR)),
+            (42, bedrock::Meta::Short(bedrock::PLAYER_AIR)),
             (38, bedrock::Meta::Float(1.0)),
             (53, bedrock::Meta::Float(0.6)),
             (54, bedrock::Meta::Float(1.8)),

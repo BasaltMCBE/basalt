@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs) : les bulles d'air restaient affichées hors de l'eau sur les clients récents (1.26.6x). Basalt envoie maintenant l'air et l'air maximum du joueur (300 ticks) à l'apparition et à la réapparition, au lieu de laisser le jeu deviner.
 - **Modifié** (documentation) : exemples neutres (noms de serveurs et de plugins génériques) dans la doc du proxy et des créatures ; section `proxy` de basalt.yml décrite dans docs/INSTALLER.md ; feuille de route à jour (proxy, fly-check, wall-check).
 - **Corrigé** (plugins) : « attempt to index a nil value » à chaque connexion quand un plugin jouait une particule ou un son de monde (`monde:spawnParticle`, `monde:playSound`, `monde:getPlayers`) : un joueur qui se connecte n'a pas encore de monde, il est maintenant ignoré. `tile:getBlock()` rend `nil` au lieu de planter si son monde est fermé.
 - **Ajouté** (packs) : `encrypt_packs: true` dans `resource_packs.yml` fait chiffrer les packs par Basalt avant d'ouvrir le serveur. Les originaux restent en clair ; la copie chiffrée et sa clé vont dans `resource_packs/chiffres/`. À chaque démarrage la copie est relue et comparée au pack : reprise si rien n'a changé, rechiffrée (même clé) si le pack a changé, refaite si elle est abîmée.
