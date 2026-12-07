@@ -820,8 +820,8 @@ function Player:isRiding() return pget(self.name, "riding") == true end
 -- En vol (créatif ou spectateur), et les pieds sur un bloc
 function Player:isFlying() return pget(self.name, "flying") == true end
 -- Vol permis en survie ou en aventure (lobby, VIP) : joueur:setAllowFlight(true). Le joueur
--- s'envole d'un double saut, sans dégâts de chute en vol, et le contrôle du vol (fly-check) le
--- laisse tranquille. setAllowFlight(false) le fait redescendre.
+-- s'envole d'un double saut, sans dégâts de chute en vol. setAllowFlight(false) le fait
+-- redescendre.
 function Player:setAllowFlight(allow)
   if type(allow) ~= "boolean" then error("joueur:setAllowFlight(true ou false)", 2) end
   pset(self.name, "allow_flight", allow)

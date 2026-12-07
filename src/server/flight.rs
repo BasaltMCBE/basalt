@@ -19,8 +19,6 @@ use super::*;
 pub(super) const FLAG_GLIDING: i64 = 1 << 32;
 /// Durabilité des élytres : elles cessent de porter quand il ne leur reste qu'un point
 const ELYTRA_DURABILITY: u16 = 432;
-/// Vitesse horizontale tolérée en vol plané (blocs par seconde : un piqué en approche 70)
-pub(super) const SPEED_GLIDING: f32 = 80.0;
 
 impl Server {
     /// Des élytres en état portées par ce joueur ?
@@ -98,7 +96,6 @@ impl Server {
             + self.mob_rng.below(7) as u64;
         if let Some(c) = self.clients.get_mut(addr) {
             c.rocket_until = tick + burn;
-            c.fly_free_until = tick + burn + FLY_GRACE;
             if survival {
                 c.inv.consume_held();
                 c.inv_touched = true;
