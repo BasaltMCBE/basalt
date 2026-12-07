@@ -96,7 +96,27 @@ d'être déconnectés. Une exclusion (`kick`, ban) déconnecte du réseau, avec 
 | `send <joueur> <serveur>` | change le serveur d'un joueur |
 | `kick <joueur> [motif]` | déconnecte du réseau |
 | `alert <message>` | message à tout le réseau |
+| `addserver <nom> <adresse:port> [alias…]` | ajoute un serveur (ou change son adresse) sans redémarrer |
+| `removeserver <nom>` | retire un serveur : plus personne n'y entre |
+| `reload` | relit `proxy.yml` |
 | `stop` | arrête le proxy |
+
+## Serveurs à chaud
+
+La liste des serveurs se change **sans redémarrer le proxy** ni déconnecter personne :
+
+- **En modifiant `proxy.yml`** : le proxy le relit tout seul (toutes les 2 s, quand sa date
+  change) et applique `servers`, `default`, `fallback`, `motd`, `max-players` et `protection`.
+  Un fichier mal écrit est signalé et ne change rien. `network`, `secret-file`, `proxy-id` et
+  `xbox-auth` ne changent qu'au redémarrage.
+- **Par la console** : `addserver bedwars-2 127.0.0.1:19162`, `removeserver bedwars-2`. Ces
+  changements ne sont pas écrits dans `proxy.yml` : la prochaine relecture du fichier les
+  remplace. Un outil qui lance des serveurs à la demande écrit donc plutôt dans `proxy.yml`.
+
+Un serveur **retiré** ne reçoit plus de joueurs (transferts refusés, retour au serveur quitté) ;
+ceux qui y jouent encore y restent jusqu'à leur départ, ou reviennent sur `fallback` quand il
+s'arrête. Le serveur d'arrivée et celui de repli ne peuvent pas être retirés : changez d'abord
+`default`/`fallback`.
 
 ## Plusieurs proxys
 

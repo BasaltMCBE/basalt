@@ -16,11 +16,17 @@
 //! un seul exemplaire de chaque compte, délai pour se connecter, débit par joueur.
 //!
 //! Réglages : `proxy.yml` (créé au premier démarrage). Commandes de la console : `list`,
-//! `servers`, `send <joueur> <serveur>`, `kick <joueur> [motif]`, `alert <message>`, `stop`.
+//! `servers`, `send <joueur> <serveur>`, `kick <joueur> [motif]`, `alert <message>`,
+//! `addserver <nom> <adresse> [alias…]`, `removeserver <nom>`, `reload`, `stop`.
+//!
+//! Serveurs à chaud : la liste des serveurs (et `default`, `fallback`, `motd`, `max-players`,
+//! `protection`) se change sans redémarrer, par la console ou en modifiant `proxy.yml`, relu
+//! tout seul. Un serveur retiré ne reçoit plus personne ; ses joueurs y restent jusqu'à ce
+//! qu'ils en partent ou qu'il s'arrête (retour sur `fallback`).
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -37,6 +43,8 @@ use crate::signaling::{
 };
 use crate::transport::NetEvent;
 
+/// Intervalle de lecture de la date de proxy.yml (relu quand il change).
+const CONFIG_CHECK: Duration = Duration::from_secs(2);
 /// Délai pour se connecter (de la liaison ouverte au login vérifié).
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
 /// Délai pour qu'un serveur accueille un joueur transféré.
@@ -190,6 +198,73 @@ impl ProxyConfig {
         })
     }
 
+    /// Ajoute un serveur (ou change l'adresse et les alias d'un serveur déjà connu).
+    pub fn add_server(
+        &mut self,
+        name: &str,
+        address: &str,
+        aliases: Vec<String>,
+    ) -> Result<bool, String> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(format!(
+                "nom de serveur invalide : {} (lettres, chiffres, - _ .)",
+                crate::log::clean(name, 64)
+            ));
+        }
+        let address = address.trim();
+        match address.rsplit_once(':') {
+            Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {}
+            _ => {
+                return Err(format!(
+                    "adresse invalide : {} (attendu hôte:port)",
+                    crate::log::clean(address, 80)
+                ))
+            }
+        }
+        let backend = Backend {
+            name: name.to_string(),
+            address: address.to_string(),
+            aliases,
+        };
+        match self
+            .servers
+            .iter_mut()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+        {
+            Some(s) => {
+                *s = backend;
+                Ok(false)
+            }
+            None => {
+                self.servers.push(backend);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Retire un serveur. Le serveur d'arrivée et celui de repli ne peuvent pas l'être.
+    pub fn remove_server(&mut self, name: &str) -> Result<Backend, String> {
+        let name = name.trim();
+        if self.default.eq_ignore_ascii_case(name) || self.fallback.eq_ignore_ascii_case(name) {
+            return Err(format!(
+                "{} est le serveur d'arrivée ou de repli : changez default/fallback dans proxy.yml d'abord",
+                name
+            ));
+        }
+        let at = self
+            .servers
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("serveur inconnu : {}", crate::log::clean(name, 64)))?;
+        Ok(self.servers.remove(at))
+    }
+
     /// Le serveur désigné par un plugin : son nom, l'un de ses alias ou son adresse, avec ou
     /// sans port (« pvpbox », « pvpbox:19132 », « 127.0.0.1:19151 »).
     pub fn find(&self, target: &str) -> Option<&Backend> {
@@ -272,12 +347,18 @@ pub struct Proxy {
     next_entity: i64,
     min_protocol: i32,
     max_protocol: i32,
+    /// proxy.yml, relu quand sa date change
+    config_path: Option<PathBuf>,
+    config_stamp: Option<std::time::SystemTime>,
+    config_checked: Instant,
 }
 
 /// Lance le proxy et tourne jusqu'à `stop` (ou la commande `stop`).
 pub fn run(stop: &AtomicBool, commands: &Receiver<String>) -> Result<(), String> {
-    let cfg = ProxyConfig::load(Path::new("proxy.yml"))?;
+    let path = Path::new("proxy.yml");
+    let cfg = ProxyConfig::load(path)?;
     let mut proxy = Proxy::start(cfg)?;
+    proxy.watch_config(path);
     proxy.run_until(stop, commands);
     Ok(())
 }
@@ -328,6 +409,9 @@ impl Proxy {
             min_protocol: crate::versions::MIN_PROTOCOL,
             max_protocol,
             cfg,
+            config_path: None,
+            config_stamp: None,
+            config_checked: Instant::now(),
         };
         if proxy.cfg.xbox_auth {
             let cache = Path::new("auth-keys.json");
@@ -345,6 +429,111 @@ impl Proxy {
             info!("Serveur {} : liaison {}", s.name, s.address);
         }
         Ok(proxy)
+    }
+
+    /// Relit `path` à chaque changement (serveurs, default, fallback, motd, places, protection).
+    pub fn watch_config(&mut self, path: &Path) {
+        self.config_stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        self.config_path = Some(path.to_path_buf());
+    }
+
+    /// Les serveurs connus en ce moment.
+    pub fn servers(&self) -> &[Backend] {
+        &self.cfg.servers
+    }
+
+    fn check_config(&mut self) {
+        if self.config_checked.elapsed() < CONFIG_CHECK {
+            return;
+        }
+        self.config_checked = Instant::now();
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if stamp.is_some() && stamp != self.config_stamp {
+            self.config_stamp = stamp;
+            info!("proxy.yml a changé : relecture");
+            self.reload();
+        }
+    }
+
+    /// Relit proxy.yml et applique ce qui se change sans redémarrer.
+    fn reload(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            info!("Pas de proxy.yml à relire");
+            return;
+        };
+        let new = match ProxyConfig::load(&path) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("{} : rien n'est changé", e);
+                return;
+            }
+        };
+        self.apply_config(new);
+    }
+
+    /// Applique une nouvelle configuration : serveurs ajoutés, changés ou retirés, arrivée,
+    /// repli, nom, places, protection. Le réseau (ports, adresse, secret) demande un redémarrage.
+    pub fn apply_config(&mut self, new: ProxyConfig) {
+        for b in &new.servers {
+            match self
+                .cfg
+                .servers
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(&b.name))
+            {
+                None => info!("Serveur ajouté : {} ({})", b.name, b.address),
+                Some(old) if old.address != b.address || old.aliases != b.aliases => {
+                    info!("Serveur changé : {} ({})", b.name, b.address)
+                }
+                _ => {}
+            }
+        }
+        for old in &self.cfg.servers {
+            if !new
+                .servers
+                .iter()
+                .any(|b| b.name.eq_ignore_ascii_case(&old.name))
+            {
+                let n = self.players_on(&old.name);
+                info!(
+                    "Serveur retiré : {} ({} joueur(s) y restent jusqu'à leur départ)",
+                    old.name, n
+                );
+            }
+        }
+        if new.ip != self.cfg.ip
+            || new.port != self.cfg.port
+            || new.udp_port != self.cfg.udp_port
+            || new.public_ip != self.cfg.public_ip
+            || new.secret_file != self.cfg.secret_file
+            || new.proxy_id != self.cfg.proxy_id
+            || new.xbox_auth != self.cfg.xbox_auth
+            || new.threads != self.cfg.threads
+        {
+            warn!("proxy.yml : network, secret-file, proxy-id et xbox-auth ne changent qu'au redémarrage du proxy");
+        }
+        let keep = self.cfg.clone();
+        self.cfg = ProxyConfig {
+            ip: keep.ip,
+            port: keep.port,
+            udp_port: keep.udp_port,
+            public_ip: keep.public_ip,
+            threads: keep.threads,
+            xbox_auth: keep.xbox_auth,
+            secret_file: keep.secret_file,
+            proxy_id: keep.proxy_id,
+            ..new
+        };
+    }
+
+    fn players_on(&self, server: &str) -> usize {
+        self.sessions
+            .values()
+            .filter(|s| s.server.eq_ignore_ascii_case(server))
+            .count()
     }
 
     /// Adresse de la signalisation (celle que les joueurs entrent dans le jeu).
@@ -383,6 +572,7 @@ impl Proxy {
                 busy = true;
             }
             self.check_timeouts();
+            self.check_config();
             while let Ok(line) = commands.try_recv() {
                 if !self.command(line.trim()) {
                     running = false;
@@ -1008,6 +1198,12 @@ impl Proxy {
                 let text = format!("§c{}", message);
                 self.send_game(key, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             }
+            Err(e) if !server.eq_ignore_ascii_case(&self.cfg.fallback) => {
+                // (serveur retiré ou injoignable : le serveur de repli, en dernier recours)
+                let fallback = self.cfg.fallback.clone();
+                warn!("{} : retour sur {} impossible ({}), essai sur {}", name, server, e, fallback);
+                self.reroute(key, &fallback, 0, Some(server.to_string()), message);
+            }
             Err(e) => {
                 warn!("{} : repli impossible ({})", name, e);
                 self.disconnect(
@@ -1154,6 +1350,36 @@ impl Proxy {
                     info!("  {} ({}) : {}", server, names.len(), names.join(", "));
                 }
             }
+            "addserver" => {
+                let (Some(name), Some(address)) = (words.next(), words.next()) else {
+                    info!("Usage : addserver <nom> <adresse:port> [alias…]");
+                    return true;
+                };
+                let aliases = words.map(|w| w.to_string()).collect();
+                match self.cfg.add_server(name, address, aliases) {
+                    Ok(true) => info!(
+                        "Serveur ajouté : {} ({}) — pour le garder au redémarrage, ajoutez-le à proxy.yml",
+                        name, address
+                    ),
+                    Ok(false) => info!("Serveur changé : {} ({})", name, address),
+                    Err(e) => info!("{}", e),
+                }
+            }
+            "removeserver" => {
+                let Some(name) = words.next() else {
+                    info!("Usage : removeserver <nom>");
+                    return true;
+                };
+                match self.cfg.remove_server(name) {
+                    Ok(b) => info!(
+                        "Serveur retiré : {} ({} joueur(s) y restent jusqu'à leur départ)",
+                        b.name,
+                        self.players_on(&b.name)
+                    ),
+                    Err(e) => info!("{}", e),
+                }
+            }
+            "reload" => self.reload(),
             "servers" => {
                 for b in &self.cfg.servers {
                     let n = self
@@ -1215,7 +1441,7 @@ impl Proxy {
                 }
             }
             other => info!(
-                "Commande inconnue : {} (list, servers, send, kick, alert, stop)",
+                "Commande inconnue : {} (list, servers, send, kick, alert, addserver, removeserver, reload, stop)",
                 crate::log::clean(other, 32)
             ),
         }
@@ -1277,6 +1503,24 @@ mod tests {
         assert_eq!(c.find("pvp.nexus.fr:19133").unwrap().name, "pvpbox");
         assert_eq!(c.find("lobby:1").unwrap().name, "lobby");
         assert!(c.find("autre:19132").is_none());
+    }
+
+    #[test]
+    fn servers_are_added_and_removed_while_running() {
+        let mut c = ProxyConfig::parse(TEMPLATE).unwrap();
+        assert_eq!(c.add_server("bedwars-1", "127.0.0.1:19160", vec![]), Ok(true));
+        assert_eq!(c.find("bedwars-1").unwrap().address, "127.0.0.1:19160");
+        assert_eq!(
+            c.add_server("BedWars-1", "127.0.0.1:19161", vec!["bw".into()]),
+            Ok(false)
+        );
+        assert_eq!(c.find("bw:19132").unwrap().address, "127.0.0.1:19161");
+        assert!(c.add_server("mauvais nom", "127.0.0.1:1", vec![]).is_err());
+        assert!(c.add_server("x", "sans-port", vec![]).is_err());
+        assert!(c.remove_server("lobby").is_err(), "le serveur d'arrivée reste");
+        assert_eq!(c.remove_server("bedwars-1").unwrap().name, "BedWars-1");
+        assert!(c.find("bedwars-1").is_none());
+        assert!(c.remove_server("bedwars-1").is_err());
     }
 
     #[test]
