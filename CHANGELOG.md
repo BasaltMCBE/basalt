@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : « attempt to index a nil value » à chaque connexion quand un plugin jouait une particule ou un son de monde (`monde:spawnParticle`, `monde:playSound`, `monde:getPlayers`) : un joueur qui se connecte n'a pas encore de monde, il est maintenant ignoré. `tile:getBlock()` rend `nil` au lieu de planter si son monde est fermé.
 - **Ajouté** (packs) : `encrypt_packs: true` dans `resource_packs.yml` fait chiffrer les packs par Basalt avant d'ouvrir le serveur. Les originaux restent en clair ; la copie chiffrée et sa clé vont dans `resource_packs/chiffres/`. À chaque démarrage la copie est relue et comparée au pack : reprise si rien n'a changé, rechiffrée (même clé) si le pack a changé, refaite si elle est abîmée.
 - **Modifié** (anti-triche) : `fly-check` et `wall-check` préviennent les plugins (`PlayerCheatEvent` « fly » et « wall »), comme le contrôle de vitesse (« speed »). `fly-check` tient compte du saut amélioré et des rebonds sur le slime ou un lit, qui le faisaient se tromper.
 - **Ajouté** (plugins) : `joueur:setAllowFlight(true)` permet de voler en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, vitesse de vol acceptée, et le contrôle du vol le laisse tranquille ; `getAllowFlight()`.
