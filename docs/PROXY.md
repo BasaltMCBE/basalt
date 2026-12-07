@@ -1,0 +1,105 @@
+# Proxy : un réseau de serveurs derrière une seule adresse
+
+`basalt proxy` lance le proxy de Basalt. Les joueurs se connectent à une seule adresse, et le
+proxy les amène sur les serveurs Basalt du réseau (lobby, mini-jeux…). Ils passent ensuite d'un
+serveur à l'autre **sans écran de chargement** : leur jeu reste connecté au proxy, seule la
+liaison entre le proxy et les serveurs change.
+
+```
+             Internet                         réseau privé / cette machine
+ joueurs ──► proxy (19132 TCP, 19140 UDP) ──► lobby  (liaison 127.0.0.1:19150)
+                                         ├──► pvpbox (liaison 127.0.0.1:19151)
+                                         └──► bedwars…
+```
+
+## Sécurité
+
+- **Compte Xbox vérifié par le proxy**, comme le ferait un serveur : l'offre de connexion
+  signée, puis le login, qui doit porter la même clé (un login ne peut pas être rejoué).
+- **Liaison signée.** Chaque liaison du proxy vers un serveur prouve qu'elle connaît le secret
+  partagé (`proxy-secret.key`) : HMAC-SHA256 sur un défi tiré au hasard par le serveur, donc
+  rien à rejouer. Sans le secret, impossible de se présenter sous l'identité d'un autre.
+- **Serveurs injoignables en direct.** Avec `proxy.only: true` (par défaut), un serveur n'ouvre
+  ni sa signalisation ni NetherNet : on ne peut entrer que par le proxy. Sa liaison écoute sur
+  `proxy.bind` (127.0.0.1 par défaut) et n'accepte que les adresses de `proxy.allowed`.
+- **Vraie adresse des joueurs.** Le serveur voit l'adresse du joueur, pas celle du proxy : bans
+  par adresse (`/ban-ip`), limite de connexions par adresse et `joueur:getAddress()` restent
+  justes.
+- **Anti-flood au proxy** : demandes de connexion par adresse (`protection.joins-per-ip` toutes
+  les 10 s), connexions par adresse, places, 20 s pour se connecter, débit par joueur, un même
+  compte une seule fois sur le réseau.
+- **Anti-triche inchangé.** Le proxy ne décode pas le jeu : tout ce que fait le joueur arrive au
+  serveur, qui applique son anti-triche (portée, CPS, angle, vol…), ses limites de paquets et
+  ses bans comme sans proxy. `PlayerCheatEvent` part du serveur où joue le joueur.
+
+## Installation
+
+1. **Le proxy.** Dans un dossier à part : `./basalt proxy`. Au premier démarrage il crée
+   `proxy.yml` et `proxy-secret.key`. Ouvrez au public le port TCP (`network.port`, 19132) et
+   le port UDP (`network.udp-port`, 19140) du proxy, et renseignez `network.public-ip`.
+2. **Chaque serveur.** Copiez `proxy-secret.key` du proxy dans son dossier, puis dans son
+   `basalt.yml` :
+   ```yaml
+   proxy:
+     enabled: true
+     bind: "127.0.0.1"     # adresse du réseau privé si le proxy est sur une autre machine
+     port: 19150           # un port différent pour chaque serveur d'une même machine
+     secret-file: "proxy-secret.key"
+     only: true
+     allowed: [127.0.0.1]  # adresse du proxy
+   ```
+   Ne rendez pas ces ports publics : seul le proxy doit les joindre.
+3. **Les serveurs dans `proxy.yml`** : leur nom, l'adresse de leur liaison, et le serveur
+   d'arrivée (`default`) et de repli (`fallback`).
+   ```yaml
+   servers:
+     lobby:
+       address: "127.0.0.1:19150"
+     pvpbox:
+       address: "127.0.0.1:19151"
+   default: lobby
+   fallback: lobby
+   ```
+
+Le monde, les packs de ressources et les créatures ou objets des plugins doivent être connus
+du jeu dès son arrivée : mettez **les mêmes packs** et la **même version de Basalt** sur tous
+les serveurs (le jeu ne recharge pas ses packs en changeant de serveur).
+
+## Transferts
+
+Un plugin transfère comme avant : `joueur:transfer("pvpbox", 19132)` ou `/transfer`. Derrière le
+proxy, l'adresse est le **nom du serveur** dans `proxy.yml` (ou son adresse de liaison, ou un
+alias de `aliases`) ; le port est ignoré.
+
+1. Le serveur de départ enregistre le joueur, retire de son écran ce qu'il lui montrait
+   (entités, liste des joueurs, tableau latéral, barre de boss, effets, titre, météo), puis
+   demande au proxy de l'emmener.
+2. Le serveur d'arrivée ne renvoie ni packs ni StartGame : il fait comme un changement de
+   monde (position, état du joueur, terrain). Le joueur garde le même numéro d'entité sur tout
+   le réseau. Si la dimension change (surface → Nether), le jeu montre son court écran de
+   dimension, sinon rien.
+
+Pour les plugins, c'est un départ (`PlayerQuitEvent`) puis une arrivée (`PlayerJoinEvent`)
+ordinaires.
+
+**Si ça se passe mal.** Un serveur qui refuse l'arrivée (complet, joueur banni…) ou ne répond
+pas dans les 15 s : le joueur revient sur le serveur qu'il quittait, avec la raison dans le
+tchat. Un serveur qui s'arrête (ou plante) : ses joueurs sont ramenés sur `fallback` au lieu
+d'être déconnectés. Une exclusion (`kick`, ban) déconnecte du réseau, avec son message.
+
+## Console du proxy
+
+| Commande | Effet |
+|---|---|
+| `list` | joueurs du réseau, par serveur |
+| `servers` | serveurs et nombre de joueurs |
+| `send <joueur> <serveur>` | change le serveur d'un joueur |
+| `kick <joueur> [motif]` | déconnecte du réseau |
+| `alert <message>` | message à tout le réseau |
+| `stop` | arrête le proxy |
+
+## Plusieurs proxys
+
+Pour répartir la charge, plusieurs proxys peuvent servir les mêmes serveurs (même secret) :
+donnez à chacun un `proxy-id` différent (0 à 255), pour que les numéros d'entité des joueurs ne
+se croisent pas.

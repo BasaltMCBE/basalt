@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : proxy de réseau (`basalt proxy`, docs/PROXY.md). Une seule adresse pour plusieurs serveurs Basalt, et des transferts entre eux sans écran de chargement (`joueur:transfer("pvpbox", 19132)`). Le proxy vérifie le compte Xbox ; les serveurs (section `proxy` de basalt.yml) n'acceptent que ses liaisons signées (secret partagé, défi HMAC-SHA256), reçoivent la vraie adresse des joueurs et ne sont plus joignables en direct (`proxy.only`). Un serveur arrêté ou planté renvoie ses joueurs sur le serveur de repli au lieu de les déconnecter.
+
 ## [0.2.0] — 2026-12-08
 
 - **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.
