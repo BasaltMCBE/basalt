@@ -27,6 +27,8 @@ function A:onPlayerJoin(event)
   local name = event:getPlayer():getName()
   if name ~= "Voyageur" or sent then return end
   sent = true
+  -- (une armure sur « a » : elle ne doit pas rester à l'arrivée sur « b »)
+  event:getPlayer():getArmorInventory():setHelmet("minecraft:iron_helmet")
   server.getScheduler():scheduleDelayedTask(function()
     local p = server.getPlayer(name)
     if p then p:transfer("b", 19132) end
@@ -358,6 +360,20 @@ fn a_player_moves_between_servers_through_the_proxy() {
         ids
     );
     assert!(ids.contains(&58), "pas de terrain à l'arrivée : {:?}", ids);
+    // L'armure de « a » est effacée : « b » envoie la fenêtre d'armure (120), même vide
+    let mut armor_window = false;
+    for _ in 0..16 {
+        let (body, _) = p.wait_for(49, "inventaire à l'arrivée sur b");
+        let mut pos = 0;
+        let window = read_varu32(&body, &mut pos).unwrap();
+        if window == 120 {
+            let count = read_varu32(&body, &mut pos).unwrap();
+            assert_eq!(count, 4, "fenêtre d'armure de b : {} cases", count);
+            armor_window = true;
+            break;
+        }
+    }
+    assert!(armor_window, "pas de fenêtre d'armure (120) à l'arrivée sur b");
     // L'adresse vue par « b » est celle du joueur, pas celle du proxy
     // (ici les deux sont 127.0.0.1 ; le message est vérifié pour son contenu complet)
 
