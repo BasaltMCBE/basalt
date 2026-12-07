@@ -276,25 +276,24 @@ fn a_player_moves_between_servers_through_the_proxy() {
                 address: link_a.to_string(),
                 aliases: vec![],
             },
-            Backend {
-                name: "b".into(),
-                address: link_b.to_string(),
-                aliases: vec![],
-            },
         ],
         default: "a".into(),
         fallback: "a".into(),
     };
     let stop_p = Arc::new(AtomicBool::new(false));
     let (ptx, prx) = mpsc::channel();
+    let (console, crx) = mpsc::channel::<String>();
     let stop_p2 = stop_p.clone();
     let handle_p = std::thread::spawn(move || {
         let mut proxy = Proxy::start(cfg).unwrap();
         ptx.send(proxy.signal_addr().unwrap()).unwrap();
-        let (_ctx, crx) = mpsc::channel::<String>();
         proxy.run_until(&stop_p2, &crx);
     });
     let signal = prx.recv().unwrap();
+    // « b » est ajouté à chaud, proxy lancé, par la console
+    console
+        .send(format!("addserver b {}", link_b))
+        .unwrap();
     // (les serveurs chargent leurs données avant leur premier tick)
     std::thread::sleep(Duration::from_millis(1500));
 

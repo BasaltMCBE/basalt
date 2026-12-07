@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (proxy) : serveurs à chaud. `proxy.yml` est relu tout seul quand il change (serveurs, `default`, `fallback`, `motd`, places, protection), et la console du proxy a `addserver`, `removeserver` et `reload`. Un serveur retiré ne reçoit plus personne et garde ses joueurs jusqu'à leur départ ; un retour impossible vers un serveur retiré passe par `fallback`. Voir « Serveurs à chaud » dans docs/PROXY.md.
 - **Ajouté** : proxy de réseau (`basalt proxy`, docs/PROXY.md). Une seule adresse pour plusieurs serveurs Basalt, et des transferts entre eux sans écran de chargement (`joueur:transfer("pvpbox", 19132)`). Le proxy vérifie le compte Xbox ; les serveurs (section `proxy` de basalt.yml) n'acceptent que ses liaisons signées (secret partagé, défi HMAC-SHA256), reçoivent la vraie adresse des joueurs et ne sont plus joignables en direct (`proxy.only`). Un serveur arrêté ou planté renvoie ses joueurs sur le serveur de repli au lieu de les déconnecter.
 
 ## [0.2.0] — 2026-12-08
