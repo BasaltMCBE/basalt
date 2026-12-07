@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : `server.lootTables.register` appelé au chargement du plugin perdait ses objets (« objet inconnu ») parce que les objets du jeu n'étaient pas encore chargés. La table attend maintenant qu'ils le soient (objets des plugins compris) ; plus besoin de la retarder.
+
 ## [0.2.0] — 2026-12-08
 
 - **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.
