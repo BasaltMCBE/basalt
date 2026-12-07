@@ -2748,7 +2748,8 @@ impl Server {
         let mut fly_suspect = false;
         // Saut amélioré : un saut monte plus haut et dure plus longtemps
         let fly_limit = if fly_check {
-            FLY_LIMIT * (1.0 + 0.6 * self.effect_level(addr, effects::JUMP_BOOST).clamp(0, 10) as f32)
+            FLY_LIMIT
+                * (1.0 + 0.6 * self.effect_level(addr, effects::JUMP_BOOST).clamp(0, 10) as f32)
         } else {
             FLY_LIMIT
         };
@@ -7657,7 +7658,11 @@ impl Server {
     /// Bloc qui fait rebondir (slime, lit) sous les pieds.
     fn on_bouncy(&self, eye: (f32, f32, f32)) -> bool {
         let feet = eye.1 - player_eye_height();
-        let (x, y, z) = (eye.0.floor() as i32, (feet - 0.2).floor() as i32, eye.2.floor() as i32);
+        let (x, y, z) = (
+            eye.0.floor() as i32,
+            (feet - 0.2).floor() as i32,
+            eye.2.floor() as i32,
+        );
         let Some(data) = self.data.as_ref() else {
             return false;
         };
@@ -17085,7 +17090,10 @@ impl Server {
                     id,
                     mode,
                     op,
-                    self.clients.get(addr).map(|c| c.allow_flight).unwrap_or(false),
+                    self.clients
+                        .get(addr)
+                        .map(|c| c.allow_flight)
+                        .unwrap_or(false),
                     false,
                 )),
             ),

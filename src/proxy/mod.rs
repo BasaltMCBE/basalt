@@ -1201,7 +1201,10 @@ impl Proxy {
             Err(e) if !server.eq_ignore_ascii_case(&self.cfg.fallback) => {
                 // (serveur retiré ou injoignable : le serveur de repli, en dernier recours)
                 let fallback = self.cfg.fallback.clone();
-                warn!("{} : retour sur {} impossible ({}), essai sur {}", name, server, e, fallback);
+                warn!(
+                    "{} : retour sur {} impossible ({}), essai sur {}",
+                    name, server, e, fallback
+                );
                 self.reroute(key, &fallback, 0, Some(server.to_string()), message);
             }
             Err(e) => {
@@ -1508,7 +1511,10 @@ mod tests {
     #[test]
     fn servers_are_added_and_removed_while_running() {
         let mut c = ProxyConfig::parse(TEMPLATE).unwrap();
-        assert_eq!(c.add_server("bedwars-1", "127.0.0.1:19160", vec![]), Ok(true));
+        assert_eq!(
+            c.add_server("bedwars-1", "127.0.0.1:19160", vec![]),
+            Ok(true)
+        );
         assert_eq!(c.find("bedwars-1").unwrap().address, "127.0.0.1:19160");
         assert_eq!(
             c.add_server("BedWars-1", "127.0.0.1:19161", vec!["bw".into()]),
@@ -1517,7 +1523,10 @@ mod tests {
         assert_eq!(c.find("bw:19132").unwrap().address, "127.0.0.1:19161");
         assert!(c.add_server("mauvais nom", "127.0.0.1:1", vec![]).is_err());
         assert!(c.add_server("x", "sans-port", vec![]).is_err());
-        assert!(c.remove_server("lobby").is_err(), "le serveur d'arrivée reste");
+        assert!(
+            c.remove_server("lobby").is_err(),
+            "le serveur d'arrivée reste"
+        );
         assert_eq!(c.remove_server("bedwars-1").unwrap().name, "BedWars-1");
         assert!(c.find("bedwars-1").is_none());
         assert!(c.remove_server("bedwars-1").is_err());

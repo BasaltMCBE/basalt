@@ -270,13 +270,11 @@ fn a_player_moves_between_servers_through_the_proxy() {
         proxy_id: 0,
         max_per_ip: 10,
         joins_per_ip: 10,
-        servers: vec![
-            Backend {
-                name: "a".into(),
-                address: link_a.to_string(),
-                aliases: vec![],
-            },
-        ],
+        servers: vec![Backend {
+            name: "a".into(),
+            address: link_a.to_string(),
+            aliases: vec![],
+        }],
         default: "a".into(),
         fallback: "a".into(),
     };
@@ -291,9 +289,7 @@ fn a_player_moves_between_servers_through_the_proxy() {
     });
     let signal = prx.recv().unwrap();
     // « b » est ajouté à chaud, proxy lancé, par la console
-    console
-        .send(format!("addserver b {}", link_b))
-        .unwrap();
+    console.send(format!("addserver b {}", link_b)).unwrap();
     // (les serveurs chargent leurs données avant leur premier tick)
     std::thread::sleep(Duration::from_millis(1500));
 

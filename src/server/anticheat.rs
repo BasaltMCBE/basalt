@@ -78,7 +78,13 @@ impl Server {
     /// Contrôle des déplacements (vitesse 4, vol 5, murs 6) : le joueur a déjà été replacé
     /// et la console prévenue ; les plugins le sont une fois par seconde au plus et par
     /// contrôle (`PlayerCheatEvent`).
-    pub(super) fn move_cheat_seen(&mut self, addr: &SocketAddr, check: usize, value: f32, count: u32) {
+    pub(super) fn move_cheat_seen(
+        &mut self,
+        addr: &SocketAddr,
+        check: usize,
+        value: f32,
+        count: u32,
+    ) {
         let tick = self.tick;
         let Some(c) = self.clients.get_mut(addr) else {
             return;

@@ -5216,7 +5216,10 @@ impl Server {
         // Bouton d'interaction (donnée 100) : le jeu l'affiche quand on la vise au doigt ou à
         // la manette, et envoie alors un clic droit
         if !m.interact.is_empty() {
-            meta.push((bedrock::META_INTERACTIVE_TAG, bedrock::Meta::Text(m.interact.clone())));
+            meta.push((
+                bedrock::META_INTERACTIVE_TAG,
+                bedrock::Meta::Text(m.interact.clone()),
+            ));
         }
         for (k, v) in meta.iter_mut() {
             match *k {
