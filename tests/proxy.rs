@@ -277,6 +277,8 @@ fn a_player_moves_between_servers_through_the_proxy() {
         }],
         default: "a".into(),
         fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
     };
     let stop_p = Arc::new(AtomicBool::new(false));
     let (ptx, prx) = mpsc::channel();
@@ -371,5 +373,106 @@ fn a_player_moves_between_servers_through_the_proxy() {
     handle_p.join().unwrap();
     stop_a.store(true, Ordering::Relaxed);
     handle_a.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Texte d'un paquet Disconnect (raison, caché, message).
+fn disconnect_text(body: &[u8]) -> String {
+    let mut pos = 0;
+    let _ = basalt::bedrock::read_vari32(body, &mut pos);
+    pos += 1;
+    let len = read_varu32(body, &mut pos).unwrap() as usize;
+    String::from_utf8_lossy(&body[pos..pos + len]).into_owned()
+}
+
+/// Joueur qui se présente au proxy ; rend le message de sa déconnexion.
+fn try_join(signal: SocketAddr, name: &str, id: u64) -> String {
+    let mut p = Player {
+        link: NetherLink::connect(signal, id).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body(name));
+    let (body, _) = p.wait_for(5, "déconnexion");
+    disconnect_text(&body)
+}
+
+#[test]
+fn the_proxy_whitelist_refuses_before_any_server() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-wl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let list = root.join("white-list.txt");
+    std::fs::write(&list, "# inscrits\nAmi\n").unwrap();
+    // Aucun serveur n'écoute derrière : un joueur admis est arrêté plus loin, faute de serveur
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 50,
+        servers: vec![Backend {
+            name: "a".into(),
+            address: "127.0.0.1:1".into(),
+            aliases: vec![],
+        }],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: true,
+        white_list_file: list.to_string_lossy().into_owned(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (console, crx) = mpsc::channel::<String>();
+    let stop2 = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+
+    // Pas inscrit : refusé par le proxy, avec le message de la liste blanche
+    let refused = try_join(signal, "Intrus", 5001);
+    assert!(refused.contains("liste blanche"), "{}", refused);
+    // Inscrit (majuscules ignorées) : admis, puis arrêté faute de serveur
+    let admitted = try_join(signal, "ami", 5002);
+    assert!(!admitted.contains("liste blanche"), "{}", admitted);
+
+    // Ajouté par la console : admis, et inscrit dans le fichier
+    console.send("whitelist add Intrus".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let text = std::fs::read_to_string(&list).unwrap();
+    assert!(text.lines().any(|l| l == "intrus"), "{}", text);
+    let admitted = try_join(signal, "Intrus", 5003);
+    assert!(!admitted.contains("liste blanche"), "{}", admitted);
+
+    // Fichier modifié à la main : relu tout seul (toutes les 2 s)
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(&list, "Ami\n").unwrap();
+    std::thread::sleep(Duration::from_millis(2600));
+    let refused = try_join(signal, "Intrus", 5004);
+    assert!(refused.contains("liste blanche"), "{}", refused);
+
+    // Liste blanche éteinte par la console : tout le monde passe
+    console.send("whitelist off".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let admitted = try_join(signal, "Inconnu", 5005);
+    assert!(!admitted.contains("liste blanche"), "{}", admitted);
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
