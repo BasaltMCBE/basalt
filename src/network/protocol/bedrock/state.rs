@@ -224,17 +224,26 @@ pub fn set_actor_flags(runtime_id: u64, flags: i64) -> Vec<u8> {
     w.0
 }
 
-/// Données d'entité du joueur.
+/// Air d'un joueur (en ticks) : plein, et maximum.
+pub const PLAYER_AIR: i16 = 300;
+
+/// Données d'entité du joueur, envoyées à son arrivée : ses indicateurs, et son air (donnée 7)
+/// avec son maximum (donnée 42). Sans ces deux valeurs, le jeu partait d'un air vide ou d'un
+/// maximum inconnu et montrait les bulles de respiration hors de l'eau, jusqu'à la première
+/// plongée.
 pub fn set_actor_data_player(runtime_id: u64) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id);
-    w.varu32(1); // une donnée
-    w.varu32(0); // n° 0 : indicateurs
-    w.varu32(7); // variante : entier 64 bits
-    w.u8(7); // type : entier 64 bits
-             // peut grimper (19), respire (35), a des collisions (48), subit la gravité (49).
-             // Sans le drapeau de gravité, le joueur glisse et ne peut pas sauter.
-    w.vari64(OWN_PLAYER_FLAGS);
+    // Peut grimper (19), respire (35), a des collisions (48), subit la gravité (49). Sans le
+    // drapeau de gravité, le joueur glisse et ne peut pas sauter.
+    super::write_metadata(
+        &mut w,
+        &[
+            (0, super::Meta::Long(OWN_PLAYER_FLAGS)),
+            (7, super::Meta::Short(PLAYER_AIR)),
+            (42, super::Meta::Short(PLAYER_AIR)),
+        ],
+    );
     w.varu32(0); // propriétés entières
     w.varu32(0); // propriétés décimales
     w.varu64(0); // tick
