@@ -399,6 +399,8 @@ pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 176;
 /// Un son joué chez le joueur, par son nom dans les packs de ressources (« random.orb »,
 /// « mob.wolf.bark »…) : nom, position (en huitièmes de bloc), volume, hauteur.
 pub const ID_PLAY_SOUND: u32 = 86;
+/// StopSound : coupe un bruit (ou tous) chez le client
+pub const ID_STOP_SOUND: u32 = 0x57;
 pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32) -> Vec<u8> {
     let mut w = W::default();
     w.string(name);

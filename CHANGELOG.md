@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `joueur:stopSound(nom)` coupe un son chez un joueur (la musique d'un lobby avant un transfert, par exemple) ; sans nom, tous ses sons et sa musique.
+- **Ajouté** (plugins) : `joueur:setImmobile(true | false)` et `joueur:isImmobile()` figent un joueur sur place sans effet visible (ni icône ni zoom, contrairement à la lenteur) ; il peut encore tourner la tête.
 - **Ajouté** (joueurs) : option `persona-skins` (section `players` de basalt.yml, `true` par défaut). Avec `false`, un joueur qui porte un skin du créateur de personnage (Persona) apparaît avec un skin classique, pour lui comme pour les autres, et garde sa cape : l'image de `persona-replacement`, sinon Steve ou Alex du pack du jeu, sinon un personnage gris.
 - **Corrigé** (proxy) : après un transfert, le joueur gardait l'armure et la seconde main du serveur précédent (une PvPBox, par exemple). Le serveur d'arrivée renvoie maintenant l'inventaire entier, armure et seconde main comprises même vides, et l'armure vue à la 3e personne ; le serveur de départ vide l'inventaire, l'armure et la seconde main avant de laisser partir le joueur.
 - **Ajouté** (proxy) : liste blanche du réseau au proxy. `white-list: true` dans proxy.yml : seuls les joueurs de `white-list.txt` (dossier du proxy, même format que celui des serveurs) entrent, refusés au proxy avant d'atteindre un serveur. Console du proxy : `whitelist on | off | add <joueur> | remove <joueur> | list | reload` ; le fichier est relu tout seul quand il change ; un joueur retiré (ou absent quand la liste s'active) est déconnecté du réseau.

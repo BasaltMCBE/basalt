@@ -692,6 +692,9 @@ struct Client {
     lang: String,
     /// Tête sous l'eau, telle que son jeu l'a reçue en dernier (indicateur « respire »)
     shown_under: bool,
+    /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
+    /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
+    immobile: bool,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -1960,6 +1963,7 @@ impl Server {
                         .name
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
+                    immobile: c.immobile,
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
@@ -10704,6 +10708,26 @@ impl Server {
                     &bedrock::play_sound(text, at(2), volume, pitch),
                 );
             }
+            // Couper un bruit nommé chez ce joueur ; sans nom, tous ses bruits et sa musique
+            "stopsound" if !self.refused_extras.contains(&bedrock::ID_STOP_SOUND) => {
+                let name = text.trim();
+                self.send(
+                    addr,
+                    bedrock::ID_STOP_SOUND,
+                    &bedrock::stop_sound(name, name.is_empty()),
+                );
+            }
+            // Immobiliser le joueur (son jeu ne le laisse plus bouger), ou le libérer
+            "immobile" => {
+                let on = text == "true";
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.immobile != on {
+                    c.immobile = on;
+                    self.show_using(addr);
+                }
+            }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {
@@ -13739,6 +13763,11 @@ impl Server {
                 0
             })
             | (if using { 1 << 4 } else { 0 })
+            | (if c.immobile {
+                bedrock::FLAG_IMMOBILE
+            } else {
+                0
+            })
     }
 
     /// Indicateurs qu'un joueur reçoit pour lui-même : les siens, sa posture, et « respire »
@@ -16244,6 +16273,7 @@ impl Server {
                         swimming: false,
                         lang: String::new(),
                         shown_under: false,
+                        immobile: false,
                         contact_at: None,
                         in_wall: 0,
                         skin: None,

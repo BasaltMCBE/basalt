@@ -698,6 +698,11 @@ function Player:playSound(name, volume, pitch, x, y, z)
     pdo(self.name, "sound", name, volume, pitch)
   end
 end
+-- Coupe un son chez ce joueur : joueur:stopSound("record.cat") ; sans nom, tous ses sons et sa musique
+function Player:stopSound(name)
+  if name ~= nil and type(name) ~= "string" then error("joueur:stopSound(nom)", 2) end
+  pdo(self.name, "stopsound", name or "")
+end
 -- Titre au milieu de l'écran : joueur:sendTitle("Bienvenue", "sur le serveur"), et au besoin les
 -- durées en secondes : { fadeIn = 0.5, stay = 3.5, fadeOut = 1 }
 function Player:sendTitle(title, subtitle, times)
@@ -812,6 +817,10 @@ end
 -- Caché à tous les autres joueurs (il voit toujours les autres)
 function Player:setVanished(on) pdo(self.name, "vanish", on and "true" or "false") end
 function Player:isVanished() return pget(self.name, "vanished") == true end
+-- Immobilisé : son jeu ne le laisse plus avancer ni sauter (il tourne encore la tête), sans
+-- icône ni effet visible. joueur:setImmobile(false) le libère.
+function Player:setImmobile(on) pdo(self.name, "immobile", on and "true" or "false") end
+function Player:isImmobile() return pget(self.name, "immobile") == true end
 -- Adresse IP de sa connexion
 function Player:getAddress() return pget(self.name, "address") or "" end
 Player.getIp = Player.getAddress

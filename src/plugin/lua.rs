@@ -466,6 +466,8 @@ pub struct PlayerSnap {
     /// Joueurs qui lui sont cachés (pseudos en minuscules), et caché à tous
     pub hidden: Vec<String>,
     pub vanished: bool,
+    /// Immobilisé par un plugin (`joueur:setImmobile`)
+    pub immobile: bool,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
@@ -1781,9 +1783,10 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "hidden" => text(&p.hidden.join("\n")),
-        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" => {
+        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
+                "immobile" => p.immobile,
                 "flying" => p.flying,
                 "allow_flight" => p.allow_flight,
                 "on_ground" => p.on_ground,
@@ -2486,7 +2489,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" => {
+        | "transfer" | "stopsound" | "immobile" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()

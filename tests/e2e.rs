@@ -9769,7 +9769,10 @@ server.registerEvents(Etiquette)
         first |= id == 39 && shown(&body, "§6Chef\n§fAlex");
         alex.recv_game(true);
     }
-    assert!(first, "Steve ne voit pas l'étiquette d'Alex à son apparition");
+    assert!(
+        first,
+        "Steve ne voit pas l'étiquette d'Alex à son apparition"
+    );
     let text = "salut";
     let mut body = vec![0u8, 1, 1, 4];
     body.extend_from_slice(b"Alex");
@@ -9785,6 +9788,89 @@ server.registerEvents(Etiquette)
         alex.recv_game(true);
     }
     assert!(changed, "le changement d'étiquette n'arrive pas chez Steve");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un lobby : le plugin coupe la musique d'un joueur (un son nommé, puis tout) et le fige sur
+/// place sans effet, puis le libère.
+#[test]
+fn a_plugin_stops_sounds_and_freezes_a_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-immobile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r##"
+local Lobby = {}
+function Lobby:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:stopSound("music.lobby")
+  joueur:stopSound()
+  joueur:setImmobile(true)
+end
+server.registerEvents(Lobby)
+server.command("libre", "Libère", function(args, joueur)
+  local avant = joueur:isImmobile()
+  joueur:setImmobile(false)
+  joueur:sendMessage("avant=" .. tostring(avant))
+end)
+"##;
+    write_plugin(&dir, "lobby", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // Indicateurs (donnée 0, entier 64 bits) d'un SetActorData
+    let flags = |body: &[u8]| -> Option<i64> {
+        let mut i = 0;
+        let mut varint = |i: &mut usize| -> u64 {
+            let (mut v, mut shift) = (0u64, 0);
+            while *i < body.len() {
+                let b = body[*i];
+                *i += 1;
+                v |= ((b & 0x7f) as u64) << shift;
+                shift += 7;
+                if b & 0x80 == 0 {
+                    break;
+                }
+            }
+            v
+        };
+        varint(&mut i); // entité
+        varint(&mut i); // nombre de données
+        let (key, kind) = (varint(&mut i), varint(&mut i));
+        // (puis l'octet du type d'entier, avant la valeur)
+        if key != 0 || kind != 7 || varint(&mut i) != 7 {
+            return None;
+        }
+        let z = varint(&mut i);
+        Some(((z >> 1) as i64) ^ -((z & 1) as i64))
+    };
+    let (mut named, mut all, mut frozen) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(named && all && frozen) {
+        let (id, body) = c.recv_game(true);
+        named |= id == 0x57 && body[..] == *b"\x0bmusic.lobby\x00\x00";
+        all |= id == 0x57 && body[..] == [0, 1, 1];
+        frozen |= id == 39 && flags(&body).is_some_and(|f| f & (1 << 16) != 0);
+    }
+    assert!(named, "le son nommé n'est pas coupé");
+    assert!(all, "les sons ne sont pas tous coupés");
+    assert!(frozen, "le joueur n'est pas immobilisé");
+    let text = "/libre";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let (mut said, mut freed) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(said && freed) {
+        let (id, body) = c.recv_game(true);
+        said |= id == 9 && has(&body, b"avant=true");
+        freed |= id == 39 && flags(&body).is_some_and(|f| f & (1 << 16) == 0);
+    }
+    assert!(said, "isImmobile ne voit pas l'immobilisation");
+    assert!(freed, "le joueur n'est pas libéré");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
