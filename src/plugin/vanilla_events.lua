@@ -10,6 +10,8 @@ EVENTS.BlockRedstoneEvent = { fields = { { "block", "block" }, { "power", "numbe
 -- mouvement) ; annulé, il ne bouge pas
 EVENTS.BlockPistonExtendEvent = { cancellable = true, fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
 EVENTS.BlockPistonRetractEvent = { cancellable = true, fields = { { "block", "block" }, { "face", "number" }, { "sticky", "boolean" }, { "world", "string" } } }
+-- Un bloc de commande va lancer sa commande : getCommand(), getName() ; annulé, rien ne se passe
+EVENTS.CommandBlockExecuteEvent = { cancellable = true, fields = { { "block", "block" }, { "command", "string" }, { "name", "string" }, { "world", "string" } } }
 -- Mise à jour d'un bloc : tick aléatoire (« random ») ou programmée par un plugin (« scheduled »)
 EVENTS.BlockUpdateEvent = { fields = { { "block", "block" }, { "cause", "string" }, { "world", "string" } } }
 -- Une explosion va détruire ces blocs : getBlockList(), setBlockList(liste)

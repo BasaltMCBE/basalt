@@ -340,6 +340,20 @@ function Player:isOp() end
 ---@param permission string
 ---@return boolean
 function Player:hasPermission(permission) end
+--- Accorde (true), retire (false) ou oublie (nil) une permission à ce joueur.
+---@param permission string
+---@param valeur boolean?
+function Player:setPermission(permission, valeur) end
+--- Groupes de permissions du joueur.
+---@return string[]
+function Player:getGroups() end
+---@param groupe string
+---@return boolean
+function Player:inGroup(groupe) end
+---@param groupe string
+function Player:addGroup(groupe) end
+---@param groupe string
+function Player:removeGroup(groupe) end
 ---@param texte string
 function Player:sendMessage(texte) end
 --- Prend effet quand la fonction en cours se termine.
@@ -587,7 +601,7 @@ function Form:send(joueur) end
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
----| "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
+---| "CommandBlockExecuteEvent" | "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -1521,6 +1535,54 @@ function Bans.isIpBanned(ip) end
 function Bans.list() end
 ---@type Bans
 server.bans = Bans
+
+--- Un groupe de permissions (`permissions.yml`).
+---@class PermissionGroup
+---@field name string
+---@field permissions table<string, boolean> permission → accordée (true) ou retirée (false)
+---@field inherits string[] groupes dont il hérite
+---@field members string[] pseudos des membres, en minuscules
+---@field default boolean groupe de tous les joueurs
+
+--- Groupes de permissions (modérateur, vip…). Les changements sont enregistrés dans
+--- permissions.yml et visibles au tick suivant.
+---@class Permissions
+local Permissions = {}
+---@return PermissionGroup[]
+function Permissions.groups() end
+---@param nom string
+---@return PermissionGroup?
+function Permissions.getGroup(nom) end
+---@param nom string minuscules, chiffres, _ et -
+function Permissions.createGroup(nom) end
+---@param nom string
+function Permissions.deleteGroup(nom) end
+--- Accorde (true), retire (false) ou oublie (nil) une permission ; « a.b.* » et « * » sont des jokers.
+---@param nom string
+---@param permission string
+---@param valeur boolean?
+function Permissions.setGroupPermission(nom, permission, valeur) end
+---@param nom string
+---@param parent string
+function Permissions.addInherit(nom, parent) end
+---@param nom string
+---@param parent string
+function Permissions.removeInherit(nom, parent) end
+--- Groupe de tous les joueurs (nil : aucun).
+---@param nom string?
+function Permissions.setDefaultGroup(nom) end
+---@param nom string
+---@param joueur Player|string
+function Permissions.addMember(nom, joueur) end
+---@param nom string
+---@param joueur Player|string
+function Permissions.removeMember(nom, joueur) end
+--- Groupes d'un joueur, en jeu ou non (le groupe de tous en premier).
+---@param joueur Player|string
+---@return string[]
+function Permissions.groupsOf(joueur) end
+---@type Permissions
+server.permissions = Permissions
 
 --- Bannit le joueur (durée en secondes ; rien : définitif) ; il est expulsé aussitôt.
 ---@param raison? string

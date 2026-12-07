@@ -213,6 +213,70 @@ Les réglages par joueur sont sauvegardés avec ses données. Les opérateurs so
 `ops.txt`, à côté de `server.properties` (ils valent pour tous les mondes), et se gèrent aussi depuis la console : `op <joueur>`, `deop <joueur>`, `ops`.
 Une permission que personne n'a déclarée est réservée aux opérateurs.
 
+Chaque commande du jeu a sa permission : `minecraft.command.<nom>` (`minecraft.command.kick`,
+`minecraft.command.tp`…). Celles des opérateurs sont réservées aux opérateurs, les autres
+(`/list`, `/me`, `/tell`…) sont à tout le monde, sauf si un groupe ou un réglage dit autre
+chose. Un joker couvre plusieurs permissions : `boutique.*` (toutes celles qui commencent par
+`boutique.`), `*` (toutes). Le réglage le plus précis l'emporte : le nom exact, puis le joker
+le plus long.
+
+### Groupes de permissions
+
+Les groupes (rôles : modérateur, vip, constructeur…) sont rangés dans `permissions.yml`, à
+côté de `server.properties`. Le fichier s'écrit à la main ou avec `/perm` :
+
+```yaml
+default: joueur            # groupe de tous les joueurs (facultatif)
+groups:
+  joueur:
+    permissions: {}
+  moderateur:
+    inherits: [joueur]     # reprend les permissions de « joueur »
+    permissions:
+      minecraft.command.kick: true
+      minecraft.command.ban: true
+      minecraft.command.tp: true
+      minecraft.command.gamemode: true
+      "boutique.*": true
+      minecraft.command.stop: false   # retirée, même à un opérateur
+    members: [Steve, Alex]
+```
+
+Les permissions propres à un joueur passent avant celles de ses groupes, un groupe avant ceux
+dont il hérite. Un modérateur n'a pas besoin d'être opérateur : il a exactement les commandes
+que son groupe lui donne (le jeu ne lui montre qu'elles).
+
+`/perm` (opérateurs, ou `minecraft.command.perm`) gère les groupes en jeu ou dans la console :
+
+| Commande | Rôle |
+|---|---|
+| `/perm groups` | liste les groupes |
+| `/perm group <groupe> create` / `delete` / `info` | crée, supprime, décrit un groupe |
+| `/perm group <groupe> set <permission> true\|false\|default` | accorde, retire, oublie une permission |
+| `/perm group <groupe> inherit <autre>` / `uninherit <autre>` | héritage |
+| `/perm group <groupe> default` / `nodefault` | groupe de tous les joueurs |
+| `/perm user <joueur> info` | groupes et permissions d'un joueur |
+| `/perm user <joueur> add <groupe>` / `remove <groupe>` | met un joueur dans un groupe, l'en retire |
+| `/perm user <joueur> set <permission> true\|false\|default` | réglage propre au joueur (en jeu) |
+| `/perm check <joueur> <permission>` | le joueur a-t-il cette permission ? |
+| `/perm reload` | relit `permissions.yml` après une modification à la main |
+
+Les plugins y ont accès (les changements sont enregistrés et visibles au tick suivant) :
+
+| Appel | Rôle |
+|---|---|
+| `server.permissions.groups()` | tous les groupes : `{ name, permissions = { [permission] = true\|false }, inherits, members, default }` |
+| `server.permissions.getGroup(nom)` | un groupe, ou `nil` |
+| `server.permissions.createGroup(nom)` / `deleteGroup(nom)` | crée, supprime |
+| `server.permissions.setGroupPermission(nom, permission, true\|false\|nil)` | accorde, retire, oublie |
+| `server.permissions.addInherit(nom, parent)` / `removeInherit(nom, parent)` | héritage |
+| `server.permissions.setDefaultGroup(nom)` | groupe de tous (`nil` : aucun) |
+| `server.permissions.addMember(nom, joueur)` / `removeMember(nom, joueur)` | membres (joueur ou pseudo, en jeu ou non) |
+| `server.permissions.groupsOf(joueur)` | groupes d'un joueur |
+| `joueur:getGroups()`, `joueur:inGroup(nom)`, `joueur:addGroup(nom)`, `joueur:removeGroup(nom)` | les mêmes, pour un joueur |
+
+`joueur:hasPermission(permission)` tient compte des groupes et des jokers.
+
 ## Événements
 
 Un plugin réagit à ce qui se passe sur le serveur **uniquement par des événements**, comme
@@ -303,6 +367,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `InventoryCloseEvent` | non | mêmes lectures, à la fermeture | — |
 | `BlockRedstoneEvent` | non | `getBlock()`, `getPower()`, `getOldPower()` — le courant allume ou éteint un bloc (lampe, porte, torche, répéteur…), ou change la puissance reçue par un bloc de plugin | — |
 | `BlockPistonExtendEvent`, `BlockPistonRetractEvent` | oui (le piston ne bouge pas) | `getBlock()` (le piston), `getFace()` (0 bas, 1 haut, 2 nord, 3 sud, 4 ouest, 5 est), `getSticky()`, `getBlocks()` (les blocs qu'il va déplacer, à leur place avant le mouvement), `getDirection()` (`dx, dy, dz` : le sens où ils vont) — envoyé avant le mouvement | — |
+| `CommandBlockExecuteEvent` | oui (la commande n'est pas lancée) | `getBlock()`, `getCommand()` (sans « / »), `getName()` (le nom du bloc, « ! » s'il n'en a pas) | — |
 | `BlockUpdateEvent` | non | `getBlock()`, `getCause()` (`"random"` : tick aléatoire d'un bloc de plugin ; `"scheduled"` : après `monde:scheduleBlockUpdate`) | — |
 | `EntityExplodeEvent` | oui (aucun bloc ne saute) | `getPosition()`, `getCause()`, `getBlockList()` | `setBlockList(blocs)` |
 | `BlockBurnEvent` | oui (le bloc ne brûle pas) | `getBlock()`, `getSource()` (le feu) | — |

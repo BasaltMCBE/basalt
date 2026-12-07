@@ -245,6 +245,80 @@ function server.bans.list()
   end
   return out
 end
+-- Groupes de permissions (voir docs/PLUGINS.md, « Groupes de permissions ») : rangés dans
+-- permissions.yml ; un changement est visible au tick suivant.
+do
+local raw_groups = server._groups
+server._groups = nil
+local function group_name(v)
+  if type(v) ~= "string" or not v:lower():match("^[a-z0-9_%-]+$") or #v > 32 then
+    error("server.permissions : nom de groupe invalide (minuscules, chiffres, _ et -)", 3)
+  end
+  return v:lower()
+end
+local function perm_node(v)
+  if type(v) ~= "string" or v == "" or #v > 64 or not v:lower():match("^[a-z0-9_%.%-%*]+$") then
+    error("server.permissions : permission invalide", 3)
+  end
+  return v:lower()
+end
+local function group_table(g)
+  local perms = {}
+  for _, p in ipairs(g.permissions) do perms[p.node] = p.value end
+  return { name = g.name, permissions = perms, inherits = g.inherits, members = g.members, default = g.default }
+end
+server.permissions = {}
+-- Tous les groupes : { name, permissions = { [permission] = true|false }, inherits, members, default }
+function server.permissions.groups()
+  local out = {}
+  for _, g in ipairs(raw_groups()) do out[#out + 1] = group_table(g) end
+  return out
+end
+function server.permissions.getGroup(name)
+  name = group_name(name)
+  for _, g in ipairs(raw_groups()) do
+    if g.name == name then return group_table(g) end
+  end
+  return nil
+end
+function server.permissions.createGroup(name) modify("perm", "create", group_name(name), "") end
+function server.permissions.deleteGroup(name) modify("perm", "delete", group_name(name), "") end
+-- true : accordée ; false : retirée ; nil : le groupe n'en dit plus rien
+function server.permissions.setGroupPermission(name, node, value)
+  local v = value == nil and "default" or (value == true and "true" or "false")
+  modify("perm", "set", group_name(name), perm_node(node) .. "|" .. v)
+end
+function server.permissions.addInherit(name, parent) modify("perm", "inherit", group_name(name), group_name(parent)) end
+function server.permissions.removeInherit(name, parent) modify("perm", "uninherit", group_name(name), group_name(parent)) end
+-- Groupe de tous les joueurs (nil : aucun)
+function server.permissions.setDefaultGroup(name)
+  if name == nil then modify("perm", "nodefault", "", "") else modify("perm", "default", group_name(name), "") end
+end
+local function player_name(p)
+  local n = type(p) == "table" and p.name or p
+  if type(n) ~= "string" or n == "" or #n > 32 or n:find("[|%c]") then
+    error("server.permissions : pseudo invalide", 3)
+  end
+  return n
+end
+function server.permissions.addMember(name, player) modify("perm", "add", group_name(name), player_name(player)) end
+function server.permissions.removeMember(name, player) modify("perm", "remove", group_name(name), player_name(player)) end
+-- Groupes d'un joueur (en jeu ou non), le groupe de tous en premier
+function server.permissions.groupsOf(player)
+  local key, out = player_name(player):lower(), {}
+  for _, g in ipairs(raw_groups()) do
+    if g.default then table.insert(out, 1, g.name) end
+  end
+  for _, g in ipairs(raw_groups()) do
+    if not g.default then
+      for _, m in ipairs(g.members) do
+        if m == key then out[#out + 1] = g.name break end
+      end
+    end
+  end
+  return out
+end
+end
 local ITEM_KEYS = { food = "number", saturation = "number", leftover = "string", durability = "number", attackDamage = "number" }
 local BLOCK_KEYS = { drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean" }
 local function modifier(kind, keys, usage)
@@ -790,6 +864,18 @@ function Player:setPermission(node, value)
   if value ~= nil then value = (value == true) end
   pset(self.name, "perm:" .. tostring(node):lower(), value)
 end
+
+-- Groupes de permissions du joueur
+function Player:getGroups() return server.permissions.groupsOf(self.name) end
+function Player:inGroup(name)
+  name = tostring(name):lower()
+  for _, g in ipairs(server.permissions.groupsOf(self.name)) do
+    if g == name then return true end
+  end
+  return false
+end
+function Player:addGroup(name) server.permissions.addMember(name, self.name) end
+function Player:removeGroup(name) server.permissions.removeMember(name, self.name) end
 
 -- Objet joueur : il ne garde que le pseudo, tout le reste est lu au moment voulu.
 local function wrap(name)

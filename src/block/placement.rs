@@ -361,7 +361,11 @@ pub fn facing_player(data: &GameData, state: u32, looks: u8, stance: Stance) -> 
             state,
             &[("facing_direction", Prop::Int(piston_value(toward) as i32))],
         ),
-        "dispenser" | "dropper" => {
+        "dispenser"
+        | "dropper"
+        | "command_block"
+        | "chain_command_block"
+        | "repeating_command_block" => {
             data.with_props(state, &[("facing_direction", Prop::Int(toward as i32))])
         }
         _ => None,

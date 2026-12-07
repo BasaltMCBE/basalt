@@ -13,6 +13,7 @@ mod books;
 mod bundles;
 mod carts;
 mod chests;
+mod command_blocks;
 mod contact;
 mod dripstone;
 mod effects;
@@ -35,6 +36,7 @@ mod portals;
 mod realms;
 mod redstone;
 mod remote;
+mod rights;
 mod scan;
 mod shots;
 mod spawn_rules;
@@ -970,6 +972,14 @@ pub struct Server {
     banned_ips: crate::permission::bans::BanList,
     /// Les deux listes, telles que les plugins les lisent (refaites à chaque changement)
     bans_snap: Arc<Vec<(String, bool, String, String, i64)>>,
+    /// Commande lancée par un bloc de commande : d'où elle part, qui la signe, et ce qu'elle
+    /// répond (recueilli au lieu d'être écrit dans la console)
+    cmd_origin: Option<(f32, f32, f32)>,
+    cmd_signer: Option<String>,
+    cmd_output: Option<Vec<String>>,
+    /// Groupes de permissions (`permissions.yml`), et ce que les plugins en voient
+    groups: crate::permission::groups::Groups,
+    groups_snap: Arc<Vec<crate::lua::GroupSnap>>,
     /// Recul choisi par un écouteur de EntityDamageByEntityEvent pour le coup en cours
     pvp_knock: Option<(f32, f32)>,
     /// Joueurs cachés à un autre (`joueur:hidePlayer`) : pseudo de celui qui ne voit pas (en
@@ -1665,6 +1675,11 @@ impl Server {
             banned_players: Default::default(),
             banned_ips: Default::default(),
             bans_snap: Default::default(),
+            cmd_origin: None,
+            cmd_signer: None,
+            cmd_output: None,
+            groups: Default::default(),
+            groups_snap: Default::default(),
             pvp_knock: None,
             hidden_from: HashMap::new(),
             vanished: HashSet::new(),
@@ -1963,7 +1978,7 @@ impl Server {
                         .unwrap_or(true),
                     op: self.ops.is_op(&d.name),
                     gamemode: c.mode.save_id(),
-                    perms: d.permissions.clone(),
+                    perms: self.groups.effective(&d.name, &d.permissions),
                     world: world.to_string(),
                     inv: Some(self.inv_snap(c)),
                 });
@@ -1975,7 +1990,7 @@ impl Server {
             players: Arc::new(players),
             positions: Arc::new(positions),
             pdata: Arc::new(pdata),
-            perms: Arc::new(self.plugins.permissions()),
+            perms: Arc::new(self.declared_permissions()),
             world: Some(self.main_view()),
             worlds: Arc::new(self.world_names()),
             others: self.other_views(),
@@ -1985,6 +2000,7 @@ impl Server {
             games,
             tile_edits: HashMap::new(),
             bans: self.bans_snap.clone(),
+            groups: self.groups_snap.clone(),
         }
     }
 
@@ -4022,6 +4038,9 @@ impl Server {
                 continue;
             }
             match a {
+                Action::Modify(plugin, kind, order, name, extra) if kind == "perm" => {
+                    self.plugin_perm_action(&plugin, &order, &name, &extra);
+                }
                 Action::Modify(plugin, kind, order, name, extra) if kind == "ban" => {
                     // extra : « secondes|raison » (secondes à 0 : définitif)
                     let (secs, reason) = extra.split_once('|').unwrap_or(("0", ""));
@@ -4504,17 +4523,14 @@ impl Server {
                         match (key.as_str(), &value) {
                             (k, v) if k.starts_with("perm:") => {
                                 let node = k[5..].to_string();
-                                let ok = node.chars().all(|c| {
-                                    c.is_ascii_lowercase()
-                                        || c.is_ascii_digit()
-                                        || matches!(c, '.' | '_' | '-')
-                                });
-                                if ok && !node.is_empty() && node.len() <= 64 {
+                                if crate::permission::groups::valid_node(&node) {
                                     d.permissions.retain(|(n, _)| *n != node);
                                     if let (LVal::Bool(b), true) = (v, d.permissions.len() < 256) {
                                         d.permissions.push((node, *b));
                                     }
                                 }
+                                // (ses commandes changent peut-être)
+                                self.rights_changed(&name);
                                 continue;
                             }
                             ("display", LVal::Str(s)) => d.display_name = clean_text(s, 64),
@@ -4733,7 +4749,7 @@ impl Server {
             None => return,
         };
         if let Some(def) = VanillaCommands::get(&command) {
-            if def.op && !self.ops.is_op(&name) {
+            if !self.may_run(&name, def) {
                 {
                     let text = self.t(addr, "command.no_permission", &[]);
                     self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
@@ -4763,18 +4779,7 @@ impl Server {
         }
         // La permission exigée par le plugin.yml du plugin, si la commande en a une
         if let Some(node) = self.plugins.command_permission(&command) {
-            let own = self
-                .clients
-                .get(addr)
-                .and_then(|c| c.data.as_ref())
-                .map(|d| d.permissions.clone())
-                .unwrap_or_default();
-            if !permission::check(
-                self.ops.is_op(&name),
-                &own,
-                &self.plugins.permissions(),
-                &node,
-            ) {
+            if !self.has_permission(&name, &node) {
                 {
                     let text = self.t(addr, "command.no_permission", &[]);
                     self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
@@ -4913,6 +4918,15 @@ impl Server {
             .map(|c| c.lang.clone())
             .unwrap_or_default();
         let message = &crate::lang::phrase(&lang, message);
+        // (réponse à un bloc de commande : gardée pour son dernier résultat)
+        if sender.is_none() {
+            if let Some(out) = self.cmd_output.as_mut() {
+                if out.len() < 64 {
+                    out.push(message.to_string());
+                }
+                return;
+            }
+        }
         match sender {
             Some(addr) => self.send(
                 &addr,
@@ -4958,6 +4972,7 @@ impl Server {
         let origin = sender
             .and_then(|a| self.clients.get(&a))
             .map(|c| c.pos)
+            .or(self.cmd_origin)
             .unwrap_or_else(|| self.spawn_point());
         let candidates = self
             .clients
@@ -5037,14 +5052,22 @@ impl Server {
             let answer = self.world_command(sender, &words);
             return self.reply(sender, &answer);
         }
+        if command == "perm" {
+            let answer = self.perm_command(args);
+            return self.reply(sender, &answer);
+        }
 
         let who = match sender {
             Some(a) => self.name_at(&a),
-            None => "Serveur".to_string(),
+            None => self
+                .cmd_signer
+                .clone()
+                .unwrap_or_else(|| "Serveur".to_string()),
         };
         let here = sender
             .and_then(|a| self.clients.get(&a))
             .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2))
+            .or(self.cmd_origin)
             .unwrap_or((0.0, 0.0, 0.0));
         // Un joueur nommé qui se trouve dans un autre monde : `/tp <joueur>` y emmène celui qui
         // tape la commande ; les autres commandes (give, kill, gamemode…) s'exécutent chez lui
@@ -5073,12 +5096,10 @@ impl Server {
         let arg = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
         match command {
             "help" => {
-                let op = sender
-                    .map(|a| self.ops.is_op(&self.name_at(&a)))
-                    .unwrap_or(true);
+                let who = sender.map(|a| self.name_at(&a));
                 let mut names: Vec<String> = VanillaCommands::all()
                     .iter()
-                    .filter(|c| op || !c.op)
+                    .filter(|c| who.as_deref().map(|n| self.may_run(n, c)).unwrap_or(true))
                     .map(|c| c.usage.split(" | ").next().unwrap_or(c.usage).to_string())
                     .collect();
                 names.extend(
@@ -6584,19 +6605,12 @@ impl Server {
             }
             _ => return,
         };
-        let own = self
-            .clients
-            .get(addr)
-            .and_then(|c| c.data.as_ref())
-            .map(|d| d.permissions.clone())
-            .unwrap_or_default();
         let op = self.ops.is_op(&name);
-        let known = self.plugins.permissions();
         // Les commandes du jeu d'abord, puis celles des plugins (qui ne les remplacent pas)
         let mut list: Vec<(String, String, Option<Vec<bedrock::Overload>>)> =
             VanillaCommands::all()
                 .iter()
-                .filter(|c| op || !c.op)
+                .filter(|c| self.may_run(&name, c))
                 .map(|c| {
                     (
                         c.name.to_string(),
@@ -6611,7 +6625,7 @@ impl Server {
             .into_iter()
             .filter(|c| VanillaCommands::get(&c.0).is_none())
             .filter(|c| match self.plugins.command_permission(&c.0) {
-                Some(node) => permission::check(op, &own, &known, &node),
+                Some(node) => self.has_permission(&name, &node),
                 None => true,
             })
             .map(|c| match self.plugins.command_decl(&c.0) {
@@ -10089,6 +10103,21 @@ impl Server {
             .get(addr)
             .map(|c| c.mode == GameMode::Creative)
             .unwrap_or(false);
+        // Bloc de commande : seul un opérateur en créatif le casse
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .is_some_and(|n| n.ends_with("command_block"))
+            && !self.may_edit_command_blocks(addr)
+        {
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, old),
+            );
+            return;
+        }
         // Hors créatif, un bloc dur ne se casse pas d'un coup : le joueur doit l'avoir miné le
         // temps qu'il faut (large marge : outil enchanté, célérité, décalage du réseau). Un jeu
         // modifié qui « casse tout autour de lui » est ainsi refusé, et retrouve le bloc.
@@ -13272,6 +13301,24 @@ impl Server {
                 return;
             }
         };
+        // Bloc de commande : seul un opérateur en créatif le pose
+        if !self.may_edit_command_blocks(addr)
+            && self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(block))
+                .is_some_and(|n| n.ends_with("command_block"))
+        {
+            if crate::world::World::in_bounds(y) {
+                let current = self.world.get(x, y, z);
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, current),
+                );
+            }
+            return;
+        }
         let air = self.world.air;
         // Orientation selon la face cliquée et le regard du joueur ; une porte prend deux blocs
         let default = block;
@@ -15799,6 +15846,9 @@ impl Server {
                 // PlayerToggleCrafterSlotRequest
                 (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
+                (Stage::InGame, command_blocks::ID_COMMAND_BLOCK_UPDATE) => {
+                    self.on_command_block_update(&addr, &body)
+                }
                 (Stage::InGame, pick::ID_BLOCK_PICK_REQUEST) => self.on_block_pick(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
                     if let (Some(slot), Some(c)) = (
@@ -17826,6 +17876,10 @@ impl Server {
             let _t = timings::scope("Tick — redstone");
             self.redstone_tick();
         }
+        {
+            let _t = timings::scope("Tick — blocs de commande");
+            self.command_blocks_tick();
+        }
         if !self.npcs.is_empty() {
             let _t = timings::scope("Tick — PNJ des plugins");
             self.move_npcs();
@@ -18144,6 +18198,7 @@ impl Server {
             crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
         self.prepare_pack_batches();
         self.load_ops();
+        self.load_groups();
         self.load_world_files();
         self.autoload_realms();
         self.start_signaling();

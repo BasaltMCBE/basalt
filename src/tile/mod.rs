@@ -7,6 +7,7 @@
 //! - `TileMap` : les données de tous les blocs du monde, avec leur sauvegarde.
 
 mod brewing;
+mod command;
 mod furnace;
 mod holder;
 mod spawner;
@@ -14,6 +15,7 @@ mod tile;
 mod tile_map;
 
 pub use self::brewing::{BrewingTile, BREW_TIME, FUEL_USES};
+pub use self::command::{CommandMode, CommandTile, MAX_COMMAND};
 pub use self::furnace::{fuel_time, smelt_result, smelt_xp, FurnaceTile};
 pub use self::holder::{holds_display, HolderTile, CAMPFIRE_COOK};
 pub use self::spawner::SpawnerTile;

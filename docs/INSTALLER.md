@@ -420,6 +420,7 @@ cultures.
 | `enchant-rules` | les refus de `/enchant` (objet inadapté, enchantements qui s'excluent) |
 | `village-animals` | les animaux dans les enclos des villages |
 | `patrols`, `raids` | les patrouilles de pillards, les raids sur les villages |
+| `command-blocks`, `command-block-output` | les blocs de commande exécutent leur commande ; les opérateurs voient leurs réponses dans le chat |
 
 Les coups entre joueurs se règlent avec `pvp` dans `server.properties`. Pour une règle au cas
 par cas (pas de chute dans une zone, un message de mort maison), un plugin fait mieux : voir

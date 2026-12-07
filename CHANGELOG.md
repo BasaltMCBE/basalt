@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.
+- **Ajouté** : droits fins pour les modérateurs. Chaque commande du jeu a sa permission (`minecraft.command.kick`…) ; des groupes (`permissions.yml` : permissions accordées ou retirées, héritage, membres, groupe de tous) en donnent à des joueurs qui ne sont pas opérateurs ; `/perm` les gère en jeu et dans la console ; jokers `a.b.*` et `*`. Les plugins ont `server.permissions` et `joueur:getGroups()`, `inGroup`, `addGroup`, `removeGroup`. Voir « Groupes de permissions » dans docs/PLUGINS.md.
 - **Modifié** : `/tp` vers un joueur répond « Steve téléporté vers Alex » au lieu de donner la position d'Alex.
 - **Corrigé** : un joueur téléporté (commande, plugin) restait sans terrain à sa nouvelle place tant qu'il ne bougeait pas : ses chunks partent maintenant dès la téléportation.
 - **Corrigé** : les pièces de skin des plugins (ailes, chapeaux…) restaient invisibles : l'image assemblée est maintenant carrée, de côté puissance de deux (128 × 128, 256 × 256), seule taille que le jeu affiche.

@@ -37,7 +37,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 44] = [
+        static ALL: [CommandDef; 45] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -82,6 +82,7 @@ impl VanillaCommands {
             def("banlist", "Liste les bannissements", "/banlist [type:players|ips]", true),
             def("transfer", "Envoie un joueur sur un autre serveur", "/transfer <player:player> <address:text> [port:int]", true),
             def("setworldspawn", "commands.setworldspawn.description", "/setworldspawn [spawnPoint:pos]", true),
+            def("perm", "Groupes et permissions des joueurs (modérateurs, vip…)", "/perm <action:groups|reload> | /perm <mode:group> <group:text> <action:create|delete|info|default|nodefault> | /perm <mode:group> <group:text> <action:set> <permission:text> <value:true|false|default> | /perm <mode:group> <group:text> <action:inherit|uninherit> <parent:text> | /perm <mode:user> <player:player> <action:info> | /perm <mode:user> <player:player> <action:add|remove> <group:text> | /perm <mode:user> <player:player> <action:set> <permission:text> <value:true|false|default> | /perm <mode:check> <player:player> <permission:text>", true),
             def("op", "commands.op.description", "/op <player:player>", true),
             def("deop", "commands.deop.description", "/deop <player:player>", true),
             def("allowlist", "commands.allowlist.description", "/allowlist <action:on|off|list|reload> | /allowlist <change:add|remove> <name>", true),

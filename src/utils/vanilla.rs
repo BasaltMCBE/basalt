@@ -72,6 +72,8 @@ vanilla! {
     village_animals, "village-animals", "Les enclos et les étables des villages sont peuplés d'animaux.";
     patrols, "patrols", "Des patrouilles de pillards apparaissent à partir du cinquième jour.";
     raids, "raids", "Un joueur au mauvais présage qui entre dans un village déclenche un raid.";
+    command_blocks, "command-blocks", "Les blocs de commande exécutent leur commande (seuls les opérateurs en créatif les posent et les règlent).";
+    command_block_output, "command-block-output", "Les opérateurs voient dans le chat ce que répondent les blocs de commande.";
 }
 
 /// Les autres réglages de la section `gameplay` de basalt.yml, rangés à part dans la

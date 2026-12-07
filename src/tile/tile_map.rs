@@ -20,6 +20,8 @@ pub struct TileMap {
     decor: std::collections::HashSet<Pos>,
     /// Générateurs de monstres, pour les réveiller sans parcourir tous les blocs
     spawners: std::collections::HashSet<Pos>,
+    /// Blocs de commande, pour les faire tourner sans parcourir tous les blocs
+    commands: std::collections::HashSet<Pos>,
     /// Modifié depuis le dernier enregistrement
     pub dirty: bool,
     /// Alambics dont l'apparence a changé pendant le dernier tick : (position, flacons posés,
@@ -78,6 +80,11 @@ impl TileMap {
         } else {
             self.spawners.remove(&pos);
         }
+        if tile.tile_type() == TileType::CommandBlock {
+            self.commands.insert(pos);
+        } else {
+            self.commands.remove(&pos);
+        }
         self.tiles.insert(pos, tile);
         self.dirty = true;
         self.changed.insert(pos);
@@ -93,7 +100,13 @@ impl TileMap {
         }
         self.decor.remove(&pos);
         self.spawners.remove(&pos);
+        self.commands.remove(&pos);
         tile
+    }
+
+    /// Positions des blocs de commande.
+    pub fn commands(&self) -> &std::collections::HashSet<Pos> {
+        &self.commands
     }
 
     /// Positions des générateurs de monstres.

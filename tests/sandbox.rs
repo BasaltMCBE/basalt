@@ -2194,3 +2194,87 @@ server.setMotd(tostring(ok) .. tostring(server.lootTables.exists("essai:tresor")
         ]
     );
 }
+
+/// Groupes de permissions : les plugins lisent les groupes et demandent des changements.
+#[test]
+fn plugins_read_and_change_permission_groups() {
+    use basalt::lua::{GroupSnap, PlayerSnap};
+    let code = r#"
+local Modo = {}
+function Modo:onPlayerJoin(event)
+  local p = event:getPlayer()
+  local g = server.permissions.getGroup("moderateur")
+  server.setMotd(table.concat({
+    #server.permissions.groups(), table.concat(p:getGroups(), ","),
+    tostring(p:inGroup("MODERATEUR")), tostring(p:inGroup("vip")),
+    tostring(g.permissions["minecraft.command.kick"]), tostring(g.permissions["minecraft.command.stop"]),
+    table.concat(g.inherits, ","), tostring(server.permissions.getGroup("personne")),
+    tostring(p:hasPermission("minecraft.command.kick")),
+  }, "|"))
+  server.permissions.createGroup("vip")
+  server.permissions.setGroupPermission("vip", "boutique.*", true)
+  server.permissions.setGroupPermission("vip", "minecraft.command.me", nil)
+  p:addGroup("vip")
+  server.permissions.removeMember("moderateur", "Enzo")
+  local ok = pcall(server.permissions.createGroup, "pas valide")
+  server.log(tostring(ok))
+end
+server.registerEvents(Modo)
+"#;
+    let (_, mut m, _d) = match run("groups", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    let mut info = Info::default();
+    std::sync::Arc::make_mut(&mut info.players).push("Enzo".into());
+    std::sync::Arc::make_mut(&mut info.pdata).push(PlayerSnap {
+        name: "Enzo".into(),
+        perms: vec![("minecraft.command.kick".into(), true)],
+        ..Default::default()
+    });
+    info.groups = std::sync::Arc::new(vec![
+        GroupSnap {
+            name: "joueur".into(),
+            default: true,
+            ..Default::default()
+        },
+        GroupSnap {
+            name: "moderateur".into(),
+            permissions: vec![
+                ("minecraft.command.kick".into(), true),
+                ("minecraft.command.stop".into(), false),
+            ],
+            inherits: vec!["joueur".into()],
+            members: vec!["enzo".into()],
+            default: false,
+        },
+    ]);
+    m.set_info(&info, 1);
+    m.fire("PlayerJoinEvent", r#"{"player":"Enzo","joinMessage":""}"#);
+    let mut said = String::new();
+    let mut asked = Vec::new();
+    for a in m.take_actions() {
+        match a {
+            Action::SetMotd(s) => said = s,
+            Action::Modify(_, kind, order, name, extra) => asked.push((kind, order, name, extra)),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        said,
+        "2|joueur,moderateur|true|false|true|false|joueur|nil|true"
+    );
+    let row = |a: &str, b: &str, c: &str, d: &str| {
+        (a.to_string(), b.to_string(), c.to_string(), d.to_string())
+    };
+    assert_eq!(
+        asked,
+        vec![
+            row("perm", "create", "vip", ""),
+            row("perm", "set", "vip", "boutique.*|true"),
+            row("perm", "set", "vip", "minecraft.command.me|default"),
+            row("perm", "add", "vip", "Enzo"),
+            row("perm", "remove", "moderateur", "Enzo"),
+        ]
+    );
+}

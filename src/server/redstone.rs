@@ -186,6 +186,7 @@ impl Server {
                 }
                 Action::Toggled(p, state) => self.toggled_sound(p, state),
                 Action::Note(p) => self.play_note(p),
+                Action::CommandPower(p, on) => self.command_block_power(p, on),
                 Action::Dispense { pos, face, dropper } => self.dispense(pos, face, dropper),
                 Action::Craft(pos) => self.crafter_craft(pos),
                 Action::Piston {

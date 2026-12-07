@@ -17,7 +17,7 @@ type Pos = (i32, i32, i32);
 /// Règles du jeu sous leur nom vanilla (`/gamerule`) et le réglage de basalt.yml qu'elles
 /// changent. doDaylightCycle, doWeatherCycle, keepInventory, mobGriefing, doFireTick et
 /// doMobSpawning sont traitées à part.
-pub(super) const RULES: [(&str, &str); 11] = [
+pub(super) const RULES: [(&str, &str); 13] = [
     ("naturalRegeneration", "natural-regeneration"),
     ("fallDamage", "fall-damage"),
     ("fireDamage", "fire-damage"),
@@ -29,6 +29,8 @@ pub(super) const RULES: [(&str, &str); 11] = [
     ("doInsomnia", "patrols"),
     ("doLimitedCrafting", "enchant-rules"),
     ("doEntityDrops", "mob-drops"),
+    ("commandBlocksEnabled", "command-blocks"),
+    ("commandBlockOutput", "command-block-output"),
 ];
 
 /// Les règles traitées à part, sous leur nom vanilla.
