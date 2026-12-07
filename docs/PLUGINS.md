@@ -2888,12 +2888,37 @@ premier lancement, ce fichier est une copie de `resources/config.yml`, commentai
 c'est cette copie que l'administrateur modifie (puis `reload`). Les valeurs données à
 `getConfig` servent de filet : un réglage absent du fichier (ajouté dans une nouvelle
 version du plugin, par exemple) y est ajouté avec cette valeur, sans toucher aux autres.
-Sans `resources/config.yml`, le fichier est créé à partir de ces seules valeurs. Forme
-reconnue : `clé: valeur` par ligne (texte, nombre, `true`/`false`, liste `[a, b]`),
-commentaires après `#`.
+Sans `resources/config.yml`, le fichier est créé à partir de ces seules valeurs. Dans une
+section qui existe déjà, une clé manquante prend aussi sa valeur par défaut (sans être écrite
+dans le fichier).
+
+Formes reconnues : `clé: valeur` (texte, nombre, `true`/`false`, `null`), textes entre
+guillemets `"…"` ou `'…'`, sections en retrait, listes en lignes `- élément` (éléments simples,
+sections ou listes), listes `[a, b]` et tables `{clé: valeur}` sur une ligne (imbriquées, et
+pouvant continuer sur les lignes suivantes), commentaires après `#`. Une table par défaut est
+écrite comme une section ou une liste en lignes, relue à l'identique.
 
 ```lua
-local config = server.getConfig({ message = "Bienvenue !", rayon = 30 })
+local config = server.getConfig({
+  message = "Bienvenue !",
+  rayon = 30,
+  coffres = { { nom = "commun", objets = { "pain", "pomme" } } },
+})
+```
+
+```yaml
+message: "Bienvenue !"
+rayon: 30
+mondes:
+  - lobby
+  - pvp
+prix: {pain: 3, épée: 10}
+coffres:
+  - nom: commun
+    objets: [pain, pomme]
+  - nom: rare
+    objets:
+      - diamant
 ```
 
 **Plusieurs fichiers de code.** `require` charge un module de `src/` :

@@ -110,6 +110,16 @@ pub struct Config {
     pub rcon_port: u16,
     pub rcon_bind: String,
     pub rcon_password: String,
+    /// Derrière le proxy (`basalt proxy`) : liaison où le proxy amène les joueurs
+    pub proxy_enabled: bool,
+    pub proxy_bind: String,
+    pub proxy_port: u16,
+    /// Fichier du secret partagé avec le proxy
+    pub proxy_secret_file: String,
+    /// Les joueurs n'entrent que par le proxy : signalisation et NetherNet fermés
+    pub proxy_only: bool,
+    /// Adresses autorisées à ouvrir une liaison (vide : toutes)
+    pub proxy_allowed: Vec<String>,
     /// Query (UDP, sites de classement) ; port 0 : celui du serveur
     pub query_enabled: bool,
     pub query_port: u16,
@@ -226,6 +236,12 @@ impl Default for Config {
             rcon_port: 25575,
             rcon_bind: "0.0.0.0".into(),
             rcon_password: String::new(),
+            proxy_enabled: false,
+            proxy_bind: "127.0.0.1".into(),
+            proxy_port: 19150,
+            proxy_secret_file: "proxy-secret.key".into(),
+            proxy_only: true,
+            proxy_allowed: vec!["127.0.0.1".into()],
             query_enabled: false,
             query_port: 0,
             backup_interval: 0,
@@ -579,6 +595,24 @@ query:
   enabled: false
   # 0 : le port du serveur
   port: 0
+
+proxy:
+  # true : ce serveur est placé derrière le proxy (« basalt proxy ») : le proxy vérifie le
+  # compte Xbox des joueurs et les amène ici par une liaison signée, avec leur vraie adresse.
+  # Les transferts entre serveurs du proxy se font alors sans écran de chargement
+  enabled: false
+  # Adresse et port (TCP) de la liaison. 127.0.0.1 : proxy sur cette machine ; sinon
+  # l'adresse du réseau privé, jamais une adresse publique
+  bind: \"127.0.0.1\"
+  port: 19150
+  # Secret partagé (créé au premier démarrage) : copiez ce même fichier sur le proxy et sur
+  # chaque serveur. Gardez-le secret : il permet de se faire passer pour n'importe quel joueur
+  secret-file: \"proxy-secret.key\"
+  # true : les joueurs n'entrent QUE par le proxy (signalisation et NetherNet fermés) : le
+  # serveur n'est pas joignable en direct, on ne peut pas contourner le proxy
+  only: true
+  # Adresses du proxy autorisées à ouvrir une liaison (vide : toutes ; le secret reste exigé)
+  allowed: [127.0.0.1]
 
 debug:
   # true : journalise chaque paquet reçu et envoyé
@@ -1091,6 +1125,27 @@ impl Config {
             c.rcon_password = map.get("rcon.password").cloned().unwrap_or_default();
         }
         c.query_enabled = on("query.enabled", false);
+        c.proxy_enabled = on("proxy.enabled", false);
+        if let Some(v) = map.get("proxy.bind").filter(|v| !v.trim().is_empty()) {
+            c.proxy_bind = v.trim().to_string();
+        }
+        if let Some(p) = map.get("proxy.port").and_then(|v| v.trim().parse().ok()) {
+            c.proxy_port = p;
+        }
+        if let Some(v) = map
+            .get("proxy.secret-file")
+            .filter(|v| !v.trim().is_empty())
+        {
+            c.proxy_secret_file = v.trim().to_string();
+        }
+        c.proxy_only = on("proxy.only", true);
+        if let Some(v) = map.get("proxy.allowed") {
+            c.proxy_allowed = v
+                .split(',')
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+        }
         c.query_port = map
             .get("query.port")
             .and_then(|v| v.parse().ok())

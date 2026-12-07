@@ -9693,6 +9693,45 @@ fn moderators_and_command_blocks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Une table de butin inscrite au chargement du plugin (avant que le serveur connaisse les
+/// objets du jeu) garde ses objets : elle attend qu'ils soient connus. Un objet vraiment
+/// inconnu reste écarté.
+#[test]
+fn loot_tables_registered_while_loading_keep_their_items() {
+    use basalt::world::structures::plugin_loot;
+    let dir = std::env::temp_dir().join(format!("basalt-test-butin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "butin",
+        r#"server.lootTables.register("e2echarge:tresor", { rolls = { 1, 2 }, entries = {
+  { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 },
+  { item = "golden_apple" },
+  { item = "minecraft:pas_un_objet" },
+} })
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (_addr, stop, handle) = start(&dir);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut table = None;
+    while std::time::Instant::now() < deadline && table.is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+        table = plugin_loot::get("e2echarge:tresor");
+    }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let table = table.expect("table inscrite");
+    let items: Vec<&str> = table.entries.iter().map(|e| e.item.as_str()).collect();
+    assert_eq!(items, vec!["minecraft:diamond", "minecraft:golden_apple"]);
+    assert_eq!(table.rolls, (1, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Créature immobile et clic droit : `creature:setStatic(true)` la garde en l'air, sans
 /// tomber ni reculer quand on la frappe ; son bouton d'interaction part au jeu, et un clic
 /// droit déclenche `CreatureInteractEvent`, qui l'annule.

@@ -868,6 +868,18 @@ impl Server {
     pub(super) fn plugin_loot_action(&mut self, plugin: &str, name: &str, op: &str, value: &str) {
         use crate::world::structures::plugin_loot;
         match op {
+            // (au chargement des plugins, les objets du jeu ne sont pas encore connus : la
+            // table attend qu'ils le soient, dans l'ordre des appels)
+            "register" | "remove" if self.data.is_none() && !self.items_checked => {
+                if self.loot_waiting.len() < 4096 {
+                    self.loot_waiting.push((
+                        plugin.to_string(),
+                        name.to_string(),
+                        op.to_string(),
+                        value.to_string(),
+                    ));
+                }
+            }
             "register" => {
                 let mut lines = value.lines();
                 let rolls: Vec<u32> = lines
@@ -930,6 +942,15 @@ impl Server {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Les objets du jeu et des plugins sont connus (ou ne le seront pas) : les tables de
+    /// butin inscrites pendant le chargement des plugins sont vérifiées et inscrites.
+    pub(super) fn items_ready(&mut self) {
+        self.items_checked = true;
+        for (plugin, name, op, value) in std::mem::take(&mut self.loot_waiting) {
+            self.plugin_loot_action(&plugin, &name, &op, &value);
         }
     }
 
