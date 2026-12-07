@@ -177,6 +177,7 @@ say.§6Monde : §f{} blocs modifiés, {} blocs à données (coffres, fours…)=�
 # Journal de la console (lignes les plus courantes ; une ligne absente reste en français)
 log.Basalt {} ({}) — serveur Minecraft Bedrock=Basalt {0} ({1}) — Minecraft Bedrock server
 log.Basalt {} — serveur Minecraft Bedrock=Basalt {0} — Minecraft Bedrock server
+log.Skin de {} : skin du créateur de personnage remplacé par un skin classique (persona-skins: false)={0}: character creator (Persona) skin replaced by a classic skin (persona-skins: false)
 log.Versions acceptées : Bedrock {} à {} (protocoles {} à {})=Accepted versions: Bedrock {0} to {1} (protocols {2} to {3})
 log.Serveur prêt — tapez « help » pour l'aide=Server ready — type "help" for help
 log.Données du jeu chargées : {} objets, {} blocs ({} états)=Game data loaded: {0} items, {1} blocks ({2} states)
@@ -202,6 +203,7 @@ log.Plugins rechargés=Plugins reloaded
 log.Plugins désactivés=Plugins disabled
 log.Plugins désactivés (Lua 5.4 introuvable)=Plugins disabled (Lua 5.4 not found)
 log.Désactivation des plugins ({})…=Disabling plugins ({0})…
+log.persona-replacement : {} introuvable ou illisible (PNG de 64 × 64 points attendu)=persona-replacement: {0} missing or unreadable (a 64 × 64 PNG is expected)
 log.{} se connecte depuis {} (Bedrock {}, protocole {}, {})={0} is connecting from {1} (Bedrock {2}, protocol {3}, {4})
 log.{} a rejoint la partie={0} joined the game
 log.{} a quitté la partie={0} left the game

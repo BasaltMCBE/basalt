@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (joueurs) : option `persona-skins` (section `players` de basalt.yml, `true` par défaut). Avec `false`, un joueur qui porte un skin du créateur de personnage (Persona) apparaît avec un skin classique, pour lui comme pour les autres, et garde sa cape : l'image de `persona-replacement`, sinon Steve ou Alex du pack du jeu, sinon un personnage gris.
 - **Corrigé** (proxy) : après un transfert, le joueur gardait l'armure et la seconde main du serveur précédent (une PvPBox, par exemple). Le serveur d'arrivée renvoie maintenant l'inventaire entier, armure et seconde main comprises même vides, et l'armure vue à la 3e personne ; le serveur de départ vide l'inventaire, l'armure et la seconde main avant de laisser partir le joueur.
 - **Ajouté** (proxy) : liste blanche du réseau au proxy. `white-list: true` dans proxy.yml : seuls les joueurs de `white-list.txt` (dossier du proxy, même format que celui des serveurs) entrent, refusés au proxy avant d'atteindre un serveur. Console du proxy : `whitelist on | off | add <joueur> | remove <joueur> | list | reload` ; le fichier est relu tout seul quand il change ; un joueur retiré (ou absent quand la liste s'active) est déconnecté du réseau.
 - **Corrigé** (joueurs) : les bulles d'air restaient affichées hors de l'eau sur les clients récents (1.26.6x). Basalt envoie maintenant l'air et l'air maximum du joueur (300 ticks) à l'apparition et à la réapparition, au lieu de laisser le jeu deviner.
