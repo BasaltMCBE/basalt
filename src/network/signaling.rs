@@ -249,6 +249,11 @@ impl Signaling {
         })
     }
 
+    /// Adresse d'écoute (IPv4).
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.listeners.first().and_then(|l| l.local_addr().ok())
+    }
+
     /// Accepte les connexions, lit ce qui est arrivé et renvoie les requêtes complètes.
     pub fn poll(&mut self) -> Vec<Request> {
         for l in &self.listeners {
