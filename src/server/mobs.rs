@@ -2603,6 +2603,12 @@ pub(super) struct Mob {
     following: bool,
     /// Joueur qu'un plugin lui fait suivre (familier)
     leader: Option<String>,
+    /// Créature immobile d'un plugin (`creature:setStatic(true)`) : ni IA, ni gravité, ni
+    /// recul ; elle reste où le plugin la met (PNJ, coffre, décor)
+    fixed: bool,
+    /// Texte du bouton d'interaction montré par le jeu quand on la vise (mobile, manette) ;
+    /// vide : pas de bouton
+    interact: String,
     /// Mise en selle par un plugin : son cavalier la dirige, quelle que soit son espèce
     plugin_ridden: bool,
     /// Posée sur un joueur par un plugin : son pseudo, et la place qu'elle y occupe, comptée
@@ -2740,6 +2746,10 @@ impl Mob {
         }
         if self.perched.is_some() {
             f |= bedrock::FLAG_RIDING;
+        }
+        // Immobile : le jeu ne la fait ni tomber ni bouger de lui-même
+        if self.fixed {
+            f = (f | bedrock::FLAG_NO_AI) & !bedrock::FLAG_GRAVITY;
         }
         // Montée par la volonté d'un plugin : dirigée par son cavalier, sellée ou non
         if self.plugin_ridden {
@@ -3027,6 +3037,9 @@ pub(super) struct MobRecord {
     pub owner: Option<String>,
     /// Joueur qu'un plugin lui fait suivre (familier)
     pub leader: Option<String>,
+    /// Immobile (voir `Mob::fixed`) et texte de son bouton d'interaction
+    pub fixed: bool,
+    pub interact: String,
     pub sitting: bool,
     /// Villageois : là où il vit
     pub home: Option<(f32, f32, f32)>,
@@ -3099,6 +3112,8 @@ impl MobRecord {
                 },
             ),
             ("sitting".into(), Json::Bool(self.sitting)),
+            ("static".into(), Json::Bool(self.fixed)),
+            ("interact".into(), Json::Str(self.interact.clone())),
             (
                 "home".into(),
                 match self.home {
@@ -3225,6 +3240,12 @@ impl MobRecord {
                 .and_then(|o| o.as_str())
                 .filter(|o| !o.is_empty() && o.len() <= 32)
                 .map(|o| o.to_string()),
+            fixed: v.get("static").and_then(|s| s.as_bool()).unwrap_or(false),
+            interact: v
+                .get("interact")
+                .and_then(|o| o.as_str())
+                .map(|o| o.chars().filter(|c| !c.is_control()).take(64).collect())
+                .unwrap_or_default(),
             sitting: v.get("sitting").and_then(|s| s.as_bool()).unwrap_or(false),
             home: v
                 .get("home")
@@ -3331,6 +3352,8 @@ impl Mob {
             horns: self.horns,
             owner: self.owner.clone(),
             leader: self.leader.clone(),
+            fixed: self.fixed,
+            interact: self.interact.clone(),
             sitting: self.sitting,
             home: self.home,
             trade_xp: self.trade_xp,
@@ -5138,6 +5161,8 @@ impl Server {
             sitting: false,
             following: false,
             leader: None,
+            fixed: false,
+            interact: String::new(),
             plugin_ridden: false,
             perched: None,
             transient: false,
@@ -5187,6 +5212,11 @@ impl Server {
                     None => meta.push((k, v)),
                 }
             }
+        }
+        // Bouton d'interaction (donnée 100) : le jeu l'affiche quand on la vise au doigt ou à
+        // la manette, et envoie alors un clic droit
+        if !m.interact.is_empty() {
+            meta.push((bedrock::META_INTERACTIVE_TAG, bedrock::Meta::Text(m.interact.clone())));
         }
         for (k, v) in meta.iter_mut() {
             match *k {
@@ -5847,6 +5877,29 @@ impl Server {
                 if tick.wrapping_add(id as u64).is_multiple_of(20) {
                     self.send_perch(id, host, seat);
                 }
+                continue;
+            }
+            // Immobile : ni IA, ni gravité, ni recul. Elle reste où le plugin l'a mise (et ne
+            // bouge que par `teleport`)
+            if m.fixed {
+                m.vel = (0.0, 0.0, 0.0);
+                m.knock = 0;
+                m.target = None;
+                m.attack = None;
+                m.panic = 0;
+                m.path.clear();
+                let moved = (m.pos.0 - m.sent.0).abs()
+                    + (m.pos.1 - m.sent.1).abs()
+                    + (m.pos.2 - m.sent.2).abs()
+                    > 0.01
+                    || (m.yaw - m.sent_yaw).abs() > 3.0;
+                if moved {
+                    m.sent = m.pos;
+                    m.sent_yaw = m.yaw;
+                    let packet = bedrock::move_actor_absolute(id, m.pos, 0.0, m.yaw, m.yaw, false);
+                    self.send_to_viewers(id, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
+                }
+                self.mobs.insert(id, m);
                 continue;
             }
             // Villageois endormi : il ne bouge pas de son lit jusqu'au matin
@@ -10104,6 +10157,8 @@ impl Server {
             ("health".into(), n(m.health.max(0.0))),
             ("maxHealth".into(), n(m.max_health)),
             ("name".into(), Json::Str(m.label.clone())),
+            ("static".into(), Json::Bool(m.fixed)),
+            ("interact".into(), Json::Str(m.interact.clone())),
             ("baby".into(), Json::Bool(m.baby())),
             ("world".into(), Json::Str(self.realm.clone())),
         ])
@@ -10465,6 +10520,40 @@ impl Server {
                     m.transient = value == "0";
                 }
             }
+            // Immobile (« 1 ») ou rendue à sa vie (« 0 »)
+            "static" => {
+                let fixed = value == "1";
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.fixed == fixed {
+                        return Ok(());
+                    }
+                    m.fixed = fixed;
+                    m.vel = (0.0, 0.0, 0.0);
+                    m.knock = 0;
+                    m.target = None;
+                    m.attack = None;
+                    m.path.clear();
+                    m.on_ground = !fixed && m.on_ground;
+                }
+                self.mob_changed(id);
+                self.mobs_dirty = true;
+            }
+            // Texte du bouton d'interaction (vide : plus de bouton)
+            "interact" => {
+                let text: String = value.chars().filter(|c| !c.is_control()).take(64).collect();
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.interact = text.clone();
+                }
+                self.send_to_viewers(
+                    id,
+                    bedrock::ID_SET_ACTOR_DATA,
+                    &bedrock::set_actor_data(
+                        id,
+                        &[(bedrock::META_INTERACTIVE_TAG, bedrock::Meta::Text(text))],
+                    ),
+                );
+                self.mobs_dirty = true;
+            }
             "follow" => {
                 let leader: String = value.chars().filter(|c| !c.is_control()).take(32).collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
@@ -10709,7 +10798,7 @@ impl Server {
         // Le recul, moins la résistance de l'espèce (« knockback_resistance » des fiches du
         // jeu : le golem de fer et le warden ne bougent pas)
         let resist = m.species.knockback_resistance();
-        if resist < 1.0 {
+        if resist < 1.0 && !m.fixed {
             let flat = (dx * dx + dz * dz).sqrt().max(0.01);
             let k = 1.0 - resist;
             m.vel = (dx / flat * 0.4 * k, 0.36 * k, dz / flat * 0.4 * k);
@@ -10724,7 +10813,7 @@ impl Server {
         }
         // (un monstre ne fuit pas : il se retourne contre le joueur qui l'a frappé)
         let monster = m.hostile().is_some();
-        m.panic = if monster || matches!(m.species, Species::Wolf | Species::IronGolem) {
+        m.panic = if m.fixed || monster || matches!(m.species, Species::Wolf | Species::IronGolem) {
             0
         } else {
             100
@@ -11213,6 +11302,54 @@ impl Server {
             &bedrock::set_actor_data(deal.mob, &meta),
         );
         self.mob_sound(deal.mob, bedrock::SOUND_HAGGLE_YES, None);
+    }
+
+    /// Clic droit (ou bouton d'interaction) d'un joueur sur une créature : les plugins sont
+    /// prévenus (`CreatureInteractEvent`). Vrai s'ils l'ont annulé : le jeu ne fait alors rien
+    /// d'autre (ni nourrir, ni tondre, ni monter).
+    pub(super) fn creature_interact(&mut self, addr: &SocketAddr, id: i64) -> bool {
+        if !self.plugins.listens("CreatureInteractEvent") {
+            return false;
+        }
+        let Some(m) = self.mobs.get(&id) else {
+            return false;
+        };
+        if m.dead.is_some() {
+            return false;
+        }
+        let at = m.pos;
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
+        // (portée du jeu en créatif, plus une marge : pas de clic à travers la carte)
+        let d2 = (c.pos.0 - at.0).powi(2) + (c.pos.1 - at.1).powi(2) + (c.pos.2 - at.2).powi(2);
+        if d2 > 12.0 * 12.0 {
+            return false;
+        }
+        let held = c.inv.held();
+        let item = if held.is_empty() {
+            Json::Null
+        } else {
+            let name = self
+                .data
+                .as_ref()
+                .and_then(|d| d.item_by_id(held.id))
+                .map(|d| d.name.clone())
+                .unwrap_or_default();
+            Json::Obj(vec![
+                ("name".into(), Json::Str(name)),
+                ("count".into(), Json::Num(held.count as f64)),
+            ])
+        };
+        let mut fields = vec![
+            ("entity", self.mob_json(id)),
+            ("player", self.name_json(addr)),
+        ];
+        if !matches!(item, Json::Null) {
+            fields.push(("item", item));
+        }
+        let out = self.fire("CreatureInteractEvent", fields);
+        super::cancelled(&out)
     }
 
     /// Clic droit d'un joueur sur une créature : nourrir, tondre, traire. Vrai si la cible est
@@ -14350,6 +14487,8 @@ impl Server {
             m.horns = r.horns;
             m.owner = r.owner;
             m.leader = r.leader;
+            m.fixed = r.fixed;
+            m.interact = r.interact;
             m.sitting = r.sitting;
             if r.home.is_some() {
                 m.home = r.home;
@@ -15282,6 +15421,8 @@ mod tests {
             )],
             owner: None,
             leader: Some("Alex".into()),
+            fixed: true,
+            interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
             trade_xp: 75,

@@ -16000,9 +16000,12 @@ impl Server {
                         } else if bedrock::is_attack(action) {
                             self.on_attack(&addr, target);
                         } else if action == 0 {
+                            // Clic droit sur une créature : les plugins d'abord (PNJ, coffre…),
+                            // qui peuvent empêcher ce que fait le jeu
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64)
+                            if !self.creature_interact(&addr, target as i64)
+                                && !self.knot_clicked(target as i64)
                                 && !self.mount_boat(&addr, target as i64)
                                 && !self.open_cart(&addr, target as i64)
                                 && !self.mount_cart(&addr, target as i64)

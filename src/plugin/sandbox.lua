@@ -1960,6 +1960,7 @@ local EVENTS = {
   CreatureSpawnEvent = { cancellable = true, fields = { { "entity", "creature" } } },
   CreatureDamageEvent = { cancellable = true, fields = { { "entity", "creature" }, { "damage", "number", true }, { "cause", "string" }, { "damager", "player" } } },
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
+  CreatureInteractEvent = { cancellable = true, fields = { { "entity", "creature" }, { "player", "player" }, { "item", "item" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
   ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true }, { "world", "string" } } },
   -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
@@ -2239,6 +2240,20 @@ function Creature:rideOn(player, seat)
   end
   modify("mob-act", string.format("%d", self.id), "perch", value)
 end
+-- Créature immobile : creature:setStatic(true) lui retire IA, gravité et recul (PNJ, coffre,
+-- décor) ; elle ne bouge plus que par teleport. creature:setStatic(false) lui rend sa vie.
+function Creature:setStatic(fixed)
+  modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
+end
+function Creature:isStatic() return self.static == true end
+-- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
+-- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
+-- CreatureInteractEvent. creature:setInteractText("") le retire.
+function Creature:setInteractText(text)
+  if type(text) ~= "string" then error("creature:setInteractText(texte)", 2) end
+  modify("mob-act", string.format("%d", self.id), "interact", (text:gsub("[%c]", " ")))
+end
+function Creature:getInteractText() return self.interact or "" end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
   modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r\n]", " ")))
