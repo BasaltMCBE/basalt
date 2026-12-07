@@ -249,9 +249,15 @@ impl Skin {
     }
 
     /// Ce skin accepte-t-il des pièces (`with_parts`) ? Il faut le personnage ordinaire, bras
-    /// larges ou fins, et une image de 64 × 64 points. Un skin du créateur de personnage, un
-    /// skin de la boutique ou un personnage sur mesure ont leur propre forme : rien à y greffer.
+    /// larges ou fins, et une image de 64 × 64 points (ou 128 × 128, un skin HD). Un skin du
+    /// créateur de personnage, un skin de la boutique ou un personnage sur mesure ont leur
+    /// propre forme : rien à y greffer.
     pub fn takes_parts(&self) -> bool {
+        self.parts_refusal().is_none()
+    }
+
+    /// Pourquoi ce skin n'accepte pas de pièces (rien s'il les accepte).
+    pub fn parts_refusal(&self) -> Option<String> {
         let shape = std::str::from_utf8(&self.patch)
             .ok()
             .and_then(|t| json::parse(t).ok())
@@ -261,12 +267,22 @@ impl Skin {
                     .and_then(|n| n.as_str())
                     .map(|n| n.to_string())
             });
-        !self.persona
-            && (self.width, self.height) == (64, 64)
-            && matches!(
-                shape.as_deref(),
-                Some("geometry.humanoid.custom") | Some("geometry.humanoid.customSlim")
-            )
+        if self.persona {
+            return Some("skin du créateur de personnage".into());
+        }
+        if !matches!((self.width, self.height), (64, 64) | (128, 128)) {
+            return Some(format!(
+                "image de {} × {} points (64 × 64 ou 128 × 128 attendus)",
+                self.width, self.height
+            ));
+        }
+        match shape.as_deref() {
+            Some("geometry.humanoid.custom") | Some("geometry.humanoid.customSlim") => None,
+            other => Some(format!(
+                "forme « {} » (skin de la boutique ou personnage sur mesure)",
+                other.unwrap_or("inconnue")
+            )),
+        }
     }
 
     /// Le même skin avec des pièces en plus (chapeau, ailes, queue…) : pour chacune, l'image
@@ -277,9 +293,12 @@ impl Skin {
     /// agrandie, les images des pièces rangées sous elle, et la forme envoyée est le
     /// personnage entier suivi des os des pièces, leurs coordonnées d'image décalées d'autant.
     pub fn with_parts(&self, paths: &[String]) -> Result<Skin, String> {
-        if !self.takes_parts() {
-            return Err("ce skin n'accepte pas de pièces (il faut un skin ordinaire de 64 × 64 points, pas un skin du créateur de personnage ni de la boutique)".into());
+        if let Some(why) = self.parts_refusal() {
+            return Err(format!("ce skin n'accepte pas de pièces : {why}"));
         }
+        // Un skin HD (128 × 128) a la même forme : ses points sont deux fois plus fins. Tout
+        // est rangé en points « 64 », puis l'image finale est tracée à l'échelle du skin.
+        let scale = (self.width / 64) as usize;
         let slim = std::str::from_utf8(&self.patch)
             .map(|t| t.contains("customSlim"))
             .unwrap_or(false);
@@ -292,9 +311,12 @@ impl Skin {
                     .map(|n| n.to_string())
             })
             .collect();
-        // Rangement des images : sous le skin, de gauche à droite, une nouvelle rangée au besoin
+        // Rangement des images : à droite du skin, puis en dessous, de gauche à droite, une
+        // nouvelle rangée au besoin. Trois pièces de 64 × 64 tiennent ainsi dans 128 × 128.
         let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
-        let (mut x, mut y, mut row) = (0usize, 64usize, 0usize);
+        let (mut x, mut y, mut row) = (64usize, 0usize, 64usize);
+        // (128 de large tant que tout tient en 128 × 128, sinon 256)
+        let mut line = if paths.len() <= 3 { 128 } else { 256 };
         for (rank, path) in paths.iter().enumerate() {
             let image = read_image(&format!("{path}.png"))?;
             if image.w > 256 || image.h > 256 {
@@ -303,7 +325,10 @@ impl Skin {
                     image.w, image.h
                 ));
             }
-            if x + image.w > 256 {
+            if image.w > 64 {
+                line = 256;
+            }
+            if x + image.w > line.max(image.w) {
                 x = 0;
                 y += row;
                 row = 0;
@@ -425,20 +450,25 @@ impl Skin {
             .max()
             .unwrap_or(64)
             .max(64);
-        // (le jeu n'affiche qu'une image carrée, de côté puissance de deux : 128 × 128,
-        // 256 × 256 ; un 64 × 128 est ignoré et les pièces restent invisibles)
+        // Le jeu n'affiche que des images de skin aux tailles qu'il connaît (64 × 64, 128 × 128,
+        // 256 × 256…) : une image de 64 × 128 ou 192 × 128 est ignorée chez le joueur lui-même.
+        // L'image est donc carrée, côté puissance de deux.
         let side = width.max(height).next_power_of_two();
         let (width, height) = (side, side);
-        let mut data = vec![0u8; width * height * 4];
-        let mut paste = |rgba: &[u8], w: usize, h: usize, at: (usize, usize)| {
-            for line in 0..h {
-                let to = ((at.1 + line) * width + at.0) * 4;
-                data[to..to + w * 4].copy_from_slice(&rgba[line * w * 4..(line + 1) * w * 4]);
+        let px = side * scale;
+        let mut data = vec![0u8; px * px * 4];
+        let mut paste = |rgba: &[u8], w: usize, h: usize, at: (usize, usize), zoom: usize| {
+            for line in 0..h * zoom {
+                for col in 0..w * zoom {
+                    let from = ((line / zoom) * w + col / zoom) * 4;
+                    let to = ((at.1 * scale + line) * px + at.0 * scale + col) * 4;
+                    data[to..to + 4].copy_from_slice(&rgba[from..from + 4]);
+                }
             }
         };
-        paste(&self.data, 64, 64, (0, 0));
+        paste(&self.data, 64 * scale, 64 * scale, (0, 0), 1);
         for (image, x, y) in &placed {
-            paste(&image.rgba, image.w, image.h, (*x, *y));
+            paste(&image.rgba, image.w, image.h, (*x, *y), scale);
         }
         // Nom de forme propre à cet assemblage : le jeu garde en mémoire une forme par nom, et
         // un nouvel assemblage sous le même nom ne s'affichait pas chez le joueur lui-même
@@ -476,8 +506,8 @@ impl Skin {
         Ok(Skin {
             id: format!("basalt.{mark}"),
             patch: format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(),
-            width: width as u32,
-            height: height as u32,
+            width: px as u32,
+            height: px as u32,
             data,
             geometry,
             engine_version: b"1.14.0".to_vec(),
@@ -720,15 +750,47 @@ mod tests {
         )
         .unwrap();
         let hat = roi.with_parts(&[at("chapeau"), at("chapeau")]).unwrap();
-        // (64 × 80 arrondi au carré : 128 × 128)
-        assert_eq!((hat.width, hat.height), (128, 128));
-        assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
         assert_eq!(
-            hat.data[(128 * 64 + 40) * 4],
+            (hat.width, hat.height),
+            (128, 128),
+            "image carrée, d'une taille que le jeu affiche"
+        );
+        assert_eq!(hat.data.len(), 128 * 128 * 4);
+        assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
+        assert_eq!(hat.data[64 * 4], 0x44, "la première pièce est à droite du skin");
+        assert_eq!(
+            hat.data[(15 * 128 + 96 + 31) * 4 + 3],
             0x44,
             "la seconde pièce est rangée à côté de la première"
         );
-        assert_eq!(hat.data[(128 * 64 + 63) * 4 + 3], 0x44);
+        assert_eq!(hat.data[(16 * 128 + 64) * 4 + 3], 0, "le reste est transparent");
+        // Skin HD (128 × 128) : même rangement, image tracée deux fois plus fine
+        let hd = Skin {
+            width: 128,
+            height: 128,
+            data: vec![0x22; 128 * 128 * 4],
+            ..roi.clone()
+        };
+        assert!(hd.takes_parts());
+        let hd_hat = hd.with_parts(&[at("chapeau")]).unwrap();
+        assert_eq!((hd_hat.width, hd_hat.height), (256, 256));
+        assert_eq!(hd_hat.data[(127 * 256 + 127) * 4], 0x22, "le skin HD est gardé tel quel");
+        assert_eq!(hd_hat.data[(31 * 256 + 128 + 63) * 4], 0x44, "la pièce est agrandie");
+        // Pièces HD (128 × 128) : trois tiennent dans 256 × 256
+        std::fs::write(at("grande.png"), png(128, 128, 0x55)).unwrap();
+        std::fs::write(
+            at("grande.geo.json"),
+            br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.grande","texture_width":128,"texture_height":128},"bones":[{"name":"g","parent":"head","pivot":[0,24,0],"cubes":[{"origin":[0,32,0],"size":[1,1,0],"uv":{"north":{"uv":[0,0],"uv_size":[4,4]}}}]}]}]}"#,
+        )
+        .unwrap();
+        let big = roi
+            .with_parts(&[at("grande"), at("grande"), at("grande")])
+            .unwrap();
+        assert_eq!((big.width, big.height), (256, 256));
+        assert!(Skin { width: 64, height: 32, ..roi.clone() }
+            .parts_refusal()
+            .unwrap()
+            .contains("64 × 32"));
         let shape = json::parse(std::str::from_utf8(&hat.geometry).unwrap()).unwrap();
         let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0]
             .get("bones")
@@ -777,13 +839,13 @@ mod tests {
             bone("p0_bord").get("cubes").unwrap().as_arr().unwrap()[0]
                 .get("uv")
                 .unwrap(),
-            &Value::Arr(vec![Value::Num(0.0), Value::Num(64.0)])
+            &Value::Arr(vec![Value::Num(64.0), Value::Num(0.0)])
         );
         assert_eq!(
             bone("p1_bord").get("cubes").unwrap().as_arr().unwrap()[0]
                 .get("uv")
                 .unwrap(),
-            &Value::Arr(vec![Value::Num(32.0), Value::Num(64.0)])
+            &Value::Arr(vec![Value::Num(96.0), Value::Num(0.0)])
         );
         assert_eq!(
             bone("p1_pointe").get("cubes").unwrap().as_arr().unwrap()[0]
@@ -793,7 +855,7 @@ mod tests {
                 .unwrap()
                 .get("uv")
                 .unwrap(),
-            &Value::Arr(vec![Value::Num(40.0), Value::Num(68.0)])
+            &Value::Arr(vec![Value::Num(104.0), Value::Num(4.0)])
         );
         assert!(std::str::from_utf8(&hat.patch)
             .unwrap()
