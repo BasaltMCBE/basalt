@@ -440,11 +440,15 @@ impl Skin {
         for (image, x, y) in &placed {
             paste(&image.rgba, image.w, image.h, (*x, *y));
         }
+        // Nom de forme propre à cet assemblage : le jeu garde en mémoire une forme par nom, et
+        // un nouvel assemblage sous le même nom ne s'affichait pas chez le joueur lui-même
+        // avant qu'il se reconnecte
+        let mut seed = data.clone();
+        seed.extend_from_slice(Value::Arr(bones.clone()).to_json().as_bytes());
+        let mark = mark(&seed);
+        let name = format!("geometry.basalt.parts.{mark}");
         let description = Value::Obj(vec![
-            (
-                "identifier".into(),
-                Value::Str("geometry.basalt.parts".into()),
-            ),
+            ("identifier".into(), Value::Str(name.clone())),
             ("texture_width".into(), Value::Num(width as f64)),
             ("texture_height".into(), Value::Num(height as f64)),
             ("visible_bounds_width".into(), Value::Num(4.0)),
@@ -469,11 +473,9 @@ impl Skin {
         if geometry.len() > MAX_GEOMETRY {
             return Err("trop de pièces : la forme obtenue est trop lourde".into());
         }
-        let mut seed = data.clone();
-        seed.extend_from_slice(&geometry);
         Ok(Skin {
-            id: format!("basalt.{}", mark(&seed)),
-            patch: br#"{"geometry":{"default":"geometry.basalt.parts"}}"#.to_vec(),
+            id: format!("basalt.{mark}"),
+            patch: format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(),
             width: width as u32,
             height: height as u32,
             data,
