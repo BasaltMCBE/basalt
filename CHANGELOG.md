@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : `server.getConfig` lit les listes en lignes (`- élément`, sections comprises), les tables `{clé: valeur}` et les listes `[…]` imbriquées, les textes entre guillemets contenant `#` ou `:` ; une table par défaut est écrite en section ou en liste en lignes au lieu d'une ligne illisible, et une clé manquante dans une section existante prend sa valeur par défaut.
+
 ## [0.2.0] — 2026-12-08
 
 - **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.
