@@ -2964,6 +2964,8 @@ impl Server {
             head_yaw: f32,
             moved_tick: u64,
             name: String,
+            /// Texte au-dessus de la tête (`joueur:setNameTag`) ; le pseudo par défaut
+            tag: String,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3007,6 +3009,12 @@ impl Server {
                     head_yaw: c.head_yaw,
                     moved_tick: c.moved_tick,
                     name: c.name.clone().unwrap_or_default(),
+                    tag: c
+                        .data
+                        .as_ref()
+                        .map(|d| d.name_tag.clone())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3089,6 +3097,7 @@ impl Server {
                 riding: None,
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
+                tag: n.name.clone(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3306,6 +3315,16 @@ impl Server {
                                             (0, 0, 0),
                                         ),
                                     ));
+                                    // (le texte au-dessus de sa tête, si un plugin l'a changé)
+                                    if o.tag != o.name {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[(4u32, bedrock::Meta::Text(o.tag.clone()))],
+                                            ),
+                                        ));
+                                    }
                                     // (sa taille, si un plugin l'a changée)
                                     if o.scale != 1.0 {
                                         packets.push((
@@ -4439,6 +4458,7 @@ impl Server {
                         continue;
                     }
                     let mut attributes = false;
+                    let mut tag = None;
                     if let Some(d) = self.clients.get_mut(&addr).and_then(|c| c.data.as_mut()) {
                         match (key.as_str(), &value) {
                             (k, v) if k.starts_with("perm:") => {
@@ -4454,7 +4474,11 @@ impl Server {
                                 continue;
                             }
                             ("display", LVal::Str(s)) => d.display_name = clean_text(s, 64),
-                            ("tag", LVal::Str(s)) => d.name_tag = clean_text(s, 64),
+                            ("tag", LVal::Str(s)) => {
+                                d.name_tag =
+                                    crate::entity::clean_tag(s, crate::entity::NAME_TAG_MAX);
+                                tag = Some(d.name_tag.clone());
+                            }
                             ("health", LVal::Num(v)) => d.health = *v as f32,
                             ("max_health", LVal::Num(v)) => d.max_health = *v as f32,
                             ("food", LVal::Num(v)) => d.food = *v as f32,
@@ -4466,6 +4490,10 @@ impl Server {
                         }
                         d.sanitize();
                         attributes = key != "display" && key != "tag";
+                    }
+                    // joueur:setNameTag : ceux qui le voient déjà reçoivent le nouveau texte
+                    if let Some(text) = tag {
+                        self.name_tag_changed(&addr, &text);
                     }
                     if attributes {
                         self.sync_attributes(&addr);
@@ -10493,6 +10521,33 @@ impl Server {
                 bedrock::ID_REMOVE_ACTOR,
                 &bedrock::remove_actor(id),
             );
+        }
+    }
+
+    /// Nouveau texte au-dessus de la tête d'un joueur (`joueur:setNameTag`) : envoyé à ceux qui
+    /// le voient déjà ; les autres le reçoivent à son apparition.
+    fn name_tag_changed(&mut self, addr: &SocketAddr, text: &str) {
+        let Some((id, name)) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.id, c.name.clone().unwrap_or_default()))
+        else {
+            return;
+        };
+        let shown = if text.is_empty() {
+            name
+        } else {
+            text.to_string()
+        };
+        let packet = bedrock::set_actor_data(id, &[(4u32, bedrock::Meta::Text(shown))]);
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
         }
     }
 

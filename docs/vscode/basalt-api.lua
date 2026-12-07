@@ -289,6 +289,7 @@ function Player:getDisplayName() end
 function Player:setDisplayName(texte) end
 ---@return string
 function Player:getNameTag() end
+---Texte au-dessus de la tête, vu par les autres (« \n » : ligne suivante, 3 lignes, 128 caractères au plus)
 ---@param texte string
 function Player:setNameTag(texte) end
 ---@return integer mode de jeu (GameMode.SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR)

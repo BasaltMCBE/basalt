@@ -18,7 +18,7 @@ mod human;
 pub mod item_physics;
 mod living;
 
-pub use self::entity::Entity;
+pub use self::entity::{Entity, NAME_TAG_MAX};
 pub use self::human::{Human, MAX_XP_LEVEL};
 pub use self::living::Living;
 
@@ -45,6 +45,24 @@ pub(crate) use extends;
 pub fn clean_text(text: &str, max: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Texte au-dessus d'une tête : comme `clean_text`, mais les retours à la ligne sont gardés
+/// (trois lignes au plus), pour une étiquette sur plusieurs lignes (grade, puis pseudo).
+pub fn clean_tag(text: &str, max: usize) -> String {
+    let mut lines = 0;
+    text.chars()
+        .filter(|c| {
+            if *c == '\n' {
+                lines += 1;
+                return lines < 3;
+            }
+            !c.is_control()
+        })
         .take(max)
         .collect::<String>()
         .trim()
