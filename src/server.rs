@@ -1129,6 +1129,11 @@ pub struct Server {
     /// (`loot_chests.txt`)
     loot_chests: HashMap<(i32, i32, i32), crate::world::structures::Loot>,
     loot_chests_dirty: bool,
+    /// Tables de butin des plugins inscrites avant que les objets du jeu soient connus
+    /// (pendant le chargement des plugins) : vérifiées et inscrites juste après
+    loot_waiting: Vec<(String, String, String, String)>,
+    /// Vrai une fois les objets du jeu chargés (ou leur chargement manqué)
+    items_checked: bool,
     /// Coffres-forts ouverts : les objets qui restent à sortir, et quand sort le prochain
     vault_ejects: Vec<((i32, i32, i32), Vec<inventory::ItemStack>, u64)>,
     /// Le bouchon de chaque pêcheur
@@ -1749,6 +1754,8 @@ impl Server {
             vaults_dirty: false,
             loot_chests: HashMap::new(),
             loot_chests_dirty: false,
+            loot_waiting: Vec::new(),
+            items_checked: false,
             vault_ejects: Vec::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
@@ -18275,6 +18282,9 @@ impl Server {
             }
             Err(e) => warn!("Données du jeu absentes ({}) : seuls quelques blocs sont disponibles. Placez le dossier « data » à côté du serveur.", e),
         }
+        // Les tables de butin inscrites au chargement des plugins, maintenant que les objets
+        // (du jeu et des plugins) sont connus
+        self.items_ready();
         self.load_captured(std::path::Path::new("data"));
         (self.packs, self.force_packs) =
             crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
