@@ -2234,7 +2234,7 @@ impl Server {
 
     /// Adresse réseau du joueur qui porte ce pseudo.
     fn addr_of(&self, name: &str) -> Option<SocketAddr> {
-        // (sans tenir compte des majuscules : « op zoumi » vise aussi Zoumi)
+        // (sans tenir compte des majuscules : « op steve » vise aussi Steve)
         self.clients
             .iter()
             .find(|(_, c)| {

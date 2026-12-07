@@ -1537,6 +1537,9 @@ monde:setLootTable(10, 64, -3, "monplugin:tresor")  -- ce coffre tire la table �
 local objets = server.lootTables.roll("monplugin:tresor")   -- tirer soi-même : une liste d'Item
 ```
 
+Une table peut être inscrite dès le chargement du plugin : les objets du jeu (et ceux des
+plugins) n'y sont pas encore connus, la table attend qu'ils le soient pour être vérifiée.
+
 | Fonction | Rôle |
 |---|---|
 | `register(nom, { rolls, entries })` | crée ou remplace une table (256 lignes, 27 tirages au plus ; 1 024 tables) |
@@ -2512,12 +2515,12 @@ Quatre événements concernent toutes les créatures, celles du jeu comme celles
   (`setInteractText`) sur mobile et manette. Pour un PNJ ou un coffre en créature :
 
   ```lua
-  local pnj = server.entities.spawn("nexus:marchand", x, y, z)
+  local pnj = server.entities.spawn("monplugin:marchand", x, y, z)
   pnj:setStatic(true)
   pnj:setInteractText("Parler")
 
   function Ecouteur:onCreatureInteract(event)
-    if event:getEntity():getType() == "nexus:marchand" then
+    if event:getEntity():getType() == "monplugin:marchand" then
       event:cancel()
       ouvrirBoutique(event:getPlayer())
     end

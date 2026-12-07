@@ -259,9 +259,10 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Paquets malformés, bombes de décompression, inondations
 - [x] Contrôle des déplacements, fabrication et échanges vérifiés
 - [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
-- [x] Anti-triche : vitesse de minage (`break-check`), vol en survie à l'essai (`fly-check`)
+- [x] Anti-triche : vitesse de minage (`break-check`), vol en survie (`fly-check`, désactivé par défaut ; saut amélioré, rebonds, élytres et vol permis par un plugin pris en compte)
 - [x] Anti-triche : portée des coups (3,6 blocs jusqu'à la cible, `combat-reach`), clics par seconde (`max-cps`), regard et cibles multiples (killaura, `combat-angle`), vitesse resserrée (`max-speed`), événement `PlayerCheatEvent` pour les plugins
-- [x] Anti-triche : traversée des murs à l'essai (`wall-check`)
+- [x] Anti-triche : traversée des murs (`wall-check`, désactivé par défaut) ; vitesse, vol et murs signalés aux plugins par `PlayerCheatEvent`
+- [x] Proxy de réseau (`basalt proxy`) : liaison signée, transferts sans écran de chargement, serveurs ajoutés ou retirés à chaud
 
 ## 13. Qualité et versions
 

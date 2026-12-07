@@ -263,7 +263,7 @@ fn a_player_moves_between_servers_through_the_proxy() {
         udp_port: 0,
         public_ip: String::new(),
         threads: 1,
-        motd: "Nexus".into(),
+        motd: "Serveur de test".into(),
         max_players: 20,
         xbox_auth: false,
         secret_file: secret_file.to_string_lossy().into_owned(),
@@ -295,7 +295,7 @@ fn a_player_moves_between_servers_through_the_proxy() {
 
     // 1. Arrivée sur « a » par le proxy : connexion complète, comme le vrai jeu
     let info = basalt::nethernet_client::server_info(signal).unwrap();
-    assert!(info.contains("\"name\":\"Nexus\""), "{}", info);
+    assert!(info.contains("\"name\":\"Serveur de test\""), "{}", info);
     let mut p = Player {
         link: NetherLink::connect(signal, 4242).unwrap(),
         games: Default::default(),
