@@ -172,4 +172,4 @@ les joueurs sont visés). Des filtres entre crochets les précisent, séparés p
 | `l=30`, `lm=10` | niveau d'expérience au plus, au moins |
 | `type=player` | joueurs seulement (avec `@e`) |
 
-Par exemple : `/tp @r[m=survival] 0 100 0`, `/give @a[r=5] diamond`, `/kill @p[name=!Zoumi]`.
+Par exemple : `/tp @r[m=survival] 0 100 0`, `/give @a[r=5] diamond`, `/kill @p[name=!Steve]`.

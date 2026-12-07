@@ -221,7 +221,7 @@ impl Server {
     }
 
     /// Transfert par le proxy : l'écran du joueur est vidé, puis le proxy l'emmène.
-    /// `host` est le nom d'un serveur du proxy (« pvpbox ») ou son adresse.
+    /// `host` est le nom d'un serveur du proxy (« survie ») ou son adresse.
     pub(super) fn transfer_by_proxy(
         &mut self,
         addr: &SocketAddr,

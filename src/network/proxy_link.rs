@@ -774,7 +774,7 @@ mod tests {
 
     fn hello() -> Hello {
         Hello {
-            name: "Zoumi".into(),
+            name: "Steve".into(),
             xuid: "2535400000000000".into(),
             address: "203.0.113.7:50123".parse().unwrap(),
             protocol: 2225,
@@ -803,7 +803,7 @@ mod tests {
             Control::Ready,
             Control::Close,
             Control::Transfer {
-                target: "pvpbox".into(),
+                target: "survie".into(),
                 dimension: 1,
             },
         ] {

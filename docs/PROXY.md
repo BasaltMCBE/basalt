@@ -8,7 +8,7 @@ liaison entre le proxy et les serveurs change.
 ```
              Internet                         réseau privé / cette machine
  joueurs ──► proxy (19132 TCP, 19140 UDP) ──► lobby  (liaison 127.0.0.1:19150)
-                                         ├──► pvpbox (liaison 127.0.0.1:19151)
+                                         ├──► survie (liaison 127.0.0.1:19151)
                                          └──► bedwars…
 ```
 
@@ -55,7 +55,7 @@ liaison entre le proxy et les serveurs change.
    servers:
      lobby:
        address: "127.0.0.1:19150"
-     pvpbox:
+     survie:
        address: "127.0.0.1:19151"
    default: lobby
    fallback: lobby
@@ -67,7 +67,7 @@ les serveurs (le jeu ne recharge pas ses packs en changeant de serveur).
 
 ## Transferts
 
-Un plugin transfère comme avant : `joueur:transfer("pvpbox", 19132)` ou `/transfer`. Derrière le
+Un plugin transfère comme avant : `joueur:transfer("survie", 19132)` ou `/transfer`. Derrière le
 proxy, l'adresse est le **nom du serveur** dans `proxy.yml` (ou son adresse de liaison, ou un
 alias de `aliases`) ; le port est ignoré.
 

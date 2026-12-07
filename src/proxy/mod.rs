@@ -266,7 +266,7 @@ impl ProxyConfig {
     }
 
     /// Le serveur désigné par un plugin : son nom, l'un de ses alias ou son adresse, avec ou
-    /// sans port (« pvpbox », « pvpbox:19132 », « 127.0.0.1:19151 »).
+    /// sans port (« survie », « survie:19132 », « 127.0.0.1:19151 »).
     pub fn find(&self, target: &str) -> Option<&Backend> {
         let target = target.trim();
         let host = target
@@ -1497,13 +1497,13 @@ mod tests {
     #[test]
     fn servers_are_found_by_name_alias_or_address() {
         let c = ProxyConfig::parse(
-            "servers:\n  lobby:\n    address: \"127.0.0.1:19150\"\n  pvpbox:\n    address: \"127.0.0.1:19151\"\n    aliases: [\"pvp.nexus.fr:19133\"]\ndefault: lobby\n",
+            "servers:\n  lobby:\n    address: \"127.0.0.1:19150\"\n  survie:\n    address: \"127.0.0.1:19151\"\n    aliases: [\"play.exemple.fr:19133\"]\ndefault: lobby\n",
         )
         .unwrap();
-        assert_eq!(c.find("pvpbox").unwrap().name, "pvpbox");
-        assert_eq!(c.find("PvPBox:19132").unwrap().name, "pvpbox");
-        assert_eq!(c.find("127.0.0.1:19151").unwrap().name, "pvpbox");
-        assert_eq!(c.find("pvp.nexus.fr:19133").unwrap().name, "pvpbox");
+        assert_eq!(c.find("survie").unwrap().name, "survie");
+        assert_eq!(c.find("Survie:19132").unwrap().name, "survie");
+        assert_eq!(c.find("127.0.0.1:19151").unwrap().name, "survie");
+        assert_eq!(c.find("play.exemple.fr:19133").unwrap().name, "survie");
         assert_eq!(c.find("lobby:1").unwrap().name, "lobby");
         assert!(c.find("autre:19132").is_none());
     }
