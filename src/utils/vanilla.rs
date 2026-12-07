@@ -56,6 +56,7 @@ vanilla! {
     grass_spread, "grass-spread", "L'herbe gagne la terre voisine.";
     leaf_decay, "leaf-decay", "Les feuilles d'un arbre abattu disparaissent.";
     liquid_flow, "liquid-flow", "L'eau et la lave coulent.";
+    redstone, "redstone", "La redstone : poudre, torches, répéteurs, comparateurs, pistons, lampes, entonnoirs…";
     tnt, "tnt", "La TNT s'amorce et explose.";
     fishing, "fishing", "La canne à pêche lance son bouchon.";
     boats, "boats", "Les bateaux se posent.";
@@ -69,17 +70,36 @@ vanilla! {
     sleeping, "sleeping", "Dormir dans un lit fait passer la nuit.";
     bone_meal, "bone-meal", "La poudre d'os fait pousser cultures, pousses et herbe.";
     village_animals, "village-animals", "Les enclos et les étables des villages sont peuplés d'animaux.";
+    patrols, "patrols", "Des patrouilles de pillards apparaissent à partir du cinquième jour.";
+    raids, "raids", "Un joueur au mauvais présage qui entre dans un village déclenche un raid.";
+    command_blocks, "command-blocks", "Les blocs de commande exécutent leur commande (seuls les opérateurs en créatif les posent et les règlent).";
+    command_block_output, "command-block-output", "Les opérateurs voient dans le chat ce que répondent les blocs de commande.";
 }
 
 /// Les autres réglages de la section `gameplay` de basalt.yml, rangés à part dans la
 /// configuration : (clé, explication).
 pub const MOVED: [(&str, &str); 6] = [
     ("spawn-animals", "Les animaux apparaissent dans le monde."),
-    ("spawn-monsters", "Les monstres apparaissent la nuit et dans le noir."),
-    ("mob-griefing", "Les créatures et les explosions abîment le monde."),
-    ("fire-spreads", "Le feu brûle les blocs et gagne du terrain."),
-    ("weather-cycle", "La pluie et l'orage viennent et repartent d'eux-mêmes."),
-    ("keep-inventory", "Les joueurs gardent leur inventaire en mourant."),
+    (
+        "spawn-monsters",
+        "Les monstres apparaissent la nuit et dans le noir.",
+    ),
+    (
+        "mob-griefing",
+        "Les créatures et les explosions abîment le monde.",
+    ),
+    (
+        "fire-spreads",
+        "Le feu brûle les blocs et gagne du terrain.",
+    ),
+    (
+        "weather-cycle",
+        "La pluie et l'orage viennent et repartent d'eux-mêmes.",
+    ),
+    (
+        "keep-inventory",
+        "Les joueurs gardent leur inventaire en mourant.",
+    ),
 ];
 
 #[cfg(test)]
@@ -91,6 +111,9 @@ mod tests {
         let mut v = Vanilla::default();
         assert!(Vanilla::KEYS.iter().all(|(k, _)| v.get(k) == Some(true)));
         assert!(v.set("hunger", false) && !v.set("rien", false));
-        assert_eq!((v.get("hunger"), v.get("pvp"), v.get("rien")), (Some(false), Some(true), None));
+        assert_eq!(
+            (v.get("hunger"), v.get("pvp"), v.get("rien")),
+            (Some(false), Some(true), None)
+        );
     }
 }

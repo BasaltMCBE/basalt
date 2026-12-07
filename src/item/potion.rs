@@ -66,9 +66,21 @@ const POTIONS: [(u16, &str, &[Dose]); 43] = [
     (34, "weakness", &[(WEAKNESS, 0, MIN * 3 / 2)]),
     (35, "long_weakness", &[(WEAKNESS, 0, 4 * MIN)]),
     (36, "wither", &[(WITHER, 1, 40 * 20)]),
-    (37, "turtle_master", &[(SLOWNESS, 3, 20 * 20), (RESISTANCE, 2, 20 * 20)]),
-    (38, "long_turtle_master", &[(SLOWNESS, 3, 40 * 20), (RESISTANCE, 2, 40 * 20)]),
-    (39, "strong_turtle_master", &[(SLOWNESS, 5, 20 * 20), (RESISTANCE, 3, 20 * 20)]),
+    (
+        37,
+        "turtle_master",
+        &[(SLOWNESS, 3, 20 * 20), (RESISTANCE, 2, 20 * 20)],
+    ),
+    (
+        38,
+        "long_turtle_master",
+        &[(SLOWNESS, 3, 40 * 20), (RESISTANCE, 2, 40 * 20)],
+    ),
+    (
+        39,
+        "strong_turtle_master",
+        &[(SLOWNESS, 5, 20 * 20), (RESISTANCE, 3, 20 * 20)],
+    ),
     (40, "slow_falling", &[(SLOW_FALLING, 0, MIN * 3 / 2)]),
     (41, "long_slow_falling", &[(SLOW_FALLING, 0, 4 * MIN)]),
     (42, "strong_slowness", &[(SLOWNESS, 3, 20 * 20)]),
@@ -76,7 +88,11 @@ const POTIONS: [(u16, &str, &[Dose]); 43] = [
 
 /// Ce que contient une potion de cette variante (rien pour de l'eau ou une variante inconnue).
 pub fn potion_effects(meta: u16) -> &'static [Dose] {
-    POTIONS.iter().find(|p| p.0 == meta).map(|p| p.2).unwrap_or(&[])
+    POTIONS
+        .iter()
+        .find(|p| p.0 == meta)
+        .map(|p| p.2)
+        .unwrap_or(&[])
 }
 
 /// Variante d'une potion d'après son nom (`poison`, `strong_healing`) ou son numéro.
@@ -90,7 +106,11 @@ pub fn potion_id(word: &str) -> Option<u16> {
 
 /// Nom d'une variante de potion.
 pub fn potion_name(meta: u16) -> &'static str {
-    POTIONS.iter().find(|p| p.0 == meta).map(|p| p.1).unwrap_or("?")
+    POTIONS
+        .iter()
+        .find(|p| p.0 == meta)
+        .map(|p| p.1)
+        .unwrap_or("?")
 }
 
 /// Couleur des éclaboussures d'une potion (ARGB), d'après son premier effet.
@@ -137,7 +157,10 @@ mod tests {
         }
         assert_eq!(potion_id("poison"), Some(25));
         assert_eq!(potion_id("minecraft:Strong_Healing"), Some(22));
-        assert_eq!((potion_id("21"), potion_id("99"), potion_id("soupe")), (Some(21), None, None));
+        assert_eq!(
+            (potion_id("21"), potion_id("99"), potion_id("soupe")),
+            (Some(21), None, None)
+        );
         assert_eq!(potion_name(14), "swiftness");
         // Poison : 45 secondes ; soin : instantané ; eau : rien
         assert_eq!(potion_effects(25), &[(POISON, 0, 900)]);
@@ -145,6 +168,12 @@ mod tests {
         assert!(potion_effects(0).is_empty() && potion_effects(500).is_empty());
         // Maître tortue : deux effets à la fois
         assert_eq!(potion_effects(37).len(), 2);
-        assert_eq!((thrown_share("minecraft:splash_potion"), thrown_share("potion")), (Some(0.75), None));
+        assert_eq!(
+            (
+                thrown_share("minecraft:splash_potion"),
+                thrown_share("potion")
+            ),
+            (Some(0.75), None)
+        );
     }
 }

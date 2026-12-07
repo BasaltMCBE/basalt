@@ -1,29 +1,51 @@
 //! Boucle principale : relie le réseau, la console et les plugins.
 
-mod mob_store;
 mod actors;
+mod anticheat;
 mod api;
-mod effects;
+mod archaeology;
+mod backups;
+mod bans;
+mod beacon;
+mod block_use;
 mod boats;
+mod books;
+mod bundles;
+mod carts;
 mod chests;
+mod command_blocks;
 mod contact;
-mod spawn_rules;
-mod menus;
-mod forms;
+mod dripstone;
+mod effects;
 mod fire;
 mod fishing;
-mod weather;
+mod flight;
+mod forms;
+mod growth;
+mod handwork;
+mod lodestone;
 mod map;
+mod maps;
+mod menus;
+mod mob_store;
 mod mobs;
+mod nature;
+mod pick;
+mod plugin_world;
 mod portals;
 mod realms;
-mod nature;
+mod redstone;
+mod remote;
+mod rights;
 mod scan;
 mod shots;
+mod spawn_rules;
+mod stands;
 mod stations;
 mod survival;
 mod textures;
 mod using;
+mod weather;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -35,24 +57,27 @@ use std::time::{Duration, Instant};
 
 use crate::auth::{self, AuthError, KeyFetcher, KeySet};
 use crate::bedrock;
-use crate::timings;
-use crate::json::Value as Json;
-use crate::command::VanillaCommands;
 use crate::block::{placement, Block, BlockRegistry, Interaction};
-use crate::data::Prop;
-use crate::tile::{self, TileContext};
-use crate::item::VanillaItems;
+use crate::command::VanillaCommands;
 use crate::config::Config;
+use crate::data::GameData;
+use crate::data::Prop;
+use crate::entity::item_physics::{self, Cell, Step};
+use crate::inventory::{self, PlayerWindows, Target};
+use crate::item::VanillaItems;
+use crate::json::Value as Json;
+use crate::lua::{Action, Info, LVal, NpcOrder, PlayerSnap};
+use crate::nethernet::NetherNet;
 use crate::permission::{self, NameList, OpList};
 use crate::player::{clean_text, GameMode, PlayerData};
-use crate::entity::item_physics::{self, Cell, Step};
-use crate::lua::{Action, Info, LVal, NpcOrder, PlayerSnap};
 use crate::plugin::host::PluginHost;
-use crate::inventory::{self, PlayerWindows, Target};
-use crate::data::GameData;
-use crate::nethernet::NetherNet;
+use crate::signaling::{
+    json_string, sdp_fingerprints, sdp_identity, sdp_without_identity, Request, Signaling,
+};
+use crate::tile::{self, TileContext};
+use crate::timings;
 use crate::transport::{LocalServer, NetEvent};
-use crate::signaling::{json_string, sdp_fingerprints, sdp_identity, sdp_without_identity, Request, Signaling};
+use crate::utils::difficulty::Difficulty;
 
 const TICK: Duration = Duration::from_millis(50);
 /// Retard rattrapé au plus (ticks enchaînés sans pause) ; au-delà, il est abandonné.
@@ -60,7 +85,16 @@ const MAX_CATCH_UP: Duration = Duration::from_secs(1);
 
 /// Couleur d'un joueur dans la liste (AARRGGBB), choisie d'après son identifiant.
 fn list_colour(id: i64) -> u32 {
-    const COLOURS: [u32; 8] = [0xffed_eded, 0xff54_ffff, 0xfff7_0c0c, 0xff00_c800, 0xfff9_a602, 0xffb1_54ff, 0xff40_a0ff, 0xffff_82c8];
+    const COLOURS: [u32; 8] = [
+        0xffed_eded,
+        0xff54_ffff,
+        0xfff7_0c0c,
+        0xff00_c800,
+        0xfff9_a602,
+        0xffb1_54ff,
+        0xff40_a0ff,
+        0xffff_82c8,
+    ];
     COLOURS[(id.unsigned_abs() % COLOURS.len() as u64) as usize]
 }
 
@@ -119,7 +153,11 @@ mod win_process {
     extern "system" {
         fn GetCurrentProcess() -> Handle;
         fn GetCurrentProcessId() -> u32;
-        fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, size: u32) -> i32;
+        fn K32GetProcessMemoryInfo(
+            process: Handle,
+            counters: *mut MemoryCounters,
+            size: u32,
+        ) -> i32;
         fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
         fn Thread32First(snapshot: Handle, entry: *mut ThreadEntry) -> i32;
         fn Thread32Next(snapshot: Handle, entry: *mut ThreadEntry) -> i32;
@@ -129,7 +167,18 @@ mod win_process {
     /// Mémoire occupée (« working set »), en Mo.
     pub fn memory_mb() -> Option<u64> {
         let size = std::mem::size_of::<MemoryCounters>() as u32;
-        let mut counters = MemoryCounters { size, page_faults: 0, peak_working_set: 0, working_set: 0, quota_peak_paged: 0, quota_paged: 0, quota_peak_non_paged: 0, quota_non_paged: 0, pagefile: 0, peak_pagefile: 0 };
+        let mut counters = MemoryCounters {
+            size,
+            page_faults: 0,
+            peak_working_set: 0,
+            working_set: 0,
+            quota_peak_paged: 0,
+            quota_paged: 0,
+            quota_peak_non_paged: 0,
+            quota_non_paged: 0,
+            pagefile: 0,
+            peak_pagefile: 0,
+        };
         // SAFETY : le système écrit au plus `size` octets dans `counters`, qui a cette taille
         let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
         (done != 0 && counters.working_set > 0).then(|| counters.working_set as u64 / (1024 * 1024))
@@ -146,7 +195,15 @@ mod win_process {
                 return None;
             }
             let me = GetCurrentProcessId();
-            let mut entry = ThreadEntry { size: std::mem::size_of::<ThreadEntry>() as u32, usage: 0, thread_id: 0, owner_process_id: 0, base_priority: 0, delta_priority: 0, flags: 0 };
+            let mut entry = ThreadEntry {
+                size: std::mem::size_of::<ThreadEntry>() as u32,
+                usage: 0,
+                thread_id: 0,
+                owner_process_id: 0,
+                base_priority: 0,
+                delta_priority: 0,
+                flags: 0,
+            };
             let mut count = 0usize;
             let mut more = Thread32First(snapshot, &mut entry) != 0;
             while more {
@@ -176,7 +233,13 @@ fn thread_count() -> Option<usize> {
     #[cfg(not(windows))]
     {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        status.lines().find(|l| l.starts_with("Threads:"))?.split_whitespace().nth(1)?.parse().ok()
+        status
+            .lines()
+            .find(|l| l.starts_with("Threads:"))?
+            .split_whitespace()
+            .nth(1)?
+            .parse()
+            .ok()
     }
 }
 
@@ -208,10 +271,25 @@ fn memory_mb() -> Option<u64> {
         fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
     }
     const MACH_TASK_BASIC_INFO: i32 = 20;
-    let mut info = Info { virtual_size: 0, resident_size: 0, resident_size_max: 0, user_time: [0; 2], system_time: [0; 2], policy: 0, suspend_count: 0 };
+    let mut info = Info {
+        virtual_size: 0,
+        resident_size: 0,
+        resident_size_max: 0,
+        user_time: [0; 2],
+        system_time: [0; 2],
+        policy: 0,
+        suspend_count: 0,
+    };
     let mut count = (std::mem::size_of::<Info>() / 4) as u32;
     // SAFETY : le noyau écrit au plus `count` entiers dans `info`, qui a cette taille
-    let done = unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info as *mut Info as *mut i32, &mut count) };
+    let done = unsafe {
+        task_info(
+            mach_task_self_,
+            MACH_TASK_BASIC_INFO,
+            &mut info as *mut Info as *mut i32,
+            &mut count,
+        )
+    };
     (done == 0 && info.resident_size > 0).then(|| info.resident_size / (1024 * 1024))
 }
 
@@ -227,8 +305,17 @@ fn move_player_known(protocol: i32) -> bool {
 fn parse_pattern(data: Option<&GameData>, text: &str) -> Result<Vec<u32>, String> {
     let data = data.ok_or("les données du jeu ne sont pas chargées")?;
     let mut out = Vec::new();
-    for part in text.split(',').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).take(16) {
-        let full = if part.contains(':') { part.clone() } else { format!("minecraft:{}", part) };
+    for part in text
+        .split(',')
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty())
+        .take(16)
+    {
+        let full = if part.contains(':') {
+            part.clone()
+        } else {
+            format!("minecraft:{}", part)
+        };
         match data.default_state(&full) {
             Some(state) => out.push(state),
             None => return Err(format!("bloc inconnu : {}", part)),
@@ -264,13 +351,23 @@ impl TileContext for ItemCatalog<'_> {
     }
     /// Identifiant réseau unique pour un objet d'inventaire.
     fn next_net_id(&mut self) -> i32 {
-        *self.next = if *self.next >= i32::MAX - 1 { 1_000_000_000 } else { *self.next + 1 };
+        *self.next = if *self.next >= i32::MAX - 1 {
+            1_000_000_000
+        } else {
+            *self.next + 1
+        };
         *self.next
     }
     /// Alambic : les recettes du jeu (`potionMixes`, `containerMixes`).
     fn brew(&self, bottle: (i16, u16), reagent: i16) -> Option<(i16, u16)> {
-        let (input, reagent) = (self.data.item_by_id(bottle.0)?, self.data.item_by_id(reagent)?);
-        let (out, meta) = self.data.recipes.brew(&input.name, bottle.1, &reagent.name)?;
+        let (input, reagent) = (
+            self.data.item_by_id(bottle.0)?,
+            self.data.item_by_id(reagent)?,
+        );
+        let (out, meta) = self
+            .data
+            .recipes
+            .brew(&input.name, bottle.1, &reagent.name)?;
         Some((self.data.item(&out)?.id, meta))
     }
 }
@@ -285,6 +382,8 @@ const MAX_BYTES_PER_SEC: usize = 6 * 1024 * 1024;
 /// Octets décompressés par seconde, tous joueurs confondus ; au-delà, les lots sont ignorés.
 /// Lots illisibles tolérés par seconde avant de déconnecter le client
 const MAX_BAD_BATCHES_PER_SEC: u32 = 3;
+/// Signalements de paquets illisibles (156) écrits dans le journal, par connexion.
+const MAX_VIOLATIONS_LOGGED: u8 = 6;
 const MAX_GLOBAL_BYTES_PER_SEC: usize = 64 * 1024 * 1024;
 /// Délai pour envoyer le login après la connexion.
 const LOGIN_DEADLINE: Duration = Duration::from_secs(30);
@@ -295,7 +394,6 @@ const CHUNKS_PER_TICK: usize = 4;
 /// Chunks d'un joueur confiés aux fils d'encodage et pas encore envoyés, au plus.
 const MAX_CHUNKS_IN_FLIGHT: u64 = 16;
 /// Vitesses horizontales maximales tolérées, en blocs par seconde (marge comprise).
-const SPEED_SURVIVAL: f32 = 14.0;
 const SPEED_CREATIVE: f32 = 30.0;
 /// Déplacement maximal accepté en un seul paquet, en blocs.
 const MAX_STEP: f32 = 5.0;
@@ -322,8 +420,14 @@ const CHAT_FORMAT: &str = "<{name}§r> {message}";
 fn ring_cadence(budget: u64, near_every: u64, near_n: u64, mid_n: u64, far_n: u64) -> (u64, u64) {
     let near_rate = near_n * 20 / near_every.max(1);
     let rest = budget.saturating_sub(near_rate).max(budget / 4).max(1);
-    let mid = (mid_n * 20).div_ceil((rest * 7 / 10).max(1)).min(6).max(near_every);
-    let far = (far_n * 20).div_ceil((rest * 3 / 10).max(1)).min(40).max(mid);
+    let mid = (mid_n * 20)
+        .div_ceil((rest * 7 / 10).max(1))
+        .min(6)
+        .max(near_every);
+    let far = (far_n * 20)
+        .div_ceil((rest * 3 / 10).max(1))
+        .min(40)
+        .max(mid);
     (mid, far)
 }
 /// Ticks après l'ouverture d'un écran pendant lesquels une fermeture de la fenêtre -1 est le
@@ -352,20 +456,40 @@ struct LoginJob {
 enum LoginOutcome {
     /// Login lu ; le booléen indique si le compte Xbox a été vérifié.
     Accepted(Box<bedrock::Login>, bool),
-    Refused { message: &'static str, log: Option<String>, refresh_keys: bool },
+    Refused {
+        message: &'static str,
+        log: Option<String>,
+        refresh_keys: bool,
+    },
 }
 
 /// Analyse un login et vérifie l'identité du joueur. S'exécute hors de la boucle principale.
 fn process_login(job: &LoginJob) -> LoginOutcome {
-    let refused = |message, log| LoginOutcome::Refused { message, log, refresh_keys: false };
+    let refused = |message, log| LoginOutcome::Refused {
+        message,
+        log,
+        refresh_keys: false,
+    };
     let mut login = match bedrock::parse_login(&job.body) {
         Ok(l) => l,
-        Err(e) => return refused("Connexion invalide.", Some(format!("connexion refusée ({})", e))),
+        Err(e) => {
+            return refused(
+                "Connexion invalide.",
+                Some(format!("connexion refusée ({})", e)),
+            )
+        }
     };
     if !job.xbox_auth {
         return LoginOutcome::Accepted(Box::new(login), false);
     }
-    if job.local_bot && login.name.len() > 3 && login.name.get(..3).map(|p| p.eq_ignore_ascii_case("bot")).unwrap_or(false) {
+    if job.local_bot
+        && login.name.len() > 3
+        && login
+            .name
+            .get(..3)
+            .map(|p| p.eq_ignore_ascii_case("bot"))
+            .unwrap_or(false)
+    {
         return LoginOutcome::Accepted(Box::new(login), false);
     }
     let keys = match &job.keys {
@@ -385,7 +509,10 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
                 if *bound != id.cpk {
                     return refused(
                         "Échec de la vérification du compte Xbox.",
-                        Some(format!("login de « {} » : la clé ne correspond pas à celle de la liaison", id.name)),
+                        Some(format!(
+                            "login de « {} » : la clé ne correspond pas à celle de la liaison",
+                            id.name
+                        )),
                     );
                 }
             }
@@ -393,17 +520,24 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             login.xuid = id.xuid;
             LoginOutcome::Accepted(Box::new(login), true)
         }
-        Err(AuthError::NotSignedIn) => {
-            refused("Connectez-vous à votre compte Xbox pour rejoindre ce serveur.", None)
-        }
+        Err(AuthError::NotSignedIn) => refused(
+            "Connectez-vous à votre compte Xbox pour rejoindre ce serveur.",
+            None,
+        ),
         Err(AuthError::UnknownKey) => LoginOutcome::Refused {
-            message: "Vérification du compte Xbox impossible pour le moment. Réessayez dans une minute.",
-            log: Some("jeton Xbox signé par une clé inconnue : mise à jour des clés demandée".to_string()),
+            message:
+                "Vérification du compte Xbox impossible pour le moment. Réessayez dans une minute.",
+            log: Some(
+                "jeton Xbox signé par une clé inconnue : mise à jour des clés demandée".to_string(),
+            ),
             refresh_keys: true,
         },
         Err(AuthError::Invalid(why)) => refused(
             "Échec de la vérification du compte Xbox.",
-            Some(format!("authentification Xbox refusée pour « {} » : {}", login.name, why)),
+            Some(format!(
+                "authentification Xbox refusée pour « {} » : {}",
+                login.name, why
+            )),
         ),
     }
 }
@@ -424,7 +558,9 @@ impl LoginWorkers {
         let (result_tx, results) = mpsc::channel();
         let job_rx = Arc::new(Mutex::new(job_rx));
         // Un cœur reste à la boucle principale
-        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
         let threads = cores.saturating_sub(1).max(1).min(8);
         for _ in 0..threads {
             let job_rx = job_rx.clone();
@@ -438,17 +574,24 @@ impl LoginWorkers {
                     Ok(j) => j,
                     Err(_) => return, // serveur arrêté
                 };
-                let outcome = std::panic::catch_unwind(|| process_login(&job)).unwrap_or(LoginOutcome::Refused {
-                    message: "Connexion invalide.",
-                    log: Some("erreur interne pendant l'analyse du login".to_string()),
-                    refresh_keys: false,
-                });
+                let outcome = std::panic::catch_unwind(|| process_login(&job)).unwrap_or(
+                    LoginOutcome::Refused {
+                        message: "Connexion invalide.",
+                        log: Some("erreur interne pendant l'analyse du login".to_string()),
+                        refresh_keys: false,
+                    },
+                );
                 if result_tx.send((job.addr, outcome)).is_err() {
                     return;
                 }
             });
         }
-        LoginWorkers { jobs, results, pending: 0, threads }
+        LoginWorkers {
+            jobs,
+            results,
+            pending: 0,
+            threads,
+        }
     }
 }
 
@@ -467,6 +610,11 @@ enum Stage {
 }
 
 struct Client {
+    /// Photo de ses inventaires donnée aux plugins, et ce dont elle a été tirée (elle n'est
+    /// refaite que s'ils ont changé)
+    plugin_inv: std::sync::Mutex<Option<(Vec<inventory::ItemStack>, u8, Arc<crate::lua::InvSnap>)>>,
+    /// Conteneur ouvert annoncé aux plugins (InventoryOpenEvent) : sa position et sa sorte
+    plugin_open: Option<((i32, i32, i32), String)>,
     stage: Stage,
     compression: bool,
     /// Jeton de chiffrement envoyé, réponse du jeu attendue : rien d'autre n'est accepté
@@ -598,6 +746,10 @@ struct Client {
     using_until: u64,
     /// Dernier appel de corne de chèvre
     horn_at: u64,
+    /// Plane en élytres ; fusée qui le pousse jusqu'à ce tick ; dernier déplacement (blocs par tick)
+    gliding: bool,
+    rocket_until: u64,
+    vel: (f32, f32, f32),
     /// Le jeu de ce joueur a reçu sa vitesse du serveur : il l'attend désormais à chaque changement d'allure
     speed_managed: bool,
     /// Tick du dernier message « objet désactivé » qu'il a reçu
@@ -664,6 +816,8 @@ struct Client {
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données
     decor_seen: HashSet<(i32, i32, i32)>,
+    /// Pistons sortis déjà montrés à ce joueur
+    pistons_seen: HashSet<(i32, i32, i32)>,
     /// Coffres doubles déjà annoncés à ce joueur, et coffres dont l'union vient de changer
     pairs_seen: HashSet<(i32, i32, i32)>,
     pairs_stale: HashSet<(i32, i32, i32)>,
@@ -705,6 +859,19 @@ struct Client {
     first_visit: bool,
     /// Le jeu a signalé un paquet illisible : son départ ne dit rien sur la liste d'objets
     reported_error: bool,
+    /// Signalements de paquets illisibles (156) déjà écrits dans le journal pour cette connexion
+    violations_logged: u8,
+    /// Morceaux de packs de ressources envoyés à cette connexion
+    pack_chunks: u32,
+    /// Anti-triche au combat : coups de la seconde en cours (début, nombre), dernières cibles
+    /// (cible, tick), alertes données par contrôle (portée, clics, angle, cibles), et dernier
+    /// tick où chaque contrôle a prévenu les plugins
+    cps_window: (u64, u32),
+    /// Glisse (glace) ou nage jusqu'à ce tick : vitesse permise doublée
+    slide_until: u64,
+    recent_targets: [(u64, u64); 4],
+    combat_flags: [u32; 4],
+    cheat_told: [u64; 6],
 }
 
 pub struct Server {
@@ -718,6 +885,10 @@ pub struct Server {
     main_realm: String,
     /// Les autres mondes ouverts, rangés
     realms: HashMap<String, realms::Realm>,
+    /// Copies et suppressions de mondes en cours sur le fil du disque (voir `realms.rs`)
+    world_jobs: Vec<realms::WorldJob>,
+    /// Mondes à ouvrir dès que leur copie sera terminée : (nom, type, graine)
+    deferred_loads: Vec<(String, Option<String>, Option<String>)>,
     /// Le monde de chaque joueur connecté
     homes: HashMap<SocketAddr, String>,
     /// Pertes déjà signalées à la lecture d'un monde venu du jeu (pour ne pas les répéter)
@@ -727,6 +898,14 @@ pub struct Server {
     /// Règle `doweathercycle` de ce monde : la météo change d'elle-même
     do_weather: bool,
     plugins: PluginHost,
+    /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
+    tile_mirrors: HashMap<String, crate::lua::TileChunks>,
+    /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
+    block_updates: std::collections::BTreeMap<u64, Vec<(String, (i32, i32, i32))>>,
+    /// Paquet de recettes du serveur officiel par protocole, avant les changements des
+    /// plugins, et l'état du registre des recettes de plugin déjà envoyé
+    crafting_vanilla: HashMap<i32, Vec<u8>>,
+    recipes_stamp: u64,
     motd: String,
     tick: u64,
     running: bool,
@@ -764,6 +943,10 @@ pub struct Server {
     chunk_variant: u8,
     /// Paquets d'état du joueur que le jeu a refusés : ils ne sont plus envoyés
     refused_extras: HashSet<u32>,
+    /// Paquet refusé (signalement 156) → adresses des joueurs qui l'ont signalé. Un repli
+    /// pour tout le serveur demande deux adresses différentes (ou un opérateur authentifié) :
+    /// un seul client ne peut pas dégrader le jeu des autres avec de faux signalements.
+    violation_reporters: HashMap<i32, HashSet<std::net::IpAddr>>,
     /// Paquets relevés auprès du serveur officiel : protocole -> identifiant -> contenu
     captured: HashMap<i32, HashMap<u32, Vec<u8>>>,
     /// Les mêmes, déjà emballés et compressés (protocole, identifiant) : envoyés tels quels
@@ -772,6 +955,9 @@ pub struct Server {
     /// Blocs créés par les plugins, tels que déclarés aux joueurs : (nom, NBT réseau)
     custom_blocks: Arc<Vec<(String, Vec<u8>)>>,
     packs: Vec<crate::utils::packs::ResourcePack>,
+    /// Morceaux des packs déjà emballés et compressés, prêts à partir ([pack][morceau]) :
+    /// préparés une fois au démarrage sur un autre fil, ils ne coûtent ensuite qu'une copie.
+    pack_batches: Arc<std::sync::OnceLock<Vec<Vec<Vec<u8>>>>>,
     /// Un joueur qui refuse les packs ne peut pas entrer (`force_resources`)
     force_packs: bool,
     /// Paquets relevés que le jeu a refusés : ils ne sont plus envoyés
@@ -781,6 +967,25 @@ pub struct Server {
     ops: OpList,
     /// Liste blanche (pseudos en minuscules), enregistrée dans white-list.txt
     whitelist: NameList,
+    /// Bannissements par pseudo et par adresse IP (`banned-players.txt`, `banned-ips.txt`)
+    banned_players: crate::permission::bans::BanList,
+    banned_ips: crate::permission::bans::BanList,
+    /// Les deux listes, telles que les plugins les lisent (refaites à chaque changement)
+    bans_snap: Arc<Vec<(String, bool, String, String, i64)>>,
+    /// Commande lancée par un bloc de commande : d'où elle part, qui la signe, et ce qu'elle
+    /// répond (recueilli au lieu d'être écrit dans la console)
+    cmd_origin: Option<(f32, f32, f32)>,
+    cmd_signer: Option<String>,
+    cmd_output: Option<Vec<String>>,
+    /// Groupes de permissions (`permissions.yml`), et ce que les plugins en voient
+    groups: crate::permission::groups::Groups,
+    groups_snap: Arc<Vec<crate::lua::GroupSnap>>,
+    /// Recul choisi par un écouteur de EntityDamageByEntityEvent pour le coup en cours
+    pvp_knock: Option<(f32, f32)>,
+    /// Joueurs cachés à un autre (`joueur:hidePlayer`) : pseudo de celui qui ne voit pas (en
+    /// minuscules) -> pseudos cachés ; et joueurs cachés à tous (`joueur:setVanished`)
+    hidden_from: HashMap<String, HashSet<String>>,
+    vanished: HashSet<String>,
     /// Édition du monde en volume : presse-papiers et historique de chaque joueur (pseudo en minuscules)
     /// L'avertissement « téléportation indisponible » a déjà été affiché
     /// Heure du monde au démarrage (en ticks de jeu), décalée par /time
@@ -819,6 +1024,15 @@ pub struct Server {
     api_rx: Option<Receiver<api::ApiRequest>>,
     /// Adresse écoutée par l'API, une fois ouverte
     pub api_addr: Option<SocketAddr>,
+    /// Commandes arrivées par RCON (None : fermé)
+    rcon_rx: Option<Receiver<crate::network::rcon::RconCommand>>,
+    pub rcon_addr: Option<SocketAddr>,
+    /// Ce que Query publie (None : fermé)
+    query_info: Option<crate::network::query::Shared>,
+    /// Une sauvegarde est en cours sur le fil du disque
+    backup_running: Arc<std::sync::atomic::AtomicBool>,
+    /// Début de la dernière sauvegarde (ou démarrage du serveur)
+    backup_at: Instant,
     /// Projectiles en vol
     shots: HashMap<i64, shots::Shot>,
     /// Nuages des potions persistantes : (lieu, potion, tick de fin, lanceur)
@@ -841,6 +1055,8 @@ pub struct Server {
     fangs: Vec<(u64, i64, (f32, f32, f32), i64)>,
     /// Bruits du tick pour les wardens : (où, qui, colère qu'il suscite)
     vibrations: Vec<((f32, f32, f32), Option<mobs::Prey>, u32)>,
+    /// Générateurs des épreuves, cœurs de grinceur, raids, combat contre l'Ender Dragon
+    kin: mobs::KinWorld,
     /// Bruits en route vers un warden : (tick d'arrivée, warden, où, qui, colère)
     heard_later: Vec<(u64, i64, (f32, f32, f32), Option<mobs::Prey>, u32)>,
     /// Le temps qu'il fait
@@ -850,8 +1066,54 @@ pub struct Server {
     /// Les bateaux du monde
     boats: HashMap<i64, boats::Boat>,
     boats_dirty: bool,
+    /// Porte-armures et tableaux (voir `stands`)
+    stands: HashMap<i64, stands::Stand>,
+    paintings: HashMap<i64, stands::Painting>,
+    fixtures_dirty: bool,
+    /// Wagonnets (voir `carts`)
+    carts: HashMap<i64, carts::Cart>,
+    carts_dirty: bool,
+    /// Balises réglées : position -> (effet principal, second effet)
+    beacons: HashMap<(i32, i32, i32), (i32, i32)>,
+    beacons_dirty: bool,
+    /// Cartes remplies : numéro -> centre
+    maps: HashMap<i64, maps::MapInfo>,
+    /// Carte agrandie à l'établi, proposée par la dernière vérification de fabrication :
+    /// (ancienne carte, nouvelle), enregistrée si la fabrication passe
+    zoom_offer: std::cell::Cell<Option<(i64, i64)>>,
+    /// Dessin gardé des cartes verrouillées
+    map_locked: HashMap<i64, Vec<u32>>,
+    maps_dirty: bool,
+    /// Contenu des sacs, par numéro (voir `bundles`)
+    bundles: HashMap<u32, Vec<inventory::ItemStack>>,
+    bundles_dirty: bool,
+    /// Boussoles de magnétite : numéro de suivi → magnétite visée
+    lodestones: HashMap<i32, (i32, i32, i32)>,
+    lodestones_dirty: bool,
+    /// Cases désactivées des crafters (un bit par case)
+    crafter_off: HashMap<(i32, i32, i32), u16>,
+    crafters_dirty: bool,
+    /// Fusées lancées du sol : (identifiant, position, vitesse, tick où elles éclatent)
+    rockets: Vec<(
+        i64,
+        (f32, f32, f32),
+        (f32, f32, f32),
+        u64,
+        crate::item::firework::Rocket,
+    )>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
+    /// Joueurs qui passent le pinceau sur un bloc suspect
+    brushing: HashMap<SocketAddr, archaeology::Brushing>,
+    /// Coffres-forts : les joueurs déjà servis (`vaults.txt`)
+    vaults: HashMap<(i32, i32, i32), Vec<String>>,
+    vaults_dirty: bool,
+    /// Coffres marqués par `monde:setLootTable`, remplis à leur première ouverture
+    /// (`loot_chests.txt`)
+    loot_chests: HashMap<(i32, i32, i32), crate::world::structures::Loot>,
+    loot_chests_dirty: bool,
+    /// Coffres-forts ouverts : les objets qui restent à sortir, et quand sort le prochain
+    vault_ejects: Vec<((i32, i32, i32), Vec<inventory::ItemStack>, u64)>,
     /// Le bouchon de chaque pêcheur
     hooks: HashMap<SocketAddr, fishing::Hook>,
     /// Coffres doubles : chaque moitié → (x, z) de l'autre
@@ -915,8 +1177,14 @@ pub struct Server {
     blocks: Option<BlockRegistry>,
     /// Eau et lave qui s'écoulent (absent sans les données du jeu)
     liquids: Option<crate::world::liquid::Liquids>,
+    /// La redstone du monde (absente sans les données du jeu)
+    redstone: Option<crate::world::redstone::Redstone>,
+    /// Pistons sortis : position -> collant (pour les montrer aux joueurs qui arrivent)
+    pistons: HashMap<(i32, i32, i32), bool>,
     /// Prochain numéro de pile pour les objets créés par les blocs (fours)
     tile_net_id: i32,
+    /// Composteurs pleins qui mûrissent : (position, tick où ils sont prêts)
+    composters: Vec<((i32, i32, i32), u64)>,
     /// Gros paquets déjà compressés, par (identifiant, taille, empreinte du contenu)
     packet_cache: HashMap<(u32, usize, u64), Arc<Vec<u8>>>,
     /// Paquets en attente pour chaque joueur, déjà mis en forme (et sa compression) : envoyés
@@ -998,9 +1266,20 @@ fn experiment_name(exp: u8) -> &'static str {
 /// escaliers et dalles de laine et de béton, et le contenu du pack « Drop 4 of 2026 » du serveur officiel
 /// (glace, engelure, potions et flèches 47 à 49).
 fn experimental_item(name: &str, aux: u32) -> bool {
-    ["_wool_stairs", "_wool_slab", "_concrete_stairs", "_concrete_slab"].iter().any(|end| name.ends_with(end))
-        || matches!(name, "frostbite_spawn_egg" | "icicle" | "ice_crystal" | "ice_ball")
-        || (matches!(name, "potion" | "splash_potion" | "lingering_potion") && matches!(aux, 47 | 48))
+    [
+        "_wool_stairs",
+        "_wool_slab",
+        "_concrete_stairs",
+        "_concrete_slab",
+    ]
+    .iter()
+    .any(|end| name.ends_with(end))
+        || matches!(
+            name,
+            "frostbite_spawn_egg" | "icicle" | "ice_crystal" | "ice_ball"
+        )
+        || (matches!(name, "potion" | "splash_potion" | "lingering_potion")
+            && matches!(aux, 47 | 48))
         || (name == "arrow" && matches!(aux, 48 | 49))
 }
 
@@ -1059,8 +1338,17 @@ const JOIN_WINDOW: Duration = Duration::from_secs(30);
 
 /// Une adresse peut-elle encore demander à entrer : au plus `max` demandes par fenêtre de
 /// 30 secondes. La demande acceptée est notée ; les anciennes sont oubliées.
-fn join_allowed(recent: &mut VecDeque<(std::net::IpAddr, Instant)>, ip: std::net::IpAddr, now: Instant, max: usize) -> bool {
-    while recent.front().map(|(_, at)| now.duration_since(*at) >= JOIN_WINDOW).unwrap_or(false) {
+fn join_allowed(
+    recent: &mut VecDeque<(std::net::IpAddr, Instant)>,
+    ip: std::net::IpAddr,
+    now: Instant,
+    max: usize,
+) -> bool {
+    while recent
+        .front()
+        .map(|(_, at)| now.duration_since(*at) >= JOIN_WINDOW)
+        .unwrap_or(false)
+    {
         recent.pop_front();
     }
     // (file bornée : sous une avalanche venue de mille adresses, les plus anciennes sortent)
@@ -1154,7 +1442,10 @@ fn bed_step(direction: Option<Prop>) -> (i32, i32) {
 
 /// L'événement a-t-il été annulé par un écouteur ?
 fn cancelled(out: &Option<Json>) -> bool {
-    out.as_ref().and_then(|v| v.get("cancelled")).and_then(|c| c.as_bool()).unwrap_or(false)
+    out.as_ref()
+        .and_then(|v| v.get("cancelled"))
+        .and_then(|c| c.as_bool())
+        .unwrap_or(false)
 }
 
 /// Texte rendu par les écouteurs (sans caractères de contrôle, longueur bornée).
@@ -1210,32 +1501,73 @@ impl ChunkPool {
         let (jobs, inbox) = mpsc::channel::<ChunkJob>();
         let (outbox, done) = mpsc::channel();
         let inbox = Arc::new(Mutex::new(inbox));
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).clamp(1, 4);
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .saturating_sub(1)
+            .clamp(1, 4);
         for i in 0..threads {
-            let (inbox, outbox): (Arc<Mutex<Receiver<ChunkJob>>>, Sender<(SocketAddr, i64, u64, EncodedChunk)>) = (inbox.clone(), outbox.clone());
-            let _ = std::thread::Builder::new().name(format!("chunks-{}", i)).spawn(move || {
-                crate::utils::lower_thread_priority();
-                loop {
-                    let job = match inbox.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                        Ok(j) => j,
-                        Err(_) => return,
-                    };
-                    let payload = job.view.chunk_payload(job.x, job.z);
-                    let pk = build_chunk(job.exp, job.view.dimension(), job.x, job.z, payload, job.features);
-                    // Hors de la boucle du jeu : compression la plus forte (8 fois plus petit environ)
-                    let packet = bedrock::encode_packet_with(bedrock::ID_LEVEL_CHUNK, &pk, job.compression, crate::utils::deflate::Level::Best);
-                    if outbox.send((job.addr, job.owner, job.seq, EncodedChunk { x: job.x, z: job.z, version: job.version, packet })).is_err() {
-                        return;
+            let (inbox, outbox): (
+                Arc<Mutex<Receiver<ChunkJob>>>,
+                Sender<(SocketAddr, i64, u64, EncodedChunk)>,
+            ) = (inbox.clone(), outbox.clone());
+            let _ = std::thread::Builder::new()
+                .name(format!("chunks-{}", i))
+                .spawn(move || {
+                    crate::utils::lower_thread_priority();
+                    loop {
+                        let job = match inbox.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                            Ok(j) => j,
+                            Err(_) => return,
+                        };
+                        let payload = job.view.chunk_payload(job.x, job.z);
+                        let pk = build_chunk(
+                            job.exp,
+                            job.view.dimension(),
+                            job.x,
+                            job.z,
+                            payload,
+                            job.features,
+                        );
+                        // Hors de la boucle du jeu : compression la plus forte (8 fois plus petit environ)
+                        let packet = bedrock::encode_packet_with(
+                            bedrock::ID_LEVEL_CHUNK,
+                            &pk,
+                            job.compression,
+                            crate::utils::deflate::Level::Best,
+                        );
+                        if outbox
+                            .send((
+                                job.addr,
+                                job.owner,
+                                job.seq,
+                                EncodedChunk {
+                                    x: job.x,
+                                    z: job.z,
+                                    version: job.version,
+                                    packet,
+                                },
+                            ))
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
-                }
-            });
+                });
         }
         ChunkPool { jobs, done }
     }
 }
 
 /// Paquet LevelChunk complet, selon ce que gère la version du joueur.
-fn build_chunk(exp: u8, dimension: i32, x: i32, z: i32, payload: (u32, Vec<u8>), features: crate::versions::Features) -> Vec<u8> {
+fn build_chunk(
+    exp: u8,
+    dimension: i32,
+    x: i32,
+    z: i32,
+    payload: (u32, Vec<u8>),
+    features: crate::versions::Features,
+) -> Vec<u8> {
     if features.chunk_biome_update_flag && (exp == 1 || exp == 4) {
         // Expérience de mise au point : aucun sous-chunk, seulement les biomes et l'octet des
         // blocs de bordure
@@ -1263,12 +1595,30 @@ impl Server {
     pub fn new(cfg: Config) -> std::io::Result<Server> {
         // Les joueurs entrent par NetherNet. Le transport de test (TCP, cette machine
         // seulement) ne s'ouvre que par programme, pour les tests de bout en bout.
-        let rak = if cfg.test_transport { LocalServer::bind_local(cfg.max_players as usize + 32)? } else { LocalServer::off() };
+        let rak = if cfg.test_transport {
+            LocalServer::bind_local(cfg.max_players as usize + 32)?
+        } else {
+            LocalServer::off()
+        };
         crate::plugin::set_database_hosts(&cfg.plugin_database_hosts);
-        let plugins = PluginHost::new(Path::new(&cfg.plugins_dir), Path::new(&cfg.plugin_data_dir), cfg.plugin_sandbox, &cfg.plugin_trusted, cfg.plugin_memory_mb);
+        crate::plugin::http::configure(cfg.plugin_http, &cfg.plugin_http_hosts);
+        let plugins = PluginHost::new(
+            Path::new(&cfg.plugins_dir),
+            Path::new(&cfg.plugin_data_dir),
+            cfg.plugin_sandbox,
+            &cfg.plugin_trusted,
+            cfg.plugin_memory_mb,
+        );
         let (locate_tx, locate_rx) = std::sync::mpsc::channel();
-        bedrock::COMPRESS.store(cfg.network_compression, std::sync::atomic::Ordering::Relaxed);
-        let main_realm = Path::new(&cfg.world_dir).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "world".to_string());
+        bedrock::COMPRESS.store(
+            cfg.network_compression,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let main_realm = Path::new(&cfg.world_dir)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "world".to_string());
         let mut s = Server {
             motd: cfg.server_name.clone(),
             cfg,
@@ -1277,11 +1627,17 @@ impl Server {
             realm: main_realm.clone(),
             main_realm,
             realms: HashMap::new(),
+            world_jobs: Vec::new(),
+            deferred_loads: Vec::new(),
             homes: HashMap::new(),
             losses_told: 0,
             time_frozen: None,
             do_weather: true,
             plugins,
+            tile_mirrors: HashMap::new(),
+            block_updates: std::collections::BTreeMap::new(),
+            crafting_vanilla: HashMap::new(),
+            recipes_stamp: 0,
             tick: 0,
             running: true,
             next_id: 1,
@@ -1305,30 +1661,75 @@ impl Server {
             global_bytes: 0,
             chunk_variant: 1, // la variante 0 a déjà été refusée par le jeu 1.26.65
             refused_extras: HashSet::new(),
+            violation_reporters: HashMap::new(),
             captured: HashMap::new(),
             captured_ready: HashMap::new(),
             custom_blocks: Arc::new(Vec::new()),
             packs: Vec::new(),
+            pack_batches: Arc::new(std::sync::OnceLock::new()),
             force_packs: false,
             refused_captured: HashSet::new(),
             last_save: Instant::now(),
             ops: OpList::default(),
             whitelist: NameList::default(),
+            banned_players: Default::default(),
+            banned_ips: Default::default(),
+            bans_snap: Default::default(),
+            cmd_origin: None,
+            cmd_signer: None,
+            cmd_output: None,
+            groups: Default::default(),
+            groups_snap: Default::default(),
+            pvp_knock: None,
+            hidden_from: HashMap::new(),
+            vanished: HashSet::new(),
             time_base: 6000,
             add_player_refused: false,
             leaves: HashMap::new(),
             orbs: HashMap::new(),
             thorned: Vec::new(),
             bees_home: Vec::new(),
-            spawn_rules: spawn_rules::SpawnRules::load(std::path::Path::new("spawn_rules"), std::path::Path::new("data")).map(std::sync::Arc::new),
+            spawn_rules: spawn_rules::SpawnRules::load(
+                std::path::Path::new("spawn_rules"),
+                std::path::Path::new("data"),
+            )
+            .map(std::sync::Arc::new),
             fangs: Vec::new(),
             vibrations: Vec::new(),
+            kin: mobs::KinWorld::default(),
             heard_later: Vec::new(),
-            weather: weather::Weather { sky: weather::Sky::Clear, until: 12_000 },
+            weather: weather::Weather {
+                sky: weather::Sky::Clear,
+                until: 12_000,
+            },
             bolts: Vec::new(),
             boats: HashMap::new(),
             boats_dirty: false,
+            stands: HashMap::new(),
+            paintings: HashMap::new(),
+            fixtures_dirty: false,
+            carts: HashMap::new(),
+            carts_dirty: false,
+            beacons: HashMap::new(),
+            beacons_dirty: false,
+            maps: HashMap::new(),
+            zoom_offer: std::cell::Cell::new(None),
+            map_locked: HashMap::new(),
+            maps_dirty: false,
+            bundles: HashMap::new(),
+            bundles_dirty: false,
+            lodestones: HashMap::new(),
+            lodestones_dirty: false,
+            crafter_off: HashMap::new(),
+            crafters_dirty: false,
+            rockets: Vec::new(),
             lids: HashSet::new(),
+            brushing: HashMap::new(),
+            vaults: HashMap::new(),
+            vaults_dirty: false,
+            loot_chests: HashMap::new(),
+            loot_chests_dirty: false,
+            vault_ejects: Vec::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
             menus: HashMap::new(),
@@ -1355,6 +1756,11 @@ impl Server {
             api_tokens: None,
             api_rx: None,
             api_addr: None,
+            rcon_rx: None,
+            rcon_addr: None,
+            query_info: None,
+            backup_running: Default::default(),
+            backup_at: Instant::now(),
             shots: HashMap::new(),
             clouds: Vec::new(),
             trader_visit: None,
@@ -1379,7 +1785,10 @@ impl Server {
             data: None,
             blocks: None,
             liquids: None,
+            redstone: None,
+            pistons: HashMap::new(),
             tile_net_id: 1_000_000_000,
+            composters: Vec::new(),
             packet_cache: HashMap::new(),
             outbox: HashMap::new(),
             cell_kinds: std::cell::RefCell::new(HashMap::new()),
@@ -1431,19 +1840,32 @@ impl Server {
         if !self.cfg.auth_keys_file.is_empty() {
             match KeySet::load(Path::new(&self.cfg.auth_keys_file)) {
                 Ok(k) => {
-                    info!("Authentification Xbox : {} clé(s) lue(s) dans {}", k.len(), self.cfg.auth_keys_file);
+                    info!(
+                        "Authentification Xbox : {} clé(s) lue(s) dans {}",
+                        k.len(),
+                        self.cfg.auth_keys_file
+                    );
                     self.auth_keys = Some(Arc::new(k));
                 }
-                Err(e) => error!("Authentification Xbox : {} — aucun joueur ne pourra se connecter", e),
+                Err(e) => error!(
+                    "Authentification Xbox : {} — aucun joueur ne pourra se connecter",
+                    e
+                ),
             }
             return;
         }
         let cache = Path::new("auth-keys.json");
         if let Ok(k) = KeySet::load(cache) {
-            info!("Authentification Xbox : {} clé(s) reprise(s) du cache", k.len());
+            info!(
+                "Authentification Xbox : {} clé(s) reprise(s) du cache",
+                k.len()
+            );
             self.auth_keys = Some(Arc::new(k));
         }
-        self.key_fetcher = Some(KeyFetcher::spawn(self.cfg.game_version.clone(), cache.to_path_buf()));
+        self.key_fetcher = Some(KeyFetcher::spawn(
+            self.cfg.game_version.clone(),
+            cache.to_path_buf(),
+        ));
     }
 
     /// Clés Xbox téléchargées en arrière-plan : à prendre si elles sont arrivées.
@@ -1455,7 +1877,10 @@ impl Server {
         match result {
             Some(Ok(keys)) => {
                 if self.auth_keys.is_none() || !self.last_key_error.is_empty() {
-                    info!("Authentification Xbox prête : {} clé(s) de vérification", keys.len());
+                    info!(
+                        "Authentification Xbox prête : {} clé(s) de vérification",
+                        keys.len()
+                    );
                 }
                 self.last_key_error.clear();
                 self.auth_keys = Some(Arc::new(keys));
@@ -1467,7 +1892,10 @@ impl Server {
                     } else {
                         "les joueurs sont refusés en attendant"
                     };
-                    warn!("Clés d'authentification Xbox indisponibles ({}) ; {}", e, effect);
+                    warn!(
+                        "Clés d'authentification Xbox indisponibles ({}) ; {}",
+                        e, effect
+                    );
                     self.last_key_error = e;
                 }
             }
@@ -1477,18 +1905,25 @@ impl Server {
 
     /// Adresse du transport de test, s'il est ouvert (tests de bout en bout).
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.local.local_addr().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotConnected, "transport de test fermé"))
+        self.local.local_addr().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotConnected, "transport de test fermé")
+        })
     }
 
     /// Pseudos des joueurs connectés.
     fn players(&self) -> Vec<String> {
-        self.everyone().into_iter().filter_map(|(_, _, c)| c.name.clone()).collect()
+        self.everyone()
+            .into_iter()
+            .filter_map(|(_, _, c)| c.name.clone())
+            .collect()
     }
 
     /// Photo de l'état du serveur donnée aux plugins à chaque appel.
-    fn info(&self) -> Info {
+    fn info(&mut self) -> Info {
+        let tiles = self.plugin_tiles();
+        let games = self.plugin_games();
         let (mut players, mut positions, mut pdata) = (Vec::new(), Vec::new(), Vec::new());
-        for (world, _, c) in self.everyone() {
+        for (world, addr, c) in self.everyone() {
             if let Some(n) = &c.name {
                 players.push(n.clone());
                 positions.push(c.pos);
@@ -1507,36 +1942,66 @@ impl Server {
                     first_played: d.first_played,
                     yaw: c.yaw,
                     pitch: c.pitch,
-                    held: Some(c.inv.held()).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default(),
+                    held: Some(c.inv.held())
+                        .filter(|s| !s.is_empty())
+                        .and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id)))
+                        .map(|i| i.name.clone())
+                        .unwrap_or_default(),
                     held_label: crate::item::label::get(c.inv.held().label).unwrap_or_default(),
                     armor: std::array::from_fn(|i| {
-                        Some(c.inv.armor.slots[i]).filter(|s| !s.is_empty()).and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id))).map(|i| i.name.clone()).unwrap_or_default()
+                        Some(c.inv.armor.slots[i])
+                            .filter(|s| !s.is_empty())
+                            .and_then(|s| self.data.as_ref().and_then(|g| g.item_by_id(s.id)))
+                            .map(|i| i.name.clone())
+                            .unwrap_or_default()
                     }),
                     xuid: c.xuid.clone(),
+                    address: addr.ip().to_string(),
+                    hidden: c
+                        .name
+                        .as_ref()
+                        .and_then(|n| self.hidden_from.get(&n.to_lowercase()))
+                        .map(|set| set.iter().cloned().collect())
+                        .unwrap_or_default(),
+                    vanished: c
+                        .name
+                        .as_ref()
+                        .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator() || (c.flying && c.mode.may_fly()),
                     on_ground: c.grounded,
-                    parts_ok: c.plugin_skin.as_ref().or(c.own_skin.as_ref()).map(|s| s.takes_parts()).unwrap_or(true),
+                    parts_ok: c
+                        .plugin_skin
+                        .as_ref()
+                        .or(c.own_skin.as_ref())
+                        .map(|s| s.takes_parts())
+                        .unwrap_or(true),
                     op: self.ops.is_op(&d.name),
                     gamemode: c.mode.save_id(),
-                    perms: d.permissions.clone(),
+                    perms: self.groups.effective(&d.name, &d.permissions),
                     world: world.to_string(),
+                    inv: Some(self.inv_snap(c)),
                 });
             }
         }
-        let info = Info {
+
+        Info {
             motd: self.motd.clone(),
             players: Arc::new(players),
             positions: Arc::new(positions),
             pdata: Arc::new(pdata),
-            perms: Arc::new(self.plugins.permissions()),
+            perms: Arc::new(self.declared_permissions()),
             world: Some(self.main_view()),
             worlds: Arc::new(self.world_names()),
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
             mobs: self.all_mob_snaps(),
-        };
-        info
+            tiles,
+            games,
+            tile_edits: HashMap::new(),
+            bans: self.bans_snap.clone(),
+            groups: self.groups_snap.clone(),
+        }
     }
 
     /// Charge les listes du serveur (opérateurs et liste blanche), rangées à côté de
@@ -1547,14 +2012,38 @@ impl Server {
         let old = std::path::Path::new(&self.cfg.world_dir).join("ops.txt");
         if !path.exists() && old.exists() {
             match std::fs::rename(&old, &path).or_else(|_| std::fs::copy(&old, &path).map(|_| ())) {
-                Ok(()) => info!("Liste des opérateurs déplacée de {} vers {}", old.display(), path.display()),
-                Err(e) => warn!("Liste des opérateurs non déplacée ({}) : {}", old.display(), e),
+                Ok(()) => info!(
+                    "Liste des opérateurs déplacée de {} vers {}",
+                    old.display(),
+                    path.display()
+                ),
+                Err(e) => warn!(
+                    "Liste des opérateurs non déplacée ({}) : {}",
+                    old.display(),
+                    e
+                ),
             }
         }
         self.ops = OpList::load(&path);
         self.whitelist = NameList::load(&self.cfg.root.join("white-list.txt"));
+        self.banned_players =
+            crate::permission::bans::BanList::load(&self.cfg.root.join("banned-players.txt"));
+        self.banned_ips =
+            crate::permission::bans::BanList::load(&self.cfg.root.join("banned-ips.txt"));
+        self.refresh_bans_snap();
+        if !self.banned_players.is_empty() || !self.banned_ips.is_empty() {
+            info!(
+                "Bannissements : {} joueur(s), {} adresse(s) IP",
+                self.banned_players.len(),
+                self.banned_ips.len()
+            );
+        }
         if self.cfg.white_list {
-            info!("Liste blanche active : {} joueur(s) inscrit(s), plus {} opérateur(s)", self.whitelist.len(), self.ops.len());
+            info!(
+                "Liste blanche active : {} joueur(s) inscrit(s), plus {} opérateur(s)",
+                self.whitelist.len(),
+                self.ops.len()
+            );
             if !self.cfg.xbox_auth {
                 warn!("Liste blanche sans authentification Xbox (xbox-auth=off) : les pseudos ne sont pas vérifiés, n'importe qui peut prendre celui d'un joueur inscrit");
             }
@@ -1567,45 +2056,102 @@ impl Server {
         !self.cfg.white_list || self.whitelist.contains(name) || self.ops.is_op(name)
     }
 
+    /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
+    /// joueurs (dans tous les mondes) et enregistrée dans server.properties.
+    fn set_difficulty(&mut self, d: Difficulty) {
+        if self.cfg.difficulty == d {
+            return;
+        }
+        self.cfg.difficulty = d;
+        if let Err(e) = self.cfg.store("world.difficulty", d.name()) {
+            warn!("Difficulté non enregistrée dans server.properties : {}", e);
+        }
+        self.broadcast_all(bedrock::ID_SET_DIFFICULTY, &bedrock::set_difficulty(d.id()));
+        info!("Difficulté : {}", d.label());
+    }
+
     /// Commande `whitelist` de la console.
     fn whitelist_command(&mut self, args: &[&str]) {
         match (args.first().copied().unwrap_or(""), args.get(1)) {
             (state @ ("on" | "off"), _) => {
                 self.cfg.white_list = state == "on";
-                if let Err(e) = self.cfg.store("players.white-list", if self.cfg.white_list { "true" } else { "false" }) {
+                if let Err(e) = self.cfg.store(
+                    "players.white-list",
+                    if self.cfg.white_list { "true" } else { "false" },
+                ) {
                     warn!("Réglage non enregistré dans server.properties : {}", e);
                 }
-                info!("Liste blanche {}", if self.cfg.white_list { "activée : seuls les joueurs inscrits et les opérateurs peuvent entrer" } else { "désactivée : tout le monde peut entrer" });
+                info!(
+                    "Liste blanche {}",
+                    if self.cfg.white_list {
+                        "activée : seuls les joueurs inscrits et les opérateurs peuvent entrer"
+                    } else {
+                        "désactivée : tout le monde peut entrer"
+                    }
+                );
                 if self.cfg.white_list {
                     if !self.cfg.xbox_auth {
                         warn!("xbox-auth=off : les pseudos ne sont pas vérifiés, la liste blanche peut être contournée");
                     }
                     // Les joueurs déjà en jeu qui n'y figurent pas sont expulsés
-                    let out: Vec<String> = self.players().into_iter().filter(|n| !self.is_whitelisted(n)).collect();
+                    let out: Vec<String> = self
+                        .players()
+                        .into_iter()
+                        .filter(|n| !self.is_whitelisted(n))
+                        .collect();
                     for name in out {
                         self.kick_player(&name, "Le serveur vient de passer en liste blanche.");
                     }
                 }
             }
-            (verb @ ("add" | "remove"), Some(name)) => match self.whitelist.set(name, verb == "add") {
-                Ok(true) => {
-                    info!("{} {} la liste blanche", name, if verb == "add" { "ajouté à" } else { "retiré de" });
-                    if verb == "remove" && !self.is_whitelisted(name) {
-                        self.kick_player(name, "Vous avez été retiré de la liste blanche.");
+            (verb @ ("add" | "remove"), Some(name)) => {
+                match self.whitelist.set(name, verb == "add") {
+                    Ok(true) => {
+                        info!(
+                            "{} {} la liste blanche",
+                            name,
+                            if verb == "add" {
+                                "ajouté à"
+                            } else {
+                                "retiré de"
+                            }
+                        );
+                        if verb == "remove" && !self.is_whitelisted(name) {
+                            self.kick_player(name, "Vous avez été retiré de la liste blanche.");
+                        }
                     }
+                    Ok(false) => info!(
+                        "{} {} la liste blanche",
+                        name,
+                        if verb == "add" {
+                            "est déjà dans"
+                        } else {
+                            "n'est pas dans"
+                        }
+                    ),
+                    Err(e) => warn!("Liste blanche non enregistrée : {}", e),
                 }
-                Ok(false) => info!("{} {} la liste blanche", name, if verb == "add" { "est déjà dans" } else { "n'est pas dans" }),
-                Err(e) => warn!("Liste blanche non enregistrée : {}", e),
-            },
+            }
             ("list", _) => {
                 let list = self.whitelist.list();
-                info!("Liste blanche {} — {} joueur(s) : {}", if self.cfg.white_list { "active" } else { "éteinte" }, list.len(), list.join(", "));
+                info!(
+                    "Liste blanche {} — {} joueur(s) : {}",
+                    if self.cfg.white_list {
+                        "active"
+                    } else {
+                        "éteinte"
+                    },
+                    list.len(),
+                    list.join(", ")
+                );
             }
             ("reload", _) => {
                 self.whitelist.reload();
                 info!("Liste blanche relue : {} joueur(s)", self.whitelist.len());
             }
-            _ => info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload"),
+            _ => {
+                info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload")
+            }
         }
     }
 
@@ -1613,12 +2159,20 @@ impl Server {
     fn set_op(&mut self, name: &str, op: bool) {
         match self.ops.set(name, op) {
             Ok(true) => {
-                info!("{} {} opérateur", name, if op { "est maintenant" } else { "n'est plus" });
+                info!(
+                    "{} {} opérateur",
+                    name,
+                    if op { "est maintenant" } else { "n'est plus" }
+                );
                 // Ses droits et ses commandes changent tout de suite : le jeu reçoit ses
                 // nouvelles capacités (le « / » du chat) et la nouvelle liste de commandes
                 if let Some(addr) = self.addr_of(name) {
                     if let Some((id, mode)) = self.clients.get(&addr).map(|c| (c.id, c.mode)) {
-                        self.send(&addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode, op));
+                        self.send(
+                            &addr,
+                            bedrock::ID_UPDATE_ABILITIES,
+                            &bedrock::update_abilities(id, mode, op),
+                        );
                     }
                     self.send_commands(&addr);
                     // Le joueur concerné est prévenu, dans sa langue
@@ -1627,20 +2181,38 @@ impl Server {
                 }
             }
             // Rien n'a changé : on le dit, sinon la commande semble sans effet
-            Ok(false) => info!("{} {}", name, if op { "est déjà opérateur" } else { "n'est pas opérateur" }),
+            Ok(false) => info!(
+                "{} {}",
+                name,
+                if op {
+                    "est déjà opérateur"
+                } else {
+                    "n'est pas opérateur"
+                }
+            ),
             Err(e) => warn!("Liste des opérateurs non enregistrée : {}", e),
         }
     }
 
     /// Heure en secondes depuis 1970.
     fn now_unix() -> u64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
     }
 
     /// Adresse réseau du joueur qui porte ce pseudo.
     fn addr_of(&self, name: &str) -> Option<SocketAddr> {
         // (sans tenir compte des majuscules : « op zoumi » vise aussi Zoumi)
-        self.clients.iter().find(|(_, c)| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name))).map(|(a, _)| *a)
+        self.clients
+            .iter()
+            .find(|(_, c)| {
+                c.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+            .map(|(a, _)| *a)
     }
 
     /// Chargement d'un joueur à son entrée (ou initialisation à sa première visite).
@@ -1662,7 +2234,11 @@ impl Server {
         // on l'attend, pour ne pas relire un fichier dépassé
         // (seulement si c'est bien la sienne qui attend : patienter derrière la sauvegarde
         // périodique de tous les joueurs figeait le serveur une demi-seconde à chaque arrivée)
-        let mine = self.saving.lock().map(|s| s.contains(&name.to_lowercase())).unwrap_or(true);
+        let mine = self
+            .saving
+            .lock()
+            .map(|s| s.contains(&name.to_lowercase()))
+            .unwrap_or(true);
         if mine && crate::background::DISK.pending() > 0 {
             let _t = timings::scope("Connexion — attente d'une sauvegarde en cours");
             crate::background::DISK.flush(Duration::from_secs(5));
@@ -1689,16 +2265,25 @@ impl Server {
                             let _ = std::fs::remove_file(old.with_extension("txt"));
                             // Le dossier disparaît s'il est vide (sans effet sinon)
                             let _ = std::fs::remove_dir(old_dir.join("players"));
-                            info!("Données de {} déplacées du dossier du monde vers players/", name);
+                            info!(
+                                "Données de {} déplacées du dossier du monde vers players/",
+                                name
+                            );
                         }
-                        Err(e) => warn!("Données de {} : déplacement vers players/ impossible ({})", name, e),
+                        Err(e) => warn!(
+                            "Données de {} : déplacement vers players/ impossible ({})",
+                            name, e
+                        ),
                     }
                 }
                 (d, false)
             }
             Ok(None) => (PlayerData::new(&name, now), true),
             Err(e) => {
-                warn!("Données de {} illisibles ({}) : le joueur repart de zéro", name, e);
+                warn!(
+                    "Données de {} illisibles ({}) : le joueur repart de zéro",
+                    name, e
+                );
                 (PlayerData::new(&name, now), true)
             }
         };
@@ -1717,10 +2302,32 @@ impl Server {
             .filter_map(|(container, slot, item, count)| {
                 let id = self.item_id(item)?;
                 // Variante et usure enregistrées avec l'objet
-                let (meta, damage, ench) = data.kinds.iter().find(|k| k.0 == *container && k.1 == *slot).map(|k| (k.2, k.3, k.4)).unwrap_or((0, 0, 0));
+                let (meta, damage, ench) = data
+                    .kinds
+                    .iter()
+                    .find(|k| k.0 == *container && k.1 == *slot)
+                    .map(|k| (k.2, k.3, k.4))
+                    .unwrap_or((0, 0, 0));
                 // … et son nom, s'il en porte un
-                let label = data.labels.iter().find(|l| l.0 == *container && l.1 == *slot).map(|l| crate::item::label::intern(&l.2, &l.3)).unwrap_or(0);
-                Some((container.clone(), *slot as usize, inventory::ItemStack { id, count: *count, net_id: 0, meta, damage, ench: crate::item::Ench(ench), label }))
+                let label = data
+                    .labels
+                    .iter()
+                    .find(|l| l.0 == *container && l.1 == *slot)
+                    .map(|l| crate::item::label::intern(&l.2, &l.3))
+                    .unwrap_or(0);
+                Some((
+                    container.clone(),
+                    *slot as usize,
+                    inventory::ItemStack {
+                        id,
+                        count: *count,
+                        net_id: 0,
+                        meta,
+                        damage,
+                        ench: crate::item::Ench(ench),
+                        label,
+                    },
+                ))
             })
             .collect();
         if let Some(c) = self.clients.get_mut(addr) {
@@ -1740,7 +2347,20 @@ impl Server {
         }
         // Son monde : celui où il s'était arrêté s'il est ouvert, sinon le monde principal
         // (à son point d'apparition : sa position enregistrée était celle d'un autre monde)
-        let saved = self.clients.get(addr).and_then(|c| c.data.as_ref()).map(|d| d.world.clone()).unwrap_or_default();
+        let saved = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .map(|d| d.world.clone())
+            .unwrap_or_default();
+        // Réglage `join-at-spawn` (lobby) : chaque connexion arrive au point d'apparition du
+        // monde principal, quel que soit l'endroit où le joueur s'était arrêté
+        if self.cfg.join_at_spawn {
+            if let Some(d) = self.clients.get_mut(addr).and_then(|c| c.data.as_mut()) {
+                d.has_pos = false;
+            }
+            return fresh;
+        }
         if !fresh && !saved.is_empty() && saved != self.realm {
             if self.world_names().contains(&saved) {
                 if let Some(c) = self.clients.remove(addr) {
@@ -1758,9 +2378,18 @@ impl Server {
     /// État à jour d'un joueur, prêt à être enregistré.
     fn snapshot_player(&self, c: &Client) -> Option<PlayerData> {
         let mut d = c.data.clone()?;
-        d.selected = (c.inv.selected as u8).min(8);
+        d.selected = c.inv.selected.min(8);
         // Les effets en cours partent avec lui, pour le temps qu'il leur reste (la mort les efface)
-        d.effects = if c.dead.is_some() { Vec::new() } else { c.effects.iter().filter(|e| e.2 > self.tick).flat_map(|e| [e.0, e.1, (e.2 - self.tick).min(i32::MAX as u64) as i32]).chain(c.returning.iter().copied()).collect() };
+        d.effects = if c.dead.is_some() {
+            Vec::new()
+        } else {
+            c.effects
+                .iter()
+                .filter(|e| e.2 > self.tick)
+                .flat_map(|e| [e.0, e.1, (e.2 - self.tick).min(i32::MAX as u64) as i32])
+                .chain(c.returning.iter().copied())
+                .collect()
+        };
         if c.joined && c.dead.is_some() {
             // Parti pendant l'écran de mort : il revient au point de réapparition, en pleine santé
             d.pos = self.spawn_point();
@@ -1779,20 +2408,39 @@ impl Server {
         d.last_played = Self::now_unix();
         d.game_type = Some(c.mode.save_id());
         // Dossier du monde, comme PocketMine le note
-        d.world = std::path::Path::new(&self.cfg.world_dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        d.world = std::path::Path::new(&self.cfg.world_dir)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         d.items.clear();
         d.kinds.clear();
         d.labels.clear();
-        let name_of = |id: i16| self.data.as_ref().and_then(|g| g.item_by_id(id)).map(|i| i.name.clone());
-        let groups: [(&str, &[inventory::ItemStack]); 4] =
-            [("main", &c.inv.main.slots), ("armor", &c.inv.armor.slots), ("offhand", &c.inv.offhand.slots), ("ender", &c.inv.ender)];
+        let name_of = |id: i16| {
+            self.data
+                .as_ref()
+                .and_then(|g| g.item_by_id(id))
+                .map(|i| i.name.clone())
+        };
+        let groups: [(&str, &[inventory::ItemStack]); 4] = [
+            ("main", &c.inv.main.slots),
+            ("armor", &c.inv.armor.slots),
+            ("offhand", &c.inv.offhand.slots),
+            ("ender", &c.inv.ender),
+        ];
         for (container, slots) in groups {
             for (i, s) in slots.iter().enumerate() {
                 if !s.is_empty() {
                     if let Some(item) = name_of(s.id) {
-                        d.items.push((container.to_string(), i as u8, item, s.count));
+                        d.items
+                            .push((container.to_string(), i as u8, item, s.count));
                         if s.meta != 0 || s.damage != 0 || !s.ench.is_empty() {
-                            d.kinds.push((container.to_string(), i as u8, s.meta, s.damage, s.ench.0));
+                            d.kinds.push((
+                                container.to_string(),
+                                i as u8,
+                                s.meta,
+                                s.damage,
+                                s.ench.0,
+                            ));
                         }
                         if let Some((name, lore)) = crate::item::label::get(s.label) {
                             d.labels.push((container.to_string(), i as u8, name, lore));
@@ -1828,7 +2476,12 @@ impl Server {
 
     /// Sauvegarde de tous les joueurs en jeu (les plugins sont prévenus par l'événement « save »).
     fn save_players(&mut self) {
-        let names: Vec<String> = self.clients.values().filter(|c| c.joined && c.data.is_some()).filter_map(|c| c.name.clone()).collect();
+        let names: Vec<String> = self
+            .clients
+            .values()
+            .filter(|c| c.joined && c.data.is_some())
+            .filter_map(|c| c.name.clone())
+            .collect();
         for name in names {
             self.emit("save", &[LVal::Player(name.clone())]);
             if let Some(c) = self.addr_of(&name).and_then(|a| self.clients.get(&a)) {
@@ -1847,8 +2500,22 @@ impl Server {
     fn send_attributes(&mut self, addr: &SocketAddr, full: bool) {
         let packet = match self.clients.get(addr) {
             Some(c) if c.protocol >= crate::versions::MIN_PROTOCOL => match &c.data {
-                Some(d) if full => bedrock::update_attributes_with(c.id as u64, d.health, d.max_health, d.food, d.xp_level, d.xp_progress),
-                Some(d) => bedrock::update_vitals(c.id as u64, d.health, d.max_health, d.food, d.xp_level, d.xp_progress),
+                Some(d) if full => bedrock::update_attributes_with(
+                    c.id as u64,
+                    d.health,
+                    d.max_health,
+                    d.food,
+                    d.xp_level,
+                    d.xp_progress,
+                ),
+                Some(d) => bedrock::update_vitals(
+                    c.id as u64,
+                    d.health,
+                    d.max_health,
+                    d.food,
+                    d.xp_level,
+                    d.xp_progress,
+                ),
                 None => return,
             },
             _ => return,
@@ -1860,24 +2527,54 @@ impl Server {
 
     /// Déplace un joueur (plugin, ou retour à sa dernière position).
     fn teleport(&mut self, addr: &SocketAddr, pos: (f32, f32, f32)) {
-        if !(pos.0.is_finite() && pos.1.is_finite() && pos.2.is_finite()) || pos.0.abs() > 3.0e7 || pos.2.abs() > 3.0e7 {
+        if !(pos.0.is_finite() && pos.1.is_finite() && pos.2.is_finite())
+            || pos.0.abs() > 3.0e7
+            || pos.2.abs() > 3.0e7
+        {
             return;
         }
         let pos = (pos.0, pos.1.clamp(-64.0, 400.0), pos.2);
         let packet = match self.clients.get_mut(addr) {
             Some(c) => {
                 c.pos = pos;
+                // (le prochain PlayerMoveEvent part d'ici, pas d'avant la téléportation)
+                c.event_pos = Some((pos.0, pos.1 - EYE, pos.2));
                 c.move_budget = SPEED_CREATIVE * 2.0;
                 c.fly_score = 0.0;
                 c.fly_safe = None;
                 c.fall_peak = None;
                 // Les autres joueurs le voient à sa nouvelle place, même s'il ne bouge plus
                 c.moved_tick = self.tick + 1;
+                // Le terrain de sa nouvelle place part tout de suite, sans attendre qu'il bouge
+                Self::recenter_chunks(c, pos);
                 bedrock::teleport_player(c.protocol, c.id, pos, c.pitch, c.yaw, c.head_yaw)
             }
             None => return,
         };
         self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
+    }
+
+    /// Le joueur a changé de chunk (en marchant, ou téléporté) : les chunks de sa nouvelle zone
+    /// partent, ceux qui en sortent sont oubliés.
+    fn recenter_chunks(c: &mut Client, pos: (f32, f32, f32)) {
+        let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
+        if c.chunks_sent && center != c.center {
+            c.center = center;
+            // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
+            // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
+            // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
+            let r = c.radius;
+            c.loaded.retain(|(x, z)| {
+                (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1) <= r * r
+            });
+            let loaded = &c.loaded;
+            c.delivered.retain(|xz| loaded.contains(xz));
+            let wanted = Self::chunks_around(center, c.radius);
+            c.queue = wanted
+                .into_iter()
+                .filter(|xz| !c.loaded.contains(xz))
+                .collect();
+        }
     }
 
     /// Chunks d'un disque de rayon donné, du centre vers l'extérieur.
@@ -1899,7 +2596,7 @@ impl Server {
         if creative {
             SPEED_CREATIVE
         } else {
-            SPEED_SURVIVAL
+            self.cfg.max_speed
         }
     }
 
@@ -1907,16 +2604,62 @@ impl Server {
     /// refusé et le joueur est replacé ; sinon le terrain manquant est préparé.
     fn on_move(&mut self, addr: &SocketAddr, input: bedrock::Input) {
         // Mort : il attend sur l'écran de mort, ses mouvements sont ignorés
-        if self.clients.get(addr).map(|c| c.dead.is_some()).unwrap_or(true) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.dead.is_some())
+            .unwrap_or(true)
+        {
             return;
         }
         let footing = self.footing(input.pos);
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
+        let mut landed: Option<(f32, (f32, f32, f32))> = None;
+        // Sur la glace (ou en sortant d'un bain : dauphins), on file bien plus vite qu'en
+        // courant : deux secondes de grâce à vitesse doublée après y avoir touché
+        if footing == Footing::Solid && self.on_ice(input.pos) {
+            let until = self.tick + 40;
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.slide_until = until;
+            }
+        }
+        let sliding = self
+            .clients
+            .get(addr)
+            .map(|c| c.slide_until > self.tick || c.swimming)
+            .unwrap_or(false);
         // (la rapidité repousse d'autant la vitesse acceptée)
-        let max_speed = self.max_speed(self.clients.get(addr).map(|c| c.mode.may_fly()).unwrap_or(false)) * self.clients.get(addr).map(|c| Self::speed_factor(c).max(1.0)).unwrap_or(1.0);
+        let max_speed = if sliding { 2.0 } else { 1.0 }
+            * self.max_speed(
+                self.clients
+                    .get(addr)
+                    .map(|c| c.mode.may_fly())
+                    .unwrap_or(false),
+            )
+            * self
+                .clients
+                .get(addr)
+                .map(|c| Self::speed_factor(c).max(1.0))
+                .unwrap_or(1.0);
+        // En élytres : le jeu plane et pique bien plus vite qu'il ne court ; au sol ou dans
+        // l'eau, le vol cesse
+        let gliding = self.clients.get(addr).map(|c| c.gliding).unwrap_or(false);
+        if gliding && matches!(footing, Footing::Liquid | Footing::Solid) {
+            self.stop_gliding(addr);
+        }
+        let gliding = gliding && !matches!(footing, Footing::Liquid | Footing::Solid);
+        let max_speed = if gliding {
+            max_speed.max(flight::SPEED_GLIDING)
+        } else {
+            max_speed
+        };
         // En selle : la vitesse est celle de la monture, et pas de chute
-        let riding = self.clients.get(addr).map(|c| c.riding.is_some()).unwrap_or(false);
+        let riding = self
+            .clients
+            .get(addr)
+            .map(|c| c.riding.is_some())
+            .unwrap_or(false);
         let check = self.cfg.movement_check && !riding;
         // Contrôle du vol : en plein air, loin de tout bloc (jamais en selle)
         let fly_check = self.cfg.fly_check && !riding;
@@ -1925,10 +2668,22 @@ impl Server {
         // Contrôle des murs : les pieds entrent dans un bloc plein alors qu'ils n'y étaient pas
         // (déjà dedans — sable tombé dessus, piston — on le laisse en sortir)
         let walled = self.cfg.wall_check && !riding && {
-            let cell = |p: (f32, f32, f32)| (p.0.floor() as i32, (p.1 - player_eye_height() + 0.2).floor() as i32, p.2.floor() as i32);
-            let inside = |s: &Self, c: (i32, i32, i32)| s.world.get_loaded(c.0, c.1, c.2).map(|state| s.suffocates(state)).unwrap_or(false);
+            let cell = |p: (f32, f32, f32)| {
+                (
+                    p.0.floor() as i32,
+                    (p.1 - player_eye_height() + 0.2).floor() as i32,
+                    p.2.floor() as i32,
+                )
+            };
+            let inside = |s: &Self, c: (i32, i32, i32)| {
+                s.world
+                    .get_loaded(c.0, c.1, c.2)
+                    .map(|state| s.suffocates(state))
+                    .unwrap_or(false)
+            };
             let (to, from) = (cell(input.pos), self.clients.get(addr).map(|c| cell(c.pos)));
-            from.map(|f| f != to && inside(self, to) && !inside(self, f)).unwrap_or(false)
+            from.map(|f| f != to && inside(self, to) && !inside(self, f))
+                .unwrap_or(false)
         };
         // Le déplacement sera diffusé au prochain tick
         let tick = self.tick + 1;
@@ -1936,8 +2691,12 @@ impl Server {
         match self.clients.get_mut(addr) {
             Some(c) => {
                 // Tourner la tête sans avancer se voit aussi chez les autres joueurs
-                let turn = |a: f32, b: f32| ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs() >= 1.0;
-                if turn(input.pitch, c.shown_look.0) || turn(input.yaw, c.shown_look.1) || turn(input.head_yaw, c.shown_look.2) {
+                let turn =
+                    |a: f32, b: f32| ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs() >= 1.0;
+                if turn(input.pitch, c.shown_look.0)
+                    || turn(input.yaw, c.shown_look.1)
+                    || turn(input.head_yaw, c.shown_look.2)
+                {
                     c.shown_look = (input.pitch, input.yaw, input.head_yaw);
                     c.moved_tick = tick;
                 }
@@ -1947,6 +2706,10 @@ impl Server {
                 let pos = input.pos;
                 let (dx, dy, dz) = (pos.0 - c.pos.0, pos.1 - c.pos.1, pos.2 - c.pos.2);
                 let horizontal = (dx * dx + dz * dz).sqrt();
+                c.vel = (dx, dy, dz);
+                if gliding {
+                    c.fall_peak = None;
+                }
                 if check && c.chunks_sent {
                     // La distance autorisée se recharge à la vitesse maximale, jusqu'à 2 secondes
                     // d'avance, au rythme des mouvements du jeu (un par tick, 1/20 s) et non de
@@ -1956,9 +2719,16 @@ impl Server {
                     let now = Instant::now();
                     let cap = max_speed * 2.0;
                     // (un mouvement vaut 1/20 s ; un peu plus, pour un tick du jeu un peu long)
-                    c.move_budget = (c.move_budget + max_speed * 0.06).min(cap);
+                    // (un élan donné par le serveur, recul ou tremplin, peut dépasser la réserve
+                    // ordinaire : il se consomme sans être rogné)
+                    if c.move_budget < cap {
+                        c.move_budget = (c.move_budget + max_speed * 0.06).min(cap);
+                    }
                     c.move_budget_at = now;
-                    if horizontal > MAX_STEP || dy.abs() > MAX_STEP_VERTICAL || horizontal > c.move_budget {
+                    if horizontal > MAX_STEP
+                        || dy.abs() > MAX_STEP_VERTICAL
+                        || horizontal > c.move_budget
+                    {
                         c.corrections += 1;
                         if c.corrections == 1 || c.corrections % 200 == 0 {
                             warn!(
@@ -1968,7 +2738,9 @@ impl Server {
                                 c.corrections,
                             );
                         }
-                        correction = Some(bedrock::teleport_player(c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw));
+                        correction = Some(bedrock::teleport_player(
+                            c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
+                        ));
                     } else {
                         c.move_budget -= horizontal;
                     }
@@ -1985,7 +2757,9 @@ impl Server {
                             c.wall_flags,
                         );
                     }
-                    correction = Some(bedrock::teleport_player(c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw));
+                    correction = Some(bedrock::teleport_player(
+                        c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
+                    ));
                 }
                 if correction.is_none() {
                     if horizontal > 0.0 || dy != 0.0 {
@@ -1997,7 +2771,11 @@ impl Server {
                         fall = Some(Cause::Void);
                     } else if footing == Footing::Unknown {
                         // (terrain pas encore là : la chute en cours reste en suspens)
-                    } else if !c.mode.takes_damage() || footing == Footing::Liquid || riding {
+                    } else if !c.mode.takes_damage()
+                        || footing == Footing::Liquid
+                        || riding
+                        || gliding
+                    {
                         c.fall_peak = None;
                     } else if footing == Footing::Air {
                         // Départ d'un saut : il fatigue (davantage en courant)
@@ -2006,6 +2784,7 @@ impl Server {
                         }
                         c.fall_peak = Some(c.fall_peak.map(|p| p.max(feet)).unwrap_or(feet));
                     } else if let Some(peak) = c.fall_peak.take() {
+                        landed = Some((peak - feet, (pos.0, feet, pos.2)));
                         let damage = fall_damage(peak - feet);
                         if damage > 0.0 {
                             fall = Some(Cause::Fall);
@@ -2014,15 +2793,29 @@ impl Server {
                     }
                     // Courir et nager fatiguent (marcher, non) ; un joueur couché ne bouge pas
                     if c.mode.takes_damage() && horizontal < MAX_STEP {
-                        c.exhaustion += horizontal * if footing == Footing::Liquid { 0.01 } else if c.sprinting { 0.1 } else { 0.0 };
+                        c.exhaustion += horizontal
+                            * if footing == Footing::Liquid {
+                                0.01
+                            } else if c.sprinting {
+                                0.1
+                            } else {
+                                0.0
+                            };
                     }
                     c.pos = pos;
                     // (en chute dès qu'il est sous le sommet de son saut, comme le juge le jeu :
                     // un seuil sur le dernier mouvement ratait des coups critiques)
                     c.grounded = footing != Footing::Air;
-                    c.falling = footing == Footing::Air && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
+                    c.falling = footing == Footing::Air
+                        && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
                     if fly_check {
-                        if !c.mode.takes_damage() || c.mode.may_fly() || c.sleeping.is_some() || tick <= c.fly_free_until || !c.chunks_sent {
+                        if !c.mode.takes_damage()
+                            || c.mode.may_fly()
+                            || c.sleeping.is_some()
+                            || gliding
+                            || tick <= c.fly_free_until
+                            || !c.chunks_sent
+                        {
                             c.fly_score = 0.0;
                         } else if open_air {
                             // Une vraie chute efface peu à peu les soupçons ; rester à la même
@@ -2040,19 +2833,7 @@ impl Server {
                             }
                         }
                     }
-                    let center = ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
-                    if c.chunks_sent && center != c.center {
-                        c.center = center;
-                        // Le jeu oublie les chunks qui sortent de sa zone : le serveur aussi, pour
-                        // les renvoyer si le joueur revient. (La zone annoncée au jeu dépasse d'un
-                        // chunk celle-ci : il ne jette jamais un chunk que le serveur croit chargé.)
-                        let r = c.radius;
-                        c.loaded.retain(|(x, z)| (x - center.0) * (x - center.0) + (z - center.1) * (z - center.1) <= r * r);
-                        let loaded = &c.loaded;
-                        c.delivered.retain(|xz| loaded.contains(xz));
-                        let wanted = Self::chunks_around(center, c.radius);
-                        c.queue = wanted.into_iter().filter(|xz| !c.loaded.contains(xz)).collect();
-                    }
+                    Self::recenter_chunks(c, pos);
                 }
             }
             None => return,
@@ -2065,6 +2846,16 @@ impl Server {
         }
         if fly_suspect {
             self.fly_caught(addr);
+        }
+        // Sur la pointe d'une stalagmite : deux fois plus mal, et dès la moindre chute
+        if let Some((distance, feet)) = landed {
+            if self.on_stalagmite(feet) {
+                let damage = fall_damage(distance + 2.5) * 2.0;
+                if damage > 0.0 {
+                    fall = Some(Cause::Block(contact::Hazard::Stalagmite));
+                    fall_amount = damage;
+                }
+            }
         }
         if let Some(cause) = fall {
             // (une chute qui fait mal s'entend : les wardens l'entendent)
@@ -2083,7 +2874,10 @@ impl Server {
                 let key = name.to_lowercase();
                 if let Some(n) = self.npcs.get(&key) {
                     if !mine(n) {
-                        warn!("[{}] le PNJ « {} » appartient déjà au plugin {}", owner, name, n.owner);
+                        warn!(
+                            "[{}] le PNJ « {} » appartient déjà au plugin {}",
+                            owner, name, n.owner
+                        );
                         return;
                     }
                 }
@@ -2094,7 +2888,21 @@ impl Server {
                 // Un PNJ replacé change d'identifiant : les joueurs le voient réapparaître
                 let id = self.next_id;
                 self.next_id += 1;
-                self.npcs.insert(key, Npc { id, owner, name, pos: (x, y, z), velocity: (0.0, 0.0), fall: 0.0, yaw: 0.0, pitch: 0.0, moved_tick: self.tick, skin: None });
+                self.npcs.insert(
+                    key,
+                    Npc {
+                        id,
+                        owner,
+                        name,
+                        pos: (x, y, z),
+                        velocity: (0.0, 0.0),
+                        fall: 0.0,
+                        yaw: 0.0,
+                        pitch: 0.0,
+                        moved_tick: self.tick,
+                        skin: None,
+                    },
+                );
             }
             NpcOrder::Walk(name, vx, vz) => {
                 if let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| mine(n)) {
@@ -2121,7 +2929,7 @@ impl Server {
             }
             NpcOrder::Remove(name) => {
                 let key = name.to_lowercase();
-                if self.npcs.get(&key).map(|n| mine(n)).unwrap_or(false) {
+                if self.npcs.get(&key).map(mine).unwrap_or(false) {
                     self.npcs.remove(&key);
                 }
             }
@@ -2132,7 +2940,13 @@ impl Server {
     /// Peut-on traverser ce bloc à pied (air, eau, herbes, fleurs…) ?
     fn npc_passable(&self, state: u32) -> bool {
         // (le feu ne porte rien : une créature le traverse, elle ne monte pas dessus)
-        self.replaceable(state) || self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| washed_away(n) || n == "minecraft:fire" || n == "minecraft:soul_fire").unwrap_or(false)
+        self.replaceable(state)
+            || self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(state))
+                .map(|n| washed_away(n) || n == "minecraft:fire" || n == "minecraft:soul_fire")
+                .unwrap_or(false)
     }
 
     /// Fait avancer les PNJ qui marchent : ils montent les marches d'un bloc, tombent dans
@@ -2150,7 +2964,10 @@ impl Server {
             // où il va sont demandés aux fils de génération, et le PNJ attend qu'ils soient prêts
             let ahead = (x + n.velocity.0 * 60.0, z + n.velocity.1 * 60.0);
             let here = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
-            let next = (((x + n.velocity.0).floor() as i32) >> 4, ((z + n.velocity.1).floor() as i32) >> 4);
+            let next = (
+                ((x + n.velocity.0).floor() as i32) >> 4,
+                ((z + n.velocity.1).floor() as i32) >> 4,
+            );
             let far = ((ahead.0.floor() as i32) >> 4, (ahead.1.floor() as i32) >> 4);
             for (cx, cz) in [here, next, far] {
                 self.world.prepare(cx, cz);
@@ -2160,7 +2977,8 @@ impl Server {
             }
             let free = |s: &Self, x: f32, y: f32, z: f32| {
                 let (bx, by, bz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-                s.npc_passable(s.world.get(bx, by, bz)) && s.npc_passable(s.world.get(bx, by + 1, bz))
+                s.npc_passable(s.world.get(bx, by, bz))
+                    && s.npc_passable(s.world.get(bx, by + 1, bz))
             };
             let mut moved = false;
             if n.velocity != (0.0, 0.0) {
@@ -2178,7 +2996,11 @@ impl Server {
                 }
             }
             // Chute : le sol est-il sous les pieds ?
-            let below = self.world.get(x.floor() as i32, (y - 0.01).floor() as i32, z.floor() as i32);
+            let below = self.world.get(
+                x.floor() as i32,
+                (y - 0.01).floor() as i32,
+                z.floor() as i32,
+            );
             if self.npc_passable(below) && y > -64.0 {
                 fall = (fall + 0.08).min(3.0);
                 let mut ny = y - fall;
@@ -2197,7 +3019,11 @@ impl Server {
             } else {
                 fall = 0.0;
                 // Coincé dans un bloc (posé sur lui, terrain qui change) : remonte
-                if !self.npc_passable(self.world.get(x.floor() as i32, y.floor() as i32, z.floor() as i32)) {
+                if !self.npc_passable(self.world.get(
+                    x.floor() as i32,
+                    y.floor() as i32,
+                    z.floor() as i32,
+                )) {
                     y = y.floor() + 1.0;
                     moved = true;
                 }
@@ -2245,12 +3071,21 @@ impl Server {
         let mut players: Vec<Seen> = Vec::new();
         // Joueurs connectés, même morts : seuls ceux qui ont quitté le serveur sortent de la liste
         // (la liste des joueurs est celle du serveur entier, tous mondes confondus)
-        let everyone: Vec<(i64, String, Option<Arc<crate::player::Skin>>)> = self.everyone().into_iter().filter(|(_, _, c)| c.joined && c.stage == Stage::InGame).filter_map(|(_, _, c)| Some((c.id, c.name.clone()?, c.skin.clone()))).collect();
+        let everyone: Vec<(i64, String, Option<Arc<crate::player::Skin>>)> = self
+            .everyone()
+            .into_iter()
+            .filter(|(_, _, c)| c.joined && c.stage == Stage::InGame)
+            .filter_map(|(_, _, c)| Some((c.id, c.name.clone()?, c.skin.clone())))
+            .collect();
         let online: HashSet<i64> = everyone.iter().map(|e| e.0).collect();
         let now_tick = self.tick;
         for c in self.clients.values() {
             // Un mort reste visible le temps de sa chute (1 seconde), puis disparaît
-            let shown = c.dead.map(|t| now_tick.saturating_sub(t) <= 20).unwrap_or(true) && !c.mode.is_spectator();
+            let shown = c
+                .dead
+                .map(|t| now_tick.saturating_sub(t) <= 20)
+                .unwrap_or(true)
+                && !c.mode.is_spectator();
             if c.joined && c.stage == Stage::InGame && shown {
                 players.push(Seen {
                     id: c.id,
@@ -2267,19 +3102,61 @@ impl Server {
                     skin: c.skin.clone(),
                     mode: c.mode.bedrock_id(),
                     npc: false,
-                    riding: c.riding.and_then(|m| self.mob_seat(m).map(|(seat, at)| (m, seat, at))),
+                    riding: c
+                        .riding
+                        .and_then(|m| self.mob_seat(m).map(|(seat, at)| (m, seat, at))),
                     armor: Self::worn(c),
                     held: {
                         let h = c.inv.held();
-                        (h.id, h.count.min(1), if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) })
+                        (
+                            h.id,
+                            h.count.min(1),
+                            if h.is_empty() {
+                                0
+                            } else {
+                                self.net_block(h.id)
+                            },
+                        )
                     },
                     held_full: {
                         let h = c.inv.held();
-                        (h.id, h.count.min(1), 0, if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) }, h.meta, h.damage, h.ench.0, h.label)
+                        (
+                            h.id,
+                            h.count.min(1),
+                            0,
+                            if h.is_empty() {
+                                0
+                            } else {
+                                self.net_block(h.id)
+                            },
+                            h.meta,
+                            h.damage,
+                            h.ench.0,
+                            h.label,
+                        )
                     },
                     offhand: {
-                        let h = c.inv.offhand.slots.first().copied().unwrap_or(inventory::ItemStack::EMPTY);
-                        (h.id, h.count.min(1), 0, if h.is_empty() { 0 } else { self.block_for(h.id).unwrap_or(0) }, h.meta, h.damage, h.ench.0, h.label)
+                        let h = c
+                            .inv
+                            .offhand
+                            .slots
+                            .first()
+                            .copied()
+                            .unwrap_or(inventory::ItemStack::EMPTY);
+                        (
+                            h.id,
+                            h.count.min(1),
+                            0,
+                            if h.is_empty() {
+                                0
+                            } else {
+                                self.net_block(h.id)
+                            },
+                            h.meta,
+                            h.damage,
+                            h.ench.0,
+                            h.label,
+                        )
                     },
                 });
             }
@@ -2318,14 +3195,16 @@ impl Server {
             return;
         }
         let tick = self.tick;
-        let by_id: HashMap<i64, usize> = players.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
+        let by_id: HashMap<i64, usize> =
+            players.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
         let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for (i, p) in players.iter().enumerate() {
             grid.entry(p.chunk).or_default().push(i);
         }
         // Déplacement de chaque joueur, mis en forme une seule fois (à la première demande)
         // puis recopié dans le lot de tous ceux qui le voient : [format joueur, format entité]
-        let mut moves: Vec<[Option<Vec<u8>>; 2]> = (0..players.len()).map(|_| [None, None]).collect();
+        let mut moves: Vec<[Option<Vec<u8>>; 2]> =
+            (0..players.len()).map(|_| [None, None]).collect();
         let range = self.cfg.player_view;
         let cap = self.cfg.max_visible;
         let (full_budget, close) = (self.cfg.position_budget, self.cfg.close_range as f32);
@@ -2334,6 +3213,18 @@ impl Server {
         let no_equipment = self.equip_refused;
         let no_list = self.player_list_refused;
         let mut out: Vec<(SocketAddr, Vec<u8>, bool)> = Vec::new();
+        // Joueurs cachés : à tous (vanish) ou à certains (hidePlayer) ; un PNJ ne l'est jamais
+        let (hidden_from, vanished) = (&self.hidden_from, &self.vanished);
+        let masked = |viewer: &str, o: &Seen| -> bool {
+            if o.npc || (vanished.is_empty() && hidden_from.is_empty()) {
+                return false;
+            }
+            let key = o.name.to_lowercase();
+            vanished.contains(&key)
+                || hidden_from
+                    .get(&viewer.to_lowercase())
+                    .is_some_and(|set| set.contains(&key))
+        };
         for (addr, c) in self.clients.iter_mut() {
             if !(c.joined && c.stage == Stage::InGame) {
                 continue;
@@ -2344,7 +3235,7 @@ impl Server {
             // Chaque joueur a son propre tour (d'après son numéro) : dans une foule, les
             // listes ne sont pas toutes refaites au même tick
             let phase = tick.wrapping_add(c.id as u64);
-            if phase % VISIBILITY_EVERY == 0 {
+            if phase.is_multiple_of(VISIBILITY_EVERY) {
                 // Retire ceux qui sont partis ou trop loin (avec une marge pour éviter le clignotement)
                 let gone: Vec<i64> = c
                     .visible
@@ -2353,7 +3244,9 @@ impl Server {
                     .filter(|id| match by_id.get(id) {
                         Some(&i) => {
                             let o = players[i].chunk;
-                            (o.0 - me.0).abs() > range + 1 || (o.1 - me.1).abs() > range + 1
+                            (o.0 - me.0).abs() > range + 1
+                                || (o.1 - me.1).abs() > range + 1
+                                || masked(c.name.as_deref().unwrap_or(""), &players[i])
                         }
                         None => true,
                     })
@@ -2363,9 +3256,17 @@ impl Server {
                     packets.push((bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(id)));
                 }
                 // Ceux qui ont quitté le serveur sortent aussi de la liste des joueurs
-                let departed: Vec<i64> = c.listed.keys().copied().filter(|id| !online.contains(id) || npc_ids.contains(id)).collect();
+                let departed: Vec<i64> = c
+                    .listed
+                    .keys()
+                    .copied()
+                    .filter(|id| !online.contains(id) || npc_ids.contains(id))
+                    .collect();
                 if !departed.is_empty() {
-                    let uuids: Vec<[u8; 16]> = departed.iter().filter_map(|id| c.listed.remove(id)).collect();
+                    let uuids: Vec<[u8; 16]> = departed
+                        .iter()
+                        .filter_map(|id| c.listed.remove(id))
+                        .collect();
                     packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_remove(&uuids)));
                 }
                 // Tous les joueurs du serveur figurent dans la liste (celle qu'ouvre « @ » dans le
@@ -2387,14 +3288,25 @@ impl Server {
                                 wire
                             }
                             None => {
-                                let hash = crate::crypto::sha256(c.name.as_deref().unwrap_or("").to_lowercase().as_bytes());
+                                let hash = crate::crypto::sha256(
+                                    c.name.as_deref().unwrap_or("").to_lowercase().as_bytes(),
+                                );
                                 let mut id16 = [0u8; 16];
                                 id16.copy_from_slice(&hash[..16]);
                                 id16
                             }
                         };
                         c.listed.insert(c.id, id16);
-                        packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_add(&[(&id16, c.id, c.name.as_deref().unwrap_or(""), skin, list_colour(c.id))])));
+                        packets.push((
+                            bedrock::ID_PLAYER_LIST,
+                            bedrock::player_list_add(&[(
+                                &id16,
+                                c.id,
+                                c.name.as_deref().unwrap_or(""),
+                                skin,
+                                list_colour(c.id),
+                            )]),
+                        ));
                         added += 1;
                     }
                     for (oid, oname, oskin) in everyone.iter().filter(|e| e.0 != c.id) {
@@ -2406,7 +3318,16 @@ impl Server {
                             let mut id16 = [0u8; 16];
                             id16.copy_from_slice(&uuid[..16]);
                             c.listed.insert(*oid, id16);
-                            packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_add(&[(&id16, *oid, oname, skin, list_colour(*oid))])));
+                            packets.push((
+                                bedrock::ID_PLAYER_LIST,
+                                bedrock::player_list_add(&[(
+                                    &id16,
+                                    *oid,
+                                    oname,
+                                    skin,
+                                    list_colour(*oid),
+                                )]),
+                            ));
                             added += 1;
                         }
                     }
@@ -2423,50 +3344,123 @@ impl Server {
                                     break 'scan;
                                 }
                                 let o = &players[i];
-                                if o.id != c.id && !hidden && c.visible.insert(o.id) {
+                                if o.id != c.id
+                                    && !hidden
+                                    && !masked(c.name.as_deref().unwrap_or(""), o)
+                                    && c.visible.insert(o.id)
+                                {
                                     appeared += 1;
-                                    let key = if o.npc { format!("npc:{}", o.name.to_lowercase()) } else { o.name.to_lowercase() };
+                                    let key = if o.npc {
+                                        format!("npc:{}", o.name.to_lowercase())
+                                    } else {
+                                        o.name.to_lowercase()
+                                    };
                                     let uuid = crate::crypto::sha256(key.as_bytes());
                                     let mut id16 = [0u8; 16];
                                     id16.copy_from_slice(&uuid[..16]);
                                     // Son apparence d'abord : le jeu l'associe au joueur qui
                                     // apparaît ensuite sous le même identifiant
-                                    if let (Some(skin), false) = (&o.skin, no_list || c.protocol != 2225) {
+                                    if let (Some(skin), false) =
+                                        (&o.skin, no_list || c.protocol != 2225)
+                                    {
                                         if c.listed.insert(o.id, id16).is_none() {
-                                            packets.push((bedrock::ID_PLAYER_LIST, bedrock::player_list_add(&[(&id16, o.id, &o.name, skin, list_colour(o.id))])));
+                                            packets.push((
+                                                bedrock::ID_PLAYER_LIST,
+                                                bedrock::player_list_add(&[(
+                                                    &id16,
+                                                    o.id,
+                                                    &o.name,
+                                                    skin,
+                                                    list_colour(o.id),
+                                                )]),
+                                            ));
                                         }
                                     }
                                     packets.push((
                                         bedrock::ID_ADD_PLAYER,
-                                        bedrock::add_player(&id16, &o.name, o.id, o.riding.map(|(_, seat, at)| (at.0, at.1 + seat.1 - 1.62, at.2)).unwrap_or((o.pos.0, o.pos.1 - 1.62, o.pos.2)), o.pitch, o.yaw, o.head_yaw, o.mode, Self::remote_flags(o.sneaking, o.sprinting), (0, 0, 0)),
+                                        bedrock::add_player(
+                                            &id16,
+                                            &o.name,
+                                            o.id,
+                                            o.riding
+                                                .map(|(_, seat, at)| {
+                                                    (at.0, at.1 + seat.1 - 1.62, at.2)
+                                                })
+                                                .unwrap_or((o.pos.0, o.pos.1 - 1.62, o.pos.2)),
+                                            o.pitch,
+                                            o.yaw,
+                                            o.head_yaw,
+                                            o.mode,
+                                            Self::remote_flags(o.sneaking, o.sprinting),
+                                            (0, 0, 0),
+                                        ),
                                     ));
                                     // (sa taille, si un plugin l'a changée)
                                     if o.scale != 1.0 {
                                         packets.push((
                                             bedrock::ID_SET_ACTOR_DATA,
-                                            bedrock::set_actor_data(o.id, &[(38u32, bedrock::Meta::Float(o.scale)), (53, bedrock::Meta::Float(0.6 * o.scale)), (54, bedrock::Meta::Float(1.8 * o.scale))]),
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[
+                                                    (38u32, bedrock::Meta::Float(o.scale)),
+                                                    (53, bedrock::Meta::Float(0.6 * o.scale)),
+                                                    (54, bedrock::Meta::Float(1.8 * o.scale)),
+                                                ],
+                                            ),
                                         ));
                                     }
                                     // L'objet qu'il tient suit dans un paquet à part : s'il était
                                     // refusé par le jeu, l'apparition du joueur ne le serait pas
                                     if o.held.1 > 0 && !no_equipment {
-                                        packets.push((bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment_full(o.id, o.held_full, 0, 0)));
+                                        packets.push((
+                                            bedrock::ID_MOB_EQUIPMENT,
+                                            bedrock::mob_equipment_full(o.id, o.held_full, 0, 0),
+                                        ));
                                     }
                                     // … et ce qu'il tient dans sa seconde main (un bouclier)
                                     if o.offhand.1 > 0 && !no_equipment {
-                                        packets.push((bedrock::ID_MOB_EQUIPMENT, bedrock::mob_equipment_full(o.id, o.offhand, 0, bedrock::WINDOW_OFFHAND)));
+                                        packets.push((
+                                            bedrock::ID_MOB_EQUIPMENT,
+                                            bedrock::mob_equipment_full(
+                                                o.id,
+                                                o.offhand,
+                                                0,
+                                                bedrock::WINDOW_OFFHAND,
+                                            ),
+                                        ));
                                     }
                                     // Son armure, de la même façon
                                     if o.armor.iter().any(|p| p.1 > 0) && !no_equipment {
-                                        packets.push((bedrock::ID_MOB_ARMOR_EQUIPMENT, bedrock::player_armor(o.id, o.armor)));
+                                        packets.push((
+                                            bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                                            bedrock::player_armor(o.id, o.armor),
+                                        ));
                                     }
                                     // Déjà en selle : assis sur sa monture
                                     if let Some((mount, seat, _)) = o.riding {
-                                        packets.push((bedrock::ID_SET_ACTOR_LINK, bedrock::set_actor_link(mount, o.id, bedrock::LINK_RIDER, true)));
-                                        let flags = Self::remote_flags(o.sneaking, o.sprinting) | bedrock::FLAG_RIDING;
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_LINK,
+                                            bedrock::set_actor_link(
+                                                mount,
+                                                o.id,
+                                                bedrock::LINK_RIDER,
+                                                true,
+                                            ),
+                                        ));
+                                        let flags = Self::remote_flags(o.sneaking, o.sprinting)
+                                            | bedrock::FLAG_RIDING;
                                         packets.push((
                                             bedrock::ID_SET_ACTOR_DATA,
-                                            bedrock::set_actor_data(o.id, &[(0, bedrock::Meta::Long(flags)), (bedrock::META_SEAT_POSITION, bedrock::Meta::Vec3(seat.0, seat.1, seat.2))]),
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[
+                                                    (0, bedrock::Meta::Long(flags)),
+                                                    (
+                                                        bedrock::META_SEAT_POSITION,
+                                                        bedrock::Meta::Vec3(seat.0, seat.1, seat.2),
+                                                    ),
+                                                ],
+                                            ),
                                         ));
                                     }
                                 }
@@ -2488,10 +3482,14 @@ impl Server {
             // Les voisins (`players.close-range`) : 20 fois par seconde tant qu'ils tiennent
             // dans les six dixièmes du budget, sinon 10 puis environ 7 fois (d'après le compte
             // du dernier passage)
-            let every: u64 = (c.ring_counts.0 as u64 * 20).div_ceil((budget * 6 / 10).max(1)).clamp(1, 3).max(floor);
+            let every: u64 = (c.ring_counts.0 as u64 * 20)
+                .div_ceil((budget * 6 / 10).max(1))
+                .clamp(1, 3)
+                .max(floor);
             // (chacun son tick, sinon toutes les positions de tout le monde partiraient au même
             // tick et rien aux suivants)
-            if tick > c.synced_tick && (phase % every == 0 || tick >= c.synced_tick + every + 1) {
+            if tick > c.synced_tick && (phase.is_multiple_of(every) || tick > c.synced_tick + every)
+            {
                 let format = if move_player_known(c.protocol) { 0 } else { 1 };
                 // Trois cercles autour du joueur : les voisins à la cadence ci-dessus ; ceux du
                 // milieu (moins de 64 blocs) et les lointains se partagent ce qui reste du
@@ -2507,7 +3505,16 @@ impl Server {
                     .map(|i| {
                         let (dx, dz) = (players[i].pos.0 - me.0, players[i].pos.2 - me.2);
                         let d = dx * dx + dz * dz;
-                        (i, if d < close * close { 0 } else if d < close * close * 7.1 { 1 } else { 2 })
+                        (
+                            i,
+                            if d < close * close {
+                                0
+                            } else if d < close * close * 7.1 {
+                                1
+                            } else {
+                                2
+                            },
+                        )
                     })
                     .collect();
                 let count = |ring: u8| rings.iter().filter(|r| r.1 == ring).count() as u64;
@@ -2534,11 +3541,21 @@ impl Server {
                                     None => o.pos,
                                 };
                                 if format == 0 {
-                                    bedrock::frame_packet(bedrock::ID_MOVE_PLAYER, &bedrock::move_player(o.id, pos, o.pitch, o.yaw, o.head_yaw, false))
+                                    bedrock::frame_packet(
+                                        bedrock::ID_MOVE_PLAYER,
+                                        &bedrock::move_player(
+                                            o.id, pos, o.pitch, o.yaw, o.head_yaw, false,
+                                        ),
+                                    )
                                 } else {
                                     // Jeux récents : le paquet de déplacement des joueurs a changé de
                                     // format ; celui des entités, plus simple, déplace aussi les joueurs
-                                    bedrock::frame_packet(bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(o.id, pos, o.pitch, o.yaw, o.head_yaw, true))
+                                    bedrock::frame_packet(
+                                        bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+                                        &bedrock::move_actor_absolute(
+                                            o.id, pos, o.pitch, o.yaw, o.head_yaw, true,
+                                        ),
+                                    )
                                 }
                             });
                             tail.extend_from_slice(framed);
@@ -2556,7 +3573,9 @@ impl Server {
             if !packets.is_empty() || !tail.is_empty() {
                 // (mis en forme ici, emballé et compressé avec les autres paquets du joueur
                 // sur son fil NetherNet : voir `outbox`)
-                let mut framed = Vec::with_capacity(packets.iter().map(|p| p.1.len() + 8).sum::<usize>() + tail.len());
+                let mut framed = Vec::with_capacity(
+                    packets.iter().map(|p| p.1.len() + 8).sum::<usize>() + tail.len(),
+                );
                 for (id, body) in &packets {
                     framed.extend_from_slice(&bedrock::frame_packet(*id, body));
                 }
@@ -2573,7 +3592,10 @@ impl Server {
     /// chunk demandé avant un changement de monde porte un numéro dépassé : il est jeté.
     fn collect_chunks(&mut self) {
         while let Ok((addr, owner, seq, chunk)) = self.chunk_pool.done.try_recv() {
-            if let Some(c) = self.client_mut_anywhere(&addr).filter(|c| c.id == owner && seq >= c.chunk_sent) {
+            if let Some(c) = self
+                .client_mut_anywhere(&addr)
+                .filter(|c| c.id == owner && seq >= c.chunk_sent)
+            {
                 c.chunk_ready.insert(seq, chunk);
             }
         }
@@ -2586,7 +3608,12 @@ impl Server {
         let mut jobs = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
             // (un jeu très en retard : son terrain attend qu'il ait rattrapé)
-            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+            if self
+                .slow
+                .get(addr)
+                .map(|n| *n >= SLOW_HEAVY)
+                .unwrap_or(false)
+            {
                 continue;
             }
             let features = crate::versions::features(c.protocol);
@@ -2632,12 +3659,21 @@ impl Server {
                     wave.push((chunk.x, chunk.z));
                 }
                 if chunk.version != self.world.chunk_version(chunk.x, chunk.z) {
-                    stale.push((*addr, chunk.x, chunk.z, crate::versions::features(c.protocol), c.compression));
+                    stale.push((
+                        *addr,
+                        chunk.x,
+                        chunk.z,
+                        crate::versions::features(c.protocol),
+                        c.compression,
+                    ));
                 } else {
                     out.push((*addr, chunk.packet));
                 }
             }
-            if c.spawn_pending && ((c.queue.is_empty() && c.chunk_sent == c.chunk_next) || (c.spawn_quick != 0 && c.chunk_sent >= c.spawn_quick)) {
+            if c.spawn_pending
+                && ((c.queue.is_empty() && c.chunk_sent == c.chunk_next)
+                    || (c.spawn_quick != 0 && c.chunk_sent >= c.spawn_quick))
+            {
                 c.spawn_pending = false;
                 // (spawn_quick n'est posé que pour un changement de dimension)
                 spawn.push((*addr, c.spawn_quick != 0, c.id));
@@ -2648,19 +3684,45 @@ impl Server {
             // seulement au passage d'un chunk, elle restait centrée sur un bord : le jeu
             // pouvait jeter des chunks lointains que le serveur croyait chargés. (Le serveur
             // officiel la répète à chaque tick ; ici, seulement quand elle change.)
-            let at = (c.pos.0.floor() as i32, c.pos.1.floor() as i32, c.pos.2.floor() as i32);
+            let at = (
+                c.pos.0.floor() as i32,
+                c.pos.1.floor() as i32,
+                c.pos.2.floor() as i32,
+            );
             if c.chunks_sent && (at != c.zone || !wave.is_empty()) {
                 c.zone = at;
-                zones.push((*addr, bedrock::chunk_publisher_update_with(c.pos.0.floor() as i32, c.pos.1.floor() as i32, c.pos.2.floor() as i32, (c.radius as u32 + 1) * 16, &wave)));
+                zones.push((
+                    *addr,
+                    bedrock::chunk_publisher_update_with(
+                        c.pos.0.floor() as i32,
+                        c.pos.1.floor() as i32,
+                        c.pos.2.floor() as i32,
+                        (c.radius as u32 + 1) * 16,
+                        &wave,
+                    ),
+                ));
             }
         }
         for (addr, x, z, features, compression) in stale {
-            let pk = build_chunk(self.experiment, self.world.generator().kind.dimension(), x, z, self.world.chunk_payload(x, z), features);
-            out.push((addr, bedrock::encode_packet(bedrock::ID_LEVEL_CHUNK, &pk, compression)));
+            let pk = build_chunk(
+                self.experiment,
+                self.world.generator().kind.dimension(),
+                x,
+                z,
+                self.world.chunk_payload(x, z),
+                features,
+            );
+            out.push((
+                addr,
+                bedrock::encode_packet(bedrock::ID_LEVEL_CHUNK, &pk, compression),
+            ));
         }
         for (addr, packet) in out {
             if timings::is_enabled() {
-                let e = self.sent_stats.entry(bedrock::ID_LEVEL_CHUNK).or_insert((0, 0));
+                let e = self
+                    .sent_stats
+                    .entry(bedrock::ID_LEVEL_CHUNK)
+                    .or_insert((0, 0));
                 (e.0, e.1) = (e.0 + 1, e.1 + packet.len() as u64);
             }
             self.net_send(&addr, &packet);
@@ -2669,11 +3731,22 @@ impl Server {
             self.send(&addr, bedrock::ID_CHUNK_PUBLISHER_UPDATE, &zone);
         }
         for (addr, changed_dimension, runtime) in spawn {
-            self.send(&addr, bedrock::ID_PLAY_STATUS, &bedrock::play_status(bedrock::STATUS_PLAYER_SPAWN));
+            self.send(
+                &addr,
+                bedrock::ID_PLAY_STATUS,
+                &bedrock::play_status(bedrock::STATUS_PLAYER_SPAWN),
+            );
+            // Le point d'apparition du monde : sans lui la boussole n'a rien à viser et tourne
+            // sans fin dans la main
+            self.send_world_spawn(&addr);
             // D'une dimension à l'autre, le jeu attend aussi « changement terminé » : sans lui
             // le joueur ne peut plus bouger
             if changed_dimension {
-                self.send(&addr, bedrock::ID_PLAYER_ACTION, &bedrock::player_action(runtime as u64, bedrock::ACTION_DIMENSION_CHANGE_DONE));
+                self.send(
+                    &addr,
+                    bedrock::ID_PLAYER_ACTION,
+                    &bedrock::player_action(runtime as u64, bedrock::ACTION_DIMENSION_CHANGE_DONE),
+                );
             }
         }
     }
@@ -2723,13 +3796,20 @@ impl Server {
         // Le contenu expérimental du jeu n'y figure que si une expérience est activée :
         // sans elle, le jeu l'affiche sans image ni nom
         let trimmed = if self.cfg.experiments.is_empty() {
-            self.captured(addr, bedrock::ID_CREATIVE_CONTENT).and_then(|body| {
-                let d = self.data.as_ref()?;
-                bedrock::creative_content_without(&body, &|id, aux| {
-                    let Some(name) = i16::try_from(id).ok().and_then(|id| d.item_by_id(id)).map(|i| i.name.as_str()) else { return false };
-                    experimental_item(name.trim_start_matches("minecraft:"), aux)
+            self.captured(addr, bedrock::ID_CREATIVE_CONTENT)
+                .and_then(|body| {
+                    let d = self.data.as_ref()?;
+                    bedrock::creative_content_without(&body, &|id, aux| {
+                        let Some(name) = i16::try_from(id)
+                            .ok()
+                            .and_then(|id| d.item_by_id(id))
+                            .map(|i| i.name.as_str())
+                        else {
+                            return false;
+                        };
+                        experimental_item(name.trim_start_matches("minecraft:"), aux)
+                    })
                 })
-            })
         } else {
             None
         };
@@ -2739,7 +3819,12 @@ impl Server {
         // (onglet, groupe, objet, bloc posé) : les blocs d'abord, puis les objets
         let mut entries: Vec<(u8, String, i16, u32)> = Vec::new();
         for (block, id) in crate::block::custom::all() {
-            entries.push((block.category, block.group.clone(), crate::block::custom::item_id_of(id), block.network_id()));
+            entries.push((
+                block.category,
+                block.group.clone(),
+                crate::block::custom::item_id_of(id),
+                block.network_id(),
+            ));
         }
         for (item, id) in crate::item::custom::all() {
             entries.push((item.category, item.group.clone(), id, 0));
@@ -2749,9 +3834,19 @@ impl Server {
         let mut groups: Vec<(u8, String, i16, u32)> = Vec::new();
         let mut items: Vec<(i16, u32, usize)> = Vec::new();
         for (category, group, id, block) in entries.into_iter().filter(|e| e.0 != 0) {
-            let found = if group.is_empty() { None } else { groups.iter().position(|(c, n, _, _)| *c == category && *n == group) };
+            let found = if group.is_empty() {
+                None
+            } else {
+                groups
+                    .iter()
+                    .position(|(c, n, _, _)| *c == category && *n == group)
+            };
             let index = found.unwrap_or_else(|| {
-                groups.push(if group.is_empty() { (category, String::new(), 0, 0) } else { (category, group.clone(), id, block) });
+                groups.push(if group.is_empty() {
+                    (category, String::new(), 0, 0)
+                } else {
+                    (category, group.clone(), id, block)
+                });
                 groups.len() - 1
             });
             items.push((id, block, index));
@@ -2770,26 +3865,53 @@ impl Server {
     /// qui seront déclarés aux joueurs. Sans effet tant que les données du jeu manquent.
     fn register_custom_items(&mut self) {
         self.cell_kinds.borrow_mut().clear();
-        let Some(data) = self.data.as_mut() else { return };
+        let Some(data) = self.data.as_mut() else {
+            return;
+        };
         for (def, id) in crate::item::custom::all() {
             let components = crate::nbt::write_network(&def.components());
-            if data.item(&def.name).map(|i| i.id == id && i.components.as_deref() == Some(&components[..])).unwrap_or(false) {
+            if data
+                .item(&def.name)
+                .map(|i| i.id == id && i.components.as_deref() == Some(&components[..]))
+                .unwrap_or(false)
+            {
                 continue;
             }
-            Arc::make_mut(data).add_item(crate::data::ItemDef { name: def.name.clone(), id, version: 1, components: Some(components) });
+            Arc::make_mut(data).add_item(crate::data::ItemDef {
+                name: def.name.clone(),
+                id,
+                version: 1,
+                components: Some(components),
+            });
         }
         // Blocs créés : leur état, leurs propriétés, l'objet qui les pose, et leur
         // déclaration prête pour l'entrée des joueurs dans le monde
         let blocks = crate::block::custom::all();
         for (block, id) in &blocks {
             let (states, item) = (block.states(), crate::block::custom::item_id_of(*id));
-            let known = states.iter().all(|s| data.block_name(*s) == Some(block.name.as_str()));
-            if known && data.default_state(&block.name) == Some(states[0]) && data.item(&block.name).map(|i| i.id) == Some(item) && data.hardness(states[0]) == Some(block.hardness) {
+            let known = states
+                .iter()
+                .all(|s| data.block_name(*s) == Some(block.name.as_str()));
+            if known
+                && data.default_state(&block.name) == Some(states[0])
+                && data.item(&block.name).map(|i| i.id) == Some(item)
+                && data.hardness(states[0]) == Some(block.hardness)
+            {
                 continue;
             }
             Arc::make_mut(data).add_block(&block.name, &states, block.props(), item);
         }
-        self.custom_blocks = Arc::new(blocks.iter().map(|(block, id)| (block.name.clone(), crate::nbt::write_network(&block.definition(*id)))).collect());
+        self.custom_blocks = Arc::new(
+            blocks
+                .iter()
+                .map(|(block, id)| {
+                    (
+                        block.name.clone(),
+                        crate::nbt::write_network(&block.definition(*id)),
+                    )
+                })
+                .collect(),
+        );
         if !blocks.is_empty() {
             self.plugin_blocks = Some(Arc::new(data.block_names_for_plugins()));
         }
@@ -2803,7 +3925,12 @@ impl Server {
         // Un plugin a inscrit une commande ou changé ses arguments : les joueurs connectés
         // reçoivent la nouvelle liste (sinon le jeu proposerait l'ancienne jusqu'à leur retour)
         if self.plugins.take_commands_changed() {
-            let online: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.stage == Stage::InGame && c.joined).map(|(a, _)| *a).collect();
+            let online: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.stage == Stage::InGame && c.joined)
+                .map(|(a, _)| *a)
+                .collect();
             for addr in online {
                 self.send_commands(&addr);
             }
@@ -2818,7 +3945,10 @@ impl Server {
             };
             let go = |s: &mut Self| match &target {
                 Some(w) => {
-                    let found = s.world_names().into_iter().find(|n| n.eq_ignore_ascii_case(w));
+                    let found = s
+                        .world_names()
+                        .into_iter()
+                        .find(|n| n.eq_ignore_ascii_case(w));
                     found.map(|n| s.enter(&n)).unwrap_or(false)
                 }
                 None => {
@@ -2827,16 +3957,42 @@ impl Server {
                 }
             };
             let reached = match &a {
-                Action::Kick(n, _) | Action::PlayerSet(n, _, _) | Action::PlayerMessage(n, _) | Action::PlayerTeleport(n, _, _, _) | Action::PlayerSave(n) | Action::PlayerGive(n, _, _) | Action::PlayerHand(n, _, _) | Action::PlayerFx(n, _, _, _) => {
+                Action::Kick(n, _)
+                | Action::PlayerSet(n, _, _)
+                | Action::PlayerMessage(n, _)
+                | Action::PlayerTeleport(n, _, _, _)
+                | Action::PlayerSave(n)
+                | Action::PlayerGive(n, _, _)
+                | Action::PlayerHand(n, _, _)
+                | Action::PlayerFx(n, _, _, _) => {
                     self.enter_player(n);
                     true
                 }
                 Action::SetBlocks(_) => go(self),
-                Action::Modify(_, kind, _, _, _) if kind == "spawn-entity" || kind == "shoot" => go(self),
+                Action::Modify(_, kind, _, _, _)
+                    if kind == "spawn-entity"
+                        || kind == "shoot"
+                        || kind == "tile"
+                        || kind == "game"
+                        || kind == "schedule" =>
+                {
+                    go(self)
+                }
+                Action::Modify(_, kind, n, _, _) if kind == "inv" => {
+                    self.enter_player(n);
+                    true
+                }
                 // Une créature est là où elle est : l'ordre la suit dans son monde
                 Action::Modify(plugin, kind, id, _, _) if kind == "mob-act" => {
                     if let Ok(id) = id.parse::<i64>() {
-                        let id = if id < 0 { self.tickets.get(&(plugin.clone(), id)).copied().unwrap_or(id) } else { id };
+                        let id = if id < 0 {
+                            self.tickets
+                                .get(&(plugin.clone(), id))
+                                .copied()
+                                .unwrap_or(id)
+                        } else {
+                            id
+                        };
                         self.enter_mob(id);
                     }
                     true
@@ -2856,7 +4012,10 @@ impl Server {
                             }
                             ok
                         }
-                        NpcOrder::Walk(name, ..) | NpcOrder::Teleport(name, ..) | NpcOrder::Look(name, ..) | NpcOrder::Remove(name) => {
+                        NpcOrder::Walk(name, ..)
+                        | NpcOrder::Teleport(name, ..)
+                        | NpcOrder::Look(name, ..)
+                        | NpcOrder::Remove(name) => {
                             if let Some(w) = self.world_of_npc(name) {
                                 self.enter(&w);
                             }
@@ -2872,19 +4031,59 @@ impl Server {
                 _ => true,
             };
             if !reached {
-                warn!("Plugin : le monde « {} » n'est pas ouvert, action ignorée", crate::log::clean(target.as_deref().unwrap_or(""), 64));
+                warn!(
+                    "Plugin : le monde « {} » n'est pas ouvert, action ignorée",
+                    crate::log::clean(target.as_deref().unwrap_or(""), 64)
+                );
                 continue;
             }
             match a {
-                Action::Modify(_, kind, order, name, extra) if kind == "world" => {
-                    let mut words = extra.split_whitespace();
+                Action::Modify(plugin, kind, order, name, extra) if kind == "perm" => {
+                    self.plugin_perm_action(&plugin, &order, &name, &extra);
+                }
+                Action::Modify(plugin, kind, order, name, extra) if kind == "ban" => {
+                    // extra : « secondes|raison » (secondes à 0 : définitif)
+                    let (secs, reason) = extra.split_once('|').unwrap_or(("0", ""));
+                    let secs = secs.parse::<u64>().ok().filter(|s| *s > 0);
+                    let by = format!("plugin {}", plugin);
                     let result = match order.as_str() {
-                        "load" => self.load_realm(&name, words.next(), words.next()).map(|_| ()),
-                        "unload" => self.unload_realm(&name),
+                        "add" => self.ban(&by, &name, false, secs, reason).map(|_| ()),
+                        "add-ip" => self.ban(&by, &name, true, secs, reason).map(|_| ()),
+                        "remove" => self.pardon(&name, false).map(|_| ()),
+                        "remove-ip" => self.pardon(&name, true).map(|_| ()),
                         _ => Ok(()),
                     };
                     if let Err(e) = result {
-                        warn!("Plugin : monde « {} » : {}", crate::log::clean(&name, 64), e);
+                        warn!("Plugin {} : {}", plugin, e);
+                    }
+                }
+                Action::Modify(_, kind, order, name, extra) if kind == "world" => {
+                    let mut words = extra.split_whitespace();
+                    let result = match order.as_str() {
+                        "load" => {
+                            // (monde en cours de copie : il s'ouvrira, et l'événement partira, à la fin)
+                            let busy = self.world_busy(&name);
+                            self.load_realm(&name, words.next(), words.next())
+                                .map(|created| {
+                                    if !busy {
+                                        self.world_event_load(&name, created);
+                                    }
+                                })
+                        }
+                        "unload" => self.unload_realm(&name).map(|_| {
+                            self.world_event_unload(&name);
+                        }),
+                        "copy" => self.copy_world(&name, words.next().unwrap_or(""), false),
+                        "delete" => self.delete_world(&name),
+                        "reset" => self.reset_world(&name, words.next().unwrap_or("")),
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = result {
+                        warn!(
+                            "Plugin : monde « {} » : {}",
+                            crate::log::clean(&name, 64),
+                            e
+                        );
                     }
                 }
                 Action::Modify(plugin, kind, name, _, sheet) if kind == "new-item" => {
@@ -2892,15 +4091,24 @@ impl Server {
                     // objets connus pour qu'il soit déclaré aux joueurs à leur connexion
                     // (au démarrage, les plugins sont chargés avant les données du jeu : la fiche
                     // attend alors dans la table, et rejoint les objets connus au chargement)
-                    let taken = self.data.as_ref().and_then(|d| d.item(&name)).map(|i| i.id < crate::item::custom::FIRST_ID).unwrap_or(false);
+                    let taken = self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.item(&name))
+                        .map(|i| i.id < crate::item::custom::FIRST_ID)
+                        .unwrap_or(false);
                     let made = if taken {
                         Err("ce nom est déjà celui d'un objet du jeu".to_string())
                     } else {
-                        crate::item::custom::CustomDef::parse(&name, &sheet).and_then(crate::item::custom::define)
+                        crate::item::custom::CustomDef::parse(&name, &sheet)
+                            .and_then(crate::item::custom::define)
                     };
                     match made {
                         Ok(_) => {
-                            let icon = sheet.lines().find_map(|l| l.strip_prefix("icon\t")).unwrap_or("");
+                            let icon = sheet
+                                .lines()
+                                .find_map(|l| l.strip_prefix("icon\t"))
+                                .unwrap_or("");
                             if crate::item::custom::icon_advice(icon) {
                                 warn!("[{}] {} : l'image « {} » risque de ne pas s'afficher (les outils et armures du jeu n'ont pas d'image à leur nom) ; fournissez la vôtre par un pack de ressources, voir docs/PACKS.md", plugin, name, icon);
                             }
@@ -2910,31 +4118,128 @@ impl Server {
                                 warn!("[{}] {} créé alors que des joueurs sont en jeu : ils ne le verront qu'à leur prochaine connexion", plugin, name);
                             }
                         }
-                        Err(why) => warn!("[{}] server.items.create(\"{}\") : {}", plugin, name, why),
+                        Err(why) => {
+                            warn!("[{}] server.items.create(\"{}\") : {}", plugin, name, why)
+                        }
                     }
                 }
-                Action::Modify(plugin, kind, name, key, sheet) if kind == "menu" => self.menu_action(&plugin, &name, &key, &sheet),
+                Action::Modify(plugin, kind, name, key, value) if kind == "inv" => {
+                    self.plugin_inv_action(&plugin, &name, &key, &value)
+                }
+                Action::Modify(plugin, kind, at, key, value) if kind == "tile" => {
+                    self.plugin_tile_action(&plugin, &at, &key, &value)
+                }
+                Action::Modify(plugin, kind, key, _, value) if kind == "game" => {
+                    self.plugin_game_action(&plugin, &key, &value)
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "enchant" => {
+                    let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+                    let ok = match op.as_str() {
+                        "register" => {
+                            let (display, max) = value.split_once('\t').unwrap_or((&value, "1"));
+                            crate::item::enchant::register_custom(
+                                &short,
+                                if display.is_empty() { &short } else { display },
+                                max.parse().unwrap_or(1),
+                            )
+                            .is_some()
+                        }
+                        "disable" => crate::item::enchant::set_disabled(&short, true),
+                        "enable" => crate::item::enchant::set_disabled(&short, false),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.enchantments.{} : « {} » refusé (enchantement du jeu, inconnu, ou plus de place)", plugin, op, name);
+                    }
+                }
+                Action::Modify(plugin, kind, job, op, value) if kind == "trade" => {
+                    self.plugin_trade_action(&plugin, &job, &op, &value)
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "trim" => {
+                    let (item, color) = value.split_once('\t').unwrap_or((&value, "f"));
+                    let ok = match op.as_str() {
+                        "pattern" => crate::item::trim::plugin::add_pattern(&name, item),
+                        "material" => crate::item::trim::plugin::add_material(&name, item, color),
+                        _ => true,
+                    };
+                    if !ok {
+                        warn!("[{}] server.trims : « {} » refusé (nom du jeu, ou plus de place : 13 motifs et 20 matières de plugins au plus)", plugin, name);
+                    }
+                }
+                Action::Modify(plugin, kind, name, op, value) if kind == "loot" => {
+                    self.plugin_loot_action(&plugin, &name, &op, &value)
+                }
+                Action::Modify(plugin, kind, id, op, value) if kind == "recipe" => {
+                    self.plugin_recipe_action(&plugin, &id, &op, &value)
+                }
+                Action::Modify(_, kind, name, _, value) if kind == "block-behaviour" => {
+                    let mut b = crate::block::custom::Behaviour::default();
+                    for word in value.split_whitespace() {
+                        match word.split_once('=') {
+                            Some(("power", n)) => b.power = n.parse::<u8>().unwrap_or(0).min(15),
+                            Some(("redstone", v)) => b.redstone = v == "1",
+                            Some(("random", v)) => b.random_tick = v == "1",
+                            _ => {}
+                        }
+                    }
+                    crate::block::custom::set_behaviour(&name, b);
+                }
+                Action::Modify(plugin, kind, at, _, ticks) if kind == "schedule" => {
+                    let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    let ticks = ticks.parse::<u64>().unwrap_or(1).clamp(1, 20 * 3600);
+                    let queued: usize = self.block_updates.values().map(|v| v.len()).sum();
+                    if let (&[x, y, z], true) = (&v[..], queued < 65_536) {
+                        self.block_updates
+                            .entry(self.tick + ticks)
+                            .or_default()
+                            .push((self.realm.clone(), (x, y, z)));
+                    } else {
+                        warn!(
+                            "[{}] scheduleBlockUpdate : trop de mises à jour en attente",
+                            plugin
+                        );
+                    }
+                }
+                Action::Modify(plugin, kind, name, key, sheet) if kind == "menu" => {
+                    self.menu_action(&plugin, &name, &key, &sheet)
+                }
                 // Un plugin parle aux autres : tous ceux qui écoutent PluginMessageEvent le reçoivent
                 Action::Modify(plugin, kind, channel, _, data) if kind == "plugin-message" => {
-                    self.fire("PluginMessageEvent", vec![("sender", Json::Str(plugin)), ("channel", Json::Str(channel)), ("data", Json::Str(data))]);
+                    self.fire(
+                        "PluginMessageEvent",
+                        vec![
+                            ("sender", Json::Str(plugin)),
+                            ("channel", Json::Str(channel)),
+                            ("data", Json::Str(data)),
+                        ],
+                    );
                 }
                 // Apparence d'un PNJ : server.setNpcSkin(nom, skin)
                 Action::Modify(plugin, kind, name, slim, path) if kind == "npc-skin" => {
                     let refused = self.plugin_skins_refused;
-                    let Some(n) = self.npcs.get_mut(&name.to_lowercase()).filter(|n| n.owner == plugin) else {
-                        warn!("[{}] server.setNpcSkin : pas de PNJ « {} » à ce plugin", plugin, name);
+                    let Some(n) = self
+                        .npcs
+                        .get_mut(&name.to_lowercase())
+                        .filter(|n| n.owner == plugin)
+                    else {
+                        warn!(
+                            "[{}] server.setNpcSkin : pas de PNJ « {} » à ce plugin",
+                            plugin, name
+                        );
                         continue;
                     };
                     let next = match path.is_empty() {
                         true => None,
                         false if refused => continue,
-                        false => match crate::player::Skin::standard().with_files(&path, slim == "1") {
-                            Ok(skin) => Some(Arc::new(skin)),
-                            Err(why) => {
-                                warn!("[{}] server.setNpcSkin(\"{}\") : {}", plugin, name, why);
-                                continue;
+                        false => {
+                            match crate::player::Skin::standard().with_files(&path, slim == "1") {
+                                Ok(skin) => Some(Arc::new(skin)),
+                                Err(why) => {
+                                    warn!("[{}] server.setNpcSkin(\"{}\") : {}", plugin, name, why);
+                                    continue;
+                                }
                             }
-                        },
+                        }
                     };
                     let id = n.id;
                     if n.skin != next {
@@ -2949,7 +4254,9 @@ impl Server {
                     info!("[{}] lance la commande : {}", plugin, line);
                     self.command(&line);
                 }
-                Action::Modify(plugin, kind, name, key, sheet) if kind == "form" => self.form_action(&plugin, &name, &key, &sheet),
+                Action::Modify(plugin, kind, name, key, sheet) if kind == "form" => {
+                    self.form_action(&plugin, &name, &key, &sheet)
+                }
                 Action::Modify(plugin, kind, name, _, sheet) if kind == "new-entity" => {
                     let made = crate::entity::custom::CustomEntity::parse(&name, &sheet).and_then(|def| {
                         if mobs::species_known(&def.looks) {
@@ -2959,15 +4266,20 @@ impl Server {
                         }
                     });
                     if let Err(why) = made {
-                        warn!("[{}] server.entities.create(\"{}\") : {}", plugin, name, why);
+                        warn!(
+                            "[{}] server.entities.create(\"{}\") : {}",
+                            plugin, name, why
+                        );
                     }
                 }
                 Action::Modify(plugin, kind, id, verb, value) if kind == "mob-act" => {
                     let done = match id.parse::<i64>() {
-                        Ok(id) if id < 0 => match self.tickets.get(&(plugin.clone(), id)).copied() {
-                            Some(real) => self.mob_order(real, &verb, &value),
-                            None => Err("cette créature n'est pas apparue".to_string()),
-                        },
+                        Ok(id) if id < 0 => {
+                            match self.tickets.get(&(plugin.clone(), id)).copied() {
+                                Some(real) => self.mob_order(real, &verb, &value),
+                                None => Err("cette créature n'est pas apparue".to_string()),
+                            }
+                        }
                         Ok(id) => self.mob_order(id, &verb, &value),
                         Err(_) => Err("créature invalide".to_string()),
                     };
@@ -2977,11 +4289,22 @@ impl Server {
                 }
                 Action::Modify(plugin, kind, name, _, shot) if kind == "shoot" => {
                     // x y z, direction (vx vy vz), vitesse, dégâts, gravité, explosion
-                    let v: Vec<f32> = shot.split('\t').filter_map(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).collect();
+                    let v: Vec<f32> = shot
+                        .split('\t')
+                        .filter_map(|v| v.parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .collect();
                     let done = match v[..] {
                         [x, y, z, dx, dy, dz, speed, damage, gravity, power] => {
                             let d = (dx * dx + dy * dy + dz * dz).sqrt();
-                            let name_ok = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b':');
+                            let name_ok = !name.is_empty()
+                                && name.len() <= 64
+                                && name.bytes().all(|b| {
+                                    b.is_ascii_lowercase()
+                                        || b.is_ascii_digit()
+                                        || b == b'_'
+                                        || b == b':'
+                                });
                             if d < 1.0e-4 {
                                 Err("direction nulle".to_string())
                             } else if !name_ok {
@@ -2989,9 +4312,18 @@ impl Server {
                             } else {
                                 let speed = speed.clamp(0.05, 4.0);
                                 let cause: &'static str = "un projectile";
-                                self.shoot(&name, (x, y, z), (dx / d * speed, dy / d * speed, dz / d * speed), damage.clamp(0.0, 1000.0), gravity.clamp(0.0, 1.0), power.clamp(0.0, 8.0), None, cause)
-                                    .map(|_| ())
-                                    .ok_or_else(|| "trop de projectiles en vol".to_string())
+                                self.shoot(
+                                    &name,
+                                    (x, y, z),
+                                    (dx / d * speed, dy / d * speed, dz / d * speed),
+                                    damage.clamp(0.0, 1000.0),
+                                    gravity.clamp(0.0, 1.0),
+                                    power.clamp(0.0, 8.0),
+                                    None,
+                                    cause,
+                                )
+                                .map(|_| ())
+                                .ok_or_else(|| "trop de projectiles en vol".to_string())
                             }
                         }
                         _ => Err("position ou direction invalide".to_string()),
@@ -3001,16 +4333,28 @@ impl Server {
                     }
                 }
                 Action::Modify(plugin, kind, name, ticket, place) if kind == "spawn-entity" => {
-                    let at: Vec<f32> = place.split('\t').filter_map(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).collect();
+                    let at: Vec<f32> = place
+                        .split('\t')
+                        .filter_map(|v| v.parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .collect();
                     self.last_summoned = None;
                     let done = match at[..] {
                         [x, y, z] => self.summon_mob(&name, (x, y, z), false, false),
                         _ => Err("position invalide".to_string()),
                     };
                     // La créature que `spawn` a rendue au plugin prend son identifiant
-                    if let (Ok(ticket), Some(id)) = (ticket.parse::<i64>(), self.last_summoned.filter(|id| self.mobs.contains_key(id))) {
+                    if let (Ok(ticket), Some(id)) = (
+                        ticket.parse::<i64>(),
+                        self.last_summoned.filter(|id| self.mobs.contains_key(id)),
+                    ) {
                         if self.tickets.len() >= 4096 {
-                            let alive: HashSet<i64> = self.mobs.keys().copied().chain(self.realms_mob_ids()).collect();
+                            let alive: HashSet<i64> = self
+                                .mobs
+                                .keys()
+                                .copied()
+                                .chain(self.realms_mob_ids())
+                                .collect();
                             self.tickets.retain(|_, id| alive.contains(id));
                         }
                         if ticket < 0 && self.tickets.len() < 65536 {
@@ -3022,11 +4366,21 @@ impl Server {
                     }
                 }
                 Action::Modify(plugin, kind, name, _, sheet) if kind == "new-block" => {
-                    let taken = self.data.as_ref().map(|d| d.default_state(&name).is_some() && !crate::block::custom::all().iter().any(|(b, _)| b.name == name)).unwrap_or(false);
+                    let taken = self
+                        .data
+                        .as_ref()
+                        .map(|d| {
+                            d.default_state(&name).is_some()
+                                && !crate::block::custom::all()
+                                    .iter()
+                                    .any(|(b, _)| b.name == name)
+                        })
+                        .unwrap_or(false);
                     let made = if taken {
                         Err("ce nom est déjà celui d'un bloc du jeu".to_string())
                     } else {
-                        crate::block::custom::CustomBlock::parse(&name, &sheet).and_then(crate::block::custom::define)
+                        crate::block::custom::CustomBlock::parse(&name, &sheet)
+                            .and_then(crate::block::custom::define)
                     };
                     match made {
                         Ok(_) => {
@@ -3036,15 +4390,29 @@ impl Server {
                                 warn!("[{}] {} créé alors que des joueurs sont en jeu : ils ne le verront qu'à leur prochaine connexion", plugin, name);
                             }
                         }
-                        Err(why) => warn!("[{}] server.blocks.create(\"{}\") : {}", plugin, name, why),
+                        Err(why) => {
+                            warn!("[{}] server.blocks.create(\"{}\") : {}", plugin, name, why)
+                        }
                     }
                 }
                 Action::Modify(plugin, kind, name, key, value) => {
                     // Le nom doit désigner quelque chose du jeu : une faute de frappe se voit
-                    let full = if name.contains(':') { name.clone() } else { format!("minecraft:{}", name) };
+                    let full = if name.contains(':') {
+                        name.clone()
+                    } else {
+                        format!("minecraft:{}", name)
+                    };
                     let known = match (kind.as_str(), &self.data) {
                         ("item", Some(d)) => d.item(&full).is_some(),
-                        ("block", Some(_)) => self.blocks.as_ref().map(|b| b.get(&full).is_some()).unwrap_or(true) || crate::block::custom::all().iter().any(|(b, _)| b.name == full),
+                        ("block", Some(_)) => {
+                            self.blocks
+                                .as_ref()
+                                .map(|b| b.get(&full).is_some())
+                                .unwrap_or(true)
+                                || crate::block::custom::all()
+                                    .iter()
+                                    .any(|(b, _)| b.name == full)
+                        }
                         _ => true,
                     };
                     let done = match (known, kind.as_str()) {
@@ -3055,7 +4423,16 @@ impl Server {
                     };
                     match done {
                         Ok(()) => modified = true,
-                        Err(why) => warn!("[{}] {}.modify : {}", plugin, if kind == "item" { "server.items" } else { "server.blocks" }, why),
+                        Err(why) => warn!(
+                            "[{}] {}.modify : {}",
+                            plugin,
+                            if kind == "item" {
+                                "server.items"
+                            } else {
+                                "server.blocks"
+                            },
+                            why
+                        ),
                     }
                 }
                 Action::SetMotd(m) => {
@@ -3107,16 +4484,37 @@ impl Server {
                     // Effet : « nom<TAB>niveau<TAB>secondes » ; zéro seconde le retire, « clear » les retire tous
                     if let ("effect", LVal::Str(sheet)) = (key.as_str(), &value) {
                         let parts: Vec<&str> = sheet.split('\t').collect();
-                        let (level, seconds) = (parts.get(1).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0), parts.get(2).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0));
-                        match (parts.first().copied(), parts.first().and_then(|w| effects::effect_id(w))) {
+                        let (level, seconds) = (
+                            parts
+                                .get(1)
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .unwrap_or(0.0),
+                            parts
+                                .get(2)
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .unwrap_or(0.0),
+                        );
+                        match (
+                            parts.first().copied(),
+                            parts.first().and_then(|w| effects::effect_id(w)),
+                        ) {
                             (Some("clear"), _) => {
                                 self.clear_effects(&addr, None);
                             }
-                            (_, Some(effect)) if seconds * 20.0 >= 1.0 => self.give_effect(&addr, effect, level.clamp(0.0, 255.0) as i32, (seconds * 20.0).min(1.0e9) as u64, true),
+                            (_, Some(effect)) if seconds * 20.0 >= 1.0 => self.give_effect(
+                                &addr,
+                                effect,
+                                level.clamp(0.0, 255.0) as i32,
+                                (seconds * 20.0).min(1.0e9) as u64,
+                                true,
+                            ),
                             (_, Some(effect)) => {
                                 self.clear_effects(&addr, Some(effect));
                             }
-                            (other, None) => warn!("[plugin] effet inconnu : {}", crate::log::clean(other.unwrap_or(""), 64)),
+                            (other, None) => warn!(
+                                "[plugin] effet inconnu : {}",
+                                crate::log::clean(other.unwrap_or(""), 64)
+                            ),
                         }
                         continue;
                     }
@@ -3125,13 +4523,14 @@ impl Server {
                         match (key.as_str(), &value) {
                             (k, v) if k.starts_with("perm:") => {
                                 let node = k[5..].to_string();
-                                let ok = node.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
-                                if ok && !node.is_empty() && node.len() <= 64 {
+                                if crate::permission::groups::valid_node(&node) {
                                     d.permissions.retain(|(n, _)| *n != node);
                                     if let (LVal::Bool(b), true) = (v, d.permissions.len() < 256) {
                                         d.permissions.push((node, *b));
                                     }
                                 }
+                                // (ses commandes changent peut-être)
+                                self.rights_changed(&name);
                                 continue;
                             }
                             ("display", LVal::Str(s)) => d.display_name = clean_text(s, 64),
@@ -3139,7 +4538,9 @@ impl Server {
                             ("health", LVal::Num(v)) => d.health = *v as f32,
                             ("max_health", LVal::Num(v)) => d.max_health = *v as f32,
                             ("food", LVal::Num(v)) => d.food = *v as f32,
-                            ("xp_level", LVal::Num(v)) => d.xp_level = v.clamp(0.0, 24_791.0) as i32,
+                            ("xp_level", LVal::Num(v)) => {
+                                d.xp_level = v.clamp(0.0, 24_791.0) as i32
+                            }
                             ("xp_progress", LVal::Num(v)) => d.xp_progress = *v as f32,
                             _ => continue,
                         }
@@ -3149,7 +4550,12 @@ impl Server {
                     if attributes {
                         self.sync_attributes(&addr);
                         // Vie mise à zéro par un plugin : le joueur meurt
-                        let dead = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.is_dead()).unwrap_or(false);
+                        let dead = self
+                            .clients
+                            .get(&addr)
+                            .and_then(|c| c.data.as_ref())
+                            .map(|d| d.is_dead())
+                            .unwrap_or(false);
                         if dead {
                             self.die(&addr, Cause::Plugin);
                         }
@@ -3157,7 +4563,11 @@ impl Server {
                 }
                 Action::PlayerMessage(name, text) => {
                     if let Some(addr) = self.addr_of(&name) {
-                        let text: String = text.chars().filter(|c| !c.is_control() || *c == '\n').take(512).collect();
+                        let text: String = text
+                            .chars()
+                            .filter(|c| !c.is_control() || *c == '\n')
+                            .take(512)
+                            .collect();
                         self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
                     }
                 }
@@ -3179,7 +4589,14 @@ impl Server {
                         } else {
                             if let Some(c) = self.clients.get_mut(&addr) {
                                 c.inv_touched = true;
-                                c.inv.add_kind(inventory::ItemStack { label, ench, ..inventory::ItemStack::new(id, 0, 0) }, count as u32);
+                                c.inv.add_kind(
+                                    inventory::ItemStack {
+                                        label,
+                                        ench,
+                                        ..inventory::ItemStack::new(id, 0, 0)
+                                    },
+                                    count as u32,
+                                );
                             }
                             self.send_inventory(&addr);
                         }
@@ -3190,7 +4607,11 @@ impl Server {
                         // (un objet inconnu laisse la main telle quelle ; vide : la main se vide)
                         let ench = Self::plugin_ench(&item);
                         let (item, label) = Self::plugin_item(&item);
-                        let id = if item.is_empty() { Some(0) } else { self.item_id(item) };
+                        let id = if item.is_empty() {
+                            Some(0)
+                        } else {
+                            self.item_id(item)
+                        };
                         if let (Some(id), Some(c)) = (id, self.clients.get_mut(&addr)) {
                             c.inv.set_held(id, count);
                             if id != 0 && count > 0 {
@@ -3231,7 +4652,11 @@ impl Server {
         let mut linked: Vec<(i32, i32, i32)> = Vec::new();
         let mut chunks: HashSet<(i32, i32)> = HashSet::new();
         for (x, y, z, state) in list {
-            let known = self.data.as_ref().map(|d| d.block_name(state).is_some()).unwrap_or(false);
+            let known = self
+                .data
+                .as_ref()
+                .map(|d| d.block_name(state).is_some())
+                .unwrap_or(false);
             if !known || self.world.get(x, y, z) == state || !self.world.set(x, y, z, state) {
                 continue;
             }
@@ -3258,6 +4683,8 @@ impl Server {
         self.refresh_after_edit(&outcome);
         for p in linked {
             self.settle_links(p);
+            // (de l'eau ou de la lave posée par un plugin coule, comme avec /setblock)
+            self.liquid_neighbours(p);
         }
     }
 
@@ -3266,7 +4693,11 @@ impl Server {
     fn refresh_after_edit(&mut self, outcome: &Outcome) {
         if !outcome.blocks.is_empty() {
             for ((x, y, z), block) in &outcome.blocks {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(*x, *y, *z, *block), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(*x, *y, *z, *block),
+                    None,
+                );
             }
         } else {
             for c in self.clients.values_mut() {
@@ -3284,11 +4715,21 @@ impl Server {
             let still_there = |pos: (i32, i32, i32)| {
                 let state = world.get(pos.0, pos.1, pos.2);
                 match (data, blocks) {
-                    (Some(d), Some(b)) => d.block_name(state).and_then(|n| b.get(n)).map(|b| b.tile().is_some()).unwrap_or(false),
+                    (Some(d), Some(b)) => d
+                        .block_name(state)
+                        .and_then(|n| b.get(n))
+                        .map(|b| b.tile().is_some())
+                        .unwrap_or(false),
                     _ => true,
                 }
             };
-            let doomed: Vec<(i32, i32, i32)> = self.world.tiles.positions().into_iter().filter(|p| !still_there(*p)).collect();
+            let doomed: Vec<(i32, i32, i32)> = self
+                .world
+                .tiles
+                .positions()
+                .into_iter()
+                .filter(|p| !still_there(*p))
+                .collect();
             for pos in doomed {
                 self.unpair_chest(pos);
                 self.world.tiles.remove(pos);
@@ -3308,7 +4749,7 @@ impl Server {
             None => return,
         };
         if let Some(def) = VanillaCommands::get(&command) {
-            if def.op && !self.ops.is_op(&name) {
+            if !self.may_run(&name, def) {
                 {
                     let text = self.t(addr, "command.no_permission", &[]);
                     self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
@@ -3316,7 +4757,11 @@ impl Server {
                 return;
             }
             if self.cfg.debug {
-                info!("{} lance la commande /{}", name, crate::log::clean(line.trim().trim_start_matches('/'), 200));
+                debug!(
+                    "{} lance la commande /{}",
+                    name,
+                    crate::log::clean(line.trim().trim_start_matches('/'), 200)
+                );
             }
             let words = crate::command::tokens(line.trim().trim_start_matches('/'));
             self.run_vanilla(Some(*addr), &command, &words[1.min(words.len())..]);
@@ -3324,14 +4769,17 @@ impl Server {
         }
         let args: Vec<&str> = parts.take(32).collect();
         if !self.plugins.commands().iter().any(|c| c.0 == command) {
-            let text = self.t(addr, "command.unknown", &[crate::log::clean(&command, 32).as_str()]);
+            let text = self.t(
+                addr,
+                "command.unknown",
+                &[crate::log::clean(&command, 32).as_str()],
+            );
             self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             return;
         }
         // La permission exigée par le plugin.yml du plugin, si la commande en a une
         if let Some(node) = self.plugins.command_permission(&command) {
-            let own = self.clients.get(addr).and_then(|c| c.data.as_ref()).map(|d| d.permissions.clone()).unwrap_or_default();
-            if !permission::check(self.ops.is_op(&name), &own, &self.plugins.permissions(), &node) {
+            if !self.has_permission(&name, &node) {
                 {
                     let text = self.t(addr, "command.no_permission", &[]);
                     self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
@@ -3340,7 +4788,12 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!("{} lance la commande /{} {}", name, command, crate::log::clean(&args.join(" "), 200));
+            debug!(
+                "{} lance la commande /{} {}",
+                name,
+                command,
+                crate::log::clean(&args.join(" "), 200)
+            );
         }
         let info = self.info();
         self.plugins.set_info(&info, self.tick);
@@ -3350,7 +4803,8 @@ impl Server {
 
     /// Heure du monde, en ticks de jeu (20 par seconde).
     fn world_time(&self) -> i64 {
-        self.time_frozen.unwrap_or_else(|| self.time_base + (self.started.elapsed().as_millis() / 50) as i64)
+        self.time_frozen
+            .unwrap_or_else(|| self.time_base + (self.started.elapsed().as_millis() / 50) as i64)
     }
 
     /// Fixe l'heure du monde (arrêtée ou non).
@@ -3377,7 +4831,14 @@ impl Server {
             return message.to_string();
         }
         let (kind, text) = match message {
-            m if m.starts_with("§c") => (if m[3..].trim_start().starts_with("Usage") { 'e' } else { 'c' }, &m[3..]),
+            m if m.starts_with("§c") => (
+                if m[3..].trim_start().starts_with("Usage") {
+                    'e'
+                } else {
+                    'c'
+                },
+                &m[3..],
+            ),
             m if m.starts_with("§7") => ('7', &m[3..]),
             m if m.starts_with("§a") => ('a', &m[3..]),
             m if m.starts_with("§e") => ('e', &m[3..]),
@@ -3391,7 +4852,9 @@ impl Server {
         };
         // Mode d'emploi : la commande elle-même ressort en blanc
         let text = match (kind, text.split_once(": ")) {
-            ('e', Some((label, usage))) if label.trim_end().ends_with("Usage") => format!("{}: §f{}", label, usage),
+            ('e', Some((label, usage))) if label.trim_end().ends_with("Usage") => {
+                format!("{}: §f{}", label, usage)
+            }
             _ => text.to_string(),
         };
         format!("§{}» §r{}{}", kind, body, text)
@@ -3401,19 +4864,33 @@ impl Server {
     /// Un texte des fichiers de langue (lang/) dans la langue de ce joueur (celle du serveur
     /// s'il n'est pas là, ou si Basalt n'a pas la sienne).
     fn t(&self, addr: &SocketAddr, key: &str, args: &[&str]) -> String {
-        let lang = self.clients.get(addr).map(|c| c.lang.as_str()).unwrap_or("");
+        let lang = self
+            .clients
+            .get(addr)
+            .map(|c| c.lang.as_str())
+            .unwrap_or("");
         crate::lang::tr(lang, key, args)
     }
 
     /// Les joueurs en jeu de tous les mondes (ceux qui reçoivent le tchat) et leur langue.
     fn readers(&self) -> Vec<(SocketAddr, String)> {
-        self.everyone().into_iter().filter(|(_, _, c)| c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL).map(|(_, a, c)| (*a, c.lang.clone())).collect()
+        self.everyone()
+            .into_iter()
+            .filter(|(_, _, c)| {
+                c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL
+            })
+            .map(|(_, a, c)| (*a, c.lang.clone()))
+            .collect()
     }
 
     /// Un message des fichiers de langue à tous les joueurs, chacun dans sa langue.
     fn broadcast_tr(&mut self, key: &str, args: &[String]) {
         let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
-        let readers: Vec<(SocketAddr, String)> = self.readers().into_iter().map(|(a, lang)| (a, crate::lang::tr(&lang, key, &args))).collect();
+        let readers: Vec<(SocketAddr, String)> = self
+            .readers()
+            .into_iter()
+            .map(|(a, lang)| (a, crate::lang::tr(&lang, key, &args)))
+            .collect();
         for (a, text) in readers {
             self.send(&a, bedrock::ID_TEXT, &bedrock::text_raw(&text));
         }
@@ -3421,17 +4898,41 @@ impl Server {
 
     /// Une phrase écrite en français dans le code, envoyée à un joueur dans sa langue.
     fn say(&mut self, addr: &SocketAddr, french: &str) {
-        let lang = self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default();
-        self.send(addr, bedrock::ID_TEXT, &bedrock::text_raw(&crate::lang::phrase(&lang, french)));
+        let lang = self
+            .clients
+            .get(addr)
+            .map(|c| c.lang.clone())
+            .unwrap_or_default();
+        self.send(
+            addr,
+            bedrock::ID_TEXT,
+            &bedrock::text_raw(&crate::lang::phrase(&lang, french)),
+        );
     }
 
     fn reply(&mut self, sender: Option<SocketAddr>, message: &str) {
         // Les réponses sont écrites en français dans le code : chacun les lit dans sa langue
         // (la console, dans celle du serveur), voir `lang::phrase`
-        let lang = sender.and_then(|a| self.clients.get(&a)).map(|c| c.lang.clone()).unwrap_or_default();
+        let lang = sender
+            .and_then(|a| self.clients.get(&a))
+            .map(|c| c.lang.clone())
+            .unwrap_or_default();
         let message = &crate::lang::phrase(&lang, message);
+        // (réponse à un bloc de commande : gardée pour son dernier résultat)
+        if sender.is_none() {
+            if let Some(out) = self.cmd_output.as_mut() {
+                if out.len() < 64 {
+                    out.push(message.to_string());
+                }
+                return;
+            }
+        }
         match sender {
-            Some(addr) => self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&Self::styled(message))),
+            Some(addr) => self.send(
+                &addr,
+                bedrock::ID_TEXT,
+                &bedrock::text_raw(&Self::styled(message)),
+            ),
             None => {
                 // Sans les codes de couleur du jeu
                 let mut plain = String::new();
@@ -3450,25 +4951,72 @@ impl Server {
         }
     }
 
-    /// Joueurs désignés par un argument : un pseudo, `@s` (soi-même), `@p` (le plus proche,
-    /// donc soi-même) ou `@a` (tout le monde).
+    /// Joueurs désignés par un argument : un pseudo, ou un sélecteur (`@a`, `@p`, `@r`, `@s`,
+    /// `@e`) avec ses filtres entre crochets (voir `command::selector`).
     fn targets(&self, sender: Option<SocketAddr>, word: &str) -> Vec<SocketAddr> {
         let in_game = |c: &Client| c.joined && c.stage == Stage::InGame;
-        match word {
-            "@a" | "@e" => self.clients.iter().filter(|(_, c)| in_game(c)).map(|(a, _)| *a).collect(),
-            "@s" | "@p" | "@r" => sender.into_iter().collect(),
-            name => self.clients.iter().filter(|(_, c)| in_game(c) && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false)).map(|(a, _)| *a).collect(),
-        }
+        let Some(sel) = crate::command::selector::parse(word) else {
+            return self
+                .clients
+                .iter()
+                .filter(|(_, c)| {
+                    in_game(c)
+                        && c.name
+                            .as_deref()
+                            .map(|n| n.eq_ignore_ascii_case(word))
+                            .unwrap_or(false)
+                })
+                .map(|(a, _)| *a)
+                .collect();
+        };
+        let origin = sender
+            .and_then(|a| self.clients.get(&a))
+            .map(|c| c.pos)
+            .or(self.cmd_origin)
+            .unwrap_or_else(|| self.spawn_point());
+        let candidates = self
+            .clients
+            .iter()
+            .filter(|(_, c)| in_game(c))
+            .map(|(a, c)| crate::command::selector::Candidate {
+                id: *a,
+                name: c.name.as_deref().unwrap_or(""),
+                pos: c.pos,
+                mode: c.mode,
+                level: c.data.as_ref().map(|d| d.xp_level).unwrap_or(0),
+                is_sender: Some(*a) == sender,
+            })
+            .collect();
+        let mut seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1)
+            | 1;
+        crate::command::selector::pick(&sel, candidates, origin, |n| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        })
     }
 
     /// Pseudo du joueur à cette adresse (vide avant le login).
     fn name_at(&self, addr: &SocketAddr) -> String {
-        self.clients.get(addr).and_then(|c| c.name.clone()).unwrap_or_default()
+        self.clients
+            .get(addr)
+            .and_then(|c| c.name.clone())
+            .unwrap_or_default()
     }
 
     /// Change le mode de jeu d'un joueur et l'en informe. Faux si un plugin s'y oppose.
     fn set_gamemode(&mut self, addr: &SocketAddr, mode: GameMode) -> bool {
-        let out = self.fire("PlayerGameModeChangeEvent", vec![("player", self.name_json(addr)), ("newGamemode", Json::Num(mode.save_id() as f64))]);
+        let out = self.fire(
+            "PlayerGameModeChangeEvent",
+            vec![
+                ("player", self.name_json(addr)),
+                ("newGamemode", Json::Num(mode.save_id() as f64)),
+            ],
+        );
         if cancelled(&out) {
             return false;
         }
@@ -3480,9 +5028,17 @@ impl Server {
             }
             None => return false,
         };
-        self.send(addr, bedrock::ID_SET_PLAYER_GAME_TYPE, &bedrock::set_time(mode.bedrock_id()));
+        self.send(
+            addr,
+            bedrock::ID_SET_PLAYER_GAME_TYPE,
+            &bedrock::set_time(mode.bedrock_id()),
+        );
         let op = self.ops.is_op(&self.name_at(addr));
-        self.send(addr, bedrock::ID_UPDATE_ABILITIES, &bedrock::update_abilities(id, mode, op));
+        self.send(
+            addr,
+            bedrock::ID_UPDATE_ABILITIES,
+            &bedrock::update_abilities(id, mode, op),
+        );
         true
     }
 
@@ -3496,19 +5052,37 @@ impl Server {
             let answer = self.world_command(sender, &words);
             return self.reply(sender, &answer);
         }
+        if command == "perm" {
+            let answer = self.perm_command(args);
+            return self.reply(sender, &answer);
+        }
 
         let who = match sender {
             Some(a) => self.name_at(&a),
-            None => "Serveur".to_string(),
+            None => self
+                .cmd_signer
+                .clone()
+                .unwrap_or_else(|| "Serveur".to_string()),
         };
-        let here = sender.and_then(|a| self.clients.get(&a)).map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2)).unwrap_or((0.0, 0.0, 0.0));
+        let here = sender
+            .and_then(|a| self.clients.get(&a))
+            .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2))
+            .or(self.cmd_origin)
+            .unwrap_or((0.0, 0.0, 0.0));
         // Un joueur nommé qui se trouve dans un autre monde : `/tp <joueur>` y emmène celui qui
         // tape la commande ; les autres commandes (give, kill, gamemode…) s'exécutent chez lui
-        if let Some((world, pos)) = args.iter().find_map(|a| self.locate_player(a)).filter(|(w, _)| *w != self.realm) {
+        if let Some((world, pos)) = args
+            .iter()
+            .find_map(|a| self.locate_player(a))
+            .filter(|(w, _)| *w != self.realm)
+        {
             match sender {
                 Some(me) if matches!(command, "tp" | "teleport") && args.len() == 1 => {
                     self.move_player(&me, &world, Some(pos));
-                    return self.reply(sender, &format!("Téléporté auprès de {} (monde « {} »)", args[0], world));
+                    return self.reply(
+                        sender,
+                        &format!("Téléporté auprès de {} (monde « {} »)", args[0], world),
+                    );
                 }
                 _ => {
                     self.enter(&world);
@@ -3522,27 +5096,52 @@ impl Server {
         let arg = |i: usize| args.get(i).map(|s| s.as_str()).unwrap_or("");
         match command {
             "help" => {
-                let op = sender.map(|a| self.ops.is_op(&self.name_at(&a))).unwrap_or(true);
-                let mut names: Vec<String> = VanillaCommands::all().iter().filter(|c| op || !c.op).map(|c| c.usage.split(" | ").next().unwrap_or(c.usage).to_string()).collect();
-                names.extend(self.plugins.commands().into_iter().map(|c| format!("/{}", c.0)));
-                self.reply(sender, &format!("§2--- Aide : {} commandes ---", names.len()));
+                let who = sender.map(|a| self.name_at(&a));
+                let mut names: Vec<String> = VanillaCommands::all()
+                    .iter()
+                    .filter(|c| who.as_deref().map(|n| self.may_run(n, c)).unwrap_or(true))
+                    .map(|c| c.usage.split(" | ").next().unwrap_or(c.usage).to_string())
+                    .collect();
+                names.extend(
+                    self.plugins
+                        .commands()
+                        .into_iter()
+                        .map(|c| format!("/{}", c.0)),
+                );
+                self.reply(
+                    sender,
+                    &format!("§2--- Aide : {} commandes ---", names.len()),
+                );
                 for line in names.chunks(4) {
                     self.reply(sender, &line.join("§7  ·  §f"));
                 }
             }
             "list" => {
                 let p = self.players();
-                self.reply(sender, &format!("Il y a {}/{} joueurs en ligne :", p.len(), self.cfg.max_players));
+                self.reply(
+                    sender,
+                    &format!(
+                        "Il y a {}/{} joueurs en ligne :",
+                        p.len(),
+                        self.cfg.max_players
+                    ),
+                );
                 self.reply(sender, &p.join(", "));
             }
             "me" => {
                 let text = crate::log::clean(&args.join(" "), 256);
-                self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format!("* {} {}", who, text)));
+                self.broadcast_all(
+                    bedrock::ID_TEXT,
+                    &bedrock::text_raw(&format!("* {} {}", who, text)),
+                );
             }
             "say" => {
                 let text = crate::log::clean(&args.join(" "), 256);
                 info!("[{}] {}", who, text);
-                self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format!("[{}] {}", who, text)));
+                self.broadcast_all(
+                    bedrock::ID_TEXT,
+                    &bedrock::text_raw(&format!("[{}] {}", who, text)),
+                );
             }
             "tell" | "msg" | "w" => {
                 let targets = self.targets(sender, arg(0));
@@ -3562,13 +5161,19 @@ impl Server {
             "gamemode" => {
                 let mode = match arg(0).to_lowercase().as_str() {
                     // « default » : le mode du serveur (server.properties)
-                    "default" | "d" | "5" => GameMode::parse(&self.cfg.gamemode).unwrap_or(GameMode::Survival),
+                    "default" | "d" | "5" => {
+                        GameMode::parse(&self.cfg.gamemode).unwrap_or(GameMode::Survival)
+                    }
                     other => match GameMode::parse(other) {
                         Some(m) => m,
                         None => return usage(self),
                     },
                 };
-                let targets = if args.len() > 1 { self.targets(sender, arg(1)) } else { sender.into_iter().collect() };
+                let targets = if args.len() > 1 {
+                    self.targets(sender, arg(1))
+                } else {
+                    sender.into_iter().collect()
+                };
                 if targets.is_empty() {
                     return self.reply(sender, NO_TARGET);
                 }
@@ -3579,11 +5184,20 @@ impl Server {
                     }
                     let mode = label;
                     if Some(t) == sender {
-                        self.reply(sender, &format!("Votre mode de jeu a été mis à jour : {}", mode));
+                        self.reply(
+                            sender,
+                            &format!("Votre mode de jeu a été mis à jour : {}", mode),
+                        );
                     } else {
                         let name = self.name_at(&t);
-                        self.say(&t, &format!("Votre mode de jeu a été mis à jour : {}", mode));
-                        self.reply(sender, &format!("Mode de jeu de {} défini sur {}", name, mode));
+                        self.say(
+                            &t,
+                            &format!("Votre mode de jeu a été mis à jour : {}", mode),
+                        );
+                        self.reply(
+                            sender,
+                            &format!("Mode de jeu de {} défini sur {}", name, mode),
+                        );
                     }
                 }
             }
@@ -3600,7 +5214,12 @@ impl Server {
                 let id = match self.item_id(&item) {
                     Some(id) if args.len() >= 2 => id,
                     _ if args.len() < 2 => return usage(self),
-                    _ => return self.reply(sender, &format!("§cObjet inconnu : {}", crate::log::clean(&item, 64))),
+                    _ => {
+                        return self.reply(
+                            sender,
+                            &format!("§cObjet inconnu : {}", crate::log::clean(&item, 64)),
+                        )
+                    }
                 };
                 if targets.is_empty() {
                     return self.reply(sender, NO_TARGET);
@@ -3608,36 +5227,93 @@ impl Server {
                 // Variante : un numéro, ou pour une potion son nom (« poison », « strong_healing »)
                 let potion = item.trim_start_matches("minecraft:").ends_with("potion");
                 let meta: u16 = match args.get(3) {
-                    Some(w) => match w.parse::<u16>().ok().or_else(|| potion.then(|| crate::item::potion::potion_id(w)).flatten()) {
+                    Some(w) => match w
+                        .parse::<u16>()
+                        .ok()
+                        .or_else(|| potion.then(|| crate::item::potion::potion_id(w)).flatten())
+                    {
                         Some(m) => m,
-                        None => return self.reply(sender, &format!("§cVariante inconnue : {}", crate::log::clean(w, 64))),
+                        None => {
+                            return self.reply(
+                                sender,
+                                &format!("§cVariante inconnue : {}", crate::log::clean(w, 64)),
+                            )
+                        }
                     },
                     None => 0,
                 };
                 for t in targets {
                     if let Some(c) = self.clients.get_mut(&t) {
                         c.inv_touched = true;
-                        c.inv.add_kind(inventory::ItemStack { id, count: 0, net_id: 0, meta, damage: 0, ench: Default::default(), label: 0 }, count as u32);
+                        c.inv.add_kind(
+                            inventory::ItemStack {
+                                id,
+                                count: 0,
+                                net_id: 0,
+                                meta,
+                                damage: 0,
+                                ench: Default::default(),
+                                label: 0,
+                            },
+                            count as u32,
+                        );
                     }
                     self.send_inventory(&t);
                     let name = self.name_at(&t);
-                    let what = if potion && meta > 0 { format!("{} ({})", item.trim_start_matches("minecraft:"), crate::item::potion::potion_name(meta)) } else { item.trim_start_matches("minecraft:").to_string() };
+                    let what = if potion && meta > 0 {
+                        format!(
+                            "{} ({})",
+                            item.trim_start_matches("minecraft:"),
+                            crate::item::potion::potion_name(meta)
+                        )
+                    } else {
+                        item.trim_start_matches("minecraft:").to_string()
+                    };
                     self.reply(sender, &format!("{} a reçu {} * {}", name, what, count));
                 }
             }
             "enchant" => {
                 // Enchante l'objet tenu en main (niveau 0 : retire l'enchantement)
-                let targets = if args.is_empty() { Vec::new() } else { self.targets(sender, arg(0)) };
+                let targets = if args.is_empty() {
+                    Vec::new()
+                } else {
+                    self.targets(sender, arg(0))
+                };
                 if targets.is_empty() {
-                    return self.reply(sender, if args.is_empty() { "§cUsage : /enchant <joueur> <enchantement> [niveau]" } else { NO_TARGET });
+                    return self.reply(
+                        sender,
+                        if args.is_empty() {
+                            "§cUsage : /enchant <joueur> <enchantement> [niveau]"
+                        } else {
+                            NO_TARGET
+                        },
+                    );
                 }
-                let Some((id, max)) = args.get(1).and_then(|w| crate::item::enchant::enchant_of(w)) else {
-                    return self.reply(sender, &format!("§cEnchantement inconnu : {}", crate::log::clean(args.get(1).map(|w| w.as_str()).unwrap_or(""), 64)));
+                let Some((id, max)) = args
+                    .get(1)
+                    .and_then(|w| crate::item::enchant::enchant_of(w))
+                else {
+                    return self.reply(
+                        sender,
+                        &format!(
+                            "§cEnchantement inconnu : {}",
+                            crate::log::clean(args.get(1).map(|w| w.as_str()).unwrap_or(""), 64)
+                        ),
+                    );
                 };
                 let level = match args.get(2).map(|w| w.parse::<u8>()) {
                     None => 1,
                     Some(Ok(l)) if l <= max => l,
-                    _ => return self.reply(sender, &format!("§cLe niveau va de 0 à {} pour {}", max, crate::item::enchant::enchant_name(id))),
+                    _ => {
+                        return self.reply(
+                            sender,
+                            &format!(
+                                "§cLe niveau va de 0 à {} pour {}",
+                                max,
+                                crate::item::enchant::enchant_name(id)
+                            ),
+                        )
+                    }
                 };
                 let mut done = 0;
                 let mut refused: Option<String> = None;
@@ -3652,25 +5328,51 @@ impl Server {
                             let before = crate::item::banner::enchants_of(stack);
                             // Les règles du jeu : l'enchantement doit aller sur cet objet, et ne pas
                             // en exclure un qu'il porte déjà (les objets de plugins acceptent tout)
-                            let full = items.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|def| def.name.clone()).unwrap_or_default();
+                            let full = items
+                                .as_ref()
+                                .and_then(|d| d.item_by_id(stack.id))
+                                .map(|def| def.name.clone())
+                                .unwrap_or_default();
                             let short = full.trim_start_matches("minecraft:");
-                            let vanilla = full.starts_with("minecraft:") && self.cfg.vanilla.enchant_rules;
-                            let clash = before.list().into_iter().map(|(other, _)| other).find(|&other| crate::item::enchant::conflict(id, other));
+                            let vanilla =
+                                full.starts_with("minecraft:") && self.cfg.vanilla.enchant_rules;
+                            let clash = before
+                                .list()
+                                .into_iter()
+                                .map(|(other, _)| other)
+                                .find(|&other| crate::item::enchant::conflict(id, other));
                             if stack.is_empty() {
                                 refused = Some("§cIl ne tient rien en main".into());
                             } else if crate::item::banner::is_banner(stack.id) {
                                 refused = Some("§cUne bannière ne s'enchante pas".into());
-                            } else if level > 0 && vanilla && !crate::item::enchant::fits(id, short) {
-                                refused = Some(format!("§c{} ne va pas sur {}", crate::item::enchant::enchant_name(id), short));
+                            } else if level > 0 && vanilla && !crate::item::enchant::fits(id, short)
+                            {
+                                refused = Some(format!(
+                                    "§c{} ne va pas sur {}",
+                                    crate::item::enchant::enchant_name(id),
+                                    short
+                                ));
                             } else if let Some(other) = clash.filter(|_| level > 0) {
-                                refused = Some(format!("§c{} ne va pas avec {}, déjà sur l'objet", crate::item::enchant::enchant_name(id), crate::item::enchant::enchant_name(other)));
-                            } else if level > 0 && before.level(id) == 0 && before.list().len() >= 5 {
+                                refused = Some(format!(
+                                    "§c{} ne va pas avec {}, déjà sur l'objet",
+                                    crate::item::enchant::enchant_name(id),
+                                    crate::item::enchant::enchant_name(other)
+                                ));
+                            } else if level > 0 && before.level(id) == 0 && before.list().len() >= 5
+                            {
                                 refused = Some("§cCet objet porte déjà cinq enchantements".into());
                             } else {
-                                *stack = crate::item::banner::with_enchants(*stack, before.with(id, level));
+                                *stack = crate::item::banner::with_enchants(
+                                    *stack,
+                                    before.with(id, level),
+                                );
                                 // (un bouclier décoré ne garde que solidité, raccommodage et disparition)
                                 if crate::item::banner::enchants_of(stack).level(id) != level {
-                                    refused = Some(format!("§c{} ne va pas sur {}", crate::item::enchant::enchant_name(id), short));
+                                    refused = Some(format!(
+                                        "§c{} ne va pas sur {}",
+                                        crate::item::enchant::enchant_name(id),
+                                        short
+                                    ));
                                 }
                             }
                             c.inv_touched |= *stack != whole;
@@ -3687,8 +5389,75 @@ impl Server {
                 let name = crate::item::enchant::enchant_name(id);
                 self.reply(sender, &if done == 0 { refused.unwrap_or_else(|| "§cRien n'a changé : l'objet porte déjà cet enchantement à ce niveau".to_string()) } else { format!("{} {} sur l'objet tenu par {} joueur(s)", name, level, done) });
             }
+            "unbreakable" => {
+                // L'objet tenu en main ne s'use plus (false : il s'use de nouveau)
+                let targets = if args.is_empty() {
+                    Vec::new()
+                } else {
+                    self.targets(sender, arg(0))
+                };
+                if targets.is_empty() {
+                    return self.reply(
+                        sender,
+                        if args.is_empty() {
+                            "§cUsage : /unbreakable <joueur> [true|false]"
+                        } else {
+                            NO_TARGET
+                        },
+                    );
+                }
+                let on = match args.get(1).map(|w| w.to_lowercase()) {
+                    None => true,
+                    Some(w) if w == "true" || w == "1" || w == "on" => true,
+                    Some(w) if w == "false" || w == "0" || w == "off" => false,
+                    Some(_) => {
+                        return self.reply(sender, "§cUsage : /unbreakable <joueur> [true|false]")
+                    }
+                };
+                let mut done = 0;
+                for addr in targets {
+                    let changed = match self.clients.get_mut(&addr) {
+                        Some(c) => {
+                            let slot = (c.inv.selected as usize).min(8);
+                            let stack = &mut c.inv.main.slots[slot];
+                            if stack.is_empty() {
+                                false
+                            } else {
+                                let label = crate::item::label::with_unbreakable(stack.label, on);
+                                let changed = label != stack.label;
+                                stack.label = label;
+                                c.inv_touched |= changed;
+                                changed
+                            }
+                        }
+                        None => false,
+                    };
+                    if changed {
+                        done += 1;
+                        self.send_inventory(&addr);
+                        self.show_held(&addr);
+                    }
+                }
+                let what = if on {
+                    "incassable"
+                } else {
+                    "de nouveau cassable"
+                };
+                self.reply(
+                    sender,
+                    &if done == 0 {
+                        "§cRien n'a changé (main vide, ou objet déjà dans cet état)".to_string()
+                    } else {
+                        format!("Objet tenu rendu {} pour {} joueur(s)", what, done)
+                    },
+                );
+            }
             "effect" => {
-                let targets = if args.is_empty() { Vec::new() } else { self.targets(sender, arg(0)) };
+                let targets = if args.is_empty() {
+                    Vec::new()
+                } else {
+                    self.targets(sender, arg(0))
+                };
                 if targets.is_empty() {
                     return self.reply(sender, if args.is_empty() { "§cUsage : /effect <joueur> <effet|clear> [secondes] [niveau] [true : sans particules]" } else { NO_TARGET });
                 }
@@ -3698,7 +5467,12 @@ impl Server {
                     let only = match args.get(2) {
                         Some(w) => match effects::effect_id(w) {
                             Some(id) => Some(id),
-                            None => return self.reply(sender, &format!("§cEffet inconnu : {}", crate::log::clean(w, 64))),
+                            None => {
+                                return self.reply(
+                                    sender,
+                                    &format!("§cEffet inconnu : {}", crate::log::clean(w, 64)),
+                                )
+                            }
                         },
                         None => None,
                     };
@@ -3716,31 +5490,59 @@ impl Server {
                     Some(w) => w.parse::<i64>().ok().filter(|n| (0..=max).contains(n)),
                     None => Some(default),
                 };
-                let (Some(seconds), Some(level)) = (number(2, 30, 1_000_000), number(3, 0, 255)) else {
-                    return self.reply(sender, "§cLes secondes vont de 0 à 1000000 et le niveau de 0 à 255");
+                let (Some(seconds), Some(level)) = (number(2, 30, 1_000_000), number(3, 0, 255))
+                else {
+                    return self.reply(
+                        sender,
+                        "§cLes secondes vont de 0 à 1000000 et le niveau de 0 à 255",
+                    );
                 };
-                let hidden = args.get(4).map(|w| w.eq_ignore_ascii_case("true")).unwrap_or(false);
+                let hidden = args
+                    .get(4)
+                    .map(|w| w.eq_ignore_ascii_case("true"))
+                    .unwrap_or(false);
                 for t in targets {
                     let name = self.name_at(&t);
                     if seconds == 0 {
                         // (zéro seconde : l'effet est retiré, comme dans le jeu)
                         self.clear_effects(&t, Some(effect));
-                        self.reply(sender, &format!("Effet {} retiré à {}", effects::effect_name(effect), name));
+                        self.reply(
+                            sender,
+                            &format!("Effet {} retiré à {}", effects::effect_name(effect), name),
+                        );
                     } else {
                         self.give_effect(&t, effect, level as i32, seconds as u64 * 20, !hidden);
-                        self.reply(sender, &format!("Effet {} (niveau {}) donné à {} pour {} s", effects::effect_name(effect), level + 1, name, seconds));
+                        self.reply(
+                            sender,
+                            &format!(
+                                "Effet {} (niveau {}) donné à {} pour {} s",
+                                effects::effect_name(effect),
+                                level + 1,
+                                name,
+                                seconds
+                            ),
+                        );
                     }
                 }
             }
             "clear" => {
-                let targets = if args.is_empty() { sender.into_iter().collect() } else { self.targets(sender, arg(0)) };
+                let targets = if args.is_empty() {
+                    sender.into_iter().collect()
+                } else {
+                    self.targets(sender, arg(0))
+                };
                 if targets.is_empty() {
                     return self.reply(sender, NO_TARGET);
                 }
                 let only = match args.get(1) {
                     Some(item) => match self.item_id(&item.to_lowercase()) {
                         Some(id) => Some(id),
-                        None => return self.reply(sender, &format!("§cObjet inconnu : {}", crate::log::clean(item, 64))),
+                        None => {
+                            return self.reply(
+                                sender,
+                                &format!("§cObjet inconnu : {}", crate::log::clean(item, 64)),
+                            )
+                        }
                     },
                     None => None,
                 };
@@ -3748,7 +5550,14 @@ impl Server {
                     let mut removed = 0u32;
                     if let Some(c) = self.clients.get_mut(&t) {
                         c.inv_touched = true;
-                        for slot in c.inv.main.slots.iter_mut().chain(c.inv.armor.slots.iter_mut()).chain(c.inv.offhand.slots.iter_mut()) {
+                        for slot in c
+                            .inv
+                            .main
+                            .slots
+                            .iter_mut()
+                            .chain(c.inv.armor.slots.iter_mut())
+                            .chain(c.inv.offhand.slots.iter_mut())
+                        {
                             if slot.count > 0 && only.map(|id| id == slot.id).unwrap_or(true) {
                                 removed += slot.count as u32;
                                 *slot = crate::item::ItemStack::default();
@@ -3757,7 +5566,13 @@ impl Server {
                     }
                     self.send_inventory(&t);
                     let name = self.name_at(&t);
-                    self.reply(sender, &format!("Inventaire de {} vidé : {} objet(s) retiré(s)", name, removed));
+                    self.reply(
+                        sender,
+                        &format!(
+                            "Inventaire de {} vidé : {} objet(s) retiré(s)",
+                            name, removed
+                        ),
+                    );
                 }
             }
             "setblock" | "fill" => {
@@ -3774,20 +5589,33 @@ impl Server {
                 } else {
                     from
                 };
-                let block = match parse_pattern(self.data.as_deref(), arg(if fill { 6 } else { 3 })) {
+                let block = match parse_pattern(self.data.as_deref(), arg(if fill { 6 } else { 3 }))
+                {
                     Ok(b) if b.len() == 1 => b[0],
                     Ok(_) => return usage(self),
                     Err(e) => return self.reply(sender, &format!("§c{}", e)),
                 };
-                let cell = |p: (f32, f32, f32)| (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32);
+                let cell = |p: (f32, f32, f32)| {
+                    (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32)
+                };
                 let (a, b) = (cell(from), cell(to));
-                let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1), a.2.min(b.2)), (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2)));
+                let (lo, hi) = (
+                    (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2)),
+                    (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2)),
+                );
                 if lo.1 < -64 || hi.1 > 319 {
-                    return self.reply(sender, "§cImpossible de placer des blocs en dehors du monde");
+                    return self.reply(
+                        sender,
+                        "§cImpossible de placer des blocs en dehors du monde",
+                    );
                 }
-                let volume = (hi.0 - lo.0 + 1) as i64 * (hi.1 - lo.1 + 1) as i64 * (hi.2 - lo.2 + 1) as i64;
+                let volume =
+                    (hi.0 - lo.0 + 1) as i64 * (hi.1 - lo.1 + 1) as i64 * (hi.2 - lo.2 + 1) as i64;
                 if volume > 32768 {
-                    return self.reply(sender, &format!("§cTrop de blocs dans la zone indiquée ({} > 32768)", volume));
+                    return self.reply(
+                        sender,
+                        &format!("§cTrop de blocs dans la zone indiquée ({} > 32768)", volume),
+                    );
                 }
                 let mut changed: Vec<((i32, i32, i32), u32)> = Vec::new();
                 let mut chunks: Vec<(i32, i32)> = Vec::new();
@@ -3804,7 +5632,11 @@ impl Server {
                     }
                 }
                 let count = changed.len();
-                let outcome = Outcome { changed: count, blocks: if count <= 512 { changed } else { Vec::new() }, chunks };
+                let outcome = Outcome {
+                    changed: count,
+                    blocks: if count <= 512 { changed } else { Vec::new() },
+                    chunks,
+                };
                 if count > 0 {
                     self.refresh_after_edit(&outcome);
                 }
@@ -3815,38 +5647,131 @@ impl Server {
                 }
             }
             "gamerule" => {
-                // Les règles enregistrées avec le monde (level.dat), comme dans le jeu
-                let rule = arg(0).to_ascii_lowercase();
-                let current = match rule.as_str() {
-                    "dodaylightcycle" => self.time_frozen.is_none(),
-                    "doweathercycle" => self.do_weather,
-                    "" => return self.reply(sender, &format!("dodaylightcycle = {}, doweathercycle = {}", self.time_frozen.is_none(), self.do_weather)),
-                    _ => return self.reply(sender, "§cRègles de ce monde : dodaylightcycle, doweathercycle (les autres mécaniques se règlent dans basalt.yml, section gameplay)"),
+                // Toutes les règles que le serveur connaît, sous leur nom du jeu. L'heure et la
+                // météo valent pour ce monde (enregistrées avec lui, dans level.dat) ; les
+                // autres pour tout le serveur (enregistrées dans basalt.yml, section gameplay)
+                let realm = self.realm.clone();
+                let rules: Vec<(String, LVal)> = self
+                    .plugin_games()
+                    .iter()
+                    .find(|(w, _)| *w == realm)
+                    .map(|(_, g)| g.rules.clone())
+                    .unwrap_or_default();
+                let shown = |v: &LVal| match v {
+                    LVal::Bool(b) => b.to_string(),
+                    other => format!("{:?}", other),
+                };
+                if arg(0).is_empty() {
+                    let list: Vec<String> = rules
+                        .iter()
+                        .map(|(k, v)| format!("{} = {}", k, shown(v)))
+                        .collect();
+                    return self.reply(sender, &format!("Règles : {}", list.join(", ")));
+                }
+                let Some(rule) = plugin_world::rule_name(arg(0)) else {
+                    let names: Vec<&str> = rules.iter().map(|(k, _)| k.as_str()).collect();
+                    return self.reply(
+                        sender,
+                        &format!("§cRègle inconnue. Règles : {}", names.join(", ")),
+                    );
                 };
                 let value = match args.get(1).map(|w| w.to_ascii_lowercase()) {
-                    None => return self.reply(sender, &format!("{} = {}", rule, current)),
+                    None => {
+                        let current = rules
+                            .iter()
+                            .find(|(k, _)| *k == rule)
+                            .map(|(_, v)| shown(v))
+                            .unwrap_or_default();
+                        return self.reply(sender, &format!("{} = {}", rule, current));
+                    }
                     Some(w) if w == "true" || w == "false" => w == "true",
                     Some(_) => return self.reply(sender, "§cLa valeur est true ou false"),
                 };
-                if rule == "dodaylightcycle" {
-                    self.set_daylight_cycle(value);
-                } else {
-                    self.do_weather = value;
+                let text = value.to_string();
+                self.plugin_game_action("gamerule", &format!("rule:{}", rule), &text);
+                // Gardée au redémarrage
+                let keys: Vec<String> = match rule.as_str() {
+                    "doDaylightCycle" | "doWeatherCycle" => Vec::new(),
+                    "keepInventory" => vec!["gameplay.keep-inventory".into()],
+                    "mobGriefing" => vec!["gameplay.mob-griefing".into()],
+                    "doFireTick" => vec!["gameplay.fire-spreads".into()],
+                    "doMobSpawning" => vec![
+                        "gameplay.spawn-animals".into(),
+                        "gameplay.spawn-monsters".into(),
+                    ],
+                    other => vec![format!(
+                        "gameplay.{}",
+                        plugin_world::RULES
+                            .iter()
+                            .find(|(v, _)| *v == other)
+                            .map(|(_, k)| *k)
+                            .unwrap_or(other)
+                    )],
+                };
+                for key in keys {
+                    if let Err(e) = self.cfg.store(&key, &text) {
+                        warn!("Règle non enregistrée dans basalt.yml : {}", e);
+                    }
                 }
-                self.world.dirty = true;
-                self.reply(sender, &format!("Règle {} mise à jour : {}", rule, value));
+                let scope = if matches!(rule.as_str(), "doDaylightCycle" | "doWeatherCycle") {
+                    "ce monde"
+                } else {
+                    "tout le serveur"
+                };
+                self.reply(
+                    sender,
+                    &format!("Règle {} mise à jour : {} ({})", rule, value, scope),
+                );
+            }
+            "difficulty" => {
+                // Sans argument : la difficulté actuelle
+                if arg(0).is_empty() {
+                    let d = self.cfg.difficulty;
+                    return self.reply(
+                        sender,
+                        &format!("Difficulté : {} ({})", d.label(), d.name()),
+                    );
+                }
+                let Some(d) = Difficulty::parse(arg(0)) else {
+                    return self.reply(
+                        sender,
+                        "§cDifficulté inconnue : peaceful, easy, normal ou hard (ou 0 à 3)",
+                    );
+                };
+                self.set_difficulty(d);
+                self.reply(
+                    sender,
+                    &format!("Difficulté réglée sur {} ({})", d.label(), d.name()),
+                );
             }
             "weather" => {
                 if arg(0) == "query" {
                     let left = self.weather.until.saturating_sub(self.tick) / 20;
-                    return self.reply(sender, &format!("Météo : {} (encore {} s{})", self.weather.sky.name(), left, if self.cfg.weather_cycle { "" } else { ", cycle naturel arrêté" }));
+                    return self.reply(
+                        sender,
+                        &format!(
+                            "Météo : {} (encore {} s{})",
+                            self.weather.sky.name(),
+                            left,
+                            if self.cfg.weather_cycle {
+                                ""
+                            } else {
+                                ", cycle naturel arrêté"
+                            }
+                        ),
+                    );
                 }
-                let Some(sky) = weather::Sky::parse(arg(0)) else { return usage(self) };
+                let Some(sky) = weather::Sky::parse(arg(0)) else {
+                    return usage(self);
+                };
                 // (durée en secondes, comme dans le jeu ; sans durée, une durée naturelle)
                 let span = match args.get(1).map(|w| w.parse::<u64>()) {
                     None => None,
                     Some(Ok(seconds)) if (1..=1_000_000).contains(&seconds) => Some(seconds * 20),
-                    _ => return self.reply(sender, "§cLa durée se donne en secondes, de 1 à 1 000 000"),
+                    _ => {
+                        return self
+                            .reply(sender, "§cLa durée se donne en secondes, de 1 à 1 000 000")
+                    }
                 };
                 self.set_weather(sky, span);
                 self.reply(sender, &format!("Météo : {}", sky.name()));
@@ -3854,9 +5779,18 @@ impl Server {
             "time" => {
                 let now = self.world_time();
                 let wanted = match (arg(0), args.get(1)) {
-                    ("query", _) => return self.reply(sender, &format!("L'heure du jour est {}", now.rem_euclid(24000))),
+                    ("query", _) => {
+                        return self.reply(
+                            sender,
+                            &format!("L'heure du jour est {}", now.rem_euclid(24000)),
+                        )
+                    }
                     ("set", Some(w)) => crate::command::time_of(w),
-                    ("add", Some(w)) => w.parse::<i64>().ok().filter(|n| (0..=i32::MAX as i64).contains(n)).map(|n| now + n),
+                    ("add", Some(w)) => w
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|n| (0..=i32::MAX as i64).contains(n))
+                        .map(|n| now + n),
                     _ => None,
                 };
                 match wanted {
@@ -3870,20 +5804,34 @@ impl Server {
             }
             "tp" | "teleport" => {
                 // Formes : <position> | <joueur> | <victime> <position> | <victime> <joueur>
-                let (victims, destination) = if let Some(p) = crate::command::position(args, 0, here) {
-                    (sender.into_iter().collect::<Vec<_>>(), Some(p))
-                } else if args.len() == 1 {
-                    let to = self.targets(sender, arg(0)).first().and_then(|a| self.clients.get(a)).map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
-                    (sender.into_iter().collect(), to)
-                } else if args.len() >= 4 {
-                    (self.targets(sender, arg(0)), crate::command::position(args, 1, here))
-                } else if args.len() == 2 {
-                    // Un joueur (ou plusieurs : @a) auprès d'un autre
-                    let to = self.targets(sender, arg(1)).first().and_then(|a| self.clients.get(a)).map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
-                    (self.targets(sender, arg(0)), to)
-                } else {
-                    return usage(self);
-                };
+                // (vers un joueur : le message le nomme, plutôt que sa position)
+                let mut toward: Option<String> = None;
+                let (victims, destination) =
+                    if let Some(p) = crate::command::position(args, 0, here) {
+                        (sender.into_iter().collect::<Vec<_>>(), Some(p))
+                    } else if args.len() == 1 {
+                        let target = self.targets(sender, arg(0)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
+                            .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
+                        (sender.into_iter().collect(), to)
+                    } else if args.len() >= 4 {
+                        (
+                            self.targets(sender, arg(0)),
+                            crate::command::position(args, 1, here),
+                        )
+                    } else if args.len() == 2 {
+                        // Un joueur (ou plusieurs : @a) auprès d'un autre
+                        let target = self.targets(sender, arg(1)).first().copied();
+                        toward = target.map(|a| self.name_at(&a));
+                        let to = target
+                            .and_then(|a| self.clients.get(&a))
+                            .map(|c| (c.pos.0, c.pos.1 - 1.62, c.pos.2));
+                        (self.targets(sender, arg(0)), to)
+                    } else {
+                        return usage(self);
+                    };
                 let destination = match destination {
                     Some(d) => d,
                     None => return self.reply(sender, NO_TARGET),
@@ -3894,7 +5842,14 @@ impl Server {
                 for v in victims {
                     let name = self.name_at(&v);
                     self.teleport(&v, (destination.0, destination.1 + 1.62, destination.2));
-                    self.reply(sender, &format!("{} téléporté en {:.2}, {:.2}, {:.2}", name, destination.0, destination.1, destination.2));
+                    let text = match &toward {
+                        Some(to) => format!("{} téléporté vers {}", name, to),
+                        None => format!(
+                            "{} téléporté en {:.2}, {:.2}, {:.2}",
+                            name, destination.0, destination.1, destination.2
+                        ),
+                    };
+                    self.reply(sender, &text);
                 }
             }
             "summon" => {
@@ -3902,17 +5857,37 @@ impl Server {
                 if args.is_empty() {
                     return usage(self);
                 }
-                let pos = if args.len() >= 4 { crate::command::position(args, 1, here) } else { Some(here) };
+                let pos = if args.len() >= 4 {
+                    crate::command::position(args, 1, here)
+                } else {
+                    Some(here)
+                };
                 let Some(pos) = pos else { return usage(self) };
-                let baby = args.iter().skip(1).any(|a| a == "minecraft:entity_born" || a == "entity_born");
-                let tamed = args.iter().skip(1).any(|a| a == "minecraft:on_tame" || a == "on_tame");
+                let baby = args
+                    .iter()
+                    .skip(1)
+                    .any(|a| a == "minecraft:entity_born" || a == "entity_born");
+                let tamed = args
+                    .iter()
+                    .skip(1)
+                    .any(|a| a == "minecraft:on_tame" || a == "on_tame");
                 // (la foudre n'est pas une créature : elle tombe, et c'est tout)
                 if arg(0).trim_start_matches("minecraft:") == "lightning_bolt" {
-                    self.strike((pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32));
+                    self.strike((
+                        pos.0.floor() as i32,
+                        pos.1.floor() as i32,
+                        pos.2.floor() as i32,
+                    ));
                     return self.reply(sender, "Objet invoqué : lightning_bolt");
                 }
                 match self.summon_mob(arg(0), pos, baby, tamed) {
-                    Ok(()) => self.reply(sender, &format!("Objet invoqué : {}", arg(0).trim_start_matches("minecraft:"))),
+                    Ok(()) => self.reply(
+                        sender,
+                        &format!(
+                            "Objet invoqué : {}",
+                            arg(0).trim_start_matches("minecraft:")
+                        ),
+                    ),
                     Err(e) => self.reply(sender, &format!("§c{}", e)),
                 }
             }
@@ -3923,8 +5898,79 @@ impl Server {
                 if name.is_empty() || (mode != "structure" && mode != "biome") {
                     return usage(self);
                 }
+                // L'End : ses cités
+                if let Some(end) = self.world.generator().end() {
+                    if mode != "structure" || name.trim_start_matches("minecraft:") != "end_city" {
+                        return self.reply(sender, "§cDans l'End, seule la recherche des cités est possible : /locate structure end_city");
+                    }
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match end.locate_city(x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2))
+                                .sqrt()
+                                .round();
+                            format!("La cité de l'End la plus proche se trouve en {}, {}, {} (à {} blocs)", px, py, pz, d)
+                        }
+                        None => "§cAucune cité de l'End dans un rayon de 12 000 blocs".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
+                // Le Nether : ses forteresses et ses bastions
+                let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+                let nether_kind = match short.as_str() {
+                    "fortress" | "nether_fortress" => Some(true),
+                    "bastion_remnant" | "bastion" => Some(false),
+                    _ => None,
+                };
+                if let Some(nether) = self.world.generator().nether().filter(|_| {
+                    mode == "structure"
+                        && matches!(short.as_str(), "ruined_portal" | "ruined_portal_nether")
+                }) {
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match nether.locate_portal(x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2))
+                                .sqrt()
+                                .round();
+                            format!("Le portail en ruine le plus proche se trouve en {}, {}, {} (à {} blocs)", px, py, pz, d)
+                        }
+                        None => "§cAucun portail en ruine à proximité".to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
+                if let Some(nether) = self.world.generator().nether() {
+                    let Some(fortress) = nether_kind.filter(|_| mode == "structure") else {
+                        return self.reply(sender, "§cAu Nether, seuls les forteresses, les bastions et les portails en ruine se cherchent : /locate structure fortress | bastion_remnant | ruined_portal");
+                    };
+                    let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
+                    let answer = match nether.locate(fortress, x, z) {
+                        Some((px, py, pz)) => {
+                            let d = (((px - x) as f64).powi(2) + ((pz - z) as f64).powi(2))
+                                .sqrt()
+                                .round();
+                            let what = if fortress {
+                                "La forteresse la plus proche se trouve"
+                            } else {
+                                "Le vestige de bastion le plus proche se trouve"
+                            };
+                            format!("{} en {}, {}, {} (à {} blocs)", what, px, py, pz, d)
+                        }
+                        None => "§cAucune structure de ce type dans un rayon de 10 000 blocs"
+                            .to_string(),
+                    };
+                    return self.reply(sender, &answer);
+                }
+                if nether_kind.is_some() && mode == "structure" {
+                    return self.reply(
+                        sender,
+                        "§cLes forteresses et les bastions se cherchent depuis le Nether",
+                    );
+                }
                 if self.world.generator().vanilla().is_none() {
-                    return self.reply(sender, "§cCe monde n'a ni structures ni biomes du jeu (terrain plat ou de plugin)");
+                    return self.reply(
+                        sender,
+                        "§cCe monde n'a ni structures ni biomes du jeu (terrain plat ou de plugin)",
+                    );
                 }
                 enum Wanted {
                     Structure(Target),
@@ -3933,14 +5979,31 @@ impl Server {
                 let wanted = if mode == "structure" {
                     match Target::parse(&name) {
                         Some(t) => Wanted::Structure(t),
-                        None if st::NOT_GENERATED.contains(&name.trim_start_matches("minecraft:")) => {
-                            return self.reply(sender, &format!("§cBasalt ne génère pas encore cette structure : {}", name));
+                        None if name.trim_start_matches("minecraft:") == "end_city" => {
+                            return self
+                                .reply(sender, "§cLes cités de l'End se cherchent depuis l'End");
                         }
-                        None => return self.reply(sender, &format!("§cStructure inconnue : {}", name)),
+                        None if st::NOT_GENERATED
+                            .contains(&name.trim_start_matches("minecraft:")) =>
+                        {
+                            return self.reply(
+                                sender,
+                                &format!(
+                                    "§cBasalt ne génère pas encore cette structure : {}",
+                                    name
+                                ),
+                            );
+                        }
+                        None => {
+                            return self.reply(sender, &format!("§cStructure inconnue : {}", name))
+                        }
                     }
                 } else {
                     let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
-                    match crate::world::vanilla::B::ALL.iter().find(|b| b.name() == short) {
+                    match crate::world::vanilla::B::ALL
+                        .iter()
+                        .find(|b| b.name() == short)
+                    {
                         Some(b) => Wanted::Biome(*b),
                         None => return self.reply(sender, &format!("§cBiome inconnu : {}", name)),
                     }
@@ -3948,10 +6011,17 @@ impl Server {
                 // La recherche peut parcourir des milliers de positions : sur un fil à part,
                 // le résultat arrive quelques instants plus tard
                 if self.locate_busy.load(Ordering::Relaxed) >= 4 {
-                    return self.reply(sender, "§cTrop de recherches en cours, réessayez dans un instant");
+                    return self.reply(
+                        sender,
+                        "§cTrop de recherches en cours, réessayez dans un instant",
+                    );
                 }
                 self.locate_busy.fetch_add(1, Ordering::Relaxed);
-                let (view, tx, busy) = (self.world.view(), self.locate_tx.clone(), self.locate_busy.clone());
+                let (view, tx, busy) = (
+                    self.world.view(),
+                    self.locate_tx.clone(),
+                    self.locate_busy.clone(),
+                );
                 let (x, z) = (here.0.floor() as i32, here.2.floor() as i32);
                 let spawned = std::thread::Builder::new().name("locate".into()).spawn(move || {
                     crate::utils::lower_thread_priority();
@@ -3981,7 +6051,11 @@ impl Server {
                 }
             }
             "kill" => {
-                let targets = if args.is_empty() { sender.into_iter().collect() } else { self.targets(sender, arg(0)) };
+                let targets = if args.is_empty() {
+                    sender.into_iter().collect()
+                } else {
+                    self.targets(sender, arg(0))
+                };
                 if targets.is_empty() {
                     return self.reply(sender, NO_TARGET);
                 }
@@ -4003,11 +6077,16 @@ impl Server {
                 let done = match self.clients.get_mut(&addr) {
                     Some(c) if !c.inv.held().is_empty() => {
                         let held = c.inv.held();
-                        let (old_name, old_lore) = crate::item::label::get(held.label).unwrap_or_default();
+                        let (old_name, old_lore) =
+                            crate::item::label::get(held.label).unwrap_or_default();
                         let label = if command == "itemname" {
                             crate::item::label::intern(&text, &old_lore)
                         } else {
-                            let lines: Vec<String> = text.split('|').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+                            let lines: Vec<String> = text
+                                .split('|')
+                                .map(|l| l.trim().to_string())
+                                .filter(|l| !l.is_empty())
+                                .collect();
                             crate::item::label::intern(&old_name, &lines)
                         };
                         let slot = (c.inv.selected as usize).min(8);
@@ -4021,17 +6100,32 @@ impl Server {
                     return self.reply(sender, "§cPrenez d'abord un objet en main.");
                 }
                 self.send_inventory(&addr);
-                self.reply(sender, if command == "itemname" { "Nom de l'objet changé." } else { "Description de l'objet changée." });
+                self.reply(
+                    sender,
+                    if command == "itemname" {
+                        "Nom de l'objet changé."
+                    } else {
+                        "Description de l'objet changée."
+                    },
+                );
             }
             "xp" => {
                 // « /xp 30 » : des points ; « /xp 5L » : des niveaux (« -3L » en retire)
                 let word = arg(0).to_ascii_lowercase();
                 let levels = word.ends_with('l');
-                let amount: Option<i32> = word.trim_end_matches('l').parse().ok().filter(|n: &i32| n.abs() <= 1_000_000);
+                let amount: Option<i32> = word
+                    .trim_end_matches('l')
+                    .parse()
+                    .ok()
+                    .filter(|n: &i32| n.abs() <= 1_000_000);
                 let Some(amount) = amount.filter(|n| levels || *n >= 0) else {
                     return self.reply(sender, "§cUsage : /xp <points> [joueur] ou /xp <niveaux>L [joueur] (-3L retire trois niveaux)");
                 };
-                let targets = if args.len() < 2 { sender.into_iter().collect() } else { self.targets(sender, arg(1)) };
+                let targets = if args.len() < 2 {
+                    sender.into_iter().collect()
+                } else {
+                    self.targets(sender, arg(1))
+                };
                 if targets.is_empty() {
                     return self.reply(sender, NO_TARGET);
                 }
@@ -4040,16 +6134,41 @@ impl Server {
                     self.command_xp(&t, amount, levels);
                     // (le tintement de l'expérience reçue)
                     if amount > 0 {
-                        let at = self.clients.get(&t).map(|c| c.pos).unwrap_or((0.0, 0.0, 0.0));
-                        self.send(&t, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ORB, at, 0));
+                        let at = self
+                            .clients
+                            .get(&t)
+                            .map(|c| c.pos)
+                            .unwrap_or((0.0, 0.0, 0.0));
+                        self.send(
+                            &t,
+                            bedrock::ID_LEVEL_EVENT,
+                            &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_ORB, at, 0),
+                        );
                         if levels {
-                            self.send(&t, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_LEVELUP, at, 0x1000_0000, "", false, -1));
+                            self.send(
+                                &t,
+                                bedrock::ID_LEVEL_SOUND_EVENT,
+                                &bedrock::level_sound_with(
+                                    bedrock::SOUND_LEVELUP,
+                                    at,
+                                    0x1000_0000,
+                                    "",
+                                    false,
+                                    -1,
+                                ),
+                            );
                         }
                     }
                     if levels {
-                        self.reply(sender, &format!("{} niveau(x) d'expérience donné(s) à {}", amount, name));
+                        self.reply(
+                            sender,
+                            &format!("{} niveau(x) d'expérience donné(s) à {}", amount, name),
+                        );
                     } else {
-                        self.reply(sender, &format!("{} point(s) d'expérience donné(s) à {}", amount, name));
+                        self.reply(
+                            sender,
+                            &format!("{} point(s) d'expérience donné(s) à {}", amount, name),
+                        );
                     }
                 }
             }
@@ -4064,11 +6183,79 @@ impl Server {
                 let reason = crate::log::clean(&args[1..].join(" "), 128);
                 for t in targets {
                     let name = self.name_at(&t);
-                    let message = if reason.is_empty() { "Vous avez été expulsé du jeu".to_string() } else { format!("Vous avez été expulsé du jeu : {}", reason) };
+                    let message = if reason.is_empty() {
+                        "Vous avez été expulsé du jeu".to_string()
+                    } else {
+                        format!("Vous avez été expulsé du jeu : {}", reason)
+                    };
                     self.kick(&t, &message);
                     info!("{} expulsé par {}", name, who);
                     self.reply(sender, &format!("{} a été expulsé du jeu", name));
                 }
+            }
+            "transfer" => {
+                // /transfer <joueur> <adresse> [port]
+                if args.len() < 2 {
+                    return usage(self);
+                }
+                let port = args
+                    .get(2)
+                    .and_then(|p| p.parse::<i64>().ok())
+                    .unwrap_or(19132);
+                let targets = self.targets(sender, arg(0));
+                if targets.is_empty() {
+                    return self.reply(sender, NO_TARGET);
+                }
+                for t in targets {
+                    let name = self.name_at(&t);
+                    match self.transfer_player(&t, arg(1), port) {
+                        Ok(()) => {
+                            self.reply(sender, &format!("{} envoyé vers {}:{}", name, arg(1), port))
+                        }
+                        Err(e) => self.reply(sender, &format!("§c{}", e)),
+                    }
+                }
+            }
+            "setworldspawn" => {
+                // Sans coordonnées : là où se tient celui qui tape la commande (dans son monde)
+                let at = if args.len() >= 3 {
+                    let n = |i: usize| args[i].trim_start_matches('~').parse::<f32>().ok();
+                    match (n(0), n(1), n(2)) {
+                        (Some(x), Some(y), Some(z)) => {
+                            Some((x.floor() as i32, y.floor() as i32, z.floor() as i32))
+                        }
+                        _ => return usage(self),
+                    }
+                } else {
+                    sender.and_then(|a| self.clients.get(&a)).map(|c| {
+                        (
+                            c.pos.0.floor() as i32,
+                            (c.pos.1 - player_eye_height() + 0.01).floor() as i32,
+                            c.pos.2.floor() as i32,
+                        )
+                    })
+                };
+                let Some(at) = at else {
+                    return self.reply(
+                        sender,
+                        "§cDepuis la console, donnez les coordonnées : setworldspawn <x> <y> <z>",
+                    );
+                };
+                let answer = match self.set_world_spawn(at) {
+                    Ok(()) => format!(
+                        "Point d'apparition du monde « {} » : {} {} {}",
+                        self.realm, at.0, at.1, at.2
+                    ),
+                    Err(e) => format!("§c{}", e),
+                };
+                self.reply(sender, &answer);
+            }
+            "ban" | "ban-ip" | "pardon" | "unban" | "pardon-ip" | "unban-ip" | "banlist" => {
+                if command != "banlist" && args.is_empty() {
+                    return usage(self);
+                }
+                let answer = self.ban_command(&who, command, args);
+                self.reply(sender, &answer);
             }
             "op" | "deop" => {
                 if args.is_empty() {
@@ -4088,7 +6275,11 @@ impl Server {
                     self.reply(sender, &text);
                 }
                 if let (Some(t), true) = (self.addr_of(&name), grant != was) {
-                    let told = if grant { "Vous êtes maintenant opérateur" } else { "Vous n'êtes plus opérateur" };
+                    let told = if grant {
+                        "Vous êtes maintenant opérateur"
+                    } else {
+                        "Vous n'êtes plus opérateur"
+                    };
                     self.send(&t, bedrock::ID_TEXT, &bedrock::text_raw(told));
                 }
             }
@@ -4096,7 +6287,10 @@ impl Server {
                 let words: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
                 self.whitelist_command(&words);
                 if sender.is_some() {
-                    self.reply(sender, "Liste blanche mise à jour (détail dans la console du serveur)");
+                    self.reply(
+                        sender,
+                        "Liste blanche mise à jour (détail dans la console du serveur)",
+                    );
                 }
             }
             "status" => {
@@ -4117,24 +6311,67 @@ impl Server {
                     (d, h, m, _) => format!("{} j {} h {} min", d, h, m),
                 };
                 let rates = self.perf.rates;
-                let sessions = (self.local.len(), self.nether.as_ref().map(|n| n.len()).unwrap_or(0));
+                let sessions = (
+                    self.local.len(),
+                    self.nether.as_ref().map(|n| n.len()).unwrap_or(0),
+                );
                 let lines = vec![
                     "§2---- §fÉtat du serveur §2----".to_string(),
                     format!("§6En marche depuis : §f{}", uptime),
-                    format!("§6Charge : {}{:.1} ticks/s §7(objectif 20, pire retard {} ms)", color, tps, worst),
-                    format!("§6Joueurs : §f{}/{} §7({} sessions de test, {} NetherNet)", self.players().len(), self.cfg.max_players, sessions.0, sessions.1),
-                    format!("§6Réseau : §f{} Ko/s reçus, {} Ko/s envoyés §7({} et {} datagrammes/s)", rates.2 / 1024, rates.3 / 1024, rates.0, rates.1),
+                    format!(
+                        "§6Charge : {}{:.1} ticks/s §7(objectif 20, pire retard {} ms)",
+                        color, tps, worst
+                    ),
+                    format!(
+                        "§6Joueurs : §f{}/{} §7({} sessions de test, {} NetherNet)",
+                        self.players().len(),
+                        self.cfg.max_players,
+                        sessions.0,
+                        sessions.1
+                    ),
+                    format!(
+                        "§6Réseau : §f{} Ko/s reçus, {} Ko/s envoyés §7({} et {} datagrammes/s)",
+                        rates.2 / 1024,
+                        rates.3 / 1024,
+                        rates.0,
+                        rates.1
+                    ),
                     match (memory_mb(), self.cfg.max_memory_mb) {
                         (Some(mb), 0) => format!("§6Mémoire : §f{} Mo §7(sans limite)", mb),
-                        (Some(mb), limit) => format!("§6Mémoire : {}{} Mo §7(limite {} Mo, max-memory)", if mb > limit { "§c" } else { "§f" }, mb, limit),
+                        (Some(mb), limit) => format!(
+                            "§6Mémoire : {}{} Mo §7(limite {} Mo, max-memory)",
+                            if mb > limit { "§c" } else { "§f" },
+                            mb,
+                            limit
+                        ),
                         (None, _) => "§6Mémoire : §7non mesurée sur ce système".to_string(),
                     },
                     match thread_count() {
-                        Some(n) => format!("§6Fils d'exécution : §f{} §7({} cœurs sur cette machine)", n, std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1)),
-                        None => format!("§6Fils d'exécution : §7non mesurés sur ce système ({} cœurs)", std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1)),
+                        Some(n) => format!(
+                            "§6Fils d'exécution : §f{} §7({} cœurs sur cette machine)",
+                            n,
+                            std::thread::available_parallelism()
+                                .map(|c| c.get())
+                                .unwrap_or(1)
+                        ),
+                        None => format!(
+                            "§6Fils d'exécution : §7non mesurés sur ce système ({} cœurs)",
+                            std::thread::available_parallelism()
+                                .map(|c| c.get())
+                                .unwrap_or(1)
+                        ),
                     },
-                    format!("§6Monde : §f{} blocs modifiés, {} blocs à données (coffres, fours…)", self.world.edit_count(), self.world.tiles.len()),
-                    format!("§6Plugins : §f{} §7— vérification des logins : {} fil(s), {} en attente", self.plugins.catalog().plugins.len(), self.logins.threads, self.logins.pending),
+                    format!(
+                        "§6Monde : §f{} blocs modifiés, {} blocs à données (coffres, fours…)",
+                        self.world.edit_count(),
+                        self.world.tiles.len()
+                    ),
+                    format!(
+                        "§6Plugins : §f{} §7— vérification des logins : {} fil(s), {} en attente",
+                        self.plugins.catalog().plugins.len(),
+                        self.logins.threads,
+                        self.logins.pending
+                    ),
                 ];
                 for line in lines {
                     self.reply(sender, &line);
@@ -4154,7 +6391,11 @@ impl Server {
                         self.cfg.min_protocol,
                         self.cfg.max_protocol
                     ),
-                    format!("§fSystème : §a{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                    format!(
+                        "§fSystème : §a{} {}",
+                        std::env::consts::OS,
+                        std::env::consts::ARCH
+                    ),
                 ];
                 for line in lines {
                     self.reply(sender, &line);
@@ -4192,27 +6433,77 @@ impl Server {
                 }
                 "report" | "paste" => {
                     let header = vec![
-                        format!("Basalt {}{}", crate::VERSION, crate::BUILD.map(|b| format!(" ({})", b)).unwrap_or_default()),
-                        format!("Système : {} {} — mémoire : {}", std::env::consts::OS, std::env::consts::ARCH, memory_mb().map(|m| format!("{} Mo", m)).unwrap_or_else(|| "non mesurée".into())),
-                        format!("Joueurs : {}/{} — plugins : {} — blocs modifiés : {}", self.players().len(), self.cfg.max_players, self.plugins.catalog().plugins.len(), self.world.edit_count()),
-                        format!("Mesures {}", if timings::is_enabled() { "en cours" } else { "arrêtées" }),
+                        format!(
+                            "Basalt {}{}",
+                            crate::VERSION,
+                            crate::BUILD
+                                .map(|b| format!(" ({})", b))
+                                .unwrap_or_default()
+                        ),
+                        format!(
+                            "Système : {} {} — mémoire : {}",
+                            std::env::consts::OS,
+                            std::env::consts::ARCH,
+                            memory_mb()
+                                .map(|m| format!("{} Mo", m))
+                                .unwrap_or_else(|| "non mesurée".into())
+                        ),
+                        format!(
+                            "Joueurs : {}/{} — plugins : {} — blocs modifiés : {}",
+                            self.players().len(),
+                            self.cfg.max_players,
+                            self.plugins.catalog().plugins.len(),
+                            self.world.edit_count()
+                        ),
+                        format!(
+                            "Mesures {}",
+                            if timings::is_enabled() {
+                                "en cours"
+                            } else {
+                                "arrêtées"
+                            }
+                        ),
                         {
-                            let mut causes: Vec<(&&'static str, &u64)> = self.leaves.iter().collect();
+                            let mut causes: Vec<(&&'static str, &u64)> =
+                                self.leaves.iter().collect();
                             causes.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-                            let list: Vec<String> = causes.iter().map(|(why, n)| format!("{} × {}", n, why)).collect();
-                            format!("Départs depuis le démarrage : {}", if list.is_empty() { "aucun".to_string() } else { list.join(" ; ") })
+                            let list: Vec<String> = causes
+                                .iter()
+                                .map(|(why, n)| format!("{} × {}", n, why))
+                                .collect();
+                            format!(
+                                "Départs depuis le démarrage : {}",
+                                if list.is_empty() {
+                                    "aucun".to_string()
+                                } else {
+                                    list.join(" ; ")
+                                }
+                            )
                         },
                         {
                             // Les jeux qui ne suivent plus : le serveur leur envoie moins
-                            let (late, heavy) = (self.slow.len(), self.slow.values().filter(|n| **n >= SLOW_HEAVY).count());
-                            let (total, worst) = (self.slow.values().sum::<usize>(), self.slow.values().copied().max().unwrap_or(0));
+                            let (late, heavy) = (
+                                self.slow.len(),
+                                self.slow.values().filter(|n| **n >= SLOW_HEAVY).count(),
+                            );
+                            let (total, worst) = (
+                                self.slow.values().sum::<usize>(),
+                                self.slow.values().copied().max().unwrap_or(0),
+                            );
                             if late == 0 {
                                 "Joueurs en retard (données en attente d'envoi) : aucun".to_string()
                             } else {
                                 // (les dix pires, par leur nom)
-                                let mut who: Vec<(&SocketAddr, &usize)> = self.slow.iter().collect();
+                                let mut who: Vec<(&SocketAddr, &usize)> =
+                                    self.slow.iter().collect();
                                 who.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-                                let names: Vec<String> = who.iter().take(10).map(|(addr, n)| format!("{} {} Ko", self.name_at(addr), **n / 1024)).collect();
+                                let names: Vec<String> = who
+                                    .iter()
+                                    .take(10)
+                                    .map(|(addr, n)| {
+                                        format!("{} {} Ko", self.name_at(addr), **n / 1024)
+                                    })
+                                    .collect();
                                 format!(
                                     "Joueurs en retard (données en attente d'envoi) : {} dont {} très en retard — {} Ko en attente, {} Ko pour le pire\n  Les pires : {}",
                                     late,
@@ -4231,18 +6522,39 @@ impl Server {
                     let text = format!("{}{}", text, self.sent_report());
                     // Le rapport complet va dans un fichier ; l'essentiel est affiché tout de suite
                     let dir = self.cfg.root.join("timings");
-                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
                     let path = dir.join(format!("timings-{}.txt", stamp));
                     // Écrit sur le fil des écritures : le rapport peut être long
                     let target = path.clone();
                     crate::background::DISK.run(move || {
-                        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&target, text.as_bytes())) {
-                            warn!("Rapport de mesures non enregistré dans {} : {}", target.display(), e);
+                        if let Err(e) = std::fs::create_dir_all(&dir)
+                            .and_then(|_| std::fs::write(&target, text.as_bytes()))
+                        {
+                            warn!(
+                                "Rapport de mesures non enregistré dans {} : {}",
+                                target.display(),
+                                e
+                            );
                         }
                     });
-                    self.reply(sender, &format!("§2---- §fMesures sur {:.0} s §7({} ticks, {:.1} ticks/s) §2----", top.0, top.1, top.1 as f64 / top.0));
+                    self.reply(
+                        sender,
+                        &format!(
+                            "§2---- §fMesures sur {:.0} s §7({} ticks, {:.1} ticks/s) §2----",
+                            top.0,
+                            top.1,
+                            top.1 as f64 / top.0
+                        ),
+                    );
                     for line in top.2.iter().take(8) {
-                        let per_tick = if top.1 == 0 { 0.0 } else { line.total_ms / top.1 as f64 };
+                        let per_tick = if top.1 == 0 {
+                            0.0
+                        } else {
+                            line.total_ms / top.1 as f64
+                        };
                         let color = if per_tick >= 25.0 {
                             "§c"
                         } else if per_tick >= 5.0 {
@@ -4250,9 +6562,20 @@ impl Server {
                         } else {
                             "§a"
                         };
-                        self.reply(sender, &format!("{}{:>5.1} %§f  {} §7({:.2} ms par tick, pire {:.1} ms)", color, line.share, line.name, per_tick, line.worst_ms));
+                        self.reply(
+                            sender,
+                            &format!(
+                                "{}{:>5.1} %§f  {} §7({:.2} ms par tick, pire {:.1} ms)",
+                                color, line.share, line.name, per_tick, line.worst_ms
+                            ),
+                        );
                     }
-                    if let Some(p) = top.2.iter().find(|l| l.name.starts_with("Pause de 1 ms")).filter(|l| l.worst_ms >= 50.0) {
+                    if let Some(p) = top
+                        .2
+                        .iter()
+                        .find(|l| l.name.starts_with("Pause de 1 ms"))
+                        .filter(|l| l.worst_ms >= 50.0)
+                    {
                         self.reply(sender, &format!("§cÀ-coups venant de la machine : une pause de 1 ms a duré jusqu'à {:.0} ms. Détails dans le rapport.", p.worst_ms));
                     }
                     self.reply(sender, &format!("§6Rapport complet : §f{}", path.display()));
@@ -4272,35 +6595,52 @@ impl Server {
     fn send_commands(&mut self, addr: &SocketAddr) {
         let name = match self.clients.get(addr) {
             // Format connu pour ce seul protocole (relevé auprès du serveur officiel)
-            Some(c) if c.stage == Stage::InGame && c.protocol == 2225 && self.cfg.commands_in_game => match &c.name {
-                Some(n) => n.clone(),
-                None => return,
-            },
+            Some(c)
+                if c.stage == Stage::InGame && c.protocol == 2225 && self.cfg.commands_in_game =>
+            {
+                match &c.name {
+                    Some(n) => n.clone(),
+                    None => return,
+                }
+            }
             _ => return,
         };
-        let own = self.clients.get(addr).and_then(|c| c.data.as_ref()).map(|d| d.permissions.clone()).unwrap_or_default();
         let op = self.ops.is_op(&name);
-        let known = self.plugins.permissions();
         // Les commandes du jeu d'abord, puis celles des plugins (qui ne les remplacent pas)
-        let mut list: Vec<(String, String, Option<Vec<bedrock::Overload>>)> = VanillaCommands::all()
-            .iter()
-            .filter(|c| op || !c.op)
-            .map(|c| (c.name.to_string(), c.description.to_string(), Some(bedrock::command_overloads(c.usage))))
-            .collect();
+        let mut list: Vec<(String, String, Option<Vec<bedrock::Overload>>)> =
+            VanillaCommands::all()
+                .iter()
+                .filter(|c| self.may_run(&name, c))
+                .map(|c| {
+                    (
+                        c.name.to_string(),
+                        c.description.to_string(),
+                        Some(bedrock::command_overloads(c.usage)),
+                    )
+                })
+                .collect();
         let from_plugins: Vec<(String, String, Option<Vec<bedrock::Overload>>)> = self
             .plugins
             .commands()
             .into_iter()
             .filter(|c| VanillaCommands::get(&c.0).is_none())
             .filter(|c| match self.plugins.command_permission(&c.0) {
-                Some(node) => permission::check(op, &own, &known, &node),
+                Some(node) => self.has_permission(&name, &node),
                 None => true,
             })
             .map(|c| match self.plugins.command_decl(&c.0) {
                 // Décrite dans un plugin.yml : sa description et ses vrais paramètres
                 Some((description, usage)) => {
                     let args = bedrock::command_overloads(&usage);
-                    (c.0, if description.is_empty() { c.1 } else { description }, Some(args))
+                    (
+                        c.0,
+                        if description.is_empty() {
+                            c.1
+                        } else {
+                            description
+                        },
+                        Some(args),
+                    )
                 }
                 None => (c.0, c.1, None),
             })
@@ -4313,7 +6653,11 @@ impl Server {
             Some(d) => (d.block_name_list(), d.item_name_list()),
             None => (Vec::new(), Vec::new()),
         };
-        self.send(addr, bedrock::ID_AVAILABLE_COMMANDS, &bedrock::available_commands(&list, &blocks, &items));
+        self.send(
+            addr,
+            bedrock::ID_AVAILABLE_COMMANDS,
+            &bedrock::available_commands(&list, &blocks, &items),
+        );
     }
 
     /// Paquet envoyé par le jeu quand un joueur tape une commande : il commence par le texte tapé.
@@ -4331,12 +6675,21 @@ impl Server {
         };
         let mut pos = 0;
         let len = bedrock::read_varu32(body, &mut pos).unwrap_or(0) as usize;
-        let line = match body.get(pos..pos + len).map(|b| String::from_utf8_lossy(b).to_string()) {
+        let line = match body
+            .get(pos..pos + len)
+            .map(|b| String::from_utf8_lossy(b).to_string())
+        {
             Some(l) if allowed && (1..=256).contains(&len) => l,
             _ => return,
         };
         let line: String = line.chars().filter(|c| !c.is_control()).collect();
-        let out = self.fire("PlayerCommandPreprocessEvent", vec![("player", self.name_json(addr)), ("message", Json::Str(line.clone()))]);
+        let out = self.fire(
+            "PlayerCommandPreprocessEvent",
+            vec![
+                ("player", self.name_json(addr)),
+                ("message", Json::Str(line.clone())),
+            ],
+        );
         if cancelled(&out) {
             return;
         }
@@ -4350,14 +6703,22 @@ impl Server {
     fn vibrate(&mut self, addr: &SocketAddr, annoy: u32) {
         if let Some(c) = self.clients.get(addr) {
             if c.mode.takes_damage() {
-                self.vibrations.push(((c.pos.0, c.pos.1 - EYE, c.pos.2), Some(mobs::Prey::Player(*addr)), annoy));
+                self.vibrations.push((
+                    (c.pos.0, c.pos.1 - EYE, c.pos.2),
+                    Some(mobs::Prey::Player(*addr)),
+                    annoy,
+                ));
             }
         }
     }
 
     fn block_event(&mut self, event: &str, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
         // (un bloc cassé ou posé fait du bruit : les wardens l'entendent)
-        self.vibrations.push(((pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5), Some(mobs::Prey::Player(*addr)), 35));
+        self.vibrations.push((
+            (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5),
+            Some(mobs::Prey::Player(*addr)),
+            35,
+        ));
         if !self.plugins.available() || self.plugins.catalog().plugins.is_empty() {
             return true;
         }
@@ -4366,8 +6727,22 @@ impl Server {
             None => return true,
         };
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let block = self.data.as_ref().and_then(|d| d.block_name(state)).unwrap_or("").to_string();
-        let answers = self.emit(event, &[LVal::Player(name), LVal::Int(pos.0 as i64), LVal::Int(pos.1 as i64), LVal::Int(pos.2 as i64), LVal::Str(block)]);
+        let block = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .unwrap_or("")
+            .to_string();
+        let answers = self.emit(
+            event,
+            &[
+                LVal::Player(name),
+                LVal::Int(pos.0 as i64),
+                LVal::Int(pos.1 as i64),
+                LVal::Int(pos.2 as i64),
+                LVal::Str(block),
+            ],
+        );
         !answers.contains(&LVal::Bool(false))
     }
 
@@ -4380,7 +6755,12 @@ impl Server {
         let _t = timings::scope_with(|| format!("Plugins — {}", event));
         let info = self.info();
         self.plugins.set_info(&info, self.tick);
-        let state = Json::Obj(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        let state = Json::Obj(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        );
         let out = self.plugins.fire(event, &state);
         self.apply_actions();
         out
@@ -4388,51 +6768,87 @@ impl Server {
 
     /// Objet tel que les écouteurs le voient : { name, count }.
     fn item_json(&self, id: i16, count: u8) -> Json {
-        let name = self.data.as_ref().and_then(|d| d.item_by_id(id)).map(|i| i.name.clone()).unwrap_or_default();
-        Json::Obj(vec![("name".into(), Json::Str(name)), ("count".into(), Json::Num(count as f64))])
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(id))
+            .map(|i| i.name.clone())
+            .unwrap_or_default();
+        Json::Obj(vec![
+            ("name".into(), Json::Str(name)),
+            ("count".into(), Json::Num(count as f64)),
+        ])
     }
 
     /// Une pile d'objets telle que les écouteurs la voient : { name, count, customName, lore }.
     /// `customName` est le nom propre à l'objet (renommé à l'enclume, nommé par un plugin),
     /// vide s'il n'en a pas ; `lore`, ses lignes de description.
     fn stack_json(&self, stack: &inventory::ItemStack, count: u8) -> Json {
-        let name = self.data.as_ref().and_then(|d| d.item_by_id(stack.id)).map(|i| i.name.clone()).unwrap_or_default();
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(stack.id))
+            .map(|i| i.name.clone())
+            .unwrap_or_default();
         let (custom, lore) = crate::item::label::get(stack.label).unwrap_or_default();
         Json::Obj(vec![
             ("name".into(), Json::Str(name)),
             ("count".into(), Json::Num(count as f64)),
             ("customName".into(), Json::Str(custom)),
-            ("lore".into(), Json::Arr(lore.into_iter().map(Json::Str).collect())),
+            (
+                "lore".into(),
+                Json::Arr(lore.into_iter().map(Json::Str).collect()),
+            ),
         ])
     }
 
     /// Bloc tel que les écouteurs le voient : { name, x, y, z }.
     fn block_json(&self, state: u32, pos: (i32, i32, i32)) -> Json {
-        let name = self.data.as_ref().and_then(|d| d.block_name(state)).unwrap_or("").to_string();
+        let name = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .unwrap_or("")
+            .to_string();
         Json::Obj(vec![
             ("name".into(), Json::Str(name)),
             ("x".into(), Json::Num(pos.0 as f64)),
             ("y".into(), Json::Num(pos.1 as f64)),
             ("z".into(), Json::Num(pos.2 as f64)),
+            ("world".into(), Json::Str(self.realm.clone())),
         ])
     }
 
     /// Pseudo d'un joueur, pour les écouteurs.
     fn name_json(&self, addr: &SocketAddr) -> Json {
-        Json::Str(self.clients.get(addr).and_then(|c| c.name.clone()).unwrap_or_default())
+        Json::Str(
+            self.clients
+                .get(addr)
+                .and_then(|c| c.name.clone())
+                .unwrap_or_default(),
+        )
     }
 
     /// PlayerInteractEvent (clic droit sur un bloc) : vrai si un écouteur l'annule.
     fn interact_cancelled(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
         // Un spectateur n'ouvre ni porte ni coffre
-        if self.clients.get(addr).map(|c| c.mode.is_spectator()).unwrap_or(true) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.mode.is_spectator())
+            .unwrap_or(true)
+        {
             return true;
         }
         if !self.plugins.listens("PlayerInteractEvent") {
             return false;
         }
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(state, pos)), ("action", Json::Num(1.0))];
+        let fields = vec![
+            ("player", self.name_json(addr)),
+            ("block", self.block_json(state, pos)),
+            ("action", Json::Num(1.0)),
+        ];
         let out = self.fire("PlayerInteractEvent", fields);
         cancelled(&out)
     }
@@ -4447,7 +6863,10 @@ impl Server {
             _ => return false,
         };
         let item = self.stack_json(&held, held.count);
-        let out = self.fire("PlayerItemUseEvent", vec![("player", self.name_json(addr)), ("item", item)]);
+        let out = self.fire(
+            "PlayerItemUseEvent",
+            vec![("player", self.name_json(addr)), ("item", item)],
+        );
         cancelled(&out)
     }
 
@@ -4483,11 +6902,16 @@ impl Server {
     /// bloc lui-même : le jeu dessine un lit rouge tant qu'il ne la connaît pas, et attendre le
     /// prochain passage de `sync_beds` le montrait rouge pendant un tick (issue #3).
     fn send_bed_color(&mut self, pos: (i32, i32, i32)) {
-        let Some(&colour) = self.bed_colors.get(&pos) else { return };
+        let Some(&colour) = self.bed_colors.get(&pos) else {
+            return;
+        };
         let packet = bedrock::block_actor_data(pos, &bed_tag(pos, colour));
         let mut to = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
-            if c.joined && c.stage == Stage::InGame && c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) {
+            if c.joined
+                && c.stage == Stage::InGame
+                && c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4))
+            {
                 c.beds_seen.insert(pos);
                 to.push(*addr);
             }
@@ -4510,7 +6934,8 @@ impl Server {
                 continue;
             }
             let delivered = &c.delivered;
-            c.decor_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            c.decor_seen
+                .retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
             for pos in &decor {
                 if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && !c.decor_seen.contains(pos) {
                     if let Some(tag) = self.world.tiles.get(*pos).and_then(|t| t.client_tag(*pos)) {
@@ -4537,10 +6962,14 @@ impl Server {
                 continue;
             }
             let delivered = &c.delivered;
-            c.beds_seen.retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
+            c.beds_seen
+                .retain(|p| delivered.contains(&(p.0 >> 4, p.2 >> 4)));
             for (pos, colour) in &self.bed_colors {
                 if c.delivered.contains(&(pos.0 >> 4, pos.2 >> 4)) && c.beds_seen.insert(*pos) {
-                    out.push((*addr, bedrock::block_actor_data(*pos, &bed_tag(*pos, *colour))));
+                    out.push((
+                        *addr,
+                        bedrock::block_actor_data(*pos, &bed_tag(*pos, *colour)),
+                    ));
                 }
             }
         }
@@ -4557,9 +6986,15 @@ impl Server {
         }
         let (dx, dz) = bed_step(d.prop(state, "direction"));
         let head = d.prop(state, "head_piece_bit") == Some(Prop::Int(1));
-        let p = if head { (x - dx, y, z - dz) } else { (x + dx, y, z + dz) };
+        let p = if head {
+            (x - dx, y, z - dz)
+        } else {
+            (x + dx, y, z + dz)
+        };
         let other = self.world.get(p.0, p.1, p.2);
-        let pairs = d.block_name(other) == Some("minecraft:bed") && d.prop(other, "direction") == d.prop(state, "direction") && (d.prop(other, "head_piece_bit") == Some(Prop::Int(1))) != head;
+        let pairs = d.block_name(other) == Some("minecraft:bed")
+            && d.prop(other, "direction") == d.prop(state, "direction")
+            && (d.prop(other, "head_piece_bit") == Some(Prop::Int(1))) != head;
         pairs.then_some(p)
     }
 
@@ -4567,10 +7002,20 @@ impl Server {
     fn send(&mut self, addr: &SocketAddr, id: u32, body: &[u8]) {
         // Un jeu très en retard ne reçoit plus les positions des créatures et des projectiles :
         // elles seraient périmées à l'arrivée, et la prochaine les remplace de toute façon
-        if id == bedrock::ID_MOVE_ACTOR_ABSOLUTE && !self.slow.is_empty() && self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+        if id == bedrock::ID_MOVE_ACTOR_ABSOLUTE
+            && !self.slow.is_empty()
+            && self
+                .slow
+                .get(addr)
+                .map(|n| *n >= SLOW_HEAVY)
+                .unwrap_or(false)
+        {
             return;
         }
-        let compression = self.client_anywhere(addr).map(|c| c.compression).unwrap_or(false);
+        let compression = self
+            .client_anywhere(addr)
+            .map(|c| c.compression)
+            .unwrap_or(false);
         // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
         // du vol le laisse tranquille le temps qu'elle retombe
         if id == bedrock::ID_CONTAINER_OPEN {
@@ -4579,18 +7024,38 @@ impl Server {
                 c.screen_tick = tick;
             }
         }
-        if id == bedrock::ID_SET_ACTOR_MOTION && self.cfg.fly_check {
+        if id == bedrock::ID_SET_ACTOR_MOTION {
             let until = self.tick + FLY_GRACE;
+            let fly_check = self.cfg.fly_check;
             if let Some(c) = self.clients.get_mut(addr) {
                 if leading_varint(body) == Some(c.id as u64) {
-                    c.fly_free_until = until;
-                    c.fly_score = 0.0;
+                    if fly_check {
+                        c.fly_free_until = until;
+                        c.fly_score = 0.0;
+                    }
+                    // Poussé par le serveur (recul, tremplin d'un plugin) : le contrôle de
+                    // vitesse lui accorde la distance de l'élan
+                    let skip = body
+                        .iter()
+                        .take(10)
+                        .position(|b| b & 0x80 == 0)
+                        .map(|i| i + 1);
+                    if let Some(at) = skip {
+                        let f = |o: usize| {
+                            body.get(at + o..at + o + 4)
+                                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                                .unwrap_or(0.0)
+                        };
+                        let (mx, mz) = (f(0), f(8));
+                        let push = (mx * mx + mz * mz).sqrt().min(20.0);
+                        c.move_budget += 2.0 + push * 25.0;
+                    }
                 }
             }
         }
         if self.cfg.debug {
             if id != bedrock::ID_LEVEL_CHUNK {
-                info!("[paquets] -> {} : id {} ({} octets)", addr, id, body.len());
+                debug!("[paquets] -> {} : id {} ({} octets)", addr, id, body.len());
             }
         }
         // Gros paquets identiques pour tous (recettes, objets, biomes, menu créatif : plus
@@ -4600,7 +7065,12 @@ impl Server {
             let packet = match self.packet_cache.get(&key) {
                 Some(p) => p.clone(),
                 None => {
-                    let p = Arc::new(bedrock::encode_packet_with(id, body, true, crate::utils::deflate::Level::Best));
+                    let p = Arc::new(bedrock::encode_packet_with(
+                        id,
+                        body,
+                        true,
+                        crate::utils::deflate::Level::Best,
+                    ));
                     if self.packet_cache.len() >= 64 {
                         self.packet_cache.clear();
                     }
@@ -4623,9 +7093,13 @@ impl Server {
         let mut pos = 0;
         while pos < framed.len() {
             let start = pos;
-            let Some(len) = bedrock::read_varu32(framed, &mut pos) else { return };
+            let Some(len) = bedrock::read_varu32(framed, &mut pos) else {
+                return;
+            };
             let body = pos;
-            let Some(head) = bedrock::read_varu32(framed, &mut pos) else { return };
+            let Some(head) = bedrock::read_varu32(framed, &mut pos) else {
+                return;
+            };
             pos = body + len as usize;
             let e = self.sent_stats.entry(head & 0x3ff).or_insert((0, 0));
             (e.0, e.1) = (e.0 + 1, e.1 + (pos - start) as u64);
@@ -4699,11 +7173,19 @@ impl Server {
         if timings::is_enabled() {
             self.count_framed(framed);
         }
-        if self.outbox.get(addr).map(|e| e.1 != compression).unwrap_or(false) {
+        if self
+            .outbox
+            .get(addr)
+            .map(|e| e.1 != compression)
+            .unwrap_or(false)
+        {
             // (la compression vient de changer : ce qui attend part d'abord, tel quel)
             self.flush_outbox(addr);
         }
-        let entry = self.outbox.entry(*addr).or_insert_with(|| (Vec::new(), compression));
+        let entry = self
+            .outbox
+            .entry(*addr)
+            .or_insert_with(|| (Vec::new(), compression));
         entry.0.extend_from_slice(framed);
         if entry.0.len() >= OUTBOX_FLUSH_AT {
             self.flush_outbox(addr);
@@ -4737,7 +7219,16 @@ impl Server {
 
     /// Expulse un joueur d'après son pseudo (sans effet s'il n'est pas en jeu).
     fn kick_player(&mut self, name: &str, message: &str) {
-        let addr = self.clients.iter().find(|(_, c)| c.name.as_deref().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false)).map(|(a, _)| *a);
+        let addr = self
+            .clients
+            .iter()
+            .find(|(_, c)| {
+                c.name
+                    .as_deref()
+                    .map(|n| n.eq_ignore_ascii_case(name))
+                    .unwrap_or(false)
+            })
+            .map(|(a, _)| *a);
         if let Some(a) = addr {
             self.kick(&a, message);
         }
@@ -4745,7 +7236,11 @@ impl Server {
 
     /// Message de déconnexion, puis fermeture un peu plus tard pour qu'il arrive.
     fn kick(&mut self, addr: &SocketAddr, message: &str) {
-        let lang = self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default();
+        let lang = self
+            .clients
+            .get(addr)
+            .map(|c| c.lang.clone())
+            .unwrap_or_default();
         let message = &crate::lang::phrase(&lang, message);
         self.send(addr, bedrock::ID_DISCONNECT, &bedrock::disconnect(message));
         self.net_close(addr, Duration::from_millis(1500));
@@ -4774,7 +7269,9 @@ impl Server {
         let due: Vec<(SocketAddr, u8, (i32, i32), i32, u64)> = self
             .clients
             .iter_mut()
-            .filter(|(_, c)| c.stage == Stage::InGame && c.protocol >= 2225 && c.probe < bedrock::PROBES)
+            .filter(|(_, c)| {
+                c.stage == Stage::InGame && c.protocol >= 2225 && c.probe < bedrock::PROBES
+            })
             .filter(|(_, c)| tick >= c.probe_tick + 120)
             .map(|(a, c)| {
                 c.probe += 1;
@@ -4783,7 +7280,13 @@ impl Server {
             })
             .collect();
         for (addr, probe, center, radius, inputs) in due {
-            warn!("{} : sonde {} : {} ({} mouvements reçus jusqu'ici)", addr, probe, bedrock::probe_name(probe), inputs);
+            warn!(
+                "{} : sonde {} : {} ({} mouvements reçus jusqu'ici)",
+                addr,
+                probe,
+                bedrock::probe_name(probe),
+                inputs
+            );
             if let Some((count, payload, flag)) = bedrock::probe_chunk(probe) {
                 for (x, z) in Self::chunks_around(center, radius) {
                     let pk = bedrock::level_chunk_probe(x, z, count, &payload, flag);
@@ -4799,7 +7302,11 @@ impl Server {
         // le dire aux 500 joueurs du serveur coûtait plus de 10 ms par bloc cassé dans une foule
         let chunk = if id == bedrock::ID_UPDATE_BLOCK {
             let mut pos = 0;
-            match (bedrock::read_vari32(body, &mut pos), bedrock::read_varu32(body, &mut pos), bedrock::read_vari32(body, &mut pos)) {
+            match (
+                bedrock::read_vari32(body, &mut pos),
+                bedrock::read_varu32(body, &mut pos),
+                bedrock::read_vari32(body, &mut pos),
+            ) {
                 (Some(x), Some(_), Some(z)) => Some((x >> 4, z >> 4)),
                 _ => None,
             }
@@ -4809,7 +7316,11 @@ impl Server {
         let targets: Vec<(SocketAddr, bool)> = self
             .clients
             .iter()
-            .filter(|(a, c)| c.stage == Stage::InGame && c.protocol >= crate::versions::MIN_PROTOCOL && Some(**a) != except)
+            .filter(|(a, c)| {
+                c.stage == Stage::InGame
+                    && c.protocol >= crate::versions::MIN_PROTOCOL
+                    && Some(**a) != except
+            })
             .filter(|(_, c)| match chunk {
                 Some((cx, cz)) => {
                     let me = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
@@ -4853,7 +7364,12 @@ impl Server {
             None => {
                 if self.cfg.debug {
                     let hex: String = body.iter().take(96).map(|b| format!("{:02x}", b)).collect();
-                    info!("{} : message de chat illisible ({} octets) {}", addr, body.len(), hex);
+                    debug!(
+                        "{} : message de chat illisible ({} octets) {}",
+                        addr,
+                        body.len(),
+                        hex
+                    );
                 }
                 return;
             }
@@ -4861,13 +7377,24 @@ impl Server {
         // Pas de caractères de contrôle. Les couleurs (§a, ou &a plus facile à taper) sont
         // réservées aux opérateurs ; chez les autres, les § sont retirés.
         let op = self.ops.is_op(&name);
-        let clean: String = message.chars().filter(|c| !c.is_control() && (op || *c != '§')).take(256).collect();
+        let clean: String = message
+            .chars()
+            .filter(|c| !c.is_control() && (op || *c != '§'))
+            .take(256)
+            .collect();
         let clean = if op { ampersand_colors(&clean) } else { clean };
         let clean = clean.trim().to_string();
         if clean.is_empty() {
             return;
         }
-        let out = self.fire("PlayerChatEvent", vec![("player", Json::Str(name.clone())), ("message", Json::Str(clean.clone())), ("format", Json::Str(CHAT_FORMAT.to_string()))]);
+        let out = self.fire(
+            "PlayerChatEvent",
+            vec![
+                ("player", Json::Str(name.clone())),
+                ("message", Json::Str(clean.clone())),
+                ("format", Json::Str(CHAT_FORMAT.to_string())),
+            ],
+        );
         if cancelled(&out) {
             return;
         }
@@ -4878,13 +7405,27 @@ impl Server {
         };
         info!("<{}> {}", name, clean);
         // Le nom affiché a pu être changé par un plugin (y compris pendant cet événement)
-        let shown = self.addr_of(&name).and_then(|a| self.clients.get(&a)).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or(name);
+        let shown = self
+            .addr_of(&name)
+            .and_then(|a| self.clients.get(&a))
+            .and_then(|c| c.data.as_ref())
+            .map(|d| d.display_name.clone())
+            .unwrap_or(name);
         // Envoyé comme un message du serveur, « <pseudo> message », et non comme un message de
         // joueur : le jeu applique aux messages de joueurs son filtre de grossièretés (mots
         // remplacés par des #), que le serveur ne veut pas.
         // La mise en forme, qu'un plugin a pu changer (`event:setFormat`) : {name} et {message}
-        let format = text_of(&out, "format", 256).filter(|f| f.contains("{message}")).unwrap_or_else(|| CHAT_FORMAT.to_string());
-        self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&format.replace("{name}", &shown).replace("{message}", &clean)));
+        let format = text_of(&out, "format", 256)
+            .filter(|f| f.contains("{message}"))
+            .unwrap_or_else(|| CHAT_FORMAT.to_string());
+        self.broadcast_all(
+            bedrock::ID_TEXT,
+            &bedrock::text_raw(
+                &format
+                    .replace("{name}", &shown)
+                    .replace("{message}", &clean),
+            ),
+        );
     }
 
     /// Le joueur est-il en plein air : aucun bloc à moins d'un bloc de lui, de deux blocs sous
@@ -4911,12 +7452,26 @@ impl Server {
     /// endroit où il avait pied. Lévitation, chute lente et élytres l'expliquent : rien alors.
     fn fly_caught(&mut self, addr: &SocketAddr) {
         let tick = self.tick;
-        let floating = self.effect_level(addr, effects::LEVITATION) > 0 || self.effect_level(addr, effects::SLOW_FALLING) > 0;
+        let floating = self.effect_level(addr, effects::LEVITATION) > 0
+            || self.effect_level(addr, effects::SLOW_FALLING) > 0;
         let wings = {
             let data = self.data.as_ref();
-            self.clients.get(addr).map(|c| c.inv.armor.slots.iter().any(|s| !s.is_empty() && data.and_then(|d| d.item_by_id(s.id)).map(|i| i.name.contains("elytra")).unwrap_or(false))).unwrap_or(false)
+            self.clients
+                .get(addr)
+                .map(|c| {
+                    c.inv.armor.slots.iter().any(|s| {
+                        !s.is_empty()
+                            && data
+                                .and_then(|d| d.item_by_id(s.id))
+                                .map(|i| i.name.contains("elytra"))
+                                .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false)
         };
-        let Some(c) = self.clients.get_mut(addr) else { return };
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
         c.fly_score = 0.0;
         if floating || wings {
             c.fly_free_until = tick + 100;
@@ -4926,14 +7481,20 @@ impl Server {
         let feet = c.pos.1 - player_eye_height();
         // (ramené seulement à un endroit proche : après un long voyage, le dernier sol connu
         // n'a plus de sens)
-        let back = c.fly_safe.filter(|s| (s.0 - c.pos.0).abs() < 64.0 && (s.2 - c.pos.2).abs() < 64.0);
+        let back = c
+            .fly_safe
+            .filter(|s| (s.0 - c.pos.0).abs() < 64.0 && (s.2 - c.pos.2).abs() < 64.0);
         if c.fly_flags == 1 || c.fly_flags % 20 == 0 {
             warn!(
                 "{} : tient en l'air sans raison (pieds à la hauteur {:.1}, {} fois) — {}",
                 c.name.as_deref().unwrap_or("?"),
                 feet,
                 c.fly_flags,
-                if back.is_some() { "ramené au sol" } else { "pas de sol connu à proximité, laissé en place" },
+                if back.is_some() {
+                    "ramené au sol"
+                } else {
+                    "pas de sol connu à proximité, laissé en place"
+                },
             );
         }
         if let Some(pos) = back {
@@ -4946,13 +7507,68 @@ impl Server {
 
     /// Végétation qu'on traverse sans s'y appuyer : herbes, fougères, fleurs, pousses.
     fn is_plant(&self, state: u32) -> bool {
-        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else { return false };
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else {
+            return false;
+        };
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
-        ["short_grass", "tall_grass", "fern", "flower", "sapling", "dead_bush", "tulip", "bush", "orchid", "petals", "sprouts", "roots"].iter().any(|w| short.contains(w)) && !short.contains("mangrove_roots") && !short.contains("pot")
-            || matches!(short, "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "peony" | "lilac" | "torchflower" | "wheat" | "carrots" | "potatoes" | "beetroot" | "brown_mushroom" | "red_mushroom" | "leaf_litter")
+        [
+            "short_grass",
+            "tall_grass",
+            "fern",
+            "flower",
+            "sapling",
+            "dead_bush",
+            "tulip",
+            "bush",
+            "orchid",
+            "petals",
+            "sprouts",
+            "roots",
+        ]
+        .iter()
+        .any(|w| short.contains(w))
+            && !short.contains("mangrove_roots")
+            && !short.contains("pot")
+            || matches!(
+                short,
+                "dandelion"
+                    | "poppy"
+                    | "allium"
+                    | "azure_bluet"
+                    | "oxeye_daisy"
+                    | "cornflower"
+                    | "lily_of_the_valley"
+                    | "peony"
+                    | "lilac"
+                    | "torchflower"
+                    | "wheat"
+                    | "carrots"
+                    | "potatoes"
+                    | "beetroot"
+                    | "brown_mushroom"
+                    | "red_mushroom"
+                    | "leaf_litter"
+            )
     }
 
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
+    /// Le joueur se tient-il sur de la glace (glace, glace compacte, glace bleue, givre) ?
+    fn on_ice(&self, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let (x, y, z) = (
+            eye.0.floor() as i32,
+            (feet - 0.05).floor() as i32,
+            eye.2.floor() as i32,
+        );
+        let Some(state) = self.world.get_loaded(x, y, z) else {
+            return false;
+        };
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .is_some_and(|n| n.ends_with("ice") || n.contains("_ice"))
+    }
+
     fn footing(&self, eye: (f32, f32, f32)) -> Footing {
         let feet = eye.1 - player_eye_height();
         let air = self.world.air;
@@ -4961,15 +7577,25 @@ impl Server {
         // hauteur de ses pieds (liquide)
         for (dx, dz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
             let (x, z) = ((eye.0 + dx).floor() as i32, (eye.2 + dz).floor() as i32);
-            for (y, below) in [((feet + 0.01).floor() as i32, false), ((feet - 0.05).floor() as i32, true)] {
+            for (y, below) in [
+                ((feet + 0.01).floor() as i32, false),
+                ((feet - 0.05).floor() as i32, true),
+            ] {
                 // (sans jamais générer de chunk ici : à 500 joueurs qui explorent, les
                 // générer pendant le traitement des mouvements figeait la boucle du jeu)
-                let Some(state) = self.world.get_loaded(x, y, z) else { return Footing::Unknown };
+                let Some(state) = self.world.get_loaded(x, y, z) else {
+                    return Footing::Unknown;
+                };
                 // (une herbe ou une fleur ne porte personne : sauter dedans, c'est être en l'air)
                 if state == air || self.is_plant(state) {
                     continue;
                 }
-                let liquid = self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| n.contains("water") || n.contains("lava")).unwrap_or(false);
+                let liquid = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(state))
+                    .map(|n| n.contains("water") || n.contains("lava"))
+                    .unwrap_or(false);
                 if liquid {
                     return Footing::Liquid;
                 }
@@ -4986,13 +7612,17 @@ impl Server {
     /// Un coup arrive sur l'armure du joueur : chaque pièce s'use, et les dégâts qui passent
     /// sont rendus (4 % de moins par point d'armure).
     fn armour_takes(&mut self, addr: &SocketAddr, amount: f32) -> f32 {
-        let Some(d) = self.data.clone() else { return amount };
+        let Some(d) = self.data.clone() else {
+            return amount;
+        };
         let wear = crate::item::armor::armor_wear(amount);
         let (points, broke) = match self.clients.get_mut(addr) {
             Some(c) => {
                 let (mut points, mut broke, mut worn) = (0u32, false, false);
                 for stack in c.inv.armor.slots.iter_mut().filter(|s| !s.is_empty()) {
-                    let Some(def) = d.item_by_id(stack.id) else { continue };
+                    let Some(def) = d.item_by_id(stack.id) else {
+                        continue;
+                    };
                     let item = VanillaItems::get(&def.name);
                     if item.armor_points() == 0 {
                         continue;
@@ -5000,8 +7630,12 @@ impl Server {
                     points += item.armor_points() as u32;
                     let max = item.max_durability().min(u16::MAX as u32) as u16;
                     // (solidité : une usure sur (niveau + 1) seulement)
-                    let spared = self.mob_rng.below(crate::item::banner::enchants_of(stack).level(crate::item::enchant::UNBREAKING) as u32 + 1) != 0;
-                    if max > 0 && !spared {
+                    let spared = self.mob_rng.below(
+                        crate::item::banner::enchants_of(stack)
+                            .level(crate::item::enchant::UNBREAKING) as u32
+                            + 1,
+                    ) != 0;
+                    if max > 0 && !spared && !crate::item::label::unbreakable(stack.label) {
                         worn = true;
                         stack.damage = stack.damage.saturating_add(wear);
                         if stack.damage >= max {
@@ -5022,7 +7656,11 @@ impl Server {
         };
         self.send_inventory(addr);
         if let Some(at) = broke {
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(bedrock::SOUND_BREAK, at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(bedrock::SOUND_BREAK, at, "", false, -1),
+            );
         }
         amount * crate::item::armor::armor_factor(points)
     }
@@ -5038,11 +7676,21 @@ impl Server {
         let tick = self.tick;
         let (id, up) = match self.clients.get_mut(addr) {
             Some(c) if c.stage == Stage::InGame => {
-                let up = c.sneaking && tick >= c.shield_off_until && c.riding.is_none() && c.dead.is_none() && {
-                    let hand = (c.inv.selected as usize).min(8);
-                    let held = c.inv.main.slots[hand];
-                    (!held.is_empty() && crate::item::banner::is_shield(held.id)) || c.inv.offhand.slots.first().map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id)).unwrap_or(false)
-                };
+                let up = c.sneaking
+                    && tick >= c.shield_off_until
+                    && c.riding.is_none()
+                    && c.dead.is_none()
+                    && {
+                        let hand = (c.inv.selected as usize).min(8);
+                        let held = c.inv.main.slots[hand];
+                        (!held.is_empty() && crate::item::banner::is_shield(held.id))
+                            || c.inv
+                                .offhand
+                                .slots
+                                .first()
+                                .map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id))
+                                .unwrap_or(false)
+                    };
                 if up == c.shown_blocking {
                     return;
                 }
@@ -5052,9 +7700,19 @@ impl Server {
             _ => return,
         };
         // (indicateur 89, « caché quand invisible » : celui que le serveur officiel donne à tous)
-        let second: i64 = (1 << (89 - 64)) | if up { (1 << (72 - 64)) | (1 << (73 - 64)) } else { 0 };
+        let second: i64 = (1 << (89 - 64))
+            | if up {
+                (1 << (72 - 64)) | (1 << (73 - 64))
+            } else {
+                0
+            };
         let packet = bedrock::set_actor_data(id, &[(92u32, bedrock::Meta::Long(second))]);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for viewer in viewers {
             self.send(&viewer, bedrock::ID_SET_ACTOR_DATA, &packet);
         }
@@ -5069,8 +7727,15 @@ impl Server {
 
     /// Le voile d'attente sur le bouclier abattu par une hache, cinq secondes.
     pub(super) fn shield_veil(&mut self, addr: &SocketAddr) {
-        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
-            self.send(addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown("shield", 100));
+        if !self
+            .refused_extras
+            .contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN)
+        {
+            self.send(
+                addr,
+                bedrock::ID_PLAYER_START_ITEM_COOLDOWN,
+                &bedrock::item_cooldown("shield", 100),
+            );
         }
     }
 
@@ -5079,13 +7744,27 @@ impl Server {
     /// Le bouclier s'use des dégâts arrêtés (à partir de 3), et peut casser.
     fn shield_parries(&mut self, addr: &SocketAddr, from: (f32, f32, f32), amount: f32) -> bool {
         let tick = self.tick;
-        let Some(data) = self.data.clone() else { return false };
+        let Some(data) = self.data.clone() else {
+            return false;
+        };
         let spared_roll = self.mob_rng.unit() as f32;
         let (at, broke) = match self.clients.get_mut(addr) {
-            Some(c) if c.sneaking && tick.saturating_sub(c.sneak_since) >= 5 && tick >= c.shield_off_until && c.riding.is_none() => {
+            Some(c)
+                if c.sneaking
+                    && tick.saturating_sub(c.sneak_since) >= 5
+                    && tick >= c.shield_off_until
+                    && c.riding.is_none() =>
+            {
                 let hand = (c.inv.selected as usize).min(8);
-                let in_hand = crate::item::banner::is_shield(c.inv.main.slots[hand].id) && !c.inv.main.slots[hand].is_empty();
-                let in_off = c.inv.offhand.slots.first().map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id)).unwrap_or(false);
+                let in_hand = crate::item::banner::is_shield(c.inv.main.slots[hand].id)
+                    && !c.inv.main.slots[hand].is_empty();
+                let in_off = c
+                    .inv
+                    .offhand
+                    .slots
+                    .first()
+                    .map(|s| !s.is_empty() && crate::item::banner::is_shield(s.id))
+                    .unwrap_or(false);
                 if !in_hand && !in_off {
                     return false;
                 }
@@ -5094,12 +7773,30 @@ impl Server {
                 }
                 let mut broke = false;
                 if amount >= 3.0 && self.cfg.vanilla.durability {
-                    let stack = if in_hand { &mut c.inv.main.slots[hand] } else { &mut c.inv.offhand.slots[0] };
-                    let max = data.item_by_id(stack.id).map(|d| VanillaItems::get(&d.name).max_durability().min(u16::MAX as u32) as u16).filter(|m| *m > 0).unwrap_or(336);
+                    let stack = if in_hand {
+                        &mut c.inv.main.slots[hand]
+                    } else {
+                        &mut c.inv.offhand.slots[0]
+                    };
+                    let max = data
+                        .item_by_id(stack.id)
+                        .map(|d| {
+                            VanillaItems::get(&d.name)
+                                .max_durability()
+                                .min(u16::MAX as u32) as u16
+                        })
+                        .filter(|m| *m > 0)
+                        .unwrap_or(336);
                     // (solidité : une usure sur (niveau + 1) seulement)
-                    let level = crate::item::banner::enchants_of(stack).level(crate::item::enchant::UNBREAKING) as f32;
-                    if spared_roll < 1.0 / (level + 1.0) {
-                        stack.damage = stack.damage.saturating_add(amount.floor().min(1000.0) as u16 + 1);
+                    let level = crate::item::banner::enchants_of(stack)
+                        .level(crate::item::enchant::UNBREAKING)
+                        as f32;
+                    if spared_roll < 1.0 / (level + 1.0)
+                        && !crate::item::label::unbreakable(stack.label)
+                    {
+                        stack.damage = stack
+                            .damage
+                            .saturating_add(amount.floor().min(1000.0) as u16 + 1);
                         if stack.damage >= max {
                             *stack = inventory::ItemStack::EMPTY;
                             broke = true;
@@ -5112,7 +7809,21 @@ impl Server {
             _ => return false,
         };
         self.send_inventory(addr);
-        self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(if broke { bedrock::SOUND_BREAK } else { "item.shield.block" }, at, "", false, -1));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(
+                if broke {
+                    bedrock::SOUND_BREAK
+                } else {
+                    "item.shield.block"
+                },
+                at,
+                "",
+                false,
+                -1,
+            ),
+        );
         if broke {
             self.show_held(addr);
         }
@@ -5133,6 +7844,17 @@ impl Server {
         if off {
             return;
         }
+        // Les coups des créatures suivent la difficulté (pas la foudre) ; en paisible, ils ne
+        // font rien
+        let amount = match &cause {
+            Cause::Mob(by) if *by != weather::BOLT_NAME => {
+                if self.cfg.difficulty == Difficulty::Peaceful {
+                    return;
+                }
+                self.cfg.difficulty.scale_damage(amount)
+            }
+            _ => amount,
+        };
         let tick = self.tick;
         let unstoppable = matches!(cause, Cause::Void | Cause::Command);
         // Coup reçu pendant l'invulnérabilité : ce que le coup précédent avait déjà fait
@@ -5145,7 +7867,16 @@ impl Server {
                 // Une demi-seconde d'invulnérabilité après un coup, comme dans le jeu : entouré
                 // de monstres, on n'encaisse pas un coup par monstre et par seconde. Seul un
                 // coup plus fort que le précédent passe, pour la différence.
-                if matches!(cause, Cause::Player(_) | Cause::Mob(_)) && c.hurt_at > 0 && tick.saturating_sub(c.hurt_at) < 10 {
+                // (entre joueurs, le délai se règle : `players.hit-delay`, pour le PvP en combo)
+                let delay = if matches!(cause, Cause::Player(_)) {
+                    self.cfg.hit_delay
+                } else {
+                    10
+                };
+                if matches!(cause, Cause::Player(_) | Cause::Mob(_))
+                    && c.hurt_at > 0
+                    && tick.saturating_sub(c.hurt_at) < delay
+                {
                     if matches!(cause, Cause::Player(_)) || amount <= c.hurt_amount {
                         return;
                     }
@@ -5175,17 +7906,45 @@ impl Server {
             Cause::Block(contact::Hazard::Cactus | contact::Hazard::Berries) => ("CONTACT", None),
             Cause::Block(contact::Hazard::Magma) => ("FIRE", None),
             Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
+            Cause::Block(contact::Hazard::Stalactite) => ("FALLING_BLOCK", None),
+            Cause::Block(contact::Hazard::Stalagmite) => ("FALL", None),
         };
         if self.plugins.listens("EntityDamageEvent") {
-            let mut fields = vec![("entity", self.name_json(addr)), ("cause", Json::Str(label.into())), ("baseDamage", Json::Num(amount as f64))];
+            let mut fields = vec![
+                ("entity", self.name_json(addr)),
+                ("cause", Json::Str(label.into())),
+                ("baseDamage", Json::Num(amount as f64)),
+            ];
+            let pvp = damager.is_some();
             if let Some(by) = damager {
                 fields.push(("damager", Json::Str(by)));
+                // Recul du coup, réglable par l'écouteur (setKnockback, setKnockbackVertical)
+                fields.push(("knockback", Json::Num(self.cfg.knockback as f64)));
+                fields.push((
+                    "knockbackVertical",
+                    Json::Num(self.cfg.knockback_vertical as f64),
+                ));
             }
             let out = self.fire("EntityDamageEvent", fields);
             if cancelled(&out) {
                 return;
             }
-            if let Some(n) = out.as_ref().and_then(|v| v.get("baseDamage")).and_then(|n| n.as_f64()) {
+            if pvp {
+                let num = |k: &str| {
+                    out.as_ref()
+                        .and_then(|v| v.get(k))
+                        .and_then(|n| n.as_f64())
+                        .map(|n| n.clamp(-10.0, 10.0) as f32)
+                };
+                if let (Some(h), Some(v)) = (num("knockback"), num("knockbackVertical")) {
+                    self.pvp_knock = Some((h, v));
+                }
+            }
+            if let Some(n) = out
+                .as_ref()
+                .and_then(|v| v.get("baseDamage"))
+                .and_then(|n| n.as_f64())
+            {
                 amount = n.clamp(0.0, 1.0e6) as f32;
             }
         }
@@ -5208,7 +7967,14 @@ impl Server {
         }
         // L'armure absorbe une part des coups (pas la chute, la faim, le vide ni l'étouffement),
         // et s'use ; le cactus, le magma et les baies comptent comme des coups
-        let blow = matches!(cause, Cause::Player(_) | Cause::Mob(_) | Cause::Block(contact::Hazard::Cactus | contact::Hazard::Magma | contact::Hazard::Berries));
+        let blow = matches!(
+            cause,
+            Cause::Player(_)
+                | Cause::Mob(_)
+                | Cause::Block(
+                    contact::Hazard::Cactus | contact::Hazard::Magma | contact::Hazard::Berries
+                )
+        );
         if blow && amount > 0.0 {
             amount = self.armour_takes(addr, amount);
         }
@@ -5217,12 +7983,49 @@ impl Server {
         // contre le feu, la chute amortie trois contre les chutes, les protections contre les
         // projectiles et les explosions deux contre les leurs.
         if (blow || matches!(cause, Cause::Fire | Cause::Fall)) && amount > 0.0 {
-            use crate::item::enchant::{BLAST_PROTECTION, FEATHER_FALLING, FIRE_PROTECTION, PROJECTILE_PROTECTION, PROTECTION};
+            use crate::item::enchant::{
+                BLAST_PROTECTION, FEATHER_FALLING, FIRE_PROTECTION, PROJECTILE_PROTECTION,
+                PROTECTION,
+            };
             let by = self.hurt_by;
-            let points: u32 = self.clients.get(addr).map(|c| c.inv.armor.slots.iter().filter(|s| !s.is_empty()).map(|s| {
-                s.ench.level(PROTECTION) as u32 + if matches!(cause, Cause::Fire | Cause::Block(contact::Hazard::Magma)) { 2 * s.ench.level(FIRE_PROTECTION) as u32 } else { 0 } + if matches!(cause, Cause::Fall) { 3 * s.ench.level(FEATHER_FALLING) as u32 } else { 0 }
-                    + if by == 1 { 2 * s.ench.level(PROJECTILE_PROTECTION) as u32 } else { 0 } + if by == 2 { 2 * s.ench.level(BLAST_PROTECTION) as u32 } else { 0 }
-            }).sum()).unwrap_or(0);
+            let points: u32 = self
+                .clients
+                .get(addr)
+                .map(|c| {
+                    c.inv
+                        .armor
+                        .slots
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            s.ench.level(PROTECTION) as u32
+                                + if matches!(
+                                    cause,
+                                    Cause::Fire | Cause::Block(contact::Hazard::Magma)
+                                ) {
+                                    2 * s.ench.level(FIRE_PROTECTION) as u32
+                                } else {
+                                    0
+                                }
+                                + if matches!(cause, Cause::Fall) {
+                                    3 * s.ench.level(FEATHER_FALLING) as u32
+                                } else {
+                                    0
+                                }
+                                + if by == 1 {
+                                    2 * s.ench.level(PROJECTILE_PROTECTION) as u32
+                                } else {
+                                    0
+                                }
+                                + if by == 2 {
+                                    2 * s.ench.level(BLAST_PROTECTION) as u32
+                                } else {
+                                    0
+                                }
+                        })
+                        .sum()
+                })
+                .unwrap_or(0);
             amount *= 1.0 - points.min(20) as f32 * 0.04;
         }
         let (id, dead) = match self.clients.get_mut(addr) {
@@ -5249,6 +8052,10 @@ impl Server {
         self.actor_event_around(addr, id, bedrock::EVENT_HURT);
         self.sync_attributes(addr);
         if dead {
+            // (le totem ne sauve ni du vide ni d'une commande)
+            if !unstoppable && self.totem_saves(addr) {
+                return;
+            }
             self.die(addr, cause);
         }
     }
@@ -5259,7 +8066,12 @@ impl Server {
             return;
         }
         let packet = bedrock::actor_event(id, event, 0);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             self.send(&v, bedrock::ID_ACTOR_EVENT, &packet);
         }
@@ -5279,7 +8091,12 @@ impl Server {
                 if let Some(d) = c.data.as_mut() {
                     d.health = 0.0;
                 }
-                let shown = c.data.as_ref().map(|d| d.display_name.clone()).or_else(|| c.name.clone()).unwrap_or_default();
+                let shown = c
+                    .data
+                    .as_ref()
+                    .map(|d| d.display_name.clone())
+                    .or_else(|| c.name.clone())
+                    .unwrap_or_default();
                 (c.id, shown)
             }
             _ => return,
@@ -5289,7 +8106,12 @@ impl Server {
             Cause::Fall => ("death.fall", None, false),
             Cause::Void => ("death.void", None, false),
             Cause::Player(by) => {
-                let shown = self.addr_of(by).and_then(|a| self.clients.get(&a)).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or_else(|| by.clone());
+                let shown = self
+                    .addr_of(by)
+                    .and_then(|a| self.clients.get(&a))
+                    .and_then(|c| c.data.as_ref())
+                    .map(|d| d.display_name.clone())
+                    .unwrap_or_else(|| by.clone());
                 ("death.player", Some(shown), false)
             }
             Cause::Command | Cause::Plugin => ("death.generic", None, false),
@@ -5303,22 +8125,54 @@ impl Server {
             Cause::Block(contact::Hazard::Magma) => ("death.magma", None, false),
             Cause::Block(contact::Hazard::Berries) => ("death.berries", None, false),
             Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
+            Cause::Block(contact::Hazard::Stalactite) => ("death.stalactite", None, false),
+            Cause::Block(contact::Hazard::Stalagmite) => ("death.stalagmite", None, false),
         };
         // Précisions : la lave plutôt que le feu, la flèche plutôt que le coup, l'explosion…
-        let key = if self.hurt_kind.is_empty() { key } else { self.hurt_kind };
+        let key = if self.hurt_kind.is_empty() {
+            key
+        } else {
+            self.hurt_kind
+        };
         // Tué par un joueur avec un objet qui porte un nom : le message le dit
         let weapon = match &cause {
-            Cause::Player(by) if key == "death.player" => self.addr_of(by).and_then(|a| self.clients.get(&a)).map(|c| c.inv.held()).filter(|h| !h.is_empty() && h.label != 0).and_then(|h| crate::item::label::get(h.label)).map(|(n, _)| n).filter(|n| !n.is_empty()),
+            Cause::Player(by) if key == "death.player" => self
+                .addr_of(by)
+                .and_then(|a| self.clients.get(&a))
+                .map(|c| c.inv.held())
+                .filter(|h| !h.is_empty() && h.label != 0)
+                .and_then(|h| crate::item::label::get(h.label))
+                .map(|(n, _)| n)
+                .filter(|n| !n.is_empty()),
             _ => None,
         };
-        let key = if weapon.is_some() { "death.player.item" } else { key };
+        let key = if weapon.is_some() {
+            "death.player.item"
+        } else {
+            key
+        };
         // (le tueur d'une créature est nommé en français dans Basalt : son nom dans la langue
         // du lecteur vient des lignes « killer. » de lang/, sinon il reste tel quel)
         let render = |lang: &str| -> String {
-            let reader = if lang.is_empty() { crate::lang::default_lang() } else { lang.to_string() };
-            let other = other.as_deref().map(|o| if mob { crate::lang::exact(&reader, &format!("killer.{}", o)).unwrap_or_else(|| o.to_string()) } else { o.to_string() });
+            let reader = if lang.is_empty() {
+                crate::lang::default_lang()
+            } else {
+                lang.to_string()
+            };
+            let other = other.as_deref().map(|o| {
+                if mob {
+                    crate::lang::exact(&reader, &format!("killer.{}", o))
+                        .unwrap_or_else(|| o.to_string())
+                } else {
+                    o.to_string()
+                }
+            });
             match &other {
-                Some(o) if weapon.is_some() => crate::lang::tr(lang, key, &[name.as_str(), o.as_str(), weapon.as_deref().unwrap_or("")]),
+                Some(o) if weapon.is_some() => crate::lang::tr(
+                    lang,
+                    key,
+                    &[name.as_str(), o.as_str(), weapon.as_deref().unwrap_or("")],
+                ),
                 Some(o) => crate::lang::tr(lang, key, &[name.as_str(), o.as_str()]),
                 None => crate::lang::tr(lang, key, &[name.as_str()]),
             }
@@ -5328,10 +8182,18 @@ impl Server {
         // Écouteurs : message de mort, inventaire gardé
         let out = self.fire(
             "PlayerDeathEvent",
-            vec![("player", self.name_json(addr)), ("deathMessage", Json::Str(message.clone())), ("keepInventory", Json::Bool(self.cfg.keep_inventory))],
+            vec![
+                ("player", self.name_json(addr)),
+                ("deathMessage", Json::Str(message.clone())),
+                ("keepInventory", Json::Bool(self.cfg.keep_inventory)),
+            ],
         );
         let message = text_of(&out, "deathMessage", 512).unwrap_or(message);
-        let keep = out.as_ref().and_then(|v| v.get("keepInventory")).and_then(|k| k.as_bool()).unwrap_or(self.cfg.keep_inventory);
+        let keep = out
+            .as_ref()
+            .and_then(|v| v.get("keepInventory"))
+            .and_then(|k| k.as_bool())
+            .unwrap_or(self.cfg.keep_inventory);
         self.actor_event_around(addr, id, bedrock::EVENT_DEATH);
         // Son inventaire tombe au sol autour de lui, sauf avec keep-inventory=true. Si le jeu
         // refuse les objets au sol, il est perdu (comme un objet tombé dans la lave).
@@ -5344,7 +8206,11 @@ impl Server {
             let mut stuff: Vec<inventory::ItemStack> = Vec::new();
             let at = match self.clients.get_mut(addr) {
                 Some(c) => {
-                    for slots in [&mut c.inv.main.slots, &mut c.inv.armor.slots, &mut c.inv.offhand.slots] {
+                    for slots in [
+                        &mut c.inv.main.slots,
+                        &mut c.inv.armor.slots,
+                        &mut c.inv.offhand.slots,
+                    ] {
                         for s in slots.iter_mut() {
                             if !s.is_empty() {
                                 stuff.push(*s);
@@ -5370,12 +8236,26 @@ impl Server {
         // (inchangé par un plugin : chacun le lit dans sa langue)
         let translated = message == default;
         if !self.refused_extras.contains(&bedrock::ID_DEATH_INFO) {
-            let own = if translated { render(&self.clients.get(addr).map(|c| c.lang.clone()).unwrap_or_default()) } else { message.clone() };
+            let own = if translated {
+                render(
+                    &self
+                        .clients
+                        .get(addr)
+                        .map(|c| c.lang.clone())
+                        .unwrap_or_default(),
+                )
+            } else {
+                message.clone()
+            };
             self.send(addr, bedrock::ID_DEATH_INFO, &bedrock::death_info(&own));
         }
         if !self.refused_extras.contains(&bedrock::ID_RESPAWN) {
             let spawn = self.spawn_point();
-            self.send(addr, bedrock::ID_RESPAWN, &bedrock::respawn(spawn, bedrock::RESPAWN_SEARCHING, id));
+            self.send(
+                addr,
+                bedrock::ID_RESPAWN,
+                &bedrock::respawn(spawn, bedrock::RESPAWN_SEARCHING, id),
+            );
         }
         if !message.is_empty() {
             info!("{}", crate::log::clean(&message, 128));
@@ -5402,7 +8282,11 @@ impl Server {
                 }
                 (kind, seed, false)
             }
-            Ok(None) => (Kind::from_config(&self.cfg.level_type), parse_seed(&self.cfg.level_seed), true),
+            Ok(None) => (
+                Kind::from_config(&self.cfg.level_type),
+                parse_seed(&self.cfg.level_seed),
+                true,
+            ),
             Err(e) => {
                 warn!("Monde illisible ({}) : terrain plat, l'ancien fichier sera remplacé au prochain enregistrement", e);
                 (Kind::Flat, 0, false)
@@ -5429,17 +8313,33 @@ impl Server {
         let generator = if kind == Kind::Plugin {
             // Générateur fourni par un plugin : plugins/<plugin>/generators/<nom>.lua
             let name = if created {
-                self.cfg.level_type.trim().splitn(2, ':').nth(1).unwrap_or("").trim().to_string()
+                self.cfg
+                    .level_type
+                    .trim()
+                    .split_once(':')
+                    .map(|x| x.1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
             } else {
                 crate::world::World::stored_plugin(&dir).unwrap_or_default()
             };
             let loaded = match self.data.clone() {
-                Some(data) => crate::plugin::generator::LuaGenerator::load(Path::new(&self.cfg.plugins_dir), &name, seed, data, self.cfg.plugin_memory_mb),
+                Some(data) => crate::plugin::generator::LuaGenerator::load(
+                    Path::new(&self.cfg.plugins_dir),
+                    &name,
+                    seed,
+                    data,
+                    self.cfg.plugin_memory_mb,
+                ),
                 None => Err("données du jeu absentes".to_string()),
             };
             let loaded = match loaded {
                 Ok(g) => {
-                    info!("Générateur « {} » fourni par le plugin {}", g.name, g.plugin);
+                    info!(
+                        "Générateur « {} » fourni par le plugin {}",
+                        g.name, g.plugin
+                    );
                     Some(g)
                 }
                 Err(e) => {
@@ -5458,16 +8358,52 @@ impl Server {
         // Le monde est rangé comme le fait le jeu : level.dat, et les chunks dans db/. Un monde
         // venu du jeu (sans la marque de Basalt dans level.dat) est servi tel qu'il est.
         let level = crate::world::mojang::read_level(&dir).ok().flatten();
-        let native = level.as_ref().map(|l| l.get("BasaltGenerator").is_some()).unwrap_or(true);
+        // Nether ou End d'un monde du jeu : ce monde-ci lit et écrit sa dimension directement
+        // dans la base du monde d'origine (voir `import_dimensions`)
+        let linked = level
+            .as_ref()
+            .and_then(|l| {
+                Some((
+                    l.str_of("BasaltLinkedWorld")?.to_string(),
+                    l.get("BasaltDimension")?.as_int()?,
+                ))
+            })
+            .filter(|(name, d)| realms::valid_name(name) && (1..=2).contains(d));
+        let native = linked.is_none()
+            && level
+                .as_ref()
+                .map(|l| l.get("BasaltGenerator").is_some())
+                .unwrap_or(true);
         if let Some(data) = self.data.clone() {
             self.world.attach_game_data(data.clone());
-            match crate::world::mojang::Store::open(&dir, data.table.clone(), native) {
+            let opened = match &linked {
+                Some((name, dimension)) => match dir
+                    .parent()
+                    .map(|p| p.join(name))
+                    .filter(|source| source.join("db").is_dir())
+                {
+                    Some(source) => crate::world::mojang::Store::open_dimension(
+                        &source,
+                        *dimension,
+                        data.table.clone(),
+                        false,
+                    ),
+                    None => Err(format!(
+                        "le monde d'origine « {} » est introuvable à côté de ce dossier",
+                        name
+                    )),
+                },
+                None => crate::world::mojang::Store::open(&dir, data.table.clone(), native),
+            };
+            match opened {
                 Ok(store) => self.world.attach_store(store),
                 Err(e) => error!("Base du monde illisible dans {} ({}) : le monde repart du terrain généré, sans ce qui y était enregistré", dir.join("db").display(), e),
             }
         }
-        if !native {
-            info!("Monde venu du jeu : ses chunks enregistrés sont repris tels quels (blocs, coffres, fours, panneaux, heure, météo et créatures du monde normal)");
+        if let Some((name, dimension)) = &linked {
+            info!("{} du monde du jeu « {} » : ses chunks sont lus et enregistrés dans la base de ce monde", if *dimension == 1 { "Nether" } else { "End" }, name);
+        } else if !native {
+            info!("Monde venu du jeu : ses chunks enregistrés sont repris tels quels (blocs, coffres, fours, panneaux, heure, météo et créatures), et les changements y sont enregistrés au format du jeu");
         }
         match self.world.load(&dir) {
             Ok(0) => {}
@@ -5485,7 +8421,12 @@ impl Server {
         // la caverne (creusée à la création du monde), pas sur le toit
         if self.world.generator().kind == crate::world::generator::Kind::Nether {
             let (x, _, z) = self.spawn;
-            if let (true, Some(floor)) = (created, self.data.as_ref().and_then(|d| d.state_from_spec("minecraft:netherrack"))) {
+            if let (true, Some(floor)) = (
+                created,
+                self.data
+                    .as_ref()
+                    .and_then(|d| d.state_from_spec("minecraft:netherrack")),
+            ) {
                 let air = self.world.air;
                 for dx in -3..=3 {
                     for dz in -3..=3 {
@@ -5500,12 +8441,26 @@ impl Server {
             if !created {
                 // (monde déjà enregistré, ou Nether repris d'un monde du jeu : le point gardé dans
                 // level.dat, déplacé au besoin vers le sol dégagé le plus proche dans sa colonne)
-                let int = |key: &str| level.as_ref().and_then(|l| l.get(key)).and_then(|t| t.as_i64()).filter(|v| v.abs() < 30_000_000).map(|v| v as i32);
+                let int = |key: &str| {
+                    level
+                        .as_ref()
+                        .and_then(|l| l.get(key))
+                        .and_then(|t| t.as_i64())
+                        .filter(|v| v.abs() < 30_000_000)
+                        .map(|v| v as i32)
+                };
                 if let (Some(sx), Some(sz)) = (int("SpawnX"), int("SpawnZ")) {
                     let free = |s: &Self, y: i32| !s.blocks_movement(s.world.get(sx, y, sz));
-                    let stand = |s: &Self, y: i32| s.blocks_movement(s.world.get(sx, y - 1, sz)) && free(s, y) && free(s, y + 1);
+                    let stand = |s: &Self, y: i32| {
+                        s.blocks_movement(s.world.get(sx, y - 1, sz))
+                            && free(s, y)
+                            && free(s, y + 1)
+                    };
                     let wanted = int("SpawnY").unwrap_or(64).clamp(32, 120);
-                    let y = (0..90).flat_map(|d| [wanted + d, wanted - d]).find(|y| (32..=120).contains(y) && stand(self, *y)).unwrap_or(wanted);
+                    let y = (0..90)
+                        .flat_map(|d| [wanted + d, wanted - d])
+                        .find(|y| (32..=120).contains(y) && stand(self, *y))
+                        .unwrap_or(wanted);
                     self.spawn = (sx, y, sz);
                 }
             }
@@ -5514,7 +8469,12 @@ impl Server {
         // au point d'apparition, sinon ils tomberaient dans le vide dès leur arrivée
         if self.spawn.1 < crate::world::MIN_Y + 1 {
             let (x, _, z) = self.spawn;
-            if let (true, Some(stone)) = (created, self.data.as_ref().and_then(|d| d.state_from_spec("minecraft:stone"))) {
+            if let (true, Some(stone)) = (
+                created,
+                self.data
+                    .as_ref()
+                    .and_then(|d| d.state_from_spec("minecraft:stone")),
+            ) {
                 for dx in -2..=2 {
                     for dz in -2..=2 {
                         self.world.set(x + dx, 63, z + dz, stone);
@@ -5526,12 +8486,48 @@ impl Server {
         // Un monde venu du jeu garde son point d'apparition (la hauteur est recalculée si le
         // jeu ne l'avait pas fixée)
         if let (false, Some(level)) = (native, &level) {
-            let int = |key: &str| level.get(key).and_then(|t| t.as_i64()).filter(|v| v.abs() < 30_000_000).map(|v| v as i32);
+            let int = |key: &str| {
+                level
+                    .get(key)
+                    .and_then(|t| t.as_i64())
+                    .filter(|v| v.abs() < 30_000_000)
+                    .map(|v| v as i32)
+            };
             if let (Some(x), Some(z)) = (int("SpawnX"), int("SpawnZ")) {
-                let top = self.world.highest(x, z, &|state| self.blocks_movement(state) && !self.is_leaves(state)) + 1;
-                let y = int("SpawnY").filter(|y| (crate::world::MIN_Y..=crate::world::MAX_Y).contains(y)).unwrap_or(top);
-                self.spawn = (x, if top > crate::world::MIN_Y { y } else { y.max(64) }, z);
+                let top = self.world.highest(x, z, &|state| {
+                    self.blocks_movement(state) && !self.is_leaves(state)
+                }) + 1;
+                let y = int("SpawnY")
+                    .filter(|y| (crate::world::MIN_Y..=crate::world::MAX_Y).contains(y))
+                    .unwrap_or(top);
+                self.spawn = (
+                    x,
+                    if top > crate::world::MIN_Y {
+                        y
+                    } else {
+                        y.max(64)
+                    },
+                    z,
+                );
             }
+        }
+        // Point d'apparition choisi avec /setworldspawn (ou par un plugin) : il passe avant
+        // celui que le serveur calcule
+        if let Some(fixed) = std::fs::read_to_string(dir.join("spawn.txt"))
+            .ok()
+            .and_then(|t| {
+                let v: Vec<i32> = t
+                    .split_whitespace()
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                (v.len() == 3
+                    && v[0].abs() < 30_000_000
+                    && v[2].abs() < 30_000_000
+                    && (crate::world::MIN_Y..=crate::world::MAX_Y).contains(&v[1]))
+                .then(|| (v[0], v[1], v[2]))
+            })
+        {
+            self.spawn = fixed;
         }
         if created {
             // Le type de terrain, la graine et le point d'apparition sont enregistrés tout de suite
@@ -5539,10 +8535,22 @@ impl Server {
             let _ = std::fs::create_dir_all(&dir);
             let info = self.level_info();
             if let Err(e) = self.world.plan_save(info).write(&dir) {
-                warn!("Nouveau monde non enregistré dans {} : {}", dir.display(), e);
+                warn!(
+                    "Nouveau monde non enregistré dans {} : {}",
+                    dir.display(),
+                    e
+                );
             }
         }
-        self.liquids = self.data.as_deref().and_then(crate::world::liquid::Liquids::new);
+        self.liquids = self
+            .data
+            .as_deref()
+            .and_then(crate::world::liquid::Liquids::new);
+        self.redstone = self
+            .data
+            .as_ref()
+            .map(|_| crate::world::redstone::Redstone::new(self.world.air));
+        self.pistons.clear();
     }
 
     /// Un bloc a changé : l'eau et la lave voisines seront recalculées.
@@ -5557,28 +8565,155 @@ impl Server {
         if !self.cfg.vanilla.liquid_flow {
             return;
         }
-        let Some(mut liquids) = self.liquids.take() else { return };
+        let Some(mut liquids) = self.liquids.take() else {
+            return;
+        };
         let changed = {
             let data = self.data.as_ref();
-            let washable = |state: u32| data.and_then(|d| d.block_name(state)).map(washed_away).unwrap_or(false);
+            let washable = |state: u32| {
+                data.and_then(|d| d.block_name(state))
+                    .map(washed_away)
+                    .unwrap_or(false)
+            };
             liquids.tick(&mut self.world, self.tick, &washable)
         };
+        let before = std::mem::take(&mut liquids.before);
         self.liquids = Some(liquids);
+        // Les plugins peuvent refuser que l'eau ou la lave gagne un bloc (BlockSpreadEvent) :
+        // le bloc redevient ce qu'il était
+        let changed: Vec<(i32, i32, i32, u32)> =
+            if self.plugins.listens("BlockSpreadEvent") && before.len() == changed.len() {
+                let mut kept = Vec::with_capacity(changed.len());
+                for ((x, y, z, state), old) in changed.into_iter().zip(before) {
+                    let name = self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.block_name(state))
+                        .unwrap_or("")
+                        .to_string();
+                    let fields = vec![
+                        ("block", self.block_json(old, (x, y, z))),
+                        ("newBlock", Json::Str(name)),
+                        ("world", Json::Str(self.realm.clone())),
+                    ];
+                    if cancelled(&self.fire("BlockSpreadEvent", fields)) {
+                        self.world.set(x, y, z, old);
+                    } else {
+                        kept.push((x, y, z, state));
+                    }
+                }
+                kept
+            } else {
+                changed
+            };
         for (x, y, z, state) in changed {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, state),
+                None,
+            );
         }
+    }
+
+    /// Envoie un joueur sur un autre serveur (réseau de serveurs) : ses données sont
+    /// enregistrées, puis son jeu se connecte à l'adresse donnée.
+    fn transfer_player(&mut self, addr: &SocketAddr, host: &str, port: i64) -> Result<(), String> {
+        let host = host.trim();
+        if host.is_empty()
+            || host.len() > 253
+            || !host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-:[]_".contains(c))
+        {
+            return Err(format!(
+                "adresse invalide : {}",
+                crate::log::clean(host, 64)
+            ));
+        }
+        if !(1..=65535).contains(&port) {
+            return Err("port invalide (1 à 65535)".into());
+        }
+        let Some(c) = self.clients.get(addr) else {
+            return Err("joueur absent".into());
+        };
+        self.store_player(c);
+        info!(
+            "{} part vers {}:{}",
+            c.name.as_deref().unwrap_or("?"),
+            host,
+            port
+        );
+        self.send(
+            addr,
+            bedrock::ID_TRANSFER,
+            &bedrock::transfer(host, port as u16),
+        );
+        Ok(())
+    }
+
+    /// Fixe le point d'apparition du monde où se trouve le serveur, pour tous : enregistré
+    /// avec le monde (`spawn.txt`, et dans level.dat pour le jeu).
+    fn set_world_spawn(&mut self, at: (i32, i32, i32)) -> Result<(), String> {
+        if at.0.abs() >= 30_000_000
+            || at.2.abs() >= 30_000_000
+            || !(crate::world::MIN_Y..=crate::world::MAX_Y).contains(&at.1)
+        {
+            return Err("coordonnées hors du monde".into());
+        }
+        self.spawn = at;
+        self.world.dirty = true;
+        let players: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.stage == Stage::InGame)
+            .map(|(a, _)| *a)
+            .collect();
+        for a in players {
+            self.send_world_spawn(&a);
+        }
+        let path = std::path::PathBuf::from(&self.cfg.world_dir).join("spawn.txt");
+        let text = format!("{} {} {}\n", at.0, at.1, at.2);
+        crate::background::DISK.run(move || {
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+            if let Err(e) = std::fs::write(&path, text) {
+                warn!("Point d'apparition non enregistré : {}", e);
+            }
+        });
+        info!(
+            "Point d'apparition du monde « {} » : {} {} {}",
+            self.realm, at.0, at.1, at.2
+        );
+        Ok(())
+    }
+
+    /// Dit au jeu où est le point d'apparition du monde (ce que vise la boussole). Il est
+    /// toujours dans le monde normal : au Nether et dans l'End, la boussole tourne, comme en
+    /// vanilla.
+    fn send_world_spawn(&mut self, addr: &SocketAddr) {
+        let (x, y, z) = self.spawn;
+        self.send(
+            addr,
+            bedrock::ID_SET_SPAWN_POSITION,
+            &bedrock::world_spawn(x, y, z, 0),
+        );
     }
 
     /// Point de réapparition (à hauteur des yeux).
     fn spawn_point(&self) -> (f32, f32, f32) {
-        (self.spawn.0 as f32 + 0.5, self.spawn.1 as f32 + player_eye_height(), self.spawn.2 as f32 + 0.5)
+        (
+            self.spawn.0 as f32 + 0.5,
+            self.spawn.1 as f32 + player_eye_height(),
+            self.spawn.2 as f32 + 0.5,
+        )
     }
 
     /// Point d'apparition du monde : sur le terrain généré, au-dessus du premier bloc plein
     /// (pas sur les feuilles d'un arbre), près de l'origine.
     fn find_spawn(&self) -> (i32, i32, i32) {
         let (x, _, z) = self.world.generator().spawn();
-        let y = self.world.highest(x, z, &|state| self.blocks_movement(state) && !self.is_leaves(state));
+        let y = self.world.highest(x, z, &|state| {
+            self.blocks_movement(state) && !self.is_leaves(state)
+        });
         (x, y + 1, z)
     }
 
@@ -5588,15 +8723,31 @@ impl Server {
             return false;
         }
         match self.data.as_ref().and_then(|d| d.block_name(state)) {
-            Some(n) if !n.starts_with("minecraft:") => crate::block::custom::find(n).map(|b| b.solid).unwrap_or(true),
-            Some(n) => !(n.contains("water") || n.contains("lava") || n == "minecraft:fire" || n == "minecraft:soul_fire" || (n.contains("grass") && !n.contains("grass_block")) || n.contains("snow_layer") || n.contains("dandelion") || n.contains("poppy") || n.contains("sapling")),
+            Some(n) if !n.starts_with("minecraft:") => crate::block::custom::find(n)
+                .map(|b| b.solid)
+                .unwrap_or(true),
+            Some(n) => {
+                !(n.contains("water")
+                    || n.contains("lava")
+                    || n == "minecraft:fire"
+                    || n == "minecraft:soul_fire"
+                    || (n.contains("grass") && !n.contains("grass_block"))
+                    || n.contains("snow_layer")
+                    || n.contains("dandelion")
+                    || n.contains("poppy")
+                    || n.contains("sapling"))
+            }
             None => true,
         }
     }
 
     /// Bloc de feuilles ?
     fn is_leaves(&self, state: u32) -> bool {
-        self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| n.contains("leaves")).unwrap_or(false)
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(|n| n.contains("leaves"))
+            .unwrap_or(false)
     }
 
     /// Le joueur a cliqué sur « Réapparaître » : il revient au point de réapparition, en pleine
@@ -5614,22 +8765,45 @@ impl Server {
         if let Some(c) = self.clients.get_mut(addr) {
             c.rested_at = now;
         }
-        if self.clients.get(addr).map(|c| c.dead.is_none()).unwrap_or(true) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.dead.is_none())
+            .unwrap_or(true)
+        {
             return;
         }
+        // (ancre de réapparition chargée dans ce monde, au Nether : on y revient, sans quitter le Nether)
+        let anchored = self.anchored_here(addr);
         let mut spawn = self.respawn_point(addr);
+        let mut placed_by_plugin = false;
         // Écouteurs : point de réapparition (aux pieds du joueur, comme dans PocketMine)
         if self.plugins.listens("PlayerRespawnEvent") {
             let feet = Json::Obj(vec![
                 ("x".into(), Json::Num(spawn.0 as f64)),
-                ("y".into(), Json::Num((spawn.1 - player_eye_height()) as f64)),
+                (
+                    "y".into(),
+                    Json::Num((spawn.1 - player_eye_height()) as f64),
+                ),
                 ("z".into(), Json::Num(spawn.2 as f64)),
             ]);
-            let out = self.fire("PlayerRespawnEvent", vec![("player", self.name_json(addr)), ("respawnPosition", feet)]);
+            let out = self.fire(
+                "PlayerRespawnEvent",
+                vec![("player", self.name_json(addr)), ("respawnPosition", feet)],
+            );
             let at = out.as_ref().and_then(|v| v.get("respawnPosition"));
-            let coord = |k: &str| at.and_then(|p| p.get(k)).and_then(|n| n.as_f64()).filter(|n| n.abs() < 3.0e7);
+            let coord = |k: &str| {
+                at.and_then(|p| p.get(k))
+                    .and_then(|n| n.as_f64())
+                    .filter(|n| n.abs() < 3.0e7)
+            };
             if let (Some(x), Some(y), Some(z)) = (coord("x"), coord("y"), coord("z")) {
-                spawn = (x as f32, (y as f32).clamp(-64.0, 320.0) + player_eye_height(), z as f32);
+                spawn = (
+                    x as f32,
+                    (y as f32).clamp(-64.0, 320.0) + player_eye_height(),
+                    z as f32,
+                );
+                placed_by_plugin = true;
             }
         }
         let id = match self.clients.get_mut(addr) {
@@ -5650,7 +8824,11 @@ impl Server {
             _ => return,
         };
         if !self.refused_extras.contains(&bedrock::ID_RESPAWN) {
-            self.send(addr, bedrock::ID_RESPAWN, &bedrock::respawn(spawn, bedrock::RESPAWN_READY, id));
+            self.send(
+                addr,
+                bedrock::ID_RESPAWN,
+                &bedrock::respawn(spawn, bedrock::RESPAWN_READY, id),
+            );
         }
         // Le jeu garde la petite boîte du corps tombé à terre : sans ce rappel de ses
         // indicateurs, de sa boîte (0,6 sur 1,8) et de sa taille, le joueur revenu à la vie
@@ -5661,15 +8839,75 @@ impl Server {
             (53, bedrock::Meta::Float(0.6)),
             (54, bedrock::Meta::Float(1.8)),
         ];
-        self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(id, &body));
+        self.send(
+            addr,
+            bedrock::ID_SET_ACTOR_DATA,
+            &bedrock::set_actor_data(id, &body),
+        );
         self.send_attributes(addr, true);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&id)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             if let Some(c) = self.clients.get_mut(&v) {
                 c.visible.remove(&id);
             }
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
+        // Mort dans l'End ou au Nether : on revient à son lit (ou au point d'apparition) dans
+        // le monde d'où l'on était parti, comme dans le jeu
+        if !placed_by_plugin
+            && !anchored
+            && matches!(
+                self.world.generator().kind,
+                crate::world::generator::Kind::End | crate::world::generator::Kind::Nether
+            )
+        {
+            self.leave_end(addr);
+        }
+    }
+
+    /// Dégâts ajoutés par une masse tenue en main (voir `on_attack`).
+    fn mace_bonus(&mut self, addr: &SocketAddr, eye: (f32, f32, f32)) -> f32 {
+        let Some(c) = self.clients.get(addr) else {
+            return 0.0;
+        };
+        if self.held_name(c) != "mace" {
+            return 0.0;
+        }
+        let fall = c
+            .fall_peak
+            .map(|p| p - (eye.1 - player_eye_height()))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mut bonus = 5.0; // (6 au lieu du coup de poing)
+        if fall > 1.5 {
+            bonus +=
+                4.0 * fall.min(3.0) + 2.0 * (fall - 3.0).clamp(0.0, 5.0) + (fall - 8.0).max(0.0);
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.fall_peak = None;
+            }
+            let at = (eye.0, eye.1 - player_eye_height(), eye.2);
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(
+                    if fall > 5.0 {
+                        "mace.heavy_smash_ground"
+                    } else {
+                        "mace.smash_ground"
+                    },
+                    at,
+                    "",
+                    false,
+                    -1,
+                ),
+            );
+        }
+        bonus
     }
 
     /// Les étoiles d'un coup critique, autour de l'entité frappée, pour ceux qui la voient.
@@ -5678,7 +8916,14 @@ impl Server {
             return;
         }
         let packet = bedrock::animate_critical(id);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && (c.id == id || c.visible.contains(&id) || c.mobs_seen.contains(&id))).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| {
+                c.joined && (c.id == id || c.visible.contains(&id) || c.mobs_seen.contains(&id))
+            })
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             self.send(&v, bedrock::ID_ANIMATE, &packet);
         }
@@ -5687,8 +8932,16 @@ impl Server {
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
         if self.cfg.debug {
-            let found = self.clients.values().find(|c| c.id as u64 == target).map(|c| (c.name.clone().unwrap_or_default(), c.mode.label(), c.pos));
-            info!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
+            let found = self
+                .clients
+                .values()
+                .find(|c| c.id as u64 == target)
+                .map(|c| (c.name.clone().unwrap_or_default(), c.mode.label(), c.pos));
+            debug!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
+        }
+        // Anti-triche : clics par seconde (un coup au-delà de la limite ne compte pas)
+        if !self.cps_check(addr) {
+            return;
         }
         // Une boule de feu frappée repart dans l'autre sens
         if self.deflect(addr, target as i64) {
@@ -5698,11 +8951,18 @@ impl Server {
         if self.hit_boat(addr, target as i64) {
             return;
         }
+        // Un porte-armure ou un tableau frappé
+        if self.hit_fixture(addr, target as i64) || self.hit_cart(addr, target as i64) {
+            return;
+        }
         let prey = self.mobs.get(&(target as i64)).map(|m| m.species);
         let (from, eye, name, damage, weapon) = match self.clients.get(addr) {
             Some(c) if c.joined && c.dead.is_none() => {
                 let held = c.inv.held();
-                let tool = match (held.is_empty(), self.data.as_ref().and_then(|d| d.item_by_id(held.id))) {
+                let tool = match (
+                    held.is_empty(),
+                    self.data.as_ref().and_then(|d| d.item_by_id(held.id)),
+                ) {
                     (false, Some(def)) => VanillaItems::get(&def.name),
                     _ => VanillaItems::hand(),
                 };
@@ -5714,19 +8974,64 @@ impl Server {
                     Some(s) if s.arthropod() => 2.5 * held.ench.level(BANE_OF_ARTHROPODS) as f32,
                     _ => 0.0,
                 };
-                let damage = tool.attack_damage().max(1.0) + 1.25 * held.ench.level(SHARPNESS) as f32 + special;
-                (c.id, c.pos, c.name.clone().unwrap_or_default(), damage, crate::item::banner::enchants_of(&held))
+                let damage = tool.attack_damage().max(1.0)
+                    + 1.25 * held.ench.level(SHARPNESS) as f32
+                    + special;
+                (
+                    c.id,
+                    c.pos,
+                    c.name.clone().unwrap_or_default(),
+                    damage,
+                    crate::item::banner::enchants_of(&held),
+                )
             }
             _ => return,
         };
         // Coup critique : porté en retombant d'un saut (pas en selle, pas dans l'eau ni sur une
         // échelle, pas aveuglé ni en chute lente) — moitié de dégâts en plus
-        let critical = self.cfg.vanilla.critical_hits && self.clients.get(addr).map(|c| c.falling && c.riding.is_none() && !c.swimming).unwrap_or(false) && self.world.get_loaded(eye.0.floor() as i32, (eye.1 - player_eye_height()).floor() as i32, eye.2.floor() as i32).map(|s| s == self.world.air || self.is_plant(s)).unwrap_or(false) && self.effect_level(addr, effects::BLINDNESS) == 0 && self.effect_level(addr, effects::SLOW_FALLING) == 0;
-        let axe = self.clients.get(addr).map(|c| c.inv.held()).filter(|h| !h.is_empty()).and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id)).map(|i| i.name.ends_with("_axe"))).unwrap_or(false);
+        let critical = self.cfg.vanilla.critical_hits
+            && self
+                .clients
+                .get(addr)
+                .map(|c| c.falling && c.riding.is_none() && !c.swimming)
+                .unwrap_or(false)
+            && self
+                .world
+                .get_loaded(
+                    eye.0.floor() as i32,
+                    (eye.1 - player_eye_height()).floor() as i32,
+                    eye.2.floor() as i32,
+                )
+                .map(|s| s == self.world.air || self.is_plant(s))
+                .unwrap_or(false)
+            && self.effect_level(addr, effects::BLINDNESS) == 0
+            && self.effect_level(addr, effects::SLOW_FALLING) == 0;
+        let axe = self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.held())
+            .filter(|h| !h.is_empty())
+            .and_then(|h| {
+                self.data
+                    .as_ref()
+                    .and_then(|d| d.item_by_id(h.id))
+                    .map(|i| i.name.ends_with("_axe"))
+            })
+            .unwrap_or(false);
         // Force : 3 points de plus par niveau ; faiblesse : 4 de moins
-        let damage = (damage + 3.0 * self.effect_level(addr, effects::STRENGTH) as f32 - 4.0 * self.effect_level(addr, effects::WEAKNESS) as f32).max(0.0);
+        let damage = (damage + 3.0 * self.effect_level(addr, effects::STRENGTH) as f32
+            - 4.0 * self.effect_level(addr, effects::WEAKNESS) as f32)
+            .max(0.0);
         let damage = if critical { damage * 1.5 } else { damage };
-        if self.clients.get(addr).map(|c| c.mode.is_spectator()).unwrap_or(true) {
+        // Masse : 6 de base, et le coup écrasé en retombant (4 par bloc de chute pour les
+        // trois premiers, 2 pour les cinq suivants, 1 au-delà) ; la chute est alors amortie
+        let damage = damage + self.mace_bonus(addr, eye);
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.mode.is_spectator())
+            .unwrap_or(true)
+        {
             return;
         }
         // Une créature, un nœud de laisse ?
@@ -5745,7 +9050,12 @@ impl Server {
         if fiery > 0 {
             self.set_mob_fire(target as i64, self.tick + 80 * fiery as u64);
         }
-        if self.hit_mob(target as i64, (eye.0, eye.1 - EYE, eye.2), damage, mobs::Attacker::Player(*addr)) {
+        if self.hit_mob(
+            target as i64,
+            (eye.0, eye.1 - EYE, eye.2),
+            damage,
+            mobs::Attacker::Player(*addr),
+        ) {
             if critical {
                 self.critical_stars(target as i64);
             }
@@ -5754,18 +9064,31 @@ impl Server {
             self.wear_held(addr, crate::item::Usage::Strike);
             return;
         }
-        let victim = self.clients.iter().find(|(_, c)| c.id as u64 == target && c.id != from && c.joined).map(|(a, c)| (*a, c.pos, !c.mode.takes_damage(), c.id));
+        let victim = self
+            .clients
+            .iter()
+            .find(|(_, c)| c.id as u64 == target && c.id != from && c.joined)
+            .map(|(a, c)| (*a, c.pos, !c.mode.takes_damage(), c.id));
         let (victim, pos, creative, victim_id) = match victim {
             Some(v) => v,
             None => return,
         };
-        // Portée d'un coup : 6 blocs au plus entre les deux joueurs (marge pour le décalage réseau)
-        let (dx, dy, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
-        if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 || creative {
+        let (dx, _, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
+        if creative {
             return;
         }
+        // Anti-triche : portée, angle du regard, cibles multiples (voir `combat_check`)
+        if !self.combat_check(addr, target, pos) {
+            return;
+        }
+        self.pvp_knock = None;
         let before = self.clients.get(&victim).map(|c| c.hurt_at).unwrap_or(0);
-        self.hurt_from(&victim, damage, Cause::Player(name), (eye.0, eye.1 - EYE, eye.2));
+        self.hurt_from(
+            &victim,
+            damage,
+            Cause::Player(name),
+            (eye.0, eye.1 - EYE, eye.2),
+        );
         // Une hache abat le bouclier qui l'a parée : cinq secondes sans pouvoir le lever
         if self.hurt_blocked && axe {
             let until = self.tick + 100;
@@ -5775,14 +9098,22 @@ impl Server {
             self.shield_veil(&victim);
             self.sync_blocking(&victim);
         }
-        let hit = self.clients.get(&victim).map(|c| c.hurt_at != before).unwrap_or(false);
+        let hit = self
+            .clients
+            .get(&victim)
+            .map(|c| c.hurt_at != before)
+            .unwrap_or(false);
         if hit && critical {
             self.critical_stars(victim_id);
         }
         // Armure à épines : l'agresseur se blesse
         if hit {
             if let Some(back) = self.thorns_roll(&victim) {
-                let wearer = self.clients.get(&victim).and_then(|c| c.name.clone()).unwrap_or_default();
+                let wearer = self
+                    .clients
+                    .get(&victim)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_default();
                 self.hurt(addr, back, Cause::Player(wearer));
             }
             let fiery = weapon.level(crate::item::enchant::FIRE_ASPECT);
@@ -5790,11 +9121,24 @@ impl Server {
                 self.ignite(&victim, 80 * fiery as u64);
             }
         }
-        // Recul : poussé dans le sens du coup, et un peu vers le haut
+        // Recul : poussé dans le sens du coup, et un peu vers le haut (`players.knockback`,
+        // `players.knockback-vertical`, ou ce qu'un écouteur de EntityDamageByEntityEvent a choisi)
         let flat = (dx * dx + dz * dz).sqrt();
-        if hit && flat > 0.01 && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
-            let motion = (dx / flat * (0.4 + knock), 0.4, dz / flat * (0.4 + knock));
-            self.send(&victim, bedrock::ID_SET_ACTOR_MOTION, &bedrock::set_actor_motion(victim_id, motion));
+        let (push, lift) = self
+            .pvp_knock
+            .take()
+            .unwrap_or((self.cfg.knockback, self.cfg.knockback_vertical));
+        if hit
+            && flat > 0.01
+            && (push != 0.0 || lift != 0.0)
+            && !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION)
+        {
+            let motion = (dx / flat * (push + knock), lift, dz / flat * (push + knock));
+            self.send(
+                &victim,
+                bedrock::ID_SET_ACTOR_MOTION,
+                &bedrock::set_actor_motion(victim_id, motion),
+            );
         }
     }
 
@@ -5802,11 +9146,17 @@ impl Server {
     fn cell(&self, x: i32, y: i32, z: i32) -> Cell {
         if !crate::world::World::in_bounds(y) {
             // Sous le monde, c'est le vide : un objet y tombe, puis disparaît un peu plus bas
-            return if y < crate::world::MIN_Y - 8 { Cell::Deadly } else { Cell::Empty };
+            return if y < crate::world::MIN_Y - 8 {
+                Cell::Deadly
+            } else {
+                Cell::Empty
+            };
         }
         // (chunk pas en mémoire : l'objet reste où il est, comme dans le jeu, plutôt que de
         // faire générer le chunk sur place)
-        let Some(state) = self.world.get_loaded(x, y, z) else { return Cell::Solid(1.0) };
+        let Some(state) = self.world.get_loaded(x, y, z) else {
+            return Cell::Solid(1.0);
+        };
         if state == self.world.air {
             return Cell::Empty;
         }
@@ -5834,16 +9184,54 @@ impl Server {
         if short.contains("water") {
             return Cell::Water;
         }
+        if short == "bubble_column" {
+            return Cell::Bubbles(
+                matches!(d.prop(state, "drag_down"), Some(crate::data::Prop::Int(v)) if v != 0),
+            );
+        }
         if short.contains("lava") || short == "fire" || short == "soul_fire" || short == "cactus" {
             return Cell::Deadly;
         }
         // Ce qu'un objet traverse : plantes, torches, rails, panneaux…
         const THROUGH: [&str; 20] = [
-            "flower", "sapling", "torch", "button", "lever", "rail", "sign", "vine", "short_grass", "tall_grass", "fern", "dead_bush", "redstone_wire",
-            "tripwire", "seagrass", "kelp", "pressure_plate", "web", "banner", "tulip",
+            "flower",
+            "sapling",
+            "torch",
+            "button",
+            "lever",
+            "rail",
+            "sign",
+            "vine",
+            "short_grass",
+            "tall_grass",
+            "fern",
+            "dead_bush",
+            "redstone_wire",
+            "tripwire",
+            "seagrass",
+            "kelp",
+            "pressure_plate",
+            "web",
+            "banner",
+            "tulip",
         ];
         if THROUGH.iter().any(|w| short.contains(w))
-            || matches!(short, "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wheat" | "carrots" | "potatoes" | "beetroot" | "brown_mushroom" | "red_mushroom")
+            || matches!(
+                short,
+                "dandelion"
+                    | "poppy"
+                    | "allium"
+                    | "azure_bluet"
+                    | "oxeye_daisy"
+                    | "cornflower"
+                    | "lily_of_the_valley"
+                    | "wheat"
+                    | "carrots"
+                    | "potatoes"
+                    | "beetroot"
+                    | "brown_mushroom"
+                    | "red_mushroom"
+            )
         {
             return Cell::Empty;
         }
@@ -5866,12 +9254,25 @@ impl Server {
 
     /// Fait tomber un objet. Faux si le jeu refuse les objets au sol (l'appelant le garde
     /// alors ailleurs). `delay` : ticks avant de pouvoir être ramassé.
-    fn drop_item(&mut self, at: (f32, f32, f32), vel: (f32, f32, f32), item: i16, count: u8, delay: u64) -> bool {
+    fn drop_item(
+        &mut self,
+        at: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        item: i16,
+        count: u8,
+        delay: u64,
+    ) -> bool {
         self.drop_stack(at, vel, inventory::ItemStack::new(item, count, 0), delay)
     }
 
     /// Idem pour une pile entière, avec sa variante et son usure.
-    fn drop_stack(&mut self, at: (f32, f32, f32), vel: (f32, f32, f32), stack: inventory::ItemStack, delay: u64) -> bool {
+    fn drop_stack(
+        &mut self,
+        at: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        stack: inventory::ItemStack,
+        delay: u64,
+    ) -> bool {
         let (item, count) = (stack.id, stack.count);
         if self.drops_refused {
             return false;
@@ -5881,18 +9282,47 @@ impl Server {
         }
         // Trop d'objets au sol : le plus ancien disparaît
         if self.ground.len() >= MAX_GROUND_ITEMS {
-            if let Some(oldest) = self.ground.iter().min_by_key(|(_, g)| g.born).map(|(id, _)| *id) {
+            if let Some(oldest) = self
+                .ground
+                .iter()
+                .min_by_key(|(_, g)| g.born)
+                .map(|(id, _)| *id)
+            {
                 self.remove_ground_item(oldest, None);
             }
         }
         let id = self.next_id;
         self.next_id += 1;
-        let block = self.block_for(item).unwrap_or(0);
+        let block = self.net_block(item);
         if self.cfg.debug {
-            info!("[objets] objet {} lâché : objet n°{} ×{} en {:.1} {:.1} {:.1}", id, item, count, at.0, at.1, at.2);
+            debug!(
+                "[objets] objet {} lâché : objet n°{} ×{} en {:.1} {:.1} {:.1}",
+                id, item, count, at.0, at.1, at.2
+            );
         }
-        let body = item_physics::Body { pos: at, vel, on_ground: false };
-        self.ground.insert(id, GroundItem { item, meta: stack.meta, damage: stack.damage, ench: stack.ench, label: stack.label, block, count, body, resting: false, sent: at, born: self.tick, age: 0, pickup_at: self.tick + delay });
+        let body = item_physics::Body {
+            pos: at,
+            vel,
+            on_ground: false,
+        };
+        self.ground.insert(
+            id,
+            GroundItem {
+                item,
+                meta: stack.meta,
+                damage: stack.damage,
+                ench: stack.ench,
+                label: stack.label,
+                block,
+                count,
+                body,
+                resting: false,
+                sent: at,
+                born: self.tick,
+                age: 0,
+                pickup_at: self.tick + delay,
+            },
+        );
         // (seul ce nouvel objet est montré : refaire le tour de tous les objets au sol pour
         // chaque joueur coûtait plus de 10 ms par bloc cassé à 500 joueurs)
         self.show_ground_item(id);
@@ -5905,7 +9335,10 @@ impl Server {
             Some(g) => g,
             None => return,
         };
-        let chunk = ((g.body.pos.0.floor() as i32) >> 4, (g.body.pos.2.floor() as i32) >> 4);
+        let chunk = (
+            (g.body.pos.0.floor() as i32) >> 4,
+            (g.body.pos.2.floor() as i32) >> 4,
+        );
         let mut packet: Option<Vec<u8>> = None;
         let mut out: Vec<SocketAddr> = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
@@ -5913,14 +9346,21 @@ impl Server {
                 continue;
             }
             let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
-            if dx * dx + dz * dz < 64.0 * 64.0 && c.delivered.contains(&chunk) && c.items_seen.insert(id) {
+            if dx * dx + dz * dz < 64.0 * 64.0
+                && c.delivered.contains(&chunk)
+                && c.items_seen.insert(id)
+            {
                 out.push(*addr);
             }
         }
         if out.is_empty() {
             return;
         }
-        let p = packet.get_or_insert_with(|| bedrock::add_item_actor_kind(id, g.item, g.count, g.block, g.meta, g.damage, g.ench.0, g.body.pos, g.body.vel));
+        let p = packet.get_or_insert_with(|| {
+            bedrock::add_item_actor_kind(
+                id, g.item, g.count, g.block, g.meta, g.damage, g.ench.0, g.body.pos, g.body.vel,
+            )
+        });
         let p = p.clone();
         for addr in out {
             self.send(&addr, bedrock::ID_ADD_ITEM_ACTOR, &p);
@@ -5930,7 +9370,10 @@ impl Server {
     /// Petit élan au hasard (butin d'un bloc, inventaire lâché à la mort), comme dans le jeu.
     fn scatter(&self, salt: u64, strength: f32) -> (f32, f32, f32) {
         let r = |k: u64| -> f32 {
-            let mut h = (self.next_id as u64 ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ k.wrapping_mul(0xc2b2_ae3d_27d4_eb4f)).wrapping_add(self.tick);
+            let mut h = (self.next_id as u64
+                ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ k.wrapping_mul(0xc2b2_ae3d_27d4_eb4f))
+            .wrapping_add(self.tick);
             h ^= h >> 31;
             h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
             h ^= h >> 29;
@@ -5944,12 +9387,30 @@ impl Server {
         if self.ground.remove(&id).is_none() {
             return;
         }
-        let viewers: Vec<SocketAddr> = self.clients.iter_mut().filter_map(|(a, c)| if c.items_seen.remove(&id) { Some(*a) } else { None }).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter_mut()
+            .filter_map(|(a, c)| {
+                if c.items_seen.remove(&id) {
+                    Some(*a)
+                } else {
+                    None
+                }
+            })
+            .collect();
         for v in viewers {
             if let Some(by) = taker {
-                self.send(&v, bedrock::ID_TAKE_ITEM_ACTOR, &bedrock::take_item_actor(id, by));
+                self.send(
+                    &v,
+                    bedrock::ID_TAKE_ITEM_ACTOR,
+                    &bedrock::take_item_actor(id, by),
+                );
             }
-            self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(bedrock::item_unique_id(id)));
+            self.send(
+                &v,
+                bedrock::ID_REMOVE_ACTOR,
+                &bedrock::remove_actor(bedrock::item_unique_id(id)),
+            );
         }
     }
 
@@ -5960,7 +9421,12 @@ impl Server {
         // ceux qu'il voit déjà (au lieu de tous les objets pour chaque joueur)
         let mut grid: HashMap<(i32, i32), Vec<i64>> = HashMap::new();
         for (id, g) in &self.ground {
-            grid.entry(((g.body.pos.0.floor() as i32) >> 4, (g.body.pos.2.floor() as i32) >> 4)).or_default().push(*id);
+            grid.entry((
+                (g.body.pos.0.floor() as i32) >> 4,
+                (g.body.pos.2.floor() as i32) >> 4,
+            ))
+            .or_default()
+            .push(*id);
         }
         // (au-delà de 200 joueurs, les nouveaux objets ne sont montrés qu'à 32 blocs au lieu
         // de 64 : dans une foule qui casse tout, ils pesaient un quart de ce qui est envoyé)
@@ -5969,37 +9435,65 @@ impl Server {
         // millier de joueurs, tous au même tick le faisaient dépasser
         let turn = self.tick;
         for (addr, c) in self.clients.iter_mut() {
-            if !c.joined || c.stage != Stage::InGame || (c.id as u64).wrapping_add(turn) % 10 != 0 {
+            if !c.joined
+                || c.stage != Stage::InGame
+                || !(c.id as u64).wrapping_add(turn).is_multiple_of(10)
+            {
                 continue;
             }
             let me = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
             // Ceux qu'il voit : retirés s'ils sont partis loin (ou disparus de son terrain)
             let seen: Vec<i64> = c.items_seen.iter().copied().collect();
             for id in seen {
-                let Some(g) = self.ground.get(&id) else { continue };
+                let Some(g) = self.ground.get(&id) else {
+                    continue;
+                };
                 let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
-                let has_chunk = c.delivered.contains(&((g.body.pos.0.floor() as i32) >> 4, (g.body.pos.2.floor() as i32) >> 4));
+                let has_chunk = c.delivered.contains(&(
+                    (g.body.pos.0.floor() as i32) >> 4,
+                    (g.body.pos.2.floor() as i32) >> 4,
+                ));
                 if (dx * dx + dz * dz > 80.0 * 80.0 || !has_chunk) && c.items_seen.remove(&id) {
-                    out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(bedrock::item_unique_id(id))));
+                    out.push((
+                        *addr,
+                        bedrock::ID_REMOVE_ACTOR,
+                        bedrock::remove_actor(bedrock::item_unique_id(id)),
+                    ));
                 }
             }
             // (un jeu très en retard ne reçoit pas de nouveaux objets tant qu'il n'a pas rattrapé)
-            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+            if self
+                .slow
+                .get(addr)
+                .map(|n| *n >= SLOW_HEAVY)
+                .unwrap_or(false)
+            {
                 continue;
             }
             // Ceux d'à côté (64 blocs : 4 chunks autour, et la case en cours)
             for cx in me.0 - 4..=me.0 + 4 {
                 for cz in me.1 - 4..=me.1 + 4 {
-                    let Some(ids) = grid.get(&(cx, cz)) else { continue };
+                    let Some(ids) = grid.get(&(cx, cz)) else {
+                        continue;
+                    };
                     // Comme les créatures : montré seulement une fois son chunk arrivé chez le jeu
                     if !c.delivered.contains(&(cx, cz)) {
                         continue;
                     }
                     for id in ids {
-                        let Some(g) = self.ground.get(id) else { continue };
+                        let Some(g) = self.ground.get(id) else {
+                            continue;
+                        };
                         let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
                         if dx * dx + dz * dz < reach * reach && c.items_seen.insert(*id) {
-                            out.push((*addr, bedrock::ID_ADD_ITEM_ACTOR, bedrock::add_item_actor_kind(*id, g.item, g.count, g.block, g.meta, g.damage, g.ench.0, g.body.pos, g.body.vel)));
+                            out.push((
+                                *addr,
+                                bedrock::ID_ADD_ITEM_ACTOR,
+                                bedrock::add_item_actor_kind(
+                                    *id, g.item, g.count, g.block, g.meta, g.damage, g.ench.0,
+                                    g.body.pos, g.body.vel,
+                                ),
+                            ));
                         }
                     }
                 }
@@ -6014,9 +9508,14 @@ impl Server {
     /// position envoyée ; ceux au repos sont vérifiés deux fois par seconde (bloc cassé en
     /// dessous, bloc posé dessus).
     fn move_ground_items(&mut self) {
-        let recheck = self.tick % 10 == 0;
-        let even = self.tick % 2 == 0;
-        let ids: Vec<i64> = self.ground.iter().filter(|(_, g)| !g.resting || recheck).map(|(id, _)| *id).collect();
+        let recheck = self.tick.is_multiple_of(10);
+        let even = self.tick.is_multiple_of(2);
+        let ids: Vec<i64> = self
+            .ground
+            .iter()
+            .filter(|(_, g)| !g.resting || recheck)
+            .map(|(id, _)| *id)
+            .collect();
         let mut destroyed = Vec::new();
         let mut moves: Vec<(i64, (f32, f32, f32), bool)> = Vec::new();
         for id in ids {
@@ -6028,7 +9527,11 @@ impl Server {
             if let Some(g) = self.ground.get_mut(&id) {
                 g.body = body;
                 g.resting = outcome == Step::Resting;
-                let (dx, dy, dz) = (body.pos.0 - g.sent.0, body.pos.1 - g.sent.1, body.pos.2 - g.sent.2);
+                let (dx, dy, dz) = (
+                    body.pos.0 - g.sent.0,
+                    body.pos.1 - g.sent.1,
+                    body.pos.2 - g.sent.2,
+                );
                 // (position envoyée un tick sur deux, et toujours à l'arrêt : le jeu fait
                 // lui-même glisser l'objet entre deux positions)
                 if dx * dx + dy * dy + dz * dz > 0.0001 && (even || g.resting) {
@@ -6044,7 +9547,11 @@ impl Server {
             self.remove_ground_item(id, None);
             // Brûlé par la lave ou le feu : il grésille (tombé dans le vide : rien)
             if at.1 >= crate::world::MIN_Y as f32 {
-                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("fizz", at, "", false, -1));
+                self.send_near(
+                    at,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("fizz", at, "", false, -1),
+                );
             }
         }
         if moves.is_empty() {
@@ -6052,10 +9559,26 @@ impl Server {
         }
         // Chaque déplacement mis en forme une fois ; chaque joueur reçoit ceux des objets qu'il
         // voit (parcourir les joueurs pour chaque objet coûtait cher à 800 joueurs)
-        let framed: HashMap<i64, Vec<u8>> = moves.iter().map(|(id, pos, on_ground)| (*id, bedrock::frame_packet(bedrock::ID_MOVE_ACTOR_ABSOLUTE, &bedrock::move_actor_absolute(*id, *pos, 0.0, 0.0, 0.0, *on_ground)))).collect();
+        let framed: HashMap<i64, Vec<u8>> = moves
+            .iter()
+            .map(|(id, pos, on_ground)| {
+                (
+                    *id,
+                    bedrock::frame_packet(
+                        bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+                        &bedrock::move_actor_absolute(*id, *pos, 0.0, 0.0, 0.0, *on_ground),
+                    ),
+                )
+            })
+            .collect();
         let mut out: Vec<(SocketAddr, Vec<u8>, bool)> = Vec::new();
         for (addr, c) in self.clients.iter() {
-            if self.slow.get(addr).map(|n| *n >= SLOW_HEAVY).unwrap_or(false) {
+            if self
+                .slow
+                .get(addr)
+                .map(|n| *n >= SLOW_HEAVY)
+                .unwrap_or(false)
+            {
                 continue;
             }
             let mut mine: Vec<u8> = Vec::new();
@@ -6088,7 +9611,7 @@ impl Server {
         }
         let tick = self.tick;
         // Vieillissement (toutes les secondes) : seulement près d'un joueur
-        if tick % 20 == 0 {
+        if tick.is_multiple_of(20) {
             // (par cases de 128 blocs : celle d'un joueur et ses voisines — comparer chaque
             // objet à chaque joueur coûtait deux millions de calculs avec un millier de joueurs)
             let mut near: HashSet<(i32, i32)> = HashSet::new();
@@ -6102,7 +9625,10 @@ impl Server {
             }
             let mut expired = Vec::new();
             for (id, g) in self.ground.iter_mut() {
-                if near.contains(&((g.body.pos.0.floor() as i32) >> 7, (g.body.pos.2.floor() as i32) >> 7)) {
+                if near.contains(&(
+                    (g.body.pos.0.floor() as i32) >> 7,
+                    (g.body.pos.2.floor() as i32) >> 7,
+                )) {
                     g.age += 20;
                 }
                 if g.age > ITEM_LIFETIME {
@@ -6115,7 +9641,7 @@ impl Server {
         }
         // Fusion (quatre fois par seconde) : deux tas du même objet posés au sol, à moins d'un
         // bloc l'un de l'autre, ne font plus qu'un, dans la limite de 64
-        if tick % 5 == 0 {
+        if tick.is_multiple_of(5) {
             self.merge_ground_items();
         }
         // Ramassage : objet dans la zone du joueur élargie d'un bloc (et d'un demi en hauteur)
@@ -6123,7 +9649,13 @@ impl Server {
         let mut cells: HashMap<(i32, i32), Vec<i64>> = HashMap::new();
         for (id, g) in &self.ground {
             if tick >= g.pickup_at {
-                cells.entry(((g.body.pos.0.floor() as i32) >> 1, (g.body.pos.2.floor() as i32) >> 1)).or_default().push(*id);
+                cells
+                    .entry((
+                        (g.body.pos.0.floor() as i32) >> 1,
+                        (g.body.pos.2.floor() as i32) >> 1,
+                    ))
+                    .or_default()
+                    .push(*id);
             }
         }
         let mut taken: Vec<(SocketAddr, i64, i64)> = Vec::new();
@@ -6134,16 +9666,31 @@ impl Server {
                 continue;
             }
             let feet = c.pos.1 - player_eye_height();
-            let (x0, x1) = (((c.pos.0 - 1.3).floor() as i32) >> 1, ((c.pos.0 + 1.3).floor() as i32) >> 1);
-            let (z0, z1) = (((c.pos.2 - 1.3).floor() as i32) >> 1, ((c.pos.2 + 1.3).floor() as i32) >> 1);
+            let (x0, x1) = (
+                ((c.pos.0 - 1.3).floor() as i32) >> 1,
+                ((c.pos.0 + 1.3).floor() as i32) >> 1,
+            );
+            let (z0, z1) = (
+                ((c.pos.2 - 1.3).floor() as i32) >> 1,
+                ((c.pos.2 + 1.3).floor() as i32) >> 1,
+            );
             for cx in x0..=x1 {
                 for cz in z0..=z1 {
-                    let Some(ids) = cells.get(&(cx, cz)) else { continue };
+                    let Some(ids) = cells.get(&(cx, cz)) else {
+                        continue;
+                    };
                     for id in ids {
-                        let Some(g) = self.ground.get(id) else { continue };
+                        let Some(g) = self.ground.get(id) else {
+                            continue;
+                        };
                         let (dx, dz) = (g.body.pos.0 - c.pos.0, g.body.pos.2 - c.pos.2);
                         let y = g.body.pos.1;
-                        if dx.abs() <= 1.3 && dz.abs() <= 1.3 && y >= feet - 0.75 && y <= feet + 2.3 && claimed.insert(*id) {
+                        if dx.abs() <= 1.3
+                            && dz.abs() <= 1.3
+                            && y >= feet - 0.75
+                            && y <= feet + 2.3
+                            && claimed.insert(*id)
+                        {
                             taken.push((*addr, *id, c.id));
                         }
                     }
@@ -6152,11 +9699,28 @@ impl Server {
         }
         for (addr, id, by) in taken {
             let (count, kind) = match self.ground.get(&id) {
-                Some(g) => (g.count, inventory::ItemStack { id: g.item, count: 0, net_id: 0, meta: g.meta, damage: g.damage, ench: g.ench, label: g.label }),
+                Some(g) => (
+                    g.count,
+                    inventory::ItemStack {
+                        id: g.item,
+                        count: 0,
+                        net_id: 0,
+                        meta: g.meta,
+                        damage: g.damage,
+                        ench: g.ench,
+                        label: g.label,
+                    },
+                ),
                 None => continue,
             };
             if self.plugins.listens("EntityItemPickupEvent") {
-                let out = self.fire("EntityItemPickupEvent", vec![("entity", self.name_json(&addr)), ("item", self.stack_json(&kind, count))]);
+                let out = self.fire(
+                    "EntityItemPickupEvent",
+                    vec![
+                        ("entity", self.name_json(&addr)),
+                        ("item", self.stack_json(&kind, count)),
+                    ],
+                );
                 if cancelled(&out) {
                     continue;
                 }
@@ -6191,7 +9755,12 @@ impl Server {
         // Comme le jeu officiel : l'objet reste en place, seule la taille de sa pile change
         // (un objet retiré puis recréé aussitôt clignoterait)
         let packet = bedrock::actor_event(id, bedrock::EVENT_ITEM_STACK_SIZE, count as i32);
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.items_seen.contains(&id)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.items_seen.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
             self.send(&v, bedrock::ID_ACTOR_EVENT, &packet);
         }
@@ -6206,7 +9775,10 @@ impl Server {
         for (id, g) in &self.ground {
             if g.body.on_ground && g.count < 64 {
                 let p = g.body.pos;
-                cells.entry((p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32)).or_default().push(*id);
+                cells
+                    .entry((p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32))
+                    .or_default()
+                    .push(*id);
             }
         }
         let mut gone: HashSet<i64> = HashSet::new();
@@ -6221,11 +9793,21 @@ impl Server {
                 Some(g) => (g.body.pos, g.item, g.count),
                 None => continue,
             };
-            let base = (pa.0.floor() as i32, pa.1.floor() as i32, pa.2.floor() as i32);
+            let base = (
+                pa.0.floor() as i32,
+                pa.1.floor() as i32,
+                pa.2.floor() as i32,
+            );
             let mut absorbed = false;
-            for (dx, dy, dz) in (-1..=1).flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (dx, dy, dz)))) {
+            for (dx, dy, dz) in (-1..=1)
+                .flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (dx, dy, dz))))
+            {
                 {
-                    for b in cells.get(&(base.0 + dx, base.1 + dy, base.2 + dz)).into_iter().flatten() {
+                    for b in cells
+                        .get(&(base.0 + dx, base.1 + dy, base.2 + dz))
+                        .into_iter()
+                        .flatten()
+                    {
                         if *b <= a || gone.contains(b) {
                             continue;
                         }
@@ -6233,8 +9815,17 @@ impl Server {
                             Some(g) => g,
                             None => continue,
                         };
-                        let (ex, ey, ez) = (g.body.pos.0 - pa.0, g.body.pos.1 - pa.1, g.body.pos.2 - pa.2);
-                        if g.item == item && ex.abs() <= MERGE_RADIUS && ez.abs() <= MERGE_RADIUS && ey.abs() <= 0.5 && count as u16 + g.count as u16 <= 64 {
+                        let (ex, ey, ez) = (
+                            g.body.pos.0 - pa.0,
+                            g.body.pos.1 - pa.1,
+                            g.body.pos.2 - pa.2,
+                        );
+                        if g.item == item
+                            && ex.abs() <= MERGE_RADIUS
+                            && ez.abs() <= MERGE_RADIUS
+                            && ey.abs() <= 0.5
+                            && count as u16 + g.count as u16 <= 64
+                        {
                             count += g.count;
                             gone.insert(*b);
                             absorbed = true;
@@ -6268,7 +9859,10 @@ impl Server {
                 Some(Json::Obj(vec![
                     ("item".into(), Json::Str(name)),
                     ("name".into(), Json::Str(label)),
-                    ("lore".into(), Json::Arr(lore.into_iter().map(Json::Str).collect())),
+                    (
+                        "lore".into(),
+                        Json::Arr(lore.into_iter().map(Json::Str).collect()),
+                    ),
                     ("count".into(), Json::Num(g.count as f64)),
                     ("meta".into(), Json::Num(g.meta as f64)),
                     ("damage".into(), Json::Num(g.damage as f64)),
@@ -6288,18 +9882,34 @@ impl Server {
     /// compris) : sans cela chaque redémarrage ramenait le monde au premier matin.
     fn load_world_time(&mut self) {
         let path = std::path::Path::new(&self.cfg.world_dir).join("time.txt");
-        if let Some(time) = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<i64>().ok()) {
+        if let Some(time) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok())
+        {
             if (0..i64::MAX / 4).contains(&time) {
                 self.time_base = time - (self.started.elapsed().as_millis() / 50) as i64;
             }
         }
         // L'heure et les règles du monde sont dans level.dat, comme dans le jeu (time.txt, des
         // versions précédentes, n'est relu que si level.dat n'a pas encore d'heure)
-        if let Ok(Some(level)) = crate::world::mojang::read_level(std::path::Path::new(&self.cfg.world_dir)) {
-            if let Some(time) = level.get("Time").and_then(|t| t.as_i64()).filter(|t| (0..i64::MAX / 4).contains(t)).filter(|_| !path.exists()) {
+        if let Ok(Some(level)) =
+            crate::world::mojang::read_level(std::path::Path::new(&self.cfg.world_dir))
+        {
+            if let Some(time) = level
+                .get("Time")
+                .and_then(|t| t.as_i64())
+                .filter(|t| (0..i64::MAX / 4).contains(t))
+                .filter(|_| !path.exists())
+            {
                 self.time_base = time - (self.started.elapsed().as_millis() / 50) as i64;
             }
-            let rule = |key: &str| level.get(key).and_then(|t| t.as_i64()).map(|v| v != 0).unwrap_or(true);
+            let rule = |key: &str| {
+                level
+                    .get(key)
+                    .and_then(|t| t.as_i64())
+                    .map(|v| v != 0)
+                    .unwrap_or(true)
+            };
             self.do_weather = rule("doweathercycle");
             self.time_frozen = None;
             if !rule("dodaylightcycle") {
@@ -6324,11 +9934,20 @@ impl Server {
         };
         let mut loaded = 0;
         for v in list.iter().take(MAX_GROUND_ITEMS) {
-            let item = match v.get("item").and_then(|i| i.as_str()).and_then(|n| self.item_id(n)) {
+            let item = match v
+                .get("item")
+                .and_then(|i| i.as_str())
+                .and_then(|n| self.item_id(n))
+            {
                 Some(i) => i,
                 None => continue,
             };
-            let num = |k: &str| v.get(k).and_then(|n| n.as_f64()).filter(|n| n.abs() < 3.0e7).map(|n| n as f32);
+            let num = |k: &str| {
+                v.get(k)
+                    .and_then(|n| n.as_f64())
+                    .filter(|n| n.abs() < 3.0e7)
+                    .map(|n| n as f32)
+            };
             let (x, y, z) = match (num("x"), num("y"), num("z")) {
                 (Some(x), Some(y), Some(z)) => (x, y, z),
                 _ => continue,
@@ -6336,20 +9955,55 @@ impl Server {
             let count = num("count").unwrap_or(1.0).clamp(1.0, 64.0) as u8;
             let id = self.next_id;
             self.next_id += 1;
-            let block = self.block_for(item).unwrap_or(0);
-            let body = item_physics::Body { pos: (x, y, z), vel: (0.0, 0.0, 0.0), on_ground: true };
+            let block = self.net_block(item);
+            let body = item_physics::Body {
+                pos: (x, y, z),
+                vel: (0.0, 0.0, 0.0),
+                on_ground: true,
+            };
             let age = num("age").unwrap_or(0.0).max(0.0) as u64;
             let meta = num("meta").unwrap_or(0.0).clamp(0.0, 32767.0) as u16;
             let damage = num("damage").unwrap_or(0.0).clamp(0.0, 65535.0) as u16;
             // (en deux moitiés : un nombre JSON ne garde pas 60 bits)
             // (lues sans la borne des positions : la moitié haute dépasse trente millions dès
             // le cinquième enchantement, ou pour les motifs d'une bannière)
-            let half = |k: &str| v.get(k).and_then(|n| n.as_f64()).filter(|n| (0.0..1.8e10).contains(n)).unwrap_or(0.0) as u64;
+            let half = |k: &str| {
+                v.get(k)
+                    .and_then(|n| n.as_f64())
+                    .filter(|n| (0.0..1.8e10).contains(n))
+                    .unwrap_or(0.0) as u64
+            };
             let ench = crate::item::Ench(half("ench_lo") | (half("ench_hi") << 30));
             // (nom et description, pour un objet renommé)
-            let lore: Vec<String> = v.get("lore").and_then(|l| l.as_arr()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
-            let label = crate::item::label::intern(v.get("name").and_then(|n| n.as_str()).unwrap_or(""), &lore);
-            self.ground.insert(id, GroundItem { item, meta, damage, ench, label, block, count, body, resting: false, sent: (x, y, z), born: self.tick, age, pickup_at: 0 });
+            let lore: Vec<String> = v
+                .get("lore")
+                .and_then(|l| l.as_arr())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|l| l.as_str().map(|s| s.to_string()))
+                .collect();
+            let label = crate::item::label::intern(
+                v.get("name").and_then(|n| n.as_str()).unwrap_or(""),
+                &lore,
+            );
+            self.ground.insert(
+                id,
+                GroundItem {
+                    item,
+                    meta,
+                    damage,
+                    ench,
+                    label,
+                    block,
+                    count,
+                    body,
+                    resting: false,
+                    sent: (x, y, z),
+                    born: self.tick,
+                    age,
+                    pickup_at: 0,
+                },
+            );
             loaded += 1;
         }
         if loaded > 0 {
@@ -6362,8 +10016,16 @@ impl Server {
     /// qui demandent nettement plus d'un instant sont vérifiés ; la durée exigée est la moitié
     /// de celle que donne l'outil tenu, encore réduite par l'efficacité et la célérité.
     fn mined_long_enough(&self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
-        if !self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| n.starts_with("minecraft:")).unwrap_or(false) {
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
+        if !self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(|n| n.starts_with("minecraft:"))
+            .unwrap_or(false)
+        {
             return true; // bloc d'un plugin : le jeu en calcule la durée avec ses propres fiches
         }
         let held = Some(c.inv.held()).filter(|h| !h.is_empty());
@@ -6371,19 +10033,30 @@ impl Server {
             Some(def) => VanillaItems::get(&def.name),
             None => VanillaItems::hand(),
         };
-        let seconds = self.block_at_state(state).map(|b| b.break_time(tool.as_ref())).unwrap_or(0.0);
+        let seconds = self
+            .block_at_state(state)
+            .map(|b| b.break_time(tool.as_ref()))
+            .unwrap_or(0.0);
         if !seconds.is_finite() {
             return true; // incassable : refusé plus bas, avec son propre message
         }
-        let efficiency = held.map(|h| crate::item::banner::enchants_of(&h).level(15) as f32).unwrap_or(0.0);
+        let efficiency = held
+            .map(|h| crate::item::banner::enchants_of(&h).level(15) as f32)
+            .unwrap_or(0.0);
         let haste = self.effect_level(addr, 3).max(0) as f32;
-        let needed = seconds / (1.0 + (efficiency * efficiency + 1.0) / 2.0 * (efficiency > 0.0) as i32 as f32) / (1.0 + 0.2 * haste) * 0.5 - 0.15;
+        let needed = seconds
+            / (1.0 + (efficiency * efficiency + 1.0) / 2.0 * (efficiency > 0.0) as i32 as f32)
+            / (1.0 + 0.2 * haste)
+            * 0.5
+            - 0.15;
         if needed <= 0.3 {
             return true;
         }
         // (le bloc dont le minage a commencé, même si le jeu a déjà annoncé qu'il s'arrêtait :
         // l'arrêt peut arriver juste avant la casse)
-        c.mining_since.map(|(at, t)| at == pos && t.elapsed().as_secs_f32() >= needed).unwrap_or(false)
+        c.mining_since
+            .map(|(at, t)| at == pos && t.elapsed().as_secs_f32() >= needed)
+            .unwrap_or(false)
     }
 
     fn on_block_use(&mut self, addr: &SocketAddr, block_use: bedrock::BlockUse) {
@@ -6391,7 +10064,11 @@ impl Server {
         let near = match self.clients.get(addr) {
             // Aventure et spectateur ne cassent rien
             Some(c) if c.stage == Stage::InGame && c.dead.is_none() && c.mode.can_build() => {
-                let (dx, dy, dz) = (c.pos.0 - x as f32 - 0.5, c.pos.1 - y as f32 - 0.5, c.pos.2 - z as f32 - 0.5);
+                let (dx, dy, dz) = (
+                    c.pos.0 - x as f32 - 0.5,
+                    c.pos.1 - y as f32 - 0.5,
+                    c.pos.2 - z as f32 - 0.5,
+                );
                 dx * dx + dy * dy + dz * dz <= 8.0 * 8.0
             }
             _ => return,
@@ -6409,7 +10086,11 @@ impl Server {
         }
         // Les plugins peuvent s'y opposer (terrain protégé, baguette d'EasyEdit…)
         if !self.block_event("block_break", addr, (x, y, z)) {
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, old),
+            );
             return;
         }
         let old = self.world.get(x, y, z);
@@ -6417,82 +10098,188 @@ impl Server {
             return;
         }
         // La bedrock, les barrières et leurs pareils : seul un joueur en créatif les casse
-        let creative = self.clients.get(addr).map(|c| c.mode == GameMode::Creative).unwrap_or(false);
+        let creative = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode == GameMode::Creative)
+            .unwrap_or(false);
+        // Bloc de commande : seul un opérateur en créatif le casse
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .is_some_and(|n| n.ends_with("command_block"))
+            && !self.may_edit_command_blocks(addr)
+        {
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, old),
+            );
+            return;
+        }
         // Hors créatif, un bloc dur ne se casse pas d'un coup : le joueur doit l'avoir miné le
         // temps qu'il faut (large marge : outil enchanté, célérité, décalage du réseau). Un jeu
         // modifié qui « casse tout autour de lui » est ainsi refusé, et retrouve le bloc.
         if !creative && self.cfg.break_check && !self.mined_long_enough(addr, (x, y, z), old) {
             if self.cfg.debug {
-                info!("{} : bloc cassé trop vite en {} {} {} — refusé", addr, x, y, z);
+                debug!(
+                    "{} : bloc cassé trop vite en {} {} {} — refusé",
+                    addr, x, y, z
+                );
             }
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, old),
+            );
             return;
         }
-        if !creative && self.data.as_ref().and_then(|d| d.block_name(old)).map(shots::indestructible).unwrap_or(false) {
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+        if !creative
+            && self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(old))
+                .map(shots::indestructible)
+                .unwrap_or(false)
+        {
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, old),
+            );
             return;
         }
         // En survie, les règles du bloc s'appliquent : incassable ou non, butin selon l'outil
-        let survival = self.clients.get(addr).map(|c| c.mode == GameMode::Survival).unwrap_or(false);
+        let survival = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode == GameMode::Survival)
+            .unwrap_or(false);
         let lucky = self.mob_rng.below(60_060);
-        let loot: Option<Vec<(i16, u8)>> = match (&self.data, &self.blocks, self.items_level, survival) {
-            (Some(d), Some(blocks), 2, true) => d.block_name(old).and_then(|name| blocks.get(name).map(|b| (name, b))).map(|(name, block)| {
-                if !block.is_breakable() {
-                    return None;
-                }
-                let held = self.clients.get(addr).map(|c| c.inv.held()).filter(|s| !s.is_empty());
-                let tool = match held.and_then(|s| d.item_by_id(s.id)) {
-                    Some(def) => VanillaItems::get(&def.name),
-                    None => VanillaItems::hand(),
-                };
-                let (ench, short) = (held.map(|s| s.ench).unwrap_or_default(), name.trim_start_matches("minecraft:"));
-                let usual = block.drops(tool.as_ref());
-                // Toucher de soie : le bloc lui-même
-                use crate::item::enchant::{fortune, silk_touch, Silk, FORTUNE, SILK_TOUCH};
-                let silk = if ench.level(SILK_TOUCH) > 0 { silk_touch(short) } else { Silk::No };
-                if silk == Silk::Always || (silk == Silk::Instead && !usual.is_empty()) {
-                    if let Some(id) = d.item_for_block_name(name).or_else(|| d.item(name).map(|i| i.id)) {
-                        return Some(vec![(id, 1)]);
-                    }
-                }
-                let found = usual
-                    .iter()
-                    .map(|drop| crate::block::Drop { item: drop.item.clone(), count: fortune(short, drop.count, ench.level(FORTUNE), lucky) })
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .filter_map(|drop| {
-                        // L'objet du même nom d'abord ; à défaut, celui que les données associent au bloc
-                        // (et pour un bloc dont l'objet porte un autre nom — la canne à sucre —,
-                        // celui que rend le bloc lui-même)
-                        let id = d.item(&drop.item).map(|i| i.id).or_else(|| d.item_for_block_name(name)).or_else(|| d.drop_for_block(old));
-                        id.map(|id| (id, drop.count))
-                    })
-                    .collect();
-                Some(found)
-            }),
-            _ => None,
-        }
-        .unwrap_or_else(|| Some(if survival { self.drop_for(old).map(|id| vec![(id, 1)]).unwrap_or_default() } else { Vec::new() }));
+        let loot: Option<Vec<(i16, u8)>> =
+            match (&self.data, &self.blocks, self.items_level, survival) {
+                (Some(d), Some(blocks), 2, true) => d
+                    .block_name(old)
+                    .and_then(|name| blocks.get(name).map(|b| (name, b)))
+                    .map(|(name, block)| {
+                        if !block.is_breakable() {
+                            return None;
+                        }
+                        let held = self
+                            .clients
+                            .get(addr)
+                            .map(|c| c.inv.held())
+                            .filter(|s| !s.is_empty());
+                        let tool = match held.and_then(|s| d.item_by_id(s.id)) {
+                            Some(def) => VanillaItems::get(&def.name),
+                            None => VanillaItems::hand(),
+                        };
+                        let (ench, short) = (
+                            held.map(|s| s.ench).unwrap_or_default(),
+                            name.trim_start_matches("minecraft:"),
+                        );
+                        let usual = block.drops(tool.as_ref());
+                        // Toucher de soie : le bloc lui-même
+                        use crate::item::enchant::{
+                            fortune, silk_touch, Silk, FORTUNE, SILK_TOUCH,
+                        };
+                        let silk = if ench.level(SILK_TOUCH) > 0 {
+                            silk_touch(short)
+                        } else {
+                            Silk::No
+                        };
+                        if silk == Silk::Always || (silk == Silk::Instead && !usual.is_empty()) {
+                            if let Some(id) = d
+                                .item_for_block_name(name)
+                                .or_else(|| d.item(name).map(|i| i.id))
+                            {
+                                return Some(vec![(id, 1)]);
+                            }
+                        }
+                        let found = usual
+                            .iter()
+                            .map(|drop| crate::block::Drop {
+                                item: drop.item.clone(),
+                                count: fortune(short, drop.count, ench.level(FORTUNE), lucky),
+                            })
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .filter_map(|drop| {
+                                // L'objet du même nom d'abord ; à défaut, celui que les données associent au bloc
+                                // (et pour un bloc dont l'objet porte un autre nom — la canne à sucre —,
+                                // celui que rend le bloc lui-même)
+                                let id = d
+                                    .item(&drop.item)
+                                    .map(|i| i.id)
+                                    .or_else(|| d.item_for_block_name(name))
+                                    .or_else(|| d.drop_for_block(old));
+                                id.map(|id| (id, drop.count))
+                            })
+                            .collect();
+                        Some(found)
+                    }),
+                _ => None,
+            }
+            .unwrap_or_else(|| {
+                Some(if survival {
+                    self.drop_for(old)
+                        .map(|id| vec![(id, 1)])
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                })
+            });
         let loot = match loot {
             Some(l) => l,
             None => {
                 // Bloc incassable : le jeu l'a déjà retiré de son côté, on le lui rend
-                self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, old),
+                );
                 return;
             }
         };
         // Culture : mûre, elle rend sa récolte (sauf si un plugin a fixé le butin de ce bloc)
-        let fixed = self.data.as_ref().and_then(|d| d.block_name(old)).map(crate::block::overrides::has_drops).unwrap_or(false);
-        let tool_ench = self.clients.get(addr).map(|c| c.inv.held()).filter(|s| !s.is_empty()).map(|s| s.ench).unwrap_or_default();
-        let (luck, silky) = (tool_ench.level(crate::item::enchant::FORTUNE), tool_ench.level(crate::item::enchant::SILK_TOUCH) > 0);
-        let loot = if self.cfg.vanilla.block_drops { loot } else { Vec::new() };
-        let loot = match (survival && self.cfg.vanilla.block_drops && !fixed, self.crop_loot(old, luck)) {
+        let fixed = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .map(crate::block::overrides::has_drops)
+            .unwrap_or(false);
+        let tool_ench = self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.held())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.ench)
+            .unwrap_or_default();
+        let (luck, silky) = (
+            tool_ench.level(crate::item::enchant::FORTUNE),
+            tool_ench.level(crate::item::enchant::SILK_TOUCH) > 0,
+        );
+        let loot = if self.cfg.vanilla.block_drops {
+            loot
+        } else {
+            Vec::new()
+        };
+        let loot = match (
+            survival && self.cfg.vanilla.block_drops && !fixed,
+            self.crop_loot(old, luck),
+        ) {
             (true, Some(harvest)) => harvest,
             _ => loot,
         };
         // Gravier : parfois du silex à sa place. Feuilles cassées sans cisailles : parfois une
         // pousse, des bâtons, une pomme. La fortune améliore ces chances.
-        let short = self.data.as_ref().and_then(|d| d.block_name(old)).map(|n| n.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+        let short = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .map(|n| n.trim_start_matches("minecraft:").to_string())
+            .unwrap_or_default();
         let mut loot = loot;
         if survival && self.cfg.vanilla.block_drops && !fixed && !silky && self.items_level == 2 {
             use crate::item::enchant::{flint_odds, leaf_odds, sapling_of};
@@ -6500,10 +10287,16 @@ impl Server {
                 if let Some(flint) = self.item_id("flint") {
                     loot = vec![(flint, 1)];
                 }
-            } else if loot.is_empty() && (short.ends_with("_leaves") || short.ends_with("leaves_flowered")) {
+            } else if loot.is_empty()
+                && (short.ends_with("_leaves") || short.ends_with("leaves_flowered"))
+            {
                 let (sapling, sticks, apple) = leaf_odds(&short, luck);
                 if self.mob_rng.below(10_000) < sapling {
-                    loot.extend(sapling_of(&short).and_then(|name| self.item_id(&name)).map(|id| (id, 1)));
+                    loot.extend(
+                        sapling_of(&short)
+                            .and_then(|name| self.item_id(&name))
+                            .map(|id| (id, 1)),
+                    );
                 }
                 if self.mob_rng.below(10_000) < sticks {
                     let n = 1 + self.mob_rng.below(2) as u8;
@@ -6516,35 +10309,68 @@ impl Server {
         }
         // Culture créée par un plugin : pas encore mûre, elle ne rend que de quoi la replanter
         let mut loot = match crate::block::custom::variant_of(old) {
-            Some((custom, stage)) if survival && matches!(custom.variants, crate::block::custom::Variants::Stages(_)) && stage + 1 < custom.variants.count() => {
-                self.item_id(&custom.name).map(|id| vec![(id, 1)]).unwrap_or_default()
+            Some((custom, stage))
+                if survival
+                    && matches!(custom.variants, crate::block::custom::Variants::Stages(_))
+                    && stage + 1 < custom.variants.count() =>
+            {
+                self.item_id(&custom.name)
+                    .map(|id| vec![(id, 1)])
+                    .unwrap_or_default()
             }
             _ => loot,
         };
         // Écouteurs : annulation, butin modifié
         if self.plugins.listens("BlockBreakEvent") {
             let drops = Json::Arr(loot.iter().map(|(id, n)| self.item_json(*id, *n)).collect());
-            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(old, (x, y, z))), ("drops", drops)];
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(old, (x, y, z))),
+                ("drops", drops),
+            ];
             let out = self.fire("BlockBreakEvent", fields);
             if cancelled(&out) {
-                self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, old));
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, old),
+                );
                 return;
             }
-            if let Some(list) = out.as_ref().and_then(|v| v.get("drops")).and_then(|d| d.as_arr()) {
+            if let Some(list) = out
+                .as_ref()
+                .and_then(|v| v.get("drops"))
+                .and_then(|d| d.as_arr())
+            {
                 loot = list
                     .iter()
                     .take(64)
                     .filter_map(|d| {
                         let id = self.item_id(d.get("name")?.as_str()?)?;
-                        let n = d.get("count").and_then(|c| c.as_f64()).unwrap_or(1.0).clamp(1.0, 64.0) as u8;
+                        let n = d
+                            .get("count")
+                            .and_then(|c| c.as_f64())
+                            .unwrap_or(1.0)
+                            .clamp(1.0, 64.0) as u8;
                         Some((id, n))
                     })
                     .collect();
             }
         }
         // Ruche habitée cassée : les abeilles sortent, fâchées (sauf toucher de soie)
-        if self.world.tiles.get((x, y, z)).and_then(|t| t.bees()).map(|b| !b.is_empty()).unwrap_or(false) {
-            let silk = self.clients.get(addr).map(|c| c.inv.held().ench.level(crate::item::enchant::SILK_TOUCH) > 0).unwrap_or(false);
+        if self
+            .world
+            .tiles
+            .get((x, y, z))
+            .and_then(|t| t.bees())
+            .map(|b| !b.is_empty())
+            .unwrap_or(false)
+        {
+            let silk = self
+                .clients
+                .get(addr)
+                .map(|c| c.inv.held().ench.level(crate::item::enchant::SILK_TOUCH) > 0)
+                .unwrap_or(false);
             // (avec le toucher de soie, le jeu les garde dans l'objet ruche ; Basalt ne garde pas
             // de données dans les objets : elles sortent, calmes)
             if silk {
@@ -6554,50 +10380,101 @@ impl Server {
             }
         }
         // Coffre de structure jamais ouvert : son butin tombe quand on le casse
-        let unopened_loot = if self.world.tiles.get((x, y, z)).is_none() { self.world.structure_chest((x, y, z)) } else { None };
+        let unopened_loot = if self.world.tiles.get((x, y, z)).is_none() {
+            self.world.structure_chest((x, y, z))
+        } else {
+            None
+        };
+        // Cadre d'un navire de l'End qui porte encore son élytre
+        let framed_elytra = self.world.structure_frame((x, y, z));
         // Une plante aquatique (ou un corail immergé) laisse son eau derrière elle
         let after = self.world.left_behind(x, y, z);
         if !self.world.set(x, y, z, after) {
             return;
         }
         if self.cfg.debug {
-            info!("{} : bloc cassé en {} {} {}", addr, x, y, z);
+            debug!("{} : bloc cassé en {} {} {}", addr, x, y, z);
         }
         // Casser un bloc fatigue un peu et use l'outil (sauf un bloc qui cède d'un coup) ; un
         // minerai qui livre son contenu donne de l'expérience
         if survival {
             self.exhaust(addr, 0.005);
-            if self.block_at_state(old).map(|b| b.hardness() > 0.0).unwrap_or(false) {
+            if self
+                .block_at_state(old)
+                .map(|b| b.hardness() > 0.0)
+                .unwrap_or(false)
+            {
                 self.wear_held(addr, crate::item::Usage::Mine);
             }
             // Expérience : celle des minerais du jeu, ou celle qu'un plugin a donnée à son bloc
-            let ore = self.data.as_ref().and_then(|d| d.block_name(old)).and_then(|n| survival::ore_xp(n).or_else(|| crate::block::custom::find(n).map(|b| b.xp).filter(|xp| xp.1 > 0)));
+            let ore = self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(old))
+                .and_then(|n| {
+                    survival::ore_xp(n).or_else(|| {
+                        crate::block::custom::find(n)
+                            .map(|b| b.xp)
+                            .filter(|xp| xp.1 > 0)
+                    })
+                });
             if let (Some((lo, hi)), false) = (ore, loot.is_empty()) {
                 let xp = self.xp_between(lo, hi);
                 self.drop_xp((x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5), xp);
             }
         }
+        // Bloc infesté : le poisson d'argent caché dedans en sort
+        if let Some(name) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .map(|n| n.to_string())
+        {
+            self.infested_broken((x, y, z), &name);
+        }
         // Ce qui s'appuyait sur ce bloc se décroche, ce qui pesait dessus tombe
         self.support_check((x, y, z));
         self.portal_broken((x, y, z));
         // Un tronc en moins : les feuilles qu'il nourrissait dépérissent
-        if self.data.as_ref().and_then(|d| d.block_name(old)).map(|n| n.ends_with("_log") || n.ends_with("_wood")).unwrap_or(false) {
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(old))
+            .map(|n| n.ends_with("_log") || n.ends_with("_wood"))
+            .unwrap_or(false)
+        {
             self.leaves_after_log((x, y, z));
         }
         // Miettes et bruit du bloc cassé, pour le joueur et ceux qui sont autour
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-        self.send_near(centre, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, old as i32));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, old as i32),
+        );
         if let Some(c) = self.clients.get_mut(addr) {
             c.mining = None;
             c.mining_since = None;
         }
         let corner = (x as f32, y as f32, z as f32);
-        self.send_near(corner, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_STOP_BREAK, corner, 0));
+        self.send_near(
+            corner,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_STOP_BREAK, corner, 0),
+        );
         self.liquid_neighbours((x, y, z));
-        self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, after), Some(*addr));
+        self.broadcast(
+            bedrock::ID_UPDATE_BLOCK,
+            &bedrock::update_block(x, y, z, after),
+            Some(*addr),
+        );
         if after != air {
             // L'eau du bloc revient sur la couche principale : la seconde couche se vide
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block_layer(x, y, z, air, 1), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block_layer(x, y, z, air, 1),
+                None,
+            );
         }
         self.settle_stairs((x, y, z));
         self.settle_links((x, y, z));
@@ -6624,7 +10501,9 @@ impl Server {
                 _ => return None,
             };
             let other = self.world.get(p.0, p.1, p.2);
-            (d.block_name(other) == d.block_name(old) && d.prop(other, "sea_grass_type") != d.prop(old, "sea_grass_type")).then_some(p)
+            (d.block_name(other) == d.block_name(old)
+                && d.prop(other, "sea_grass_type") != d.prop(old, "sea_grass_type"))
+            .then_some(p)
         });
         if let Some(p) = sea_half {
             let water = self.world.left_behind(p.0, p.1, p.2);
@@ -6646,17 +10525,47 @@ impl Server {
                 }
             }
         }
+        if framed_elytra {
+            self.world.take_frame((x, y, z));
+            self.save_frames_taken();
+            if let Some(id) = self.item_id("elytra") {
+                loot.push((id, 1));
+            }
+        }
         self.unpair_chest((x, y, z));
         // Bannière : l'objet rendu garde sa couleur et ses motifs
         let mut banner_patterns = 0u64;
         let mut banner_base: Option<u16> = None;
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
+            // (un juke-box cassé se tait)
+            if tile.tile_type() == crate::block::TileType::Jukebox {
+                if let Some((_, disc)) = tile
+                    .inventory()
+                    .and_then(|i| i.contents().into_iter().next())
+                {
+                    self.stop_record((x, y, z), disc.id);
+                }
+            }
             if let Some(inv) = tile.inventory() {
-                loot.extend(inv.contents().into_iter().map(|(_, item)| (item.id, item.count)));
+                loot.extend(
+                    inv.contents()
+                        .into_iter()
+                        .map(|(_, item)| (item.id, item.count)),
+                );
             }
             if tile.tile_type() == crate::block::TileType::Banner {
-                banner_base = tile.save_extra().into_iter().find(|(k, _)| *k == "Base").and_then(|(_, v)| v.as_i64()).map(|b| b.clamp(0, 15) as u16);
-                banner_patterns = tile.save_extra().into_iter().find(|(k, _)| *k == "Patterns").map(|(_, v)| crate::item::banner::from_tag(&v)).unwrap_or(0);
+                banner_base = tile
+                    .save_extra()
+                    .into_iter()
+                    .find(|(k, _)| *k == "Base")
+                    .and_then(|(_, v)| v.as_i64())
+                    .map(|b| b.clamp(0, 15) as u16);
+                banner_patterns = tile
+                    .save_extra()
+                    .into_iter()
+                    .find(|(k, _)| *k == "Patterns")
+                    .map(|(_, v)| crate::item::banner::from_tag(&v))
+                    .unwrap_or(0);
             }
         }
         let banner_item = banner_base.and_then(|_| self.item_id("banner"));
@@ -6674,9 +10583,26 @@ impl Server {
             } else {
                 0
             };
-            let ench = if Some(id) == banner_item { crate::item::Ench(banner_patterns) } else { Default::default() };
-            let stack = inventory::ItemStack { id, count, net_id: 0, meta, damage: 0, ench, label: 0 };
-            if !self.drop_stack((x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5), vel, stack, 10) {
+            let ench = if Some(id) == banner_item {
+                crate::item::Ench(banner_patterns)
+            } else {
+                Default::default()
+            };
+            let stack = inventory::ItemStack {
+                id,
+                count,
+                net_id: 0,
+                meta,
+                damage: 0,
+                ench,
+                label: 0,
+            };
+            if !self.drop_stack(
+                (x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5),
+                vel,
+                stack,
+                10,
+            ) {
                 if let Some(c) = self.clients.get_mut(addr) {
                     c.inv.add_kind(stack, count as u32);
                 }
@@ -6694,6 +10620,15 @@ impl Server {
         }
     }
 
+    /// Bloc joint à l'objet quand il est envoyé au jeu (0 : aucun) : celui d'un objet-bloc
+    /// seulement, pas celui que pose la redstone ou une graine.
+    fn net_block(&self, id: i16) -> u32 {
+        match (&self.data, self.items_level) {
+            (Some(d), 2) => d.net_block_of_item(id).unwrap_or(0),
+            _ => bedrock::block_for_item(id).unwrap_or(0),
+        }
+    }
+
     /// Objet obtenu en cassant un bloc.
     fn drop_for(&self, block: u32) -> Option<i16> {
         match (&self.data, self.items_level) {
@@ -6708,7 +10643,10 @@ impl Server {
         match (&self.data, self.items_level) {
             (Some(d), 2) => d.item(short).map(|i| i.id),
             (_, 0) => None,
-            _ => bedrock::GIVABLE_BLOCKS.iter().find(|(n, _)| *n == short).map(|(_, id)| *id),
+            _ => bedrock::GIVABLE_BLOCKS
+                .iter()
+                .find(|(n, _)| *n == short)
+                .map(|(_, id)| *id),
         }
     }
 
@@ -6717,29 +10655,57 @@ impl Server {
     /// Annonce la nouvelle apparence d'un joueur : à lui-même et à ceux qui l'ont dans leur
     /// liste, par le paquet de skin (rien ne clignote) ; aux autres, en le faisant réapparaître.
     fn skin_changed(&mut self, addr: &SocketAddr) {
-        let Some((id, skin, uuid)) = self.clients.get(addr).map(|c| (c.id, c.skin.clone(), c.uuid)) else { return };
-        let Some(skin) = skin.filter(|_| !self.refused_extras.contains(&bedrock::ID_PLAYER_SKIN)) else {
+        let Some((id, skin, uuid)) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.id, c.skin.clone(), c.uuid))
+        else {
+            return;
+        };
+        let Some(skin) = skin.filter(|_| !self.refused_extras.contains(&bedrock::ID_PLAYER_SKIN))
+        else {
             // (sans skin à annoncer : il sort de la liste et reprend l'apparence par défaut)
             return self.show_again(id);
         };
         // Tous ceux qui l'ont dans leur liste, lui compris, sous l'identifiant qu'il y porte
-        let listed: Vec<(SocketAddr, [u8; 16])> = self.clients.iter().filter_map(|(a, c)| c.listed.get(&id).map(|u| (*a, *u))).collect();
+        let listed: Vec<(SocketAddr, [u8; 16])> = self
+            .clients
+            .iter()
+            .filter_map(|(a, c)| c.listed.get(&id).map(|u| (*a, *u)))
+            .collect();
         let knows_self = listed.iter().any(|(a, _)| a == addr);
         for (viewer, uuid) in listed {
-            self.send(&viewer, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, true, &skin));
+            self.send(
+                &viewer,
+                bedrock::ID_PLAYER_SKIN,
+                &bedrock::player_skin(&uuid, true, &skin),
+            );
         }
         // Pas encore dans sa propre liste (il n'avait pas de skin, ou vient d'arriver) : le
         // paquet part quand même sous l'identifiant de son jeu, et la liste suivra
         if let (false, Some(uuid)) = (knows_self, uuid) {
-            self.send(addr, bedrock::ID_PLAYER_SKIN, &bedrock::player_skin(&uuid, false, &skin));
+            self.send(
+                addr,
+                bedrock::ID_PLAYER_SKIN,
+                &bedrock::player_skin(&uuid, false, &skin),
+            );
         }
         // Ceux qui le voient sans l'avoir dans leur liste (il n'avait pas de skin jusque-là)
-        let unlisted: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id) && !c.listed.contains_key(&id)).map(|(a, _)| *a).collect();
+        let unlisted: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a != addr && c.visible.contains(&id) && !c.listed.contains_key(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for viewer in unlisted {
             if let Some(c) = self.clients.get_mut(&viewer) {
                 c.visible.remove(&id);
             }
-            self.send(&viewer, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
+            self.send(
+                &viewer,
+                bedrock::ID_REMOVE_ACTOR,
+                &bedrock::remove_actor(id),
+            );
         }
     }
 
@@ -6747,54 +10713,202 @@ impl Server {
     /// d'apparence : le jeu ne prend le skin qu'à l'apparition, dans la liste des joueurs.
     /// Retiré ici, il revient au prochain tour de visibilité avec sa nouvelle entrée.
     fn show_again(&mut self, id: i64) {
-        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.visible.contains(&id) || c.listed.contains_key(&id)).map(|(a, _)| *a).collect();
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.visible.contains(&id) || c.listed.contains_key(&id))
+            .map(|(a, _)| *a)
+            .collect();
         for v in viewers {
-            let Some(c) = self.clients.get_mut(&v) else { continue };
+            let Some(c) = self.clients.get_mut(&v) else {
+                continue;
+            };
             let (seen, listed) = (c.visible.remove(&id), c.listed.remove(&id));
             if seen {
                 self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
             }
             if let Some(uuid) = listed {
-                self.send(&v, bedrock::ID_PLAYER_LIST, &bedrock::player_list_remove(&[uuid]));
+                self.send(
+                    &v,
+                    bedrock::ID_PLAYER_LIST,
+                    &bedrock::player_list_remove(&[uuid]),
+                );
             }
         }
     }
 
     /// Un effet demandé par un plugin pour un joueur : particule, son, titre, pièce d'armure.
     fn player_fx(&mut self, addr: &SocketAddr, kind: &str, text: &str, n: &[f64]) {
-        let Some(me) = self.clients.get(addr).filter(|c| c.joined && c.stage == Stage::InGame).map(|c| c.pos) else { return };
+        let Some(me) = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.stage == Stage::InGame)
+            .map(|c| c.pos)
+        else {
+            return;
+        };
         let at = |from: usize| match (n.get(from), n.get(from + 1), n.get(from + 2)) {
             (Some(x), Some(y), Some(z)) => (*x as f32, *y as f32, *z as f32),
             _ => me,
         };
         match kind {
-            "particle" if !text.is_empty() && !self.refused_extras.contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) => {
+            "transfer" => {
+                let port = n.first().map(|p| *p as i64).unwrap_or(19132);
+                if let Err(e) = self.transfer_player(addr, text, port) {
+                    warn!("joueur:transfer : {}", e);
+                }
+            }
+            // Cacher un joueur à celui-ci, le lui remontrer ; le cacher à tous
+            "hide" | "show" => {
+                let viewer = self
+                    .clients
+                    .get(addr)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let target = text.trim().to_lowercase();
+                if target.is_empty() || target == viewer {
+                    return;
+                }
+                if kind == "hide" {
+                    let set = self.hidden_from.entry(viewer).or_default();
+                    if set.len() < 10_000 {
+                        set.insert(target);
+                    }
+                } else if let Some(set) = self.hidden_from.get_mut(&viewer) {
+                    set.remove(&target);
+                    if set.is_empty() {
+                        self.hidden_from.remove(&viewer);
+                    }
+                }
+            }
+            "vanish" => {
+                let me = self
+                    .clients
+                    .get(addr)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                if text == "true" {
+                    self.vanished.insert(me);
+                } else {
+                    self.vanished.remove(&me);
+                }
+            }
+            // Élan donné au joueur (tremplin, boule de feu, recul sur mesure) : son jeu l'applique
+            "motion" => {
+                let (Some(x), Some(y), Some(z)) = (n.first(), n.get(1), n.get(2)) else {
+                    return;
+                };
+                let v = |a: &f64| (*a as f32).clamp(-10.0, 10.0);
+                let id = self.clients.get(addr).map(|c| c.id).unwrap_or(0);
+                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                    self.send(
+                        addr,
+                        bedrock::ID_SET_ACTOR_MOTION,
+                        &bedrock::set_actor_motion(id, (v(x), v(y), v(z))),
+                    );
+                }
+                // (la chute se compte de nouveau depuis le sommet de l'élan)
+                if let Some(c) = self.clients.get_mut(addr) {
+                    c.fall_peak = None;
+                }
+            }
+            "particle"
+                if !text.is_empty()
+                    && !self
+                        .refused_extras
+                        .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT) =>
+            {
                 let dim = self.world.generator().kind.dimension() as u8;
-                self.send(addr, bedrock::ID_SPAWN_PARTICLE_EFFECT, &bedrock::spawn_particle_effect(dim, at(0), text));
+                // « nom », ou « nom \t variables Molang (JSON) \t joueur suivi » et la créature
+                // suivie en quatrième nombre
+                let mut parts = text.splitn(3, '\t');
+                let name = parts.next().unwrap_or_default();
+                let molang = parts
+                    .next()
+                    .filter(|j| !j.is_empty() && crate::json::parse(j).is_ok());
+                let follow_player = parts.next().filter(|p| !p.is_empty());
+                let actor = match (follow_player, n.get(3).copied().unwrap_or(0.0) as i64) {
+                    (Some(p), _) => self
+                        .clients
+                        .values()
+                        .find(|c| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(p)))
+                        .map(|c| c.id as i64)
+                        .unwrap_or(-1),
+                    (None, id) if id > 0 => id,
+                    _ => -1,
+                };
+                self.send(
+                    addr,
+                    bedrock::ID_SPAWN_PARTICLE_EFFECT,
+                    &bedrock::spawn_particle_effect_with(dim, actor, at(0), name, molang),
+                );
             }
-            "sound" if !text.is_empty() && !self.refused_extras.contains(&bedrock::ID_PLAY_SOUND) => {
-                let volume = n.first().map(|v| (*v as f32).clamp(0.0, 16.0)).unwrap_or(1.0);
-                let pitch = n.get(1).map(|v| (*v as f32).clamp(0.01, 4.0)).unwrap_or(1.0);
-                self.send(addr, bedrock::ID_PLAY_SOUND, &bedrock::play_sound(text, at(2), volume, pitch));
+            "sound"
+                if !text.is_empty() && !self.refused_extras.contains(&bedrock::ID_PLAY_SOUND) =>
+            {
+                let volume = n
+                    .first()
+                    .map(|v| (*v as f32).clamp(0.0, 16.0))
+                    .unwrap_or(1.0);
+                let pitch = n
+                    .get(1)
+                    .map(|v| (*v as f32).clamp(0.01, 4.0))
+                    .unwrap_or(1.0);
+                self.send(
+                    addr,
+                    bedrock::ID_PLAY_SOUND,
+                    &bedrock::play_sound(text, at(2), volume, pitch),
+                );
             }
-            "title" | "actionbar" | "cleartitle" if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) => {
-                let ticks = |i: usize, default: i32| n.get(i).map(|v| (*v as i32).clamp(0, 72_000)).unwrap_or(default);
+            "title" | "actionbar" | "cleartitle"
+                if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
+            {
+                let ticks = |i: usize, default: i32| {
+                    n.get(i)
+                        .map(|v| (*v as i32).clamp(0, 72_000))
+                        .unwrap_or(default)
+                };
                 match kind {
-                    "cleartitle" => self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(0, "", 0, 0, 0)),
-                    "actionbar" => self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(4, text, 0, 0, 0)),
+                    "cleartitle" => self.send(
+                        addr,
+                        bedrock::ID_SET_TITLE,
+                        &bedrock::set_title(0, "", 0, 0, 0),
+                    ),
+                    "actionbar" => self.send(
+                        addr,
+                        bedrock::ID_SET_TITLE,
+                        &bedrock::set_title(4, text, 0, 0, 0),
+                    ),
                     _ => {
                         let (title, subtitle) = text.split_once('\t').unwrap_or((text, ""));
-                        self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(5, "", ticks(0, 10), ticks(1, 70), ticks(2, 20)));
+                        self.send(
+                            addr,
+                            bedrock::ID_SET_TITLE,
+                            &bedrock::set_title(5, "", ticks(0, 10), ticks(1, 70), ticks(2, 20)),
+                        );
                         // (le sous-titre d'abord : il s'affiche avec le titre qui le suit)
                         if !subtitle.is_empty() {
-                            self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(3, subtitle, 0, 0, 0));
+                            self.send(
+                                addr,
+                                bedrock::ID_SET_TITLE,
+                                &bedrock::set_title(3, subtitle, 0, 0, 0),
+                            );
                         }
-                        self.send(addr, bedrock::ID_SET_TITLE, &bedrock::set_title(2, title, 0, 0, 0));
+                        self.send(
+                            addr,
+                            bedrock::ID_SET_TITLE,
+                            &bedrock::set_title(2, title, 0, 0, 0),
+                        );
                     }
                 }
             }
             "scale" => {
-                let scale = n.first().map(|v| (*v as f32).clamp(0.1, 10.0)).unwrap_or(1.0);
+                let scale = n
+                    .first()
+                    .map(|v| (*v as f32).clamp(0.1, 10.0))
+                    .unwrap_or(1.0);
                 let Some(id) = self.clients.get_mut(addr).map(|c| {
                     c.scale = scale;
                     c.id
@@ -6803,48 +10917,97 @@ impl Server {
                 };
                 // Lui-même, et ceux qui le voient ; les autres l'apprendront en le voyant
                 // (la taille, et la zone de coups qui va avec : 0,6 sur 1,8 à taille normale)
-                let packet = bedrock::set_actor_data(id, &[(38u32, bedrock::Meta::Float(scale)), (53, bedrock::Meta::Float(0.6 * scale)), (54, bedrock::Meta::Float(1.8 * scale))]);
-                let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a == addr || c.visible.contains(&id)).map(|(a, _)| *a).collect();
+                let packet = bedrock::set_actor_data(
+                    id,
+                    &[
+                        (38u32, bedrock::Meta::Float(scale)),
+                        (53, bedrock::Meta::Float(0.6 * scale)),
+                        (54, bedrock::Meta::Float(1.8 * scale)),
+                    ],
+                );
+                let viewers: Vec<SocketAddr> = self
+                    .clients
+                    .iter()
+                    .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+                    .map(|(a, _)| *a)
+                    .collect();
                 for v in viewers {
                     self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
                 }
             }
-            "sidebar" | "clearsidebar" if !self.refused_extras.contains(&bedrock::ID_SET_DISPLAY_OBJECTIVE) => {
+            "sidebar" | "clearsidebar"
+                if !self
+                    .refused_extras
+                    .contains(&bedrock::ID_SET_DISPLAY_OBJECTIVE) =>
+            {
                 // (toujours retiré d'abord : le jeu garde les anciennes lignes sinon)
-                self.send(addr, bedrock::ID_REMOVE_OBJECTIVE, &bedrock::remove_objective("basalt"));
+                self.send(
+                    addr,
+                    bedrock::ID_REMOVE_OBJECTIVE,
+                    &bedrock::remove_objective("basalt"),
+                );
                 if kind == "sidebar" {
                     let mut lines = text.split('\t');
                     let title = lines.next().unwrap_or("");
                     let lines: Vec<&str> = lines.take(15).collect();
-                    self.send(addr, bedrock::ID_SET_DISPLAY_OBJECTIVE, &bedrock::set_display_objective("sidebar", "basalt", title));
+                    self.send(
+                        addr,
+                        bedrock::ID_SET_DISPLAY_OBJECTIVE,
+                        &bedrock::set_display_objective("sidebar", "basalt", title),
+                    );
                     if !lines.is_empty() {
-                        self.send(addr, bedrock::ID_SET_SCORE, &bedrock::set_score_lines("basalt", &lines));
+                        self.send(
+                            addr,
+                            bedrock::ID_SET_SCORE,
+                            &bedrock::set_score_lines("basalt", &lines),
+                        );
                     }
                 }
             }
-            "bossbar" | "clearbossbar" if !self.refused_extras.contains(&bedrock::ID_BOSS_EVENT) => {
-                let Some(id) = self.clients.get(addr).map(|c| c.id) else { return };
+            "bossbar" | "clearbossbar"
+                if !self.refused_extras.contains(&bedrock::ID_BOSS_EVENT) =>
+            {
+                let Some(id) = self.clients.get(addr).map(|c| c.id) else {
+                    return;
+                };
                 // (retirée d'abord : le jeu ne remplace pas une barre déjà affichée)
                 self.send(addr, bedrock::ID_BOSS_EVENT, &bedrock::boss_hide(id));
                 if kind == "bossbar" {
-                    let progress = n.first().map(|v| (*v as f32).clamp(0.0, 1.0)).unwrap_or(1.0);
+                    let progress = n
+                        .first()
+                        .map(|v| (*v as f32).clamp(0.0, 1.0))
+                        .unwrap_or(1.0);
                     let color = n.get(1).map(|v| (*v as u32).min(6)).unwrap_or(5);
-                    self.send(addr, bedrock::ID_BOSS_EVENT, &bedrock::boss_show(id, text, progress, color));
+                    self.send(
+                        addr,
+                        bedrock::ID_BOSS_EVENT,
+                        &bedrock::boss_show(id, text, progress, color),
+                    );
                 }
             }
             "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
                 if self.plugin_skins_refused && kind != "resetskin" {
                     return;
                 }
-                let Some(c) = self.clients.get_mut(addr) else { return };
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
                 let name = c.name.clone().unwrap_or_default();
                 // Ce que les plugins ont demandé pour ce joueur : un skin, une cape, des pièces.
                 // L'apparence montrée est refaite à partir de là ; si elle ne peut pas l'être
                 // (fichier absent, skin qui n'accepte pas de pièces), la demande est oubliée.
-                let before = (c.plugin_skin.clone(), c.plugin_cape.clone(), c.skin_parts.clone());
+                let before = (
+                    c.plugin_skin.clone(),
+                    c.plugin_cape.clone(),
+                    c.skin_parts.clone(),
+                );
                 match kind {
                     "skin" => {
-                        let base = c.own_skin.as_deref().cloned().unwrap_or_else(crate::player::Skin::standard);
+                        let base = c
+                            .own_skin
+                            .as_deref()
+                            .cloned()
+                            .unwrap_or_else(crate::player::Skin::standard);
                         match base.with_files(text, n.first() == Some(&1.0)) {
                             Ok(skin) => c.plugin_skin = Some(Arc::new(skin)),
                             Err(why) => return warn!("Skin de plugin pour {} : {}", name, why),
@@ -6852,7 +11015,9 @@ impl Server {
                     }
                     "cape" => c.plugin_cape = Some(text.to_string()),
                     "part" if c.skin_parts.iter().any(|p| p == text) => return,
-                    "part" if c.skin_parts.len() >= 8 => return warn!("Pièce de skin pour {} : 8 pièces au plus", name),
+                    "part" if c.skin_parts.len() >= 8 => {
+                        return warn!("Pièce de skin pour {} : 8 pièces au plus", name)
+                    }
                     "part" => c.skin_parts.push(text.to_string()),
                     "unpart" => c.skin_parts.retain(|p| p != text),
                     "noparts" => c.skin_parts.clear(),
@@ -6862,16 +11027,31 @@ impl Server {
                         c.skin_parts.clear();
                     }
                 }
-                let made: Result<Option<Arc<crate::player::Skin>>, String> = if c.plugin_skin.is_none() && c.plugin_cape.is_none() && c.skin_parts.is_empty() {
+                let made: Result<Option<Arc<crate::player::Skin>>, String> = if c
+                    .plugin_skin
+                    .is_none()
+                    && c.plugin_cape.is_none()
+                    && c.skin_parts.is_empty()
+                {
                     Ok(c.own_skin.clone())
                 } else {
-                    let base = c.plugin_skin.as_deref().or(c.own_skin.as_deref()).cloned().unwrap_or_else(crate::player::Skin::standard);
-                    let with_parts = if c.skin_parts.is_empty() { Ok(base) } else { base.with_parts(&c.skin_parts) };
-                    with_parts.and_then(|s| match &c.plugin_cape {
-                        Some(cape) => s.with_cape(cape),
-                        None => Ok(s),
-                    })
-                    .map(|s| Some(Arc::new(s)))
+                    let base = c
+                        .plugin_skin
+                        .as_deref()
+                        .or(c.own_skin.as_deref())
+                        .cloned()
+                        .unwrap_or_else(crate::player::Skin::standard);
+                    let with_parts = if c.skin_parts.is_empty() {
+                        Ok(base)
+                    } else {
+                        base.with_parts(&c.skin_parts)
+                    };
+                    with_parts
+                        .and_then(|s| match &c.plugin_cape {
+                            Some(cape) => s.with_cape(cape),
+                            None => Ok(s),
+                        })
+                        .map(|s| Some(Arc::new(s)))
                 };
                 let next = match made {
                     Ok(next) => next,
@@ -6892,7 +11072,11 @@ impl Server {
                 // (un objet inconnu laisse la pièce telle quelle ; vide : la case se vide)
                 let ench = Self::plugin_ench(text);
                 let (item, label) = Self::plugin_item(text);
-                let id = if item.is_empty() { Some(0) } else { self.item_id(item) };
+                let id = if item.is_empty() {
+                    Some(0)
+                } else {
+                    self.item_id(item)
+                };
                 if let (Some(id), Some(c)) = (id, self.clients.get_mut(addr)) {
                     c.inv.set_armor(slot, id, if id == 0 { 0 } else { label });
                     if id != 0 {
@@ -6912,7 +11096,13 @@ impl Server {
         let mut parts = sheet.splitn(4, '\t');
         let item = parts.next().unwrap_or("");
         let name = parts.next().unwrap_or("");
-        let lore: Vec<String> = parts.next().unwrap_or("").split('\u{1f}').filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+        let lore: Vec<String> = parts
+            .next()
+            .unwrap_or("")
+            .split('\u{1f}')
+            .filter(|l| !l.is_empty())
+            .map(|l| l.to_string())
+            .collect();
         (item, crate::item::label::intern(name, &lore))
     }
 
@@ -6921,9 +11111,16 @@ impl Server {
     /// ramené entre 1 et 31).
     fn plugin_ench(sheet: &str) -> crate::item::Ench {
         let mut ench = crate::item::Ench(0);
-        for pair in sheet.splitn(4, '\t').nth(3).unwrap_or("").split(',') {
-            let Some((name, level)) = pair.split_once('=') else { continue };
-            let Some((id, _, _)) = crate::item::enchant::ENCHANTS.iter().find(|e| e.1 == name.trim()) else { continue };
+        for pair in sheet.split('\t').nth(3).unwrap_or("").split(',') {
+            let Some((name, level)) = pair.split_once('=') else {
+                continue;
+            };
+            let Some((id, _, _)) = crate::item::enchant::ENCHANTS
+                .iter()
+                .find(|e| e.1 == name.trim())
+            else {
+                continue;
+            };
             ench = ench.with(*id, level.trim().parse::<u8>().unwrap_or(1).clamp(1, 31));
         }
         ench
@@ -6949,11 +11146,15 @@ impl Server {
 
     /// Idem ; `worn` : l'armure et la seconde main sont envoyées même vides (après les avoir vidées).
     fn send_inventory_with(&mut self, addr: &SocketAddr, worn: bool) {
+        // (un sac sans numéro n'est utilisable par le jeu qu'une fois numéroté)
+        self.number_bundles(addr);
         let (windows, protocol) = match self.clients.get(addr) {
             // Objets : écriture relevée en 1.26.60 et plus seulement (avant, un objet vide et
             // l'identifiant du conteneur s'écrivent autrement : le jeu 1.26.40 quittait la partie)
             Some(c) if c.protocol >= 2225 => {
-                let of = |slots: &[inventory::ItemStack]| -> Vec<inventory::ItemStack> { slots.to_vec() };
+                let of = |slots: &[inventory::ItemStack]| -> Vec<inventory::ItemStack> {
+                    slots.to_vec()
+                };
                 let mut windows = vec![(0u32, of(&c.inv.main.slots))];
                 // Armure et seconde main : envoyées seulement si elles portent quelque chose
                 if worn || c.inv.armor.slots.iter().any(|s| !s.is_empty()) {
@@ -6967,22 +11168,52 @@ impl Server {
             _ => return,
         };
         for (window, slots) in windows {
-            let slots: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0, s.label)).collect();
-            let pk = bedrock::container_items(window, &slots, self.item_net_ids, crate::versions::features(protocol));
+            let slots: Vec<bedrock::Slot> = slots
+                .iter()
+                .map(|s| {
+                    (
+                        s.id,
+                        s.count,
+                        s.net_id,
+                        self.net_block(s.id),
+                        s.meta,
+                        s.damage,
+                        s.ench.0,
+                        s.label,
+                    )
+                })
+                .collect();
+            let pk = bedrock::container_items(
+                window,
+                &slots,
+                self.item_net_ids,
+                crate::versions::features(protocol),
+            );
             self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
         }
+        // (… et ce que portent ses sacs)
+        self.send_bundles(addr);
     }
 
     /// Le joueur ouvre son inventaire : le serveur confirme l'ouverture de l'écran.
     fn on_open_inventory(&mut self, addr: &SocketAddr) {
         // Écran de monture resté ouvert chez nous alors que le jeu ne l'a pas montré : oublié
-        if self.clients.get(addr).map(|c| c.inv.open_window != 0 && c.inv.block_mob.is_some()).unwrap_or(false) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.open_window != 0 && c.inv.block_mob.is_some())
+            .unwrap_or(false)
+        {
             self.force_close(addr);
         }
         // Écran d'échange resté ouvert chez nous alors que le jeu demande l'inventaire : il est
         // fermé de son côté. On l'oublie, et ce qui restait devant le villageois revient au sac.
         let mut resend = false;
-        if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.trade_mob.is_some()) {
+        if let Some(c) = self
+            .clients
+            .get_mut(addr)
+            .filter(|c| c.inv.trade_mob.is_some())
+        {
             c.inv.open_window = 0;
             c.inv.trade_mob = None;
             for i in [4usize, 5] {
@@ -7012,7 +11243,11 @@ impl Server {
             }
             _ => return,
         };
-        self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_inventory(1, id));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_OPEN,
+            &bedrock::container_open_inventory(1, id),
+        );
     }
 
     /// Le joueur ferme un écran de conteneur : le serveur confirme. Un objet resté au bout
@@ -7028,29 +11263,55 @@ impl Server {
         // et le jeu signalait une réponse du mauvais type.
         // (l'écran d'échange, lui, se ferme quel que soit le numéro que le jeu annonce : sans
         // réponse à sa fermeture, le jeu n'ouvre plus aucun écran, pas même l'inventaire)
-        let open = self.clients.get(addr).map(|c| c.inv.open_window).unwrap_or(0);
-        let trading = self.clients.get(addr).map(|c| c.inv.trade_mob.is_some()).unwrap_or(false);
+        let open = self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.open_window)
+            .unwrap_or(0);
+        let trading = self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.trade_mob.is_some())
+            .unwrap_or(false);
         if self.cfg.debug {
-            info!("{} : fermeture de la fenêtre {} (type {}), fenêtre ouverte {}, échange {}", addr, window, kind, open, trading);
+            debug!(
+                "{} : fermeture de la fenêtre {} (type {}), fenêtre ouverte {}, échange {}",
+                addr, window, kind, open, trading
+            );
         }
-        if open != 0 && window as u8 != open as u8 && !trading {
-            self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, true));
+        if open != 0 && window != open && !trading {
+            self.send(
+                addr,
+                bedrock::ID_CONTAINER_CLOSE,
+                &bedrock::container_close(window, kind, true),
+            );
             // Fenêtre -1 juste après l'ouverture d'un bloc (coffre, four, établi…) : le jeu
             // refuse cet écran. Sans l'oublier ici, le joueur resterait « dans » ce coffre et
             // plus aucun écran ne s'ouvrirait jusqu'à sa reconnexion. (Pour une monture, cette
             // même fermeture prépare son écran : celui-là reste ouvert.)
-            let refused = window as u8 == 0xff
-                && self.clients.get(addr).map(|c| c.inv.block_mob.is_none() && self.tick.saturating_sub(c.screen_tick) <= SCREEN_REFUSAL).unwrap_or(false);
+            let refused = window == 0xff
+                && self
+                    .clients
+                    .get(addr)
+                    .map(|c| {
+                        c.inv.block_mob.is_none()
+                            && self.tick.saturating_sub(c.screen_tick) <= SCREEN_REFUSAL
+                    })
+                    .unwrap_or(false);
             if refused {
                 if self.cfg.debug {
-                    info!("{} : écran {} refusé par le jeu, oublié", addr, open);
+                    debug!("{} : écran {} refusé par le jeu, oublié", addr, open);
                 }
                 self.reset_screen(addr);
             }
             return;
         }
         self.reset_screen(addr);
-        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, kind, false));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_CLOSE,
+            &bedrock::container_close(window, kind, false),
+        );
     }
 
     /// Un écran resté ouvert chez nous alors que le jeu ne le montre pas (il l'a refusé, ou sa
@@ -7060,15 +11321,27 @@ impl Server {
     /// est laissé, le jeu répétant son clic tant que le bouton est tenu.
     pub(super) fn forget_stale_screen(&mut self, addr: &SocketAddr) -> bool {
         let window = match self.clients.get(addr) {
-            Some(c) if c.inv.open_window != 0 && self.tick.saturating_sub(c.screen_tick) > SCREEN_SETTLE => c.inv.open_window,
+            Some(c)
+                if c.inv.open_window != 0
+                    && self.tick.saturating_sub(c.screen_tick) > SCREEN_SETTLE =>
+            {
+                c.inv.open_window
+            }
             _ => return false,
         };
         if self.cfg.debug {
-            info!("{} : écran {} resté ouvert sans que le jeu le montre, oublié", addr, window);
+            debug!(
+                "{} : écran {} resté ouvert sans que le jeu le montre, oublié",
+                addr, window
+            );
         }
         self.reset_screen(addr);
         // (au cas où le jeu l'aurait tout de même : il le ferme)
-        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_CLOSE,
+            &bedrock::container_close(window, 0, true),
+        );
         true
     }
 
@@ -7077,9 +11350,29 @@ impl Server {
     fn reset_screen(&mut self, addr: &SocketAddr) {
         // Fin d'un échange : le villageois n'échange plus avec personne
         if let Some(mob) = self.clients.get(addr).and_then(|c| c.inv.trade_mob) {
-            self.send(addr, bedrock::ID_SET_ACTOR_DATA, &bedrock::set_actor_data(mob, &[(68, bedrock::Meta::Long(0))]));
+            self.send(
+                addr,
+                bedrock::ID_SET_ACTOR_DATA,
+                &bedrock::set_actor_data(mob, &[(68, bedrock::Meta::Long(0))]),
+            );
         }
         self.menu_closed(addr);
+        if let Some((pos, kind)) = self
+            .clients
+            .get_mut(addr)
+            .and_then(|c| c.plugin_open.take())
+        {
+            if self.plugins.listens("InventoryCloseEvent") {
+                let state = self.world.get(pos.0, pos.1, pos.2);
+                let fields = vec![
+                    ("player", self.name_json(addr)),
+                    ("block", self.block_json(state, pos)),
+                    ("inventoryType", Json::Str(kind)),
+                    ("world", Json::Str(self.realm.clone())),
+                ];
+                self.fire("InventoryCloseEvent", fields);
+            }
+        }
         let mut resend = false;
         let mut cursor = false;
         if let Some(c) = self.clients.get_mut(addr) {
@@ -7087,10 +11380,12 @@ impl Server {
             c.inv.block_pos = None;
             c.inv.ender_open = false;
             c.inv.block_mob = None;
+            c.inv.block_cart = None;
             c.inv.trade_mob = None;
             c.inv.block.slots.clear();
             c.inv.block_is_furnace = false;
             c.inv.block_is_brewing = false;
+            c.inv.block_is_crafter = false;
             c.station = None;
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;
@@ -7128,13 +11423,31 @@ impl Server {
             Some(r) => r,
             None => {
                 if self.cfg.debug {
-                    let hex: String = body.iter().take(200).map(|b| format!("{:02x}", b)).collect();
-                    info!("{} : demande d'inventaire illisible ({} octets) {}", addr, body.len(), hex);
+                    let hex: String = body
+                        .iter()
+                        .take(200)
+                        .map(|b| format!("{:02x}", b))
+                        .collect();
+                    debug!(
+                        "{} : demande d'inventaire illisible ({} octets) {}",
+                        addr,
+                        body.len(),
+                        hex
+                    );
                 }
                 // Le jeu a déjà appliqué sa demande de son côté : on lui renvoie l'état réel
                 self.send_inventory(addr);
                 if self.load_block_view(addr) {
-                    let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                    let view = self
+                        .clients
+                        .get(addr)
+                        .filter(|c| {
+                            c.inv.block_pos.is_some()
+                                || c.inv.block_mob.is_some()
+                                || c.inv.block_cart.is_some()
+                                || c.inv.menu.is_some()
+                        })
+                        .map(|c| c.inv.block.slots.clone());
                     if let Some(slots) = view {
                         self.send_block_content(addr, &slots);
                     }
@@ -7143,8 +11456,12 @@ impl Server {
             }
         };
         if self.cfg.debug {
-            let hex: String = body.iter().take(200).map(|b| format!("{:02x}", b)).collect();
-            info!("{} : demande d'inventaire {:?} — {}", addr, requests, hex);
+            let hex: String = body
+                .iter()
+                .take(200)
+                .map(|b| format!("{:02x}", b))
+                .collect();
+            debug!("{} : demande d'inventaire {:?} — {}", addr, requests, hex);
         }
         for request in requests {
             // Inventaire d'un plugin : les clics lui sont rapportés, et rien n'en sort s'il est verrouillé
@@ -7156,18 +11473,39 @@ impl Server {
             const ARMOR_CONTAINER: u8 = 6;
             let debug = self.cfg.debug;
             let on_armor = request.actions.iter().any(|a| match a {
-                bedrock::StackAction::Take { from, to, .. } | bedrock::StackAction::Place { from, to, .. } => from.container == ARMOR_CONTAINER || to.container == ARMOR_CONTAINER,
-                bedrock::StackAction::Swap { a, b } => a.container == ARMOR_CONTAINER || b.container == ARMOR_CONTAINER,
+                bedrock::StackAction::Take { from, to, .. }
+                | bedrock::StackAction::Place { from, to, .. } => {
+                    from.container == ARMOR_CONTAINER || to.container == ARMOR_CONTAINER
+                }
+                bedrock::StackAction::Swap { a, b } => {
+                    a.container == ARMOR_CONTAINER || b.container == ARMOR_CONTAINER
+                }
                 _ => false,
             });
             if on_armor {
                 let tick = self.tick;
-                let just_equipped = self.clients.get(addr).map(|c| tick.saturating_sub(c.armor_at) < 6).unwrap_or(false);
+                let just_equipped = self
+                    .clients
+                    .get(addr)
+                    .map(|c| tick.saturating_sub(c.armor_at) < 6)
+                    .unwrap_or(false);
                 if debug {
-                    info!("demande d'inventaire sur l'armure{} : {:?}", if just_equipped { " (ignorée : pièce enfilée à l'instant d'un clic droit)" } else { "" }, request.actions);
+                    debug!(
+                        "demande d'inventaire sur l'armure{} : {:?}",
+                        if just_equipped {
+                            " (ignorée : pièce enfilée à l'instant d'un clic droit)"
+                        } else {
+                            ""
+                        },
+                        request.actions
+                    );
                 }
                 if just_equipped {
-                    self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &bedrock::item_stack_response(request.id, None));
+                    self.send(
+                        addr,
+                        bedrock::ID_ITEM_STACK_RESPONSE,
+                        &bedrock::item_stack_response(request.id, None),
+                    );
                     self.send_inventory_with(addr, true);
                     continue;
                 }
@@ -7177,8 +11515,15 @@ impl Server {
                 }
             }
             // Menu créatif : l'objet demandé doit exister, et le serveur être en mode créatif
-            let creative = self.clients.get(addr).map(|c| c.mode == GameMode::Creative).unwrap_or(false);
-            let from_menu = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftCreative { .. }));
+            let creative = self
+                .clients
+                .get(addr)
+                .map(|c| c.mode == GameMode::Creative)
+                .unwrap_or(false);
+            let from_menu = request
+                .actions
+                .iter()
+                .any(|a| matches!(a, bedrock::StackAction::CraftCreative { .. }));
             let created = match &request.created {
                 Some(name) if creative || !from_menu => self.item_id(name),
                 _ => None,
@@ -7189,19 +11534,59 @@ impl Server {
             }
             // Fabrication : le résultat annoncé doit venir d'une vraie recette qui correspond à la
             // grille ; le serveur en déduit ce que chaque case doit perdre
-            let crafting = request.actions.iter().any(|a| matches!(a, bedrock::StackAction::CraftRecipe { .. }));
+            let crafting = request.actions.iter().any(|a| {
+                matches!(
+                    a,
+                    bedrock::StackAction::CraftRecipe { .. } | bedrock::StackAction::Beacon { .. }
+                )
+            });
             // (devant un villageois, c'est un échange : l'offre qui porte ce numéro)
-            let trade = if crafting { self.check_trade(addr, &request) } else { None };
+            let trade = if crafting {
+                self.check_trade(addr, &request)
+            } else {
+                None
+            };
             let created = trade.as_ref().map(|t| t.sell.0).or(created);
             // (devant un atelier : tailleur de pierre, table de forgeron ou d'enchantement)
-            let station = if crafting && trade.is_none() { self.check_station(addr, &request) } else { None };
-            let craft = if crafting && trade.is_none() && station.is_none() { self.check_craft(addr, &request) } else { None };
-            if crafting && craft.is_none() && trade.is_none() && station.is_none() && self.cfg.debug {
-                info!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
+            let station = if crafting && trade.is_none() {
+                self.check_station(addr, &request)
+            } else {
+                None
+            };
+            let craft = if crafting && trade.is_none() && station.is_none() {
+                self.check_craft(addr, &request)
+            } else {
+                None
+            };
+            if crafting && craft.is_none() && trade.is_none() && station.is_none() && self.cfg.debug
+            {
+                debug!("{} : fabrication refusée ({:?} ×{} ne correspond à aucune recette pour cette grille)", addr, request.created, request.created_count);
             }
+            // Contenu d'un sac : chargé le temps de la demande
+            let bundle = match self.prepare_bundle(addr, &request) {
+                Ok(b) => b,
+                Err(()) => {
+                    self.send(
+                        addr,
+                        bedrock::ID_ITEM_STACK_RESPONSE,
+                        &bedrock::item_stack_response(request.id, None),
+                    );
+                    self.send_inventory(addr);
+                    continue;
+                }
+            };
             let mut dropped: Vec<inventory::ItemStack> = Vec::new();
             let outcome = match self.clients.get_mut(addr) {
-                Some(c) if c.stage == Stage::InGame => Self::run_stack_request(&mut c.inv, &request, created, craft.as_ref(), trade.as_ref(), station.as_ref(), &mut dropped),
+                Some(c) if c.stage == Stage::InGame => Self::run_stack_request(
+                    &mut c.inv,
+                    &request,
+                    created,
+                    craft.as_ref(),
+                    trade.as_ref(),
+                    station.as_ref(),
+                    &mut dropped,
+                    &self.bundles,
+                ),
                 _ => return,
             };
             if !dropped.is_empty() {
@@ -7211,7 +11596,13 @@ impl Server {
                     for stack in dropped {
                         let count = stack.count;
                         // Écouteurs : un objet dont le lâcher est annulé revient dans l'inventaire
-                        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.stack_json(&stack, count))]);
+                        let out = self.fire(
+                            "PlayerDropItemEvent",
+                            vec![
+                                ("player", self.name_json(addr)),
+                                ("item", self.stack_json(&stack, count)),
+                            ],
+                        );
                         if cancelled(&out) {
                             if let Some(c) = self.clients.get_mut(addr) {
                                 c.inv.add_kind(stack, count as u32);
@@ -7232,6 +11623,21 @@ impl Server {
             }
             if let (Some(_), Some(made)) = (&outcome, &station) {
                 self.station_done(addr, made);
+                // (balise payée : ses effets sont choisis)
+                if let Some((primary, secondary)) = request.actions.iter().find_map(|a| match a {
+                    bedrock::StackAction::Beacon { primary, secondary } => {
+                        Some((*primary, *secondary))
+                    }
+                    _ => None,
+                }) {
+                    self.beacon_paid(addr, primary, secondary);
+                }
+            }
+            // Carte agrandie à l'établi : la nouvelle carte est enregistrée
+            if let Some((old, fresh)) = self.zoom_offer.take() {
+                if outcome.is_some() && craft.is_some() {
+                    self.zoom_map(addr, old, fresh);
+                }
             }
             if outcome.is_some() {
                 self.store_block_view(addr);
@@ -7242,10 +11648,23 @@ impl Server {
                 self.refresh_enchant_options(addr);
             }
             let response = match &outcome {
-                Some(changed) => bedrock::item_stack_response(request.id, Some(changed)),
+                Some(changed) => bedrock::item_stack_response_in(request.id, Some(changed), bundle),
                 None => bedrock::item_stack_response(request.id, None),
             };
             self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &response);
+            if bundle.is_some() {
+                // (un sac neuf vient de recevoir son numéro : le jeu le reçoit avec lui)
+                let fresh = bundle == Some(0);
+                self.finish_bundle(addr, outcome.is_some());
+                if fresh {
+                    self.send_inventory(addr);
+                    self.send_bundles(addr);
+                }
+            } else if outcome.is_some() && self.number_bundles(addr) {
+                // (un sac neuf vient d'arriver, de l'inventaire créatif par exemple : le jeu
+                // reçoit son numéro, sans quoi il ne laisse rien y mettre)
+                self.send_inventory(addr);
+            }
             if outcome.is_none() {
                 // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
                 // sac). Sans cela le jeu pouvait garder à la souris un objet que le serveur
@@ -7265,7 +11684,16 @@ impl Server {
                 // (armure et seconde main comprises, même vides : sinon un objet que le jeu
                 // croyait y avoir mis y reste affiché)
                 self.send_inventory_with(addr, true);
-                let view = self.clients.get(addr).filter(|c| c.inv.block_pos.is_some() || c.inv.block_mob.is_some() || c.inv.menu.is_some()).map(|c| c.inv.block.slots.clone());
+                let view = self
+                    .clients
+                    .get(addr)
+                    .filter(|c| {
+                        c.inv.block_pos.is_some()
+                            || c.inv.block_mob.is_some()
+                            || c.inv.block_cart.is_some()
+                            || c.inv.menu.is_some()
+                    })
+                    .map(|c| c.inv.block.slots.clone());
                 if let Some(slots) = view {
                     self.send_block_content(addr, &slots);
                 }
@@ -7280,11 +11708,26 @@ impl Server {
         let c = self.clients.get(addr)?;
         let (y, p) = (c.yaw.to_radians(), c.pitch.to_radians());
         let look = (-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos());
-        let ahead = (c.pos.0 + look.0 * 0.4, c.pos.1 - 0.3 + look.1 * 0.4, c.pos.2 + look.2 * 0.4);
-        let free = |q: (f32, f32, f32)| matches!(self.cell(q.0.floor() as i32, q.1.floor() as i32, q.2.floor() as i32), item_physics::Cell::Empty | item_physics::Cell::Water);
-        let at = if free(ahead) { ahead } else { (c.pos.0, c.pos.1 - 0.3, c.pos.2) };
+        let ahead = (
+            c.pos.0 + look.0 * 0.4,
+            c.pos.1 - 0.3 + look.1 * 0.4,
+            c.pos.2 + look.2 * 0.4,
+        );
+        let free = |q: (f32, f32, f32)| {
+            matches!(
+                self.cell(q.0.floor() as i32, q.1.floor() as i32, q.2.floor() as i32),
+                item_physics::Cell::Empty
+                    | item_physics::Cell::Water
+                    | item_physics::Cell::Bubbles(_)
+            )
+        };
+        let at = if free(ahead) {
+            ahead
+        } else {
+            (c.pos.0, c.pos.1 - 0.3, c.pos.2)
+        };
         if self.cfg.debug {
-            info!("[objets] lancer : yeux {:.2} {:.2} {:.2}, regard {:.0}° / {:.0}°, départ {:.2} {:.2} {:.2}", c.pos.0, c.pos.1, c.pos.2, c.yaw, c.pitch, at.0, at.1, at.2);
+            debug!("[objets] lancer : yeux {:.2} {:.2} {:.2}, regard {:.0}° / {:.0}°, départ {:.2} {:.2} {:.2}", c.pos.0, c.pos.1, c.pos.2, c.yaw, c.pitch, at.0, at.1, at.2);
         }
         Some((at, item_physics::throw_velocity(c.yaw, c.pitch)))
     }
@@ -7300,20 +11743,51 @@ impl Server {
                 // Q jette l'objet en main : la case tenue d'abord, puis celle lue dans le paquet
                 // (sa place exacte dans le paquet n'est pas certaine), puis toute case qui porte
                 // cet objet en quantité suffisante
-                let fits = |s: usize| c.inv.get((Target::Player, s)).map(|st| !st.is_empty() && st.id == d.id && d.count >= 1 && d.count <= st.count as u16).unwrap_or(false);
+                let fits = |s: usize| {
+                    c.inv
+                        .get((Target::Player, s))
+                        .map(|st| {
+                            !st.is_empty()
+                                && st.id == d.id
+                                && d.count >= 1
+                                && d.count <= st.count as u16
+                        })
+                        .unwrap_or(false)
+                };
                 let held = c.inv.selected as usize;
-                let slot = [Some(held), d.slot].into_iter().flatten().find(|s| fits(*s)).or_else(|| (0..36).find(|s| fits(*s))).unwrap_or(held);
+                let slot = [Some(held), d.slot]
+                    .into_iter()
+                    .flatten()
+                    .find(|s| fits(*s))
+                    .or_else(|| (0..36).find(|s| fits(*s)))
+                    .unwrap_or(held);
                 if debug {
-                    info!("[objets] Q : objet n°{} ×{}, case lue {:?}, case tenue {}, case retenue {}", d.id, d.count, d.slot, held, slot);
+                    debug!("[objets] Q : objet n°{} ×{}, case lue {:?}, case tenue {}, case retenue {}", d.id, d.count, d.slot, held, slot);
                 }
                 match c.inv.get((Target::Player, slot)) {
-                    Some(stack) if !stack.is_empty() && stack.id == d.id && d.count >= 1 && d.count as u8 <= stack.count && d.count <= 255 => {
-                        let ok = c.inv.apply(inventory::Action::Remove { count: d.count as u8, from: (Target::Player, slot) }).is_some();
+                    Some(stack)
+                        if !stack.is_empty()
+                            && stack.id == d.id
+                            && d.count >= 1
+                            && d.count as u8 <= stack.count
+                            && d.count <= 255 =>
+                    {
+                        let ok = c
+                            .inv
+                            .apply(inventory::Action::Remove {
+                                count: d.count as u8,
+                                from: (Target::Player, slot),
+                            })
+                            .is_some();
                         if ok {
                             c.inv_touched = true;
                         }
                         // (la pile jetée garde sa variante et son usure)
-                        ok.then_some(inventory::ItemStack { count: d.count as u8, net_id: 0, ..stack })
+                        ok.then_some(inventory::ItemStack {
+                            count: d.count as u8,
+                            net_id: 0,
+                            ..stack
+                        })
                     }
                     _ => None,
                 }
@@ -7328,7 +11802,13 @@ impl Server {
         // contenu, identifiants de piles à jour)
         self.send_inventory(addr);
         self.show_held(addr);
-        let out = self.fire("PlayerDropItemEvent", vec![("player", self.name_json(addr)), ("item", self.stack_json(&thrown, d.count as u8))]);
+        let out = self.fire(
+            "PlayerDropItemEvent",
+            vec![
+                ("player", self.name_json(addr)),
+                ("item", self.stack_json(&thrown, d.count as u8)),
+            ],
+        );
         if cancelled(&out) {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.inv.add_kind(thrown, thrown.count as u32);
@@ -7342,15 +11822,115 @@ impl Server {
         }
     }
 
+    /// Étoile ou fusée de feu d'artifice composée à l'établi (une à la fois).
+    fn firework_craft(
+        &self,
+        c: &Client,
+        output: &str,
+        request: &bedrock::StackRequest,
+    ) -> Option<crate::data::Craft> {
+        use crate::item::firework;
+        let data = self.data.as_ref()?;
+        if Self::craft_times(request) != 1 {
+            return None;
+        }
+        let filled: Vec<(usize, inventory::ItemStack, String)> = (28..41)
+            .filter_map(|i| {
+                let s = c
+                    .inv
+                    .craft
+                    .slots
+                    .get(i)
+                    .copied()
+                    .filter(|s| !s.is_empty())?;
+                let name = data
+                    .item_by_id(s.id)?
+                    .name
+                    .trim_start_matches("minecraft:")
+                    .to_string();
+                Some((i, s, name))
+            })
+            .collect();
+        let star_of = |s: &inventory::ItemStack| {
+            crate::item::label::star(s.label).unwrap_or_else(|| firework::plain_star(s.meta))
+        };
+        let stars: Vec<&(usize, inventory::ItemStack, String)> =
+            filled.iter().filter(|f| f.2 == "firework_star").collect();
+        let (label, meta, count) = if output == "minecraft:firework_star" {
+            if request.created_count != 1 {
+                return None;
+            }
+            let others: Vec<&str> = filled
+                .iter()
+                .filter(|f| f.2 != "firework_star")
+                .map(|f| f.2.as_str())
+                .collect();
+            let star = match stars.as_slice() {
+                // une étoile et des teintures : les couleurs de fondu
+                [one] => firework::fade_star(&star_of(&one.1), &others)?,
+                [] => firework::compose_star(&others)?,
+                _ => return None,
+            };
+            let meta = star.colors.first().copied().unwrap_or(0) as u16;
+            let model = stars.first().map(|s| s.1.label).unwrap_or(0);
+            (crate::item::label::with_star(model, &star), meta, 1)
+        } else {
+            if request.created_count != 3 {
+                return None;
+            }
+            let paper = filled.iter().filter(|f| f.2 == "paper").count();
+            let gunpowder = filled.iter().filter(|f| f.2 == "gunpowder").count();
+            if paper + gunpowder + stars.len() != filled.len() {
+                return None;
+            }
+            let rocket = firework::compose_rocket(
+                paper,
+                gunpowder,
+                stars.iter().map(|s| star_of(&s.1)).collect(),
+            )?;
+            // (la fusée simple reste sans étiquette : elle s'empile avec celles du menu créatif)
+            let label = if rocket == firework::Rocket::default() {
+                0
+            } else {
+                crate::item::label::with_rocket(0, &rocket)
+            };
+            (label, 0, 3)
+        };
+        let result = inventory::ItemStack {
+            id: data.item(output)?.id,
+            count,
+            net_id: 0,
+            meta,
+            damage: 0,
+            ench: Default::default(),
+            label,
+        };
+        Some(crate::data::Craft {
+            times: 1,
+            consumed: filled.iter().map(|f| (f.0, 1)).collect(),
+            result: Some(result),
+        })
+    }
+
     /// Applique une demande sur une copie de l'inventaire ; rien n'est gardé si une action échoue.
     /// Recette correspondant à la grille de fabrication du joueur et au résultat annoncé.
-    fn check_craft(&self, addr: &SocketAddr, request: &bedrock::StackRequest) -> Option<crate::data::Craft> {
+    fn check_craft(
+        &self,
+        addr: &SocketAddr,
+        request: &bedrock::StackRequest,
+    ) -> Option<crate::data::Craft> {
         let data = self.data.as_ref()?;
         let output = request.created.as_deref()?;
         let c = self.clients.get(addr)?;
         let mut grid: [Option<(String, u8)>; 13] = Default::default();
         for (i, cell) in grid.iter_mut().enumerate() {
-            let stack = c.inv.craft.slots.get(28 + i).copied().unwrap_or(inventory::ItemStack::EMPTY);
+            let stack = c
+                .inv
+                .craft
+                .slots
+                .get(28 + i)
+                .copied()
+                .unwrap_or(inventory::ItemStack::EMPTY);
             if !stack.is_empty() {
                 *cell = Some((data.item_by_id(stack.id)?.name.clone(), stack.count));
             }
@@ -7358,19 +11938,50 @@ impl Server {
         // Bouclier + bannière : le bouclier prend la couleur et les motifs de la bannière. Ce
         // n'est pas une recette de la liste : le serveur compose lui-même le résultat.
         if output == "minecraft:shield" {
-            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
             if let [a, b] = filled.as_slice() {
-                let (shield, banner) = if crate::item::banner::is_shield(a.1.id) { (a, b) } else { (b, a) };
-                if crate::item::banner::is_shield(shield.1.id) && crate::item::banner::is_banner(banner.1.id) && request.created_count == 1 && Self::craft_times(request) == 1 {
+                let (shield, banner) = if crate::item::banner::is_shield(a.1.id) {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                if crate::item::banner::is_shield(shield.1.id)
+                    && crate::item::banner::is_banner(banner.1.id)
+                    && request.created_count == 1
+                    && Self::craft_times(request) == 1
+                {
                     // (déjà décoré : refusé, comme dans le jeu)
                     if crate::item::banner::shield_base(shield.1.meta).is_some() {
                         return None;
                     }
                     // Ses enchantements passent dans sa variante, ses motifs prennent son nombre
-                    let meta = crate::item::banner::shield_meta((banner.1.meta & 15) as u8, shield.1.ench);
-                    let patterns = crate::item::Ench(crate::item::banner::pack(&crate::item::banner::unpack(banner.1.ench.0)));
-                    let result = inventory::ItemStack { count: 1, net_id: 0, meta, ench: patterns, ..shield.1 };
-                    return Some(crate::data::Craft { times: 1, consumed: vec![(shield.0, 1), (banner.0, 1)], result: Some(result) });
+                    let meta =
+                        crate::item::banner::shield_meta((banner.1.meta & 15) as u8, shield.1.ench);
+                    let patterns = crate::item::Ench(crate::item::banner::pack(
+                        &crate::item::banner::unpack(banner.1.ench.0),
+                    ));
+                    let result = inventory::ItemStack {
+                        count: 1,
+                        net_id: 0,
+                        meta,
+                        ench: patterns,
+                        ..shield.1
+                    };
+                    return Some(crate::data::Craft {
+                        times: 1,
+                        consumed: vec![(shield.0, 1), (banner.0, 1)],
+                        result: Some(result),
+                    });
                 }
             }
         }
@@ -7378,18 +11989,293 @@ impl Server {
         // deux bannières à motifs. Les deux sont consommées (relevé du jeu 1.26.65 : il annonce
         // deux bannières créées et retire un objet de chacune des deux cases).
         if output == "minecraft:banner" {
-            let filled: Vec<(usize, inventory::ItemStack)> = (28..41).filter_map(|i| c.inv.craft.slots.get(i).copied().filter(|s| !s.is_empty()).map(|s| (i, s))).collect();
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
             if let [a, b] = filled.as_slice() {
-                let banners = crate::item::banner::is_banner(a.1.id) && crate::item::banner::is_banner(b.1.id) && a.1.meta == b.1.meta;
+                let banners = crate::item::banner::is_banner(a.1.id)
+                    && crate::item::banner::is_banner(b.1.id)
+                    && a.1.meta == b.1.meta;
                 let (model, blank) = if a.1.ench.is_empty() { (b, a) } else { (a, b) };
-                if banners && !model.1.ench.is_empty() && blank.1.ench.is_empty() && request.created_count == 2 && Self::craft_times(request) == 1 {
-                    let result = inventory::ItemStack { count: 2, net_id: 0, ..model.1 };
-                    return Some(crate::data::Craft { times: 1, consumed: vec![(model.0, 1), (blank.0, 1)], result: Some(result) });
+                if banners
+                    && !model.1.ench.is_empty()
+                    && blank.1.ench.is_empty()
+                    && request.created_count == 2
+                    && Self::craft_times(request) == 1
+                {
+                    let result = inventory::ItemStack {
+                        count: 2,
+                        net_id: 0,
+                        ..model.1
+                    };
+                    return Some(crate::data::Craft {
+                        times: 1,
+                        consumed: vec![(model.0, 1), (blank.0, 1)],
+                        result: Some(result),
+                    });
+                }
+            }
+        }
+        // Feux d'artifice : l'étoile et la fusée prennent ce que porte la grille (couleurs,
+        // forme, étoiles, durée de vol). Le serveur compose lui-même le résultat.
+        if output == "minecraft:firework_star" || output == "minecraft:firework_rocket" {
+            if let Some(craft) = self.firework_craft(c, output, request) {
+                return Some(craft);
+            }
+        }
+        // Flèches à potion : huit flèches autour d'une potion persistante donnent huit
+        // flèches de la variante de la potion plus un (recette spéciale du jeu, hors liste)
+        if output == "minecraft:arrow" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let arrow = data.item("minecraft:arrow").map(|i| i.id);
+            let lingering = data.item("minecraft:lingering_potion").map(|i| i.id);
+            let potions: Vec<&(usize, inventory::ItemStack)> = filled
+                .iter()
+                .filter(|(_, s)| Some(s.id) == lingering)
+                .collect();
+            let arrows = filled
+                .iter()
+                .filter(|(_, s)| Some(s.id) == arrow && s.meta == 0)
+                .count();
+            if filled.len() == 9
+                && potions.len() == 1
+                && arrows == 8
+                && request.created_count == 8
+                && Self::craft_times(request) == 1
+            {
+                let meta = potions[0].1.meta + 1;
+                let result = inventory::ItemStack {
+                    id: arrow?,
+                    count: 8,
+                    net_id: 0,
+                    meta,
+                    damage: 0,
+                    ench: Default::default(),
+                    label: 0,
+                };
+                return Some(crate::data::Craft {
+                    times: 1,
+                    consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(),
+                    result: Some(result),
+                });
+            }
+        }
+        // Armure de cuir teinte : une pièce et des teintures (recette spéciale du jeu, hors
+        // liste). Couleur mélangée comme le fait le jeu.
+        if crate::item::dye::leather(output.trim_start_matches("minecraft:")) {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let name = |s: &inventory::ItemStack| {
+                data.item_by_id(s.id)
+                    .map(|i| i.name.trim_start_matches("minecraft:").to_string())
+                    .unwrap_or_default()
+            };
+            let pieces: Vec<&(usize, inventory::ItemStack)> = filled
+                .iter()
+                .filter(|(_, s)| crate::item::dye::leather(&name(s)))
+                .collect();
+            let dyes: Vec<u32> = filled
+                .iter()
+                .filter_map(|(_, s)| crate::item::dye::rgb(&name(s)))
+                .collect();
+            if pieces.len() == 1
+                && !dyes.is_empty()
+                && dyes.len() + 1 == filled.len()
+                && request.created_count == 1
+                && Self::craft_times(request) == 1
+                && name(&pieces[0].1) == output.trim_start_matches("minecraft:")
+            {
+                let piece = pieces[0].1;
+                let rgb = crate::item::dye::mix(crate::item::label::color(piece.label), &dyes);
+                let result = inventory::ItemStack {
+                    count: 1,
+                    net_id: 0,
+                    label: crate::item::label::with_color(piece.label, rgb),
+                    ..piece
+                };
+                return Some(crate::data::Craft {
+                    times: 1,
+                    consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(),
+                    result: Some(result),
+                });
+            }
+        }
+        // Copie d'un livre écrit : le livre et des livres et plumes donnent autant de copies.
+        // L'original reste dans la grille ; la copie d'une copie ne se copie plus (recette
+        // spéciale du jeu, hors liste)
+        if output == "minecraft:written_book" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let writable = data.item("minecraft:writable_book").map(|i| i.id);
+            let written = data.item("minecraft:written_book").map(|i| i.id);
+            let originals: Vec<&(usize, inventory::ItemStack)> = filled
+                .iter()
+                .filter(|(_, s)| Some(s.id) == written)
+                .collect();
+            let blanks: Vec<usize> = filled
+                .iter()
+                .filter(|(_, s)| Some(s.id) == writable)
+                .map(|(i, _)| *i)
+                .collect();
+            if let [original] = originals.as_slice() {
+                let book = crate::item::label::book(original.1.label)
+                    .filter(|b| b.signed && b.generation < 2);
+                if let Some(mut book) = book {
+                    let copies = blanks.len() as u16;
+                    if copies > 0
+                        && blanks.len() + 1 == filled.len()
+                        && request.created_count == copies
+                        && Self::craft_times(request) == 1
+                    {
+                        book.generation += 1;
+                        let label = crate::item::label::with_book(original.1.label, &book);
+                        let result = inventory::ItemStack {
+                            count: copies as u8,
+                            net_id: 0,
+                            label,
+                            ..original.1
+                        };
+                        return Some(crate::data::Craft {
+                            times: 1,
+                            consumed: blanks.iter().map(|i| (*i, 1)).collect(),
+                            result: Some(result),
+                        });
+                    }
+                }
+            }
+        }
+        // Copie d'une carte : une carte remplie et des cartes vierges donnent autant de cartes
+        // de plus, qui montrent la même chose (recette spéciale du jeu, hors liste)
+        if output == "minecraft:filled_map" {
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let map = data.item("minecraft:filled_map").map(|i| i.id);
+            let empty = data.item("minecraft:empty_map").map(|i| i.id);
+            let models: Vec<&(usize, inventory::ItemStack)> = filled
+                .iter()
+                .filter(|(_, s)| Some(s.id) == map && crate::item::label::map(s.label).is_some())
+                .collect();
+            let blanks = filled.iter().filter(|(_, s)| Some(s.id) == empty).count();
+            if let [model] = models.as_slice() {
+                let total = blanks as u16 + 1;
+                if blanks > 0
+                    && blanks + 1 == filled.len()
+                    && request.created_count == total
+                    && Self::craft_times(request) == 1
+                {
+                    let result = inventory::ItemStack {
+                        count: total as u8,
+                        net_id: 0,
+                        ..model.1
+                    };
+                    return Some(crate::data::Craft {
+                        times: 1,
+                        consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(),
+                        result: Some(result),
+                    });
+                }
+            }
+        }
+        // Agrandir une carte : une carte remplie au centre, huit papiers autour (échelle
+        // suivante, jusqu'à 1:16 ; pas une carte verrouillée)
+        if output == "minecraft:filled_map" {
+            let map = data.item("minecraft:filled_map").map(|i| i.id);
+            let paper = data.item("minecraft:paper").map(|i| i.id);
+            let filled: Vec<(usize, inventory::ItemStack)> = (28..41)
+                .filter_map(|i| {
+                    c.inv
+                        .craft
+                        .slots
+                        .get(i)
+                        .copied()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (i, s))
+                })
+                .collect();
+            let models: Vec<&(usize, inventory::ItemStack)> =
+                filled.iter().filter(|(_, s)| Some(s.id) == map).collect();
+            let papers = filled.iter().filter(|(_, s)| Some(s.id) == paper).count();
+            if let [model] = models.as_slice() {
+                let old = crate::item::label::map(model.1.label);
+                let info = old.and_then(|o| self.maps.get(&o).copied());
+                if let (Some(old), Some(info)) = (old, info) {
+                    if papers == 8
+                        && filled.len() == 9
+                        && info.scale < 4
+                        && !self.map_locked.contains_key(&old)
+                        && request.created_count == 1
+                        && Self::craft_times(request) == 1
+                    {
+                        let fresh = self.maps.keys().max().copied().unwrap_or(0) + 1;
+                        self.zoom_offer.set(Some((old, fresh)));
+                        let result = inventory::ItemStack {
+                            count: 1,
+                            net_id: 0,
+                            label: crate::item::label::with_map(model.1.label, fresh),
+                            ..model.1
+                        };
+                        return Some(crate::data::Craft {
+                            times: 1,
+                            consumed: filled.iter().map(|(i, _)| (*i, 1)).collect(),
+                            result: Some(result),
+                        });
+                    }
                 }
             }
         }
         // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
-        data.recipes.check(&grid, output, request.created_count.saturating_mul(Self::craft_times(request)))
+        data.recipes.check(
+            &grid,
+            output,
+            request
+                .created_count
+                .saturating_mul(Self::craft_times(request)),
+        )
     }
 
     /// Nombre de fabrications d'affilée demandées (fabriquer tout d'un coup), 1 au moins.
@@ -7414,6 +12300,7 @@ impl Server {
         trade: Option<&mobs::TradeDeal>,
         station: Option<&stations::StationCraft>,
         dropped: &mut Vec<inventory::ItemStack>,
+        bags: &HashMap<u32, Vec<inventory::ItemStack>>,
     ) -> Option<Vec<(u8, u8, u8, i32, u16, u32)>> {
         let mut work = inv.clone();
         let mut thrown: Vec<inventory::ItemStack> = Vec::new();
@@ -7433,20 +12320,35 @@ impl Server {
         };
         for action in &request.actions {
             let step = match action {
-                bedrock::StackAction::Take { count, from, to } | bedrock::StackAction::Place { count, from, to } => {
-                    inventory::Action::Move { count: *count, from: at(from)?, to: at(to)? }
-                }
-                bedrock::StackAction::Swap { a, b } => inventory::Action::Swap { a: at(a)?, b: at(b)? },
+                bedrock::StackAction::Take { count, from, to }
+                | bedrock::StackAction::Place { count, from, to } => inventory::Action::Move {
+                    count: *count,
+                    from: at(from)?,
+                    to: at(to)?,
+                },
+                bedrock::StackAction::Swap { a, b } => inventory::Action::Swap {
+                    a: at(a)?,
+                    b: at(b)?,
+                },
                 // Objets jetés : ils tomberont au sol devant le joueur
                 bedrock::StackAction::Drop { count, from } => {
                     let slot = at(from)?;
                     let stack = work.get(slot)?;
                     if !stack.is_empty() {
-                        thrown.push(inventory::ItemStack { count: (*count).min(stack.count), ..stack });
+                        thrown.push(inventory::ItemStack {
+                            count: (*count).min(stack.count),
+                            ..stack
+                        });
                     }
-                    inventory::Action::Remove { count: *count, from: slot }
+                    inventory::Action::Remove {
+                        count: *count,
+                        from: slot,
+                    }
                 }
-                bedrock::StackAction::Destroy { count, from } => inventory::Action::Remove { count: *count, from: at(from)? },
+                bedrock::StackAction::Destroy { count, from } => inventory::Action::Remove {
+                    count: *count,
+                    from: at(from)?,
+                },
                 bedrock::StackAction::CraftCreative { .. } => {
                     // (avec sa variante : la couleur d'un lit pris au menu créatif)
                     work.create_kind(created?, request.created_meta, inventory::MAX_STACK);
@@ -7473,11 +12375,12 @@ impl Server {
                         work.create_stack(stack);
                         continue;
                     }
-                    let total = (request.created_count as u32 * Self::craft_times(request) as u32).clamp(1, 255) as u8;
+                    let total = (request.created_count as u32 * Self::craft_times(request) as u32)
+                        .clamp(1, 255) as u8;
                     work.create(created?, total);
                     continue;
                 }
-                bedrock::StackAction::Results => continue,
+                bedrock::StackAction::Results | bedrock::StackAction::Beacon { .. } => continue,
                 bedrock::StackAction::Unsupported(_) => return None,
             };
             for slot in work.apply(step)? {
@@ -7490,9 +12393,24 @@ impl Server {
         // recette consomme : ni plus (objets détruits pour rien), ni moins (fabrication gratuite)
         if let Some(craft) = craft {
             for slot in 28..=40usize {
-                let before = inv.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
-                let after = work.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
-                let lose = craft.consumed.iter().find(|(s, _)| *s == slot).map(|(_, n)| *n).unwrap_or(0);
+                let before = inv
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
+                let after = work
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
+                let lose = craft
+                    .consumed
+                    .iter()
+                    .find(|(s, _)| *s == slot)
+                    .map(|(_, n)| *n)
+                    .unwrap_or(0);
                 let expected = before.count.saturating_sub(lose);
                 if after.count != expected || (expected > 0 && after.id != before.id) {
                     return None;
@@ -7503,12 +12421,32 @@ impl Server {
         // (ou porter le résultat, quand le jeu le repose à la place de l'objet consommé)
         if let Some(made) = station {
             for slot in stations::STATION_SLOTS {
-                let before = inv.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
-                let after = work.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
-                let (min, max) = made.consumed.iter().find(|c| c.0 == slot).map(|c| (c.1, c.2)).unwrap_or((0, 0));
+                let before = inv
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
+                let after = work
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
+                let (min, max) = made
+                    .consumed
+                    .iter()
+                    .find(|c| c.0 == slot)
+                    .map(|c| (c.1, c.2))
+                    .unwrap_or((0, 0));
                 let lost = before.count.checked_sub(after.count);
-                let plain = matches!(lost, Some(l) if l >= min && l <= max) && (after.count == 0 || after.id == before.id);
-                let holds_result = max > 0 && before.count <= max && after.count == made.result.count && after.id == made.result.id && after.ench == made.result.ench;
+                let plain = matches!(lost, Some(l) if l >= min && l <= max)
+                    && (after.count == 0 || after.id == before.id);
+                let holds_result = max > 0
+                    && before.count <= max
+                    && after.count == made.result.count
+                    && after.id == made.result.id
+                    && after.ench == made.result.ench;
                 if !plain && !holds_result {
                     return None;
                 }
@@ -7517,27 +12455,57 @@ impl Server {
         // Après un échange, les deux cases du villageois doivent avoir perdu exactement le prix
         if let Some(deal) = trade {
             for (slot, price) in [(4usize, Some(deal.a)), (5, deal.b)] {
-                let before = inv.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
-                let after = work.craft.slots.get(slot).copied().unwrap_or(inventory::ItemStack::EMPTY);
+                let before = inv
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
+                let after = work
+                    .craft
+                    .slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(inventory::ItemStack::EMPTY);
                 let (id, lose) = price.unwrap_or((before.id, 0));
-                if before.count < lose || (lose > 0 && before.id != id) || after.count != before.count - lose || (after.count > 0 && after.id != before.id) {
+                if before.count < lose
+                    || (lose > 0 && before.id != id)
+                    || after.count != before.count - lose
+                    || (after.count > 0 && after.id != before.id)
+                {
                     return None;
                 }
             }
+        }
+        // Un sac ne porte que 64 parts (un sac dedans pèse 4 parts plus son contenu)
+        if work
+            .bundle_id
+            .is_some_and(|id| !bundles::bundle_fits(&work.bundle.slots, bags, id))
+        {
+            return None;
         }
         work.clear_created();
         let changed = touched
             .iter()
             .filter(|(target, _)| *target != Target::Created)
             .map(|(target, slot)| {
-                let stack = work.get((*target, *slot)).unwrap_or(inventory::ItemStack::EMPTY);
+                let stack = work
+                    .get((*target, *slot))
+                    .unwrap_or(inventory::ItemStack::EMPTY);
                 let (name, shown) = match (*target, work.block_is_furnace) {
                     // alambic : ingrédient, trois flacons, poudre de blaze
-                    (Target::Block, false) if work.block_is_brewing => ([9u8, 10, 10, 10, 11][(*slot).min(4)], *slot),
+                    (Target::Block, false) if work.block_is_crafter => (62, *slot),
+                    (Target::Block, false) if work.block_is_brewing => {
+                        ([9u8, 10, 10, 10, 11][(*slot).min(4)], *slot)
+                    }
                     // four : ingrédient, combustible, résultat
                     (Target::Block, true) => ([25u8, 24, 26][(*slot).min(2)], *slot),
                     // monture : selle et armure (ou tapis), puis le coffre, compté à partir de 1
-                    (Target::Block, false) if work.block_mob.is_some() && work.block_mob_carpet && *slot < 2 => (27, 0),
+                    (Target::Block, false)
+                        if work.block_mob.is_some() && work.block_mob_carpet && *slot < 2 =>
+                    {
+                        (27, 0)
+                    }
                     (Target::Block, false) if work.block_mob.is_some() && *slot < 2 => (27, *slot),
                     (Target::Block, false) if work.block_mob.is_some() => (7, *slot - 1),
                     // Seconde main : le jeu la désigne par la case 1 de son conteneur (relevé
@@ -7545,7 +12513,14 @@ impl Server {
                     (Target::Offhand, _) => (inventory::protocol_name(*target, *slot), 1),
                     _ => (inventory::protocol_name(*target, *slot), *slot),
                 };
-                (name, shown as u8, stack.count, stack.net_id, stack.damage, stack.label)
+                (
+                    name,
+                    shown as u8,
+                    stack.count,
+                    stack.net_id,
+                    stack.damage,
+                    stack.label,
+                )
             })
             .collect();
         *inv = work;
@@ -7569,7 +12544,11 @@ impl Server {
             return true;
         }
         // Briquet, boule de feu : un feu prend, la TNT s'amorce
-        if self.use_lighter(addr, pos) {
+        if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
+            return true;
+        }
+        // (bougies et feux de camp éteints s'allument au briquet, au lieu d'un feu à côté)
+        if self.light_block(addr, pos) || self.use_lighter(addr, pos) {
             return true;
         }
         // Œil de l'Ender sur un cadre de portail de l'End
@@ -7592,6 +12571,10 @@ impl Server {
         if self.place_boat(addr, pos) {
             return true;
         }
+        // Wagonnet en main, sur un rail : il y est posé
+        if self.place_cart(addr, pos) {
+            return true;
+        }
         // Poudre d'os : la culture, la pousse ou l'herbe grandit
         if self.use_bone_meal(addr, pos) {
             return true;
@@ -7600,9 +12583,18 @@ impl Server {
         if self.till(addr, pos) {
             return true;
         }
+        // Hache, pelle, rayon de miel : bûche écorcée, cuivre gratté ou ciré, chemin
+        if self.tool_on_block(addr, pos) {
+            return true;
+        }
         // Accroupi avec un objet en main : le bloc cliqué n'est pas utilisé (ni ouvert, ni
         // actionné), l'objet est posé contre lui, comme dans le jeu
-        if self.clients.get(addr).map(|c| c.sneaking && !c.inv.held().is_empty()).unwrap_or(false) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.sneaking && !c.inv.held().is_empty())
+            .unwrap_or(false)
+        {
             // (une pièce d'armure ne se pose pas : elle s'enfile)
             return self.equip_held(addr);
         }
@@ -7616,13 +12608,24 @@ impl Server {
             self.ring_bell(addr, pos);
             return true;
         }
+        // Chaudron, composteur, juke-box, pot de fleurs, gâteau, feu de camp, bloc musical,
+        // ancre de réapparition
+        if self.use_special_block(addr, pos) {
+            return true;
+        }
         let (name, action, kind) = match self.block_at_state(state) {
-            Some(b) if b.interaction() != Interaction::None => (b.short_name().to_string(), b.interaction(), b.tile()),
+            Some(b) if b.interaction() != Interaction::None => {
+                (b.short_name().to_string(), b.interaction(), b.tile())
+            }
             // Clic droit en visant un bloc ordinaire, une pièce d'armure en main : elle s'enfile.
             // (Le jeu le fait de son côté ; le serveur ne le faisait que pour un clic dans le
             // vide, d'où une armure visible mais qui ne protégeait pas.)
             _ => return self.equip_held(addr),
         };
+        // Coffre marqué par un plugin (`monde:setLootTable`) : il tire sa table
+        if self.loot_chests.contains_key(&pos) {
+            self.fill_marked_chest(pos);
+        }
         // Un bloc posé avant cette version n'a pas encore ses données : on les crée au premier clic
         if let Some(kind) = kind {
             if self.world.tiles.get(pos).is_none() {
@@ -7640,7 +12643,10 @@ impl Server {
             Interaction::Toggle => self.toggle_block(addr, pos),
             other => {
                 if self.cfg.debug {
-                    info!("{} : clic sur {} en {} {} {} — {:?} (pas encore géré)", addr, name, pos.0, pos.1, pos.2, other);
+                    debug!(
+                        "{} : clic sur {} en {} {} {} — {:?} (pas encore géré)",
+                        addr, name, pos.0, pos.1, pos.2, other
+                    );
                 }
             }
         }
@@ -7649,24 +12655,73 @@ impl Server {
 
     /// Remplit un coffre de structure avec son butin (le même pour une graine et une place
     /// données). Les objets inconnus de cette version du jeu sont ignorés.
-    fn fill_loot(&mut self, tile: &mut dyn tile::Tile, loot: crate::world::structures::Loot, pos: (i32, i32, i32)) {
+    fn fill_loot(
+        &mut self,
+        tile: &mut dyn tile::Tile,
+        loot: crate::world::structures::Loot,
+        pos: (i32, i32, i32),
+    ) {
         let seed = self.world.generator().seed;
-        let items: Vec<(usize, i16, u8)> = crate::world::structures::loot(loot, seed, pos).into_iter().filter_map(|(slot, name, count)| Some((slot, self.item_id(name)?, count))).collect();
+        let mut items: Vec<(usize, crate::item::ItemStack)> = self
+            .loot_lines(loot, seed, pos)
+            .into_iter()
+            .filter_map(|(slot, name, count, meta)| {
+                Some((
+                    slot,
+                    crate::item::ItemStack {
+                        meta,
+                        ..crate::item::ItemStack::new(self.item_id(&name)?, count, 0)
+                    },
+                ))
+            })
+            .collect();
+        // Les plugins voient le butin avant qu'il soit rangé : ils peuvent le changer, ou
+        // laisser le coffre vide (LootGenerateEvent annulé)
+        if self.plugins.listens("LootGenerateEvent") {
+            items = self.loot_event(loot, pos, items);
+        }
         if let Some(inv) = tile.inventory_mut() {
-            for (slot, id, count) in items {
-                self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 { 1_000_000_000 } else { self.tile_net_id + 1 };
-                inv.set_item(slot, crate::item::ItemStack::new(id, count, self.tile_net_id));
+            let size = inv.slots().len();
+            for (slot, stack) in items {
+                if slot >= size || stack.is_empty() {
+                    continue;
+                }
+                self.tile_net_id = if self.tile_net_id >= i32::MAX - 1 {
+                    1_000_000_000
+                } else {
+                    self.tile_net_id + 1
+                };
+                inv.set_item(
+                    slot,
+                    crate::item::ItemStack {
+                        net_id: self.tile_net_id,
+                        ..stack
+                    },
+                );
             }
         }
         if self.cfg.debug {
-            info!("Coffre de structure ({:?}) ouvert pour la première fois en {} {} {}", loot, pos.0, pos.1, pos.2);
+            debug!(
+                "Coffre de structure ({:?}) ouvert pour la première fois en {} {} {}",
+                loot, pos.0, pos.1, pos.2
+            );
         }
     }
 
     /// Ouvre chez le joueur l'écran d'un bloc : coffre, tonneau, four, établi…
-    fn open_container(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), container: crate::block::ContainerType, name: &str) {
+    fn open_container(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        container: crate::block::ContainerType,
+        name: &str,
+    ) {
         // (un coffre qu'on ouvre : un bruit pour les wardens)
-        self.vibrations.push(((pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5), Some(mobs::Prey::Player(*addr)), 35));
+        self.vibrations.push((
+            (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5),
+            Some(mobs::Prey::Player(*addr)),
+            35,
+        ));
         use crate::block::ContainerType as C;
         // Type d'écran du jeu ; None : écran pas encore géré par le serveur
         let (screen, furnace) = match container {
@@ -7685,15 +12740,31 @@ impl Server {
             C::Anvil => (Some(5), false),
             C::Grindstone => (Some(26), false),
             C::Loom => (Some(24), false),
+            C::Beacon => (Some(13), false),
+            C::Crafter => (Some(36), false),
+            C::CartographyTable => (Some(30), false),
             _ => (None, false),
         };
         // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(container, C::EnchantingTable | C::Stonecutter | C::SmithingTable | C::Anvil | C::Grindstone | C::Loom);
+        let station = matches!(
+            container,
+            C::EnchantingTable
+                | C::Stonecutter
+                | C::SmithingTable
+                | C::Anvil
+                | C::Grindstone
+                | C::Loom
+                | C::Beacon
+                | C::CartographyTable
+        );
         let screen = match screen {
             Some(s) => s,
             None => {
                 if self.cfg.debug {
-                    info!("{} : clic sur {} — cet écran n'est pas encore géré", addr, name);
+                    debug!(
+                        "{} : clic sur {} — cet écran n'est pas encore géré",
+                        addr, name
+                    );
                 }
                 return;
             }
@@ -7704,6 +12775,22 @@ impl Server {
             // Le jeu répète le clic tant que le bouton est tenu : un seul écran à la fois
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
             _ => return,
+        }
+        // Les plugins peuvent refuser l'ouverture (coffre protégé…)
+        if self.plugins.listens("InventoryOpenEvent") {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(state, pos)),
+                ("inventoryType", Json::Str(format!("{:?}", container))),
+                ("world", Json::Str(self.realm.clone())),
+            ];
+            if cancelled(&self.fire("InventoryOpenEvent", fields)) {
+                return;
+            }
+        }
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.plugin_open = Some((pos, format!("{:?}", container)));
         }
         // Coffre de l'Ender : l'inventaire du joueur lui-même, quel que soit le coffre ; chacun
         // ouvre le sien, à plusieurs en même temps
@@ -7718,7 +12805,11 @@ impl Server {
             self.pair_chest_at(pos);
         }
         // (un coffre double s'ouvre toujours par sa première moitié, quelle que soit celle cliquée)
-        let halves = if has_inventory { self.halves(pos) } else { vec![pos] };
+        let halves = if has_inventory {
+            self.halves(pos)
+        } else {
+            vec![pos]
+        };
         let pos = halves[0];
         // Plusieurs joueurs peuvent regarder le même bloc, comme dans le jeu : chacun voit
         // aussitôt ce que l'autre y change (voir `sync_block_viewers`)
@@ -7728,13 +12819,22 @@ impl Server {
             // Numéros de pile propres au serveur : aucun risque de doublon avec ceux du joueur
             let next = &mut self.tile_net_id;
             for half in &halves {
-                match self.world.tiles.get_mut(*half).and_then(|t| t.inventory_mut()) {
+                match self
+                    .world
+                    .tiles
+                    .get_mut(*half)
+                    .and_then(|t| t.inventory_mut())
+                {
                     Some(inv) => {
                         for i in 0..inv.slots().len() {
                             let mut s = inv.slots()[i];
                             // (déjà regardé par un autre : les piles gardent le numéro qu'il connaît)
                             if !s.is_empty() && (!shared || s.net_id == 0) {
-                                *next = if *next >= i32::MAX - 1 { 1_000_000_000 } else { *next + 1 };
+                                *next = if *next >= i32::MAX - 1 {
+                                    1_000_000_000
+                                } else {
+                                    *next + 1
+                                };
                                 s.net_id = *next;
                                 inv.set_item(i, s);
                             }
@@ -7750,6 +12850,7 @@ impl Server {
             c.inv.open_window = WINDOW;
             c.inv.block_is_furnace = furnace;
             c.inv.block_is_brewing = container == C::BrewingStand;
+            c.inv.block_is_crafter = container == C::Crafter;
             c.station = station.then_some((container, pos));
             c.enchant_options.clear();
             c.enchant_for = inventory::ItemStack::EMPTY;
@@ -7759,9 +12860,22 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            info!("{} : ouverture de {} en {} {} {} (écran {}, {} emplacements)", addr, name, pos.0, pos.1, pos.2, screen, slots.len());
+            debug!(
+                "{} : ouverture de {} en {} {} {} (écran {}, {} emplacements)",
+                addr,
+                name,
+                pos.0,
+                pos.1,
+                pos.2,
+                screen,
+                slots.len()
+            );
         }
-        self.send(addr, bedrock::ID_CONTAINER_OPEN, &bedrock::container_open_block(WINDOW, screen, pos));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_OPEN,
+            &bedrock::container_open_block(WINDOW, screen, pos),
+        );
         if has_inventory {
             self.send_block_content(addr, &slots);
             // Le couvercle s'ouvre, avec son bruit (une fois : il l'est déjà pour le second joueur)
@@ -7777,9 +12891,28 @@ impl Server {
             Some(c) => (c.protocol, c.inv.open_window),
             None => return,
         };
-        let list: Vec<bedrock::Slot> = slots.iter().map(|s| (s.id, s.count, s.net_id, self.block_for(s.id).unwrap_or(0), s.meta, s.damage, s.ench.0, s.label)).collect();
+        let list: Vec<bedrock::Slot> = slots
+            .iter()
+            .map(|s| {
+                (
+                    s.id,
+                    s.count,
+                    s.net_id,
+                    self.net_block(s.id),
+                    s.meta,
+                    s.damage,
+                    s.ench.0,
+                    s.label,
+                )
+            })
+            .collect();
         let features = crate::versions::features(protocol);
-        let species = self.clients.get(addr).and_then(|c| c.inv.block_mob).and_then(|id| self.mobs.get(&id)).map(|m| m.species);
+        let species = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.inv.block_mob)
+            .and_then(|id| self.mobs.get(&id))
+            .map(|m| m.species);
         // Monture, comme le jeu officiel : chaque partie de l'écran a son conteneur nommé.
         // « Équipement de monture » : la selle (case 0), l'armure ou le tapis (case 1) ; l'âne
         // et la mule n'ont que la selle. « Conteneur d'entité » : le coffre, dont le jeu
@@ -7794,15 +12927,35 @@ impl Server {
                 // Avec un coffre, une seule liste : la selle (ou le tapis du lama) en case 0,
                 // puis le coffre. Envoyée à part, la case 0 vide de cette liste effaçait la
                 // selle à l'écran.
-                let first = if species == mobs::Species::Llama { list[1] } else { list[0] };
+                let first = if species == mobs::Species::Llama {
+                    list[1]
+                } else {
+                    list[0]
+                };
                 let mut chest = vec![first];
                 chest.extend_from_slice(&list[2..]);
-                let pk = bedrock::container_items_named(window as u32, bedrock::CONTAINER_LEVEL_ENTITY, &chest, self.item_net_ids, features);
+                let pk = bedrock::container_items_named(
+                    window as u32,
+                    bedrock::CONTAINER_LEVEL_ENTITY,
+                    &chest,
+                    self.item_net_ids,
+                    features,
+                );
                 self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
             } else {
                 // (lama : le tapis seul, en case 0)
-                let cells = if species == mobs::Species::Llama { &list[1..2.min(list.len())] } else { &list[..equip] };
-                let pk = bedrock::container_items_named(window as u32, bedrock::CONTAINER_HORSE_EQUIP, cells, self.item_net_ids, features);
+                let cells = if species == mobs::Species::Llama {
+                    &list[1..2.min(list.len())]
+                } else {
+                    &list[..equip]
+                };
+                let pk = bedrock::container_items_named(
+                    window as u32,
+                    bedrock::CONTAINER_HORSE_EQUIP,
+                    cells,
+                    self.item_net_ids,
+                    features,
+                );
                 self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
             }
             return;
@@ -7815,7 +12968,12 @@ impl Server {
     /// disparu : l'écran est alors fermé.
     fn load_block_view(&mut self, addr: &SocketAddr) -> bool {
         // Inventaire d'un plugin : recopié depuis lui
-        if self.clients.get(addr).map(|c| c.inv.menu.is_some()).unwrap_or(false) {
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.inv.menu.is_some())
+            .unwrap_or(false)
+        {
             return self.load_menu_view(addr);
         }
         // Inventaire d'une monture : recopié depuis elle (fermé si elle a disparu)
@@ -7827,11 +12985,30 @@ impl Server {
                         // chacune de ses demandes (retirer la selle…) visait une pile inconnue
                         for (i, s) in slots.iter_mut().enumerate() {
                             if let Some(old) = c.inv.block.slots.get(i) {
-                                if !s.is_empty() && old.id == s.id && old.count == s.count && old.same_kind(s) {
+                                if !s.is_empty()
+                                    && old.id == s.id
+                                    && old.count == s.count
+                                    && old.same_kind(s)
+                                {
                                     s.net_id = old.net_id;
                                 }
                             }
                         }
+                        c.inv.block.slots = slots;
+                    }
+                    true
+                }
+                None => {
+                    self.force_close(addr);
+                    false
+                }
+            };
+        }
+        // Wagonnet à coffre ou à entonnoir : son contenu
+        if let Some(cart) = self.clients.get(addr).and_then(|c| c.inv.block_cart) {
+            return match self.carts.get(&cart).map(|k| k.items.clone()) {
+                Some(slots) => {
+                    if let Some(c) = self.clients.get_mut(addr) {
                         c.inv.block.slots = slots;
                     }
                     true
@@ -7868,13 +13045,30 @@ impl Server {
         if self.store_menu_view(addr) {
             return;
         }
-        if let Some((mob, slots)) = self.clients.get(addr).and_then(|c| c.inv.block_mob.map(|m| (m, c.inv.block.slots.clone()))) {
+        if let Some((mob, slots)) = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.inv.block_mob.map(|m| (m, c.inv.block.slots.clone())))
+        {
             self.store_mob_inventory(addr, mob, &slots);
+            return;
+        }
+        if let Some((cart, slots)) = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.inv.block_cart.map(|k| (k, c.inv.block.slots.clone())))
+        {
+            if let Some(k) = self.carts.get_mut(&cart) {
+                k.items = slots;
+                self.carts_dirty = true;
+            }
             return;
         }
         if let Some(c) = self.clients.get_mut(addr).filter(|c| c.inv.ender_open) {
             c.inv.ender = c.inv.block.slots.clone();
-            c.inv.ender.resize(inventory::ENDER_SLOTS, inventory::ItemStack::EMPTY);
+            c.inv
+                .ender
+                .resize(inventory::ENDER_SLOTS, inventory::ItemStack::EMPTY);
             c.inv_touched = true;
             return;
         }
@@ -7886,7 +13080,11 @@ impl Server {
             None => return,
         };
         // Four : ce qui sort de la case du résultat rapporte de l'expérience
-        let result_before = if furnace { self.container_view(pos).and_then(|v| v.get(2).copied()) } else { None };
+        let result_before = if furnace {
+            self.container_view(pos).and_then(|v| v.get(2).copied())
+        } else {
+            None
+        };
         self.container_store(pos, &slots);
         if let (Some(before), Some(after)) = (result_before, slots.get(2).copied()) {
             self.furnace_taken(addr, before, after);
@@ -7897,24 +13095,46 @@ impl Server {
     /// inventaire d'un plugin) : les autres joueurs qui ont le même écran ouvert le voient
     /// aussitôt. (`watch_containers` rattrape le reste : entonnoir, four qui cuit.)
     fn sync_block_viewers(&mut self, addr: &SocketAddr) {
-        let Some(c) = self.clients.get(addr).filter(|c| !c.inv.ender_open) else { return };
-        let (pos, mob, menu) = (c.inv.block_pos, c.inv.block_mob, c.inv.menu.clone());
-        if pos.is_none() && mob.is_none() && menu.is_none() {
+        let Some(c) = self.clients.get(addr).filter(|c| !c.inv.ender_open) else {
+            return;
+        };
+        let (pos, mob, cart, menu) = (
+            c.inv.block_pos,
+            c.inv.block_mob,
+            c.inv.block_cart,
+            c.inv.menu.clone(),
+        );
+        if pos.is_none() && mob.is_none() && cart.is_none() && menu.is_none() {
             return;
         }
         let others: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(a, o)| *a != addr && !o.inv.ender_open && o.inv.block_pos == pos && o.inv.block_mob == mob && o.inv.menu == menu)
+            .filter(|(a, o)| {
+                *a != addr
+                    && !o.inv.ender_open
+                    && o.inv.block_pos == pos
+                    && o.inv.block_mob == mob
+                    && o.inv.block_cart == cart
+                    && o.inv.menu == menu
+            })
             .map(|(a, _)| *a)
             .collect();
         for other in others {
-            let before = self.clients.get(&other).map(|o| o.inv.block.slots.clone()).unwrap_or_default();
+            let before = self
+                .clients
+                .get(&other)
+                .map(|o| o.inv.block.slots.clone())
+                .unwrap_or_default();
             // (la vue est relue à la source ; les piles inchangées gardent leur numéro)
             if !self.load_block_view(&other) {
                 continue;
             }
-            let now = self.clients.get(&other).map(|o| o.inv.block.slots.clone()).unwrap_or_default();
+            let now = self
+                .clients
+                .get(&other)
+                .map(|o| o.inv.block.slots.clone())
+                .unwrap_or_default();
             if now != before {
                 self.send_block_content(&other, &now);
             }
@@ -7925,36 +13145,69 @@ impl Server {
     fn force_close(&mut self, addr: &SocketAddr) {
         self.menu_closed(addr);
         let window = match self.clients.get_mut(addr) {
-            Some(c) if c.inv.open_window != 0 => {
-                c.inv.open_window
-            }
+            Some(c) if c.inv.open_window != 0 => c.inv.open_window,
             _ => return,
         };
         // (oublié tout de suite, sans attendre que le jeu confirme : s'il ne montrait pas cet
         // écran, sa confirmation ne viendrait jamais)
         self.reset_screen(addr);
-        self.send(addr, bedrock::ID_CONTAINER_CLOSE, &bedrock::container_close(window, 0, true));
+        self.send(
+            addr,
+            bedrock::ID_CONTAINER_CLOSE,
+            &bedrock::container_close(window, 0, true),
+        );
     }
 
     /// Tient à jour les écrans ouverts : contenu du four qui change, jauges, joueur parti
     /// trop loin ou bloc disparu.
     fn watch_containers(&mut self) {
-        let viewers: Vec<(SocketAddr, (i32, i32, i32), (f32, f32, f32), Vec<inventory::ItemStack>, bool, u8)> = self
+        let viewers: Vec<(
+            SocketAddr,
+            (i32, i32, i32),
+            (f32, f32, f32),
+            Vec<inventory::ItemStack>,
+            bool,
+            u8,
+        )> = self
             .clients
             .iter()
-            .filter_map(|(a, c)| c.inv.block_pos.map(|p| (*a, p, c.pos, c.inv.block.slots.clone(), c.inv.block_is_furnace, c.inv.open_window)))
+            .filter_map(|(a, c)| {
+                c.inv.block_pos.map(|p| {
+                    (
+                        *a,
+                        p,
+                        c.pos,
+                        c.inv.block.slots.clone(),
+                        c.inv.block_is_furnace,
+                        c.inv.open_window,
+                    )
+                })
+            })
             .collect();
         for (addr, pos, at, seen, furnace, window) in viewers {
-            let (dx, dy, dz) = (at.0 - pos.0 as f32 - 0.5, at.1 - pos.1 as f32 - 0.5, at.2 - pos.2 as f32 - 0.5);
+            let (dx, dy, dz) = (
+                at.0 - pos.0 as f32 - 0.5,
+                at.1 - pos.1 as f32 - 0.5,
+                at.2 - pos.2 as f32 - 0.5,
+            );
             // Coffre de l'Ender : seuls comptent la distance et le coffre toujours là
-            if self.clients.get(&addr).map(|c| c.inv.ender_open).unwrap_or(false) {
+            if self
+                .clients
+                .get(&addr)
+                .map(|c| c.inv.ender_open)
+                .unwrap_or(false)
+            {
                 let state = self.world.get(pos.0, pos.1, pos.2);
-                if dx * dx + dy * dy + dz * dz > 10.0 * 10.0 || !self.block_is(state, &["ender_chest"]) {
+                if dx * dx + dy * dy + dz * dz > 10.0 * 10.0
+                    || !self.block_is(state, &["ender_chest"])
+                {
                     self.force_close(&addr);
                 }
                 continue;
             }
-            let state = self.container_view(pos).map(|slots| (slots, self.world.tiles.get(pos).and_then(|t| t.gauges())));
+            let state = self
+                .container_view(pos)
+                .map(|slots| (slots, self.world.tiles.get(pos).and_then(|t| t.gauges())));
             let (now, gauges) = match state {
                 Some(s) if dx * dx + dy * dy + dz * dz <= 10.0 * 10.0 => s,
                 _ => {
@@ -7970,17 +13223,25 @@ impl Server {
             }
             if let (true, Some((cook, _total, burn, burn_total))) = (furnace, gauges) {
                 // Propriétés de l'écran du four : 0 cuisson, 1 feu restant, 2 durée du feu
-                if self.tick % 10 == 0 {
+                if self.tick.is_multiple_of(10) {
                     for (property, value) in [(0, cook), (1, burn), (2, burn_total)] {
-                        self.send(&addr, bedrock::ID_CONTAINER_SET_DATA, &bedrock::container_set_data(window, property, value as i32));
+                        self.send(
+                            &addr,
+                            bedrock::ID_CONTAINER_SET_DATA,
+                            &bedrock::container_set_data(window, property, value as i32),
+                        );
                     }
                 }
             }
             // Propriétés de l'écran de l'alambic : 0 préparation restante, 1 et 2 la poudre
-            if self.tick % 10 == 0 {
+            if self.tick.is_multiple_of(10) {
                 if let Some((brew, fuel)) = self.world.tiles.get(pos).and_then(|t| t.brewing()) {
                     for (property, value) in [(0, brew), (1, fuel), (2, tile::FUEL_USES)] {
-                        self.send(&addr, bedrock::ID_CONTAINER_SET_DATA, &bedrock::container_set_data(window, property, value as i32));
+                        self.send(
+                            &addr,
+                            bedrock::ID_CONTAINER_SET_DATA,
+                            &bedrock::container_set_data(window, property, value as i32),
+                        );
                     }
                 }
             }
@@ -7988,16 +13249,31 @@ impl Server {
     }
 
     /// Clic droit sur un bloc : ouvrir, utiliser un objet ou poser un bloc.
-    fn on_place(&mut self, addr: &SocketAddr, target: (i32, i32, i32), face: u8, click: (f32, f32, f32)) {
+    fn on_place(
+        &mut self,
+        addr: &SocketAddr,
+        target: (i32, i32, i32),
+        face: u8,
+        click: (f32, f32, f32),
+    ) {
         let (x, y, z) = target;
         let (near, item, looks, yaw) = match self.clients.get(addr) {
             // Aventure et spectateur ne posent rien
             Some(c) if c.stage == Stage::InGame && c.dead.is_none() && c.mode.can_build() => {
-                let (dx, dy, dz) = (c.pos.0 - x as f32 - 0.5, c.pos.1 - y as f32 - 0.5, c.pos.2 - z as f32 - 0.5);
+                let (dx, dy, dz) = (
+                    c.pos.0 - x as f32 - 0.5,
+                    c.pos.1 - y as f32 - 0.5,
+                    c.pos.2 - z as f32 - 0.5,
+                );
                 // Sens du regard : l'angle annoncé par le jeu, comme en vanilla. C'est ce qui permet
                 // de poser un escalier de biais par rapport au bloc visé, pour former un coin.
                 let looks = placement::facing(c.yaw);
-                (dx * dx + dy * dy + dz * dz <= 8.0 * 8.0, c.inv.held(), looks, c.yaw)
+                (
+                    dx * dx + dy * dy + dz * dz <= 8.0 * 8.0,
+                    c.inv.held(),
+                    looks,
+                    c.yaw,
+                )
             }
             _ => return,
         };
@@ -8016,17 +13292,50 @@ impl Server {
                 // retrouve ce qu'il y a vraiment à cet endroit.
                 if item.count > 0 && near && crate::world::World::in_bounds(y) {
                     let current = self.world.get(x, y, z);
-                    self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+                    self.send(
+                        addr,
+                        bedrock::ID_UPDATE_BLOCK,
+                        &bedrock::update_block(x, y, z, current),
+                    );
                 }
                 return;
             }
         };
+        // Bloc de commande : seul un opérateur en créatif le pose
+        if !self.may_edit_command_blocks(addr)
+            && self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(block))
+                .is_some_and(|n| n.ends_with("command_block"))
+        {
+            if crate::world::World::in_bounds(y) {
+                let current = self.world.get(x, y, z);
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y, z, current),
+                );
+            }
+            return;
+        }
         let air = self.world.air;
         // Orientation selon la face cliquée et le regard du joueur ; une porte prend deux blocs
         let default = block;
         let (block, upper) = match (&self.data, self.items_level) {
             (Some(d), 2) => {
-                let mut placed = placement::placed_state(d, default, placement::Placement { face, click, looks });
+                let mut placed = placement::placed_state(
+                    d,
+                    default,
+                    placement::Placement { face, click, looks },
+                );
+                // Piston, observateur, distributeur : tournés vers le joueur, vers le haut ou le
+                // bas seulement s'il se tient tout près (règle de Bedrock)
+                let eyes = self.clients.get(addr).map(|c| c.pos).unwrap_or_default();
+                let stance = placement::stance(eyes, (x, y, z));
+                if let Some(p) = placement::facing_player(d, placed, looks, stance) {
+                    placed = p;
+                }
                 // Bloc créé par un plugin : son orientation, d'après la face cliquée et le regard
                 if let Some((custom, _)) = crate::block::custom::variant_of(default) {
                     placed = custom.placed_state(face, looks);
@@ -8034,13 +13343,22 @@ impl Server {
                 // Orientation au sol par seizièmes de tour, face au joueur (panneau, bannière)
                 let sixteenth = (((yaw + 180.0) * 16.0 / 360.0 + 0.5).floor() as i32) & 15;
                 if d.prop(placed, "ground_sign_direction").is_some() {
-                    placed = d.with_props(placed, &[("ground_sign_direction", Prop::Int(sixteenth))]).unwrap_or(placed);
+                    placed = d
+                        .with_props(placed, &[("ground_sign_direction", Prop::Int(sixteenth))])
+                        .unwrap_or(placed);
                 }
                 // Panneau : contre un mur, c'est le panneau mural ; pas sous un plafond
-                if let Some(wood) = d.block_name(placed).and_then(|n| n.strip_suffix("standing_sign")).map(|w| w.to_string()) {
+                if let Some(wood) = d
+                    .block_name(placed)
+                    .and_then(|n| n.strip_suffix("standing_sign"))
+                    .map(|w| w.to_string())
+                {
                     match face {
                         2..=5 => {
-                            if let Some(wall) = d.state_from_spec(&format!("{}wall_sign[facing_direction={}]", wood, face)) {
+                            if let Some(wall) = d.state_from_spec(&format!(
+                                "{}wall_sign[facing_direction={}]",
+                                wood, face
+                            )) {
                                 placed = wall;
                             }
                         }
@@ -8055,7 +13373,10 @@ impl Server {
                 if d.block_name(placed) == Some("minecraft:standing_banner") {
                     match face {
                         2..=5 => {
-                            if let Some(wall) = d.state_from_spec(&format!("minecraft:wall_banner[facing_direction={}]", face)) {
+                            if let Some(wall) = d.state_from_spec(&format!(
+                                "minecraft:wall_banner[facing_direction={}]",
+                                face
+                            )) {
                                 placed = wall;
                             }
                         }
@@ -8078,31 +13399,58 @@ impl Server {
                         _ => {
                             self.send_inventory(addr);
                             let current = self.world.get(x, y, z);
-                            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+                            self.send(
+                                addr,
+                                bedrock::ID_UPDATE_BLOCK,
+                                &bedrock::update_block(x, y, z, current),
+                            );
                             return;
                         }
                     };
-                    placed = d.with_props(placed, &[("vine_direction_bits", Prop::Int(bits))]).unwrap_or(placed);
+                    placed = d
+                        .with_props(placed, &[("vine_direction_bits", Prop::Int(bits))])
+                        .unwrap_or(placed);
                 }
                 // Tête : pas sous un plafond (le jeu non plus)
-                if face == 0 && d.block_name(placed).map(|n| n.ends_with("_head") || n.ends_with("_skull")).unwrap_or(false) {
+                if face == 0
+                    && d.block_name(placed)
+                        .map(|n| n.ends_with("_head") || n.ends_with("_skull"))
+                        .unwrap_or(false)
+                {
                     self.send_inventory(addr);
                     return;
                 }
                 // Feuilles posées à la main : elles ne dépérissent pas
-                if d.block_name(placed).map(|n| n.contains("leaves")).unwrap_or(false) {
-                    placed = d.with_props(placed, &[("persistent_bit", Prop::Int(1))]).unwrap_or(placed);
+                if d.block_name(placed)
+                    .map(|n| n.contains("leaves"))
+                    .unwrap_or(false)
+                {
+                    placed = d
+                        .with_props(placed, &[("persistent_bit", Prop::Int(1))])
+                        .unwrap_or(placed);
                 }
                 let mut upper = None;
                 if placement::is_door(d, placed) {
                     // Charnière : à droite si une porte se trouve à gauche (double porte), ou si
                     // le côté droit offre plus d'appui que le gauche
                     let left = placement::step(placement::left_of(looks));
-                    let door_at = |dx: i32, dz: i32| d.block_name(self.world.get(x + dx, y, z + dz)).map(|n| n.ends_with("door") && !n.ends_with("trapdoor")).unwrap_or(false);
-                    let solid = |dx: i32, dz: i32| (0..2).filter(|h| self.world.get(x + dx, y + h, z + dz) != air).count();
-                    let right_hinge = door_at(left.0, left.1) || (!door_at(-left.0, -left.1) && solid(-left.0, -left.1) > solid(left.0, left.1));
+                    let door_at = |dx: i32, dz: i32| {
+                        d.block_name(self.world.get(x + dx, y, z + dz))
+                            .map(|n| n.ends_with("door") && !n.ends_with("trapdoor"))
+                            .unwrap_or(false)
+                    };
+                    let solid = |dx: i32, dz: i32| {
+                        (0..2)
+                            .filter(|h| self.world.get(x + dx, y + h, z + dz) != air)
+                            .count()
+                    };
+                    let right_hinge = door_at(left.0, left.1)
+                        || (!door_at(-left.0, -left.1)
+                            && solid(-left.0, -left.1) > solid(left.0, left.1));
                     if right_hinge {
-                        placed = d.with_props(placed, &[("door_hinge_bit", Prop::Int(1))]).unwrap_or(placed);
+                        placed = d
+                            .with_props(placed, &[("door_hinge_bit", Prop::Int(1))])
+                            .unwrap_or(placed);
                     }
                     upper = d.with_props(placed, &[("upper_block_bit", Prop::Int(1))]);
                 }
@@ -8118,7 +13466,9 @@ impl Server {
             }
         }
         let same_block = |s: &Self, state: u32| match &s.data {
-            Some(d) => d.block_name(state).is_some() && d.block_name(state) == d.block_name(default),
+            Some(d) => {
+                d.block_name(state).is_some() && d.block_name(state) == d.block_name(default)
+            }
             None => state == default,
         };
         if near && same_block(self, self.world.get(x, y, z)) {
@@ -8126,13 +13476,22 @@ impl Server {
             // répétant, il a pu redessiner le bloc avec sa propre orientation : il reçoit de
             // nouveau celle que le serveur a retenue, pour que l'affichage reste fidèle.
             let (current, above) = (self.world.get(x, y, z), self.world.get(x, y + 1, z));
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, current),
+            );
             if upper.is_some() {
-                self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y + 1, z, above));
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y + 1, z, above),
+                );
             }
             return;
         }
-        let room_above = upper.is_none() || (y < 319 && self.placeable_over(self.world.get(x, y + 1, z)));
+        let room_above =
+            upper.is_none() || (y < 319 && self.placeable_over(self.world.get(x, y + 1, z)));
         // Lit : la case de la tête (dans le sens du lit) doit être libre aussi, comme dans le jeu
         // (une fleur, un bloc ou un autre lit empêchent de le poser, au lieu d'un demi-lit)
         let bed_head = self.data.as_ref().and_then(|d| {
@@ -8141,9 +13500,13 @@ impl Server {
                 (x + dx, y, z + dz)
             })
         });
-        let room_above = room_above && bed_head.map_or(true, |h| self.placeable_over(self.world.get(h.0, h.1, h.2)));
+        let room_above = room_above
+            && bed_head.is_none_or(|h| self.placeable_over(self.world.get(h.0, h.1, h.2)));
         let refused = near && room_above && self.plugins.listens("BlockPlaceEvent") && {
-            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(block, (x, y, z)))];
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(block, (x, y, z))),
+            ];
             let out = self.fire("BlockPlaceEvent", fields);
             cancelled(&out)
         };
@@ -8156,17 +13519,38 @@ impl Server {
         // monter, il saute d'abord)
         let refused = refused || (!self.npc_passable(block) && self.body_in((x, y, z)));
         // Bloc ou objet désactivé par l'administration
-        let off = !self.disabled.is_empty() && (self.held_disabled(addr) || self.data.as_ref().and_then(|d| d.block_name(block)).map(|n| self.disabled.contains(n.trim_start_matches("minecraft:"))).unwrap_or(false));
+        let off = !self.disabled.is_empty()
+            && (self.held_disabled(addr)
+                || self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(block))
+                    .map(|n| self.disabled.contains(n.trim_start_matches("minecraft:")))
+                    .unwrap_or(false));
         let refused = refused || off;
-        if refused || !near || !room_above || !stands || !self.placeable_over(was) || !self.world.set(x, y, z, block) {
+        if refused
+            || !near
+            || !room_above
+            || !stands
+            || !self.placeable_over(was)
+            || !self.world.set(x, y, z, block)
+        {
             // Pose refusée : le joueur retrouve son inventaire exact et le bloc d'origine
             self.send_inventory(addr);
             let current = self.world.get(x, y, z);
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, current),
+            );
             // (le jeu a pu dessiner la tête du lit de son côté : elle reprend son vrai bloc)
             if let Some(h) = bed_head {
                 let there = self.world.get(h.0, h.1, h.2);
-                self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(h.0, h.1, h.2, there));
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(h.0, h.1, h.2, there),
+                );
             }
             return;
         }
@@ -8195,14 +13579,26 @@ impl Server {
                 self.set_bed_color((x, y, z), item.meta.min(15) as u8);
             }
             // Tête : sa sorte, et au sol l'orientation face au joueur ; bannière : sa couleur
-            if matches!(kind, crate::block::TileType::Skull | crate::block::TileType::Banner) {
-                let short = self.data.as_ref().and_then(|d| d.block_name(block)).unwrap_or("").trim_start_matches("minecraft:").to_string();
+            if matches!(
+                kind,
+                crate::block::TileType::Skull | crate::block::TileType::Banner
+            ) {
+                let short = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(block))
+                    .unwrap_or("")
+                    .trim_start_matches("minecraft:")
+                    .to_string();
                 // (une tête se règle sur le regard même du joueur, sans le demi-tour d'un panneau :
                 // avec, elle tournait le dos au joueur, constaté en jeu)
                 let facing_player = ((yaw * 16.0 / 360.0 + 0.5).floor() as i32) & 15;
                 if let Some(t) = self.world.tiles.get_mut((x, y, z)) {
                     if kind == crate::block::TileType::Skull {
-                        t.load_extra("SkullType", &crate::nbt::Tag::Byte(tile::skull_kind(&short)));
+                        t.load_extra(
+                            "SkullType",
+                            &crate::nbt::Tag::Byte(tile::skull_kind(&short)),
+                        );
                         if face == 1 {
                             t.load_extra("Rot", &crate::nbt::Tag::Byte(facing_player as i8));
                         }
@@ -8220,12 +13616,24 @@ impl Server {
             }
         }
         if self.cfg.debug {
-            let name = self.data.as_ref().and_then(|d| d.block_name(block)).unwrap_or("?").to_string();
+            let name = self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(block))
+                .unwrap_or("?")
+                .to_string();
             let side = ["bas", "haut", "nord", "sud", "ouest", "est"][looks.min(5) as usize];
-            info!("{} : bloc posé en {} {} {} — {}, face cliquée {}, regard vers {} (angle annoncé {:.0})", addr, x, y, z, name, face, side, yaw);
+            debug!("{} : bloc posé en {} {} {} — {}, face cliquée {}, regard vers {} (angle annoncé {:.0})", addr, x, y, z, name, face, side, yaw);
         }
+        // Poudre de redstone : reliée à ses voisines dès la pose
+        self.shape_wires_now((x, y, z));
+        let block = self.world.get(x, y, z);
         // Le poseur reçoit aussi l'état retenu : son jeu a pu prévoir une autre orientation
-        self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, block), None);
+        self.broadcast(
+            bedrock::ID_UPDATE_BLOCK,
+            &bedrock::update_block(x, y, z, block),
+            None,
+        );
         // Lit : sa couleur suit le bloc dans le même tick (sinon il paraît rouge un instant)
         self.send_bed_color((x, y, z));
         // Tête, bannière : leurs données suivent le bloc dans le même tick, et APRÈS lui —
@@ -8235,17 +13643,49 @@ impl Server {
         self.liquid_neighbours((x, y, z));
         if soak {
             let water = self.world.generator().blocks.water;
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block_layer(x, y, z, water, 1), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block_layer(x, y, z, water, 1),
+                None,
+            );
         }
         self.settle_stairs((x, y, z));
         self.settle_links((x, y, z));
         self.placed_may_fall((x, y, z), block);
+        // (une éponge posée boit l'eau autour d'elle)
+        if self.data.as_ref().and_then(|d| d.block_name(block)) == Some("minecraft:sponge") {
+            self.sponge_absorb((x, y, z));
+        }
+        // (un rail se raccorde à ses voisins)
+        if self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(block))
+            .map(|n| n.ends_with("rail"))
+            .unwrap_or(false)
+        {
+            self.shape_rails((x, y, z));
+        }
+        // (un spéléothème pend ou monte, et sa colonne s'épaissit)
+        if self.data.as_ref().and_then(|d| d.block_name(block))
+            == Some("minecraft:pointed_dripstone")
+        {
+            self.place_dripstone((x, y, z), face as i32);
+        }
         // Bruit de la matière posée
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-        self.send_near(centre, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound_with(bedrock::SOUND_PLACE, centre, block as i32, "", false, -1));
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound_with(bedrock::SOUND_PLACE, centre, block as i32, "", false, -1),
+        );
         if let Some(upper) = upper {
             if self.world.set(x, y + 1, z, upper) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y + 1, z, upper), None);
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(x, y + 1, z, upper),
+                    None,
+                );
             }
         }
         // Lit : le pied vient d'être posé, la tête le prolonge dans le sens du lit
@@ -8254,11 +13694,20 @@ impl Server {
                 return None;
             }
             let (dx, dz) = bed_step(d.prop(block, "direction"));
-            Some(((x + dx, y, z + dz), d.with_props(block, &[("head_piece_bit", Prop::Int(1))])?))
+            Some((
+                (x + dx, y, z + dz),
+                d.with_props(block, &[("head_piece_bit", Prop::Int(1))])?,
+            ))
         });
         if let Some((at, state)) = head {
-            if self.placeable_over(self.world.get(at.0, at.1, at.2)) && self.world.set(at.0, at.1, at.2, state) {
-                self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(at.0, at.1, at.2, state), None);
+            if self.placeable_over(self.world.get(at.0, at.1, at.2))
+                && self.world.set(at.0, at.1, at.2, state)
+            {
+                self.broadcast(
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block(at.0, at.1, at.2, state),
+                    None,
+                );
                 if let Some(new) = tile::create(crate::block::TileType::Bed) {
                     self.world.tiles.insert(at, new);
                 }
@@ -8266,8 +13715,11 @@ impl Server {
                 self.send_bed_color(at);
             }
         }
-        // Citrouille posée sur un T de blocs de fer : un golem
-        self.try_build_golem((x, y, z));
+        // Citrouille posée sur un T de blocs de fer : un golem ; sur un bloc de cuivre : un
+        // golem de cuivre ; crâne de wither squelette sur un T de sable des âmes : le Wither
+        if !self.try_build_golem((x, y, z)) && !self.try_build_copper_golem((x, y, z)) {
+            self.try_build_wither((x, y, z));
+        }
     }
 
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
@@ -8290,13 +13742,19 @@ impl Server {
         }
         let mut changed = Vec::new();
         let mut equipped: Vec<((f32, f32, f32), i16)> = Vec::new();
-        for c in self.clients.values_mut().filter(|c| c.joined && c.stage == Stage::InGame) {
+        for c in self
+            .clients
+            .values_mut()
+            .filter(|c| c.joined && c.stage == Stage::InGame)
+        {
             let now = Self::worn(c);
             if now != c.shown_armor {
                 // Une pièce vient d'être enfilée (clic droit, inventaire, plugin) : son bruit,
                 // sauf à l'arrivée du joueur, qui porte déjà son armure
                 if self.tick > c.resync_at {
-                    if let Some(piece) = (0..4).find(|i| now[*i].1 > 0 && now[*i].0 != c.shown_armor[*i].0) {
+                    if let Some(piece) =
+                        (0..4).find(|i| now[*i].1 > 0 && now[*i].0 != c.shown_armor[*i].0)
+                    {
                         equipped.push((c.pos, now[piece].0));
                     }
                 }
@@ -8305,7 +13763,12 @@ impl Server {
             }
         }
         for (pos, item) in equipped {
-            let name = self.data.as_ref().and_then(|d| d.item_by_id(item)).map(|i| i.name.trim_start_matches("minecraft:").to_string()).unwrap_or_default();
+            let name = self
+                .data
+                .as_ref()
+                .and_then(|d| d.item_by_id(item))
+                .map(|i| i.name.trim_start_matches("minecraft:").to_string())
+                .unwrap_or_default();
             let sound = match name.split('_').next().unwrap_or("") {
                 "leather" => "armor.equip_leather",
                 "chainmail" => "armor.equip_chain",
@@ -8317,11 +13780,20 @@ impl Server {
                 "elytra" => "armor.equip_elytra",
                 _ => "armor.equip_generic",
             };
-            self.send_near(pos, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound(sound, pos, "", false, -1));
+            self.send_near(
+                pos,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound(sound, pos, "", false, -1),
+            );
         }
         for (id, armor) in changed {
             let packet = bedrock::player_armor(id, armor);
-            let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.id != id && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+            let viewers: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.id != id && c.visible.contains(&id))
+                .map(|(a, _)| *a)
+                .collect();
             for viewer in viewers {
                 self.send(&viewer, bedrock::ID_MOB_ARMOR_EQUIPMENT, &packet);
             }
@@ -8338,24 +13810,62 @@ impl Server {
         for off in [false, true] {
             let (id, stack, slot) = match self.clients.get(addr) {
                 Some(c) if c.stage == Stage::InGame => {
-                    let h = if off { c.inv.offhand.slots.first().copied().unwrap_or(inventory::ItemStack::EMPTY) } else { c.inv.held() };
+                    let h = if off {
+                        c.inv
+                            .offhand
+                            .slots
+                            .first()
+                            .copied()
+                            .unwrap_or(inventory::ItemStack::EMPTY)
+                    } else {
+                        c.inv.held()
+                    };
                     (c.id, h, if off { 0 } else { c.inv.selected })
                 }
                 _ => return,
             };
             let key = (stack.id, stack.count.min(1), stack.meta, stack.ench.0);
             match self.clients.get_mut(addr) {
-                Some(c) if off && (c.shown_off == Some(key) || (c.shown_off.is_none() && stack.is_empty())) => continue,
+                Some(c)
+                    if off
+                        && (c.shown_off == Some(key)
+                            || (c.shown_off.is_none() && stack.is_empty())) =>
+                {
+                    continue
+                }
                 Some(c) if off => c.shown_off = Some(key),
                 // Même objet qu'au dernier envoi : rien à redire
                 Some(c) if c.shown_held == Some(key) => continue,
                 Some(c) => c.shown_held = Some(key),
                 None => return,
             }
-            let block = if stack.is_empty() { 0 } else { self.block_for(stack.id).unwrap_or(0) };
-            let shown: bedrock::Slot = (stack.id, stack.count.min(1), 0, block, stack.meta, stack.damage, stack.ench.0, stack.label);
-            let packet = bedrock::mob_equipment_full(id, shown, slot, if off { bedrock::WINDOW_OFFHAND } else { 0 });
-            let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| *a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+            let block = if stack.is_empty() {
+                0
+            } else {
+                self.net_block(stack.id)
+            };
+            let shown: bedrock::Slot = (
+                stack.id,
+                stack.count.min(1),
+                0,
+                block,
+                stack.meta,
+                stack.damage,
+                stack.ench.0,
+                stack.label,
+            );
+            let packet = bedrock::mob_equipment_full(
+                id,
+                shown,
+                slot,
+                if off { bedrock::WINDOW_OFFHAND } else { 0 },
+            );
+            let viewers: Vec<SocketAddr> = self
+                .clients
+                .iter()
+                .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+                .map(|(a, _)| *a)
+                .collect();
             for viewer in viewers {
                 self.send(&viewer, bedrock::ID_MOB_EQUIPMENT, &packet);
             }
@@ -8369,18 +13879,41 @@ impl Server {
         // (4 : il se sert d'un objet — il mange, boit ou bande son arc ; sans lui, manger sous
         // l'eau était interrompu à chaque mise à jour de l'air)
         // (… ou regarde dans sa longue-vue, souffle dans une corne, passe le pinceau)
-        let using = Self::using_flag(c) != 0;
-        (if c.sneaking { bedrock::FLAG_SNEAKING } else { 0 }) | (if c.sprinting { bedrock::FLAG_SPRINTING } else { 0 }) | (if c.swimming { bedrock::FLAG_SWIMMING } else { 0 }) | (if using { 1 << 4 } else { 0 })
+        let using = Self::using_flag(c) & (1 << 4) != 0;
+        (Self::using_flag(c) & flight::FLAG_GLIDING)
+            | (if c.sneaking {
+                bedrock::FLAG_SNEAKING
+            } else {
+                0
+            })
+            | (if c.sprinting {
+                bedrock::FLAG_SPRINTING
+            } else {
+                0
+            })
+            | (if c.swimming {
+                bedrock::FLAG_SWIMMING
+            } else {
+                0
+            })
+            | (if using { 1 << 4 } else { 0 })
     }
 
     /// Indicateurs qu'un joueur reçoit pour lui-même : les siens, sa posture, et « respire »
     /// retiré tant qu'il a la tête sous l'eau (sinon ses bulles d'air disparaissent)
     fn own_flags(c: &Client) -> i64 {
-        (bedrock::OWN_PLAYER_FLAGS | Self::posture_flags(c)) & !(if c.shown_under { 1i64 << 35 } else { 0 })
+        (bedrock::OWN_PLAYER_FLAGS | Self::posture_flags(c))
+            & !(if c.shown_under { 1i64 << 35 } else { 0 })
     }
 
     fn remote_flags(sneaking: bool, sprinting: bool) -> i64 {
-        bedrock::REMOTE_PLAYER_FLAGS | if sneaking { bedrock::FLAG_SNEAKING } else { 0 } | if sprinting { bedrock::FLAG_SPRINTING } else { 0 }
+        bedrock::REMOTE_PLAYER_FLAGS
+            | if sneaking { bedrock::FLAG_SNEAKING } else { 0 }
+            | if sprinting {
+                bedrock::FLAG_SPRINTING
+            } else {
+                0
+            }
     }
 
     /// Change un bloc et l'annonce à tout le monde.
@@ -8392,7 +13925,10 @@ impl Server {
         if let Some(d) = &self.data {
             for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (x, y, z) = (pos.0 + dx, pos.1, pos.2 + dz);
-                let at = |ax: i32, az: i32| placement::stair_of(d, self.world.get(x + ax, y, z + az)).map(|(f, top, _)| (f, top));
+                let at = |ax: i32, az: i32| {
+                    placement::stair_of(d, self.world.get(x + ax, y, z + az))
+                        .map(|(f, top, _)| (f, top))
+                };
                 if let Some(new) = placement::settled_stair(d, self.world.get(x, y, z), &at) {
                     changes.push(((x, y, z), new));
                 }
@@ -8409,7 +13945,14 @@ impl Server {
     fn settle_links(&mut self, pos: (i32, i32, i32)) {
         let mut changes: Vec<((i32, i32, i32), u32)> = Vec::new();
         if let Some(d) = &self.data {
-            for (dx, dy, dz) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+            for (dx, dy, dz) in [
+                (0, 0, 0),
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+                (0, -1, 0),
+            ] {
                 let (x, y, z) = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
                 let at = |ax: i32, ay: i32, az: i32| self.world.get(x + ax, y + ay, z + az);
                 if let Some(new) = placement::linked_state(d, self.world.get(x, y, z), &at) {
@@ -8427,16 +13970,29 @@ impl Server {
     fn body_in(&self, (x, y, z): (i32, i32, i32)) -> bool {
         let hits = |feet: (f32, f32, f32), width: f32, height: f32| {
             let half = width / 2.0 - 0.05;
-            (feet.0 - (x as f32 + 0.5)).abs() < 0.5 + half && (feet.2 - (z as f32 + 0.5)).abs() < 0.5 + half && feet.1 < y as f32 + 0.6 && feet.1 + height > y as f32 + 0.05
+            (feet.0 - (x as f32 + 0.5)).abs() < 0.5 + half
+                && (feet.2 - (z as f32 + 0.5)).abs() < 0.5 + half
+                && feet.1 < y as f32 + 0.6
+                && feet.1 + height > y as f32 + 0.05
         };
-        self.clients.values().any(|c| c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator() && hits((c.pos.0, c.pos.1 - EYE, c.pos.2), 0.6, 1.8))
-            || self.mobs_in_block(&hits)
+        self.clients.values().any(|c| {
+            c.joined
+                && c.stage == Stage::InGame
+                && c.dead.is_none()
+                && !c.mode.is_spectator()
+                && hits((c.pos.0, c.pos.1 - EYE, c.pos.2), 0.6, 1.8)
+        }) || self.mobs_in_block(&hits)
     }
 
     /// Double dalle formée par cette dalle posée (`placed` : état prévu à la place `target`,
     /// contre la face `face`) : sur la dalle cliquée (face du dessus d'une dalle du bas, ou
     /// du dessous d'une dalle du haut), ou dans la moitié libre d'une dalle déjà là.
-    fn double_slab_for(&self, placed: u32, target: (i32, i32, i32), face: u8) -> Option<((i32, i32, i32), u32)> {
+    fn double_slab_for(
+        &self,
+        placed: u32,
+        target: (i32, i32, i32),
+        face: u8,
+    ) -> Option<((i32, i32, i32), u32)> {
         let d = self.data.as_ref()?;
         let name = d.block_name(placed)?;
         let double = placement::double_slab_of(d, placed)?;
@@ -8448,7 +14004,9 @@ impl Server {
         // 1. La dalle cliquée elle-même
         let clicked = bedrock::unplace_target(target, face);
         let c = self.world.get(clicked.0, clicked.1, clicked.2);
-        if same(c) && ((face == 1 && half(c) == Some(false)) || (face == 0 && half(c) == Some(true))) {
+        if same(c)
+            && ((face == 1 && half(c) == Some(false)) || (face == 0 && half(c) == Some(true)))
+        {
             return Some((clicked, double));
         }
         // 2. Une dalle déjà à l'endroit visé, dont la moitié libre est celle que vise le joueur
@@ -8464,13 +14022,20 @@ impl Server {
         let (x, y, z) = pos;
         let current = self.world.get(x, y, z);
         let refused = self.plugins.listens("BlockPlaceEvent") && {
-            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(double, pos))];
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(double, pos)),
+            ];
             let out = self.fire("BlockPlaceEvent", fields);
             cancelled(&out)
         };
         if refused || !self.world.set(x, y, z, double) {
             self.send_inventory(addr);
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(x, y, z, current),
+            );
             return;
         }
         if let Some(c) = self.clients.get_mut(addr) {
@@ -8479,22 +14044,36 @@ impl Server {
             }
         }
         self.show_held(addr);
-        self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, double), None);
+        self.broadcast(
+            bedrock::ID_UPDATE_BLOCK,
+            &bedrock::update_block(x, y, z, double),
+            None,
+        );
         self.liquid_neighbours((x, y, z));
         // Une double dalle est un bloc plein : elle ne garde pas d'eau
         if self.world.is_wet(x, y, z) {
             self.world.set_wet(x, y, z, false);
             let air = self.world.air;
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block_layer(x, y, z, air, 1), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block_layer(x, y, z, air, 1),
+                None,
+            );
         }
         if self.cfg.debug {
-            info!("{} : double dalle en {} {} {}", addr, x, y, z);
+            debug!("{} : double dalle en {} {} {}", addr, x, y, z);
         }
     }
 
     /// Seau tenu en main, clic sur un bloc (`target` : la case devant la face cliquée).
     /// Renvoie vrai si le seau a servi (ou si l'objet tenu est un seau, même sans effet).
-    fn use_bucket(&mut self, addr: &SocketAddr, item: i16, target: (i32, i32, i32), face: u8) -> bool {
+    fn use_bucket(
+        &mut self,
+        addr: &SocketAddr,
+        item: i16,
+        target: (i32, i32, i32),
+        face: u8,
+    ) -> bool {
         use crate::world::liquid::Fluid;
         let name = match self.data.as_ref().and_then(|d| d.item_by_id(item)) {
             Some(def) => def.name.trim_start_matches("minecraft:").to_string(),
@@ -8503,26 +14082,52 @@ impl Server {
         let filled = match name.as_str() {
             "bucket" => None,
             // (un seau de poisson, d'axolotl ou de têtard verse son eau, et la créature avec)
-            "water_bucket" | "cod_bucket" | "salmon_bucket" | "tropical_fish_bucket" | "pufferfish_bucket" | "axolotl_bucket" | "tadpole_bucket" => Some(Fluid::Water),
+            "water_bucket"
+            | "cod_bucket"
+            | "salmon_bucket"
+            | "tropical_fish_bucket"
+            | "pufferfish_bucket"
+            | "axolotl_bucket"
+            | "tadpole_bucket" => Some(Fluid::Water),
             "lava_bucket" => Some(Fluid::Lava),
             _ => return false,
         };
-        let Some(liquids) = self.liquids.as_ref() else { return true };
+        let Some(liquids) = self.liquids.as_ref() else {
+            return true;
+        };
         let clicked = bedrock::unplace_target(target, face);
-        let creative = self.clients.get(addr).map(|c| c.mode == GameMode::Creative).unwrap_or(false);
+        let creative = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode == GameMode::Creative)
+            .unwrap_or(false);
         let at = |s: &Self, p: (i32, i32, i32)| s.world.get(p.0, p.1, p.2);
         // Ce que l'opération change : (position, nouveau bloc, eau gardée dans le bloc ?)
         let (pos, state, wet, give): ((i32, i32, i32), u32, Option<bool>, &str) = match filled {
             None => {
                 // Remplir : la source cliquée, sinon celle devant la face (le jeu vise parfois
                 // le bloc sous l'eau), ou l'eau d'un bloc posé dans l'eau
-                let source = [clicked, target].into_iter().find_map(|p| match liquids.fluid(at(self, p)) {
-                    Some((f, 0)) => Some((p, f)),
-                    _ => None,
-                });
+                let source =
+                    [clicked, target]
+                        .into_iter()
+                        .find_map(|p| match liquids.fluid(at(self, p)) {
+                            Some((f, 0)) => Some((p, f)),
+                            _ => None,
+                        });
                 match source {
-                    Some((p, f)) => (p, self.world.air, None, if f == Fluid::Water { "water_bucket" } else { "lava_bucket" }),
-                    None if self.world.is_wet(clicked.0, clicked.1, clicked.2) => (clicked, at(self, clicked), Some(false), "water_bucket"),
+                    Some((p, f)) => (
+                        p,
+                        self.world.air,
+                        None,
+                        if f == Fluid::Water {
+                            "water_bucket"
+                        } else {
+                            "lava_bucket"
+                        },
+                    ),
+                    None if self.world.is_wet(clicked.0, clicked.1, clicked.2) => {
+                        (clicked, at(self, clicked), Some(false), "water_bucket")
+                    }
                     None => {
                         self.send_inventory(addr);
                         return true;
@@ -8532,7 +14137,10 @@ impl Server {
             Some(fluid) => {
                 let source = liquids.source(fluid);
                 let c = at(self, clicked);
-                if fluid == Fluid::Water && self.holds_water(c) && !self.world.is_wet(clicked.0, clicked.1, clicked.2) {
+                if fluid == Fluid::Water
+                    && self.holds_water(c)
+                    && !self.world.is_wet(clicked.0, clicked.1, clicked.2)
+                {
                     // Vidé sur une dalle, un escalier… : le bloc garde l'eau
                     (clicked, c, Some(true), "bucket")
                 } else if self.replaceable(c) && liquids.fluid(c) != Some((fluid, 0)) {
@@ -8542,31 +14150,62 @@ impl Server {
                 } else {
                     self.send_inventory(addr);
                     let current = at(self, target);
-                    self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(target.0, target.1, target.2, current));
+                    self.send(
+                        addr,
+                        bedrock::ID_UPDATE_BLOCK,
+                        &bedrock::update_block(target.0, target.1, target.2, current),
+                    );
                     return true;
                 }
             }
         };
-        let event_block = if filled.is_some() { state } else { at(self, pos) };
-        let event = if filled.is_some() { "BlockPlaceEvent" } else { "BlockBreakEvent" };
+        let event_block = if filled.is_some() {
+            state
+        } else {
+            at(self, pos)
+        };
+        let event = if filled.is_some() {
+            "BlockPlaceEvent"
+        } else {
+            "BlockBreakEvent"
+        };
         let refused = self.plugins.listens(event) && {
-            let fields = vec![("player", self.name_json(addr)), ("block", self.block_json(event_block, pos))];
+            let fields = vec![
+                ("player", self.name_json(addr)),
+                ("block", self.block_json(event_block, pos)),
+            ];
             let out = self.fire(event, fields);
             cancelled(&out)
         };
         let before = at(self, pos);
         if refused || (state != before && !self.world.set(pos.0, pos.1, pos.2, state)) {
             self.send_inventory(addr);
-            self.send(addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, before));
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, before),
+            );
             return true;
         }
         if state != before {
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, state),
+                None,
+            );
         }
         if let Some(wet) = wet {
             self.world.set_wet(pos.0, pos.1, pos.2, wet);
-            let layer = if wet { self.world.generator().blocks.water } else { self.world.air };
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block_layer(pos.0, pos.1, pos.2, layer, 1), None);
+            let layer = if wet {
+                self.world.generator().blocks.water
+            } else {
+                self.world.air
+            };
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block_layer(pos.0, pos.1, pos.2, layer, 1),
+                None,
+            );
         }
         self.liquid_neighbours(pos);
         if name != "water_bucket" && filled == Some(Fluid::Water) {
@@ -8583,7 +14222,10 @@ impl Server {
         self.send_inventory(addr);
         self.show_held(addr);
         if self.cfg.debug {
-            info!("{} : seau ({}) en {} {} {}", addr, name, pos.0, pos.1, pos.2);
+            debug!(
+                "{} : seau ({}) en {} {} {}",
+                addr, name, pos.0, pos.1, pos.2
+            );
         }
         true
     }
@@ -8591,9 +14233,22 @@ impl Server {
     /// Seau vide utilisé sans viser de bloc : la première source de liquide sur la ligne du
     /// regard (5 blocs au plus) est ramassée.
     fn bucket_in_air(&mut self, addr: &SocketAddr) {
-        let Some((eye, pitch, yaw, item)) = self.clients.get(addr).map(|c| (c.pos, c.pitch, c.yaw, c.inv.held())) else { return };
-        let empty_bucket = self.data.as_ref().and_then(|d| d.item_by_id(item.id)).map(|d| d.name == "minecraft:bucket").unwrap_or(false);
-        let Some(liquids) = self.liquids.as_ref() else { return };
+        let Some((eye, pitch, yaw, item)) = self
+            .clients
+            .get(addr)
+            .map(|c| (c.pos, c.pitch, c.yaw, c.inv.held()))
+        else {
+            return;
+        };
+        let empty_bucket = self
+            .data
+            .as_ref()
+            .and_then(|d| d.item_by_id(item.id))
+            .map(|d| d.name == "minecraft:bucket")
+            .unwrap_or(false);
+        let Some(liquids) = self.liquids.as_ref() else {
+            return;
+        };
         if !empty_bucket || item.count == 0 {
             return;
         }
@@ -8602,7 +14257,11 @@ impl Server {
         let mut hit = None;
         for i in 1..=50 {
             let d = i as f32 * 0.1;
-            let b = ((eye.0 + dir.0 * d).floor() as i32, (eye.1 + dir.1 * d).floor() as i32, (eye.2 + dir.2 * d).floor() as i32);
+            let b = (
+                (eye.0 + dir.0 * d).floor() as i32,
+                (eye.1 + dir.1 * d).floor() as i32,
+                (eye.2 + dir.2 * d).floor() as i32,
+            );
             let s = self.world.get(b.0, b.1, b.2);
             if let Some((_, depth)) = liquids.fluid(s) {
                 if depth == 0 {
@@ -8625,7 +14284,14 @@ impl Server {
             return true;
         }
         match self.data.as_ref().and_then(|d| d.block_name(state)) {
-            Some(n) => matches!(n, "minecraft:water" | "minecraft:flowing_water" | "minecraft:lava" | "minecraft:flowing_lava"),
+            Some(n) => matches!(
+                n,
+                "minecraft:water"
+                    | "minecraft:flowing_water"
+                    | "minecraft:lava"
+                    | "minecraft:flowing_lava"
+                    | "minecraft:bubble_column"
+            ),
             None => state == self.world.generator().blocks.water,
         }
     }
@@ -8633,26 +14299,65 @@ impl Server {
     /// Eau immobile (une source) : c'est elle qu'un bloc posé dedans peut garder.
     fn is_water_source(&self, state: u32) -> bool {
         match &self.data {
-            Some(d) => matches!(d.block_name(state), Some("minecraft:water" | "minecraft:flowing_water")) && matches!(d.prop(state, "liquid_depth"), Some(Prop::Int(0)) | None),
+            Some(d) => match d.block_name(state) {
+                Some("minecraft:bubble_column") => true,
+                Some("minecraft:water" | "minecraft:flowing_water") => {
+                    matches!(d.prop(state, "liquid_depth"), Some(Prop::Int(0)) | None)
+                }
+                _ => false,
+            },
             None => state == self.world.generator().blocks.water,
         }
     }
 
     /// Le bloc peut-il contenir de l'eau, comme dans le jeu ?
     fn holds_water(&self, state: u32) -> bool {
-        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else { return false };
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else {
+            return false;
+        };
         let n = name.trim_start_matches("minecraft:");
         if n.contains("double_slab") || n.ends_with("_double_slab") {
             return false;
         }
         const ENDS: [&str; 18] = [
-            "_slab", "_stairs", "_fence", "_fence_gate", "_wall", "_trapdoor", "_sign", "_hanging_sign", "_coral", "_coral_fan", "glass_pane", "_bars",
-            "lantern", "chain", "_candle", "_rod", "_grate", "_bud",
+            "_slab",
+            "_stairs",
+            "_fence",
+            "_fence_gate",
+            "_wall",
+            "_trapdoor",
+            "_sign",
+            "_hanging_sign",
+            "_coral",
+            "_coral_fan",
+            "glass_pane",
+            "_bars",
+            "lantern",
+            "chain",
+            "_candle",
+            "_rod",
+            "_grate",
+            "_bud",
         ];
         ENDS.iter().any(|e| n.ends_with(e))
             || matches!(
                 n,
-                "ladder" | "chest" | "trapped_chest" | "ender_chest" | "scaffolding" | "sea_pickle" | "conduit" | "candle" | "hopper" | "amethyst_cluster" | "pointed_dripstone" | "mangrove_roots" | "heavy_core" | "barrier" | "copper_chain" | "decorated_pot"
+                "ladder"
+                    | "chest"
+                    | "trapped_chest"
+                    | "ender_chest"
+                    | "scaffolding"
+                    | "sea_pickle"
+                    | "conduit"
+                    | "candle"
+                    | "hopper"
+                    | "amethyst_cluster"
+                    | "pointed_dripstone"
+                    | "mangrove_roots"
+                    | "heavy_core"
+                    | "barrier"
+                    | "copper_chain"
+                    | "decorated_pot"
             )
     }
 
@@ -8660,7 +14365,11 @@ impl Server {
     fn change_block(&mut self, pos: (i32, i32, i32), state: u32) {
         if self.world.set(pos.0, pos.1, pos.2, state) {
             self.liquid_neighbours(pos);
-            self.broadcast(bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(pos.0, pos.1, pos.2, state), None);
+            self.broadcast(
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, state),
+                None,
+            );
             if state == self.world.air {
                 self.support_check(pos);
                 self.portal_broken(pos);
@@ -8708,7 +14417,14 @@ impl Server {
         let swing = bedrock::block_actor_data(pos, &tag);
         let sound = bedrock::level_sound(bedrock::SOUND_BELL, at, "", false, -1);
         let animate = !self.refused_extras.contains(&bedrock::ID_BLOCK_ACTOR_DATA);
-        let near: Vec<SocketAddr> = self.clients.iter().filter(|(_, c)| c.joined && (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 48.0 * 48.0).map(|(a, _)| *a).collect();
+        let near: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| {
+                c.joined && (c.pos.0 - at.0).powi(2) + (c.pos.2 - at.2).powi(2) < 48.0 * 48.0
+            })
+            .map(|(a, _)| *a)
+            .collect();
         for a in near {
             if animate {
                 self.send(&a, bedrock::ID_BLOCK_ACTOR_DATA, &swing);
@@ -8720,7 +14436,11 @@ impl Server {
     /// Porte, trappe, portillon, levier ou bouton actionné par un clic.
     fn toggle_block(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) {
         // (porte, trappe, levier : un bruit pour les wardens)
-        self.vibrations.push(((pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5), Some(mobs::Prey::Player(*addr)), 35));
+        self.vibrations.push((
+            (pos.0 as f32 + 0.5, pos.1 as f32, pos.2 as f32 + 0.5),
+            Some(mobs::Prey::Player(*addr)),
+            35,
+        ));
         // Le jeu répète le clic tant que le bouton de la souris est tenu : un seul changement
         let now = self.tick;
         match self.clients.get_mut(addr) {
@@ -8734,7 +14454,11 @@ impl Server {
             None => return,
         }
         let state = self.world.get(pos.0, pos.1, pos.2);
-        let looks = self.clients.get(addr).map(|c| placement::facing(c.yaw)).unwrap_or(placement::NORTH);
+        let looks = self
+            .clients
+            .get(addr)
+            .map(|c| placement::facing(c.yaw))
+            .unwrap_or(placement::NORTH);
         let (next, kind, other_half) = match &self.data {
             Some(d) => match placement::toggled(d, state) {
                 Some((next, kind)) => {
@@ -8775,12 +14499,21 @@ impl Server {
             return;
         }
         let now = self.tick;
-        let due: Vec<((i32, i32, i32), u32)> = self.releases.iter().filter(|r| r.0 <= now).map(|r| (r.1, r.2)).collect();
+        let due: Vec<((i32, i32, i32), u32)> = self
+            .releases
+            .iter()
+            .filter(|r| r.0 <= now)
+            .map(|r| (r.1, r.2))
+            .collect();
         self.releases.retain(|r| r.0 > now);
         for (pos, rest) in due {
             // Seulement si le bouton est toujours là
             let current = self.world.get(pos.0, pos.1, pos.2);
-            let same = self.data.as_ref().map(|d| d.block_name(current) == d.block_name(rest)).unwrap_or(false);
+            let same = self
+                .data
+                .as_ref()
+                .map(|d| d.block_name(current) == d.block_name(rest))
+                .unwrap_or(false);
             if same {
                 self.change_block(pos, rest);
                 self.toggled_sound(pos, rest);
@@ -8793,7 +14526,10 @@ impl Server {
         let now = Instant::now();
         let mut frozen = Vec::new();
         for (addr, c) in self.clients.iter() {
-            if c.protocol < 2225 || c.inputs == 0 || !(c.stage == Stage::Spawning || c.stage == Stage::InGame) {
+            if c.protocol < 2225
+                || c.inputs == 0
+                || !(c.stage == Stage::Spawning || c.stage == Stage::InGame)
+            {
                 continue;
             }
             // Mort : sur l'écran de mort (ou encore dans le tchat), le jeu n'envoie plus de
@@ -8809,7 +14545,10 @@ impl Server {
         for (addr, inputs) in frozen {
             warn!(
                 "{} : le jeu s'est figé après {} mouvements — expérience {} ({})",
-                addr, inputs, self.experiment, experiment_name(self.experiment)
+                addr,
+                inputs,
+                self.experiment,
+                experiment_name(self.experiment)
             );
             // (Un gel ne dit rien de sa cause : ne plus en déduire que la liste d'objets est
             // fautive. Ce repli valait pour tout le serveur jusqu'au redémarrage et privait
@@ -8871,18 +14610,36 @@ impl Server {
             "{} se connecte depuis {} (Bedrock {}, protocole {}, {})",
             login.name,
             addr,
-            if login.game_version.is_empty() { crate::versions::name(proto) } else { &login.game_version },
+            if login.game_version.is_empty() {
+                crate::versions::name(proto)
+            } else {
+                &login.game_version
+            },
             proto,
-            if authenticated { "compte Xbox vérifié" } else { "non authentifié" }
+            if authenticated {
+                "compte Xbox vérifié"
+            } else {
+                "non authentifié"
+            }
         );
         let mut refusal = None;
-        if !self.is_whitelisted(&login.name) {
+        if let Some(text) = self.ban_refusal(&login.name, addr.ip(), &lang) {
+            info!("{} refusé : banni", login.name);
+            refusal = Some(text);
+        }
+        if refusal.is_none() && !self.is_whitelisted(&login.name) {
             info!("{} refusé : absent de la liste blanche", login.name);
             refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
         }
         if refusal.is_none() {
             let refused = crate::lang::tr(&lang, "login.refused", &[]);
-            let out = self.fire("PlayerLoginEvent", vec![("player", Json::Str(login.name.clone())), ("kickMessage", Json::Str(refused.clone()))]);
+            let out = self.fire(
+                "PlayerLoginEvent",
+                vec![
+                    ("player", Json::Str(login.name.clone())),
+                    ("kickMessage", Json::Str(refused.clone())),
+                ],
+            );
             if cancelled(&out) {
                 refusal = Some(text_of(&out, "kickMessage", 256).unwrap_or(refused));
             }
@@ -8895,7 +14652,11 @@ impl Server {
             refusal = Some(crate::lang::tr(&lang, "login.name_taken", &[]));
         }
         if let Some(message) = refusal {
-            info!("{} : connexion refusée ({})", login.name, crate::log::clean(&message, 200));
+            info!(
+                "{} : connexion refusée ({})",
+                login.name,
+                crate::log::clean(&message, 200)
+            );
             self.kick(&addr, &message);
             return;
         }
@@ -8914,11 +14675,24 @@ impl Server {
 
     /// Login accepté : début des packs de ressources.
     fn send_login_success(&mut self, addr: &SocketAddr, _protocol: i32) {
-        self.send(addr, bedrock::ID_PLAY_STATUS, &bedrock::play_status(bedrock::STATUS_LOGIN_SUCCESS));
+        self.send(
+            addr,
+            bedrock::ID_PLAY_STATUS,
+            &bedrock::play_status(bedrock::STATUS_LOGIN_SUCCESS),
+        );
         let info = bedrock::resource_packs_info(&self.packs, self.force_packs);
         if self.cfg.debug && !self.packs.is_empty() {
-            let hex: String = info.iter().take(200).map(|b| format!("{:02x}", b)).collect();
-            info!("{} : packs de ressources proposés ({} octets) — {}", addr, info.len(), hex);
+            let hex: String = info
+                .iter()
+                .take(200)
+                .map(|b| format!("{:02x}", b))
+                .collect();
+            debug!(
+                "{} : packs de ressources proposés ({} octets) — {}",
+                addr,
+                info.len(),
+                hex
+            );
         }
         self.send(addr, bedrock::ID_RESOURCE_PACKS_INFO, &info);
     }
@@ -8928,7 +14702,11 @@ impl Server {
         while let Ok((addr, outcome)) = self.logins.results.try_recv() {
             self.logins.pending = self.logins.pending.saturating_sub(1);
             self.enter_home(&addr);
-            let waiting = self.clients.get(&addr).map(|c| c.stage == Stage::Authenticating).unwrap_or(false);
+            let waiting = self
+                .clients
+                .get(&addr)
+                .map(|c| c.stage == Stage::Authenticating)
+                .unwrap_or(false);
             if !waiting {
                 continue; // le client est parti entre-temps
             }
@@ -8941,11 +14719,18 @@ impl Server {
                         self.finish_login(addr, *login, authenticated)
                     }));
                     if res.is_err() {
-                        error!("Erreur interne pendant le login de {} : joueur déconnecté", addr);
+                        error!(
+                            "Erreur interne pendant le login de {} : joueur déconnecté",
+                            addr
+                        );
                         self.violation(&addr, "erreur interne");
                     }
                 }
-                LoginOutcome::Refused { message, log, refresh_keys } => {
+                LoginOutcome::Refused {
+                    message,
+                    log,
+                    refresh_keys,
+                } => {
                     if let Some(text) = log {
                         warn!("{} : {}", addr, text);
                     }
@@ -9000,7 +14785,7 @@ impl Server {
         } else {
             crate::transport::MAX_PACKET_GAME
         };
-        let batch: &[u8] = &data[1..];
+        let batch: &[u8] = data.get(1..).unwrap_or(&[]);
         let packets = match bedrock::decode_batch(batch, compression, max) {
             Ok(p) => p,
             Err(why) => {
@@ -9012,12 +14797,22 @@ impl Server {
                     c.bad_batches += 1;
                     c.bad_batches
                 });
-                let who = self.clients.get(&addr).and_then(|c| c.name.clone()).unwrap_or_else(|| addr.to_string());
+                let who = self
+                    .clients
+                    .get(&addr)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_else(|| addr.to_string());
                 if bad.unwrap_or(0) > MAX_BAD_BATCHES_PER_SEC || why.contains("volumineu") {
-                    warn!("{who} : lot illisible ({why}, {} octets reçus)", batch.len());
+                    warn!(
+                        "{who} : lot illisible ({why}, {} octets reçus)",
+                        batch.len()
+                    );
                     self.violation(&addr, "paquet illisible ou trop volumineux");
                 } else {
-                    warn!("{who} : lot illisible ignoré ({why}, {} octets reçus)", batch.len());
+                    warn!(
+                        "{who} : lot illisible ignoré ({why}, {} octets reçus)",
+                        batch.len()
+                    );
                 }
                 return;
             }
@@ -9037,13 +14832,23 @@ impl Server {
         }
         for (id, body) in packets {
             let _t = timings::scope_with(|| format!("Paquet reçu n° {}{}", id, packet_label(id)));
-            let stage = self.clients.get(&addr).map(|c| c.stage).unwrap_or(Stage::Done);
+            let stage = self
+                .clients
+                .get(&addr)
+                .map(|c| c.stage)
+                .unwrap_or(Stage::Done);
             if self.cfg.debug && id != 144 {
                 if body.len() <= 48 {
                     let hex: String = body.iter().map(|b| format!("{:02x}", b)).collect();
-                    info!("[paquets] <- {} : id {} ({} octets) {}", addr, id, body.len(), hex);
+                    debug!(
+                        "[paquets] <- {} : id {} ({} octets) {}",
+                        addr,
+                        id,
+                        body.len(),
+                        hex
+                    );
                 } else {
-                    info!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
+                    debug!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
                 }
             }
             if id == 156 {
@@ -9055,32 +14860,87 @@ impl Server {
                 let packet = bedrock::read_vari32(&body, &mut pos).unwrap_or(-99);
                 let len = bedrock::read_varu32(&body, &mut pos).unwrap_or(0) as usize;
                 let context = body.get(pos..pos.saturating_add(len)).unwrap_or(&[]);
-                let hex: String = body.iter().take(160).map(|b| format!("{:02x}", b)).collect();
-                warn!(
-                    "{} : le jeu n'a pas pu lire le paquet {} envoyé par le serveur (type {}, gravité {}) : {}",
-                    addr,
-                    packet,
-                    kind,
-                    severity,
-                    crate::log::clean(&String::from_utf8_lossy(context), 300)
-                );
-                warn!("{} : détail brut : {}", addr, hex);
+                // Un vrai signalement nomme un paquet du protocole (numéro sur 10 bits) avec un
+                // type et une gravité connus ; le reste est du bruit, ignoré.
+                let plausible = (-1..=8).contains(&kind)
+                    && (-1..=2).contains(&severity)
+                    && (0..1024).contains(&packet);
+                // (le jeu n'en envoie qu'un ou deux avant de partir : quelques lignes par
+                // connexion au plus, pour qu'un client ne puisse pas remplir le journal)
+                let log = match self.clients.get_mut(&addr) {
+                    Some(c) if c.violations_logged < MAX_VIOLATIONS_LOGGED => {
+                        c.violations_logged += 1;
+                        true
+                    }
+                    _ => false,
+                };
+                if log {
+                    let hex: String = body
+                        .iter()
+                        .take(160)
+                        .map(|b| format!("{:02x}", b))
+                        .collect();
+                    warn!(
+                        "{} : le jeu n'a pas pu lire le paquet {} envoyé par le serveur (type {}, gravité {}) : {}",
+                        addr,
+                        packet,
+                        kind,
+                        severity,
+                        crate::log::clean(&String::from_utf8_lossy(context), 300)
+                    );
+                    warn!("{} : détail brut : {}", addr, hex);
+                }
+                if !plausible {
+                    continue;
+                }
                 if let Some(c) = self.clients.get_mut(&addr) {
                     c.reported_error = true;
                 }
-                if packet == bedrock::ID_PLAYER_LIST as i32 && self.plugin_skins_shown && !self.plugin_skins_refused {
+                // Les replis qui suivent valent pour tout le serveur : il faut que deux adresses
+                // différentes signalent le même paquet, ou un opérateur authentifié (ou le mode
+                // mise au point). Sinon, n'importe quel client pourrait couper la liste des
+                // joueurs, les animaux ou les objets au sol pour tout le monde.
+                let reporters = {
+                    let set = self.violation_reporters.entry(packet).or_default();
+                    if set.len() < 64 {
+                        set.insert(addr.ip());
+                    }
+                    set.len()
+                };
+                let confirmed = reporters >= 2
+                    || self.cfg.debug
+                    || (self.cfg.xbox_auth && self.ops.is_op(&self.name_at(&addr)));
+                if !confirmed {
+                    if log {
+                        warn!("{} : signalement noté ; le repli pour le paquet {} attend qu'un autre joueur le confirme.", addr, packet);
+                    }
+                    continue;
+                }
+                if packet == bedrock::ID_PLAYER_LIST as i32
+                    && self.plugin_skins_shown
+                    && !self.plugin_skins_refused
+                {
                     // Le plus probable : un skin de plugin que le jeu n'accepte pas. Ils sont
                     // retirés, et la liste des joueurs continue pour tout le monde.
                     self.plugin_skins_refused = true;
                     warn!("Le jeu a refusé la liste des joueurs alors qu'un plugin avait changé un skin : les skins et capes des plugins sont retirés et ne seront plus employés.");
-                    let changed: Vec<i64> = self.clients.values_mut().filter(|c| c.skin != c.own_skin).map(|c| {
-                        c.skin = c.own_skin.clone();
-                        c.plugin_skin = None;
-                        c.plugin_cape = None;
-                        c.skin_parts.clear();
-                        c.id
-                    }).collect();
-                    let npcs: Vec<i64> = self.npcs.values_mut().filter_map(|n| n.skin.take().map(|_| n.id)).collect();
+                    let changed: Vec<i64> = self
+                        .clients
+                        .values_mut()
+                        .filter(|c| c.skin != c.own_skin)
+                        .map(|c| {
+                            c.skin = c.own_skin.clone();
+                            c.plugin_skin = None;
+                            c.plugin_cape = None;
+                            c.skin_parts.clear();
+                            c.id
+                        })
+                        .collect();
+                    let npcs: Vec<i64> = self
+                        .npcs
+                        .values_mut()
+                        .filter_map(|n| n.skin.take().map(|_| n.id))
+                        .collect();
                     for id in changed.into_iter().chain(npcs) {
                         self.show_again(id);
                     }
@@ -9111,7 +14971,12 @@ impl Server {
                     self.add_player_refused = true;
                     warn!("L'apparition des autres joueurs est refusée par le jeu : elle est désactivée. Les joueurs peuvent se reconnecter et jouer, mais ne se verront pas.");
                 }
-                let from_give = packet == 49 && self.clients.get(&addr).map(|c| c.inv_touched && c.protocol >= 2225).unwrap_or(false);
+                let from_give = packet == 49
+                    && self
+                        .clients
+                        .get(&addr)
+                        .map(|c| c.inv_touched && c.protocol >= 2225)
+                        .unwrap_or(false);
                 let relayed = packet >= 0 && self.captured(&addr, packet as u32).is_some();
                 if relayed {
                     self.refused_captured.insert(packet as u32);
@@ -9124,23 +14989,41 @@ impl Server {
                 } else if packet == 162 {
                     self.items_level = self.items_level.saturating_sub(1);
                     warn!("Liste d'objets refusée : retour à la liste vide pour les prochaines connexions.");
-                } else if packet >= 0 && bedrock_extra(packet as u32) && self.refused_extras.insert(packet as u32) {
+                } else if packet >= 0
+                    && bedrock_extra(packet as u32)
+                    && self.refused_extras.insert(packet as u32)
+                {
                     warn!("Le paquet {} ne sera plus envoyé aux prochaines connexions. Reconnectez-vous.", packet);
-                } else if (packet as u32 == bedrock::ID_ADD_ITEM_ACTOR || packet as u32 == bedrock::ID_TAKE_ITEM_ACTOR) && !self.drops_refused {
+                } else if (packet as u32 == bedrock::ID_ADD_ITEM_ACTOR
+                    || packet as u32 == bedrock::ID_TAKE_ITEM_ACTOR)
+                    && !self.drops_refused
+                {
                     self.drops_refused = true;
                     self.ground.clear();
                     for c in self.clients.values_mut() {
                         c.items_seen.clear();
                     }
                     warn!("Les objets au sol sont refusés par le jeu : le butin ira de nouveau directement dans l'inventaire.");
-                } else if [bedrock::ID_ACTOR_EVENT, bedrock::ID_SET_ACTOR_MOTION, bedrock::ID_RESPAWN, bedrock::ID_DEATH_INFO, bedrock::ID_LEVEL_SOUND_EVENT, bedrock::ID_MOB_EFFECT].contains(&(packet as u32))
+                } else if [
+                    bedrock::ID_ACTOR_EVENT,
+                    bedrock::ID_SET_ACTOR_MOTION,
+                    bedrock::ID_RESPAWN,
+                    bedrock::ID_DEATH_INFO,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    bedrock::ID_MOB_EFFECT,
+                ]
+                .contains(&(packet as u32))
                     && self.refused_extras.insert(packet as u32)
                 {
                     warn!("Le paquet {} (vie, mort ou sons) est refusé par le jeu : il n'est plus envoyé.", packet);
                 }
                 if packet == 122 && self.cfg.debug && !self.experiment_locked {
                     self.experiment = 0;
-                    warn!("Liste de biomes refusée. Prochaine connexion : expérience {} ({}).", self.experiment, experiment_name(self.experiment));
+                    warn!(
+                        "Liste de biomes refusée. Prochaine connexion : expérience {} ({}).",
+                        self.experiment,
+                        experiment_name(self.experiment)
+                    );
                 }
                 continue;
             }
@@ -9150,8 +15033,18 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(&addr) {
                     if c.trace_left > 0 {
                         c.trace_left -= 1;
-                        let hex: String = body.iter().take(110).map(|b| format!("{:02x}", b)).collect();
-                        info!("[trace] {} : paquet {} ({} octets) {}", addr, id, body.len(), hex);
+                        let hex: String = body
+                            .iter()
+                            .take(110)
+                            .map(|b| format!("{:02x}", b))
+                            .collect();
+                        debug!(
+                            "[trace] {} : paquet {} ({} octets) {}",
+                            addr,
+                            id,
+                            body.len(),
+                            hex
+                        );
                     }
                 }
             }
@@ -9171,7 +15064,11 @@ impl Server {
                         } else {
                             bedrock::STATUS_SERVER_OUTDATED
                         };
-                        self.send(&addr, bedrock::ID_PLAY_STATUS, &bedrock::play_status(status));
+                        self.send(
+                            &addr,
+                            bedrock::ID_PLAY_STATUS,
+                            &bedrock::play_status(status),
+                        );
                         self.net_close(&addr, Duration::from_millis(1500));
                         if let Some(c) = self.clients.get_mut(&addr) {
                             c.stage = Stage::Done;
@@ -9179,7 +15076,12 @@ impl Server {
                         return;
                     }
                     if self.cfg.debug {
-                        info!("{} : client Bedrock {} (protocole {})", addr, crate::versions::name(proto), proto);
+                        debug!(
+                            "{} : client Bedrock {} (protocole {})",
+                            addr,
+                            crate::versions::name(proto),
+                            proto
+                        );
                     }
                     self.send(
                         &addr,
@@ -9196,7 +15098,10 @@ impl Server {
                     // L'analyse du login et la vérification des signatures (environ 2 ms)
                     // sont confiées aux autres cœurs : la boucle principale ne s'arrête pas.
                     if self.logins.pending >= MAX_PENDING_LOGINS {
-                        self.kick(&addr, "Le serveur est très sollicité. Réessayez dans un instant.");
+                        self.kick(
+                            &addr,
+                            "Le serveur est très sollicité. Réessayez dans un instant.",
+                        );
                         return;
                     }
                     let now = std::time::SystemTime::now()
@@ -9210,7 +15115,13 @@ impl Server {
                         xbox_auth: self.cfg.xbox_auth,
                         // Joueur simulé : depuis cette machine, et par NetherNet seulement si son
                         // offre est arrivée sans identité Xbox (sinon c'est un vrai jeu local)
-                        local_bot: ((self.cfg.local_bots && addr.ip().is_loopback()) || self.bot_sessions.contains_key(&addr)) && self.nether.as_ref().map(|n| !n.has(&addr) || n.bound_cpk(&addr).is_none()).unwrap_or(true),
+                        local_bot: ((self.cfg.local_bots && addr.ip().is_loopback())
+                            || self.bot_sessions.contains_key(&addr))
+                            && self
+                                .nether
+                                .as_ref()
+                                .map(|n| !n.has(&addr) || n.bound_cpk(&addr).is_none())
+                                .unwrap_or(true),
                         now,
                         bound_cpk: self.nether.as_ref().and_then(|n| n.bound_cpk(&addr)),
                     };
@@ -9227,13 +15138,61 @@ impl Server {
                 // Le client répond deux fois : « j'ai tous les packs », puis « terminé ».
                 // Le jeu demande un morceau d'un pack
                 (Stage::Packs, bedrock::ID_RESOURCE_PACK_CHUNK_REQUEST) => {
+                    // Chaque morceau (128 Ko) est compressé à l'envoi : un client qui en redemande
+                    // sans fin ferait tourner la compression sur la boucle principale. Deux
+                    // téléchargements complets sont permis (une reprise après une coupure).
+                    let allowed = self
+                        .packs
+                        .iter()
+                        .map(|p| p.chunk_count())
+                        .sum::<u32>()
+                        .saturating_mul(2)
+                        .saturating_add(8);
+                    let over = match self.clients.get_mut(&addr) {
+                        Some(c) => {
+                            c.pack_chunks += 1;
+                            c.pack_chunks > allowed
+                        }
+                        None => return,
+                    };
+                    if over {
+                        self.violation(&addr, "trop de morceaux de packs demandés");
+                        return;
+                    }
                     if let Some((id, index)) = bedrock::read_pack_chunk_request(&body) {
-                        let chunk = self.packs.iter().find(|p| p.wire_id() == id || p.uuid == id).and_then(|p| p.chunk(index).map(|(offset, data)| bedrock::resource_pack_chunk_data(&id, index, offset, data)));
+                        // Le cas courant : le morceau tout prêt (voir prepare_pack_batches)
+                        let ready = self.pack_batches.get().and_then(|batches| {
+                            let at = self.packs.iter().position(|p| p.wire_id() == id)?;
+                            batches.get(at)?.get(index as usize).cloned()
+                        });
+                        if let Some(batch) = ready.filter(|_| {
+                            self.clients
+                                .get(&addr)
+                                .map(|c| c.compression)
+                                .unwrap_or(false)
+                        }) {
+                            self.net_send(&addr, &batch);
+                            continue;
+                        }
+                        let chunk = self
+                            .packs
+                            .iter()
+                            .find(|p| p.wire_id() == id || p.uuid == id)
+                            .and_then(|p| {
+                                p.chunk(index).map(|(offset, data)| {
+                                    bedrock::resource_pack_chunk_data(&id, index, offset, data)
+                                })
+                            });
                         match chunk {
-                            Some(packet) => self.send(&addr, bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &packet),
+                            Some(packet) => {
+                                self.send(&addr, bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &packet)
+                            }
                             None => {
                                 if self.cfg.debug {
-                                    info!("{} : morceau {} du pack {} demandé, mais il n'existe pas", addr, index, id);
+                                    debug!(
+                                        "{} : morceau {} du pack {} demandé, mais il n'existe pas",
+                                        addr, index, id
+                                    );
                                 }
                             }
                         }
@@ -9245,28 +15204,43 @@ impl Server {
                 (Stage::Packs, bedrock::ID_RESOURCE_PACK_RESPONSE) => {
                     let (n, id, features) = match self.clients.get_mut(&addr) {
                         Some(c) => {
-                            c.pack_responses += 1;
-                            (c.pack_responses, c.id, crate::versions::features(c.protocol))
+                            c.pack_responses = c.pack_responses.saturating_add(1);
+                            (
+                                c.pack_responses,
+                                c.id,
+                                crate::versions::features(c.protocol),
+                            )
                         }
                         None => return,
                     };
                     let stack_first = if self.packs.is_empty() {
                         n == 1
                     } else {
-                        let (status, wanted) = bedrock::read_pack_response(&body).unwrap_or((bedrock::PACKS_HAVE_ALL, Vec::new()));
+                        let (status, wanted) = bedrock::read_pack_response(&body)
+                            .unwrap_or((bedrock::PACKS_HAVE_ALL, Vec::new()));
                         if self.cfg.debug {
-                            let hex: String = body.iter().take(120).map(|b| format!("{:02x}", b)).collect();
-                            info!("{} : réponse aux packs de ressources : état {}, demandés {:?} — {}", addr, status, wanted, hex);
+                            let hex: String = body
+                                .iter()
+                                .take(120)
+                                .map(|b| format!("{:02x}", b))
+                                .collect();
+                            debug!("{} : réponse aux packs de ressources : état {}, demandés {:?} — {}", addr, status, wanted, hex);
                         }
                         match status {
                             // Refusés. S'ils sont obligatoires, le joueur ne peut pas entrer ;
                             // sinon il entre sans, comme s'il n'y en avait pas
                             bedrock::PACKS_REFUSED if self.force_packs => {
-                                self.kick(&addr, "Ce serveur demande d'accepter ses packs de ressources.");
+                                self.kick(
+                                    &addr,
+                                    "Ce serveur demande d'accepter ses packs de ressources.",
+                                );
                                 continue;
                             }
                             bedrock::PACKS_REFUSED => {
-                                info!("{} joue sans les packs de ressources (refusés par son jeu)", self.name_at(&addr));
+                                info!(
+                                    "{} joue sans les packs de ressources (refusés par son jeu)",
+                                    self.name_at(&addr)
+                                );
                                 if let Some(c) = self.clients.get_mut(&addr) {
                                     c.without_packs = true;
                                 }
@@ -9277,11 +15251,21 @@ impl Server {
                                 let announces: Vec<Vec<u8>> = self
                                     .packs
                                     .iter()
-                                    .filter(|p| wanted.is_empty() || wanted.iter().any(|w| *w == p.wire_id() || w.to_lowercase().starts_with(&p.uuid)))
+                                    .filter(|p| {
+                                        wanted.is_empty()
+                                            || wanted.iter().any(|w| {
+                                                *w == p.wire_id()
+                                                    || w.to_lowercase().starts_with(&p.uuid)
+                                            })
+                                    })
                                     .map(bedrock::resource_pack_data_info)
                                     .collect();
                                 for announce in announces {
-                                    self.send(&addr, bedrock::ID_RESOURCE_PACK_DATA_INFO, &announce);
+                                    self.send(
+                                        &addr,
+                                        bedrock::ID_RESOURCE_PACK_DATA_INFO,
+                                        &announce,
+                                    );
                                 }
                                 continue;
                             }
@@ -9290,8 +15274,16 @@ impl Server {
                         }
                     };
                     if stack_first {
-                        let none = self.clients.get(&addr).map(|c| c.without_packs).unwrap_or(false);
-                        let stack = bedrock::resource_pack_stack(if none { &[] } else { &self.packs }, self.force_packs, &self.cfg.experiments.clone());
+                        let none = self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.without_packs)
+                            .unwrap_or(false);
+                        let stack = bedrock::resource_pack_stack(
+                            if none { &[] } else { &self.packs },
+                            self.force_packs,
+                            &self.cfg.experiments.clone(),
+                        );
                         self.send(&addr, bedrock::ID_RESOURCE_PACK_STACK, &stack);
                         continue;
                     }
@@ -9310,19 +15302,30 @@ impl Server {
                         .and_then(|p| {
                             let (x, z) = (p.0.floor() as i32, p.2.floor() as i32);
                             let feet = (p.1 - 1.62 + 0.01).floor() as i32;
-                            (0..=8).map(|up| feet + up).find(|&y| !self.blocks_movement(self.world.get(x, y, z)) && !self.blocks_movement(self.world.get(x, y + 1, z))).map(|y| {
-                                if y == feet {
-                                    p
-                                } else {
-                                    (p.0, y as f32 + 1.62, p.2)
-                                }
-                            })
+                            (0..=8)
+                                .map(|up| feet + up)
+                                .find(|&y| {
+                                    !self.blocks_movement(self.world.get(x, y, z))
+                                        && !self.blocks_movement(self.world.get(x, y + 1, z))
+                                })
+                                .map(|y| {
+                                    if y == feet {
+                                        p
+                                    } else {
+                                        (p.0, y as f32 + 1.62, p.2)
+                                    }
+                                })
                         })
                         // Position enregistrée dans un autre monde (ou bouchée depuis) : un joueur
                         // n'apparaît jamais coincé dans la roche
                         .unwrap_or_else(|| self.spawn_point());
                     // Il regarde aussi dans la direction où il regardait en partant
-                    let (yaw, pitch) = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.rotation).unwrap_or((0.0, 0.0));
+                    let (yaw, pitch) = self
+                        .clients
+                        .get(&addr)
+                        .and_then(|c| c.data.as_ref())
+                        .map(|d| d.rotation)
+                        .unwrap_or((0.0, 0.0));
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.pos = spawn;
                         c.yaw = yaw;
@@ -9331,7 +15334,12 @@ impl Server {
                     }
                     let start = bedrock::start_game(&bedrock::StartGame {
                         entity_id: id,
-                        gamemode: self.clients.get(&addr).map(|c| c.mode.bedrock_id()).unwrap_or(0),
+                        difficulty: self.cfg.difficulty.id(),
+                        gamemode: self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.mode.bedrock_id())
+                            .unwrap_or(0),
                         position: spawn,
                         rotation: (pitch, yaw),
                         world_name: &self.cfg.world_name.clone(),
@@ -9346,36 +15354,71 @@ impl Server {
                         experiments: &self.cfg.experiments.clone(),
                     });
                     if features.jigsaw_before_start {
-                        self.send(&addr, bedrock::ID_JIGSAW_STRUCTURE_DATA, &bedrock::jigsaw_structure_data());
+                        self.send(
+                            &addr,
+                            bedrock::ID_JIGSAW_STRUCTURE_DATA,
+                            &bedrock::jigsaw_structure_data(),
+                        );
                     }
                     if features.voxel_shapes {
                         self.send(&addr, bedrock::ID_VOXEL_SHAPES, &bedrock::voxel_shapes());
                     }
                     self.send(&addr, bedrock::ID_START_GAME, &start);
                     if self.cfg.debug {
-                        info!("{} : envoi du monde, variante de chunks {} ({})", addr, self.chunk_variant, bedrock::chunk_variant_name(self.chunk_variant));
+                        debug!(
+                            "{} : envoi du monde, variante de chunks {} ({})",
+                            addr,
+                            self.chunk_variant,
+                            bedrock::chunk_variant_name(self.chunk_variant)
+                        );
                     }
-                    let exp = if features.chunk_biome_update_flag { self.experiment } else { 0 };
+                    let exp = if features.chunk_biome_update_flag {
+                        self.experiment
+                    } else {
+                        0
+                    };
                     if features.chunk_biome_update_flag {
                         if exp != 0 {
                             warn!("{} : expérience {} : {}", addr, exp, experiment_name(exp));
                         }
                     }
                     if !experiment_skips_items(exp) {
-                        let level = if features.editor_migration_version { self.items_level } else { 0 };
-                        // Objets créés par les plugins : ajoutés à la liste du jeu
-                        let custom: Vec<(String, i16, i32, Option<Vec<u8>>)> = match (&self.data, level) {
-                            (Some(d), 2) if crate::item::custom::any() || crate::block::custom::any() => {
-                                let blocks: Vec<String> = self.custom_blocks.iter().map(|(n, _)| n.clone()).collect();
-                                d.items.iter().filter(|i| i.id >= crate::item::custom::FIRST_ID || blocks.contains(&i.name)).map(|i| (i.name.clone(), i.id, i.version, i.components.clone())).collect()
-                            }
-                            _ => Vec::new(),
+                        let level = if features.editor_migration_version {
+                            self.items_level
+                        } else {
+                            0
                         };
+                        // Objets créés par les plugins : ajoutés à la liste du jeu
+                        let custom: Vec<(String, i16, i32, Option<Vec<u8>>)> =
+                            match (&self.data, level) {
+                                (Some(d), 2)
+                                    if crate::item::custom::any()
+                                        || crate::block::custom::any() =>
+                                {
+                                    let blocks: Vec<String> =
+                                        self.custom_blocks.iter().map(|(n, _)| n.clone()).collect();
+                                    d.items
+                                        .iter()
+                                        .filter(|i| {
+                                            i.id >= crate::item::custom::FIRST_ID
+                                                || blocks.contains(&i.name)
+                                        })
+                                        .map(|i| {
+                                            (i.name.clone(), i.id, i.version, i.components.clone())
+                                        })
+                                        .collect()
+                                }
+                                _ => Vec::new(),
+                            };
                         let extended = if custom.is_empty() {
                             None
                         } else {
-                            let list: Vec<(&str, i16, i32, Option<&[u8]>)> = custom.iter().map(|(n, id, v, c)| (n.as_str(), *id, *v, c.as_deref())).collect();
-                            self.captured(&addr, bedrock::ID_ITEM_REGISTRY).and_then(|body| bedrock::item_registry_append(&body, &list))
+                            let list: Vec<(&str, i16, i32, Option<&[u8]>)> = custom
+                                .iter()
+                                .map(|(n, id, v, c)| (n.as_str(), *id, *v, c.as_deref()))
+                                .collect();
+                            self.captured(&addr, bedrock::ID_ITEM_REGISTRY)
+                                .and_then(|body| bedrock::item_registry_append(&body, &list))
                         };
                         let sent = match extended {
                             Some(body) => {
@@ -9387,8 +15430,13 @@ impl Server {
                         let registry = match (level, &self.data) {
                             _ if sent => Vec::new(),
                             (2, Some(d)) => {
-                                let list: Vec<(&str, i16, i32, Option<&[u8]>)> =
-                                    d.items.iter().map(|i| (i.name.as_str(), i.id, i.version, i.components.as_deref())).collect();
+                                let list: Vec<(&str, i16, i32, Option<&[u8]>)> = d
+                                    .items
+                                    .iter()
+                                    .map(|i| {
+                                        (i.name.as_str(), i.id, i.version, i.components.as_deref())
+                                    })
+                                    .collect();
                                 bedrock::item_registry_full(&list)
                             }
                             (0, _) => bedrock::item_registry(),
@@ -9401,10 +15449,18 @@ impl Server {
                     match exp {
                         0 => {
                             if !self.send_captured(&addr, bedrock::ID_BIOME_DEFINITION_LIST) {
-                                self.send(&addr, bedrock::ID_BIOME_DEFINITION_LIST, &bedrock::biome_definition_list())
+                                self.send(
+                                    &addr,
+                                    bedrock::ID_BIOME_DEFINITION_LIST,
+                                    &bedrock::biome_definition_list(),
+                                )
                             }
                         }
-                        _ => self.send(&addr, bedrock::ID_BIOME_DEFINITION_LIST, &bedrock::biome_definition_list_plains()),
+                        _ => self.send(
+                            &addr,
+                            bedrock::ID_BIOME_DEFINITION_LIST,
+                            &bedrock::biome_definition_list_plains(),
+                        ),
                     }
                     if !experiment_skips_state(exp) {
                         self.send_player_state(&addr, features);
@@ -9418,7 +15474,11 @@ impl Server {
                     let mut pos = 0;
                     let asked = bedrock::read_vari32(&body, &mut pos).unwrap_or(4);
                     let radius = asked.max(1).min(self.cfg.view_distance);
-                    self.send(&addr, bedrock::ID_CHUNK_RADIUS_UPDATED, &bedrock::chunk_radius_updated(radius));
+                    self.send(
+                        &addr,
+                        bedrock::ID_CHUNK_RADIUS_UPDATED,
+                        &bedrock::chunk_radius_updated(radius),
+                    );
                     if !self.clients.contains_key(&addr) {
                         return;
                     }
@@ -9428,15 +15488,28 @@ impl Server {
                     };
                     if first {
                         // Autour de l'endroit où le joueur apparaît
-                        let at = self.clients.get(&addr).map(|c| c.pos).unwrap_or((0.5, 0.0, 0.5));
+                        let at = self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.pos)
+                            .unwrap_or((0.5, 0.0, 0.5));
                         let center = ((at.0.floor() as i32) >> 4, (at.2.floor() as i32) >> 4);
                         if let Some(c) = self.clients.get_mut(&addr) {
-                            c.zone = (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
+                            c.zone = (
+                                at.0.floor() as i32,
+                                at.1.floor() as i32,
+                                at.2.floor() as i32,
+                            );
                         }
                         self.send(
                             &addr,
                             bedrock::ID_CHUNK_PUBLISHER_UPDATE,
-                            &bedrock::chunk_publisher_update(at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32, (radius as u32 + 1) * 16),
+                            &bedrock::chunk_publisher_update(
+                                at.0.floor() as i32,
+                                at.1.floor() as i32,
+                                at.2.floor() as i32,
+                                (radius as u32 + 1) * 16,
+                            ),
                         );
                         // Du centre vers l'extérieur, pour que le sol sous le joueur arrive d'abord.
                         // Les chunks partent au fil de leur génération (voir send_queued_chunks).
@@ -9460,7 +15533,8 @@ impl Server {
                         }
                     }
                 }
-                (Stage::Spawning, bedrock::ID_PLAYER_AUTH_INPUT) | (Stage::InGame, bedrock::ID_PLAYER_AUTH_INPUT) => {
+                (Stage::Spawning, bedrock::ID_PLAYER_AUTH_INPUT)
+                | (Stage::InGame, bedrock::ID_PLAYER_AUTH_INPUT) => {
                     let parsed = bedrock::read_input(&body);
                     // Accroupi (8) et en course (20) : état annoncé par le jeu à chaque mouvement
                     let moves = bedrock::input_flags(&body);
@@ -9471,20 +15545,33 @@ impl Server {
                             c.flying = moves.contains(&42);
                         }
                     }
+                    // (32 et 33 : le jeu commence à planer en élytres, cesse de planer)
+                    self.glide_input(&addr, &moves);
                     let mut changed_posture = None;
                     // (31 : le jeu annonce le début d'un saut)
-                    let jumped = moves.contains(&31) && self.clients.get(&addr).map(|c| c.stage == Stage::InGame).unwrap_or(false);
+                    let jumped = moves.contains(&31)
+                        && self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.stage == Stage::InGame)
+                            .unwrap_or(false);
                     let was_sneaking = self.clients.get(&addr).map(|c| c.sneaking).unwrap_or(false);
                     if let Some(c) = self.clients.get_mut(&addr) {
                         // La course se lit à ses débuts (25) et à ses fins (26), comme la nage :
                         // la touche relâchée, le joueur court encore tant qu'il avance. La suivre
                         // à la touche faisait croire au serveur qu'il marchait, et sa vitesse
                         // était alors ramenée à celle de la marche.
-                        posture.1 = if moves.contains(&26) { false } else { posture.1 || moves.contains(&25) || c.sprinting };
+                        posture.1 = if moves.contains(&26) {
+                            false
+                        } else {
+                            posture.1 || moves.contains(&25) || c.sprinting
+                        };
                         // Affamé (6 de faim ou moins), on ne court pas : le jeu arrête la course
                         // de lui-même sans toujours le dire, et la garder ici la lui imposait
                         // (vitesse de course renvoyée) même touche relâchée
-                        if c.mode.takes_damage() && c.data.as_ref().map(|d| d.food <= 6.0).unwrap_or(false) {
+                        if c.mode.takes_damage()
+                            && c.data.as_ref().map(|d| d.food <= 6.0).unwrap_or(false)
+                        {
                             posture.1 = false;
                         }
                         // (29 et 30 : le jeu commence à nager, cesse de nager)
@@ -9505,19 +15592,41 @@ impl Server {
                         }
                     }
                     // Les plugins : le joueur s'accroupit ou se relève, il saute
-                    if changed_posture.is_some() && posture.0 != was_sneaking && self.plugins.listens("PlayerToggleSneakEvent") {
-                        self.fire("PlayerToggleSneakEvent", vec![("player", self.name_json(&addr)), ("sneaking", Json::Bool(posture.0))]);
+                    if changed_posture.is_some()
+                        && posture.0 != was_sneaking
+                        && self.plugins.listens("PlayerToggleSneakEvent")
+                    {
+                        self.fire(
+                            "PlayerToggleSneakEvent",
+                            vec![
+                                ("player", self.name_json(&addr)),
+                                ("sneaking", Json::Bool(posture.0)),
+                            ],
+                        );
                     }
                     if jumped && self.plugins.listens("PlayerJumpEvent") {
                         self.fire("PlayerJumpEvent", vec![("player", self.name_json(&addr))]);
                     }
                     // S'accroupir en selle : on descend
-                    if changed_posture.is_some() && posture.0 && self.clients.get(&addr).map(|c| c.riding.is_some()).unwrap_or(false) {
+                    if changed_posture.is_some()
+                        && posture.0
+                        && self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.riding.is_some())
+                            .unwrap_or(false)
+                    {
                         self.dismount(&addr);
                     }
                     // Un jeu qui a déjà reçu sa vitesse du serveur (effet de rapidité ou de
                     // lenteur) l'attend à chaque changement d'allure, sprint compris
-                    if changed_posture.is_some() && self.clients.get(&addr).map(|c| c.speed_managed).unwrap_or(false) {
+                    if changed_posture.is_some()
+                        && self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.speed_managed)
+                            .unwrap_or(false)
+                    {
                         self.sync_speed(&addr);
                     }
                     if let Some(id) = changed_posture {
@@ -9525,7 +15634,12 @@ impl Server {
                         let using = self.clients.get(&addr).map(Self::using_flag).unwrap_or(0);
                         let flags = Self::remote_flags(posture.0, posture.1) | using;
                         let packet = bedrock::set_actor_flags(id as u64, flags);
-                        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| **a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+                        let viewers: Vec<SocketAddr> = self
+                            .clients
+                            .iter()
+                            .filter(|(a, c)| **a != addr && c.visible.contains(&id))
+                            .map(|(a, _)| *a)
+                            .collect();
                         for viewer in viewers {
                             self.send(&viewer, bedrock::ID_SET_ACTOR_DATA, &packet);
                         }
@@ -9537,12 +15651,13 @@ impl Server {
                         c.last_input = Instant::now();
                         if debug && c.inputs % 100 == 0 {
                             if let Some(i) = &parsed {
-                                info!("{} : position envoyée par le jeu : {:.2} {:.2} {:.2} ({} mouvements)", addr, i.pos.0, i.pos.1, i.pos.2, c.inputs);
+                                debug!("{} : position envoyée par le jeu : {:.2} {:.2} {:.2} ({} mouvements)", addr, i.pos.0, i.pos.1, i.pos.2, c.inputs);
                             }
                         }
                         if debug && c.inputs == 1 {
-                            let hex: String = body.iter().take(64).map(|b| format!("{:02x}", b)).collect();
-                            info!(
+                            let hex: String =
+                                body.iter().take(64).map(|b| format!("{:02x}", b)).collect();
+                            debug!(
                                 "{} : premier paquet de mouvement reçu (après la sonde {}, lisible : {}, {} octets) {}",
                                 addr,
                                 c.probe,
@@ -9552,6 +15667,12 @@ impl Server {
                             );
                         }
                     }
+                    // (position des pieds avant ce mouvement : point de départ du premier
+                    // PlayerMoveEvent, où le renvoyer si un plugin l'annule)
+                    let before = self
+                        .clients
+                        .get(&addr)
+                        .map(|c| (c.pos.0, c.pos.1 - EYE, c.pos.2));
                     if let Some(input) = parsed {
                         let _t = timings::scope("Mouvement — déplacement (contrôle, chute)");
                         self.on_move(&addr, input);
@@ -9559,18 +15680,50 @@ impl Server {
                     // Les plugins : le joueur a changé de bloc (jamais plus souvent : un
                     // événement par mouvement reçu en ferait vingt par seconde et par joueur)
                     if self.plugins.listens("PlayerMoveEvent") {
-                        let step = self.clients.get_mut(&addr).filter(|c| c.stage == Stage::InGame && c.joined).and_then(|c| {
-                            let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
-                            let block = (feet.0.floor() as i32, feet.1.floor() as i32, feet.2.floor() as i32);
-                            let from = c.event_pos;
-                            (from.map(|f| (f.0.floor() as i32, f.1.floor() as i32, f.2.floor() as i32)) != Some(block)).then(|| {
-                                c.event_pos = Some(feet);
-                                (from.unwrap_or(feet), feet)
-                            })
-                        });
+                        let step = self
+                            .clients
+                            .get_mut(&addr)
+                            .filter(|c| c.stage == Stage::InGame && c.joined)
+                            .and_then(|c| {
+                                let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
+                                let block = (
+                                    feet.0.floor() as i32,
+                                    feet.1.floor() as i32,
+                                    feet.2.floor() as i32,
+                                );
+                                let from = c.event_pos.or(before);
+                                (from.map(|f| {
+                                    (f.0.floor() as i32, f.1.floor() as i32, f.2.floor() as i32)
+                                }) != Some(block))
+                                .then(|| {
+                                    c.event_pos = Some(feet);
+                                    (from.unwrap_or(feet), feet)
+                                })
+                            });
                         if let Some((from, to)) = step {
-                            let at = |p: (f32, f32, f32)| Json::Obj(vec![("x".into(), Json::Num(p.0 as f64)), ("y".into(), Json::Num(p.1 as f64)), ("z".into(), Json::Num(p.2 as f64))]);
-                            self.fire("PlayerMoveEvent", vec![("player", self.name_json(&addr)), ("from", at(from)), ("to", at(to))]);
+                            let at = |p: (f32, f32, f32)| {
+                                Json::Obj(vec![
+                                    ("x".into(), Json::Num(p.0 as f64)),
+                                    ("y".into(), Json::Num(p.1 as f64)),
+                                    ("z".into(), Json::Num(p.2 as f64)),
+                                ])
+                            };
+                            let out = self.fire(
+                                "PlayerMoveEvent",
+                                vec![
+                                    ("player", self.name_json(&addr)),
+                                    ("from", at(from)),
+                                    ("to", at(to)),
+                                ],
+                            );
+                            // Annulé (entrée interdite dans une zone, par exemple) : le joueur
+                            // revient là d'où il venait, comme sur PocketMine
+                            if cancelled(&out) {
+                                if let Some(c) = self.clients.get_mut(&addr) {
+                                    c.event_pos = Some(from);
+                                }
+                                self.teleport(&addr, (from.0, from.1 + EYE, from.2));
+                            }
                         }
                     }
                     if self.cfg.debug {
@@ -9581,16 +15734,39 @@ impl Server {
                             if c.trace_left > 0 && c.trace_flags != flags {
                                 c.trace_left -= 1;
                                 c.trace_flags = flags.clone();
-                                let hex: String = body.iter().skip(32).take(160).map(|b| format!("{:02x}", b)).collect();
-                                info!("[trace] {} : mouvement, drapeaux {:?} ({} octets) {}", addr, flags, body.len(), hex);
+                                let hex: String = body
+                                    .iter()
+                                    .skip(32)
+                                    .take(160)
+                                    .map(|b| format!("{:02x}", b))
+                                    .collect();
+                                debug!(
+                                    "[trace] {} : mouvement, drapeaux {:?} ({} octets) {}",
+                                    addr,
+                                    flags,
+                                    body.len(),
+                                    hex
+                                );
                             }
                         }
                         if flags.contains(&35) && !flags.contains(&34) && !flags.contains(&36) {
                             if let Some(c) = self.clients.get_mut(&addr) {
                                 if c.gesture_logged < 12 {
                                     c.gesture_logged += 1;
-                                    let hex: String = body.iter().skip(32).take(120).map(|b| format!("{:02x}", b)).collect();
-                                    info!("{} : minage, drapeaux {:?}, lu comme {:?} ({} octets) {}", addr, flags, bedrock::read_block_actions(&body), body.len(), hex);
+                                    let hex: String = body
+                                        .iter()
+                                        .skip(32)
+                                        .take(120)
+                                        .map(|b| format!("{:02x}", b))
+                                        .collect();
+                                    debug!(
+                                        "{} : minage, drapeaux {:?}, lu comme {:?} ({} octets) {}",
+                                        addr,
+                                        flags,
+                                        bedrock::read_block_actions(&body),
+                                        body.len(),
+                                        hex
+                                    );
                                 }
                             }
                         }
@@ -9598,8 +15774,19 @@ impl Server {
                             if let Some(c) = self.clients.get_mut(&addr) {
                                 if c.gesture_logged < 12 {
                                     c.gesture_logged += 1;
-                                    let hex: String = body.iter().skip(32).take(300).map(|b| format!("{:02x}", b)).collect();
-                                    info!("{} : mouvement avec gestes, drapeaux {:?} ({} octets) {}", addr, flags, body.len(), hex);
+                                    let hex: String = body
+                                        .iter()
+                                        .skip(32)
+                                        .take(300)
+                                        .map(|b| format!("{:02x}", b))
+                                        .collect();
+                                    debug!(
+                                        "{} : mouvement avec gestes, drapeaux {:?} ({} octets) {}",
+                                        addr,
+                                        flags,
+                                        body.len(),
+                                        hex
+                                    );
                                 }
                             }
                         }
@@ -9612,9 +15799,15 @@ impl Server {
                         let _t = timings::scope("Mouvement — clic sur un bloc");
                         // Lecture directe, puis recherche du geste par la position du joueur qu'il
                         // contient : avec un outil en main, le début du geste varie.
-                        let player = self.clients.get(&addr).map(|c| c.pos).unwrap_or((0.0, 0.0, 0.0));
+                        let player = self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.pos)
+                            .unwrap_or((0.0, 0.0, 0.0));
                         let close = |u: &bedrock::BlockUse| {
-                            (u.pos.0 as f32 - player.0).abs() < 9.0 && (u.pos.1 as f32 - player.1).abs() < 9.0 && (u.pos.2 as f32 - player.2).abs() < 9.0
+                            (u.pos.0 as f32 - player.0).abs() < 9.0
+                                && (u.pos.1 as f32 - player.1).abs() < 9.0
+                                && (u.pos.2 as f32 - player.2).abs() < 9.0
                         };
                         let block_use = bedrock::read_block_use(&body)
                             .filter(|u| close(u))
@@ -9623,8 +15816,18 @@ impl Server {
                             if let Some(c) = self.clients.get_mut(&addr) {
                                 if block_use.is_none() && c.unread_logged < 8 {
                                     c.unread_logged += 1;
-                                    let hex: String = body.iter().take(400).map(|b| format!("{:02x}", b)).collect();
-                                    info!("{} : interaction reçue, lue comme {:?} ({} octets) {}", addr, block_use, body.len(), hex);
+                                    let hex: String = body
+                                        .iter()
+                                        .take(400)
+                                        .map(|b| format!("{:02x}", b))
+                                        .collect();
+                                    debug!(
+                                        "{} : interaction reçue, lue comme {:?} ({} octets) {}",
+                                        addr,
+                                        block_use,
+                                        body.len(),
+                                        hex
+                                    );
                                 }
                             }
                         }
@@ -9634,9 +15837,24 @@ impl Server {
                     }
                 }
                 (Stage::InGame, bedrock::ID_TEXT) => self.on_chat(&addr, &body),
+                // LecternUpdate : une page tournée sur un lutrin
+                (Stage::InGame, 125) => self.on_lectern_update(&addr, &body),
+                // PositionTrackingDBClientRequest : où mène une boussole de magnétite
+                (Stage::InGame, 154) => self.on_tracking_request(&addr, &body),
+                (Stage::InGame, books::ID_BOOK_EDIT) => self.on_book_edit(&addr, &body),
+                (Stage::InGame, maps::ID_MAP_REQUEST) => self.on_map_request(&addr, &body),
+                // PlayerToggleCrafterSlotRequest
+                (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
+                (Stage::InGame, command_blocks::ID_COMMAND_BLOCK_UPDATE) => {
+                    self.on_command_block_update(&addr, &body)
+                }
+                (Stage::InGame, pick::ID_BLOCK_PICK_REQUEST) => self.on_block_pick(&addr, &body),
                 (Stage::InGame, bedrock::ID_MOB_EQUIPMENT) => {
-                    if let (Some(slot), Some(c)) = (bedrock::read_selected_slot(&body), self.clients.get_mut(&addr)) {
+                    if let (Some(slot), Some(c)) = (
+                        bedrock::read_selected_slot(&body),
+                        self.clients.get_mut(&addr),
+                    ) {
                         // (changer d'objet abandonne le repas en cours)
                         if c.inv.selected != slot {
                             c.eating = None;
@@ -9650,7 +15868,9 @@ impl Server {
                     // au plus quatre fois par seconde
                     let now = self.tick;
                     let relayed = match self.clients.get_mut(&addr) {
-                        Some(c) if !self.animate_refused && now.saturating_sub(c.last_swing) >= 5 => {
+                        Some(c)
+                            if !self.animate_refused && now.saturating_sub(c.last_swing) >= 5 =>
+                        {
                             c.last_swing = now;
                             // (la fin du paquet sert de modèle pour l'animation du réveil)
                             if let Some(tail) = bedrock::animate_tail(&body) {
@@ -9661,7 +15881,12 @@ impl Server {
                         _ => None,
                     };
                     if let Some((id, packet)) = relayed {
-                        let viewers: Vec<SocketAddr> = self.clients.iter().filter(|(a, c)| **a != addr && c.visible.contains(&id)).map(|(a, _)| *a).collect();
+                        let viewers: Vec<SocketAddr> = self
+                            .clients
+                            .iter()
+                            .filter(|(a, c)| **a != addr && c.visible.contains(&id))
+                            .map(|(a, _)| *a)
+                            .collect();
                         for viewer in viewers {
                             self.send(&viewer, bedrock::ID_ANIMATE, &packet);
                         }
@@ -9675,30 +15900,61 @@ impl Server {
                         self.dismount(&addr);
                     }
                 }
-                (Stage::InGame, bedrock::ID_MOVE_ACTOR_ABSOLUTE) => self.on_rider_move(&addr, &body),
+                (Stage::InGame, bedrock::ID_MOVE_ACTOR_ABSOLUTE) => {
+                    self.on_rider_move(&addr, &body)
+                }
                 (Stage::InGame, bedrock::ID_BLOCK_ACTOR_DATA) => self.on_sign_text(&addr, &body),
-                (Stage::InGame, bedrock::ID_CONTAINER_CLOSE) => self.on_close_container(&addr, &body),
+                (Stage::InGame, bedrock::ID_CONTAINER_CLOSE) => {
+                    self.on_close_container(&addr, &body)
+                }
                 (Stage::InGame, forms::ID_FORM_RESPONSE) => self.on_form_response(&addr, &body),
-                (Stage::InGame, bedrock::ID_ITEM_STACK_REQUEST) => self.on_stack_request(&addr, &body),
-                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) if bedrock::read_attack(&body).is_some() => {
+                (Stage::InGame, bedrock::ID_ITEM_STACK_REQUEST) => {
+                    self.on_stack_request(&addr, &body)
+                }
+                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION)
+                    if bedrock::read_attack(&body).is_some() =>
+                {
                     // Coup porté à un autre joueur
                     if let Some((target, action)) = bedrock::read_attack(&body) {
                         // Un PNJ cliqué ou frappé : aux plugins d'en faire quelque chose
-                        if let Some(npc) = self.npcs.values().find(|n| n.id as u64 == target).map(|n| n.name.clone()) {
-                            let how = if bedrock::is_attack(action) { "attack" } else { "interact" };
-                            self.fire("NpcInteractEvent", vec![("player", self.name_json(&addr)), ("npc", Json::Str(npc)), ("action", Json::Str(how.to_string()))]);
+                        if let Some(npc) = self
+                            .npcs
+                            .values()
+                            .find(|n| n.id as u64 == target)
+                            .map(|n| n.name.clone())
+                        {
+                            let how = if bedrock::is_attack(action) {
+                                "attack"
+                            } else {
+                                "interact"
+                            };
+                            self.fire(
+                                "NpcInteractEvent",
+                                vec![
+                                    ("player", self.name_json(&addr)),
+                                    ("npc", Json::Str(npc)),
+                                    ("action", Json::Str(how.to_string())),
+                                ],
+                            );
                         } else if bedrock::is_attack(action) {
                             self.on_attack(&addr, target);
                         } else if action == 0 {
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
-                            if !self.knot_clicked(target as i64) && !self.mount_boat(&addr, target as i64) {
+                            if !self.knot_clicked(target as i64)
+                                && !self.mount_boat(&addr, target as i64)
+                                && !self.open_cart(&addr, target as i64)
+                                && !self.mount_cart(&addr, target as i64)
+                                && !self.use_stand(&addr, target as i64)
+                            {
                                 self.interact_mob(&addr, target as i64);
                             }
                         }
                     }
                 }
-                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) if bedrock::read_world_drop(&body).is_some() => {
+                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION)
+                    if bedrock::read_world_drop(&body).is_some() =>
+                {
                     // Objet jeté avec la touche « lâcher » (Q)
                     if let Some(d) = bedrock::read_world_drop(&body) {
                         self.on_key_drop(&addr, d);
@@ -9708,12 +15964,23 @@ impl Server {
                 // attendre qu'elle s'éteigne d'elle-même
                 (Stage::InGame, bedrock::ID_DISCONNECT) => self.net_close(&addr, Duration::ZERO),
                 (Stage::InGame, bedrock::ID_ACTOR_EVENT) => self.relay_eating(&addr, &body),
-                (Stage::InGame, bedrock::ID_LEVEL_SOUND_EVENT) => self.relay_hit_sound(&addr, &body),
+                (Stage::InGame, bedrock::ID_LEVEL_SOUND_EVENT) => {
+                    self.relay_hit_sound(&addr, &body)
+                }
                 (Stage::InGame, bedrock::ID_PLAYER_ACTION) => {
                     match bedrock::read_player_action(&body) {
                         Some((_, bedrock::ACTION_RESPAWN)) => self.respawn(&addr),
                         Some((_, bedrock::ACTION_STOP_SLEEPING)) => self.wake(&addr),
                         _ => {}
+                    }
+                }
+                (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
+                    // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
+                    if let Some(pos) = bedrock::read_item_frame_drop(&body) {
+                        // (un cadre garni par un joueur, sinon celui d'un navire de l'End)
+                        if !self.knock_item_frame(&addr, pos) {
+                            self.take_from_frame(&addr, pos);
+                        }
                     }
                 }
                 (Stage::InGame, bedrock::ID_RESPAWN) => {
@@ -9722,7 +15989,9 @@ impl Server {
                         self.respawn(&addr);
                     }
                 }
-                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) if bedrock::read_item_gesture(&body).is_some() => {
+                (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION)
+                    if bedrock::read_item_gesture(&body).is_some() =>
+                {
                     // Geste fait avec l'objet tenu, sans viser de bloc
                     match bedrock::read_item_gesture(&body) {
                         Some(bedrock::ItemGesture::ClickAir) => {
@@ -9737,6 +16006,11 @@ impl Server {
                                 // (la canne lance son bouchon, ou le relève)
                             } else if self.throw_potion(&addr) || self.throw_item(&addr) {
                                 // (la potion, la fiole d'expérience ou la charge de vent est partie)
+                            } else if self.use_rocket(&addr)
+                                || self.use_empty_map(&addr)
+                                || self.use_bundle(&addr)
+                            {
+                                // (fusée en plein vol plané : le joueur est poussé)
                             } else if self.use_held_long(&addr) {
                                 // (longue-vue portée à l'œil, corne de chèvre qui sonne)
                             } else if self.draw_bow(&addr) {
@@ -9756,40 +16030,72 @@ impl Server {
                 }
                 (Stage::InGame, bedrock::ID_INVENTORY_TRANSACTION) => {
                     // Une transaction par bloc posé, y compris quand le clic droit reste appuyé
-                    let player = self.clients.get(&addr).map(|c| c.pos).unwrap_or((0.0, 0.0, 0.0));
+                    let player = self
+                        .clients
+                        .get(&addr)
+                        .map(|c| c.pos)
+                        .unwrap_or((0.0, 0.0, 0.0));
                     // La lecture directe peut se tromper quand la transaction commence par des
                     // objets (seau rempli ou vidé…) : un bloc hors de portée du joueur est
                     // écarté au profit de la lecture de secours, qui se cale sur sa position.
                     let in_reach = |u: &bedrock::BlockUse| {
                         let (x, y, z) = u.pos;
-                        u.action == 1 || ((x as f32 - player.0).abs() < 9.0 && (y as f32 - player.1).abs() < 9.0 && (z as f32 - player.2).abs() < 9.0)
+                        u.action == 1
+                            || ((x as f32 - player.0).abs() < 9.0
+                                && (y as f32 - player.1).abs() < 9.0
+                                && (z as f32 - player.2).abs() < 9.0)
                     };
-                    let block_use = bedrock::read_use_item(&body).filter(|u| in_reach(u)).or_else(|| bedrock::read_use_item_scan(&body, player));
+                    let block_use = bedrock::read_use_item(&body)
+                        .filter(|u| in_reach(u))
+                        .or_else(|| bedrock::read_use_item_scan(&body, player));
                     if self.cfg.debug {
                         if let Some(c) = self.clients.get_mut(&addr) {
                             // Les transactions longues (avec des objets) sont les plus instructives
                             if body.len() > 60 && c.interactions_logged < 40 {
                                 c.interactions_logged += 1;
-                                let hex: String = body.iter().take(260).map(|b| format!("{:02x}", b)).collect();
-                                info!("{} : transaction reçue, lue comme {:?} ({} octets) {}", addr, block_use, body.len(), hex);
+                                let hex: String = body
+                                    .iter()
+                                    .take(260)
+                                    .map(|b| format!("{:02x}", b))
+                                    .collect();
+                                debug!(
+                                    "{} : transaction reçue, lue comme {:?} ({} octets) {}",
+                                    addr,
+                                    block_use,
+                                    body.len(),
+                                    hex
+                                );
                             }
                         }
                     }
                     if let Some(u) = block_use {
                         if u.action == 0 {
                             self.brush_block(&addr);
+                            self.brush_at(&addr, u.pos);
                             // Herbe cliquée : comme dans le jeu, le bloc posé la remplace (au
                             // lieu de se mettre devant, où le jeu ne l'attend pas : il
                             // dessinait alors un second bloc que lui seul voyait)
                             let clicked = self.world.get(u.pos.0, u.pos.1, u.pos.2);
-                            let over_grass = clicked != self.world.air && !self.replaceable(clicked) && self.placeable_over(clicked);
-                            let target = if over_grass { Some(u.pos) } else { bedrock::place_target(u.pos, u.face) };
-                            if !self.block_event("block_click", &addr, u.pos) || self.interact_cancelled(&addr, u.pos) {
+                            let over_grass = clicked != self.world.air
+                                && !self.replaceable(clicked)
+                                && self.placeable_over(clicked);
+                            let target = if over_grass {
+                                Some(u.pos)
+                            } else {
+                                bedrock::place_target(u.pos, u.face)
+                            };
+                            if !self.block_event("block_click", &addr, u.pos)
+                                || self.interact_cancelled(&addr, u.pos)
+                            {
                                 // Refusé par un plugin : le joueur retrouve son inventaire et le bloc d'origine
                                 self.send_inventory(&addr);
                                 if let Some((x, y, z)) = target {
                                     let current = self.world.get(x, y, z);
-                                    self.send(&addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(x, y, z, current));
+                                    self.send(
+                                        &addr,
+                                        bedrock::ID_UPDATE_BLOCK,
+                                        &bedrock::update_block(x, y, z, current),
+                                    );
                                 }
                             } else if self.on_interact(&addr, u.pos) {
                                 let now = self.tick;
@@ -9805,28 +16111,52 @@ impl Server {
                                 // lui retire : le serveur n'a rien posé
                                 if let (Some(target), true) = (target, holds_block) {
                                     let current = self.world.get(target.0, target.1, target.2);
-                                    self.send(&addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(target.0, target.1, target.2, current));
+                                    self.send(
+                                        &addr,
+                                        bedrock::ID_UPDATE_BLOCK,
+                                        &bedrock::update_block(
+                                            target.0, target.1, target.2, current,
+                                        ),
+                                    );
                                     if first {
                                         self.send_inventory(&addr);
                                     }
                                 }
+                            } else if self.place_stand(&addr, u.pos, u.face)
+                                || self.hang_painting(&addr, u.pos, u.face)
+                                || self.launch_rocket(&addr, u.pos, u.face)
+                            {
+                                // Porte-armure ou tableau : une entité, pas un bloc
                             } else if let Some(target) = target {
                                 // Le jeu répète le clic à chaque tick tant que le bouton est tenu.
                                 // Juste après avoir ouvert une porte, le clic suivant traverse
                                 // l'ouverture et viserait un autre bloc : comme dans le jeu, on
                                 // ne pose rien pendant un court instant après une interaction.
-                                let just_interacted = self.clients.get(&addr).map(|c| self.tick.saturating_sub(c.last_interact) < 6).unwrap_or(false);
+                                let just_interacted = self
+                                    .clients
+                                    .get(&addr)
+                                    .map(|c| self.tick.saturating_sub(c.last_interact) < 6)
+                                    .unwrap_or(false);
                                 if just_interacted {
                                     // Le jeu a déjà dessiné le bloc de son côté : on le lui retire
                                     self.send_inventory(&addr);
                                     let current = self.world.get(target.0, target.1, target.2);
-                                    self.send(&addr, bedrock::ID_UPDATE_BLOCK, &bedrock::update_block(target.0, target.1, target.2, current));
+                                    self.send(
+                                        &addr,
+                                        bedrock::ID_UPDATE_BLOCK,
+                                        &bedrock::update_block(
+                                            target.0, target.1, target.2, current,
+                                        ),
+                                    );
                                 } else {
                                     if !self.grow_patch(&addr, u.pos) {
                                         let before = self.world.get(target.0, target.1, target.2);
                                         self.on_place(&addr, target, u.face, u.click);
                                         // (plante de deux blocs remplacée : son autre moitié part avec elle)
-                                        if over_grass && self.world.get(target.0, target.1, target.2) != before {
+                                        if over_grass
+                                            && self.world.get(target.0, target.1, target.2)
+                                                != before
+                                        {
                                             self.clear_other_half_of(target, before);
                                         }
                                     }
@@ -9855,36 +16185,70 @@ impl Server {
                     }
                     // Chargement (ou initialisation) du joueur, puis les plugins ont la main
                     self.load_player(&addr);
-                    let fresh = self.clients.get(&addr).map(|c| c.first_visit).unwrap_or(false);
+                    let fresh = self
+                        .clients
+                        .get(&addr)
+                        .map(|c| c.first_visit)
+                        .unwrap_or(false);
                     self.emit("load", &[LVal::Player(name.clone()), LVal::Bool(fresh)]);
                     self.send_attributes(&addr, true);
                     // Les effets qu'il avait en partant reprennent où ils en étaient
-                    let kept: Vec<i32> = self.clients.get_mut(&addr).and_then(|c| c.data.as_mut()).map(|d| std::mem::take(&mut d.effects)).unwrap_or_default();
+                    let kept: Vec<i32> = self
+                        .clients
+                        .get_mut(&addr)
+                        .and_then(|c| c.data.as_mut())
+                        .map(|d| std::mem::take(&mut d.effects))
+                        .unwrap_or_default();
                     // (un instant plus tard : son jeu n'affiche pas un effet reçu pendant qu'il charge ;
                     // sa vie et sa faim lui sont redonnées au même moment, pour la même raison)
-                    let selected = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.selected.min(8)).unwrap_or(0);
+                    let selected = self
+                        .clients
+                        .get(&addr)
+                        .and_then(|c| c.data.as_ref())
+                        .map(|d| d.selected.min(8))
+                        .unwrap_or(0);
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.returning = kept;
                         c.resync_at = self.tick + 40;
                         // Il retrouve en main la case qu'il avait en partant
                         c.inv.selected = selected as _;
                     }
-                    self.send(&addr, bedrock::ID_PLAYER_HOTBAR, &bedrock::player_hotbar(selected as u32));
+                    self.send(
+                        &addr,
+                        bedrock::ID_PLAYER_HOTBAR,
+                        &bedrock::player_hotbar(selected as u32),
+                    );
                     self.show_held(&addr);
-                    if self.clients.get(&addr).map(|c| c.inv_touched).unwrap_or(false) {
+                    if self
+                        .clients
+                        .get(&addr)
+                        .map(|c| c.inv_touched)
+                        .unwrap_or(false)
+                    {
                         self.send_inventory(&addr);
                     }
-                    let shown = self.clients.get(&addr).and_then(|c| c.data.as_ref()).map(|d| d.display_name.clone()).unwrap_or_else(|| name.clone());
+                    let shown = self
+                        .clients
+                        .get(&addr)
+                        .and_then(|c| c.data.as_ref())
+                        .map(|d| d.display_name.clone())
+                        .unwrap_or_else(|| name.clone());
                     info!("{} a rejoint la partie", name);
                     let default = crate::lang::tr("", "player.joined", &[shown.as_str()]);
                     let mut message = default.clone();
-                    let out = self.fire("PlayerJoinEvent", vec![("player", Json::Str(name.clone())), ("joinMessage", Json::Str(message.clone()))]);
+                    let out = self.fire(
+                        "PlayerJoinEvent",
+                        vec![
+                            ("player", Json::Str(name.clone())),
+                            ("joinMessage", Json::Str(message.clone())),
+                        ],
+                    );
                     if let Some(m) = text_of(&out, "joinMessage", 512) {
                         message = m;
                     }
                     // (inchangé par un plugin : chacun le lit dans sa langue)
                     if message == default {
-                        self.broadcast_tr("player.joined", &[shown.clone()]);
+                        self.broadcast_tr("player.joined", std::slice::from_ref(&shown));
                     } else if !message.is_empty() {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
@@ -9900,17 +16264,24 @@ impl Server {
         match ev {
             NetEvent::Connected(addr) => {
                 if self.cfg.debug {
-                    info!("{} : connexion réseau établie", addr);
+                    debug!("{} : connexion réseau établie", addr);
                 }
                 // Transport de test : la limite de connexions par adresse s'y applique aussi
                 // (NetherNet l'applique dès la demande d'entrée)
                 let nether = self.nether.as_ref().map(|n| n.has(&addr)).unwrap_or(false);
-                if !nether && self.clients.keys().filter(|a| a.ip() == addr.ip()).count() >= self.cfg.max_per_ip {
-                    self.local.abort(&addr, "trop de connexions depuis cette adresse");
+                if !nether
+                    && self.clients.keys().filter(|a| a.ip() == addr.ip()).count()
+                        >= self.cfg.max_per_ip
+                {
+                    self.local
+                        .abort(&addr, "trop de connexions depuis cette adresse");
                     return;
                 }
-                self.clients
-                    .insert(addr, Client {
+                self.clients.insert(
+                    addr,
+                    Client {
+                        plugin_inv: std::sync::Mutex::new(None),
+                        plugin_open: None,
                         stage: Stage::Handshake,
                         compression: false,
                         name: None,
@@ -9990,6 +16361,9 @@ impl Server {
                         enchant_next: 0,
                         using_until: 0,
                         horn_at: 0,
+                        gliding: false,
+                        rocket_until: 0,
+                        vel: (0.0, 0.0, 0.0),
                         speed_managed: false,
                         told_off_at: 0,
                         rested_at: self.world_time(),
@@ -10018,6 +16392,7 @@ impl Server {
                         eating: None,
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),
+                        pistons_seen: HashSet::new(),
                         pairs_seen: HashSet::new(),
                         pairs_stale: HashSet::new(),
                         sleeping: None,
@@ -10046,7 +16421,15 @@ impl Server {
                         data: None,
                         first_visit: false,
                         reported_error: false,
-                    });
+                        violations_logged: 0,
+                        pack_chunks: 0,
+                        cps_window: (0, 0),
+                        slide_until: 0,
+                        recent_targets: [(u64::MAX, 0); 4],
+                        combat_flags: [0; 4],
+                        cheat_told: [0; 6],
+                    },
+                );
                 self.next_id += 1;
                 self.emit("connect", &[LVal::Str(addr.ip().to_string())]);
             }
@@ -10057,7 +16440,12 @@ impl Server {
                 self.forget_forms(&addr);
                 if let Some(c) = self.clients.remove(&addr) {
                     if c.joined {
-                        *self.leaves.entry(fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)")).or_insert(0) += 1;
+                        *self
+                            .leaves
+                            .entry(
+                                fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)"),
+                            )
+                            .or_insert(0) += 1;
                     }
                     // En selle : la monture est libérée
                     if let Some(mob) = c.riding {
@@ -10075,10 +16463,17 @@ impl Server {
                     {
                         warn!(
                             "{} : le jeu s'est déconnecté après {} mouvements — expérience {} ({})",
-                            addr, c.inputs, self.experiment, experiment_name(self.experiment)
+                            addr,
+                            c.inputs,
+                            self.experiment,
+                            experiment_name(self.experiment)
                         );
                         self.experiment = (self.experiment + 1) % EXPERIMENTS;
-                        warn!("Prochaine connexion : expérience {} ({}).", self.experiment, experiment_name(self.experiment));
+                        warn!(
+                            "Prochaine connexion : expérience {} ({}).",
+                            self.experiment,
+                            experiment_name(self.experiment)
+                        );
                     }
                     // Sur un serveur public, des inconnus sondent le port sans arrêt : seuls les
                     // joueurs identifiés sont signalés hors mise au point
@@ -10092,7 +16487,7 @@ impl Server {
                             Stage::InGame => "en jeu",
                             Stage::Done => "après un refus du serveur",
                         };
-                        info!(
+                        debug!(
                             "{} ({}) : connexion terminée {}",
                             c.name.as_deref().unwrap_or("client non identifié"),
                             addr,
@@ -10109,20 +16504,34 @@ impl Server {
                     }
                     if let (true, Some(n)) = (c.joined, &c.name) {
                         self.store_player(&c);
-                        let shown = c.data.as_ref().map(|d| d.display_name.clone()).unwrap_or_else(|| n.clone());
+                        let shown = c
+                            .data
+                            .as_ref()
+                            .map(|d| d.display_name.clone())
+                            .unwrap_or_else(|| n.clone());
                         info!("{} a quitté la partie", n);
+                        // (ce qu'il cachait, et le fait d'être caché, ne survivent pas à son départ)
+                        let key = n.to_lowercase();
+                        self.hidden_from.remove(&key);
+                        self.vanished.remove(&key);
                         let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
                         let mut message = default.clone();
-                        let reason = fault.map(|f| f.to_string()).unwrap_or_else(|| "Déconnexion".into());
+                        let reason = fault
+                            .map(|f| f.to_string())
+                            .unwrap_or_else(|| "Déconnexion".into());
                         let out = self.fire(
                             "PlayerQuitEvent",
-                            vec![("player", Json::Str(n.clone())), ("quitMessage", Json::Str(message.clone())), ("quitReason", Json::Str(reason))],
+                            vec![
+                                ("player", Json::Str(n.clone())),
+                                ("quitMessage", Json::Str(message.clone())),
+                                ("quitReason", Json::Str(reason)),
+                            ],
                         );
                         if let Some(m) = text_of(&out, "quitMessage", 512) {
                             message = m;
                         }
                         if message == default {
-                            self.broadcast_tr("player.left", &[shown.clone()]);
+                            self.broadcast_tr("player.left", std::slice::from_ref(&shown));
                         } else if !message.is_empty() {
                             self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                         }
@@ -10137,7 +16546,13 @@ impl Server {
 
     /// Commande de la console (ou d'un plugin).
     pub fn command(&mut self, line: &str) {
-        let out = self.fire("ServerCommandEvent", vec![("command", Json::Str(line.trim().trim_start_matches('/').to_string()))]);
+        let out = self.fire(
+            "ServerCommandEvent",
+            vec![(
+                "command",
+                Json::Str(line.trim().trim_start_matches('/').to_string()),
+            )],
+        );
         if cancelled(&out) {
             return;
         }
@@ -10212,6 +16627,7 @@ impl Server {
                 info!("{}/{} joueur(s) : {}", p.len(), self.cfg.max_players, p.join(", "));
             }
             "status" | "tps" => self.run_vanilla(None, "status", &[]),
+            "backup" => self.backup_command(),
             "apitoken" => {
                 // Renouvelle les deux jetons de l'API : les anciens ne valent plus rien aussitôt
                 if args.first().copied() != Some("reset") {
@@ -10279,6 +16695,12 @@ impl Server {
                 crate::item::custom::clear();
                 let blocks: Vec<String> = crate::block::custom::all().into_iter().map(|(b, _)| b.name).collect();
                 crate::block::custom::clear();
+                crate::block::custom::clear_behaviours();
+                crate::data::plugin_recipes::clear();
+                mobs::plugin_trades::clear_all();
+                crate::world::structures::plugin_loot::clear_all();
+                crate::item::trim::plugin::clear_all();
+                crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
                     let data = Arc::make_mut(data);
@@ -10300,8 +16722,8 @@ impl Server {
                 // Même contenu que /version en jeu, puis le détail des protocoles
                 self.run_vanilla(None, "version", &[]);
                 info!("Version annoncée aux jeux : Bedrock {}", self.cfg.game_version);
-                for (p, n) in crate::versions::KNOWN {
-                    if *p >= self.cfg.min_protocol && *p <= self.cfg.max_protocol {
+                for (p, n) in crate::versions::all() {
+                    if p >= self.cfg.min_protocol && p <= self.cfg.max_protocol {
                         info!("  {} = Bedrock {}", p, n);
                     }
                 }
@@ -10348,7 +16770,13 @@ impl Server {
             return;
         }
         let c = &self.cfg;
-        match NetherNet::bind(&c.ip, c.nethernet_udp_port, &c.public_ip, &c.identity_domain, c.identity_cpk_jwk) {
+        match NetherNet::bind(
+            &c.ip,
+            c.nethernet_udp_port,
+            &c.public_ip,
+            &c.identity_domain,
+            c.identity_cpk_jwk,
+        ) {
             Ok(mut n) => {
                 n.max_peers = c.max_players as usize + 32;
                 n.debug = c.debug;
@@ -10358,12 +16786,67 @@ impl Server {
                     n.key_fingerprint()
                 );
                 // La liaison WebRTC tourne sur son propre fil (voir nethernet_thread)
-                self.nether = Some(crate::network::nethernet_thread::NetherNetHandle::start(n, crate::config::nethernet_threads_for(c.nethernet_threads, c.max_players as usize, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2))));
+                self.nether = Some(crate::network::nethernet_thread::NetherNetHandle::start(
+                    n,
+                    crate::config::nethernet_threads_for(
+                        c.nethernet_threads,
+                        c.max_players as usize,
+                        std::thread::available_parallelism()
+                            .map(|n| n.get())
+                            .unwrap_or(2),
+                    ),
+                ));
             }
             Err(e) => {
                 error!("Transport NetherNet indisponible : {}", e);
                 self.start_failed = true;
             }
+        }
+    }
+
+    /// Emballe et compresse une fois pour toutes, sur un fil à part, chaque morceau de chaque
+    /// pack de ressources : la boucle principale n'a plus qu'à les copier quand un joueur les
+    /// télécharge (et ils ne chassent plus les gros paquets du cache des envois).
+    fn prepare_pack_batches(&mut self) {
+        self.pack_batches = Arc::new(std::sync::OnceLock::new());
+        if self.packs.is_empty() {
+            return;
+        }
+        let packs: Vec<(String, Arc<Vec<u8>>)> = self
+            .packs
+            .iter()
+            .map(|p| (p.wire_id(), p.data.clone()))
+            .collect();
+        let target = self.pack_batches.clone();
+        let spawned = std::thread::Builder::new()
+            .name("packs".into())
+            .spawn(move || {
+                let batches = packs
+                    .iter()
+                    .map(|(id, data)| {
+                        data.chunks(crate::utils::packs::CHUNK_SIZE)
+                            .enumerate()
+                            .map(|(i, part)| {
+                                let body = bedrock::resource_pack_chunk_data(
+                                    id,
+                                    i as u32,
+                                    (i * crate::utils::packs::CHUNK_SIZE) as u64,
+                                    part,
+                                );
+                                bedrock::encode_packet_with(
+                                    bedrock::ID_RESOURCE_PACK_CHUNK_DATA,
+                                    &body,
+                                    true,
+                                    crate::utils::deflate::Level::Best,
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let _ = target.set(batches);
+            });
+        if spawned.is_err() {
+            warn!("Packs de ressources : préparation en arrière-plan impossible, ils seront compressés à la demande");
         }
     }
 
@@ -10418,25 +16901,56 @@ impl Server {
             Some(c) => c.id,
             None => return,
         };
-        let mode = self.clients.get(addr).map(|c| c.mode).unwrap_or(GameMode::Survival);
+        let mode = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode)
+            .unwrap_or(GameMode::Survival);
         let op = self.ops.is_op(&self.name_at(addr));
         // `None` : paquet relevé auprès du serveur officiel, envoyé déjà compressé
         let list: Vec<(u32, Option<Vec<u8>>)> = vec![
-            (bedrock::ID_UPDATE_ATTRIBUTES, Some(bedrock::update_attributes(id as u64))),
-            (bedrock::ID_UPDATE_ABILITIES, Some(bedrock::update_abilities(id, mode, op))),
-            (bedrock::ID_SET_ACTOR_DATA, Some(bedrock::set_actor_data_player(id as u64))),
-            (bedrock::ID_SET_TIME, Some(bedrock::set_time(self.world_time() as i32))),
-            (bedrock::ID_CREATIVE_CONTENT, match self.creative_with_plugin_items(addr) {
-                Some(menu) => Some(menu),
-                None if self.has_captured(addr, bedrock::ID_CREATIVE_CONTENT) => None,
-                None => Some(bedrock::creative_content_empty()),
-            }),
-            (bedrock::ID_INVENTORY_CONTENT, Some(bedrock::inventory_content_empty(0, 36, features))),
+            (
+                bedrock::ID_UPDATE_ATTRIBUTES,
+                Some(bedrock::update_attributes(id as u64)),
+            ),
+            (
+                bedrock::ID_UPDATE_ABILITIES,
+                Some(bedrock::update_abilities(id, mode, op)),
+            ),
+            (
+                bedrock::ID_SET_ACTOR_DATA,
+                Some(bedrock::set_actor_data_player(id as u64)),
+            ),
+            (
+                bedrock::ID_SET_TIME,
+                Some(bedrock::set_time(self.world_time() as i32)),
+            ),
+            (
+                bedrock::ID_CREATIVE_CONTENT,
+                match self.creative_with_plugin_items(addr) {
+                    Some(menu) => Some(menu),
+                    None if self.has_captured(addr, bedrock::ID_CREATIVE_CONTENT) => None,
+                    None => Some(bedrock::creative_content_empty()),
+                },
+            ),
+            (
+                bedrock::ID_INVENTORY_CONTENT,
+                Some(bedrock::inventory_content_empty(0, 36, features)),
+            ),
             (bedrock::ID_PLAYER_HOTBAR, Some(bedrock::player_hotbar(0))),
-            (bedrock::ID_SET_PLAYER_GAME_TYPE, Some(bedrock::set_time(mode.bedrock_id()))),
-            (bedrock::ID_SET_DIFFICULTY, Some(vec![1])),
+            (
+                bedrock::ID_SET_PLAYER_GAME_TYPE,
+                Some(bedrock::set_time(mode.bedrock_id())),
+            ),
+            (
+                bedrock::ID_SET_DIFFICULTY,
+                Some(bedrock::set_difficulty(self.cfg.difficulty.id())),
+            ),
             (bedrock::ID_SET_COMMANDS_ENABLED, Some(vec![1])),
-            (bedrock::ID_UPDATE_ADVENTURE_SETTINGS, Some(bedrock::update_adventure_settings())),
+            (
+                bedrock::ID_UPDATE_ADVENTURE_SETTINGS,
+                Some(bedrock::update_adventure_settings()),
+            ),
             (bedrock::ID_GAME_RULES_CHANGED, Some(vec![0])),
         ];
         let mut list = list;
@@ -10444,20 +16958,42 @@ impl Server {
         // (avec, à la suite, les créatures des plugins : le jeu ne laisse taper dans
         // `/summon` que les noms de cette liste)
         let own = crate::entity::custom::declared();
-        let extended = if own.is_empty() { None } else { self.captured(addr, bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS).and_then(|body| bedrock::actor_identifiers_append(&body, &own)) };
+        let extended = if own.is_empty() {
+            None
+        } else {
+            self.captured(addr, bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS)
+                .and_then(|body| bedrock::actor_identifiers_append(&body, &own))
+        };
         if let Some(ids) = extended {
             list.push((bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS, Some(ids)));
         } else if self.has_captured(addr, bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS) {
             list.push((bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS, None));
-        } else if let (Some(ids), 2) = (self.data.as_ref().and_then(|d| d.entity_identifiers.clone()), self.items_level) {
+        } else if let (Some(ids), 2) = (
+            self.data
+                .as_ref()
+                .and_then(|d| d.entity_identifiers.clone()),
+            self.items_level,
+        ) {
             list.push((bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS, Some(ids)));
         }
         // Propriété « état » du tatou : sans elle, le jeu le dessine toujours enroulé
-        list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(bedrock::actor_property_armadillo())));
-        // Recettes et ornements d'armure, tels que le serveur officiel les envoie
+        list.push((
+            bedrock::ID_SYNC_ACTOR_PROPERTY,
+            Some(bedrock::actor_property_armadillo()),
+        ));
+        // (et celles du grinceur et du golem de cuivre)
+        for body in bedrock::actor_properties_more() {
+            list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
+        }
+        // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
+        // motifs et matières ajoutés par les plugins)
         for id in [52u32, 302] {
             if self.has_captured(addr, id) {
-                list.push((id, None));
+                let extended = (id == 302)
+                    .then(|| self.captured(addr, id))
+                    .flatten()
+                    .and_then(|b| crate::item::trim::plugin::extend_trim_data(&b));
+                list.push((id, extended));
             }
         }
         for (packet, body) in list {
@@ -10483,7 +17019,10 @@ impl Server {
             let _ = std::fs::write("logs/last-offer.sdp", &req.body);
         }
         if self.nether.is_none() {
-            info!("{} : demande de connexion NetherNet refusée (transport indisponible)", req.addr);
+            info!(
+                "{} : demande de connexion NetherNet refusée (transport indisponible)",
+                req.addr
+            );
             return req.respond(503, "text/plain", b"NetherNet transport not available");
         }
         // Joueurs simulés (local-bots dans basalt.yml) : ils arrivent tous de cette machine, sans compte
@@ -10493,11 +17032,19 @@ impl Server {
         // Limite de connexions par adresse
         // (les joueurs simulés entrés avec la clé ne comptent pas : lancés depuis la machine
         // du propriétaire, ils lui fermaient la porte de son propre serveur — « monde plein »)
-        let same_ip = self.clients.keys().filter(|a| a.ip() == req.addr.ip() && !self.bot_sessions.contains_key(a)).count();
+        let same_ip = self
+            .clients
+            .keys()
+            .filter(|a| a.ip() == req.addr.ip() && !self.bot_sessions.contains_key(a))
+            .count();
         if same_ip >= self.cfg.max_per_ip && !local_bots {
             // (dit dans le journal : le jeu, lui, n'affiche que « monde plein »)
             let now = Instant::now();
-            if self.join_refused_at.map(|at| now.duration_since(at) >= Duration::from_secs(10)).unwrap_or(true) {
+            if self
+                .join_refused_at
+                .map(|at| now.duration_since(at) >= Duration::from_secs(10))
+                .unwrap_or(true)
+            {
                 self.join_refused_at = Some(now);
                 warn!("{} : déjà {} connexions depuis cette adresse (max-connections-per-ip), demande refusée", req.addr.ip(), same_ip);
             }
@@ -10506,12 +17053,26 @@ impl Server {
         // Et de demandes par adresse : sans cela, une seule machine remplissait la file des
         // liaisons en préparation et fermait la porte à tout le monde. Jugé avant de vérifier
         // l'identité, qui coûte du calcul.
-        if !local_bots && !join_allowed(&mut self.join_recent, req.addr.ip(), Instant::now(), self.cfg.max_per_ip * 4) {
+        if !local_bots
+            && !join_allowed(
+                &mut self.join_recent,
+                req.addr.ip(),
+                Instant::now(),
+                self.cfg.max_per_ip * 4,
+            )
+        {
             // (une ligne toutes les 10 secondes au plus : une avalanche ne noie pas le journal)
             let now = Instant::now();
-            if self.join_refused_at.map(|at| now.duration_since(at) >= Duration::from_secs(10)).unwrap_or(true) {
+            if self
+                .join_refused_at
+                .map(|at| now.duration_since(at) >= Duration::from_secs(10))
+                .unwrap_or(true)
+            {
                 self.join_refused_at = Some(now);
-                warn!("{} : trop de demandes de connexion en peu de temps, refusées", req.addr.ip());
+                warn!(
+                    "{} : trop de demandes de connexion en peu de temps, refusées",
+                    req.addr.ip()
+                );
             }
             return req.respond(429, "text/plain", b"too many requests");
         }
@@ -10544,7 +17105,10 @@ impl Server {
             match auth::verify_offer(identity, &sdp_fingerprints(&offer), &keys, now) {
                 Ok(id) => {
                     if self.cfg.debug {
-                        info!("[nethernet] {} : identité de {} vérifiée", req.addr, id.name);
+                        debug!(
+                            "[nethernet] {} : identité de {} vérifiée",
+                            req.addr, id.name
+                        );
                     }
                     cpk = Some(id.cpk);
                 }
@@ -10552,7 +17116,10 @@ impl Server {
                     if let Some(f) = &self.key_fetcher {
                         f.refresh();
                     }
-                    warn!("{} : jeton signé par une clé inconnue, mise à jour des clés demandée", req.addr);
+                    warn!(
+                        "{} : jeton signé par une clé inconnue, mise à jour des clés demandée",
+                        req.addr
+                    );
                     return req.respond(503, "text/plain", b"authentication keys not ready");
                 }
                 Err(e) => {
@@ -10575,7 +17142,9 @@ impl Server {
             // (les sessions restées sans suite sont oubliées après deux minutes)
             let now = Instant::now();
             let clients = &self.clients;
-            self.bot_sessions.retain(|a, at| clients.contains_key(a) || now.duration_since(*at) < Duration::from_secs(120));
+            self.bot_sessions.retain(|a, at| {
+                clients.contains_key(a) || now.duration_since(*at) < Duration::from_secs(120)
+            });
             self.bot_sessions.insert(key, now);
         }
         let result = match self.nether.as_mut() {
@@ -10588,7 +17157,10 @@ impl Server {
                 self.join_waiting.insert(key, req);
             }
             Err((status, why)) => {
-                warn!("{} : demande de connexion NetherNet refusée ({})", req.addr, why);
+                warn!(
+                    "{} : demande de connexion NetherNet refusée ({})",
+                    req.addr, why
+                );
                 req.respond(status, "text/plain", why.as_bytes());
             }
         }
@@ -10596,7 +17168,11 @@ impl Server {
 
     /// Adresse libre pour désigner une nouvelle session (voir `on_join_request`).
     fn free_session_key(&self, asked: SocketAddr) -> SocketAddr {
-        let taken = |s: &Self, a: &SocketAddr| s.client_anywhere(a).is_some() || s.join_waiting.contains_key(a) || s.nether.as_ref().map(|n| n.in_use(a)).unwrap_or(false);
+        let taken = |s: &Self, a: &SocketAddr| {
+            s.client_anywhere(a).is_some()
+                || s.join_waiting.contains_key(a)
+                || s.nether.as_ref().map(|n| n.in_use(a)).unwrap_or(false)
+        };
         if !taken(self, &asked) {
             return asked;
         }
@@ -10623,7 +17199,10 @@ impl Server {
             };
             match result {
                 Ok(answer) => {
-                    info!("{} : demande de connexion NetherNet acceptée, liaison en cours", key);
+                    info!(
+                        "{} : demande de connexion NetherNet acceptée, liaison en cours",
+                        key
+                    );
                     if self.cfg.debug {
                         let _ = std::fs::write("logs/last-answer.sdp", answer.as_bytes());
                     }
@@ -10645,7 +17224,7 @@ impl Server {
         };
         for req in requests {
             if self.cfg.debug {
-                info!(
+                debug!(
                     "[signalisation] {} : {} {}{}{}",
                     req.addr,
                     crate::log::clean(&req.method, 8),
@@ -10661,8 +17240,17 @@ impl Server {
                 let (protocol, version) = match asked {
                     Some(p) if p >= self.cfg.min_protocol && p <= self.cfg.max_protocol => {
                         let v = req.param("version").unwrap_or("");
-                        let sane = !v.is_empty() && v.len() <= 16 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-                        (p, if sane { v.to_string() } else { self.cfg.game_version.clone() })
+                        let sane = !v.is_empty()
+                            && v.len() <= 16
+                            && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+                        (
+                            p,
+                            if sane {
+                                v.to_string()
+                            } else {
+                                self.cfg.game_version.clone()
+                            },
+                        )
                     }
                     _ => (self.cfg.protocol, self.cfg.game_version.clone()),
                 };
@@ -10712,7 +17300,10 @@ impl Server {
         p.window = now;
         p.ticks = 0;
         p.worst_late = Duration::from_millis(0);
-        let quiet = p.warned.map(|w| now.duration_since(w) > Duration::from_secs(30)).unwrap_or(true);
+        let quiet = p
+            .warned
+            .map(|w| now.duration_since(w) > Duration::from_secs(30))
+            .unwrap_or(true);
         if p.last.0 < 18.0 && quiet {
             p.warned = Some(now);
             warn!(
@@ -10739,7 +17330,12 @@ impl Server {
         if compression {
             if let Some(ready) = self.captured_ready.get(&(protocol, id)).cloned() {
                 if self.cfg.debug {
-                    info!("[paquets] -> {} : id {} (relevé, {} octets compressés)", addr, id, ready.len());
+                    debug!(
+                        "[paquets] -> {} : id {} (relevé, {} octets compressés)",
+                        addr,
+                        id,
+                        ready.len()
+                    );
                 }
                 self.net_send(addr, &ready);
                 return true;
@@ -10758,7 +17354,12 @@ impl Server {
     fn has_captured(&self, addr: &SocketAddr, id: u32) -> bool {
         self.items_level == 2
             && !self.refused_captured.contains(&id)
-            && self.clients.get(addr).and_then(|c| self.captured.get(&c.protocol)).map(|m| m.contains_key(&id)).unwrap_or(false)
+            && self
+                .clients
+                .get(addr)
+                .and_then(|c| self.captured.get(&c.protocol))
+                .map(|m| m.contains_key(&id))
+                .unwrap_or(false)
     }
 
     /// Paquet relevé, si le jeu ne l'a pas refusé et que la version du joueur correspond.
@@ -10783,10 +17384,19 @@ impl Server {
             };
             let mut found = HashMap::new();
             for (id, name) in crate::tools::capture::WANTED.iter() {
-                if *id == bedrock::ID_START_GAME || *id == bedrock::ID_AVAILABLE_COMMANDS || *id == bedrock::ID_ADD_PLAYER || *id == 63 || *id == bedrock::ID_ADD_ITEM_ACTOR || *id == 19 || *id == 161 {
+                if *id == bedrock::ID_START_GAME
+                    || *id == bedrock::ID_AVAILABLE_COMMANDS
+                    || *id == bedrock::ID_ADD_PLAYER
+                    || *id == 63
+                    || *id == bedrock::ID_ADD_ITEM_ACTOR
+                    || *id == 19
+                    || *id == 161
+                {
                     continue; // propre au monde du serveur officiel
                 }
-                if let Ok(body) = std::fs::read(entry.path().join("packets").join(format!("{}.bin", name))) {
+                if let Ok(body) =
+                    std::fs::read(entry.path().join("packets").join(format!("{}.bin", name)))
+                {
                     if !body.is_empty() && body.len() < 64 * 1024 * 1024 {
                         found.insert(*id, body);
                     }
@@ -10798,11 +17408,22 @@ impl Server {
                 if self.cfg.network_compression {
                     for (id, body) in &found {
                         if body.len() >= CACHE_FROM {
-                            self.captured_ready.insert((protocol, *id), Arc::new(bedrock::encode_packet_with(*id, body, true, crate::utils::deflate::Level::Best)));
+                            self.captured_ready.insert(
+                                (protocol, *id),
+                                Arc::new(bedrock::encode_packet_with(
+                                    *id,
+                                    body,
+                                    true,
+                                    crate::utils::deflate::Level::Best,
+                                )),
+                            );
                         }
                     }
                 }
                 // Recettes du tailleur de pierre : le jeu ne cite que leur numéro
+                if let Some(packet) = found.get(&52) {
+                    self.crafting_vanilla.insert(protocol, packet.clone());
+                }
                 if let (Some(d), Some(packet)) = (&self.data, found.get(&52)) {
                     let ids = d.recipes.cut_net_ids(packet);
                     if !ids.is_empty() {
@@ -10824,7 +17445,9 @@ impl Server {
             crate::background::DISK.run(move || {
                 let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
                 let tmp = path.with_extension("json.tmp");
-                if let Err(e) = std::fs::write(&tmp, text.as_bytes()).and_then(|_| std::fs::rename(&tmp, &path)) {
+                if let Err(e) =
+                    std::fs::write(&tmp, text.as_bytes()).and_then(|_| std::fs::rename(&tmp, &path))
+                {
                     warn!("Objets au sol non enregistrés : {}", e);
                 }
             });
@@ -10836,7 +17459,9 @@ impl Server {
             crate::background::DISK.run(move || {
                 let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
                 let tmp = path.with_extension("txt.tmp");
-                if let Err(e) = std::fs::write(&tmp, time.to_string()).and_then(|_| std::fs::rename(&tmp, &path)) {
+                if let Err(e) = std::fs::write(&tmp, time.to_string())
+                    .and_then(|_| std::fs::rename(&tmp, &path))
+                {
                     warn!("Heure du monde non enregistrée : {}", e);
                 }
             });
@@ -10847,18 +17472,37 @@ impl Server {
             let _t = timings::scope("Sauvegarde — créatures et entités");
             self.save_mobs(last);
             self.save_boats();
+            self.save_fixtures();
+            self.save_carts();
+            self.save_beacons();
+            self.save_maps();
+            self.save_bundles();
+            self.save_lodestones();
+            self.save_vaults();
+            self.save_loot_chests();
+            self.save_crafters();
         }
         if self.world.db_store().is_none() {
             self.save_weather();
         }
         // Coffres, fours, panneaux : dans la base du monde, comme le jeu ; sans base, tiles.nbt
         let mut tile_chunks = None;
-        if let (true, Some(d), true) = (self.world.tiles.dirty, &self.data, self.world.db_store().is_some()) {
-            let ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
+        if let (true, Some(d), true) = (
+            self.world.tiles.dirty,
+            &self.data,
+            self.world.db_store().is_some(),
+        ) {
+            let ctx = ItemCatalog {
+                data: d,
+                next: &mut self.tile_net_id,
+            };
             tile_chunks = Some(self.world.tiles.snapshot_chunks(&ctx));
         }
         if let (true, Some(d)) = (self.world.tiles.dirty, &self.data) {
-            let ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
+            let ctx = ItemCatalog {
+                data: d,
+                next: &mut self.tile_net_id,
+            };
             let doc = self.world.tiles.snapshot(&ctx);
             let path = dir.join("tiles.nbt");
             crate::background::DISK.run(move || {
@@ -10883,27 +17527,51 @@ impl Server {
         if let Some(chunks) = tile_chunks {
             self.world.plan_tiles(chunks, &mut plan);
         }
-        let (count, chunks, announce, name) = (self.world.edit_count(), plan.chunks(), self.cfg.debug || !self.running, self.realm.clone());
+        let (count, chunks, announce, name) = (
+            self.world.edit_count(),
+            plan.chunks(),
+            self.cfg.debug || !self.running,
+            self.realm.clone(),
+        );
         let in_db = self.world.db_store().is_some();
-        crate::background::DISK.run(move || match plan.write(&dir).map(|()| {
-            if in_db {
-                // (l'heure et la météo sont désormais dans level.dat)
-                let _ = std::fs::remove_file(dir.join("time.txt"));
-                let _ = std::fs::remove_file(dir.join("weather.txt"));
+        crate::background::DISK.run(move || {
+            match plan.write(&dir).map(|()| {
+                if in_db {
+                    // (l'heure et la météo sont désormais dans level.dat)
+                    let _ = std::fs::remove_file(dir.join("time.txt"));
+                    let _ = std::fs::remove_file(dir.join("weather.txt"));
+                }
+            }) {
+                Ok(()) if announce && chunks > 0 => {
+                    info!("Monde « {} » enregistré ({} chunks écrits)", name, chunks)
+                }
+                Ok(()) if announce && count > 0 && chunks == 0 => {
+                    info!("Monde « {} » enregistré", name)
+                }
+                Ok(()) => {}
+                Err(e) => warn!(
+                    "Enregistrement du monde impossible dans {} : {}",
+                    dir.display(),
+                    e
+                ),
             }
-        }) {
-            Ok(()) if announce && chunks > 0 => info!("Monde « {} » enregistré ({} chunks écrits)", name, chunks),
-            Ok(()) if announce && count > 0 && chunks == 0 => info!("Monde « {} » enregistré", name),
-            Ok(()) => {}
-            Err(e) => warn!("Enregistrement du monde impossible dans {} : {}", dir.display(), e),
         });
-        if let Some((names, overflow)) = self.world.db_store().map(|s| s.losses()).filter(|(n, o)| n.len() + o != self.losses_told) {
+        if let Some((names, overflow)) = self
+            .world
+            .db_store()
+            .map(|s| s.losses())
+            .filter(|(n, o)| n.len() + o != self.losses_told)
+        {
             self.losses_told = names.len() + overflow;
             if !names.is_empty() {
-                warn!("Monde « {} » : blocs inconnus de cette version, remplacés par de l'air : {}", self.realm, names.join(", "));
+                warn!(
+                    "Monde « {} » : blocs inconnus de cette version, remplacés par de l'air : {}",
+                    self.realm,
+                    names.join(", ")
+                );
             }
             if overflow > 0 {
-                warn!("Monde « {} » : {} sous-chunks comptent plus de 256 blocs différents, quelques blocs y sont confondus", self.realm, overflow);
+                warn!("Monde « {} » : {} sous-chunks illisibles (format d'avant la 1.2.13 du jeu, ou abîmés), remplacés par de l'air ; ouvrir le monde une fois dans le jeu les convertit", self.realm, overflow);
             }
         }
     }
@@ -10914,7 +17582,11 @@ impl Server {
         self.running = false;
         let addrs: Vec<SocketAddr> = self.everyone().into_iter().map(|(_, a, _)| *a).collect();
         for a in addrs {
-            self.send(&a, bedrock::ID_DISCONNECT, &bedrock::disconnect("Le serveur a rencontré une erreur interne et redémarre."));
+            self.send(
+                &a,
+                bedrock::ID_DISCONNECT,
+                &bedrock::disconnect("Le serveur a rencontré une erreur interne et redémarre."),
+            );
         }
         self.each_world(|s| {
             s.save_players();
@@ -10933,7 +17605,11 @@ impl Server {
             time: self.world_time(),
             raining: self.weather.sky.rains(),
             thundering: self.weather.sky == weather::Sky::Thunder,
-            weather_time: self.weather.until.saturating_sub(self.tick).min(i32::MAX as u64) as i32,
+            weather_time: self
+                .weather
+                .until
+                .saturating_sub(self.tick)
+                .min(i32::MAX as u64) as i32,
             daylight_cycle: self.time_frozen.is_none(),
             weather_cycle: self.do_weather,
             protocol: self.cfg.protocol,
@@ -10943,55 +17619,97 @@ impl Server {
     }
 
     /// Monde venu du jeu, ouvert pour la première fois : son Nether et son End, rangés dans la
-    /// même base, deviennent deux mondes à part (`<nom>_nether`, `<nom>_the_end`), ouverts au
-    /// prochain démarrage ou par `/world load`. La base d'origine n'est pas modifiée.
+    /// même base, deviennent deux mondes de Basalt (`<nom>_nether`, `<nom>_the_end`), ouverts
+    /// au prochain démarrage ou par `/world load`. Ces mondes n'ont pas de base à eux : ils
+    /// lisent et écrivent leur dimension dans celle du monde d'origine, si bien que le monde
+    /// rendu au jeu garde ce qui a changé dans son Nether et son End.
     fn import_dimensions(&mut self) {
-        if self.world.db_store().map(|s| s.native).unwrap_or(true) {
+        let Some(store) = self
+            .world
+            .db_store()
+            .cloned()
+            .filter(|s| !s.native && s.dimension == 0)
+        else {
             return;
-        }
+        };
         let dir = std::path::PathBuf::from(&self.cfg.world_dir);
         let mark = dir.join("dimensions-reprises.txt");
         if mark.exists() {
             return;
         }
+        let Some(own) = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| realms::valid_name(n))
+        else {
+            warn!("Nether et End de ce monde non repris : le nom de son dossier doit se composer de lettres, de chiffres, de « - » et de « _ »");
+            return;
+        };
         let seed = self.world.generator().seed;
         for (dimension, suffix, kind) in [(1, "_nether", "nether"), (2, "_the_end", "end")] {
             let name = format!("{}{}", self.realm, suffix);
-            let Some(target) = dir.parent().map(|p| p.join(&name)) else { continue };
+            let Some(target) = dir.parent().map(|p| p.join(&name)) else {
+                continue;
+            };
             if !realms::valid_name(&name) || target.exists() {
                 continue;
             }
-            match crate::world::mojang::split_dimension(&dir, dimension, &target) {
-                Ok((0, _)) | Ok((_, None)) => {}
-                Ok((chunks, Some((cx, cz)))) => {
-                    let info = crate::world::mojang::LevelInfo {
-                        name: name.clone(),
-                        generator: kind.to_string(),
-                        seed,
-                        spawn: (cx * 16 + 8, 64, cz * 16 + 8),
-                        daylight_cycle: true,
-                        weather_cycle: false,
-                        protocol: self.cfg.protocol,
-                        game_version: self.cfg.game_version.clone(),
-                        ..Default::default()
-                    };
-                    match crate::world::mojang::write_level(&target, &info) {
-                        Ok(()) => info!("Monde venu du jeu : {} chunks de sa dimension « {} » repris dans le monde « {} » (ouvert au prochain démarrage, ou par /world load {})", chunks, kind, name, name),
-                        Err(e) => warn!("Monde « {} » non créé : {}", name, e),
-                    }
+            let chunks = match crate::world::mojang::Store::open_dimension(
+                &dir,
+                dimension,
+                store.table.clone(),
+                false,
+            ) {
+                Ok(s) => s.chunks(),
+                Err(e) => {
+                    warn!("Dimension « {} » de ce monde non reprise : {}", kind, e);
+                    continue;
                 }
-                Err(e) => warn!("Dimension « {} » de ce monde non reprise : {}", kind, e),
+            };
+            // (le point d'arrivée : le chunk enregistré le plus proche de l'origine)
+            let Some((cx, cz)) = chunks
+                .iter()
+                .copied()
+                .min_by_key(|(x, z)| (*x as i64).pow(2) + (*z as i64).pow(2))
+            else {
+                continue;
+            };
+            let info = crate::world::mojang::LevelInfo {
+                name: name.clone(),
+                generator: kind.to_string(),
+                seed,
+                spawn: (cx * 16 + 8, 64, cz * 16 + 8),
+                daylight_cycle: true,
+                weather_cycle: false,
+                protocol: self.cfg.protocol,
+                game_version: self.cfg.game_version.clone(),
+                linked: Some((own.clone(), dimension)),
+                ..Default::default()
+            };
+            match crate::world::mojang::write_level(&target, &info) {
+                Ok(()) => info!("Monde venu du jeu : sa dimension « {} » ({} chunks) devient le monde « {} », enregistré dans la base d'origine (ouvert au prochain démarrage, ou par /world load {})", kind, chunks.len(), name, name),
+                Err(e) => warn!("Monde « {} » non créé : {}", name, e),
             }
         }
-        let _ = std::fs::write(&mark, "Le Nether et l'End du monde d'origine ont été repris une fois.\n");
+        let _ = std::fs::write(
+            &mark,
+            "Le Nether et l'End du monde d'origine ont été repris une fois.\n",
+        );
     }
 
     /// Ouvre le monde du dossier `world.dir` : terrain, coffres, objets au sol, heure, créatures…
     fn load_world_files(&mut self) {
         self.open_world();
         if let Some(d) = &self.data {
-            let mut ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
-            match self.world.tiles.load(std::path::Path::new(&self.cfg.world_dir), &mut ctx) {
+            let mut ctx = ItemCatalog {
+                data: d,
+                next: &mut self.tile_net_id,
+            };
+            match self
+                .world
+                .tiles
+                .load(std::path::Path::new(&self.cfg.world_dir), &mut ctx)
+            {
                 Ok(0) => {}
                 Ok(n) => {
                     info!("Coffres, fours et panneaux rechargés : {}", n);
@@ -11001,9 +17719,14 @@ impl Server {
                 Err(e) => warn!("Contenu des coffres et des fours non rechargé : {}", e),
             }
             // Ceux de la base du monde (format du jeu), tant qu'un ancien tiles.nbt ne les remplace pas
-            let legacy = std::path::Path::new(&self.cfg.world_dir).join("tiles.nbt").exists();
+            let legacy = std::path::Path::new(&self.cfg.world_dir)
+                .join("tiles.nbt")
+                .exists();
             if let Some(store) = self.world.db_store().cloned() {
-                let mut ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
+                let mut ctx = ItemCatalog {
+                    data: d,
+                    next: &mut self.tile_net_id,
+                };
                 let (mut read, mut skipped) = (0, 0);
                 for (chunk, entries) in store.block_entities() {
                     self.world.note_tile_chunk(chunk);
@@ -11026,8 +17749,18 @@ impl Server {
         }
         // Couleur des lits posés, retrouvée dans les données des blocs
         for pos in self.world.tiles.positions() {
-            if let Some(tile) = self.world.tiles.get(pos).filter(|t| t.tile_type() == crate::block::TileType::Bed) {
-                let colour = tile.save_extra().into_iter().find(|(k, _)| *k == "color").and_then(|(_, v)| v.as_i64()).unwrap_or(14);
+            if let Some(tile) = self
+                .world
+                .tiles
+                .get(pos)
+                .filter(|t| t.tile_type() == crate::block::TileType::Bed)
+            {
+                let colour = tile
+                    .save_extra()
+                    .into_iter()
+                    .find(|(k, _)| *k == "color")
+                    .and_then(|(_, v)| v.as_i64())
+                    .unwrap_or(14);
                 self.bed_colors.insert(pos, colour.clamp(0, 15) as u8);
             }
         }
@@ -11036,7 +17769,18 @@ impl Server {
         self.load_mobs();
         self.import_actors();
         self.import_dimensions();
+        self.load_frames_taken();
+        self.load_portals();
         self.load_boats();
+        self.load_fixtures();
+        self.load_carts();
+        self.load_beacons();
+        self.load_maps();
+        self.load_bundles();
+        self.load_lodestones();
+        self.load_vaults();
+        self.load_loot_chests();
+        self.load_crafters();
         self.load_pairs();
         self.load_weather();
     }
@@ -11046,7 +17790,10 @@ impl Server {
         if let Some(d) = &self.data {
             // Les fours cuisent, qu'un joueur les regarde ou non
             let _t = timings::scope("Tick — blocs à données (fours…)");
-            let mut ctx = ItemCatalog { data: d, next: &mut self.tile_net_id };
+            let mut ctx = ItemCatalog {
+                data: d,
+                next: &mut self.tile_net_id,
+            };
             let flips = self.world.tiles.tick(&mut ctx);
             for (pos, lit) in flips {
                 self.furnace_lit(pos, lit);
@@ -11059,16 +17806,22 @@ impl Server {
         }
         self.portals_tick();
         self.using_tick();
+        self.brushing_tick();
+        self.vaults_tick();
         self.watch_memory();
         // Les jeux qui ne suivent plus, d'après les fils du réseau
-        if self.tick % 4 == 0 {
-            self.slow = self.nether.as_ref().map(|n| n.slow_sessions()).unwrap_or_default();
+        if self.tick.is_multiple_of(4) {
+            self.slow = self
+                .nether
+                .as_ref()
+                .map(|n| n.slow_sessions())
+                .unwrap_or_default();
         }
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
             self.move_ground_items();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             let _t = timings::scope("Tick — objets au sol (ramassage, fusion)");
             self.update_ground_items();
         }
@@ -11079,7 +17832,7 @@ impl Server {
         {
             let _t = timings::scope("Tick — faim et sommeil");
             self.hunger_tick();
-            if self.tick % 20 == 0 {
+            if self.tick.is_multiple_of(20) {
                 self.sleep_tick();
             }
         }
@@ -11088,27 +17841,44 @@ impl Server {
             self.shots_tick();
             self.potions_tick();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             let _t = timings::scope("Tick — orbes d'expérience et blocs qui tombent");
             self.orb_tick();
             self.fall_tick();
         }
-        if self.tick % 5 == 0 {
+        if self.tick.is_multiple_of(5) {
             let _t = timings::scope("Tick — feuilles qui dépérissent");
             self.decay_tick();
         }
-        if self.tick % 10 == 0 {
+        if self.tick.is_multiple_of(10) {
             let _t = timings::scope("Tick — lits et décor montrés aux joueurs");
             self.sync_beds();
             self.sync_decor();
+            self.sync_pistons();
         }
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");
             self.random_ticks();
         }
+        if !self.block_updates.is_empty() {
+            let _t = timings::scope("Plugins — mises à jour de blocs programmées");
+            self.scheduled_block_updates();
+        }
+        if crate::data::plugin_recipes::stamp() != self.recipes_stamp {
+            let _t = timings::scope("Plugins — recettes envoyées aux joueurs");
+            self.refresh_plugin_recipes();
+        }
         {
             let _t = timings::scope("Tick — eau et lave");
             self.flow_liquids();
+        }
+        {
+            let _t = timings::scope("Tick — redstone");
+            self.redstone_tick();
+        }
+        {
+            let _t = timings::scope("Tick — blocs de commande");
+            self.command_blocks_tick();
         }
         if !self.npcs.is_empty() {
             let _t = timings::scope("Tick — PNJ des plugins");
@@ -11116,11 +17886,18 @@ impl Server {
         }
         {
             let _t = timings::scope("Tick — animaux");
-            if self.tick % 20 == 0 {
+            if self.tick.is_multiple_of(20) {
                 // Chunks vus par les joueurs : le cache de terrain en garde au moins autant
-                let wanted: usize = self.clients.values().filter(|c| c.joined).map(|c| ((2 * c.radius + 3) * (2 * c.radius + 3)) as usize).sum();
+                let wanted: usize = self
+                    .clients
+                    .values()
+                    .filter(|c| c.joined)
+                    .map(|c| ((2 * c.radius + 3) * (2 * c.radius + 3)) as usize)
+                    .sum();
                 self.world.keep_chunks(wanted);
             }
+            // Générateurs de monstres : leur attente se compte en ticks, comme dans le jeu
+            self.spawners_tick();
             if self.tick % 20 == 7 {
                 self.stream_mobs();
                 self.populate_chunks();
@@ -11128,6 +17905,7 @@ impl Server {
             if self.tick % 20 == 13 {
                 self.monsters_tick();
             }
+            self.kin_world_tick();
             if !self.mobs.is_empty() {
                 self.move_mobs();
             }
@@ -11139,7 +17917,7 @@ impl Server {
                 self.show_mobs();
             }
         }
-        if self.tick % 4 == 0 {
+        if self.tick.is_multiple_of(4) {
             let _t = timings::scope("Tick — écrans ouverts (coffres, fours)");
             self.watch_containers();
             self.lids_tick();
@@ -11153,8 +17931,12 @@ impl Server {
         {
             let _t = timings::scope("Tick — effets des joueurs");
             self.effects_tick();
+            self.flight_tick();
+            self.composters_tick();
+            self.campfires_tick();
             if self.tick % 20 == 9 {
                 self.fire_tick();
+                self.query_refresh();
             }
         }
         {
@@ -11178,11 +17960,15 @@ impl Server {
             let _t = timings::scope("Tick — cactus, magma, étouffement");
             self.contact_tick();
         }
-        if self.tick % 2 == 0 {
+        if self.tick.is_multiple_of(2) {
             self.frost_tick();
             self.trader_tick();
         }
         self.boats_tick();
+        self.fixtures_tick();
+        self.carts_tick();
+        self.beacons_tick();
+        self.maps_tick();
         self.fishing_tick();
         self.crossbows_tick();
         if self.tick % 20 == 7 {
@@ -11192,8 +17978,12 @@ impl Server {
         }
         // Le jour et la nuit : l'heure avance chez tous les joueurs (le jeu ne la fait
         // pas avancer seul), une fois par seconde
-        if self.tick % 20 == 0 {
-            self.broadcast(bedrock::ID_SET_TIME, &bedrock::set_time(self.world_time().rem_euclid(i32::MAX as i64) as i32), None);
+        if self.tick.is_multiple_of(20) {
+            self.broadcast(
+                bedrock::ID_SET_TIME,
+                &bedrock::set_time(self.world_time().rem_euclid(i32::MAX as i64) as i32),
+                None,
+            );
         }
         {
             let _t = timings::scope("Tick — envoi du terrain (chunks)");
@@ -11208,7 +17998,7 @@ impl Server {
             let _t = timings::scope("Tick — joueurs vus par les autres");
             self.broadcast_players();
         }
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             self.check_deadlines();
         }
     }
@@ -11218,12 +18008,22 @@ impl Server {
     /// secondes). Écrit `<nom>-chiffre.mcpack` et sa clé à côté ; l'original n'est pas touché.
     fn encrypt_pack_file(&self, file: &str) -> Result<(), String> {
         // (un simple nom de fichier : rien qui sorte du dossier des packs)
-        if file.is_empty() || file.len() > 128 || file.contains(['/', '\\']) || file.contains("..") || file.starts_with('.') {
-            return Err("donnez le nom d'un fichier du dossier resource_packs/, sans chemin".into());
+        if file.is_empty()
+            || file.len() > 128
+            || file.contains(['/', '\\'])
+            || file.contains("..")
+            || file.starts_with('.')
+        {
+            return Err(
+                "donnez le nom d'un fichier du dossier resource_packs/, sans chemin".into(),
+            );
         }
         let path = self.cfg.root.join("resource_packs").join(file);
         if !path.is_file() {
-            return Err(format!("resource_packs/{} introuvable", crate::log::clean(file, 128)));
+            return Err(format!(
+                "resource_packs/{} introuvable",
+                crate::log::clean(file, 128)
+            ));
         }
         let shown = file.to_string();
         std::thread::Builder::new()
@@ -11243,9 +18043,20 @@ impl Server {
     /// Relit la liste des objets et blocs désactivés.
     fn load_disabled(&mut self) {
         if let Ok(text) = std::fs::read_to_string(self.cfg.root.join("disabled.txt")) {
-            self.disabled = text.lines().map(|l| l.trim().trim_start_matches("minecraft:").to_ascii_lowercase()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+            self.disabled = text
+                .lines()
+                .map(|l| {
+                    l.trim()
+                        .trim_start_matches("minecraft:")
+                        .to_ascii_lowercase()
+                })
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .collect();
             if !self.disabled.is_empty() {
-                info!("{} objet(s) ou bloc(s) désactivé(s) (disabled.txt)", self.disabled.len());
+                info!(
+                    "{} objet(s) ou bloc(s) désactivé(s) (disabled.txt)",
+                    self.disabled.len()
+                );
             }
         }
     }
@@ -11254,7 +18065,12 @@ impl Server {
     fn save_disabled(&self) {
         let mut names: Vec<&String> = self.disabled.iter().collect();
         names.sort_unstable();
-        let text: String = std::iter::once("# Objets et blocs désactivés : un nom par ligne (voir docs/API.md)".to_string()).chain(names.into_iter().cloned()).map(|l| l + "\n").collect();
+        let text: String = std::iter::once(
+            "# Objets et blocs désactivés : un nom par ligne (voir docs/API.md)".to_string(),
+        )
+        .chain(names.into_iter().cloned())
+        .map(|l| l + "\n")
+        .collect();
         if let Err(e) = std::fs::write(self.cfg.root.join("disabled.txt"), text) {
             warn!("disabled.txt : {}", e);
         }
@@ -11266,9 +18082,15 @@ impl Server {
         if self.disabled.is_empty() {
             return false;
         }
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         let name = self.held_name(c);
-        if name.is_empty() || !self.disabled.contains(name.trim_start_matches("minecraft:")) {
+        if name.is_empty()
+            || !self
+                .disabled
+                .contains(name.trim_start_matches("minecraft:"))
+        {
             return false;
         }
         // (un même geste arrive souvent en plusieurs paquets : le joueur n'est prévenu qu'une
@@ -11293,14 +18115,21 @@ impl Server {
         if self.cfg.api_port == 0 && !self.cfg.api_test {
             return;
         }
-        let opened = api::load_token(&self.cfg.root, "api-token.txt").and_then(|token| Ok((token, api::load_token(&self.cfg.root, "api-admin-token.txt")?))).and_then(|tokens| {
-            let tokens: api::Tokens = Arc::new(std::sync::RwLock::new(tokens));
-            self.api_tokens = Some(tokens.clone());
-            let (tx, rx) = mpsc::channel();
-            let addr = api::start(&self.cfg.api_bind, self.cfg.api_port, tokens, tx)?;
-            self.api_rx = Some(rx);
-            Ok(addr)
-        });
+        let opened = api::load_token(&self.cfg.root, "api-token.txt")
+            .and_then(|token| {
+                Ok((
+                    token,
+                    api::load_token(&self.cfg.root, "api-admin-token.txt")?,
+                ))
+            })
+            .and_then(|tokens| {
+                let tokens: api::Tokens = Arc::new(std::sync::RwLock::new(tokens));
+                self.api_tokens = Some(tokens.clone());
+                let (tx, rx) = mpsc::channel();
+                let addr = api::start(&self.cfg.api_bind, self.cfg.api_port, tokens, tx)?;
+                self.api_rx = Some(rx);
+                Ok(addr)
+            });
         match opened {
             Ok(addr) => {
                 self.api_addr = Some(addr);
@@ -11310,11 +18139,15 @@ impl Server {
                 }
                 // (les tests lisent ici le port choisi par le système)
                 if self.cfg.api_test {
-                    let _ = std::fs::write(self.cfg.root.join("api-port.txt"), addr.port().to_string());
+                    let _ =
+                        std::fs::write(self.cfg.root.join("api-port.txt"), addr.port().to_string());
                 }
             }
             Err(e) => {
-                error!("API de gestion : impossible de l'ouvrir sur {}:{} ({})", self.cfg.api_bind, self.cfg.api_port, e);
+                error!(
+                    "API de gestion : impossible de l'ouvrir sur {}:{} ({})",
+                    self.cfg.api_bind, self.cfg.api_port, e
+                );
                 self.start_failed = true;
             }
         }
@@ -11328,14 +18161,21 @@ impl Server {
     pub fn run(&mut self, stop: &AtomicBool, console: &Receiver<String>) {
         self.load_disabled();
         self.open_api();
+        self.open_remote();
         self.load_plugins();
         info!("Serveur prêt — tapez « help » pour l'aide");
         if let Ok(a) = self.local_addr() {
-            info!("Transport de test ouvert sur {} (cette machine seulement)", a);
+            info!(
+                "Transport de test ouvert sur {} (cette machine seulement)",
+                a
+            );
         }
         match GameData::load(std::path::Path::new("data")) {
             Ok(d) => {
                 info!("Données du jeu chargées : {} objets, {} blocs ({} états)", d.items.len(), d.block_count(), d.state_count());
+                if let Some((proto, _)) = crate::data::newest_published(std::path::Path::new("data")) {
+                    info!("Données du jeu : celles du protocole {} (Bedrock {}), téléchargées depuis bedrock-data", proto, crate::versions::name(proto));
+                }
                 self.blocks = Some(d.block_registry());
                 self.plugin_blocks = Some(Arc::new(d.block_names_for_plugins()));
                 crate::item::set_limits(d.items.iter().map(|i| (i.id, i.name.as_str())));
@@ -11354,8 +18194,11 @@ impl Server {
             Err(e) => warn!("Données du jeu absentes ({}) : seuls quelques blocs sont disponibles. Placez le dossier « data » à côté du serveur.", e),
         }
         self.load_captured(std::path::Path::new("data"));
-        (self.packs, self.force_packs) = crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
+        (self.packs, self.force_packs) =
+            crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
+        self.prepare_pack_batches();
         self.load_ops();
+        self.load_groups();
         self.load_world_files();
         self.autoload_realms();
         self.start_signaling();
@@ -11378,16 +18221,25 @@ impl Server {
                 }
                 read
             };
-            let _received = if events.is_empty() { None } else { Some(timings::scope("Paquets reçus — traitement")) };
+            let _received = if events.is_empty() {
+                None
+            } else {
+                Some(timings::scope("Paquets reçus — traitement"))
+            };
             for ev in std::mem::take(&mut events) {
                 let addr = match &ev {
-                    NetEvent::Connected(a) | NetEvent::Packet(a, _) | NetEvent::Disconnected(a, _) => *a,
+                    NetEvent::Connected(a)
+                    | NetEvent::Packet(a, _)
+                    | NetEvent::Disconnected(a, _) => *a,
                 };
                 self.enter_home(&addr);
                 // Filet de sécurité : un bug déclenché par un paquet ne ferme que ce joueur.
                 let res = crate::utils::crash::guarded(|| self.on_event(ev));
                 if res.is_err() {
-                    error!("Erreur interne en traitant un paquet de {} : joueur déconnecté", addr);
+                    error!(
+                        "Erreur interne en traitant un paquet de {} : joueur déconnecté",
+                        addr
+                    );
                     self.violation(&addr, "erreur interne");
                 }
             }
@@ -11402,6 +18254,7 @@ impl Server {
                 self.command(&line);
                 self.enter_main();
             }
+            self.rcon_tick();
             let now = Instant::now();
             if now >= next_tick {
                 let _tick = timings::scope("Tick complet");
@@ -11418,7 +18271,13 @@ impl Server {
                     }
                     self.updates_reload = false;
                     if self.cfg.plugin_update_check {
-                        let installed = self.plugins.catalog().plugins.iter().map(|(m, _)| (m.name.clone(), m.version.clone())).collect();
+                        let installed = self
+                            .plugins
+                            .catalog()
+                            .plugins
+                            .iter()
+                            .map(|(m, _)| (m.name.clone(), m.version.clone()))
+                            .collect();
                         self.plugin_updates.check(installed);
                     }
                 }
@@ -11434,6 +18293,8 @@ impl Server {
                 if next_tick + MAX_CATCH_UP < now {
                     next_tick = now + TICK;
                 }
+                self.poll_world_jobs();
+                self.backup_tick();
                 let info = self.info();
                 self.plugins.set_info(&info, self.tick);
                 self.collect_chunks();
@@ -11445,7 +18306,10 @@ impl Server {
                 }
                 // Résultats des recherches /locate
                 while let Ok((to, message)) = self.locate_rx.try_recv() {
-                    if to.map(|a| self.client_anywhere(&a).is_some()).unwrap_or(true) {
+                    if to
+                        .map(|a| self.client_anywhere(&a).is_some())
+                        .unwrap_or(true)
+                    {
                         self.reply(to, &message);
                     }
                 }
@@ -11462,12 +18326,24 @@ impl Server {
                     self.poll_signaling();
                     self.answer_joins();
                 }
-                if self.tick % 20 == 0 {
-                    let players: Vec<String> = self.everyone().into_iter().filter(|(_, _, c)| c.joined).map(|(w, _, c)| format!("{} ({})", c.name.clone().unwrap_or_default(), w)).take(40).collect();
-                    let plugins: Vec<String> = self.plugins.catalog().plugins.iter().map(|(m, _)| format!("{} {}", m.name, m.version)).collect();
+                if self.tick.is_multiple_of(20) {
+                    let players: Vec<String> = self
+                        .everyone()
+                        .into_iter()
+                        .filter(|(_, _, c)| c.joined)
+                        .map(|(w, _, c)| format!("{} ({})", c.name.clone().unwrap_or_default(), w))
+                        .take(40)
+                        .collect();
+                    let plugins: Vec<String> = self
+                        .plugins
+                        .catalog()
+                        .plugins
+                        .iter()
+                        .map(|(m, _)| format!("{} {}", m.name, m.version))
+                        .collect();
                     crate::utils::crash::set_context(format!("Tick : {}\nMondes ouverts : {}\nJoueurs ({}) : {}\nPlugins ({}) : {}\nProtocole : {} ({})", self.tick, self.world_names().join(", "), players.len(), players.join(", "), plugins.len(), plugins.join(", "), self.cfg.protocol, self.cfg.game_version));
                 }
-                if self.tick % 20 == 0 {
+                if self.tick.is_multiple_of(20) {
                     let _t = timings::scope("Tick — clés Xbox et délais de connexion");
                     self.poll_auth();
                 }
@@ -11513,10 +18389,19 @@ impl Server {
         }
         // Les joueurs encore là (ceux qu'aucun plugin n'a renvoyés ailleurs) sont déconnectés,
         // chacun dans sa langue ; le message part tout de suite, avant l'enregistrement
-        let addrs: Vec<(SocketAddr, String)> = self.everyone().into_iter().filter(|(_, _, c)| c.stage != Stage::Done).map(|(_, a, c)| (*a, c.lang.clone())).collect();
+        let addrs: Vec<(SocketAddr, String)> = self
+            .everyone()
+            .into_iter()
+            .filter(|(_, _, c)| c.stage != Stage::Done)
+            .map(|(_, a, c)| (*a, c.lang.clone()))
+            .collect();
         let leaving = addrs.len();
         for (a, lang) in &addrs {
-            self.send(a, bedrock::ID_DISCONNECT, &bedrock::disconnect(&crate::lang::phrase(lang, "Serveur arrêté.")));
+            self.send(
+                a,
+                bedrock::ID_DISCONNECT,
+                &bedrock::disconnect(&crate::lang::phrase(lang, "Serveur arrêté.")),
+            );
         }
         self.flush_outboxes();
         if leaving > 0 {
@@ -11530,7 +18415,8 @@ impl Server {
         });
         // Tout ce qui attend d'être écrit sur le disque l'est avant de s'arrêter, sans limite
         // de temps : rien ne doit rester à moitié enregistré
-        crate::background::DISK.flush_all(|secs| info!("Écriture sur le disque en cours ({} s)…", secs));
+        crate::background::DISK
+            .flush_all(|secs| info!("Écriture sur le disque en cours ({} s)…", secs));
         info!("Tout est enregistré");
         // (le temps que le message de déconnexion parte, si l'enregistrement a été immédiat)
         if leaving > 0 {
@@ -11572,8 +18458,14 @@ mod tests {
         assert!(super::bot_key_ok(key, Some(key)));
         assert!(!super::bot_key_ok(key, Some("une-cle-bien-longue-0124")));
         assert!(!super::bot_key_ok(key, None));
-        assert!(!super::bot_key_ok("", Some("")), "sans clé réglée, rien n'entre");
-        assert!(!super::bot_key_ok("courte", Some("courte")), "une clé trop courte n'ouvre rien");
+        assert!(
+            !super::bot_key_ok("", Some("")),
+            "sans clé réglée, rien n'entre"
+        );
+        assert!(
+            !super::bot_key_ok("courte", Some("courte")),
+            "une clé trop courte n'ouvre rien"
+        );
     }
 
     #[test]
@@ -11581,7 +18473,10 @@ mod tests {
         // Tourné vers le sud (z croissant)
         assert!(super::facing(0.0, (0.0, 3.0)));
         assert!(super::facing(0.0, (2.0, 0.5)));
-        assert!(!super::facing(0.0, (0.0, -3.0)), "dans le dos, rien n'est paré");
+        assert!(
+            !super::facing(0.0, (0.0, -3.0)),
+            "dans le dos, rien n'est paré"
+        );
         // Tourné vers l'ouest (x décroissant) : 90 degrés
         assert!(super::facing(90.0, (-3.0, 0.0)));
         assert!(!super::facing(90.0, (3.0, 0.0)));
@@ -11591,15 +18486,27 @@ mod tests {
     #[test]
     fn join_requests_are_capped_per_address() {
         let mut recent = std::collections::VecDeque::new();
-        let (a, b): (std::net::IpAddr, std::net::IpAddr) = ("203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap());
+        let (a, b): (std::net::IpAddr, std::net::IpAddr) = (
+            "203.0.113.7".parse().unwrap(),
+            "203.0.113.8".parse().unwrap(),
+        );
         let start = std::time::Instant::now();
         for _ in 0..10 {
             assert!(super::join_allowed(&mut recent, a, start, 10));
         }
-        assert!(!super::join_allowed(&mut recent, a, start, 10), "la onzième est refusée");
-        assert!(super::join_allowed(&mut recent, b, start, 10), "une autre adresse n'est pas gênée");
+        assert!(
+            !super::join_allowed(&mut recent, a, start, 10),
+            "la onzième est refusée"
+        );
+        assert!(
+            super::join_allowed(&mut recent, b, start, 10),
+            "une autre adresse n'est pas gênée"
+        );
         let later = start + super::JOIN_WINDOW;
-        assert!(super::join_allowed(&mut recent, a, later, 10), "la fenêtre passée, l'adresse revient");
+        assert!(
+            super::join_allowed(&mut recent, a, later, 10),
+            "la fenêtre passée, l'adresse revient"
+        );
         assert_eq!(recent.len(), 1);
     }
 
@@ -11626,15 +18533,38 @@ mod tests {
     #[test]
     fn a_trade_takes_the_price_and_gives_the_goods() {
         use bedrock::{SlotRef, StackAction, StackRequest};
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
-        let deal = mobs::TradeDeal { mob: 7, index: 0, times: 1, xp: 2, a: (500, 3), b: None, sell: (600, 1) };
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let deal = mobs::TradeDeal {
+            mob: 7,
+            index: 0,
+            times: 1,
+            xp: 2,
+            a: (500, 3),
+            b: None,
+            sell: (600, 1),
+        };
         let request = |pay: u8| StackRequest {
             id: -1,
             actions: vec![
-                StackAction::CraftRecipe { recipe: 1_000_000, times: 1 },
+                StackAction::CraftRecipe {
+                    recipe: 1_000_000,
+                    times: 1,
+                },
                 StackAction::Results,
-                StackAction::Destroy { count: pay, from: at(47, 4) },
-                StackAction::Take { count: 1, from: at(60, 50), to: at(59, 0) },
+                StackAction::Destroy {
+                    count: pay,
+                    from: at(47, 4),
+                },
+                StackAction::Take {
+                    count: 1,
+                    from: at(60, 50),
+                    to: at(59, 0),
+                },
             ],
             created: None,
             created_count: 0,
@@ -11645,19 +18575,65 @@ mod tests {
         let mut inv = PlayerWindows::new();
         inv.add(500, 5);
         // Le joueur dépose ses émeraudes dans la case du villageois
-        assert!(inv.apply(inventory::Action::Move { count: 5, from: (Target::Player, 0), to: inventory::resolve(47, 4).unwrap() }).is_some());
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 5,
+                from: (Target::Player, 0),
+                to: inventory::resolve(47, 4).unwrap()
+            })
+            .is_some());
         let mut dropped = Vec::new();
         // Payer deux quand il en faut trois : refusé, rien ne bouge
-        assert!(Server::run_stack_request(&mut inv, &request(2), Some(600), None, Some(&deal), None, &mut dropped).is_none());
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(2),
+            Some(600),
+            None,
+            Some(&deal),
+            None,
+            &mut dropped,
+            &HashMap::new()
+        )
+        .is_none());
         assert_eq!(inv.craft.slots[4].count, 5);
         // Le juste prix : trois émeraudes en moins, l'objet au bout du curseur
-        let changed = Server::run_stack_request(&mut inv, &request(3), Some(600), None, Some(&deal), None, &mut dropped).unwrap();
-        assert_eq!((inv.craft.slots[4].count, inv.cursor.slots[0].id, inv.cursor.slots[0].count), (2, 600, 1));
+        let changed = Server::run_stack_request(
+            &mut inv,
+            &request(3),
+            Some(600),
+            None,
+            Some(&deal),
+            None,
+            &mut dropped,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                inv.craft.slots[4].count,
+                inv.cursor.slots[0].id,
+                inv.cursor.slots[0].count
+            ),
+            (2, 600, 1)
+        );
         // La case du villageois est annoncée au jeu sous son nom (47, case 4)
         assert!(changed.iter().any(|c| (c.0, c.1, c.2) == (47, 4, 2)));
         // Une autre monnaie dans la case : refusé
-        let wrong = mobs::TradeDeal { a: (501, 2), ..deal.clone() };
-        assert!(Server::run_stack_request(&mut inv, &request(2), Some(600), None, Some(&wrong), None, &mut dropped).is_none());
+        let wrong = mobs::TradeDeal {
+            a: (501, 2),
+            ..deal.clone()
+        };
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(2),
+            Some(600),
+            None,
+            Some(&wrong),
+            None,
+            &mut dropped,
+            &HashMap::new()
+        )
+        .is_none());
     }
 
     /// Ateliers : le résultat calculé par le serveur n'est donné que si les cases de l'atelier
@@ -11665,61 +18641,228 @@ mod tests {
     /// L'objet qu'un plugin donne, avec ou sans nom et description.
     #[test]
     fn a_plugin_item_carries_its_name_and_lore() {
-        assert_eq!(Server::plugin_item("minecraft:diamond"), ("minecraft:diamond", 0));
-        let (item, label) = Server::plugin_item("minecraft:diamond_sword\t§bLame de plugin\tligne 1\u{1f}ligne 2");
+        assert_eq!(
+            Server::plugin_item("minecraft:diamond"),
+            ("minecraft:diamond", 0)
+        );
+        let (item, label) =
+            Server::plugin_item("minecraft:diamond_sword\t§bLame de plugin\tligne 1\u{1f}ligne 2");
         assert_eq!(item, "minecraft:diamond_sword");
-        assert_eq!(crate::item::label::get(label), Some(("§bLame de plugin".to_string(), vec!["ligne 1".to_string(), "ligne 2".to_string()])));
+        assert_eq!(
+            crate::item::label::get(label),
+            Some((
+                "§bLame de plugin".to_string(),
+                vec!["ligne 1".to_string(), "ligne 2".to_string()]
+            ))
+        );
         // (une description seule, sans nom)
         // Les enchantements, quatrième champ : noms du jeu, les inconnus sont ignorés
         let sheet = "minecraft:diamond_sword\tLame\t\tsharpness=3,unbreaking=1,inconnu=2";
         assert_eq!(Server::plugin_item(sheet).0, "minecraft:diamond_sword");
         let ench = Server::plugin_ench(sheet);
-        assert_eq!((ench.level(crate::item::enchant::SHARPNESS), ench.level(crate::item::enchant::UNBREAKING), ench.list().len()), (3, 1, 2));
+        assert_eq!(
+            (
+                ench.level(crate::item::enchant::SHARPNESS),
+                ench.level(crate::item::enchant::UNBREAKING),
+                ench.list().len()
+            ),
+            (3, 1, 2)
+        );
         assert!(Server::plugin_ench("minecraft:stick").is_empty());
         let (_, only_lore) = Server::plugin_item("minecraft:stick\t\tune ligne");
-        assert_eq!(crate::item::label::get(only_lore).map(|l| l.1.len()), Some(1));
+        assert_eq!(
+            crate::item::label::get(only_lore).map(|l| l.1.len()),
+            Some(1)
+        );
     }
 
     #[test]
     fn stations_consume_what_they_use() {
         use bedrock::{SlotRef, StackAction, StackRequest};
         use inventory::ItemStack;
-        let at = |container: u8, slot: u8| SlotRef { container, slot, net_id: 0 };
-        let request = |actions: Vec<StackAction>| StackRequest { id: -1, actions, created: None, created_count: 0, created_meta: 0, texts: Vec::new(), created_ench: 0 };
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let request = |actions: Vec<StackAction>| StackRequest {
+            id: -1,
+            actions,
+            created: None,
+            created_count: 0,
+            created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
+        };
         let mut dropped = Vec::new();
         // Tailleur de pierre : un bloc (700) donne deux dalles (701)
         let mut inv = PlayerWindows::new();
         inv.add(700, 4);
-        assert!(inv.apply(inventory::Action::Move { count: 4, from: (Target::Player, 0), to: inventory::resolve(53, 3).unwrap() }).is_some());
-        let cut = stations::StationCraft { result: ItemStack::new(701, 2, 0), consumed: vec![(3, 1, 1)], levels: 0, enchanted: false, xp: 0 };
-        let take = StackAction::Take { count: 2, from: at(60, 50), to: at(59, 0) };
-        let free = request(vec![StackAction::CraftRecipe { recipe: 5, times: 1 }, StackAction::Results, take]);
-        assert!(Server::run_stack_request(&mut inv, &free, None, None, None, Some(&cut), &mut dropped).is_none(), "résultat pris sans rien consommer");
-        let paid = request(vec![StackAction::CraftRecipe { recipe: 5, times: 1 }, StackAction::Results, StackAction::Destroy { count: 1, from: at(53, 3) }, take]);
-        let changed = Server::run_stack_request(&mut inv, &paid, None, None, None, Some(&cut), &mut dropped).unwrap();
-        assert_eq!((inv.craft.slots[3].count, inv.cursor.slots[0].id, inv.cursor.slots[0].count), (3, 701, 2));
-        assert!(changed.iter().any(|c| (c.0, c.1, c.2) == (53, 3, 3)), "{:?}", changed);
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 4,
+                from: (Target::Player, 0),
+                to: inventory::resolve(53, 3).unwrap()
+            })
+            .is_some());
+        let cut = stations::StationCraft {
+            result: ItemStack::new(701, 2, 0),
+            consumed: vec![(3, 1, 1)],
+            levels: 0,
+            enchanted: false,
+            xp: 0,
+            map_job: None,
+        };
+        let take = StackAction::Take {
+            count: 2,
+            from: at(60, 50),
+            to: at(59, 0),
+        };
+        let free = request(vec![
+            StackAction::CraftRecipe {
+                recipe: 5,
+                times: 1,
+            },
+            StackAction::Results,
+            take,
+        ]);
+        assert!(
+            Server::run_stack_request(
+                &mut inv,
+                &free,
+                None,
+                None,
+                None,
+                Some(&cut),
+                &mut dropped,
+                &HashMap::new()
+            )
+            .is_none(),
+            "résultat pris sans rien consommer"
+        );
+        let paid = request(vec![
+            StackAction::CraftRecipe {
+                recipe: 5,
+                times: 1,
+            },
+            StackAction::Results,
+            StackAction::Destroy {
+                count: 1,
+                from: at(53, 3),
+            },
+            take,
+        ]);
+        let changed = Server::run_stack_request(
+            &mut inv,
+            &paid,
+            None,
+            None,
+            None,
+            Some(&cut),
+            &mut dropped,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                inv.craft.slots[3].count,
+                inv.cursor.slots[0].id,
+                inv.cursor.slots[0].count
+            ),
+            (3, 701, 2)
+        );
+        assert!(
+            changed.iter().any(|c| (c.0, c.1, c.2) == (53, 3, 3)),
+            "{:?}",
+            changed
+        );
         // Table d'enchantement : l'épée (800) revient enchantée à sa place, deux lapis (801) partent
         let mut inv = PlayerWindows::new();
         inv.add(800, 1);
         inv.add(801, 3);
-        assert!(inv.apply(inventory::Action::Move { count: 1, from: (Target::Player, 0), to: inventory::resolve(22, 14).unwrap() }).is_some());
-        assert!(inv.apply(inventory::Action::Move { count: 3, from: (Target::Player, 1), to: inventory::resolve(23, 15).unwrap() }).is_some());
-        let result = ItemStack { ench: crate::item::Ench::default().with(9, 3), ..inv.craft.slots[14] };
-        let made = stations::StationCraft { result, consumed: vec![(14, 1, 1), (15, 2, 2)], levels: 2, enchanted: true, xp: 0 };
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 1,
+                from: (Target::Player, 0),
+                to: inventory::resolve(22, 14).unwrap()
+            })
+            .is_some());
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 3,
+                from: (Target::Player, 1),
+                to: inventory::resolve(23, 15).unwrap()
+            })
+            .is_some());
+        let result = ItemStack {
+            ench: crate::item::Ench::default().with(9, 3),
+            ..inv.craft.slots[14]
+        };
+        let made = stations::StationCraft {
+            result,
+            consumed: vec![(14, 1, 1), (15, 2, 2)],
+            levels: 2,
+            enchanted: true,
+            xp: 0,
+            map_job: None,
+        };
         let enchant = |lapis: u8| {
             request(vec![
-                StackAction::CraftRecipe { recipe: 100_001, times: 1 },
+                StackAction::CraftRecipe {
+                    recipe: 100_001,
+                    times: 1,
+                },
                 StackAction::Results,
-                StackAction::Destroy { count: 1, from: at(22, 14) },
-                StackAction::Destroy { count: lapis, from: at(23, 15) },
-                StackAction::Place { count: 1, from: at(60, 50), to: at(22, 14) },
+                StackAction::Destroy {
+                    count: 1,
+                    from: at(22, 14),
+                },
+                StackAction::Destroy {
+                    count: lapis,
+                    from: at(23, 15),
+                },
+                StackAction::Place {
+                    count: 1,
+                    from: at(60, 50),
+                    to: at(22, 14),
+                },
             ])
         };
-        assert!(Server::run_stack_request(&mut inv, &enchant(1), None, None, None, Some(&made), &mut dropped).is_none(), "un lapis au lieu de deux");
+        assert!(
+            Server::run_stack_request(
+                &mut inv,
+                &enchant(1),
+                None,
+                None,
+                None,
+                Some(&made),
+                &mut dropped,
+                &HashMap::new()
+            )
+            .is_none(),
+            "un lapis au lieu de deux"
+        );
         assert!(inv.craft.slots[14].ench.is_empty());
-        assert!(Server::run_stack_request(&mut inv, &enchant(2), None, None, None, Some(&made), &mut dropped).is_some());
-        assert_eq!((inv.craft.slots[14].id, inv.craft.slots[14].ench.level(9), inv.craft.slots[15].count), (800, 3, 1));
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &enchant(2),
+            None,
+            None,
+            None,
+            Some(&made),
+            &mut dropped,
+            &HashMap::new()
+        )
+        .is_some());
+        assert_eq!(
+            (
+                inv.craft.slots[14].id,
+                inv.craft.slots[14].ench.level(9),
+                inv.craft.slots[15].count
+            ),
+            (800, 3, 1)
+        );
     }
 
     #[test]
@@ -11784,12 +18927,48 @@ fn washed_away(name: &str) -> bool {
     if n.contains("seagrass") || n.contains("kelp") || n.contains("coral") || n == "sea_pickle" {
         return false; // plantes aquatiques : déjà dans l'eau
     }
-    const PARTS: [&str; 16] = ["flower", "sapling", "torch", "rail", "short_grass", "tall_grass", "fern", "deadbush", "dead_bush", "redstone_wire", "tripwire", "tulip", "mushroom", "petals", "leaf_litter", "dry_grass"];
+    const PARTS: [&str; 16] = [
+        "flower",
+        "sapling",
+        "torch",
+        "rail",
+        "short_grass",
+        "tall_grass",
+        "fern",
+        "deadbush",
+        "dead_bush",
+        "redstone_wire",
+        "tripwire",
+        "tulip",
+        "mushroom",
+        "petals",
+        "leaf_litter",
+        "dry_grass",
+    ];
     PARTS.iter().any(|p| n.contains(p))
         || matches!(
             n,
-            "dandelion" | "poppy" | "allium" | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "wither_rose" | "wheat" | "carrots" | "potatoes"
-                | "beetroot" | "snow_layer" | "web" | "bush" | "firefly_bush" | "wildflowers" | "sweet_berry_bush" | "lever" | "unpowered_repeater" | "unpowered_comparator"
+            "dandelion"
+                | "poppy"
+                | "allium"
+                | "azure_bluet"
+                | "oxeye_daisy"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "wither_rose"
+                | "wheat"
+                | "carrots"
+                | "potatoes"
+                | "beetroot"
+                | "snow_layer"
+                | "web"
+                | "bush"
+                | "firefly_bush"
+                | "wildflowers"
+                | "sweet_berry_bush"
+                | "lever"
+                | "unpowered_repeater"
+                | "unpowered_comparator"
         )
 }
 
@@ -11802,7 +18981,8 @@ fn quick_hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut chunks = data.chunks_exact(8);
     for c in &mut chunks {
-        h = (h ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).wrapping_mul(0x0100_0000_01b3);
+        h = (h ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .wrapping_mul(0x0100_0000_01b3);
     }
     for &b in chunks.remainder() {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);

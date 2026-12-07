@@ -21,7 +21,8 @@ use crate::crypto::{EcKey, RsaKey};
 use crate::json::{self, Value};
 
 pub const AUDIENCE: &str = "api://auth-minecraft-services/multiplayer";
-const DISCOVERY: &str = "https://client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/";
+const DISCOVERY: &str =
+    "https://client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/";
 const TRUSTED_DOMAIN: &str = ".minecraft-services.net";
 /// Tolérance sur les horloges, en secondes.
 const LEEWAY: u64 = 60;
@@ -37,7 +38,10 @@ pub struct KeySet {
 impl KeySet {
     /// Construit le jeu de clés depuis un document JWKS (`{"keys":[…]}`).
     pub fn from_jwks(issuer: &str, jwks: &Value) -> Result<KeySet, String> {
-        let list = jwks.get("keys").and_then(|k| k.as_arr()).ok_or("JWKS : liste « keys » absente")?;
+        let list = jwks
+            .get("keys")
+            .and_then(|k| k.as_arr())
+            .ok_or("JWKS : liste « keys » absente")?;
         let mut keys = Vec::new();
         for k in list.iter().take(32) {
             let field = |name: &str| k.get(name).and_then(|v| v.as_str());
@@ -49,21 +53,32 @@ impl KeySet {
                 let e = json::base64_decode(e).ok_or("JWKS : exposant illisible")?;
                 match RsaKey::new(&n, &e) {
                     Ok(key) => keys.push((kid.to_string(), key)),
-                    Err(why) => warn!("Clé d'authentification {} ignorée : {}", crate::log::clean(kid, 64), why),
+                    Err(why) => warn!(
+                        "Clé d'authentification {} ignorée : {}",
+                        crate::log::clean(kid, 64),
+                        why
+                    ),
                 }
             }
         }
         if keys.is_empty() {
             return Err("JWKS : aucune clé RSA utilisable".into());
         }
-        Ok(KeySet { issuer: issuer.to_string(), keys })
+        Ok(KeySet {
+            issuer: issuer.to_string(),
+            keys,
+        })
     }
 
     /// Lit un fichier `{"issuer":"…","keys":[…]}` (cache, ou fichier fourni par l'administrateur).
     pub fn load(path: &Path) -> Result<KeySet, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{} : {}", path.display(), e))?;
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("{} : {}", path.display(), e))?;
         let doc = json::parse(&text).map_err(|e| e.to_string())?;
-        let issuer = doc.get("issuer").and_then(|v| v.as_str()).ok_or("fichier de clés : « issuer » absent")?;
+        let issuer = doc
+            .get("issuer")
+            .and_then(|v| v.as_str())
+            .ok_or("fichier de clés : « issuer » absent")?;
         KeySet::from_jwks(issuer, &doc)
     }
 
@@ -145,8 +160,14 @@ fn verify_token(token: &str, keys: &KeySet, now: u64) -> Result<(Identity, EcKey
     if text(&jwt.header, "alg").as_deref() != Some("RS256") {
         return Err(AuthError::Invalid("algorithme de signature refusé"));
     }
-    let kid = text(&jwt.header, "kid").ok_or(AuthError::Invalid("jeton sans identifiant de clé"))?;
-    let key = keys.keys.iter().find(|(k, _)| *k == kid).map(|(_, k)| k).ok_or(AuthError::UnknownKey)?;
+    let kid =
+        text(&jwt.header, "kid").ok_or(AuthError::Invalid("jeton sans identifiant de clé"))?;
+    let key = keys
+        .keys
+        .iter()
+        .find(|(k, _)| *k == kid)
+        .map(|(_, k)| k)
+        .ok_or(AuthError::UnknownKey)?;
     if !key.verify_sha256(jwt.signed, &jwt.signature) {
         return Err(AuthError::Invalid("signature du jeton invalide"));
     }
@@ -163,7 +184,8 @@ fn verify_token(token: &str, keys: &KeySet, now: u64) -> Result<(Identity, EcKey
     if !aud_ok {
         return Err(AuthError::Invalid("jeton destiné à un autre service"));
     }
-    let exp = number(jwt.payload.get("exp")).ok_or(AuthError::Invalid("jeton sans date d'expiration"))?;
+    let exp =
+        number(jwt.payload.get("exp")).ok_or(AuthError::Invalid("jeton sans date d'expiration"))?;
     if exp + LEEWAY < now {
         return Err(AuthError::Invalid("jeton expiré"));
     }
@@ -184,7 +206,8 @@ fn verify_token(token: &str, keys: &KeySet, now: u64) -> Result<(Identity, EcKey
     }
 
     // 4. Clé publique du joueur
-    let cpk = text(&jwt.payload, "cpk").ok_or(AuthError::Invalid("clé du client absente du jeton"))?;
+    let cpk =
+        text(&jwt.payload, "cpk").ok_or(AuthError::Invalid("clé du client absente du jeton"))?;
     let der = json::base64_decode(&cpk).ok_or(AuthError::Invalid("clé du client illisible"))?;
     let client_key = EcKey::from_spki(&der).map_err(AuthError::Invalid)?;
     Ok((Identity { name, xuid, cpk }, client_key))
@@ -192,7 +215,12 @@ fn verify_token(token: &str, keys: &KeySet, now: u64) -> Result<(Identity, EcKey
 
 /// Vérifie le jeton Xbox d'un joueur puis la signature de ses données de connexion.
 /// `now` est l'heure courante en secondes Unix.
-pub fn verify(token: Option<&str>, client_jwt: &str, keys: &KeySet, now: u64) -> Result<Identity, AuthError> {
+pub fn verify(
+    token: Option<&str>,
+    client_jwt: &str,
+    keys: &KeySet,
+    now: u64,
+) -> Result<Identity, AuthError> {
     let token = match token {
         Some(t) if !t.is_empty() => t,
         _ => return Err(AuthError::NotSignedIn),
@@ -205,7 +233,9 @@ pub fn verify(token: Option<&str>, client_jwt: &str, keys: &KeySet, now: u64) ->
         return Err(AuthError::Invalid("données du client : algorithme refusé"));
     }
     if !client_key.verify_sha384(client.signed, &client.signature) {
-        return Err(AuthError::Invalid("données du client non signées par la clé du jeton"));
+        return Err(AuthError::Invalid(
+            "données du client non signées par la clé du jeton",
+        ));
     }
     Ok(identity)
 }
@@ -239,14 +269,20 @@ pub fn verify_offer(
     if identity.len() > 64 * 1024 || fingerprints.is_empty() || fingerprints.len() > 4 {
         return Err(bad);
     }
-    let parse = |bytes: Vec<u8>| -> Option<Value> { json::parse(std::str::from_utf8(&bytes).ok()?).ok() };
-    let envelope = json::base64_decode(identity.trim()).and_then(parse).ok_or(AuthError::Invalid("identité de l'offre mal formée"))?;
+    let parse =
+        |bytes: Vec<u8>| -> Option<Value> { json::parse(std::str::from_utf8(&bytes).ok()?).ok() };
+    let envelope = json::base64_decode(identity.trim())
+        .and_then(parse)
+        .ok_or(AuthError::Invalid("identité de l'offre mal formée"))?;
     let assertion = envelope
         .get("assertion")
         .and_then(|a| a.as_str())
         .and_then(|a| json::parse(a).ok())
         .ok_or(AuthError::Invalid("identité de l'offre mal formée"))?;
-    let token = assertion.get("token").and_then(|t| t.as_str()).ok_or(AuthError::NotSignedIn)?;
+    let token = assertion
+        .get("token")
+        .and_then(|t| t.as_str())
+        .ok_or(AuthError::NotSignedIn)?;
     let jws = assertion
         .get("fingerprints")
         .and_then(|t| t.as_str())
@@ -260,14 +296,24 @@ pub fn verify_offer(
         _ => return Err(bad),
     };
     let alg = json::base64_decode(header).and_then(parse);
-    if alg.as_ref().and_then(|h| h.get("alg")).and_then(|a| a.as_str()) != Some("ES384") {
-        return Err(AuthError::Invalid("signature des empreintes : algorithme refusé"));
+    if alg
+        .as_ref()
+        .and_then(|h| h.get("alg"))
+        .and_then(|a| a.as_str())
+        != Some("ES384")
+    {
+        return Err(AuthError::Invalid(
+            "signature des empreintes : algorithme refusé",
+        ));
     }
-    let signature = json::base64_decode(signature).ok_or(AuthError::Invalid("identité de l'offre mal formée"))?;
+    let signature = json::base64_decode(signature)
+        .ok_or(AuthError::Invalid("identité de l'offre mal formée"))?;
     let payload = json::base64_encode(canonical_fingerprints(fingerprints).as_bytes(), true, false);
     let signed = format!("{}.{}", header, payload);
     if !client_key.verify_sha384(signed.as_bytes(), &signature) {
-        return Err(AuthError::Invalid("empreintes de l'offre non signées par la clé du joueur"));
+        return Err(AuthError::Invalid(
+            "empreintes de l'offre non signées par la clé du joueur",
+        ));
     }
     Ok(identity)
 }
@@ -291,7 +337,11 @@ pub fn build_server_assertion(
 
     let jws_header = b(br#"{"alg":"ES384"}"#);
     let payload = b(canonical_fingerprints(fingerprints).as_bytes());
-    let jws = format!("{}..{}", jws_header, b(&sign(format!("{}.{}", jws_header, payload).as_bytes())));
+    let jws = format!(
+        "{}..{}",
+        jws_header,
+        b(&sign(format!("{}.{}", jws_header, payload).as_bytes()))
+    );
 
     let assertion = format!("{{\"fingerprints\":\"{}\",\"token\":\"{}\"}}", jws, token);
     let envelope = format!(
@@ -306,11 +356,16 @@ pub fn build_server_assertion(
 
 /// N'accepte que des adresses HTTPS du domaine des services Minecraft.
 fn trusted_url(url: &str) -> Result<(), String> {
-    let rest = url.strip_prefix("https://").ok_or_else(|| "adresse non HTTPS refusée".to_string())?;
-    let host = rest.split(|c| c == '/' || c == ':' || c == '?' || c == '#').next().unwrap_or("");
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| "adresse non HTTPS refusée".to_string())?;
+    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or("");
     let clean = url.len() < 300 && url.bytes().all(|b| b.is_ascii_graphic());
     if !clean || !host.ends_with(TRUSTED_DOMAIN) || url.contains('@') || url.contains('\\') {
-        return Err(format!("adresse hors du domaine de confiance : {}", crate::log::clean(url, 100)));
+        return Err(format!(
+            "adresse hors du domaine de confiance : {}",
+            crate::log::clean(url, 100)
+        ));
     }
     Ok(())
 }
@@ -337,7 +392,10 @@ fn curl(url: &str) -> Result<Value, String> {
         .map_err(|e| format!("impossible de lancer curl ({})", e))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("échec du téléchargement : {}", crate::log::clean(err.trim(), 200)));
+        return Err(format!(
+            "échec du téléchargement : {}",
+            crate::log::clean(err.trim(), 200)
+        ));
     }
     let text = std::str::from_utf8(&out.stdout).map_err(|_| "réponse illisible".to_string())?;
     json::parse(text).map_err(|e| e.to_string())
@@ -345,7 +403,10 @@ fn curl(url: &str) -> Result<Value, String> {
 
 /// Découverte -> configuration OpenID -> JWKS. Renvoie le jeu de clés et le texte à mettre en cache.
 fn fetch(game_version: &str) -> Result<(KeySet, String), String> {
-    let version: String = game_version.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let version: String = game_version
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     let disc = curl(&format!("{}{}", DISCOVERY, version))?;
     let issuer = disc
         .get("result")
@@ -356,9 +417,19 @@ fn fetch(game_version: &str) -> Result<(KeySet, String), String> {
         .and_then(|v| v.as_str())
         .ok_or("découverte : émetteur introuvable dans la réponse")?
         .to_string();
-    let conf = curl(&format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/')))?;
-    let issuer = conf.get("issuer").and_then(|v| v.as_str()).unwrap_or(&issuer).to_string();
-    let jwks_uri = conf.get("jwks_uri").and_then(|v| v.as_str()).ok_or("configuration OpenID : jwks_uri absent")?;
+    let conf = curl(&format!(
+        "{}/.well-known/openid-configuration",
+        issuer.trim_end_matches('/')
+    ))?;
+    let issuer = conf
+        .get("issuer")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&issuer)
+        .to_string();
+    let jwks_uri = conf
+        .get("jwks_uri")
+        .and_then(|v| v.as_str())
+        .ok_or("configuration OpenID : jwks_uri absent")?;
     let jwks = curl(jwks_uri)?;
     let keys = KeySet::from_jwks(&issuer, &jwks)?;
 
@@ -366,7 +437,12 @@ fn fetch(game_version: &str) -> Result<(KeySet, String), String> {
     let mut cache = format!("{{\"issuer\":\"{}\",\"keys\":[", issuer.replace('"', ""));
     let mut first = true;
     for k in jwks.get("keys").and_then(|k| k.as_arr()).unwrap_or(&[]) {
-        let f = |n: &str| k.get(n).and_then(|v| v.as_str()).unwrap_or("").replace('"', "").replace('\\', "");
+        let f = |n: &str| {
+            k.get(n)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .replace(['"', '\\'], "")
+        };
         if f("kty") != "RSA" {
             continue;
         }
@@ -374,7 +450,12 @@ fn fetch(game_version: &str) -> Result<(KeySet, String), String> {
             cache.push(',');
         }
         first = false;
-        cache.push_str(&format!("{{\"kty\":\"RSA\",\"kid\":\"{}\",\"n\":\"{}\",\"e\":\"{}\"}}", f("kid"), f("n"), f("e")));
+        cache.push_str(&format!(
+            "{{\"kty\":\"RSA\",\"kid\":\"{}\",\"n\":\"{}\",\"e\":\"{}\"}}",
+            f("kid"),
+            f("n"),
+            f("e")
+        ));
     }
     cache.push_str("]}");
     Ok((keys, cache))
@@ -446,7 +527,10 @@ mod tests {
 
     #[test]
     fn only_trusted_https_hosts() {
-        assert!(trusted_url("https://authorization.franchise.minecraft-services.net/.well-known/keys").is_ok());
+        assert!(trusted_url(
+            "https://authorization.franchise.minecraft-services.net/.well-known/keys"
+        )
+        .is_ok());
         assert!(trusted_url("http://authorization.franchise.minecraft-services.net/keys").is_err());
         assert!(trusted_url("https://evil.example/minecraft-services.net").is_err());
         assert!(trusted_url("https://minecraft-services.net.evil.example/keys").is_err());

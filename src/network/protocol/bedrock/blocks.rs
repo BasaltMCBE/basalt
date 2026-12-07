@@ -82,7 +82,12 @@ pub fn read_block_use(body: &[u8]) -> Option<BlockUse> {
     let y = read_vari32(body, &mut pos)?;
     let z = read_vari32(body, &mut pos)?;
     let face = *body.get(pos)?;
-    Some(BlockUse { action, pos: (x, y, z), face, click: (0.5, 0.5, 0.5) })
+    Some(BlockUse {
+        action,
+        pos: (x, y, z),
+        face,
+        click: (0.5, 0.5, 0.5),
+    })
 }
 
 /// Drapeaux de saisie présents dans PlayerAuthInput (au plus 96).
@@ -92,7 +97,9 @@ pub fn input_flags(body: &[u8]) -> Vec<i32> {
         Some(c) if c <= 96 => c,
         _ => return Vec::new(),
     };
-    (0..count).filter_map(|_| read_vari32(body, &mut pos)).collect()
+    (0..count)
+        .filter_map(|_| read_vari32(body, &mut pos))
+        .collect()
 }
 
 /// Gestes de minage joints à PlayerAuthInput (drapeau 35) : (action, bloc visé, face).
@@ -193,7 +200,15 @@ pub fn read_item_gesture(body: &[u8]) -> Option<ItemGesture> {
         return None;
     }
     let rest = body.get(pos..)?;
-    let found = rest.windows(8).any(|w| w[0] == 2 && w[1] <= 2 && w[2..5] == [0, 0, 0] && w[5] == 0xff && w[6] <= 16 && w[6] % 2 == 0 && w[7] == 0);
+    let found = rest.windows(8).any(|w| {
+        w[0] == 2
+            && w[1] <= 2
+            && w[2..5] == [0, 0, 0]
+            && w[5] == 0xff
+            && w[6] <= 16
+            && w[6] % 2 == 0
+            && w[7] == 0
+    });
     found.then_some(ItemGesture::ClickAir)
 }
 
@@ -212,7 +227,9 @@ mod chat_tests {
     use super::*;
 
     fn hex(text: &str) -> Vec<u8> {
-        (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap()).collect()
+        (0..text.len() / 2)
+            .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
     }
 
     /// Clic droit dans le vide avec une pièce d'armure en main, relevé dans le journal d'un
@@ -226,8 +243,14 @@ mod chat_tests {
         let enchanted = hex("b7310101060103020100010000057402010000000038ffff010a000003060044616d6167650e000000090400656e63680a01000000020200696419000203006c766c02000000000000000000000000000000000000000200000000ff0a007402010000000038ffff010a000003060044616d6167650e000000090400656e63680a01000000020200696419000203006c766c0200000000000000000000003ef2e8c5723d814257057ac3000000000000000000000000000000");
         assert_eq!(read_item_gesture(&enchanted), Some(ItemGesture::ClickAir));
         // Un clic ordinaire dans le vide et un clic sur un bloc restent ce qu'ils étaient
-        assert_eq!(read_item_gesture(&hex("0000020002")), Some(ItemGesture::ClickAir));
-        assert_eq!(read_item_gesture(&hex("000002000001bb747cf503010a00")), None);
+        assert_eq!(
+            read_item_gesture(&hex("0000020002")),
+            Some(ItemGesture::ClickAir)
+        );
+        assert_eq!(
+            read_item_gesture(&hex("000002000001bb747cf503010a00")),
+            None
+        );
     }
 
     /// Paquets relevés dans le journal d'un vrai jeu 1.26.65 (sans la position du joueur).
@@ -240,7 +263,10 @@ mod chat_tests {
             body
         };
         let start = input("034660640102008a12114294f62cc382070f298e332e90a0bdd8f305b60000010200ea027ecc040224ea027ecc0402000000000000000000004651ca3d3a7217bfb3d74cbf0000000000000000");
-        assert_eq!(read_block_actions(&start), Some(vec![(0, (181, 63, 294), 1), (18, (181, 63, 294), 1)]));
+        assert_eq!(
+            read_block_actions(&start),
+            Some(vec![(0, (181, 63, 294), 1), (18, (181, 63, 294), 1)])
+        );
         // La suite : « continue », tick après tick
         let go = input("034660640102008a12114294f62cc38307000000002e90a0bdb34692b50000010124ea027ecc0402000000000000000000004851ca3d397217bfb3d74cbf0000000000000000");
         assert_eq!(read_block_actions(&go), Some(vec![(18, (181, 63, 294), 1)]));
@@ -249,9 +275,19 @@ mod chat_tests {
         assert_eq!(read_block_actions(&walk), None);
         // Clic dans le vide avec un aliment, puis bouton relâché
         assert_eq!(read_item_gesture(&hex("000002000200000000ff0400080140000000000a00000000000000000000000000000000000000000000000000000000000000000000000000")), Some(ItemGesture::ClickAir));
-        assert_eq!(read_item_gesture(&hex("000004000004080140000000000a0000000000000000000000000000000000000000000000")), Some(ItemGesture::Release));
+        assert_eq!(
+            read_item_gesture(&hex(
+                "000004000004080140000000000a0000000000000000000000000000000000000000000000"
+            )),
+            Some(ItemGesture::Release)
+        );
         // Un bloc posé (cases jointes) n'est pas un geste dans le vide
-        assert_eq!(read_item_gesture(&hex("877401011d010002010001000000840103000000000a00000000000000000000")), None);
+        assert_eq!(
+            read_item_gesture(&hex(
+                "877401011d010002010001000000840103000000000a00000000000000000000"
+            )),
+            None
+        );
     }
 
     #[test]
@@ -290,7 +326,15 @@ mod chat_tests {
         w.vari32(5);
         w.u8(1);
         assert!(input_has_interaction(&w.0));
-        assert_eq!(read_block_use(&w.0), Some(BlockUse { action: 2, pos: (-3, -61, 5), face: 1, click: (0.5, 0.5, 0.5) }));
+        assert_eq!(
+            read_block_use(&w.0),
+            Some(BlockUse {
+                action: 2,
+                pos: (-3, -61, 5),
+                face: 1,
+                click: (0.5, 0.5, 0.5)
+            })
+        );
         // sans le drapeau d'interaction, rien n'est lu
         let mut plain = vec![0u8; 32];
         plain.extend_from_slice(&[1, 96, 1, 0, 0]);

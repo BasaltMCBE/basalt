@@ -24,7 +24,11 @@ impl Ench {
 
     /// Le même objet, chargé ou déchargé.
     pub fn with_charged(self, charged: bool) -> Ench {
-        Ench(if charged { self.0 | Self::CHARGED } else { self.0 & !Self::CHARGED })
+        Ench(if charged {
+            self.0 | Self::CHARGED
+        } else {
+            self.0 & !Self::CHARGED
+        })
     }
 
     /// Les enchantements présents : (identifiant du jeu, niveau).
@@ -32,12 +36,20 @@ impl Ench {
         if self.0 & Self::PATTERNS != 0 {
             return Vec::new();
         }
-        (0..Self::MAX).map(|i| (self.0 >> (i * 12)) & 0xfff).filter(|e| *e != 0).map(|e| ((e >> 5) as u8 - 1, (e & 31) as u8)).collect()
+        (0..Self::MAX)
+            .map(|i| (self.0 >> (i * 12)) & 0xfff)
+            .filter(|e| *e != 0)
+            .map(|e| ((e >> 5) as u8 - 1, (e & 31) as u8))
+            .collect()
     }
 
     /// Niveau d'un enchantement (0 : absent).
     pub fn level(self, id: u8) -> u8 {
-        self.list().into_iter().find(|e| e.0 == id).map(|e| e.1).unwrap_or(0)
+        self.list()
+            .into_iter()
+            .find(|e| e.0 == id)
+            .map(|e| e.1)
+            .unwrap_or(0)
     }
 
     /// Le même objet avec cet enchantement à ce niveau (0 le retire). Inchangé si l'objet en
@@ -51,7 +63,13 @@ impl Ench {
         if level > 0 && list.len() < Self::MAX && id < 126 {
             list.push((id, level.min(31)));
         }
-        Ench(list.iter().enumerate().fold(self.0 & Self::CHARGED, |all, (i, (id, level))| all | ((((*id as u64 + 1) << 5) | *level as u64) << (i * 12))))
+        Ench(
+            list.iter()
+                .enumerate()
+                .fold(self.0 & Self::CHARGED, |all, (i, (id, level))| {
+                    all | ((((*id as u64 + 1) << 5) | *level as u64) << (i * 12))
+                }),
+        )
     }
 
     pub fn is_empty(self) -> bool {
@@ -78,21 +96,40 @@ pub struct ItemStack {
 }
 
 impl ItemStack {
-    pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, net_id: 0, meta: 0, damage: 0, ench: Ench(0), label: 0 };
+    pub const EMPTY: ItemStack = ItemStack {
+        id: 0,
+        count: 0,
+        net_id: 0,
+        meta: 0,
+        damage: 0,
+        ench: Ench(0),
+        label: 0,
+    };
 
     /// Pile d'objets ; `net_id` l'identifie auprès du client.
     pub fn new(id: i16, count: u8, net_id: i32) -> ItemStack {
-        ItemStack { id, count, net_id, meta: 0, damage: 0, ench: Ench(0), label: 0 }
+        ItemStack {
+            id,
+            count,
+            net_id,
+            meta: 0,
+            damage: 0,
+            ench: Ench(0),
+            label: 0,
+        }
     }
 
     /// Même objet (type, variante, usure) : deux piles qui peuvent se réunir.
     pub fn same_kind(&self, other: &ItemStack) -> bool {
-        self.id == other.id && self.meta == other.meta && self.damage == other.damage && self.ench == other.ench && self.label == other.label
+        self.id == other.id
+            && self.meta == other.meta
+            && self.damage == other.damage
+            && self.ench == other.ench
+            && self.label == other.label
     }
 
     /// Case vide ?
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
-
 }

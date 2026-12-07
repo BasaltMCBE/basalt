@@ -47,7 +47,15 @@ mod imp {
     pub fn set(socket: &UdpSocket, name: i32, size: i32) -> bool {
         // SAFETY : la prise est ouverte tant que `socket` vit ; la valeur est un entier lu
         // pendant l'appel seulement.
-        unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET, name, &size, std::mem::size_of::<i32>() as i32) == 0 }
+        unsafe {
+            setsockopt(
+                socket.as_raw_socket() as usize,
+                SOL_SOCKET,
+                name,
+                &size,
+                std::mem::size_of::<i32>() as i32,
+            ) == 0
+        }
     }
 }
 
@@ -75,7 +83,15 @@ mod imp {
 
     pub fn set(socket: &UdpSocket, name: i32, size: i32) -> bool {
         // SAFETY : comme ci-dessus.
-        unsafe { setsockopt(socket.as_raw_fd(), SOL_SOCKET, name, &size, std::mem::size_of::<i32>() as u32) == 0 }
+        unsafe {
+            setsockopt(
+                socket.as_raw_fd(),
+                SOL_SOCKET,
+                name,
+                &size,
+                std::mem::size_of::<i32>() as u32,
+            ) == 0
+        }
     }
 }
 

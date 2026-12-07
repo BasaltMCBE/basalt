@@ -16,6 +16,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 128;
+/// Connexions en attente par adresse IP : sans cette borne, une seule machine qui ouvre
+/// des connexions et n'envoie rien (« slowloris ») occupait les 128 places, et plus aucun
+/// joueur ne voyait le serveur ni ne pouvait y entrer.
+const MAX_PER_IP: usize = 8;
 const MAX_HEADER: usize = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -67,7 +71,9 @@ impl Request {
         );
         // Réponses courtes : une écriture bloquante bornée dans le temps suffit.
         let _ = self.stream.set_nonblocking(false);
-        let _ = self.stream.set_write_timeout(Some(Duration::from_millis(500)));
+        let _ = self
+            .stream
+            .set_write_timeout(Some(Duration::from_millis(500)));
         let _ = self.stream.write_all(head.as_bytes());
         let _ = self.stream.write_all(body);
         let _ = self.stream.flush();
@@ -108,7 +114,8 @@ pub fn json_string(s: &str) -> String {
 
 /// Valeur de l'attribut `a=identity` d'une description SDP.
 pub fn sdp_identity(sdp: &str) -> Option<&str> {
-    sdp.lines().find_map(|l| l.trim_end().strip_prefix("a=identity:"))
+    sdp.lines()
+        .find_map(|l| l.trim_end().strip_prefix("a=identity:"))
 }
 
 /// Empreintes DTLS d'une description SDP : (algorithme, empreinte), dans l'ordre du texte.
@@ -118,7 +125,9 @@ pub fn sdp_fingerprints(sdp: &str) -> Vec<(String, String)> {
         .filter_map(|v| {
             let mut it = v.splitn(2, ' ');
             match (it.next(), it.next()) {
-                (Some(a), Some(d)) if !a.is_empty() && !d.is_empty() => Some((a.to_string(), d.trim().to_string())),
+                (Some(a), Some(d)) if !a.is_empty() && !d.is_empty() => {
+                    Some((a.to_string(), d.trim().to_string()))
+                }
                 _ => None,
             }
         })
@@ -127,7 +136,9 @@ pub fn sdp_fingerprints(sdp: &str) -> Vec<(String, String)> {
 
 /// La même description sans la ligne d'identité (la pile WebRTC n'en a pas besoin).
 pub fn sdp_without_identity(sdp: &str) -> String {
-    sdp.split_inclusive('\n').filter(|l| !l.starts_with("a=identity:")).collect()
+    sdp.split_inclusive('\n')
+        .filter(|l| !l.starts_with("a=identity:"))
+        .collect()
 }
 
 /// Insère l'identité du serveur au niveau « session », juste avant la première section média.
@@ -149,7 +160,12 @@ enum Parsed {
     Incomplete,
     /// Requête invalide : code HTTP à renvoyer (0 = fermer sans répondre).
     Invalid(u16),
-    Complete { method: String, path: String, query: String, body: Vec<u8> },
+    Complete {
+        method: String,
+        path: String,
+        query: String,
+        body: Vec<u8>,
+    },
 }
 
 /// Lit une requête HTTP (signalisation NetherNet) : incomplète, invalide ou complète.
@@ -162,7 +178,11 @@ fn parse(buf: &[u8]) -> Parsed {
     let end = match find(buf, b"\r\n\r\n") {
         Some(i) => i,
         None => {
-            return if buf.len() > MAX_HEADER { Parsed::Invalid(413) } else { Parsed::Incomplete };
+            return if buf.len() > MAX_HEADER {
+                Parsed::Invalid(413)
+            } else {
+                Parsed::Incomplete
+            };
         }
     };
     let head = match std::str::from_utf8(&buf[..end]) {
@@ -222,7 +242,11 @@ impl Signaling {
                 listeners.push(l);
             }
         }
-        Ok(Signaling { listeners, conns: Vec::new(), debug: false })
+        Ok(Signaling {
+            listeners,
+            conns: Vec::new(),
+            debug: false,
+        })
     }
 
     /// Accepte les connexions, lit ce qui est arrivé et renvoie les requêtes complètes.
@@ -231,10 +255,23 @@ impl Signaling {
             for _ in 0..16 {
                 match l.accept() {
                     Ok((stream, addr)) => {
-                        if self.conns.len() >= MAX_CONNECTIONS || stream.set_nonblocking(true).is_err() {
+                        let same_ip = self
+                            .conns
+                            .iter()
+                            .filter(|c| c.addr.ip() == addr.ip())
+                            .count();
+                        if self.conns.len() >= MAX_CONNECTIONS
+                            || same_ip >= MAX_PER_IP
+                            || stream.set_nonblocking(true).is_err()
+                        {
                             continue; // saturé : la connexion est fermée aussitôt
                         }
-                        self.conns.push(Conn { stream, addr, since: Instant::now(), buf: Vec::new() });
+                        self.conns.push(Conn {
+                            stream,
+                            addr,
+                            since: Instant::now(),
+                            buf: Vec::new(),
+                        });
                     }
                     Err(_) => break,
                 }
@@ -283,13 +320,26 @@ impl Signaling {
                         };
                         req.respond(status, "text/plain", b"");
                     } else if self.debug {
-                        info!("[signalisation] {} : tentative HTTPS ignorée (le jeu réessaie en HTTP)", c.addr);
+                        debug!("[signalisation] {} : tentative HTTPS ignorée (le jeu réessaie en HTTP)", c.addr);
                     }
                 }
-                Parsed::Complete { method, path, query, body } => {
+                Parsed::Complete {
+                    method,
+                    path,
+                    query,
+                    body,
+                } => {
                     let c = self.conns.remove(i);
                     let local_ip = c.stream.local_addr().ok().map(|a| a.ip());
-                    ready.push(Request { addr: c.addr, method, path, query, body, local_ip, stream: c.stream });
+                    ready.push(Request {
+                        addr: c.addr,
+                        method,
+                        path,
+                        query,
+                        body,
+                        local_ip,
+                        stream: c.stream,
+                    });
                 }
             }
         }
@@ -304,7 +354,12 @@ mod tests {
     #[test]
     fn parses_get_and_post() {
         match parse(b"GET /v1/join?version=1.26.65&protocol=2225 HTTP/1.1\r\nHost: x\r\n\r\n") {
-            Parsed::Complete { method, path, query, body } => {
+            Parsed::Complete {
+                method,
+                path,
+                query,
+                body,
+            } => {
                 assert_eq!((method.as_str(), path.as_str()), ("GET", "/v1/join"));
                 assert_eq!(query, "version=1.26.65&protocol=2225");
                 assert!(body.is_empty());
@@ -313,8 +368,13 @@ mod tests {
         }
         let post = b"POST /v1/join/42 HTTP/1.1\r\nContent-Type: application/sdp\r\nContent-Length: 5\r\n\r\nv=0\r\n";
         match parse(post) {
-            Parsed::Complete { method, path, body, .. } => {
-                assert_eq!((method.as_str(), path.as_str(), body.as_slice()), ("POST", "/v1/join/42", &b"v=0\r\n"[..]));
+            Parsed::Complete {
+                method, path, body, ..
+            } => {
+                assert_eq!(
+                    (method.as_str(), path.as_str(), body.as_slice()),
+                    ("POST", "/v1/join/42", &b"v=0\r\n"[..])
+                );
             }
             _ => panic!("requête complète attendue"),
         }
@@ -323,21 +383,66 @@ mod tests {
 
     #[test]
     fn rejects_abuse() {
-        assert!(matches!(parse(&[0x16, 0x03, 0x01, 0x00]), Parsed::Invalid(0)));
+        assert!(matches!(
+            parse(&[0x16, 0x03, 0x01, 0x00]),
+            Parsed::Invalid(0)
+        ));
         assert!(matches!(parse(b"GARBAGE\r\n\r\n"), Parsed::Invalid(400)));
-        assert!(matches!(parse(b"POST /v1/join/1 HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n"), Parsed::Invalid(413)));
-        assert!(matches!(parse(b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"), Parsed::Invalid(400)));
-        assert!(matches!(parse(&vec![b'a'; MAX_HEADER + 1]), Parsed::Invalid(413)));
-        assert!(matches!(parse(b"GET /v1/join HTTP/1.1\r\n"), Parsed::Incomplete));
+        assert!(matches!(
+            parse(b"POST /v1/join/1 HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n"),
+            Parsed::Invalid(413)
+        ));
+        assert!(matches!(
+            parse(b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"),
+            Parsed::Invalid(400)
+        ));
+        assert!(matches!(
+            parse(&vec![b'a'; MAX_HEADER + 1]),
+            Parsed::Invalid(413)
+        ));
+        assert!(matches!(
+            parse(b"GET /v1/join HTTP/1.1\r\n"),
+            Parsed::Incomplete
+        ));
+    }
+
+    #[test]
+    fn one_address_cannot_take_every_slot() {
+        let mut sig = Signaling::bind("127.0.0.1", 0).unwrap();
+        let port = sig.listeners[0].local_addr().unwrap().port();
+        let held: Vec<TcpStream> = (0..MAX_PER_IP + 4)
+            .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
+            .collect();
+        for _ in 0..50 {
+            sig.poll();
+            if sig.conns.len() >= MAX_PER_IP {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        sig.poll();
+        assert_eq!(
+            sig.conns.len(),
+            MAX_PER_IP,
+            "connexions gardées pour une seule adresse"
+        );
+        drop(held);
     }
 
     #[test]
     fn sdp_helpers() {
         let offer = "v=0\r\ns=-\r\na=identity:QUJD\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 AA:BB\r\na=mid:0\r\n";
         assert_eq!(sdp_identity(offer), Some("QUJD"));
-        assert_eq!(sdp_fingerprints(offer), vec![("sha-256".to_string(), "AA:BB".to_string())]);
+        assert_eq!(
+            sdp_fingerprints(offer),
+            vec![("sha-256".to_string(), "AA:BB".to_string())]
+        );
         let clean = sdp_without_identity(offer);
-        assert!(!clean.contains("identity") && clean.contains("a=mid:0\r\n") && clean.starts_with("v=0\r\ns=-\r\nm="));
+        assert!(
+            !clean.contains("identity")
+                && clean.contains("a=mid:0\r\n")
+                && clean.starts_with("v=0\r\ns=-\r\nm=")
+        );
         let signed = sdp_insert_identity(&clean, "WFla");
         assert_eq!(signed, offer.replace("QUJD", "WFla"));
     }

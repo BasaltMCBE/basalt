@@ -14,6 +14,8 @@ pub enum Target {
     Created,
     /// Grille de fabrication
     Craft,
+    /// Contenu du sac que vise la demande en cours
+    Bundle,
 }
 
 /// Emplacement désigné par le jeu : (nom de conteneur du protocole, numéro).
@@ -29,6 +31,8 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         6 if slot < 4 => Some((Target::Armor, slot)),
         34 => Some((Target::Offhand, 0)),
         7 | 30 | 58 => Some((Target::Block, slot)),
+        // Crafter : sa grille
+        62 if slot < 9 => Some((Target::Block, slot)),
         // Selle et armure (ou tapis) d'une monture : mêmes numéros que son inventaire
         27 if slot < 2 => Some((Target::Block, slot)),
         // four : ingrédient, combustible, résultat
@@ -56,6 +60,13 @@ pub fn resolve(container_name: u8, slot: u8) -> Option<(Target, usize)> {
         41 if slot == 9 => Some((Target::Craft, 9)),
         42 if slot == 10 => Some((Target::Craft, 10)),
         43 if slot == 11 => Some((Target::Craft, 11)),
+        // Table de cartographie : la carte, puis papier, carte vierge ou vitre
+        55 if slot == 12 => Some((Target::Craft, 12)),
+        56 if slot == 13 => Some((Target::Craft, 13)),
+        // Sac : son contenu (64 cases au plus)
+        63 if slot < 64 => Some((Target::Bundle, slot)),
+        // Balise : la case du paiement
+        8 if slot == 27 => Some((Target::Craft, 27)),
         // Alambic : ingrédient (case 0), flacons (1 à 3), poudre de blaze (4)
         9 if slot == 0 => Some((Target::Block, 0)),
         10 if (1..=3).contains(&slot) => Some((Target::Block, slot)),
@@ -74,6 +85,7 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Offhand => 34,
         Target::Block => 7,
         Target::Created => 60,
+        Target::Bundle => 63,
         Target::Craft if slot == 4 => 47,
         Target::Craft if slot == 5 => 48,
         Target::Craft if slot == 3 => 53,
@@ -89,6 +101,9 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
         Target::Craft if slot == 9 => 41,
         Target::Craft if slot == 10 => 42,
         Target::Craft if slot == 11 => 43,
+        Target::Craft if slot == 27 => 8,
+        Target::Craft if slot == 12 => 55,
+        Target::Craft if slot == 13 => 56,
         Target::Craft => 13,
     }
 }
@@ -97,8 +112,15 @@ pub fn protocol_name(target: Target, slot: usize) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Déplace `count` objets d'un emplacement vers un autre (prendre ou déposer)
-    Move { count: u8, from: (Target, usize), to: (Target, usize) },
-    Swap { a: (Target, usize), b: (Target, usize) },
+    Move {
+        count: u8,
+        from: (Target, usize),
+        to: (Target, usize),
+    },
+    Swap {
+        a: (Target, usize),
+        b: (Target, usize),
+    },
     /// Jette ou détruit `count` objets
     Remove { count: u8, from: (Target, usize) },
 }

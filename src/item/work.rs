@@ -29,7 +29,10 @@ pub fn uses(stack: &ItemStack) -> u8 {
 /// Le même objet après `uses` passages (7 au plus).
 pub fn with_uses(stack: ItemStack, uses: u8) -> ItemStack {
     if counted(stack.id) {
-        ItemStack { meta: (stack.meta & !MASK) | ((uses.min(7) as u16) << SHIFT), ..stack }
+        ItemStack {
+            meta: (stack.meta & !MASK) | ((uses.min(7) as u16) << SHIFT),
+            ..stack
+        }
     } else {
         stack
     }
@@ -53,9 +56,27 @@ pub fn wire(id: i16, meta: u16) -> (u16, u32) {
 mod tests {
     #[test]
     fn the_penalty_doubles_with_each_use() {
-        assert_eq!((super::penalty(0), super::penalty(1), super::penalty(2), super::penalty(5)), (0, 1, 3, 31));
+        assert_eq!(
+            (
+                super::penalty(0),
+                super::penalty(1),
+                super::penalty(2),
+                super::penalty(5)
+            ),
+            (0, 1, 3, 31)
+        );
         // (un objet qui ne s'use pas ne compte rien : sa variante reste intacte)
-        let plain = super::super::ItemStack { meta: 14, ..super::super::ItemStack::new(1, 1, 0) };
-        assert_eq!((super::uses(&plain), super::with_uses(plain, 3).meta, super::wire(1, 14)), (0, 14, (14, 0)));
+        let plain = super::super::ItemStack {
+            meta: 14,
+            ..super::super::ItemStack::new(1, 1, 0)
+        };
+        assert_eq!(
+            (
+                super::uses(&plain),
+                super::with_uses(plain, 3).meta,
+                super::wire(1, 14)
+            ),
+            (0, 14, (14, 0))
+        );
     }
 }

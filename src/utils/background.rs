@@ -29,7 +29,12 @@ pub struct Queue {
 impl Queue {
     /// File de travail nommée ; son fil démarre au premier envoi.
     pub const fn new(name: &'static str) -> Queue {
-        Queue { name, tx: Mutex::new(None), started: Mutex::new(false), pending: AtomicUsize::new(0) }
+        Queue {
+            name,
+            tx: Mutex::new(None),
+            started: Mutex::new(false),
+            pending: AtomicUsize::new(0),
+        }
     }
 
     /// Canal vers le fil, démarré si besoin.
@@ -43,21 +48,23 @@ impl Queue {
             *started = true;
             let (s, r) = channel::<Msg>();
             let pending = &self.pending;
-            let spawned = std::thread::Builder::new().name(self.name.to_string()).spawn(move || {
-                super::lower_thread_priority();
-                while let Ok(msg) = r.recv() {
-                    match msg {
-                        Msg::Job(job) => {
-                            // Un travail qui panique ne doit pas arrêter la file
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                            pending.fetch_sub(1, Ordering::Relaxed);
-                        }
-                        Msg::Flush(done) => {
-                            let _ = done.send(());
+            let spawned = std::thread::Builder::new()
+                .name(self.name.to_string())
+                .spawn(move || {
+                    super::lower_thread_priority();
+                    while let Ok(msg) = r.recv() {
+                        match msg {
+                            Msg::Job(job) => {
+                                // Un travail qui panique ne doit pas arrêter la file
+                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                                pending.fetch_sub(1, Ordering::Relaxed);
+                            }
+                            Msg::Flush(done) => {
+                                let _ = done.send(());
+                            }
                         }
                     }
-                }
-            });
+                });
             if spawned.is_err() {
                 return None;
             }
@@ -116,7 +123,9 @@ impl Queue {
         loop {
             match done_rx.recv_timeout(Duration::from_secs(10)) {
                 Ok(_) => return,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => waiting(started.elapsed().as_secs()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    waiting(started.elapsed().as_secs())
+                }
                 // (le fil d'écriture a disparu : plus rien à attendre)
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             }

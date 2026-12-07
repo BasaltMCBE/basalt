@@ -253,6 +253,31 @@ depuis le dossier du code : il compile dans `./dist`.
 
 ---
 
+## Docker
+
+Le dépôt contient un `Dockerfile`. L'image compile Basalt, puis le lance avec Lua, SQLite et
+curl ; tout ce que le serveur écrit (mondes, réglages, plugins, sauvegardes, journaux) est
+dans `/srv/basalt`, à garder dans un volume.
+
+Chaque version publiée a aussi son image toute prête, `ghcr.io/basaltmcbe/basalt`
+(`:latest` ou `:<version>`), à mettre à la place de `basalt` ci-dessous sans rien compiler.
+
+```sh
+docker build -t basalt .
+docker run -it --name basalt \
+    -p 19132:19132/tcp -p 19140:19140/udp \
+    -v basalt-data:/srv/basalt basalt
+```
+
+- Les joueurs passent par NetherNet : le jeu reçoit l'adresse de la liaison WebRTC. Dans un
+  conteneur, mettez l'adresse publique de la machine dans `network.public-ip` (fichier
+  `basalt.yml` du volume), ou lancez le conteneur avec `--network host`.
+- `-it` donne la console (`docker attach basalt`, puis Ctrl-P Ctrl-Q pour la quitter sans
+  arrêter le serveur). Sans console, utilisez RCON (`rcon.password`) ou l'API de gestion.
+- À chaque nouvelle image, les données du jeu (`data/`) sont remplacées ; le reste du volume
+  (mondes, réglages, plugins) est gardé.
+- Ports facultatifs : `19132/udp` pour Query, `25575/tcp` pour RCON.
+
 ## Se connecter au serveur
 
 Dans Minecraft : **Jouer**, onglet **Serveurs**, **Ajouter un serveur** :
@@ -311,6 +336,7 @@ convertis tout seuls au démarrage : les valeurs sont gardées, et les anciens f
 | `gamemode` | mode des nouveaux joueurs : `survival`, `creative`, `adventure`, `spectator` | `survival` |
 | `white-list` | `on` : seuls les joueurs de `white-list.txt` (et les opérateurs) entrent ; console : `whitelist on` | `off` |
 | `xbox-auth` | `on` : seuls les joueurs connectés à leur compte Xbox entrent, pseudo vérifié | `on` |
+| `difficulty` | difficulté : `peaceful`, `easy`, `normal`, `hard` (ou `0` à `3`) ; en jeu ou à la console : `/difficulty hard`, enregistré ici (voir [MONDE.md](MONDE.md#difficulté)) | `normal` |
 | `pvp` | `off` : les joueurs ne peuvent pas se blesser entre eux | `on` |
 | `level-name` | monde principal : son dossier est `worlds/<level-name>`, avec les autres mondes (voir [MONDE.md](MONDE.md#où-et-comment-le-monde-est-enregistré)) | `world` |
 | `level-type` | terrain d'un **nouveau** monde : `vanilla`, `flat`, `void` (vide, avec une plateforme au point d'apparition) ou `plugin:<nom>` | `vanilla` |
@@ -332,18 +358,28 @@ décalés de deux espaces. Les plus utiles :
 | | `threads` | fils pour les liaisons des joueurs (`auto`, ou de 1 à 16) | `auto` |
 | | `compression` | `false` : moins de calcul, plus de bande passante | `true` |
 | | `max-connections-per-ip` | connexions simultanées depuis une même adresse | `5` |
-| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `2259` |
+| `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `auto` |
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
 | `players` | `movement-check` | refuse les déplacements impossibles | `true` |
 | `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison (à l'essai) | `false` |
 | `players` | `wall-check` | replace un joueur qui entre dans un bloc plein (à l'essai) | `false` |
+| `players` | `join-at-spawn` | chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu de l'endroit où le joueur s'était arrêté ; le point se règle avec `/setworldspawn` | `false` |
+| `players` | `max-speed` | vitesse au sol acceptée en survie, en blocs par seconde (rapidité, glace, nage et élans donnés par le serveur comptés en plus) | `10` |
+| `players` | `knockback`, `knockback-vertical`, `hit-delay` | recul d'un coup entre joueurs (poussée et hauteur) et ticks d'invulnérabilité après un coup (moins pour un PvP en combo) | `0.4`, `0.4`, `10` |
+| `players` | `combat-reach` | portée d'un coup entre joueurs, des yeux à la cible, en blocs (le jeu : 3) ; `0` : pas de contrôle | `3.6` |
+| `players` | `max-cps` | coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas ; `0` : pas de limite | `20` |
+| `players` | `combat-angle` | écart au plus entre le regard et la cible, en degrés (killaura) ; `0` : pas de contrôle | `90` |
 | | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
 | | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
 | | `bot-key` | clé qui admet des joueurs simulés venus d'une autre machine (vide : personne) | vide |
 | `plugins` | `dir`, `data-dir` | dossier des plugins et de leurs données | `plugins`, `plugin_data` |
 | | `sandbox`, `trusted`, `memory-mb` | protection des plugins (voir [PLUGINS.md](PLUGINS.md#sécurité--un-plugin-na-que-ce-que-le-serveur-lui-donne)) | `true`, `[]`, `64` |
+| | `http`, `http-hosts` | requêtes HTTP des plugins (`server.http`) ; adresses de cette machine ou du réseau local permises aux plugins protégés (`[127.0.0.1:8080]`) | `true`, `[]` |
 | `api` | `port`, `bind` | API de gestion à distance ; port `0` : éteinte (voir [API.md](API.md)) | `0`, `127.0.0.1` |
+| `rcon` | `password`, `port`, `bind` | commandes de console à distance (protocole Source RCON, non chiffré) ; mot de passe vide : fermé, 12 caractères au moins | vide, `25575`, `0.0.0.0` |
+| `query` | `enabled`, `port` | réponses aux sites de classement (Query, UDP) : nom, joueurs, version ; port `0` : celui du serveur | `false`, `0` |
+| `backups` | `interval`, `keep`, `dir` | sauvegardes planifiées des mondes, des données des plugins et des réglages, toutes les N minutes (`0` : jamais ; `backup` à la console en lance une) | `0`, `5`, `backups` |
 | `debug` | `packets` | journalise chaque paquet (diagnostic) | `false` |
 | `gameplay` | voir ci-dessous | les mécaniques du jeu | tout activé |
 
@@ -378,11 +414,13 @@ cultures.
 | `block-damage` | les piqûres du cactus et des buissons de baies, la brûlure du bloc de magma, l'étouffement dans un bloc |
 | `daylight-burn`, `lightning`, `snow-and-ice` | les morts-vivants qui brûlent au soleil, la foudre, la neige et la glace sous la pluie |
 | `crop-growth`, `tree-growth`, `grass-spread`, `leaf-decay`, `bone-meal` | la pousse des cultures et des arbres, l'herbe qui s'étend, les feuilles qui tombent, la poudre d'os |
-| `liquid-flow`, `tnt` | l'eau et la lave qui coulent, la TNT |
+| `liquid-flow`, `tnt`, `redstone` | l'eau et la lave qui coulent, la TNT, la redstone (et les entonnoirs) |
 | `fishing`, `boats`, `double-chests`, `trading`, `sleeping` | la pêche, les bateaux, les grands coffres, les échanges, le sommeil |
 | `mob-drops`, `block-drops`, `experience`, `durability` | le butin des créatures et des blocs, l'expérience, l'usure des objets |
 | `enchant-rules` | les refus de `/enchant` (objet inadapté, enchantements qui s'excluent) |
 | `village-animals` | les animaux dans les enclos des villages |
+| `patrols`, `raids` | les patrouilles de pillards, les raids sur les villages |
+| `command-blocks`, `command-block-output` | les blocs de commande exécutent leur commande ; les opérateurs voient leurs réponses dans le chat |
 
 Les coups entre joueurs se règlent avec `pvp` dans `server.properties`. Pour une règle au cas
 par cas (pas de chute dans une zone, un message de mort maison), un plugin fait mieux : voir

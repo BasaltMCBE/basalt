@@ -272,23 +272,29 @@ permissions plus fines et l'aide qui s'affiche pendant la frappe se règlent dan
 
 ## 7. Plus tard, ou régulièrement
 
-```lua
--- Une fois, dans 5 secondes
-server.afterSeconds(5, function()
-  server.broadcast("5 secondes plus tard…")
-end)
+Le serveur avance par **ticks** : 20 par seconde. Les durées se comptent donc en ticks :
+20 pour une seconde, 100 pour cinq secondes, 1 200 pour une minute.
 
--- Toutes les 10 minutes
-local annonce = server.everySeconds(600, function()
+```lua
+local taches = server.getScheduler()
+
+-- Une fois, dans 5 secondes (100 ticks)
+taches:scheduleDelayedTask(function()
+  server.broadcast("5 secondes plus tard…")
+end, 100)
+
+-- Toutes les 10 minutes (10 × 60 × 20 ticks)
+local annonce = taches:scheduleRepeatingTask(function()
   server.broadcast("Pensez à voter pour le serveur !")
-end)
+end, 10 * 60 * 20)
 
 -- Et pour l'arrêter :
-annonce:stop()
+annonce:cancel()
 ```
 
-Les secondes peuvent avoir des décimales : `server.everySeconds(0.5, …)` toutes les demi-
-secondes.
+Toutes les demi-secondes, c'est tous les 10 ticks. C'est le même planificateur que celui de
+PocketMine ; la [référence](PLUGINS.md#tâches-planifiées) montre aussi les tâches écrites en
+classe, et celles qui tournent sur un autre fil.
 
 ## 8. Se souvenir des choses
 
@@ -314,7 +320,7 @@ end
 server.registerEvents(Compteur)
 
 -- Et de temps en temps, au cas où
-server.everySeconds(60, function() server.saveData("scores", scores) end)
+server.getScheduler():scheduleRepeatingTask(function() server.saveData("scores", scores) end, 1200)
 ```
 
 On peut enregistrer des nombres, des textes, `true`/`false` et des tables (même des tables

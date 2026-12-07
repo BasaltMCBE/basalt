@@ -40,7 +40,11 @@ const MAX_PACKETS_PER_BATCH: usize = 1024;
 
 /// Découpe un lot (sans l'octet 0xfe) en paquets `(identifiant, corps)`.
 /// `max` borne la taille après décompression (protection contre les « bombes »).
-pub fn decode_batch(d: &[u8], compression: bool, max: usize) -> Result<Vec<(u32, Vec<u8>)>, &'static str> {
+pub fn decode_batch(
+    d: &[u8],
+    compression: bool,
+    max: usize,
+) -> Result<Vec<(u32, Vec<u8>)>, &'static str> {
     let owned;
     let data: &[u8] = if compression {
         match d.first() {
@@ -62,7 +66,10 @@ pub fn decode_batch(d: &[u8], compression: bool, max: usize) -> Result<Vec<(u32,
     let mut pos = 0;
     while pos < data.len() {
         let len = read_varu32(data, &mut pos).ok_or("longueur de paquet invalide")? as usize;
-        let end = pos.checked_add(len).filter(|e| *e <= data.len()).ok_or("paquet tronqué")?;
+        let end = pos
+            .checked_add(len)
+            .filter(|e| *e <= data.len())
+            .ok_or("paquet tronqué")?;
         let mut p = pos;
         let header = read_varu32(&data[..end], &mut p).ok_or("en-tête de paquet invalide")?;
         out.push((header & 0x3ff, data[p..end].to_vec()));
@@ -93,7 +100,12 @@ pub fn encode_packet(id: u32, body: &[u8], compression: bool) -> Vec<u8> {
 
 /// Même chose, avec un effort de compression choisi (`Best` pour ce qui est compressé hors
 /// de la boucle du jeu ou une seule fois : chunks, gros paquets mis en cache).
-pub fn encode_packet_with(id: u32, body: &[u8], compression: bool, level: crate::utils::deflate::Level) -> Vec<u8> {
+pub fn encode_packet_with(
+    id: u32,
+    body: &[u8],
+    compression: bool,
+    level: crate::utils::deflate::Level,
+) -> Vec<u8> {
     let mut inner = Vec::with_capacity(body.len() + 4);
     write_varu32(&mut inner, id);
     inner.extend_from_slice(body);
@@ -185,7 +197,6 @@ pub fn read_vari32(d: &[u8], pos: &mut usize) -> Option<i32> {
     Some(((v >> 1) as i32) ^ -((v & 1) as i32))
 }
 
-
 /// Emballe plusieurs paquets dans un seul lot.
 pub fn encode_batch(packets: &[(u32, Vec<u8>)], compression: bool) -> Vec<u8> {
     encode_batch_with(packets, &[], compression)
@@ -214,8 +225,14 @@ pub fn frame_packet(id: u32, body: &[u8]) -> Vec<u8> {
 }
 
 /// Comme `encode_batch`, suivi de paquets déjà mis en forme par `frame_packet`.
-pub fn encode_batch_with(packets: &[(u32, Vec<u8>)], framed_tail: &[u8], compression: bool) -> Vec<u8> {
-    let mut framed = Vec::with_capacity(packets.iter().map(|p| p.1.len() + 8).sum::<usize>() + framed_tail.len());
+pub fn encode_batch_with(
+    packets: &[(u32, Vec<u8>)],
+    framed_tail: &[u8],
+    compression: bool,
+) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(
+        packets.iter().map(|p| p.1.len() + 8).sum::<usize>() + framed_tail.len(),
+    );
     for (id, body) in packets {
         let mut head = Vec::with_capacity(4);
         write_varu32(&mut head, *id);
@@ -264,7 +281,11 @@ mod compression_tests {
     fn a_lagging_client_batch_is_accepted() {
         let packets: Vec<(u32, Vec<u8>)> = (0..400).map(|i| (144, vec![i as u8; 60])).collect();
         let lot = encode_batch(&packets, true);
-        let lot = if lot.first() == Some(&0xfe) { &lot[1..] } else { &lot[..] };
+        let lot = if lot.first() == Some(&0xfe) {
+            &lot[1..]
+        } else {
+            &lot[..]
+        };
         assert_eq!(decode_batch(lot, true, 512 * 1024).unwrap().len(), 400);
     }
 
@@ -276,13 +297,22 @@ mod compression_tests {
         let out = encode_packet(58, &big, true);
         assert_eq!(&out[..2], &[0xfe, 0x00]);
         assert!(out.len() < big.len() / 10);
-        assert_eq!(decode_batch(&out[1..], true, 1 << 20).unwrap(), vec![(58, big.clone())]);
+        assert_eq!(
+            decode_batch(&out[1..], true, 1 << 20).unwrap(),
+            vec![(58, big.clone())]
+        );
         let small = encode_packet(9, b"bonjour", true);
         assert_eq!(&small[..2], &[0xfe, 0xff]);
-        assert_eq!(decode_batch(&small[1..], true, 1 << 20).unwrap(), vec![(9, b"bonjour".to_vec())]);
+        assert_eq!(
+            decode_batch(&small[1..], true, 1 << 20).unwrap(),
+            vec![(9, b"bonjour".to_vec())]
+        );
         let batch = encode_batch(&[(1, big.clone()), (2, vec![1, 2, 3])], true);
         assert_eq!(batch[1], 0x00);
-        assert_eq!(decode_batch(&batch[1..], true, 1 << 20).unwrap(), vec![(1, big), (2, vec![1, 2, 3])]);
+        assert_eq!(
+            decode_batch(&batch[1..], true, 1 << 20).unwrap(),
+            vec![(1, big), (2, vec![1, 2, 3])]
+        );
         // Avant la négociation (pas de compression) : ni marqueur ni compression
         assert_eq!(&encode_packet(9, b"x", false)[..2], &[0xfe, 2]);
     }

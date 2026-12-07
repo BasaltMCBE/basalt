@@ -29,21 +29,35 @@ const FUSE: u32 = 80;
 
 /// Le dixième des flammes auquel appartient une position (toujours le même pour une flamme)
 fn fire_slice((x, y, z): (i32, i32, i32)) -> u64 {
-    (x.wrapping_mul(31).wrapping_add(y.wrapping_mul(17)).wrapping_add(z.wrapping_mul(7))).rem_euclid(10) as u64
+    (x.wrapping_mul(31)
+        .wrapping_add(y.wrapping_mul(17))
+        .wrapping_add(z.wrapping_mul(7)))
+    .rem_euclid(10) as u64
 }
 
-const AROUND: [(i32, i32, i32); 6] = [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)];
+const AROUND: [(i32, i32, i32); 6] = [
+    (0, 1, 0),
+    (0, -1, 0),
+    (1, 0, 0),
+    (-1, 0, 0),
+    (0, 0, 1),
+    (0, 0, -1),
+];
 
 impl Server {
     pub(super) fn block_is(&self, state: u32, wanted: &[&str]) -> bool {
-        self.data.as_ref().and_then(|d| d.block_name(state)).map(|n| wanted.contains(&n.trim_start_matches("minecraft:"))).unwrap_or(false)
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(|n| wanted.contains(&n.trim_start_matches("minecraft:")))
+            .unwrap_or(false)
     }
 
     pub(super) fn is_fire(&self, state: u32) -> bool {
         self.block_is(state, &["fire", "soul_fire"])
     }
 
-    fn is_lava(&self, state: u32) -> bool {
+    pub(super) fn is_lava(&self, state: u32) -> bool {
         self.block_is(state, &["lava", "flowing_lava"])
     }
 
@@ -53,24 +67,41 @@ impl Server {
             return 0;
         }
         let state = self.world.get(x, y, z);
-        self.data.as_ref().and_then(|d| d.block_name(state).and_then(|n| d.block_props(n))).map(|p| p.flammability).unwrap_or(0)
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state).and_then(|n| d.block_props(n)))
+            .map(|p| p.flammability)
+            .unwrap_or(0)
     }
 
     /// Un feu peut-il tenir ici ? Il lui faut un sol plein ou un voisin qui brûle.
     pub(super) fn fire_holds(&self, (x, y, z): (i32, i32, i32)) -> bool {
-        self.blocks_movement(self.world.get(x, y - 1, z)) || AROUND.iter().any(|d| self.burns_at((x + d.0, y + d.1, z + d.2)) > 0)
+        self.blocks_movement(self.world.get(x, y - 1, z))
+            || AROUND
+                .iter()
+                .any(|d| self.burns_at((x + d.0, y + d.1, z + d.2)) > 0)
     }
 
     /// Allume un feu à cette position, s'il peut y tenir : il lui faut de l'air, et un sol
     /// plein ou un voisin qui brûle. Vrai si le feu a pris.
     pub(super) fn light_fire(&mut self, (x, y, z): (i32, i32, i32)) -> bool {
-        if !crate::world::World::in_bounds(y) || !self.world.is_ready(x >> 4, z >> 4) || self.fires.len() >= MAX_FIRES || self.world.get(x, y, z) != self.world.air {
+        if !crate::world::World::in_bounds(y)
+            || !self.world.is_ready(x >> 4, z >> 4)
+            || self.fires.len() >= MAX_FIRES
+            || self.world.get(x, y, z) != self.world.air
+        {
             return false;
         }
         if !self.fire_holds((x, y, z)) {
             return false;
         }
-        let Some(fire) = self.data.as_ref().and_then(|d| d.default_state("minecraft:fire")) else { return false };
+        let Some(fire) = self
+            .data
+            .as_ref()
+            .and_then(|d| d.default_state("minecraft:fire"))
+        else {
+            return false;
+        };
         self.change_block((x, y, z), fire);
         self.fires.insert((x, y, z));
         true
@@ -79,7 +110,9 @@ impl Server {
     /// Briquet ou boule de feu utilisés sur un bloc : la TNT s'amorce, sinon un feu prend
     /// contre le bloc visé, du côté du joueur. Vrai si l'objet tenu était l'un des deux.
     pub(super) fn use_lighter(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        let Some(c) = self.clients.get(addr) else { return false };
+        let Some(c) = self.clients.get(addr) else {
+            return false;
+        };
         let held = self.held_name(c);
         if held != "flint_and_steel" && held != "fire_charge" {
             return false;
@@ -89,13 +122,24 @@ impl Server {
             self.prime_tnt(pos, FUSE)
         } else {
             // (le voisin libre le plus proche des yeux du joueur : la face qu'il regarde)
-            let mut spots: Vec<(i32, i32, i32)> = AROUND.iter().map(|d| (pos.0 + d.0, pos.1 + d.1, pos.2 + d.2)).collect();
+            let mut spots: Vec<(i32, i32, i32)> = AROUND
+                .iter()
+                .map(|d| (pos.0 + d.0, pos.1 + d.1, pos.2 + d.2))
+                .collect();
             spots.sort_by(|a, b| {
-                let far = |p: &(i32, i32, i32)| (p.0 as f32 + 0.5 - eye.0).powi(2) + (p.1 as f32 + 0.5 - eye.1).powi(2) + (p.2 as f32 + 0.5 - eye.2).powi(2);
+                let far = |p: &(i32, i32, i32)| {
+                    (p.0 as f32 + 0.5 - eye.0).powi(2)
+                        + (p.1 as f32 + 0.5 - eye.1).powi(2)
+                        + (p.2 as f32 + 0.5 - eye.2).powi(2)
+                };
                 far(a).total_cmp(&far(b))
             });
             // (d'abord là où le feu a un sol : le jeu ne dessine pas les flammes d'un feu en l'air)
-            let grounded: Vec<(i32, i32, i32)> = spots.iter().copied().filter(|p| self.blocks_movement(self.world.get(p.0, p.1 - 1, p.2))).collect();
+            let grounded: Vec<(i32, i32, i32)> = spots
+                .iter()
+                .copied()
+                .filter(|p| self.blocks_movement(self.world.get(p.0, p.1 - 1, p.2)))
+                .collect();
             let mut lit = false;
             for p in grounded.into_iter().chain(spots) {
                 if self.light_fire(p) {
@@ -109,7 +153,11 @@ impl Server {
         };
         if lit {
             let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-            self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("ignite", at, "", false, -1));
+            self.send_near(
+                at,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("ignite", at, "", false, -1),
+            );
             if survival {
                 if held == "fire_charge" {
                     if let Some(c) = self.clients.get_mut(addr) {
@@ -135,7 +183,12 @@ impl Server {
         }
         let air = self.world.air;
         let spreads = self.cfg.fire_spreads;
-        let list: Vec<(i32, i32, i32)> = self.fires.iter().copied().filter(|p| fire_slice(*p) == slice).collect();
+        let list: Vec<(i32, i32, i32)> = self
+            .fires
+            .iter()
+            .copied()
+            .filter(|p| fire_slice(*p) == slice)
+            .collect();
         for (x, y, z) in list {
             if !self.world.is_ready(x >> 4, z >> 4) {
                 continue;
@@ -145,17 +198,30 @@ impl Server {
                 continue;
             }
             // De l'eau au-dessus ou à côté : la flamme s'éteint, même sur de la netherrack
-            if AROUND.iter().filter(|d| d.1 >= 0).any(|d| self.is_water(self.world.get(x + d.0, y + d.1, z + d.2))) {
+            if AROUND
+                .iter()
+                .filter(|d| d.1 >= 0)
+                .any(|d| self.is_water(self.world.get(x + d.0, y + d.1, z + d.2)))
+            {
                 self.fires.remove(&(x, y, z));
                 self.change_block((x, y, z), air);
                 let at = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-                self.send_near(at, bedrock::ID_LEVEL_SOUND_EVENT, &bedrock::level_sound("fizz", at, "", false, -1));
+                self.send_near(
+                    at,
+                    bedrock::ID_LEVEL_SOUND_EVENT,
+                    &bedrock::level_sound("fizz", at, "", false, -1),
+                );
                 continue;
             }
             let below = self.world.get(x, y - 1, z);
             // (sur de la netherrack ou du magma, le feu ne s'éteint jamais)
             let eternal = self.block_is(below, &["netherrack", "magma"]);
-            let fuel: Vec<((i32, i32, i32), u8)> = AROUND.iter().map(|d| (x + d.0, y + d.1, z + d.2)).map(|p| (p, self.burns_at(p))).filter(|(_, f)| *f > 0).collect();
+            let fuel: Vec<((i32, i32, i32), u8)> = AROUND
+                .iter()
+                .map(|d| (x + d.0, y + d.1, z + d.2))
+                .map(|p| (p, self.burns_at(p)))
+                .filter(|(_, f)| *f > 0)
+                .collect();
             let dies = if eternal {
                 false
             } else if fuel.is_empty() {
@@ -181,18 +247,48 @@ impl Server {
                     continue;
                 }
                 // (jamais un bloc indestructible, même si un plugin l'a rendu inflammable)
-                if self.data.as_ref().and_then(|d| d.block_name(self.world.get(p.0, p.1, p.2))).map(shots::indestructible).unwrap_or(true) {
+                if self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(self.world.get(p.0, p.1, p.2)))
+                    .map(shots::indestructible)
+                    .unwrap_or(true)
+                {
                     continue;
                 }
+                // (un plugin peut sauver le bloc : BlockBurnEvent)
+                if self.plugins.listens("BlockBurnEvent") {
+                    let state = self.world.get(p.0, p.1, p.2);
+                    let fields = vec![
+                        ("block", self.block_json(state, p)),
+                        (
+                            "source",
+                            self.block_json(self.world.get(x, y, z), (x, y, z)),
+                        ),
+                        ("world", Json::Str(self.realm.clone())),
+                    ];
+                    if cancelled(&self.fire("BlockBurnEvent", fields)) {
+                        continue;
+                    }
+                }
                 self.change_block(p, air);
-                if self.mob_rng.below(10) < 7 {
+                if self.mob_rng.below(10) < 7 && self.spread_allowed(p, (x, y, z)) {
                     self.light_fire(p);
                 }
             }
             // Et le feu saute sur un bloc voisin qui peut brûler
             for _ in 0..2 {
-                let p = (x + self.mob_rng.below(3) as i32 - 1, y + self.mob_rng.below(5) as i32 - 1, z + self.mob_rng.below(3) as i32 - 1);
-                if self.mob_rng.below(10) < 3 && AROUND.iter().any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0) {
+                let p = (
+                    x + self.mob_rng.below(3) as i32 - 1,
+                    y + self.mob_rng.below(5) as i32 - 1,
+                    z + self.mob_rng.below(3) as i32 - 1,
+                );
+                if self.mob_rng.below(10) < 3
+                    && AROUND
+                        .iter()
+                        .any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0)
+                    && self.spread_allowed(p, (x, y, z))
+                {
                     self.light_fire(p);
                 }
             }
@@ -204,16 +300,45 @@ impl Server {
         if !self.cfg.fire_spreads {
             return;
         }
-        let p = (x + self.mob_rng.below(3) as i32 - 1, y + 1 + self.mob_rng.below(2) as i32, z + self.mob_rng.below(3) as i32 - 1);
-        if AROUND.iter().any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0) {
+        let p = (
+            x + self.mob_rng.below(3) as i32 - 1,
+            y + 1 + self.mob_rng.below(2) as i32,
+            z + self.mob_rng.below(3) as i32 - 1,
+        );
+        if AROUND
+            .iter()
+            .any(|d| self.burns_at((p.0 + d.0, p.1 + d.1, p.2 + d.2)) > 0)
+            && self.spread_allowed(p, (x, y, z))
+        {
             self.light_fire(p);
         }
+    }
+
+    /// Le feu peut-il gagner ce bloc ? Les plugins peuvent l'en empêcher (BlockSpreadEvent).
+    fn spread_allowed(&mut self, to: (i32, i32, i32), from: (i32, i32, i32)) -> bool {
+        if !self.plugins.listens("BlockSpreadEvent") {
+            return true;
+        }
+        let state = self.world.get(to.0, to.1, to.2);
+        let fields = vec![
+            ("block", self.block_json(state, to)),
+            (
+                "source",
+                self.block_json(self.world.get(from.0, from.1, from.2), from),
+            ),
+            ("newBlock", Json::Str("minecraft:fire".into())),
+            ("world", Json::Str(self.realm.clone())),
+        ];
+        !cancelled(&self.fire("BlockSpreadEvent", fields))
     }
 
     /// Amorce la TNT de cette position : le bloc devient une entité qui clignote, tombe et
     /// explose à la fin de sa mèche. Vrai si elle est partie.
     pub(super) fn prime_tnt(&mut self, pos: (i32, i32, i32), fuse: u32) -> bool {
-        if !self.cfg.vanilla.tnt || self.tnt.len() >= MAX_TNT || !self.block_is(self.world.get(pos.0, pos.1, pos.2), &["tnt"]) {
+        if !self.cfg.vanilla.tnt
+            || self.tnt.len() >= MAX_TNT
+            || !self.block_is(self.world.get(pos.0, pos.1, pos.2), &["tnt"])
+        {
             return false;
         }
         self.change_block(pos, self.world.air);
@@ -225,12 +350,37 @@ impl Server {
         meta.retain(|(key, _)| *key != 55);
         meta.push((55, bedrock::Meta::Int(fuse as i32)));
         // Le jeu place une TNT amorcée par son centre, pas par sa base
-        self.send_near(at, bedrock::ID_ADD_ACTOR, &bedrock::add_actor(id, "minecraft:tnt", (at.0, at.1 + TNT_CENTRE, at.2), (0.0, 0.0, 0.0), 0.0, (1.0, 1.0), None, None, &meta));
+        self.send_near(
+            at,
+            bedrock::ID_ADD_ACTOR,
+            &bedrock::add_actor(
+                id,
+                "minecraft:tnt",
+                (at.0, at.1 + TNT_CENTRE, at.2),
+                (0.0, 0.0, 0.0),
+                0.0,
+                (1.0, 1.0),
+                None,
+                None,
+                &meta,
+            ),
+        );
         // Le sifflement de la mèche
-        self.send_near(at, bedrock::ID_LEVEL_EVENT, &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_FUSE, at, 0));
+        self.send_near(
+            at,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_SOUND_FUSE, at, 0),
+        );
         // Comme dans le jeu : un petit saut, dans une direction au hasard
         let angle = self.mob_rng.unit() as f32 * std::f32::consts::TAU;
-        self.tnt.insert(id, Tnt { pos: at, vel: (-angle.sin() * 0.02, 0.2, -angle.cos() * 0.02), fuse });
+        self.tnt.insert(
+            id,
+            Tnt {
+                pos: at,
+                vel: (-angle.sin() * 0.02, 0.2, -angle.cos() * 0.02),
+                fuse,
+            },
+        );
         true
     }
 
@@ -243,9 +393,20 @@ impl Server {
         let mut blasts = 0;
         for id in ids {
             let Some(t) = self.tnt.get(&id) else { continue };
-            let (mut pos, mut vel, fuse) = (t.pos, (t.vel.0, t.vel.1 - 0.04, t.vel.2), t.fuse.saturating_sub(1));
-            let ready = self.world.is_ready((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
-            let solid = |s: &Self, x: f32, y: f32, z: f32| s.blocks_movement(s.world.get(x.floor() as i32, y.floor() as i32, z.floor() as i32));
+            let (mut pos, mut vel, fuse) = (
+                t.pos,
+                (t.vel.0, t.vel.1 - 0.04, t.vel.2),
+                t.fuse.saturating_sub(1),
+            );
+            let ready = self
+                .world
+                .is_ready((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4);
+            let solid = |s: &Self, x: f32, y: f32, z: f32| {
+                s.blocks_movement(
+                    s.world
+                        .get(x.floor() as i32, y.floor() as i32, z.floor() as i32),
+                )
+            };
             if ready {
                 // De côté d'abord (un mur l'arrête), puis de haut en bas
                 if !solid(self, pos.0 + vel.0, pos.1 + 0.1, pos.2 + vel.2) {
@@ -270,14 +431,24 @@ impl Server {
                 vel = (vel.0 * 0.98, vel.1 * 0.98, vel.2 * 0.98);
             }
             // (trop d'explosions ce tick : celle-ci attend le suivant)
-            let fuse = if fuse == 0 && blasts >= BLASTS_PER_TICK { 1 } else { fuse };
+            let fuse = if fuse == 0 && blasts >= BLASTS_PER_TICK {
+                1
+            } else {
+                fuse
+            };
             if fuse == 0 || !ready || pos.1 < crate::world::MIN_Y as f32 - 8.0 {
                 blasts += 1;
                 self.tnt.remove(&id);
                 self.send_near(pos, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
                 // (tombée dans le vide ou sortie du terrain chargé : elle disparaît sans exploser)
                 if ready && fuse == 0 {
-                    self.explode_with((pos.0, pos.1 + 0.49, pos.2), 4.0, None, "une explosion", true);
+                    self.explode_with(
+                        (pos.0, pos.1 + 0.49, pos.2),
+                        4.0,
+                        None,
+                        "une explosion",
+                        true,
+                    );
                 }
                 continue;
             }
@@ -286,7 +457,14 @@ impl Server {
                 (t.pos, t.vel, t.fuse) = (pos, vel, fuse);
                 // (au repos aussi, de temps en temps : le jeu ne doit pas la faire tomber de son côté)
                 if moved || fuse % 10 == 0 {
-                    let packet = bedrock::move_actor_absolute(id, (pos.0, pos.1 + TNT_CENTRE, pos.2), 0.0, 0.0, 0.0, !moved);
+                    let packet = bedrock::move_actor_absolute(
+                        id,
+                        (pos.0, pos.1 + TNT_CENTRE, pos.2),
+                        0.0,
+                        0.0,
+                        0.0,
+                        !moved,
+                    );
                     self.send_near(pos, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
                 }
             }
@@ -299,10 +477,19 @@ impl Server {
     pub(super) fn burn_tick(&mut self) {
         let tick = self.tick;
         self.thorns_tick();
-        let players: Vec<(SocketAddr, (f32, f32, f32))> =
-            self.clients.iter().filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()).map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE, c.pos.2))).collect();
+        let players: Vec<(SocketAddr, (f32, f32, f32))> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| {
+                c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage()
+            })
+            .map(|(a, c)| (*a, (c.pos.0, c.pos.1 - EYE, c.pos.2)))
+            .collect();
         for (addr, feet) in players {
-            if !self.world.is_ready((feet.0.floor() as i32) >> 4, (feet.2.floor() as i32) >> 4) {
+            if !self
+                .world
+                .is_ready((feet.0.floor() as i32) >> 4, (feet.2.floor() as i32) >> 4)
+            {
                 continue;
             }
             // Tout le corps compte, pas seulement son centre : un pied dans les flammes suffit
@@ -316,7 +503,10 @@ impl Server {
                 cells.push(self.world.get_loaded(x, y + 1, z).unwrap_or(air));
             }
             cells.dedup();
-            let (in_lava, in_fire) = (cells.iter().any(|s| self.is_lava(*s)), cells.iter().any(|s| self.is_fire(*s)));
+            let (in_lava, in_fire) = (
+                cells.iter().any(|s| self.is_lava(*s)),
+                cells.iter().any(|s| self.is_fire(*s)),
+            );
             if in_lava {
                 self.ignite(&addr, 300);
                 self.hurt_kind = "death.lava";
@@ -333,9 +523,18 @@ impl Server {
                 }
             }
         }
-        let mobs: Vec<(i64, (f32, f32, f32), u64, bool)> = self.mobs.iter().filter(|(_, m)| m.dead.is_none()).map(|(id, m)| (*id, m.pos, m.fire_until, m.fireproof())).collect();
+        let mobs: Vec<(i64, (f32, f32, f32), u64, bool)> = self
+            .mobs
+            .iter()
+            .filter(|(_, m)| m.dead.is_none())
+            .map(|(id, m)| (*id, m.pos, m.fire_until, m.fireproof()))
+            .collect();
         for (id, pos, until, fireproof) in mobs {
-            let (x, y, z) = (pos.0.floor() as i32, (pos.1 + 0.1).floor() as i32, pos.2.floor() as i32);
+            let (x, y, z) = (
+                pos.0.floor() as i32,
+                (pos.1 + 0.1).floor() as i32,
+                pos.2.floor() as i32,
+            );
             if !self.world.is_ready(x >> 4, z >> 4) {
                 continue;
             }
@@ -344,7 +543,9 @@ impl Server {
             if fireproof || (!lava && !fire && until == 0) {
                 continue;
             }
-            if state == self.world.generator().blocks.water || (until != 0 && until <= tick && !lava && !fire) {
+            if state == self.world.generator().blocks.water
+                || (until != 0 && until <= tick && !lava && !fire)
+            {
                 self.set_mob_fire(id, 0);
                 continue;
             }
@@ -368,12 +569,30 @@ impl Server {
         // (indicateurs joints seulement quand la tête entre dans l'eau ou en sort)
         let mut changed: Vec<(SocketAddr, i64, i32, Option<bool>, i64)> = Vec::new();
         let mut drowned: Vec<SocketAddr> = Vec::new();
-        for (addr, c) in self.clients.iter_mut().filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none()) {
-            let head = (c.pos.0.floor() as i32, c.pos.1.floor() as i32, c.pos.2.floor() as i32);
-            let under = c.mode.takes_damage() && self.world.is_ready(head.0 >> 4, head.2 >> 4) && self.world.get(head.0, head.1, head.2) == water && !c.effects.iter().any(|e| e.0 == 13);
+        for (addr, c) in self
+            .clients
+            .iter_mut()
+            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none())
+        {
+            let head = (
+                c.pos.0.floor() as i32,
+                c.pos.1.floor() as i32,
+                c.pos.2.floor() as i32,
+            );
+            let under = c.mode.takes_damage()
+                && self.world.is_ready(head.0 >> 4, head.2 >> 4)
+                && self.world.get(head.0, head.1, head.2) == water
+                && !c.effects.iter().any(|e| e.0 == 13);
             let before = c.air;
             // (apnée : le casque ne laisse filer l'air qu'une fois sur (niveau + 1))
-            let held_breath = c.inv.armor.slots.iter().map(|s| s.ench.level(crate::item::enchant::RESPIRATION)).max().unwrap_or(0) as u32;
+            let held_breath = c
+                .inv
+                .armor
+                .slots
+                .iter()
+                .map(|s| s.ench.level(crate::item::enchant::RESPIRATION))
+                .max()
+                .unwrap_or(0) as u32;
             if under && (c.air <= 0 || self.mob_rng.below(held_breath + 1) == 0) {
                 c.air -= 5;
                 if c.air <= -20 {
@@ -390,15 +609,34 @@ impl Server {
             let flip = (under != c.shown_under).then_some(under);
             c.shown_under = under;
             if c.air != before || flip.is_some() {
-                changed.push((*addr, c.id, c.air.max(0), flip, (c.burn_until > 0) as i64 | Self::posture_flags(c) | if c.riding.is_some() { bedrock::FLAG_RIDING } else { 0 }));
+                changed.push((
+                    *addr,
+                    c.id,
+                    c.air.max(0),
+                    flip,
+                    (c.burn_until > 0) as i64
+                        | Self::posture_flags(c)
+                        | if c.riding.is_some() {
+                            bedrock::FLAG_RIDING
+                        } else {
+                            0
+                        },
+                ));
             }
         }
         for (addr, id, air, flip, extra) in changed {
             let packet = match flip {
                 Some(under) => {
                     // (l'indicateur « respire » retiré : c'est lui qui fait apparaître les bulles)
-                    let flags = (bedrock::OWN_PLAYER_FLAGS | extra) & !(if under { 1i64 << 35 } else { 0 });
-                    bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(flags)), (7, bedrock::Meta::Short(air as i16))])
+                    let flags =
+                        (bedrock::OWN_PLAYER_FLAGS | extra) & !(if under { 1i64 << 35 } else { 0 });
+                    bedrock::set_actor_data(
+                        id,
+                        &[
+                            (0, bedrock::Meta::Long(flags)),
+                            (7, bedrock::Meta::Short(air as i16)),
+                        ],
+                    )
                 }
                 None => bedrock::set_actor_data(id, &[(7, bedrock::Meta::Short(air as i16))]),
             };
@@ -411,12 +649,18 @@ impl Server {
 
     /// Enflamme une créature jusqu'à ce tick (0 : l'éteint) et le montre aux joueurs.
     pub(super) fn set_mob_fire(&mut self, id: i64, until: u64) {
-        let Some(m) = self.mobs.get_mut(&id) else { return };
+        let Some(m) = self.mobs.get_mut(&id) else {
+            return;
+        };
         if m.fireproof() && until != 0 {
             return;
         }
         let was = m.burning;
-        m.fire_until = if until == 0 { 0 } else { m.fire_until.max(until) };
+        m.fire_until = if until == 0 {
+            0
+        } else {
+            m.fire_until.max(until)
+        };
         m.burning = until != 0;
         if was != m.burning {
             self.mob_changed(id);
@@ -439,6 +683,9 @@ mod tests {
             }
         }
         // (chaque dixième reçoit à peu près sa part : 16 000 / 10)
-        assert!(count.iter().all(|&c| (1400..=1800).contains(&c)), "{count:?}");
+        assert!(
+            count.iter().all(|&c| (1400..=1800).contains(&c)),
+            "{count:?}"
+        );
     }
 }

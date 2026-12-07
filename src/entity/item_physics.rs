@@ -12,6 +12,9 @@ pub enum Cell {
     /// Bloc plein jusqu'à cette hauteur dans le bloc (1 : bloc entier, 0,5 : dalle du bas…)
     Solid(f32),
     Water,
+    /// Colonne de bulles : vrai si elle tire vers le fond (magma), faux si elle pousse vers la
+    /// surface (sable des âmes)
+    Bubbles(bool),
     /// Lave, feu, cactus : l'objet est détruit
     Deadly,
 }
@@ -64,11 +67,25 @@ fn blocked(at: &dyn Fn(i32, i32, i32) -> Cell, x: f32, y: f32, z: f32) -> bool {
     }
 }
 
+/// Vitesse verticale dans une colonne de bulles (valeurs du jeu Java, par tick) : elle pousse
+/// vers le haut ou tire vers le bas, plus fort dans le bloc du sommet (`surface`), d'où un
+/// objet ou une créature est projeté hors de l'eau.
+pub fn bubble_push(vy: f32, down: bool, surface: bool) -> f32 {
+    match (down, surface) {
+        (false, false) => (vy + 0.06).min(0.7),
+        (false, true) => (vy + 0.1).min(1.8),
+        (true, false) => (vy - 0.03).max(-0.3),
+        (true, true) => (vy - 0.03).max(-0.9),
+    }
+}
+
 /// Fait avancer l'objet d'un tick.
 pub fn step(b: &mut Body, at: &dyn Fn(i32, i32, i32) -> Cell) -> Step {
     let (x, y, z) = b.pos;
     // Lave, feu, cactus : à l'endroit de l'objet ou juste en dessous
-    if matches!(cell_at(at, x, y + 0.05, z), Cell::Deadly) || matches!(cell_at(at, x, y - 0.05, z), Cell::Deadly) {
+    if matches!(cell_at(at, x, y + 0.05, z), Cell::Deadly)
+        || matches!(cell_at(at, x, y - 0.05, z), Cell::Deadly)
+    {
         return Step::Destroyed;
     }
     // Coincé dans un bloc (bloc posé dessus) : remonté au-dessus, comme dans le jeu
@@ -78,9 +95,15 @@ pub fn step(b: &mut Body, at: &dyn Fn(i32, i32, i32) -> Cell) -> Step {
         b.vel = (b.vel.0, 0.0, b.vel.2);
         return Step::Moved;
     }
-    let in_water = matches!(cell_at(at, x, y + 0.1, z), Cell::Water);
+    let here = cell_at(at, x, y + 0.1, z);
+    let in_water = matches!(here, Cell::Water | Cell::Bubbles(_));
     let (mut vx, mut vy, mut vz) = b.vel;
-    if in_water {
+    if let Cell::Bubbles(down) = here {
+        let surface = !matches!(cell_at(at, x, y + 1.1, z), Cell::Water | Cell::Bubbles(_));
+        vy = bubble_push(vy, down, surface);
+        vx *= 0.9;
+        vz *= 0.9;
+    } else if in_water {
         // Flotte : remonte doucement vers la surface
         vy = (vy * 0.8 + 0.02).min(0.06);
         vx *= 0.9;
@@ -150,7 +173,11 @@ pub fn step(b: &mut Body, at: &dyn Fn(i32, i32, i32) -> Cell) -> Step {
 /// direction regardée, plus 0,1 vers le haut).
 pub fn throw_velocity(yaw: f32, pitch: f32) -> (f32, f32, f32) {
     let (y, p) = (yaw.to_radians(), pitch.to_radians());
-    (-y.sin() * p.cos() * 0.3, -p.sin() * 0.3 + 0.1, y.cos() * p.cos() * 0.3)
+    (
+        -y.sin() * p.cos() * 0.3,
+        -p.sin() * 0.3 + 0.1,
+        y.cos() * p.cos() * 0.3,
+    )
 }
 
 #[cfg(test)]
@@ -179,7 +206,11 @@ mod tests {
 
     #[test]
     fn a_dropped_item_falls_and_rests_on_the_ground() {
-        let mut b = Body { pos: (0.5, 5.0, 0.5), vel: (0.0, 0.0, 0.0), on_ground: false };
+        let mut b = Body {
+            pos: (0.5, 5.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: false,
+        };
         let (end, ticks) = settle(&mut b, &flat);
         assert_eq!(end, Step::Resting);
         assert_eq!(b.pos.1, 0.0, "posé sur le sol");
@@ -190,23 +221,51 @@ mod tests {
     #[test]
     fn a_thrown_item_flies_forward_then_stops() {
         // Regard vers le sud (+z), à l'horizontale, depuis les yeux d'un joueur
-        let mut b = Body { pos: (0.5, 1.32, 0.5), vel: throw_velocity(0.0, 0.0), on_ground: false };
+        let mut b = Body {
+            pos: (0.5, 1.32, 0.5),
+            vel: throw_velocity(0.0, 0.0),
+            on_ground: false,
+        };
         let (end, _) = settle(&mut b, &flat);
         assert_eq!(end, Step::Resting);
-        assert!(b.pos.2 > 2.0 && b.pos.2 < 4.0, "lancé à {} blocs", b.pos.2 - 0.5);
+        assert!(
+            b.pos.2 > 2.0 && b.pos.2 < 4.0,
+            "lancé à {} blocs",
+            b.pos.2 - 0.5
+        );
         assert!((b.pos.0 - 0.5).abs() < 0.01);
     }
 
     #[test]
     fn walls_stop_items_and_slabs_hold_them_half_way() {
         // Mur en z = 2
-        let wall = |x: i32, y: i32, z: i32| if z == 2 { Cell::Solid(1.0) } else { flat(x, y, z) };
-        let mut b = Body { pos: (0.5, 0.0, 0.5), vel: (0.0, 0.0, 0.5), on_ground: true };
+        let wall = |x: i32, y: i32, z: i32| {
+            if z == 2 {
+                Cell::Solid(1.0)
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 0.0, 0.5),
+            vel: (0.0, 0.0, 0.5),
+            on_ground: true,
+        };
         settle(&mut b, &wall);
         assert!(b.pos.2 < 2.0, "arrêté par le mur ({})", b.pos.2);
         // Dalle du bas en (0, 0, 0)
-        let slab = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 0, 0) { Cell::Solid(0.5) } else { flat(x, y, z) };
-        let mut b = Body { pos: (0.5, 3.0, 0.5), vel: (0.0, 0.0, 0.0), on_ground: false };
+        let slab = |x: i32, y: i32, z: i32| {
+            if (x, y, z) == (0, 0, 0) {
+                Cell::Solid(0.5)
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 3.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: false,
+        };
         settle(&mut b, &slab);
         assert_eq!(b.pos.1, 0.5);
     }
@@ -214,21 +273,87 @@ mod tests {
     #[test]
     fn items_float_in_water_and_burn_in_lava() {
         // Eau de y = 0 à 3, sol dessous
-        let pool = |x: i32, y: i32, z: i32| if (0..3).contains(&y) { Cell::Water } else { flat(x, y, z) };
-        let mut b = Body { pos: (0.5, 0.5, 0.5), vel: (0.0, 0.0, 0.0), on_ground: false };
+        let pool = |x: i32, y: i32, z: i32| {
+            if (0..3).contains(&y) {
+                Cell::Water
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 0.5, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: false,
+        };
         for _ in 0..200 {
             step(&mut b, &pool);
         }
         assert!(b.pos.1 > 2.5, "remonté vers la surface ({})", b.pos.1);
         let lava = |x: i32, y: i32, z: i32| if y == 0 { Cell::Deadly } else { flat(x, y, z) };
-        let mut b = Body { pos: (0.5, 3.0, 0.5), vel: (0.0, 0.0, 0.0), on_ground: false };
+        let mut b = Body {
+            pos: (0.5, 3.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: false,
+        };
         assert_eq!(settle(&mut b, &lava).0, Step::Destroyed);
     }
 
     #[test]
+    fn bubble_columns_lift_or_sink_items() {
+        // Colonne de y = 0 à 5, sol dessous : vers le haut, l'objet est projeté hors de l'eau
+        let up = |x: i32, y: i32, z: i32| {
+            if (x, z) == (0, 0) && (0..6).contains(&y) {
+                Cell::Bubbles(false)
+            } else if (0..6).contains(&y) {
+                Cell::Water
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 0.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: true,
+        };
+        let mut top: f32 = 0.0;
+        for _ in 0..60 {
+            step(&mut b, &up);
+            top = top.max(b.pos.1);
+        }
+        assert!(top > 6.0, "pas sorti de l'eau ({top})");
+        // Vers le bas : tiré au fond, plus vite que la flottaison ne le remonte
+        let down = |x: i32, y: i32, z: i32| {
+            if (0..6).contains(&y) {
+                Cell::Bubbles(true)
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 5.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: false,
+        };
+        for _ in 0..40 {
+            step(&mut b, &down);
+        }
+        assert_eq!(b.pos.1, 0.0);
+    }
+
+    #[test]
     fn an_item_under_a_new_block_pops_out_on_top() {
-        let covered = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 0, 0) { Cell::Solid(1.0) } else { flat(x, y, z) };
-        let mut b = Body { pos: (0.5, 0.0, 0.5), vel: (0.0, 0.0, 0.0), on_ground: true };
+        let covered = |x: i32, y: i32, z: i32| {
+            if (x, y, z) == (0, 0, 0) {
+                Cell::Solid(1.0)
+            } else {
+                flat(x, y, z)
+            }
+        };
+        let mut b = Body {
+            pos: (0.5, 0.0, 0.5),
+            vel: (0.0, 0.0, 0.0),
+            on_ground: true,
+        };
         step(&mut b, &covered);
         assert_eq!(b.pos.1, 1.0);
     }

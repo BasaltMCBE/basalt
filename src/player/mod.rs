@@ -67,9 +67,22 @@ fn file_name(name: &str) -> String {
     let safe: String = name
         .chars()
         .take(32)
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c.to_ascii_lowercase() } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
         .collect();
-    format!("{}.dat", if safe.is_empty() { "_".to_string() } else { safe })
+    format!(
+        "{}.dat",
+        if safe.is_empty() {
+            "_".to_string()
+        } else {
+            safe
+        }
+    )
 }
 
 impl Player {
@@ -132,16 +145,30 @@ impl Player {
     fn from_nbt(doc: &Tag, name: &str, old: bool) -> Player {
         let mut p = Player::new(name, 0);
         let own = doc.get("Basalt");
-        let text = |key: &str| own.and_then(|o| o.str_of(key)).or_else(|| doc.str_of(key)).map(|s| s.to_string());
-        let num = |keys: &[&str]| keys.iter().find_map(|k| doc.get(k).and_then(|t| t.as_f32()));
-        let int = |keys: &[&str]| keys.iter().find_map(|k| doc.get(k).and_then(|t| t.as_i64()));
+        let text = |key: &str| {
+            own.and_then(|o| o.str_of(key))
+                .or_else(|| doc.str_of(key))
+                .map(|s| s.to_string())
+        };
+        let num = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|k| doc.get(k).and_then(|t| t.as_f32()))
+        };
+        let int = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|k| doc.get(k).and_then(|t| t.as_i64()))
+        };
         if let Some(v) = text("DisplayName") {
             p.display_name = v;
         }
         if let Some(v) = doc.str_of("NameTag") {
             p.name_tag = v.to_string();
         }
-        p.max_health = own.and_then(|o| o.get("MaxHealth")).or_else(|| doc.get("MaxHealth")).and_then(|t| t.as_f32()).unwrap_or(p.max_health);
+        p.max_health = own
+            .and_then(|o| o.get("MaxHealth"))
+            .or_else(|| doc.get("MaxHealth"))
+            .and_then(|t| t.as_f32())
+            .unwrap_or(p.max_health);
         p.health = num(&["Health"]).unwrap_or(p.health);
         p.food = num(&["foodLevel", "Food"]).unwrap_or(p.food);
         p.xp_level = int(&["XpLevel"]).unwrap_or(0).clamp(0, i32::MAX as i64) as i32;
@@ -151,19 +178,38 @@ impl Player {
             p.effects = list.iter().copied().take(96).collect();
         }
         // PocketMine note les dates en millisecondes
-        let date = |ms: &str, secs: &str| int(&[ms]).map(|v| v / 1000).or_else(|| int(&[secs])).unwrap_or(0).max(0) as u64;
+        let date = |ms: &str, secs: &str| {
+            int(&[ms])
+                .map(|v| v / 1000)
+                .or_else(|| int(&[secs]))
+                .unwrap_or(0)
+                .max(0) as u64
+        };
         p.first_played = date("firstPlayed", "FirstPlayed");
         p.last_played = date("lastPlayed", "LastPlayed");
-        p.game_type = int(&["playerGameType"]).filter(|g| (0..=1).contains(g)).map(|g| g as i32);
-        p.world = doc.str_of("Level").map(|s| clean_text(s, 64)).unwrap_or_default();
-        if let (Some(x), Some(y), Some(z)) = (int(&["SpawnX"]), int(&["SpawnY"]), int(&["SpawnZ"])) {
+        p.game_type = int(&["playerGameType"])
+            .filter(|g| (0..=1).contains(g))
+            .map(|g| g as i32);
+        p.world = doc
+            .str_of("Level")
+            .map(|s| clean_text(s, 64))
+            .unwrap_or_default();
+        if let (Some(x), Some(y), Some(z)) = (int(&["SpawnX"]), int(&["SpawnY"]), int(&["SpawnZ"]))
+        {
             if x.abs() < 30_000_000 && z.abs() < 30_000_000 && (-64..=320).contains(&y) {
                 p.spawn = Some((x as i32, y as i32, z as i32));
-                p.spawn_world = doc.str_of("SpawnLevel").map(|s| clean_text(s, 64)).unwrap_or_default();
+                p.spawn_world = doc
+                    .str_of("SpawnLevel")
+                    .map(|s| clean_text(s, 64))
+                    .unwrap_or_default();
             }
         }
         if let Some(r) = doc.get("Rotation").and_then(|t| t.as_list()) {
-            let v: Vec<f32> = r.iter().filter_map(|t| t.as_f32()).filter(|f| f.is_finite()).collect();
+            let v: Vec<f32> = r
+                .iter()
+                .filter_map(|t| t.as_f32())
+                .filter(|f| f.is_finite())
+                .collect();
             if v.len() == 2 {
                 p.rotation = (v[0].rem_euclid(360.0), v[1].clamp(-90.0, 90.0));
             }
@@ -192,11 +238,23 @@ impl Player {
         };
         // Nom et description d'un objet renommé
         let label_of = |item: &Tag| -> Option<(String, Vec<String>)> {
-            let lore: Vec<String> = item.get("BasaltLore").and_then(|t| t.as_list()).unwrap_or(&[]).iter().filter_map(|l| l.as_str().map(|s| s.to_string())).collect();
+            let lore: Vec<String> = item
+                .get("BasaltLore")
+                .and_then(|t| t.as_list())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|l| l.as_str().map(|s| s.to_string()))
+                .collect();
             let name = item.str_of("BasaltName").unwrap_or("").to_string();
             (!name.is_empty() || !lore.is_empty()).then_some((name, lore))
         };
-        for item in doc.get("Inventory").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(64) {
+        for item in doc
+            .get("Inventory")
+            .and_then(|t| t.as_list())
+            .unwrap_or(&[])
+            .iter()
+            .take(64)
+        {
             let slot = item.get("Slot").and_then(|t| t.as_i64()).unwrap_or(-1);
             let (name, count) = match item_of(item) {
                 Some(v) => v,
@@ -212,8 +270,16 @@ impl Player {
             };
             if let Some((container, at)) = placed {
                 // Variante (« Damage », comme PocketMine) et usure (« Wear »)
-                let meta = item.get("Damage").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 32767) as u16;
-                let wear = item.get("Wear").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 65535) as u16;
+                let meta = item
+                    .get("Damage")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 32767) as u16;
+                let wear = item
+                    .get("Wear")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 65535) as u16;
                 // Enchantements (« BasaltEnch » : voir `item::Ench`)
                 let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
                 if meta != 0 || wear != 0 || ench != 0 {
@@ -229,23 +295,52 @@ impl Player {
             p.items.push(("offhand".to_string(), 0, name, count));
         }
         // Coffre de l'Ender (cases 0 à 26, comme PocketMine)
-        for item in doc.get("EnderChestInventory").and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(27) {
+        for item in doc
+            .get("EnderChestInventory")
+            .and_then(|t| t.as_list())
+            .unwrap_or(&[])
+            .iter()
+            .take(27)
+        {
             let slot = item.get("Slot").and_then(|t| t.as_i64()).unwrap_or(-1);
-            let (Some((name, count)), 0..=26) = (item_of(item), slot) else { continue };
-            let meta = item.get("Damage").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 32767) as u16;
-            let wear = item.get("Wear").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 65535) as u16;
+            let (Some((name, count)), 0..=26) = (item_of(item), slot) else {
+                continue;
+            };
+            let meta = item
+                .get("Damage")
+                .and_then(|t| t.as_i64())
+                .unwrap_or(0)
+                .clamp(0, 32767) as u16;
+            let wear = item
+                .get("Wear")
+                .and_then(|t| t.as_i64())
+                .unwrap_or(0)
+                .clamp(0, 65535) as u16;
             let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
             if meta != 0 || wear != 0 || ench != 0 {
-                p.kinds.push(("ender".to_string(), slot as u8, meta, wear, ench));
+                p.kinds
+                    .push(("ender".to_string(), slot as u8, meta, wear, ench));
             }
             if let Some(label) = label_of(item) {
-                p.labels.push(("ender".to_string(), slot as u8, label.0, label.1));
+                p.labels
+                    .push(("ender".to_string(), slot as u8, label.0, label.1));
             }
             p.items.push(("ender".to_string(), slot as u8, name, count));
         }
-        let perms = own.and_then(|o| o.get("Permissions")).or_else(|| doc.get("Permissions"));
-        for perm in perms.and_then(|t| t.as_list()).unwrap_or(&[]).iter().take(256) {
-            if let Some(node) = perm.str_of("Name").map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty() && n.len() <= 64) {
+        let perms = own
+            .and_then(|o| o.get("Permissions"))
+            .or_else(|| doc.get("Permissions"));
+        for perm in perms
+            .and_then(|t| t.as_list())
+            .unwrap_or(&[])
+            .iter()
+            .take(256)
+        {
+            if let Some(node) = perm
+                .str_of("Name")
+                .map(|n| n.trim().to_lowercase())
+                .filter(|n| !n.is_empty() && n.len() <= 64)
+            {
                 let granted = perm.get("Granted").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
                 p.permissions.retain(|(n, _)| *n != node);
                 p.permissions.push((node, granted));
@@ -281,7 +376,10 @@ impl Player {
                 "first_played" => p.first_played = value.trim().parse().unwrap_or(0),
                 "last_played" => p.last_played = value.trim().parse().unwrap_or(0),
                 "pos" => {
-                    let v: Vec<f32> = value.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    let v: Vec<f32> = value
+                        .split(',')
+                        .filter_map(|x| x.trim().parse().ok())
+                        .collect();
                     if v.len() == 3 {
                         p.pos = (v[0], v[1], v[2]);
                         p.has_pos = true;
@@ -289,14 +387,20 @@ impl Player {
                 }
                 "perm" => {
                     if let Some((node, granted)) = value.split_once(',') {
-                        p.permissions.push((node.trim().to_lowercase(), granted.trim() == "true"));
+                        p.permissions
+                            .push((node.trim().to_lowercase(), granted.trim() == "true"));
                     }
                 }
                 "item" => {
                     let v: Vec<&str> = value.split(',').collect();
-                    if let (4, Some(slot), Some(count)) = (v.len(), v.get(1).and_then(|s| s.parse().ok()), v.get(3).and_then(|s| s.parse().ok())) {
+                    if let (4, Some(slot), Some(count)) = (
+                        v.len(),
+                        v.get(1).and_then(|s| s.parse().ok()),
+                        v.get(3).and_then(|s| s.parse().ok()),
+                    ) {
                         if p.items.len() < 64 {
-                            p.items.push((v[0].to_string(), slot, v[2].to_string(), count));
+                            p.items
+                                .push((v[0].to_string(), slot, v[2].to_string(), count));
                         }
                     }
                 }
@@ -312,31 +416,53 @@ impl Player {
     /// section « Basalt », qu'il ignore.
     fn to_nbt(&self) -> Tag {
         let doubles = |v: [f64; 3]| Tag::List(6, v.iter().map(|x| Tag::Double(*x)).collect());
-        let item_kind = |slot: Option<i8>, name: &str, count: u8, kind: (u16, u16, u64), label: Option<&(String, u8, String, Vec<String>)>| {
-            let mut e = vec![("Count", Tag::Byte(count as i8)), ("Damage", Tag::Short(kind.0 as i16)), ("Name", Tag::string(name))];
-            // Nom et description d'un objet renommé (« BasaltName », « BasaltLore »)
-            if let Some((_, _, custom, lore)) = label {
-                e.push(("BasaltName", Tag::string(custom)));
-                if !lore.is_empty() {
-                    e.push(("BasaltLore", Tag::list_of(lore.iter().map(|l| Tag::string(l)).collect())));
+        let item_kind =
+            |slot: Option<i8>,
+             name: &str,
+             count: u8,
+             kind: (u16, u16, u64),
+             label: Option<&(String, u8, String, Vec<String>)>| {
+                let mut e = vec![
+                    ("Count", Tag::Byte(count as i8)),
+                    ("Damage", Tag::Short(kind.0 as i16)),
+                    ("Name", Tag::string(name)),
+                ];
+                // Nom et description d'un objet renommé (« BasaltName », « BasaltLore »)
+                if let Some((_, _, custom, lore)) = label {
+                    e.push(("BasaltName", Tag::string(custom)));
+                    if !lore.is_empty() {
+                        e.push((
+                            "BasaltLore",
+                            Tag::list_of(lore.iter().map(|l| Tag::string(l)).collect()),
+                        ));
+                    }
                 }
-            }
-            if kind.1 != 0 {
-                e.push(("Wear", Tag::Int(kind.1 as i32)));
-            }
-            if kind.2 != 0 {
-                e.push(("BasaltEnch", Tag::Long(kind.2 as i64)));
-            }
-            if let Some(s) = slot {
-                e.push(("Slot", Tag::Byte(s)));
-            }
-            Tag::compound(e)
-        };
-        let feet = [self.pos.0 as f64, self.pos.1 as f64 - EYE_HEIGHT as f64, self.pos.2 as f64];
+                if kind.1 != 0 {
+                    e.push(("Wear", Tag::Int(kind.1 as i32)));
+                }
+                if kind.2 != 0 {
+                    e.push(("BasaltEnch", Tag::Long(kind.2 as i64)));
+                }
+                if let Some(s) = slot {
+                    e.push(("Slot", Tag::Byte(s)));
+                }
+                Tag::compound(e)
+            };
+        let feet = [
+            self.pos.0 as f64,
+            self.pos.1 as f64 - EYE_HEIGHT as f64,
+            self.pos.2 as f64,
+        ];
         let mut entries = vec![
             ("NameTag", Tag::string(&self.name_tag)),
             ("Motion", doubles([0.0, 0.0, 0.0])),
-            ("Rotation", Tag::List(5, vec![Tag::Float(self.rotation.0), Tag::Float(self.rotation.1)])),
+            (
+                "Rotation",
+                Tag::List(
+                    5,
+                    vec![Tag::Float(self.rotation.0), Tag::Float(self.rotation.1)],
+                ),
+            ),
             ("FallDistance", Tag::Float(0.0)),
             ("Fire", Tag::Short(0)),
             ("OnGround", Tag::Byte(1)),
@@ -374,9 +500,18 @@ impl Player {
         let mut ender = Vec::new();
         for (container, slot, name, count) in &self.items {
             // Variante et usure, pour les objets qui en ont
-            let kind = self.kinds.iter().find(|k| k.0 == *container && k.1 == *slot).map(|k| (k.2, k.3, k.4)).unwrap_or((0, 0, 0));
-            let label = self.labels.iter().find(|l| l.0 == *container && l.1 == *slot);
-            let item = |at: Option<i8>, name: &str, count: u8| item_kind(at, name, count, kind, label);
+            let kind = self
+                .kinds
+                .iter()
+                .find(|k| k.0 == *container && k.1 == *slot)
+                .map(|k| (k.2, k.3, k.4))
+                .unwrap_or((0, 0, 0));
+            let label = self
+                .labels
+                .iter()
+                .find(|l| l.0 == *container && l.1 == *slot);
+            let item =
+                |at: Option<i8>, name: &str, count: u8| item_kind(at, name, count, kind, label);
             match container.as_str() {
                 "main" if *slot < 36 => inventory.push(item(Some(*slot as i8 + 9), name, *count)),
                 "armor" if *slot < 4 => inventory.push(item(Some(100 + *slot as i8), name, *count)),
@@ -386,15 +521,45 @@ impl Player {
             }
         }
         // Une liste vide doit quand même annoncer le type de ses éléments (sections)
-        entries.push(("Inventory", if inventory.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(inventory) }));
-        entries.push(("EnderChestInventory", if ender.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(ender) }));
-        let perms: Vec<Tag> = self.permissions.iter().map(|(node, granted)| Tag::compound(vec![("Name", Tag::string(node)), ("Granted", Tag::Byte(*granted as i8))])).collect();
+        entries.push((
+            "Inventory",
+            if inventory.is_empty() {
+                Tag::List(10, Vec::new())
+            } else {
+                Tag::list_of(inventory)
+            },
+        ));
+        entries.push((
+            "EnderChestInventory",
+            if ender.is_empty() {
+                Tag::List(10, Vec::new())
+            } else {
+                Tag::list_of(ender)
+            },
+        ));
+        let perms: Vec<Tag> = self
+            .permissions
+            .iter()
+            .map(|(node, granted)| {
+                Tag::compound(vec![
+                    ("Name", Tag::string(node)),
+                    ("Granted", Tag::Byte(*granted as i8)),
+                ])
+            })
+            .collect();
         entries.push((
             "Basalt",
             Tag::compound(vec![
                 ("DisplayName", Tag::string(&self.display_name)),
                 ("MaxHealth", Tag::Float(self.max_health)),
-                ("Permissions", if perms.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(perms) }),
+                (
+                    "Permissions",
+                    if perms.is_empty() {
+                        Tag::List(10, Vec::new())
+                    } else {
+                        Tag::list_of(perms)
+                    },
+                ),
             ]),
         ));
         Tag::compound(entries)
@@ -430,66 +595,164 @@ mod tests {
         p.rotation = (271.5, -32.25);
         p.has_pos = true;
         p.last_played = 2000;
-        p.items.push(("main".into(), 3, "minecraft:oak_planks".into(), 64));
+        p.items
+            .push(("main".into(), 3, "minecraft:oak_planks".into(), 64));
         p.permissions.push(("gardien.expulser".into(), true));
         p.permissions.push(("monde.casser".into(), false));
         p.game_type = Some(1);
         p.world = "world".into();
-        p.items.push(("armor".into(), 1, "minecraft:iron_chestplate".into(), 1));
-        p.items.push(("offhand".into(), 0, "minecraft:shield".into(), 1));
+        p.items
+            .push(("armor".into(), 1, "minecraft:iron_chestplate".into(), 1));
+        p.items
+            .push(("offhand".into(), 0, "minecraft:shield".into(), 1));
         // Coffre de l'Ender, avec une épée usée
-        p.items.push(("ender".into(), 5, "minecraft:diamond_sword".into(), 1));
+        p.items
+            .push(("ender".into(), 5, "minecraft:diamond_sword".into(), 1));
         p.kinds.push(("ender".into(), 5, 0, 120, 0));
         // … renommée, avec une description ; et des planches qui n'ont qu'un nom
-        p.labels.push(("main".into(), 3, "Bois du nord".into(), vec![]));
-        p.labels.push(("ender".into(), 5, "§bLame".into(), vec!["Forgée à l'enclume".into(), "ligne 2".into()]));
+        p.labels
+            .push(("main".into(), 3, "Bois du nord".into(), vec![]));
+        p.labels.push((
+            "ender".into(),
+            5,
+            "§bLame".into(),
+            vec!["Forgée à l'enclume".into(), "ligne 2".into()],
+        ));
         p.save(&dir).unwrap();
         assert_eq!(PlayerData::load(&dir, "Enzo").unwrap(), Some(p.clone()));
         // Le pseudo ne permet pas de sortir du dossier
-        assert_eq!(PlayerData::path(&dir, "../../x").file_name().unwrap(), "______x.dat");
+        assert_eq!(
+            PlayerData::path(&dir, "../../x").file_name().unwrap(),
+            "______x.dat"
+        );
         // Le fichier suit la disposition de PocketMine : mêmes noms, mêmes types
-        let doc = nbt::load_file(&PlayerData::path(&dir, "Enzo")).unwrap().unwrap();
-        assert_eq!(doc.get("Pos").and_then(|t| t.as_list()).map(|l| l.len()), Some(3));
-        assert!(matches!(doc.get("Pos").and_then(|t| t.as_list()).and_then(|l| l.first()), Some(Tag::Double(_))), "positions en nombres doubles");
+        let doc = nbt::load_file(&PlayerData::path(&dir, "Enzo"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            doc.get("Pos").and_then(|t| t.as_list()).map(|l| l.len()),
+            Some(3)
+        );
+        assert!(
+            matches!(
+                doc.get("Pos")
+                    .and_then(|t| t.as_list())
+                    .and_then(|l| l.first()),
+                Some(Tag::Double(_))
+            ),
+            "positions en nombres doubles"
+        );
         let feet_y = match doc.get("Pos").and_then(|t| t.as_list()).map(|l| &l[1]) {
             Some(Tag::Double(y)) => *y,
             _ => f64::NAN,
         };
-        assert!((feet_y - (-59.62)).abs() < 1e-5, "hauteur des pieds, pas des yeux : {}", feet_y);
+        assert!(
+            (feet_y - (-59.62)).abs() < 1e-5,
+            "hauteur des pieds, pas des yeux : {}",
+            feet_y
+        );
         assert_eq!(doc.get("foodLevel").and_then(|t| t.as_i64()), Some(20));
         assert_eq!(doc.get("XpLevel").and_then(|t| t.as_i64()), Some(12));
-        assert_eq!(doc.get("lastPlayed").and_then(|t| t.as_i64()), Some(2_000_000), "dates en millisecondes");
+        assert_eq!(
+            doc.get("lastPlayed").and_then(|t| t.as_i64()),
+            Some(2_000_000),
+            "dates en millisecondes"
+        );
         assert_eq!(doc.get("playerGameType").and_then(|t| t.as_i64()), Some(1));
         assert_eq!(doc.str_of("Level"), Some("world"));
-        let first = doc.get("Inventory").and_then(|t| t.as_list()).and_then(|l| l.first()).cloned().unwrap();
-        assert_eq!((first.get("Slot").and_then(|t| t.as_i64()), first.str_of("Name")), (Some(12), Some("minecraft:oak_planks")), "case 3 du sac = Slot 12");
-        assert_eq!(doc.get("Basalt").and_then(|b| b.str_of("DisplayName")), Some("§6Enzo le Grand"));
+        let first = doc
+            .get("Inventory")
+            .and_then(|t| t.as_list())
+            .and_then(|l| l.first())
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            (
+                first.get("Slot").and_then(|t| t.as_i64()),
+                first.str_of("Name")
+            ),
+            (Some(12), Some("minecraft:oak_planks")),
+            "case 3 du sac = Slot 12"
+        );
+        assert_eq!(
+            doc.get("Basalt").and_then(|b| b.str_of("DisplayName")),
+            Some("§6Enzo le Grand")
+        );
         // Un ancien fichier de Basalt (.nbt, hauteur des yeux) est relu tel quel
         let old_style = Tag::compound(vec![
             ("DisplayName", Tag::string("Vieux")),
             ("Food", Tag::Float(11.0)),
             ("FirstPlayed", Tag::Long(77)),
-            ("Pos", Tag::List(5, vec![Tag::Float(1.0), Tag::Float(64.0), Tag::Float(2.0)])),
-            ("Inventory", Tag::list_of(vec![Tag::compound(vec![("Container", Tag::string("main")), ("Slot", Tag::Byte(2)), ("Name", Tag::string("minecraft:stick")), ("Count", Tag::Byte(7))])])),
+            (
+                "Pos",
+                Tag::List(5, vec![Tag::Float(1.0), Tag::Float(64.0), Tag::Float(2.0)]),
+            ),
+            (
+                "Inventory",
+                Tag::list_of(vec![Tag::compound(vec![
+                    ("Container", Tag::string("main")),
+                    ("Slot", Tag::Byte(2)),
+                    ("Name", Tag::string("minecraft:stick")),
+                    ("Count", Tag::Byte(7)),
+                ])]),
+            ),
         ]);
-        nbt::save_file(&PlayerData::path(&dir, "Vieux").with_extension("nbt"), &old_style).unwrap();
+        nbt::save_file(
+            &PlayerData::path(&dir, "Vieux").with_extension("nbt"),
+            &old_style,
+        )
+        .unwrap();
         let vieux = PlayerData::load(&dir, "Vieux").unwrap().unwrap();
-        assert_eq!((vieux.display_name.as_str(), vieux.food, vieux.first_played, vieux.pos), ("Vieux", 11.0, 77, (1.0, 64.0, 2.0)));
-        assert_eq!(vieux.items, vec![("main".to_string(), 2, "minecraft:stick".to_string(), 7)]);
+        assert_eq!(
+            (
+                vieux.display_name.as_str(),
+                vieux.food,
+                vieux.first_played,
+                vieux.pos
+            ),
+            ("Vieux", 11.0, 77, (1.0, 64.0, 2.0))
+        );
+        assert_eq!(
+            vieux.items,
+            vec![("main".to_string(), 2, "minecraft:stick".to_string(), 7)]
+        );
         vieux.save(&dir).unwrap();
-        assert!(!PlayerData::path(&dir, "Vieux").with_extension("nbt").exists() && PlayerData::path(&dir, "Vieux").exists());
+        assert!(
+            !PlayerData::path(&dir, "Vieux")
+                .with_extension("nbt")
+                .exists()
+                && PlayerData::path(&dir, "Vieux").exists()
+        );
         assert_eq!(PlayerData::load(&dir, "Vieux").unwrap(), Some(vieux));
         // Un fichier abîmé est remis dans les bornes
-        let broken = Tag::compound(vec![("Health", Tag::Float(f32::NAN)), ("MaxHealth", Tag::Float(-5.0)), ("XpLevel", Tag::Int(999_999)), ("DisplayName", Tag::string(""))]);
+        let broken = Tag::compound(vec![
+            ("Health", Tag::Float(f32::NAN)),
+            ("MaxHealth", Tag::Float(-5.0)),
+            ("XpLevel", Tag::Int(999_999)),
+            ("DisplayName", Tag::string("")),
+        ]);
         nbt::save_file(&PlayerData::path(&dir, "Enzo"), &broken).unwrap();
         let fixed = PlayerData::load(&dir, "Enzo").unwrap().unwrap();
-        assert_eq!((fixed.health, fixed.max_health, fixed.xp_level), (1.0, 1.0, 24_791));
+        assert_eq!(
+            (fixed.health, fixed.max_health, fixed.xp_level),
+            (1.0, 1.0, 24_791)
+        );
         assert_eq!(fixed.display_name, "Enzo");
         // Ancien fichier texte : relu, puis remplacé par le .nbt à la sauvegarde suivante
         let old = PlayerData::path(&dir, "Lea").with_extension("txt");
         std::fs::write(&old, "display=Lea la Sage\nhealth=9\nxp_level=4\npos=1,2,3\nitem=main,0,minecraft:stick,5\nperm=a.b,true\n").unwrap();
         let lea = PlayerData::load(&dir, "Lea").unwrap().unwrap();
-        assert_eq!((lea.display_name.as_str(), lea.health, lea.xp_level, lea.pos, lea.items.len(), lea.permissions.len()), ("Lea la Sage", 9.0, 4, (1.0, 2.0, 3.0), 1, 1));
+        assert_eq!(
+            (
+                lea.display_name.as_str(),
+                lea.health,
+                lea.xp_level,
+                lea.pos,
+                lea.items.len(),
+                lea.permissions.len()
+            ),
+            ("Lea la Sage", 9.0, 4, (1.0, 2.0, 3.0), 1, 1)
+        );
         lea.save(&dir).unwrap();
         assert!(!old.exists() && PlayerData::path(&dir, "Lea").exists());
         assert_eq!(PlayerData::load(&dir, "Lea").unwrap(), Some(lea));

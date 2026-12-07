@@ -38,10 +38,16 @@ pub struct NetherLink {
 
 /// Requête HTTP simple vers la signalisation ; renvoie (code, corps).
 fn http(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("connexion TCP à {} : {}", addr, e))?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("connexion TCP à {} : {}", addr, e))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
     let head = format!("{} {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", method, path, addr, body.len());
-    stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(body)).map_err(|e| e.to_string())?;
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(body))
+        .map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
@@ -55,7 +61,10 @@ fn http(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> Result<(u16,
                 // Réponse complète dès que le corps annoncé est arrivé
                 if let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
                     let head = String::from_utf8_lossy(&raw[..split]).to_lowercase();
-                    let wanted = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
+                    let wanted = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok());
                     if matches!(wanted, Some(len) if raw.len() >= split + 4 + len) {
                         break;
                     }
@@ -65,17 +74,39 @@ fn http(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> Result<(u16,
             Err(e) => return Err(e.to_string()),
         }
     }
-    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("réponse HTTP incomplète")?;
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("réponse HTTP incomplète")?;
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
-    let status: u16 = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("réponse HTTP illisible")?;
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .ok_or("réponse HTTP illisible")?;
     Ok((status, raw[split + 4..].to_vec()))
 }
 
 /// Adresse locale par laquelle on joint `remote`.
 fn local_ip_for(remote: SocketAddr) -> Option<IpAddr> {
-    let probe = UdpSocket::bind(if remote.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
+    let probe = UdpSocket::bind(if remote.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })
+    .ok()?;
     probe.connect(remote).ok()?;
     probe.local_addr().ok().map(|a| a.ip())
+}
+
+/// Présentation du serveur (`GET /v1/join`, JSON : nom, version, protocole…). Sert aussi à
+/// savoir si un serveur accepte NetherNet par signalisation locale.
+pub fn server_info(signal: SocketAddr) -> Result<String, String> {
+    let (status, body) = http(signal, "GET", "/v1/join", b"")?;
+    if status != 200 {
+        return Err(format!("HTTP {}", status));
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
 }
 
 impl NetherLink {
@@ -89,8 +120,34 @@ impl NetherLink {
     /// Comme `connect`, avec la clé des joueurs simulés du serveur (`players.bot-key`) quand
     /// ils viennent d'une autre machine. Clé vide : demande ordinaire.
     pub fn connect_with(signal: SocketAddr, id: u64, bot_key: &str) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, bot_key, None)
+    }
+
+    /// Comme `connect`, avec une offre signée (`a=identity`) par une clé auto-signée. Le serveur
+    /// officiel (1.27 et après) l'exige même avec online-mode=false : sans elle il répond
+    /// « 37 » au lieu de la réponse SDP. L'identité porte la clé publique au format SPKI
+    /// (base64) ; au format JWK, le serveur officiel la refuse de la même façon.
+    ///
+    /// `sign` signe en ES384 (r || s) et `cpk` est la clé publique correspondante, déjà en
+    /// JSON : celle du login, que le serveur rapproche de l'offre (autre clé : raison 46).
+    pub fn connect_signed(
+        signal: SocketAddr,
+        id: u64,
+        sign: &dyn Fn(&[u8]) -> Vec<u8>,
+        cpk: &str,
+    ) -> Result<NetherLink, String> {
+        NetherLink::open(signal, id, "", Some((sign, cpk)))
+    }
+
+    fn open(
+        signal: SocketAddr,
+        id: u64,
+        bot_key: &str,
+        signer: Option<(&dyn Fn(&[u8]) -> Vec<u8>, &str)>,
+    ) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
-        let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
+        let socket =
+            UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| format!("prise UDP : {}", e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = crate::network::sockbuf::enlarge(&socket, 2 << 20);
         let local = socket.local_addr().map_err(|e| e.to_string())?;
@@ -102,16 +159,58 @@ impl NetherLink {
         let reliable = api.add_channel("ReliableDataChannel".to_string());
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
-        let offer_sdp = offer.to_sdp_string();
-        let (status, body) = http(signal, "POST", &if bot_key.is_empty() { format!("/v1/join/{}", id) } else { format!("/v1/join/{}?bots={}", id, bot_key) }, offer_sdp.as_bytes())?;
+        let mut offer_sdp = offer.to_sdp_string();
+        if let Some((sign, cpk)) = signer {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let assertion = crate::auth::build_server_assertion(
+                sign,
+                cpk,
+                "basalt.local",
+                &crate::signaling::sdp_fingerprints(&offer_sdp),
+                now,
+            );
+            offer_sdp = crate::signaling::sdp_insert_identity(&offer_sdp, &assertion);
+        }
+        let (status, body) = http(
+            signal,
+            "POST",
+            &if bot_key.is_empty() {
+                format!("/v1/join/{}", id)
+            } else {
+                format!("/v1/join/{}?bots={}", id, bot_key)
+            },
+            offer_sdp.as_bytes(),
+        )?;
         let text = String::from_utf8_lossy(&body).to_string();
         let at = match text.find("v=0") {
             Some(at) if status == 200 || status == 201 => at,
-            _ => return Err(format!("offre refusée par le serveur : HTTP {} « {} »", status, text.chars().take(120).collect::<String>())),
+            _ => {
+                return Err(format!(
+                    "offre refusée par le serveur : HTTP {} « {} »",
+                    status,
+                    text.chars().take(120).collect::<String>()
+                ))
+            }
         };
-        let answer = SdpAnswer::from_sdp_string(&sdp_without_identity(&text[at..])).map_err(|e| format!("réponse SDP illisible : {:?}", e))?;
-        rtc.sdp_api().accept_answer(pending, answer).map_err(|e| format!("réponse SDP refusée : {:?}", e))?;
-        Ok(NetherLink { socket, local, rtc, reliable, inbound: Reassembler::new(MAX_MESSAGE), waiting: VecDeque::new(), open: false, closed: false, next_timeout: start })
+        let answer = SdpAnswer::from_sdp_string(&sdp_without_identity(&text[at..]))
+            .map_err(|e| format!("réponse SDP illisible : {:?}", e))?;
+        rtc.sdp_api()
+            .accept_answer(pending, answer)
+            .map_err(|e| format!("réponse SDP refusée : {:?}", e))?;
+        Ok(NetherLink {
+            socket,
+            local,
+            rtc,
+            reliable,
+            inbound: Reassembler::new(MAX_MESSAGE),
+            waiting: VecDeque::new(),
+            open: false,
+            closed: false,
+            next_timeout: start,
+        })
     }
 
     /// Le canal du jeu est-il ouvert (les messages partent) ?
@@ -152,7 +251,11 @@ impl NetherLink {
     /// messages complets sont ajoutés à `messages`.
     fn drain(&mut self, messages: &mut Vec<Vec<u8>>) -> Result<(), String> {
         loop {
-            match self.rtc.poll_output().map_err(|e| format!("liaison WebRTC : {:?}", e))? {
+            match self
+                .rtc
+                .poll_output()
+                .map_err(|e| format!("liaison WebRTC : {:?}", e))?
+            {
                 Output::Timeout(at) => {
                     self.next_timeout = at;
                     return Ok(());
@@ -172,7 +275,11 @@ impl NetherLink {
                     }
                     Event::ChannelData(data) => {
                         if data.id == self.reliable {
-                            if let Some(message) = self.inbound.push(&data.data).map_err(|e| format!("message du serveur illisible : {}", e))? {
+                            if let Some(message) = self
+                                .inbound
+                                .push(&data.data)
+                                .map_err(|e| format!("message du serveur illisible : {}", e))?
+                            {
                                 messages.push(message);
                             }
                         }
@@ -213,21 +320,35 @@ impl NetherLink {
             match self.socket.recv_from(&mut buf) {
                 Ok((n, source)) => {
                     if let Ok(contents) = (&buf[..n]).try_into() {
-                        let input = Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: self.local, contents });
+                        let input = Input::Receive(
+                            Instant::now(),
+                            Receive {
+                                proto: Protocol::Udp,
+                                source,
+                                destination: self.local,
+                                contents,
+                            },
+                        );
                         if self.rtc.accepts(&input) {
-                            self.rtc.handle_input(input).map_err(|e| format!("liaison WebRTC : {:?}", e))?;
+                            self.rtc
+                                .handle_input(input)
+                                .map_err(|e| format!("liaison WebRTC : {:?}", e))?;
                             self.drain(messages)?;
                         }
                     }
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => break,
+                Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                    break
+                }
                 // (sous Windows : « connexion réinitialisée » après un envoi non reçu ; sans gravité)
                 Err(_) => continue,
             }
         }
         let now = Instant::now();
         if now >= self.next_timeout {
-            self.rtc.handle_input(Input::Timeout(now)).map_err(|e| format!("liaison WebRTC : {:?}", e))?;
+            self.rtc
+                .handle_input(Input::Timeout(now))
+                .map_err(|e| format!("liaison WebRTC : {:?}", e))?;
             self.drain(messages)?;
         }
         Ok(())

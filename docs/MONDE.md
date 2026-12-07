@@ -15,7 +15,11 @@ Un nouveau monde est généré comme dans le jeu depuis la 1.18 (`src/world/vani
   stalactites et abîmes en profondeur. Les biomes sont envoyés au jeu en 3D (couleurs de
   l'herbe et de l'eau, ciel) ;
 - **grottes** : grandes cavités, galeries, boyaux étroits, entrées depuis la surface, lave
-  tout en bas ;
+  tout en bas ; ravins ; nappes d'eau à leur propre niveau (aquifères, de lave en
+  profondeur) séparées des grottes sèches par des parois ; décor selon le biome souterrain
+  (mousse, azalées et lianes à baies lumineuses des grottes luxuriantes, stalactites et
+  stalagmites des grottes de concrétions, sculk du deep dark, lichen lumineux ailleurs) ;
+  géodes d'améthyste (`src/world/vanilla/underground.rs`) ;
 - **surface** de chaque biome (sable, grès, terre cuite, neige, glace compacte, neige
   poudreuse, calcite, podzol, mycélium, boue, gravier, pierre sur les pentes raides) ;
 - **arbres** de chaque biome, aux formes du jeu (chêne, grand chêne, bouleau, sapin, sapin
@@ -27,8 +31,13 @@ Un nouveau monde est généré comme dans le jeu depuis la 1.18 (`src/world/vani
 - **fonds marins** : herbes marines (hautes ou basses), laminaires, récifs de corail et
   cornichons de mer des océans chauds, icebergs des océans gelés, magma au fond des
   océans profonds. Les plantes sous l'eau contiennent bien de l'eau ;
-- **minerais** à leurs hauteurs (émeraude dans les montagnes), poches de granite,
-  diorite, andésite, tuf, gravier.
+- **minerais** répartis comme dans le jeu depuis la 1.18 (charbon jusqu'en haut des
+  montagnes, fer en deux pics, diamants surtout tout en bas, or en plus dans les badlands,
+  émeraude dans les montagnes), filons de cuivre dans le granite et de fer dans le tuf,
+  poches de granite, diorite, andésite, tuf, gravier.
+
+Comme le terrain se régénère de la graine, un changement du générateur (nouvelle version de
+Basalt) touche aussi les mondes déjà commencés, là où les joueurs n'ont rien changé.
 
 **Eau et lave** coulent comme dans le jeu (`src/world/liquid.rs`) : un liquide n'est
 recalculé que lorsqu'un bloc change à côté de lui (bloc cassé, posé, seau vidé). L'eau
@@ -38,6 +47,10 @@ troisième entre elles ; l'eau qui touche la lave donne obsidienne, pierre ou pi
 taillée. Les seaux remplissent et vident ; un bloc posé dans l'eau (dalle, escalier,
 clôture…) la garde, et la laisse en place quand on le casse. Les modifications faites par
 les plugins (EasyEdit…) ne déclenchent pas l'écoulement, comme WorldEdit dans le jeu.
+
+Au-dessus du sable des âmes ou d'un bloc de magma, l'eau devient une **colonne de bulles**
+(`src/server/dripstone.rs`), qui pousse vers la surface ou tire vers le fond les objets
+et les créatures ; pour l'écoulement, c'est de l'eau immobile.
 
 **Structures** (`src/world/structures.rs`), placées comme dans le jeu (une par case d'une
 grille).
@@ -64,7 +77,8 @@ Les mêmes plans donnent aussi :
   dans le jeu (couloirs à tapis rouge, pièces de 1 × 1, 1 × 2 et 2 × 2, pièces secrètes,
   escalier vers le troisième étage), murs, fenêtres, toits, coffres et socle de pierre.
 
-Ces six-là n'existent qu'avec les plans officiels.
+Sans les plans officiels, ces six-là sont quand même générés, dans une version faite à
+la main plus simple (`src/world/structures/handmade.rs`).
 
 Ces plans appartiennent à Mojang : ils ne sont pas publiés avec Basalt. L'installation
 (`get.sh`, `./update.sh`, ou `Installer.cmd` / `Mettre-a-jour.cmd` sous Windows) les
@@ -105,18 +119,27 @@ Sans ces fichiers, chaque structure est reconstruite à la main, au plus près d
   éclairés d'ampoules, salles de générateurs d'épreuves, de coffres-forts (vaults), réserve
   à tonneaux et salle à balcon.
 
-Les blocs spéciaux sont posés tels quels : les générateurs d'épreuves et les
-coffres-forts ne lancent pas encore de combat ni ne donnent de récompense, le gravier et
-le sable suspects ne cachent pas encore d'objet, et les hurleurs n'appellent pas de Warden (pas encore
-de monstres).
+Le monde a aussi ses autres structures : **monuments océaniques** (avec leurs gardiens),
+**cabanes de sorcière**, **trésors enfouis**, **puits du désert** et **donjons**. Les
+générateurs d'épreuves lancent leurs vagues de créatures et donnent leur récompense. Les
+coffres-forts (vaults) et le gravier et le sable suspects sont posés tels quels : ils ne
+donnent pas encore d'objet ; les hurleurs n'appellent pas de Warden.
 
 Les coffres se remplissent au premier clic (ou lâchent leur butin si on les casse sans les
 ouvrir), toujours avec le même contenu pour une graine donnée.
 
 `/locate structure <village|temple|desert_pyramid|jungle_temple|mineshaft|pillager_outpost|
-ancient_city|trail_ruins|trial_chambers|shipwreck|ocean_ruin|igloo|ruined_portal|mansion>` et
-`/locate biome <nom>` donnent les coordonnées de la plus proche (réservées aux opérateurs).
-La recherche suit les mêmes règles que la génération, sur un fil à part.
+ancient_city|trail_ruins|trial_chambers|shipwreck|ocean_ruin|igloo|ruined_portal|mansion|
+monument|swamp_hut|buried_treasure|stronghold>` et `/locate biome <nom>` donnent les
+coordonnées de la plus proche (réservées aux opérateurs). Au Nether : `fortress`,
+`bastion_remnant`, `ruined_portal` ; dans l'End : `end_city`. La recherche suit les mêmes
+règles que la génération, sur un fil à part.
+
+**Nether et End** sont jouables sans plugin. Le portail du Nether mène au Nether du monde
+(`<monde>_nether`, même graine), à un huitième de la distance, avec forteresses, vestiges
+de bastion, portails en ruine et fossiles (`src/world/nether.rs`). L'œil de l'Ender mène
+aux forts ; leur portail ouvre l'End du monde (`<monde>_the_end`) : île centrale, dragon,
+passerelles vers les îles lointaines, cités et navires de l'End (`src/world/end.rs`).
 
 Les valeurs ne sont pas celles du jeu : le monde a la même allure, mais une graine ne
 redonne pas le même monde que dans Minecraft. Ce qui n'est pas encore généré est listé dans
@@ -127,7 +150,7 @@ Dans `server.properties` :
 - `level-type=vanilla` (comme le jeu ; `normal` est accepté et veut dire la même chose),
   `level-type=flat` (plat), `level-type=void` (vide, avec une plateforme), ou `level-type=plugin:<nom>`
   pour un générateur écrit en Lua par un plugin (relief, décorations, structures : voir
-  [docs/PLUGINS.md](PLUGINS.md#générateurs-de-terrain) et l'exemple `plugins/Archipel`) ;
+  [docs/PLUGINS.md](PLUGINS.md#générateurs-de-terrain) et l'exemple `examples/plugins/Archipel`) ;
 - `level-seed=` : un nombre ou un texte ; vide, la graine est tirée au hasard.
 
 Ces deux réglages ne servent qu'à la création d'un monde : le type de terrain et la graine
@@ -158,8 +181,8 @@ L'heure et la météo sont propres à chaque monde. `/gamerule dodaylightcycle f
 l'heure du monde où l'on se trouve, `/gamerule doweathercycle false` y fige la météo ; les
 deux règles sont enregistrées avec le monde, et celles d'un monde venu du jeu sont respectées.
 
-Ce qui n'est pas encore au format du jeu, et reste dans des fichiers de Basalt à côté : les
-créatures (`entities/`), les objets au sol et les bateaux. Les joueurs, eux, appartiennent au
+Les créatures, les objets au sol et les bateaux sont aussi écrits dans `db/` au format du jeu
+(clés `actorprefix` et `digp`), en copie de ce que Basalt garde dans `entities/`. Les joueurs, eux, appartiennent au
 serveur et non à un monde (`players/`), pour pouvoir passer d'un monde à l'autre.
 
 ### Ouvrir un monde du jeu
@@ -175,17 +198,38 @@ Ses chunks enregistrés sont servis tels quels ; au-delà, le terrain est géné
 
 - sont repris : les **blocs**, le contenu des
   coffres, tonneaux, fours et autres conteneurs, le texte des panneaux, la couleur des lits,
-  l'heure, la météo et les règles du monde, ainsi que les **créatures** du monde normal
-  (celles que Basalt connaît), à la première ouverture ; les autres blocs à données
-  (bannières, têtes, générateurs…) sont gardés tels quels dans la base, sans que Basalt
-  s'en serve ;
-- le **Nether** et l'**End** du monde d'origine deviennent deux mondes à part,
+  l'heure, la météo et les règles du monde, ainsi que les **créatures** (celles que Basalt
+  connaît), à la première ouverture ; les autres blocs à données (bannières, têtes,
+  générateurs…) et les autres entités (cadres, supports d'armure…) sont gardés tels quels
+  dans la base, sans que Basalt s'en serve ;
+- ce qui change est **enregistré dans la base du monde**, au format du jeu : les chunks
+  modifiés, les blocs à données, et les créatures reprises (remplacées par ce qu'elles sont
+  devenues : déplacées, tuées, nées depuis). Le monde rendu au jeu garde donc ce qui s'est
+  passé sur le serveur ;
+- le **Nether** et l'**End** du monde d'origine deviennent deux mondes de Basalt,
   `<nom>_nether` et `<nom>_the_end`, créés à la première ouverture (ouverts au démarrage
-  suivant, ou par `/world load`) ; la base d'origine n'est pas modifiée ;
-- les mondes enregistrés avant la 1.2.13 du jeu (blocs par numéros) ne sont pas lus ;
+  suivant, ou par `/world load`). Ils n'ont pas de base à eux : leur `level.dat` renvoie au
+  monde d'origine (`BasaltLinkedWorld`, `BasaltDimension`), et leurs chunks et créatures
+  sont lus et écrits dans sa base, sous les clés de leur dimension. Les deux dossiers
+  doivent rester côte à côte dans `worlds/` ;
+- les mondes d'avant la 1.18 (de 0 à 255 en hauteur) gardent leurs biomes, et sous y = 0,
+  comme dans le jeu, le sous-sol d'aujourd'hui (grottes, ardoise des profondeurs) remplace
+  le vide ; l'ancien fond de bedrock laisse place au terrain généré. Un chunk réécrit par
+  Basalt passe au format d'aujourd'hui ;
+- les sous-chunks de plus de 256 blocs différents sont lus sans perte ;
+- les mondes enregistrés avant la 1.2.13 du jeu (2018, blocs par numéros), et même ceux
+  d'avant la 1.0 (chunks « LegacyTerrain » de 128 de haut), sont lus : chaque numéro et sa
+  variante deviennent le bloc d'aujourd'hui (table de PocketMine-MP/BedrockData). Leurs
+  biomes ne sont pas repris (ceux du terrain généré les remplacent) ;
 - les blocs renommés depuis (laine, béton, planches par couleur ou par bois…) sont
   reconnus ; ceux que cette version ne connaît pas deviennent de l'air, et la console les
-  nomme.
+  nomme ;
+- les joueurs du monde d'origine (inventaire, position) ne sont pas repris : sur Basalt, les
+  joueurs appartiennent au serveur.
+
+Un monde du jeu ouvert par une version précédente de Basalt garde l'ancien comportement :
+ses créatures ne sont pas réécrites dans la base (elles y seraient en double), et son Nether
+et son End restent les copies faites alors.
 
 Dans l'autre sens, un monde de Basalt se copie dans le dossier des mondes du jeu : on y
 retrouve les chunks construits, et le jeu génère le reste à sa façon. **Ce sens-là n'a pas
@@ -226,8 +270,27 @@ poursuivent et frappent les joueurs qu'ils voient.
   jeu sans dormir ni mourir, quand ils sont à ciel ouvert. Une nuit dormie les écarte.
 - Les créatures ne se traversent plus : elles se poussent, et un joueur les pousse aussi.
 - Aucun n'apparaît autour d'un joueur en créatif ou en spectateur.
-- `spawn-monsters: false` (section `gameplay` de `basalt.yml`) donne un monde paisible. Les monstres
-  qu'on fait apparaître soi-même (`summon zombie`) restent possibles.
+- `spawn-monsters: false` (section `gameplay` de `basalt.yml`) retire les monstres sans changer
+  la difficulté : ceux qu'on fait apparaître soi-même (`summon zombie`) restent possibles. La
+  difficulté paisible, elle, les fait aussi disparaître (voir plus bas).
+
+### Difficulté
+
+`difficulty` dans `server.properties` (`normal` par défaut), ou `/difficulty <peaceful|easy|normal|hard>`
+en jeu ou à la console (opérateurs), pour tout le serveur, tous les mondes compris. Le jeu des
+joueurs l'affiche dans ses réglages, et la commande l'enregistre dans `server.properties`.
+
+| | Paisible | Facile | Normale | Difficile |
+|---|---|---|---|---|
+| Monstres | aucun : ceux qui sont là disparaissent (sauf le Wither et l'Ender Dragon), ni patrouilles ni raids | oui | oui | oui |
+| Coups des créatures (d : dégâts normaux) | aucun | min(d / 2 + 1, d) | d | d × 1,5 |
+| Faim | ne baisse pas ; la vie et la faim remontent seules | le ventre vide laisse 5 cœurs | laisse un demi-cœur | tue |
+| Vagues d'un raid (sans la vague bonus) | — | 3 | 5 | 7 |
+| Villageois tué par un zombie, relevé en zombie-villageois | — | jamais | une fois sur deux | toujours |
+| Poison de l'araignée venimeuse, de l'abeille | — | aucun | 7 s, 10 s | 15 s, 18 s |
+
+La foudre et les dégâts qui ne viennent pas d'une créature (chute, feu, noyade…) ne dépendent
+pas de la difficulté.
 
 **D'où viennent les taux d'apparition.** Les poids (quelle espèce, à quelle fréquence), les
 tailles de groupe, les densités et les distances des animaux, des monstres de la surface et de

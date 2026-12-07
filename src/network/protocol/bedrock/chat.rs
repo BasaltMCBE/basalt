@@ -6,6 +6,34 @@ use super::*;
 
 pub const ID_TEXT: u32 = 9;
 pub const ID_UPDATE_BLOCK: u32 = 21;
+pub const ID_TRANSFER: u32 = 0x55;
+pub const ID_SET_SPAWN_POSITION: u32 = 0x2b;
+
+/// SetSpawnPosition (0x2b) : point d'apparition du monde (type 1), celui que vise la boussole.
+/// Type, position, dimension, puis le bloc qui l'a fixé (aucun : INT32_MIN partout).
+/// Disposition de SetSpawnPositionPacket dans pmmp/BedrockProtocol.
+pub fn world_spawn(x: i32, y: i32, z: i32, dimension: i32) -> Vec<u8> {
+    let mut w = W::default();
+    w.vari32(1);
+    w.vari32(x);
+    w.vari32(y);
+    w.vari32(z);
+    w.vari32(dimension);
+    for _ in 0..3 {
+        w.vari32(i32::MIN);
+    }
+    w.0
+}
+
+/// Transfer (0x55) : envoie le joueur sur un autre serveur (adresse, port en u16 petit-boutiste,
+/// « recharger le monde »). Disposition de TransferPacket dans pmmp/BedrockProtocol.
+pub fn transfer(address: &str, port: u16) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(address);
+    w.0.extend_from_slice(&port.to_le_bytes());
+    w.bool(false);
+    w.0
+}
 
 /// Message du serveur, sans auteur (variante « message seul », type 0).
 pub fn text_raw(message: &str) -> Vec<u8> {
@@ -14,6 +42,34 @@ pub fn text_raw(message: &str) -> Vec<u8> {
     w.varu32(0);
     w.u8(0);
     w.string(message);
+    w.string("");
+    w.string("");
+    w.bool(false);
+    w.0
+}
+
+/// Bandeau du juke-box (type 4, « message avec paramètres », à traduire par le jeu) :
+/// `record.nowPlaying` et le nom du disque (`%item.record_cat.desc`). Disposition de
+/// TextPacket::jukeboxPopup dans pmmp/BedrockProtocol.
+/// StopSound (0x57) : coupe un bruit nommé chez le client (ni tous les bruits, ni la musique).
+pub fn stop_sound(name: &str) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(name);
+    w.bool(false);
+    w.bool(false);
+    w.0
+}
+
+pub fn jukebox_popup(key: &str, params: &[&str]) -> Vec<u8> {
+    let mut w = W::default();
+    w.bool(true);
+    w.u8(2); // message avec paramètres
+    w.u8(4); // bandeau du juke-box
+    w.string(key);
+    w.varu32(params.len() as u32);
+    for p in params {
+        w.string(p);
+    }
     w.string("");
     w.string("");
     w.bool(false);
@@ -94,7 +150,7 @@ fn command_args(usage: &str) -> Overload {
     let mut out: Overload = Vec::new();
     let mut rest = usage;
     while out.len() < 16 {
-        let start = match rest.find(|c| c == '<' || c == '[' || c == '(') {
+        let start = match rest.find(['<', '[', '(']) {
             Some(s) => s,
             None => break,
         };
@@ -113,7 +169,11 @@ fn command_args(usage: &str) -> Overload {
             Some((n, k)) => (n.trim(), k.trim()),
             None => (inner.trim(), "string"),
         };
-        let name: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ').take(32).collect();
+        let name: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+            .take(32)
+            .collect();
         if name.is_empty() {
             continue;
         }
@@ -127,11 +187,28 @@ fn command_args(usage: &str) -> Overload {
             "pos" | "position" => ArgKind::Position,
             // Les biomes du terrain vanilla, proposés pendant la frappe (`<biome:biomes>` ;
             // `<mode:biome>` reste le mot imposé « biome »)
-            "biomes" => ArgKind::Choice(crate::world::vanilla::B::ALL.iter().map(|b| b.name().to_string()).collect()),
+            "biomes" => ArgKind::Choice(
+                crate::world::vanilla::B::ALL
+                    .iter()
+                    .map(|b| b.name().to_string())
+                    .collect(),
+            ),
             k if k.contains('|') => {
                 let words: Vec<String> = k
                     .split('|')
-                    .map(|w| w.trim().chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ':' || *c == '.').take(48).collect::<String>())
+                    .map(|w| {
+                        w.trim()
+                            .chars()
+                            .filter(|c| {
+                                c.is_alphanumeric()
+                                    || *c == '_'
+                                    || *c == '-'
+                                    || *c == ':'
+                                    || *c == '.'
+                            })
+                            .take(48)
+                            .collect::<String>()
+                    })
                     .filter(|w| !w.is_empty())
                     // (assez pour toutes les créatures de /summon)
                     .take(256)
@@ -145,7 +222,11 @@ fn command_args(usage: &str) -> Overload {
             "string" | "" => ArgKind::String,
             // Un mot imposé (`<mode:set>`)
             word => {
-                let word: String = word.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-').take(48).collect();
+                let word: String = word
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                    .take(48)
+                    .collect();
                 if word.is_empty() {
                     ArgKind::String
                 } else {
@@ -156,7 +237,11 @@ fn command_args(usage: &str) -> Overload {
         // Après un paramètre facultatif, tous les suivants le sont aussi
         let optional = open == b'[' || out.last().map(|a| a.optional).unwrap_or(false);
         let last = kind == ArgKind::Text;
-        out.push(CommandArg { name, kind, optional });
+        out.push(CommandArg {
+            name,
+            kind,
+            optional,
+        });
         if last {
             break; // le texte libre prend la fin de la ligne
         }
@@ -204,7 +289,9 @@ impl Enums {
             words[0].clone()
         } else {
             let mut c = param.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
         };
         let mut name = base.clone();
         let mut n = 1;
@@ -212,7 +299,12 @@ impl Enums {
             match self.lists.iter().position(|l| l.0 == name) {
                 None => break,
                 Some(i) => {
-                    let same = self.lists[i].1.len() == words.len() && self.lists[i].1.iter().zip(words).all(|(id, w)| self.values[*id as usize] == *w);
+                    let same = self.lists[i].1.len() == words.len()
+                        && self.lists[i]
+                            .1
+                            .iter()
+                            .zip(words)
+                            .all(|(id, w)| self.values[*id as usize] == *w);
                     if same {
                         return i as u32;
                     }
@@ -229,8 +321,16 @@ impl Enums {
 /// 2225) : sans elle, le jeu n'affiche ni n'envoie aucune commande en « / ».
 /// Une commande sans forme connue (`None`) reçoit un texte libre facultatif. `blocks` et
 /// `items` sont les noms complets (`minecraft:stone`) proposés pour les paramètres de ces types.
-pub fn available_commands(commands: &[(String, String, Option<Vec<Overload>>)], blocks: &[String], items: &[String]) -> Vec<u8> {
-    let free = vec![vec![CommandArg { name: "args".to_string(), kind: ArgKind::Text, optional: true }]];
+pub fn available_commands(
+    commands: &[(String, String, Option<Vec<Overload>>)],
+    blocks: &[String],
+    items: &[String],
+) -> Vec<u8> {
+    let free = vec![vec![CommandArg {
+        name: "args".to_string(),
+        kind: ArgKind::Text,
+        optional: true,
+    }]];
     let mut enums = Enums::default();
     // Comme le serveur officiel : chaque nom existe avec et sans « minecraft: »
     fn both(names: &[String]) -> impl Iterator<Item = &str> {
@@ -348,7 +448,11 @@ mod command_list_tests {
     use super::*;
 
     fn arg(name: &str, kind: ArgKind, optional: bool) -> CommandArg {
-        CommandArg { name: name.to_string(), kind, optional }
+        CommandArg {
+            name: name.to_string(),
+            kind,
+            optional,
+        }
     }
 
     /// Même disposition que la commande « me » relevée auprès du serveur officiel
@@ -357,7 +461,8 @@ mod command_list_tests {
     fn a_command_is_announced_like_the_official_server_does() {
         let p = available_commands(&[("me".to_string(), "d".to_string(), None)], &[], &[]);
         let expected: Vec<u8> = vec![
-            0, 0, 0, 0, 0, 1, 2, b'm', b'e', 1, b'd', 0, 0, 3, b'a', b'n', b'y', 0xff, 0xff, 0xff, 0xff, 0, 1, 0, 1, 4, b'a', b'r', b'g', b's', 0x44, 0x00, 0x10, 0x00, 1, 0, 0, 0,
+            0, 0, 0, 0, 0, 1, 2, b'm', b'e', 1, b'd', 0, 0, 3, b'a', b'n', b'y', 0xff, 0xff, 0xff,
+            0xff, 0, 1, 0, 1, 4, b'a', b'r', b'g', b's', 0x44, 0x00, 0x10, 0x00, 1, 0, 0, 0,
         ];
         assert_eq!(p, expected);
     }
@@ -365,19 +470,42 @@ mod command_list_tests {
     #[test]
     fn usage_lines_become_parameters() {
         assert_eq!(command_overloads("/wand"), vec![Vec::new()]);
-        assert_eq!(command_overloads("/set <bloc>   (ou plusieurs : <a>,<b>)"), vec![vec![arg("bloc", ArgKind::String, false)]]);
+        assert_eq!(
+            command_overloads("/set <bloc>   (ou plusieurs : <a>,<b>)"),
+            vec![vec![arg("bloc", ArgKind::String, false)]]
+        );
         assert_eq!(
             command_overloads("/cyl <bloc:block> <rayon:int> [hauteur:int]"),
-            vec![vec![arg("bloc", ArgKind::Block, false), arg("rayon", ArgKind::Int, false), arg("hauteur", ArgKind::Int, true)]]
+            vec![vec![
+                arg("bloc", ArgKind::Block, false),
+                arg("rayon", ArgKind::Int, false),
+                arg("hauteur", ArgKind::Int, true)
+            ]]
         );
-        assert_eq!(command_overloads("/dire [qui:player] <message:text> <ignoré>"), vec![vec![arg("qui", ArgKind::Player, true), arg("message", ArgKind::Text, true)]]);
+        assert_eq!(
+            command_overloads("/dire [qui:player] <message:text> <ignoré>"),
+            vec![vec![
+                arg("qui", ArgKind::Player, true),
+                arg("message", ArgKind::Text, true)
+            ]]
+        );
         assert_eq!(
             command_overloads("/set <bloc:block> | /set <motif:text>"),
-            vec![vec![arg("bloc", ArgKind::Block, false)], vec![arg("motif", ArgKind::Text, false)]]
+            vec![
+                vec![arg("bloc", ArgKind::Block, false)],
+                vec![arg("motif", ArgKind::Text, false)]
+            ]
         );
         assert_eq!(
             command_overloads("/mode <etat:on|off> [qui]"),
-            vec![vec![arg("etat", ArgKind::Choice(vec!["on".into(), "off".into()]), false), arg("qui", ArgKind::String, true)]]
+            vec![vec![
+                arg(
+                    "etat",
+                    ArgKind::Choice(vec!["on".into(), "off".into()]),
+                    false
+                ),
+                arg("qui", ArgKind::String, true)
+            ]]
         );
     }
 
@@ -386,7 +514,11 @@ mod command_list_tests {
     #[test]
     fn block_parameters_come_with_the_list_of_blocks() {
         let forms = command_overloads("/set <bloc:block> [mode:a|b]");
-        let p = available_commands(&[("set".to_string(), "d".to_string(), Some(forms))], &["minecraft:stone".to_string()], &[]);
+        let p = available_commands(
+            &[("set".to_string(), "d".to_string(), Some(forms))],
+            &["minecraft:stone".to_string()],
+            &[],
+        );
         let mut expected: Vec<u8> = vec![4];
         for w in ["minecraft:stone", "stone", "a", "b"] {
             expected.push(w.len() as u8);
@@ -418,7 +550,18 @@ mod command_list_tests {
         let names: Vec<&str> = e.lists.iter().map(|l| l.0.as_str()).collect();
         assert_eq!(names, vec!["Mode", "Mode2", "structure"]);
         assert!(d == 2);
-        assert_eq!(command_overloads("/locate <mode:biome> <biome:biomes>")[0][0].kind, ArgKind::Choice(vec!["biome".into()]));
-        assert_eq!(command_overloads("/locate <mode:biome> <biome:biomes>")[0][1].kind, ArgKind::Choice(crate::world::vanilla::B::ALL.iter().map(|b| b.name().to_string()).collect()));
+        assert_eq!(
+            command_overloads("/locate <mode:biome> <biome:biomes>")[0][0].kind,
+            ArgKind::Choice(vec!["biome".into()])
+        );
+        assert_eq!(
+            command_overloads("/locate <mode:biome> <biome:biomes>")[0][1].kind,
+            ArgKind::Choice(
+                crate::world::vanilla::B::ALL
+                    .iter()
+                    .map(|b| b.name().to_string())
+                    .collect()
+            )
+        );
     }
 }

@@ -57,6 +57,38 @@ pub trait Tile {
         None
     }
 
+    /// Juke-box, feu de camp, pot de fleurs, lutrin, bloc musical : leurs données.
+    fn as_holder_mut(&mut self) -> Option<&mut super::HolderTile> {
+        None
+    }
+
+    /// Générateur de monstres : la créature qu'il fait naître et ses réglages.
+    fn as_spawner(&self) -> Option<&super::SpawnerTile> {
+        None
+    }
+    fn as_spawner_mut(&mut self) -> Option<&mut super::SpawnerTile> {
+        None
+    }
+
+    /// Bloc de commande : sa commande et ses réglages.
+    fn as_command(&self) -> Option<&super::CommandTile> {
+        None
+    }
+    fn as_command_mut(&mut self) -> Option<&mut super::CommandTile> {
+        None
+    }
+
+    /// Signal qu'un comparateur lit de ce bloc quand ce n'est pas un conteneur (bloc de
+    /// commande : ses réussites). None : rien de particulier.
+    fn comparator_signal(&self) -> Option<u8> {
+        None
+    }
+
+    /// Feu de camp : les aliments qui viennent de finir de cuire (retirés du bloc).
+    fn take_cooked(&mut self) -> Vec<crate::item::ItemStack> {
+        Vec::new()
+    }
+
     /// Four allumé (vrai) ou éteint ; None pour ce qui n'est pas un four.
     fn lit(&self) -> Option<bool> {
         None
@@ -117,12 +149,19 @@ impl ContainerTile {
             TileType::Hopper => ("entonnoir", 5),
             TileType::Dispenser => ("distributeur", 9),
             TileType::Dropper => ("dropper", 9),
+            TileType::Crafter => ("crafter", 9),
             TileType::BrewingStand => ("alambic", 5),
             TileType::Barrel => ("tonneau", 27),
             TileType::ShulkerBox => ("boîte de Shulker", 27),
             _ => ("coffre", 27),
         };
-        ContainerTile { kind, inventory: BaseInventory::new(label, size), pair: None, read: (None, None), alone: false }
+        ContainerTile {
+            kind,
+            inventory: BaseInventory::new(label, size),
+            pair: None,
+            read: (None, None),
+            alone: false,
+        }
     }
 }
 
@@ -136,6 +175,7 @@ impl Tile for ContainerTile {
             TileType::Hopper => "Hopper",
             TileType::Dispenser => "Dispenser",
             TileType::Dropper => "Dropper",
+            TileType::Crafter => "Crafter",
             TileType::BrewingStand => "BrewingStand",
             TileType::Barrel => "Barrel",
             TileType::ShulkerBox => "ShulkerBox",
@@ -203,7 +243,11 @@ impl SignTile {
 
     /// Quatre lignes au plus, sans caractères de contrôle.
     pub fn set_text(&mut self, text: &str) {
-        let lines: Vec<String> = text.lines().take(4).map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect()).collect();
+        let lines: Vec<String> = text
+            .lines()
+            .take(4)
+            .map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect())
+            .collect();
         self.text = lines.join("\n");
     }
 }
@@ -302,13 +346,33 @@ impl Tile for BeehiveTile {
         false
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        let list: Vec<Tag> = self.bees.iter().map(|(t, n)| Tag::compound(vec![("Ticks", Tag::Int(*t as i32)), ("Nectar", Tag::Byte(*n as i8))])).collect();
-        vec![("BasaltBees", if list.is_empty() { Tag::List(10, Vec::new()) } else { Tag::list_of(list) })]
+        let list: Vec<Tag> = self
+            .bees
+            .iter()
+            .map(|(t, n)| {
+                Tag::compound(vec![
+                    ("Ticks", Tag::Int(*t as i32)),
+                    ("Nectar", Tag::Byte(*n as i8)),
+                ])
+            })
+            .collect();
+        vec![(
+            "BasaltBees",
+            if list.is_empty() {
+                Tag::List(10, Vec::new())
+            } else {
+                Tag::list_of(list)
+            },
+        )]
     }
     fn load_extra(&mut self, key: &str, value: &Tag) {
         if key == "BasaltBees" {
             for bee in value.as_list().unwrap_or(&[]).iter().take(HIVE_ROOM) {
-                let ticks = bee.get("Ticks").and_then(|t| t.as_i64()).unwrap_or(0).clamp(0, 24_000) as u32;
+                let ticks = bee
+                    .get("Ticks")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 24_000) as u32;
                 let nectar = bee.get("Nectar").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
                 self.bees.push((ticks, nectar));
             }
@@ -347,7 +411,10 @@ impl Tile for SkullTile {
         "Skull"
     }
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        vec![("SkullType", Tag::Byte(self.kind)), ("Rotation", Tag::Float(self.rot as f32 * 22.5))]
+        vec![
+            ("SkullType", Tag::Byte(self.kind)),
+            ("Rotation", Tag::Float(self.rot as f32 * 22.5)),
+        ]
     }
     fn load_extra(&mut self, key: &str, value: &Tag) {
         match key {
@@ -410,7 +477,9 @@ impl Tile for BannerTile {
         match key {
             "Base" => self.base = value.as_i64().unwrap_or(0).clamp(0, 15) as i32,
             "Type" => self.kind = value.as_i64().unwrap_or(0).clamp(0, 1) as i32,
-            "Patterns" if value.as_list().map(|l| l.len() <= 16).unwrap_or(false) => self.patterns = Some(value.clone()),
+            "Patterns" if value.as_list().map(|l| l.len() <= 16).unwrap_or(false) => {
+                self.patterns = Some(value.clone())
+            }
             _ => {}
         }
     }
@@ -455,15 +524,31 @@ impl Tile for GenericTile {
 /// n'a rien à retenir.
 pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
     Some(match kind {
-        TileType::Chest | TileType::Barrel | TileType::ShulkerBox | TileType::Hopper | TileType::Dispenser | TileType::Dropper => Box::new(ContainerTile::new(kind)),
+        TileType::Chest
+        | TileType::Barrel
+        | TileType::ShulkerBox
+        | TileType::Hopper
+        | TileType::Dispenser
+        | TileType::Dropper
+        | TileType::Crafter => Box::new(ContainerTile::new(kind)),
         TileType::BrewingStand => Box::new(super::brewing::BrewingTile::new()),
-        TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => Box::new(super::furnace::FurnaceTile::new(kind)),
+        TileType::Furnace | TileType::BlastFurnace | TileType::Smoker => {
+            Box::new(super::furnace::FurnaceTile::new(kind))
+        }
         TileType::Sign => Box::new(SignTile::new()),
         TileType::Bed => Box::new(BedTile::default()),
         TileType::Beehive => Box::new(BeehiveTile::default()),
         TileType::Skull => Box::new(SkullTile::default()),
         TileType::Banner => Box::new(BannerTile::default()),
         TileType::EnderChest => Box::new(GenericTile { kind }),
+        TileType::MobSpawner => Box::new(super::spawner::SpawnerTile::default()),
+        TileType::Jukebox
+        | TileType::Campfire
+        | TileType::FlowerPot
+        | TileType::Lectern
+        | TileType::Noteblock
+        | TileType::ItemFrame => Box::new(super::holder::HolderTile::new(kind)),
+        TileType::CommandBlock => Box::new(super::command::CommandTile::default()),
         TileType::Other => return None,
     })
 }
@@ -481,25 +566,53 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::Hopper => "Hopper",
         TileType::Dispenser => "Dispenser",
         TileType::Dropper => "Dropper",
+        TileType::Crafter => "Crafter",
         TileType::BrewingStand => "BrewingStand",
         TileType::Sign => "Sign",
         TileType::Bed => "Bed",
         TileType::Beehive => "Beehive",
         TileType::Skull => "Skull",
         TileType::Banner => "Banner",
+        TileType::Jukebox => "Jukebox",
+        TileType::Campfire => "Campfire",
+        TileType::FlowerPot => "FlowerPot",
+        TileType::Lectern => "Lectern",
+        TileType::Noteblock => "Music",
+        TileType::ItemFrame => "ItemFrame",
+        TileType::MobSpawner => "MobSpawner",
+        TileType::CommandBlock => "CommandBlock",
         TileType::Other => "Other",
     }
 }
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 16] = [
+    const ALL: [TileType; 25] = [
+        TileType::CommandBlock,
+        TileType::MobSpawner,
+        TileType::Crafter,
+        TileType::ItemFrame,
+        TileType::Noteblock,
+        TileType::Jukebox,
+        TileType::Campfire,
+        TileType::FlowerPot,
+        TileType::Lectern,
         TileType::Bed,
         TileType::Beehive,
         TileType::Skull,
         TileType::Banner,
-        TileType::Chest, TileType::Barrel, TileType::ShulkerBox, TileType::EnderChest, TileType::Furnace, TileType::BlastFurnace, TileType::Smoker,
-        TileType::Hopper, TileType::Dispenser, TileType::Dropper, TileType::BrewingStand, TileType::Sign,
+        TileType::Chest,
+        TileType::Barrel,
+        TileType::ShulkerBox,
+        TileType::EnderChest,
+        TileType::Furnace,
+        TileType::BlastFurnace,
+        TileType::Smoker,
+        TileType::Hopper,
+        TileType::Dispenser,
+        TileType::Dropper,
+        TileType::BrewingStand,
+        TileType::Sign,
     ];
     ALL.iter().copied().find(|k| type_name(*k) == name)
 }

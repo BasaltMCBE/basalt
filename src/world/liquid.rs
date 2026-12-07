@@ -65,6 +65,9 @@ pub struct Liquids {
     obsidian: u32,
     queue: BTreeMap<u64, Vec<(i32, i32, i32)>>,
     planned: HashSet<(i32, i32, i32)>,
+    /// Pour chaque bloc changé par le dernier `tick`, dans le même ordre, ce qu'il était
+    /// avant (pour que les plugins puissent refuser l'écoulement)
+    pub before: Vec<u32>,
 }
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -74,7 +77,10 @@ impl Liquids {
     pub fn new(data: &GameData) -> Option<Liquids> {
         let mut states = HashMap::new();
         let mut known = HashMap::new();
-        for (fluid, still, flowing) in [(Fluid::Water, "minecraft:water", "minecraft:flowing_water"), (Fluid::Lava, "minecraft:lava", "minecraft:flowing_lava")] {
+        for (fluid, still, flowing) in [
+            (Fluid::Water, "minecraft:water", "minecraft:flowing_water"),
+            (Fluid::Lava, "minecraft:lava", "minecraft:flowing_lava"),
+        ] {
             for (moving, name) in [(false, still), (true, flowing)] {
                 let base = data.default_state(name)?;
                 let mut list = [base; 16];
@@ -85,6 +91,15 @@ impl Liquids {
                 states.insert((fluid, moving), list);
             }
         }
+        // Une colonne de bulles est de l'eau immobile : elle s'écoule sur les côtés comme une
+        // source, et l'eau qui coule à côté s'y appuie
+        if let Some(base) = data.default_state("minecraft:bubble_column") {
+            for drag in 0..2 {
+                if let Some(s) = data.with_props(base, &[("drag_down", Prop::Int(drag))]) {
+                    known.insert(s, (Fluid::Water, 0));
+                }
+            }
+        }
         Some(Liquids {
             states,
             known,
@@ -93,6 +108,7 @@ impl Liquids {
             obsidian: data.default_state("minecraft:obsidian")?,
             queue: BTreeMap::new(),
             planned: HashSet::new(),
+            before: Vec::new(),
         })
     }
 
@@ -119,12 +135,24 @@ impl Liquids {
     /// Un bloc a changé : lui et ses voisins liquides seront recalculés.
     pub fn block_changed(&mut self, world: &World, now: u64, pos: (i32, i32, i32)) {
         let (x, y, z) = pos;
-        for (dx, dy, dz) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)] {
+        for (dx, dy, dz) in [
+            (0, 0, 0),
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+            (0, 1, 0),
+            (0, -1, 0),
+        ] {
             let p = (x + dx, y + dy, z + dz);
             let fluid = self.at(world, p).map(|f| f.0);
             if let Some(f) = fluid {
                 // Lave au contact de l'eau : la pierre se forme presque aussitôt, comme dans le jeu
-                let delay = if f == Fluid::Lava && self.lava_meets_water(world, p) { 1 } else { f.delay() };
+                let delay = if f == Fluid::Lava && self.lava_meets_water(world, p) {
+                    1
+                } else {
+                    f.delay()
+                };
                 self.plan(now + delay, p);
             }
         }
@@ -132,7 +160,10 @@ impl Liquids {
 
     /// Programme la mise à jour d'un bloc (une seule fois tant qu'elle n'a pas eu lieu).
     fn plan(&mut self, due: u64, pos: (i32, i32, i32)) {
-        if self.planned.len() >= MAX_PENDING || !World::in_bounds(pos.1) || !self.planned.insert(pos) {
+        if self.planned.len() >= MAX_PENDING
+            || !World::in_bounds(pos.1)
+            || !self.planned.insert(pos)
+        {
             return;
         }
         self.queue.entry(due).or_default().push(pos);
@@ -140,8 +171,14 @@ impl Liquids {
 
     /// Traite les mises à jour arrivées à échéance. Renvoie les blocs changés, à envoyer aux
     /// joueurs. `washable` : blocs emportés par le courant (herbes, fleurs, torches…).
-    pub fn tick(&mut self, world: &mut World, now: u64, washable: &dyn Fn(u32) -> bool) -> Vec<(i32, i32, i32, u32)> {
+    pub fn tick(
+        &mut self,
+        world: &mut World,
+        now: u64,
+        washable: &dyn Fn(u32) -> bool,
+    ) -> Vec<(i32, i32, i32, u32)> {
         let mut changed = Vec::new();
+        self.before.clear();
         let mut done = 0;
         while done < BUDGET {
             let due = match self.queue.keys().next() {
@@ -165,18 +202,31 @@ impl Liquids {
     }
 
     /// Change un bloc et programme ses voisins.
-    fn set(&mut self, world: &mut World, now: u64, pos: (i32, i32, i32), state: u32, changed: &mut Vec<(i32, i32, i32, u32)>) {
-        if world.get(pos.0, pos.1, pos.2) == state || !world.set(pos.0, pos.1, pos.2, state) {
+    fn set(
+        &mut self,
+        world: &mut World,
+        now: u64,
+        pos: (i32, i32, i32),
+        state: u32,
+        changed: &mut Vec<(i32, i32, i32, u32)>,
+    ) {
+        let old = world.get(pos.0, pos.1, pos.2);
+        if old == state || !world.set(pos.0, pos.1, pos.2, state) {
             return;
         }
         changed.push((pos.0, pos.1, pos.2, state));
+        self.before.push(old);
         self.block_changed(world, now, pos);
     }
 
     /// De la lave à cette position touche-t-elle de l'eau (côtés, dessus, ou dessous) ?
     fn lava_meets_water(&self, world: &World, p: (i32, i32, i32)) -> bool {
         let (x, y, z) = p;
-        SIDES.iter().map(|(dx, dz)| (x + dx, y, z + dz)).chain([(x, y + 1, z), (x, y - 1, z)]).any(|n| matches!(self.at(world, n), Some((Fluid::Water, _))))
+        SIDES
+            .iter()
+            .map(|(dx, dz)| (x + dx, y, z + dz))
+            .chain([(x, y + 1, z), (x, y - 1, z)])
+            .any(|n| matches!(self.at(world, n), Some((Fluid::Water, _))))
     }
 
     /// Liquide présent à une position. Un bloc posé dans l'eau compte comme une source, une
@@ -185,13 +235,22 @@ impl Liquids {
         let state = w.get(p.0, p.1, p.2);
         match self.fluid(state) {
             Some(f) => Some(f),
-            None if w.is_wet(p.0, p.1, p.2) || w.generator().blocks.aquatic.contains(&state) => Some((Fluid::Water, 0)),
+            None if w.is_wet(p.0, p.1, p.2) || w.generator().blocks.aquatic.contains(&state) => {
+                Some((Fluid::Water, 0))
+            }
             None => None,
         }
     }
 
     /// Le liquide peut-il entrer dans ce bloc avec cette profondeur ?
-    fn can_enter(&self, world: &World, pos: (i32, i32, i32), fluid: Fluid, depth: u8, washable: &dyn Fn(u32) -> bool) -> bool {
+    fn can_enter(
+        &self,
+        world: &World,
+        pos: (i32, i32, i32),
+        fluid: Fluid,
+        depth: u8,
+        washable: &dyn Fn(u32) -> bool,
+    ) -> bool {
         if !World::in_bounds(pos.1) || world.is_wet(pos.0, pos.1, pos.2) {
             return false;
         }
@@ -207,7 +266,14 @@ impl Liquids {
     }
 
     /// Met à jour un bloc : il s'écoule, se fige, sèche ou devient une source.
-    fn update(&mut self, world: &mut World, now: u64, pos: (i32, i32, i32), washable: &dyn Fn(u32) -> bool, changed: &mut Vec<(i32, i32, i32, u32)>) {
+    fn update(
+        &mut self,
+        world: &mut World,
+        now: u64,
+        pos: (i32, i32, i32),
+        washable: &dyn Fn(u32) -> bool,
+        changed: &mut Vec<(i32, i32, i32, u32)>,
+    ) {
         let (x, y, z) = pos;
         let here = world.get(x, y, z);
         // (bloc posé dans l'eau, ou plante aquatique : de l'eau qui ne bouge pas)
@@ -220,15 +286,26 @@ impl Liquids {
         };
 
         // Lave au-dessus de l'eau : elle la change en pierre en tombant dedans
-        if fluid == Fluid::Lava && matches!(self.at(world, (x, y - 1, z)), Some((Fluid::Water, _))) && !world.is_wet(x, y - 1, z) {
+        if fluid == Fluid::Lava
+            && matches!(self.at(world, (x, y - 1, z)), Some((Fluid::Water, _)))
+            && !world.is_wet(x, y - 1, z)
+        {
             let stone = self.stone;
             self.set(world, now, (x, y - 1, z), stone, changed);
         }
         // Lave touchée par de l'eau : obsidienne (source) ou pierre taillée (lave qui coule)
         if fluid == Fluid::Lava {
-            let touches_water = SIDES.iter().map(|(dx, dz)| (x + dx, y, z + dz)).chain([(x, y + 1, z)]).any(|p| matches!(self.at(world, p), Some((Fluid::Water, _))));
+            let touches_water = SIDES
+                .iter()
+                .map(|(dx, dz)| (x + dx, y, z + dz))
+                .chain([(x, y + 1, z)])
+                .any(|p| matches!(self.at(world, p), Some((Fluid::Water, _))));
             if touches_water {
-                let into = if depth == 0 { self.obsidian } else { self.cobblestone };
+                let into = if depth == 0 {
+                    self.obsidian
+                } else {
+                    self.cobblestone
+                };
                 self.set(world, now, pos, into, changed);
                 return;
             }
@@ -236,7 +313,10 @@ impl Liquids {
 
         if !wet && depth != 0 {
             // Liquide qui coule : sa profondeur dépend de ses voisins
-            let above = self.at(world, (x, y + 1, z)).filter(|f| f.0 == fluid).is_some();
+            let above = self
+                .at(world, (x, y + 1, z))
+                .filter(|f| f.0 == fluid)
+                .is_some();
             let mut best: Option<u8> = None;
             let mut sources = 0;
             for (dx, dz) in SIDES {
@@ -252,7 +332,10 @@ impl Liquids {
             }
             let below = world.get(x, y - 1, z);
             let solid_below = below != world.air && !washable(below) && self.fluid(below).is_none();
-            let new = if fluid == Fluid::Water && sources >= 2 && (solid_below || self.fluid(below) == Some((Fluid::Water, 0))) {
+            let new = if fluid == Fluid::Water
+                && sources >= 2
+                && (solid_below || self.fluid(below) == Some((Fluid::Water, 0)))
+            {
                 0 // deux sources côte à côte en font une troisième
             } else if above {
                 FALLING
@@ -292,7 +375,10 @@ impl Liquids {
                     self.set(world, now, down, state, changed);
                 }
             }
-            let sources = SIDES.iter().filter(|(dx, dz)| self.at(world, (x + dx, y, z + dz)) == Some((fluid, 0))).count();
+            let sources = SIDES
+                .iter()
+                .filter(|(dx, dz)| self.at(world, (x + dx, y, z + dz)) == Some((fluid, 0)))
+                .count();
             if sources < 3 {
                 return;
             }
@@ -318,13 +404,20 @@ impl Liquids {
                     return false;
                 }
                 let b = world.get(p.0, p.1, p.2);
-                b == world.air || washable(b) || matches!(self.fluid(b), Some((f, d)) if f == fluid && d != 0)
+                b == world.air
+                    || washable(b)
+                    || matches!(self.fluid(b), Some((f, d)) if f == fluid && d != 0)
             })
             .collect();
         if passable.is_empty() {
             return;
         }
-        let distances: Vec<u8> = passable.iter().map(|(dx, dz)| self.hole_distance(world, (x + dx, y, z + dz), (-dx, -dz), 1, fluid, washable)).collect();
+        let distances: Vec<u8> = passable
+            .iter()
+            .map(|(dx, dz)| {
+                self.hole_distance(world, (x + dx, y, z + dz), (-dx, -dz), 1, fluid, washable)
+            })
+            .collect();
         let nearest = distances.iter().copied().min().unwrap_or(u8::MAX);
         let state = self.state(fluid, next);
         for (i, (dx, dz)) in passable.iter().enumerate() {
@@ -337,10 +430,22 @@ impl Liquids {
 
     /// Distance (en blocs) jusqu'à un trou où le liquide peut descendre, en partant de `pos`
     /// sans revenir en arrière ; `u8::MAX` si aucun à portée.
-    fn hole_distance(&self, world: &World, pos: (i32, i32, i32), from: (i32, i32), dist: u8, fluid: Fluid, washable: &dyn Fn(u32) -> bool) -> u8 {
+    fn hole_distance(
+        &self,
+        world: &World,
+        pos: (i32, i32, i32),
+        from: (i32, i32),
+        dist: u8,
+        fluid: Fluid,
+        washable: &dyn Fn(u32) -> bool,
+    ) -> u8 {
         let below = (pos.0, pos.1 - 1, pos.2);
         let b = world.get(below.0, below.1, below.2);
-        if World::in_bounds(below.1) && (b == world.air || washable(b) || matches!(self.fluid(b), Some((f, _)) if f == fluid)) {
+        if World::in_bounds(below.1)
+            && (b == world.air
+                || washable(b)
+                || matches!(self.fluid(b), Some((f, _)) if f == fluid))
+        {
             return dist;
         }
         if dist >= fluid.reach() {
@@ -354,7 +459,8 @@ impl Liquids {
             let p = (pos.0 + dx, pos.1, pos.2 + dz);
             let s = world.get(p.0, p.1, p.2);
             if s == world.air || washable(s) {
-                best = best.min(self.hole_distance(world, p, (-dx, -dz), dist + 1, fluid, washable));
+                best =
+                    best.min(self.hole_distance(world, p, (-dx, -dz), dist + 1, fluid, washable));
             }
         }
         best
@@ -378,10 +484,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bubble_columns_are_water_sources() {
+        let Some((mut w, mut l, data)) = setup() else {
+            return;
+        };
+        let Some(column) = data.default_state("minecraft:bubble_column") else {
+            return;
+        };
+        assert_eq!(l.fluid(column), Some((Fluid::Water, 0)));
+        w.set(0, -60, 0, column);
+        l.block_changed(&w, 0, (0, -60, 0));
+        run(&mut w, &mut l, 100);
+        assert_eq!(
+            l.fluid(w.get(1, -60, 0)),
+            Some((Fluid::Water, 1)),
+            "la colonne ne s'écoule pas sur les côtés"
+        );
+        assert_eq!(w.get(0, -60, 0), column);
+    }
+
     /// Le sol du monde plat est en y = -61 : on travaille juste au-dessus.
     #[test]
     fn water_spreads_seven_blocks_and_dries_up() {
-        let Some((mut w, mut l, _)) = setup() else { return };
+        let Some((mut w, mut l, _)) = setup() else {
+            return;
+        };
         let source = l.source(Fluid::Water);
         w.set(0, -60, 0, source);
         l.block_changed(&w, 0, (0, -60, 0));
@@ -398,13 +526,20 @@ mod tests {
             l.tick(&mut w, t, &|_| false);
         }
         for x in 0..8 {
-            assert_eq!(l.fluid(w.get(x, -60, 0)), None, "reste de l'eau en x = {}", x);
+            assert_eq!(
+                l.fluid(w.get(x, -60, 0)),
+                None,
+                "reste de l'eau en x = {}",
+                x
+            );
         }
     }
 
     #[test]
     fn water_falls_then_spreads_and_lava_meets_water() {
-        let Some((mut w, mut l, data)) = setup() else { return };
+        let Some((mut w, mut l, data)) = setup() else {
+            return;
+        };
         let (water, lava) = (l.source(Fluid::Water), l.source(Fluid::Lava));
         // Une source posée en hauteur tombe jusqu'au sol puis s'étale
         w.set(0, -55, 0, water);
@@ -430,14 +565,19 @@ mod tests {
         for t in 600..700 {
             l.tick(&mut w, t, &|_| false);
         }
-        assert_eq!(data.block_name(w.get(40, -60, 40)), Some("minecraft:obsidian"));
+        assert_eq!(
+            data.block_name(w.get(40, -60, 40)),
+            Some("minecraft:obsidian")
+        );
     }
 
     /// Un trou à 2 blocs : l'eau n'y va que par le chemin le plus court, et ne repart pas
     /// dans les autres directions une fois ce chemin rempli (bug constaté sur une falaise).
     #[test]
     fn water_keeps_heading_for_the_nearest_hole() {
-        let Some((mut w, mut l, _)) = setup() else { return };
+        let Some((mut w, mut l, _)) = setup() else {
+            return;
+        };
         let (air, water) = (w.air, l.source(Fluid::Water));
         for y in -63..=-61 {
             w.set(2, y, 0, air);
@@ -446,9 +586,18 @@ mod tests {
         l.block_changed(&w, 0, (0, -60, 0));
         run(&mut w, &mut l, 300);
         assert_eq!(l.fluid(w.get(1, -60, 0)), Some((Fluid::Water, 1)));
-        assert!(l.fluid(w.get(2, -61, 0)).is_some(), "l'eau doit tomber dans le trou");
+        assert!(
+            l.fluid(w.get(2, -61, 0)).is_some(),
+            "l'eau doit tomber dans le trou"
+        );
         for (x, z) in [(-1, 0), (0, 1), (0, -1)] {
-            assert_eq!(l.fluid(w.get(x, -60, z)), None, "l'eau est partie en {} {}", x, z);
+            assert_eq!(
+                l.fluid(w.get(x, -60, z)),
+                None,
+                "l'eau est partie en {} {}",
+                x,
+                z
+            );
         }
     }
 
@@ -456,7 +605,9 @@ mod tests {
     /// et réagit presque aussitôt.
     #[test]
     fn lava_poured_over_water_makes_stone() {
-        let Some((mut w, mut l, data)) = setup() else { return };
+        let Some((mut w, mut l, data)) = setup() else {
+            return;
+        };
         let (water, lava) = (l.source(Fluid::Water), l.source(Fluid::Lava));
         w.set(0, -60, 0, water);
         w.set(0, -59, 3, lava);
@@ -475,7 +626,9 @@ mod tests {
     /// Deux sources côte à côte remplissent la case entre elles (source infinie).
     #[test]
     fn two_sources_make_a_third() {
-        let Some((mut w, mut l, _)) = setup() else { return };
+        let Some((mut w, mut l, _)) = setup() else {
+            return;
+        };
         let water = l.source(Fluid::Water);
         w.set(0, -60, 0, water);
         w.set(2, -60, 0, water);
@@ -488,8 +641,14 @@ mod tests {
     /// Une herbe marine est un bloc d'eau : casser le bloc voisin laisse l'eau s'y écouler.
     #[test]
     fn water_flows_out_of_sea_plants() {
-        let Some((mut world, mut l, _)) = setup() else { return };
-        let (stone, seagrass, air) = (world.generator().blocks.stone, world.generator().blocks.named["seagrass"], world.air);
+        let Some((mut world, mut l, _)) = setup() else {
+            return;
+        };
+        let (stone, seagrass, air) = (
+            world.generator().blocks.stone,
+            world.generator().blocks.named["seagrass"],
+            world.air,
+        );
         // Une herbe marine entourée de pierre, puis on casse la pierre à l'est
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             world.set(8 + dx, -60, 8 + dz, stone);
@@ -498,7 +657,10 @@ mod tests {
         world.set(9, -60, 8, air);
         l.block_changed(&world, 0, (9, -60, 8));
         run(&mut world, &mut l, 40);
-        assert!(matches!(l.fluid(world.get(9, -60, 8)), Some((Fluid::Water, _))), "l'eau de l'herbe marine ne s'est pas écoulée");
+        assert!(
+            matches!(l.fluid(world.get(9, -60, 8)), Some((Fluid::Water, _))),
+            "l'eau de l'herbe marine ne s'est pas écoulée"
+        );
         // (la plante, elle, n'a pas bougé)
         assert_eq!(world.get(8, -60, 8), seagrass);
     }
@@ -514,10 +676,17 @@ mod real_palette {
     #[test]
     fn generated_water_flows_into_a_hole() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = GameData::load(&dir) else { return };
+        let Ok(data) = GameData::load(&dir) else {
+            return;
+        };
         let p = Palette::new(&|n| data.state_from_spec(n));
         let mut l = Liquids::new(&data).unwrap();
-        assert_eq!(l.fluid(p.water), Some((Fluid::Water, 0)), "eau du terrain non reconnue : {:?}", data.block_name(p.water));
+        assert_eq!(
+            l.fluid(p.water),
+            Some((Fluid::Water, 0)),
+            "eau du terrain non reconnue : {:?}",
+            data.block_name(p.water)
+        );
         let mut w = World::with_generator(Generator::new(Kind::Flat, 0, p));
         let water = w.generator().blocks.water;
         w.set(0, -60, 0, water);
@@ -541,7 +710,13 @@ mod shape_dump {
         let mut w = World::new();
         let air = w.air;
         // Plateau : sol à -61 ; on creuse un trou en (3, -61, 0) et une falaise pour x >= 6
-        for x in 6..12 { for z in -8..9 { for y in -63..=-61 { w.set(x, y, z, air); } } }
+        for x in 6..12 {
+            for z in -8..9 {
+                for y in -63..=-61 {
+                    w.set(x, y, z, air);
+                }
+            }
+        }
         w.set(3, -61, 0, air);
         let water = l.source(Fluid::Water);
         w.set(0, -60, 0, water);
@@ -549,14 +724,27 @@ mod shape_dump {
         // Source vidée contre la paroi de la falaise, en l'air
         w.set(6, -61, 6, water);
         l.block_changed(&w, 0, (6, -61, 6));
-        for t in 0..400 { l.tick(&mut w, t, &|_| false); }
+        for t in 0..400 {
+            l.tick(&mut w, t, &|_| false);
+        }
         for y in [-60, -61, -62, -63] {
             eprintln!("y = {}", y);
             for z in -8..9 {
                 let mut s = String::new();
                 for x in -8..12 {
                     let b = w.get(x, y, z);
-                    s.push(match l.fluid(b) { Some((_, 0)) => 'S', Some((_, d)) if d >= 8 => 'F', Some((_, d)) => char::from(b'0' + d), None => if b == air { '.' } else { '#' } });
+                    s.push(match l.fluid(b) {
+                        Some((_, 0)) => 'S',
+                        Some((_, d)) if d >= 8 => 'F',
+                        Some((_, d)) => char::from(b'0' + d),
+                        None => {
+                            if b == air {
+                                '.'
+                            } else {
+                                '#'
+                            }
+                        }
+                    });
                 }
                 eprintln!("{}", s);
             }
@@ -576,13 +764,53 @@ mod real_case {
         let p = Palette::new(&|n| data.state_from_spec(n));
         let mut l = Liquids::new(&data).unwrap();
         let mut w = World::with_generator(Generator::new(Kind::Vanilla, 6692080325188732092, p));
-        let (x0, y0, z0): (i32, i32, i32) = (std::env::var("BX").map(|v| v.parse().unwrap()).unwrap_or(-10588), std::env::var("BY").map(|v| v.parse().unwrap()).unwrap_or(71), std::env::var("BZ").map(|v| v.parse().unwrap()).unwrap_or(-1876));
-        let washable = |s: u32| data.block_name(s).map(|n| { let n = n.trim_start_matches("minecraft:"); ["grass", "fern", "flower", "bush", "petals", "litter", "poppy", "dandelion", "tulip", "daisy", "bluet", "orchid", "allium", "cornflower", "snow_layer", "sapling", "mushroom"].iter().any(|k| n.contains(k)) && !n.contains("grass_block") }).unwrap_or(false);
+        let (x0, y0, z0): (i32, i32, i32) = (
+            std::env::var("BX")
+                .map(|v| v.parse().unwrap())
+                .unwrap_or(-10588),
+            std::env::var("BY")
+                .map(|v| v.parse().unwrap())
+                .unwrap_or(71),
+            std::env::var("BZ")
+                .map(|v| v.parse().unwrap())
+                .unwrap_or(-1876),
+        );
+        let washable = |s: u32| {
+            data.block_name(s)
+                .map(|n| {
+                    let n = n.trim_start_matches("minecraft:");
+                    [
+                        "grass",
+                        "fern",
+                        "flower",
+                        "bush",
+                        "petals",
+                        "litter",
+                        "poppy",
+                        "dandelion",
+                        "tulip",
+                        "daisy",
+                        "bluet",
+                        "orchid",
+                        "allium",
+                        "cornflower",
+                        "snow_layer",
+                        "sapling",
+                        "mushroom",
+                    ]
+                    .iter()
+                    .any(|k| n.contains(k))
+                        && !n.contains("grass_block")
+                })
+                .unwrap_or(false)
+        };
         let water = l.source(Fluid::Water);
         w.set(x0, y0, z0, water);
         l.block_changed(&w, 0, (x0, y0, z0));
         let mut total = 0;
-        for t in 0..1200 { total += l.tick(&mut w, t, &washable).len(); }
+        for t in 0..1200 {
+            total += l.tick(&mut w, t, &washable).len();
+        }
         eprintln!("changements : {}, en attente : {}", total, l.pending());
         // Vue de dessus : hauteur de l'eau la plus haute par colonne (lettre = y - (y0-20))
         let r = 24;
@@ -593,7 +821,19 @@ mod real_case {
                 let mut c = '.';
                 for y in (y0 - 40..=y0).rev() {
                     let b = w.get(x, y, z);
-                    if let Some((_, d)) = l.fluid(b) { cells += 1; c = if x == x0 && z == z0 { '@' } else if d == 0 { 'S' } else if d >= 8 { '|' } else { char::from(b'0' + d) }; break; }
+                    if let Some((_, d)) = l.fluid(b) {
+                        cells += 1;
+                        c = if x == x0 && z == z0 {
+                            '@'
+                        } else if d == 0 {
+                            'S'
+                        } else if d >= 8 {
+                            '|'
+                        } else {
+                            char::from(b'0' + d)
+                        };
+                        break;
+                    }
                 }
                 s.push(c);
             }
@@ -604,7 +844,18 @@ mod real_case {
             let mut s = format!("{:4} ", y);
             for x in x0 - r..=x0 + r {
                 let b = w.get(x, y, z0);
-                s.push(match l.fluid(b) { Some((_, 0)) => 'S', Some((_, d)) if d >= 8 => '|', Some((_, d)) => char::from(b'0' + d), None => if b == w.air || washable(b) { ' ' } else { '#' } });
+                s.push(match l.fluid(b) {
+                    Some((_, 0)) => 'S',
+                    Some((_, d)) if d >= 8 => '|',
+                    Some((_, d)) => char::from(b'0' + d),
+                    None => {
+                        if b == w.air || washable(b) {
+                            ' '
+                        } else {
+                            '#'
+                        }
+                    }
+                });
             }
             eprintln!("{}", s);
         }
@@ -625,17 +876,33 @@ mod lava_probe {
         let (water, lava) = (l.source(Fluid::Water), l.source(Fluid::Lava));
         w.set(0, -60, 0, lava);
         l.block_changed(&w, 0, (0, -60, 0));
-        for t in 0..300 { l.tick(&mut w, t, &|_| false); }
+        for t in 0..300 {
+            l.tick(&mut w, t, &|_| false);
+        }
         w.set(6, -60, 0, water);
         l.block_changed(&w, 300, (6, -60, 0));
-        for t in 300..900 { l.tick(&mut w, t, &|_| false); }
+        for t in 300..900 {
+            l.tick(&mut w, t, &|_| false);
+        }
         for z in -5..6 {
             let mut s = String::new();
             for x in -5..12 {
                 let b = w.get(x, -60, z);
                 s.push(match (l.fluid(b), data.block_name(b)) {
-                    (Some((Fluid::Lava, d)), _) => if d == 0 { 'L' } else { 'l' },
-                    (Some((Fluid::Water, d)), _) => if d == 0 { 'W' } else { 'w' },
+                    (Some((Fluid::Lava, d)), _) => {
+                        if d == 0 {
+                            'L'
+                        } else {
+                            'l'
+                        }
+                    }
+                    (Some((Fluid::Water, d)), _) => {
+                        if d == 0 {
+                            'W'
+                        } else {
+                            'w'
+                        }
+                    }
                     (_, Some("minecraft:cobblestone")) => 'c',
                     (_, Some("minecraft:obsidian")) => 'o',
                     (_, Some("minecraft:stone")) => 's',

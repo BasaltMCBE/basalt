@@ -74,7 +74,10 @@ pub fn fnv1_64(bytes: &[u8]) -> u64 {
 fn network_id(name: &str, states: &[(String, Val)]) -> u32 {
     let mut sorted: Vec<(String, Tag)> = states.iter().map(|(k, v)| (k.clone(), v.tag())).collect();
     sorted.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    crate::world::mojang::fnv1a(&crate::nbt::write_le(&Tag::Compound(vec![("name".to_string(), Tag::string(name)), ("states".to_string(), Tag::Compound(sorted))])))
+    crate::world::mojang::fnv1a(&crate::nbt::write_le(&Tag::Compound(vec![
+        ("name".to_string(), Tag::string(name)),
+        ("states".to_string(), Tag::Compound(sorted)),
+    ])))
 }
 
 /// Palette précédente : par bloc, ses états (dans l'ordre du fichier) et le numéro `version`.
@@ -84,13 +87,22 @@ struct Old {
 }
 
 fn read_old(palette: &Tag) -> Result<Old, String> {
-    let list = palette.get("blocks").and_then(|b| b.as_list()).ok_or("palette précédente : liste « blocks » absente")?;
+    let list = palette
+        .get("blocks")
+        .and_then(|b| b.as_list())
+        .ok_or("palette précédente : liste « blocks » absente")?;
     let mut states: HashMap<String, Vec<Vec<(String, Val)>>> = HashMap::new();
     let mut versions: HashMap<i32, usize> = HashMap::new();
     for b in list {
-        let name = b.get("name").and_then(|n| n.as_str()).ok_or("palette précédente : bloc sans nom")?;
+        let name = b
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or("palette précédente : bloc sans nom")?;
         let st = match b.get("states") {
-            Some(Tag::Compound(entries)) => entries.iter().filter_map(|(k, v)| Some((k.clone(), Val::of(v)?))).collect(),
+            Some(Tag::Compound(entries)) => entries
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), Val::of(v)?)))
+                .collect(),
             _ => Vec::new(),
         };
         states.entry(name.to_string()).or_default().push(st);
@@ -99,19 +111,31 @@ fn read_old(palette: &Tag) -> Result<Old, String> {
         }
     }
     // (le numéro le plus courant : tous les états de la 1.26 portent le même)
-    let version = versions.into_iter().max_by_key(|(_, n)| *n).map(|(v, _)| v).unwrap_or(0);
+    let version = versions
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(v, _)| v)
+        .unwrap_or(0);
     Ok(Old { states, version })
 }
 
 /// Produit la palette. `blocks_json` : le contenu de `mojang-blocks.json` ; `previous` : la
 /// palette précédente (`data/block_palette.nbt`, déjà décompressée et lue).
 pub fn generate(blocks_json: &str, previous: &Tag) -> Result<(Tag, Report), String> {
-    let doc = crate::json::parse(blocks_json).map_err(|e| format!("mojang-blocks.json illisible : {}", e))?;
+    let doc = crate::json::parse(blocks_json)
+        .map_err(|e| format!("mojang-blocks.json illisible : {}", e))?;
     let old = read_old(previous)?;
     // Valeurs de chaque état, dans l'ordre de la liste
     let mut values: HashMap<String, Vec<Val>> = HashMap::new();
-    for p in doc.get("block_properties").and_then(|p| p.as_arr()).ok_or("mojang-blocks.json : « block_properties » absent")? {
-        let name = p.get("name").and_then(|n| n.as_str()).ok_or("état sans nom")?;
+    for p in doc
+        .get("block_properties")
+        .and_then(|p| p.as_arr())
+        .ok_or("mojang-blocks.json : « block_properties » absent")?
+    {
+        let name = p
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or("état sans nom")?;
         let kind = p.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let mut list = Vec::new();
         for v in p.get("values").and_then(|v| v.as_arr()).unwrap_or(&[]) {
@@ -128,9 +152,27 @@ pub fn generate(blocks_json: &str, previous: &Tag) -> Result<(Tag, Report), Stri
     let mut report = Report::default();
     let mut out: Vec<(String, Vec<(String, Val)>)> = Vec::new();
     let mut listed: BTreeSet<String> = BTreeSet::new();
-    for item in doc.get("data_items").and_then(|d| d.as_arr()).ok_or("mojang-blocks.json : « data_items » absent")? {
-        let name = item.get("name").and_then(|n| n.as_str()).ok_or("bloc sans nom")?.to_string();
-        let props: Vec<String> = item.get("properties").and_then(|p| p.as_arr()).unwrap_or(&[]).iter().filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())).collect();
+    for item in doc
+        .get("data_items")
+        .and_then(|d| d.as_arr())
+        .ok_or("mojang-blocks.json : « data_items » absent")?
+    {
+        let name = item
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or("bloc sans nom")?
+            .to_string();
+        let props: Vec<String> = item
+            .get("properties")
+            .and_then(|p| p.as_arr())
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|p| {
+                p.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|s| s.to_string())
+            })
+            .collect();
         let known = old.states.get(&name);
         if known.is_none() {
             report.added.push(name.clone());
@@ -139,8 +181,17 @@ pub fn generate(blocks_json: &str, previous: &Tag) -> Result<(Tag, Report), Stri
         // bloc avait déjà s'il est connu et avait cet état
         let mut lists: Vec<Vec<Val>> = Vec::new();
         for p in &props {
-            let all = values.get(p).ok_or_else(|| format!("bloc {} : état {} absent de « block_properties »", name, p))?;
-            let had: Option<BTreeSet<&Val>> = known.map(|states| states.iter().flat_map(|s| s.iter().filter(|(k, _)| k == p).map(|(_, v)| v)).collect()).filter(|s: &BTreeSet<&Val>| !s.is_empty());
+            let all = values.get(p).ok_or_else(|| {
+                format!("bloc {} : état {} absent de « block_properties »", name, p)
+            })?;
+            let had: Option<BTreeSet<&Val>> = known
+                .map(|states| {
+                    states
+                        .iter()
+                        .flat_map(|s| s.iter().filter(|(k, _)| k == p).map(|(_, v)| v))
+                        .collect()
+                })
+                .filter(|s: &BTreeSet<&Val>| !s.is_empty());
             let list: Vec<Val> = match &had {
                 Some(had) => all.iter().filter(|v| had.contains(v)).cloned().collect(),
                 None => {
@@ -190,10 +241,17 @@ pub fn generate(blocks_json: &str, previous: &Tag) -> Result<(Tag, Report), Stri
     out.sort_by_key(|(name, _)| fnv1_64(name.as_bytes()));
     let mut blocks = Vec::with_capacity(out.len());
     for (name, states) in &out {
-        let entries: Vec<(String, Tag)> = states.iter().map(|(k, v)| (k.clone(), v.tag())).collect();
+        let entries: Vec<(String, Tag)> =
+            states.iter().map(|(k, v)| (k.clone(), v.tag())).collect();
         blocks.push(Tag::Compound(vec![
-            ("network_id".to_string(), Tag::Int(network_id(name, states) as i32)),
-            ("name_hash".to_string(), Tag::Long(fnv1_64(name.as_bytes()) as i64)),
+            (
+                "network_id".to_string(),
+                Tag::Int(network_id(name, states) as i32),
+            ),
+            (
+                "name_hash".to_string(),
+                Tag::Long(fnv1_64(name.as_bytes()) as i64),
+            ),
             ("name".to_string(), Tag::string(name)),
             ("version".to_string(), Tag::Int(old.version)),
             ("states".to_string(), Tag::Compound(entries)),
@@ -201,20 +259,38 @@ pub fn generate(blocks_json: &str, previous: &Tag) -> Result<(Tag, Report), Stri
     }
     report.blocks = listed.len() + report.kept.len();
     report.states = blocks.len();
-    Ok((Tag::Compound(vec![("blocks".to_string(), Tag::List(10, blocks))]), report))
+    Ok((
+        Tag::Compound(vec![("blocks".to_string(), Tag::List(10, blocks))]),
+        report,
+    ))
 }
 
 /// Les états d'une palette, comme un ensemble comparable (nom, états rangés, identifiant).
 pub fn state_set(palette: &Tag) -> BTreeSet<(String, Vec<(String, String)>, i32)> {
     let mut out = BTreeSet::new();
-    for b in palette.get("blocks").and_then(|b| b.as_list()).unwrap_or(&[]) {
-        let name = b.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+    for b in palette
+        .get("blocks")
+        .and_then(|b| b.as_list())
+        .unwrap_or(&[])
+    {
+        let name = b
+            .get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string();
         let mut st: Vec<(String, String)> = match b.get("states") {
-            Some(Tag::Compound(e)) => e.iter().map(|(k, v)| (k.clone(), format!("{:?}", v))).collect(),
+            Some(Tag::Compound(e)) => e
+                .iter()
+                .map(|(k, v)| (k.clone(), format!("{:?}", v)))
+                .collect(),
             _ => Vec::new(),
         };
         st.sort();
-        out.insert((name, st, b.get("network_id").and_then(|n| n.as_int()).unwrap_or(0)));
+        out.insert((
+            name,
+            st,
+            b.get("network_id").and_then(|n| n.as_int()).unwrap_or(0),
+        ));
     }
     out
 }
@@ -231,14 +307,34 @@ mod tests {
     #[test]
     fn hashes_match_the_shipped_palette() {
         let pal = palette_file();
-        for b in pal.get("blocks").unwrap().as_list().unwrap().iter().take(3000) {
+        for b in pal
+            .get("blocks")
+            .unwrap()
+            .as_list()
+            .unwrap()
+            .iter()
+            .take(3000)
+        {
             let name = b.get("name").unwrap().as_str().unwrap();
             let states: Vec<(String, Val)> = match b.get("states") {
-                Some(Tag::Compound(e)) => e.iter().map(|(k, v)| (k.clone(), Val::of(v).unwrap())).collect(),
+                Some(Tag::Compound(e)) => e
+                    .iter()
+                    .map(|(k, v)| (k.clone(), Val::of(v).unwrap()))
+                    .collect(),
                 _ => Vec::new(),
             };
-            assert_eq!(network_id(name, &states) as i32, b.get("network_id").unwrap().as_int().unwrap(), "{}", name);
-            assert_eq!(fnv1_64(name.as_bytes()) as i64, b.get("name_hash").unwrap().as_i64().unwrap(), "{}", name);
+            assert_eq!(
+                network_id(name, &states) as i32,
+                b.get("network_id").unwrap().as_int().unwrap(),
+                "{}",
+                name
+            );
+            assert_eq!(
+                fnv1_64(name.as_bytes()) as i64,
+                b.get("name_hash").unwrap().as_i64().unwrap(),
+                "{}",
+                name
+            );
         }
     }
 
@@ -255,21 +351,55 @@ mod tests {
             {"name":"minecraft:nether_wart","properties":[{"name":"age"}]},
             {"name":"minecraft:basalt_test_block","properties":[{"name":"direction"}]}]}"#;
         let (out, report) = generate(json, &pal).unwrap();
-        let count = |n: &str| out.get("blocks").unwrap().as_list().unwrap().iter().filter(|b| b.get("name").unwrap().as_str() == Some(n)).count();
-        assert_eq!((count("minecraft:bee_nest"), count("minecraft:nether_wart"), count("minecraft:basalt_test_block")), (24, 4, 4));
-        assert_eq!(report.added, vec!["minecraft:basalt_test_block".to_string()]);
+        let count = |n: &str| {
+            out.get("blocks")
+                .unwrap()
+                .as_list()
+                .unwrap()
+                .iter()
+                .filter(|b| b.get("name").unwrap().as_str() == Some(n))
+                .count()
+        };
+        assert_eq!(
+            (
+                count("minecraft:bee_nest"),
+                count("minecraft:nether_wart"),
+                count("minecraft:basalt_test_block")
+            ),
+            (24, 4, 4)
+        );
+        assert_eq!(
+            report.added,
+            vec!["minecraft:basalt_test_block".to_string()]
+        );
         // Les blocs absents de cette petite liste sont gardés
         assert!(report.kept.iter().any(|n| n == "minecraft:stone"));
         // Le premier état d'un bloc est son état par défaut (premières valeurs)
-        let first = out.get("blocks").unwrap().as_list().unwrap().iter().find(|b| b.get("name").unwrap().as_str() == Some("minecraft:bee_nest")).unwrap();
-        assert_eq!(first.get("states").unwrap().get("honey_level").and_then(|h| h.as_int()), Some(0));
+        let first = out
+            .get("blocks")
+            .unwrap()
+            .as_list()
+            .unwrap()
+            .iter()
+            .find(|b| b.get("name").unwrap().as_str() == Some("minecraft:bee_nest"))
+            .unwrap();
+        assert_eq!(
+            first
+                .get("states")
+                .unwrap()
+                .get("honey_level")
+                .and_then(|h| h.as_int()),
+            Some(0)
+        );
     }
 
     /// Avec la liste complète de Mojang posée dans `target/mojang-blocks.json` (prise dans
     /// bedrock-samples), la palette produite est exactement celle de BedrockData.
     #[test]
     fn the_full_list_reproduces_bedrock_data() {
-        let Ok(json) = std::fs::read_to_string("target/mojang-blocks.json") else { return };
+        let Ok(json) = std::fs::read_to_string("target/mojang-blocks.json") else {
+            return;
+        };
         let pal = palette_file();
         let (out, _) = generate(&json, &pal).unwrap();
         assert_eq!(state_set(&out), state_set(&pal));

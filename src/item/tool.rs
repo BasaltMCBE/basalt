@@ -104,7 +104,11 @@ pub struct Tool {
 impl Tool {
     /// Outil d'une sorte et d'un matériau ; ne s'empile pas.
     pub fn new(name: &str, kind: ToolType, tier: Option<ToolTier>) -> Tool {
-        Tool { base: BaseItem::new(name, 1), kind, tier }
+        Tool {
+            base: BaseItem::new(name, 1),
+            kind,
+            tier,
+        }
     }
 }
 
@@ -123,7 +127,11 @@ impl Item for Tool {
     /// Un cran pour l'usage de l'outil, deux pour l'autre : une épée s'use en frappant,
     /// les autres outils en minant.
     fn wear(&self, usage: super::durable::Usage) -> u16 {
-        let own = if self.kind == ToolType::Sword { super::durable::Usage::Strike } else { super::durable::Usage::Mine };
+        let own = if self.kind == ToolType::Sword {
+            super::durable::Usage::Strike
+        } else {
+            super::durable::Usage::Mine
+        };
         if usage == own {
             1
         } else {
@@ -141,7 +149,11 @@ impl Item for Tool {
     fn mining_efficiency(&self, block_tool: ToolType) -> f32 {
         if block_tool == ToolType::None || block_tool != self.kind {
             // L'épée tranche vite ce qui se coupe aux cisailles (toiles) ; sinon, comme à la main
-            return if self.kind == ToolType::Sword && block_tool == ToolType::Shears { 15.0 } else { 1.0 };
+            return if self.kind == ToolType::Sword && block_tool == ToolType::Shears {
+                15.0
+            } else {
+                1.0
+            };
         }
         match (self.kind, self.tier) {
             (ToolType::Shears, _) => 5.0,

@@ -7,12 +7,32 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy)]
 pub enum Level {
+    /// Mise au point (`debug=true`) : toute la ligne en gris
+    Debug,
     Info,
     Warn,
     Error,
 }
 
 static FILE: Mutex<Option<File>> = Mutex::new(None);
+
+thread_local! {
+    /// Lignes gardées pendant une commande lancée à distance (RCON), pour les lui renvoyer.
+    static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Commence à garder les lignes écrites par ce fil (une commande RCON).
+pub fn capture_begin() {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
+}
+
+/// Rend les lignes gardées depuis `capture_begin`, sans codes de couleur.
+pub fn capture_end() -> String {
+    CAPTURE
+        .with(|c| c.borrow_mut().take())
+        .unwrap_or_default()
+        .join("\n")
+}
 
 /// Enregistre aussi le journal dans `logs/latest.log` ; le journal de l'exécution
 /// précédente est gardé dans `logs/previous.log`.
@@ -36,13 +56,19 @@ pub fn init_file() {
                 *slot = Some(f);
             }
         }
-        Err(e) => write(Level::Warn, &format!("Journal sur disque indisponible : {}", e)),
+        Err(e) => write(
+            Level::Warn,
+            &format!("Journal sur disque indisponible : {}", e),
+        ),
     }
 }
 
 /// Écrit un message dans la console et dans le fichier.
 pub fn write(level: Level, msg: &str) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     let secs = (now + utc_offset(now) as i64).rem_euclid(86_400);
     // Heure en gris ; niveau en couleur ; le texte d'un avertissement ou d'une erreur aussi
     // (la ligne dans la langue du serveur, si elle a une traduction ; les relevés de paquets,
@@ -54,19 +80,44 @@ pub fn write(level: Level, msg: &str) {
         // (le retrait d'une ligne d'aide est gardé : la traduction se cherche sans lui)
         let indent = &msg[..msg.len() - msg.trim_start().len()];
         let text = crate::lang::console(msg);
-        translated = if indent.is_empty() || text == msg { text } else { format!("{}{}", indent, text) };
+        translated = if indent.is_empty() || text == msg {
+            text
+        } else {
+            format!("{}{}", indent, text)
+        };
         translated.as_str()
     };
     let english = crate::lang::console_translated();
     let (label, color, text_color) = match level {
+        Level::Debug => ("DEBUG", "\x1b[90m", "\x1b[90m"),
         Level::Info => ("INFO", "\x1b[36m", ""),
-        Level::Warn => (if english { "WARNING" } else { "ATTENTION" }, "\x1b[1;33m", "\x1b[33m"),
-        Level::Error => (if english { "ERROR" } else { "ERREUR" }, "\x1b[1;31m", "\x1b[31m"),
+        Level::Warn => (
+            if english { "WARNING" } else { "ATTENTION" },
+            "\x1b[1;33m",
+            "\x1b[33m",
+        ),
+        Level::Error => (
+            if english { "ERROR" } else { "ERREUR" },
+            "\x1b[1;31m",
+            "\x1b[31m",
+        ),
     };
-    let time = format!("[{:02}:{:02}:{:02}]", secs / 3600, secs / 60 % 60, secs % 60);
+    let time = format!(
+        "[{:02}:{:02}:{:02}]",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    );
     // L'écriture (fichier et console) se fait sur un fil à part : un terminal ou un disque
     // lent ne retarde pas le serveur. L'ordre des lignes est conservé.
     let msg = msg.to_string();
+    CAPTURE.with(|c| {
+        if let Some(lines) = c.borrow_mut().as_mut() {
+            if lines.len() < 500 {
+                lines.push(strip_game_colors(&msg));
+            }
+        }
+    });
     crate::utils::crash::remember(&format!("{} [{}] {}", time, label, msg));
     crate::background::LOG.run(move || emit(&time, label, color, text_color, &msg));
 }
@@ -84,7 +135,14 @@ fn emit(time: &str, label: &str, color: &str, text_color: &str, msg: &str) {
         }
     }
     let line = if crate::console::colors() {
-        format!("\x1b[90m{}\x1b[0m {}[{}]\x1b[0m {}{}\x1b[0m", time, color, label, text_color, strip_game_colors(msg))
+        format!(
+            "\x1b[90m{}\x1b[0m {}[{}]\x1b[0m {}{}\x1b[0m",
+            time,
+            color,
+            label,
+            text_color,
+            strip_game_colors(msg)
+        )
     } else {
         format!("{} [{}] {}", time, label, msg)
     };
@@ -93,7 +151,7 @@ fn emit(time: &str, label: &str, color: &str, text_color: &str, msg: &str) {
 
 /// Retire d'un message les codes de couleur de Minecraft (« §e », « §6 »…), que la console
 /// ne comprend pas.
-fn strip_game_colors(msg: &str) -> String {
+pub fn strip_game_colors(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut chars = msg.chars();
     while let Some(c) = chars.next() {
@@ -114,6 +172,11 @@ pub fn clean(s: &str, max: usize) -> String {
 #[macro_export]
 macro_rules! info {
     ($($a:tt)*) => { $crate::log::write($crate::log::Level::Info, &format!($($a)*)) };
+}
+/// Ligne de mise au point (relevés de paquets, traces) : écrite en gris dans la console.
+#[macro_export]
+macro_rules! debug {
+    ($($a:tt)*) => { $crate::log::write($crate::log::Level::Debug, &format!($($a)*)) };
 }
 #[macro_export]
 macro_rules! warn {
@@ -167,7 +230,10 @@ fn parse_zone(text: &str) -> Option<i32> {
     };
     let (h, m) = match rest.split_once(':') {
         Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
-        None if rest.len() == 4 => (rest[..2].parse::<i32>().ok()?, rest[2..].parse::<i32>().ok()?),
+        None if rest.len() == 4 => (
+            rest[..2].parse::<i32>().ok()?,
+            rest[2..].parse::<i32>().ok()?,
+        ),
         None => (rest.parse::<i32>().ok()?, 0),
     };
     if !(0..=14).contains(&h) || !(0..60).contains(&m) {
@@ -210,7 +276,15 @@ fn system_offset(_now: i64) -> Option<i32> {
     extern "system" {
         fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
     }
-    let mut info = TimeZoneInformation { bias: 0, standard_name: [0; 32], standard_date: SystemTime16([0; 8]), standard_bias: 0, daylight_name: [0; 32], daylight_date: SystemTime16([0; 8]), daylight_bias: 0 };
+    let mut info = TimeZoneInformation {
+        bias: 0,
+        standard_name: [0; 32],
+        standard_date: SystemTime16([0; 8]),
+        standard_bias: 0,
+        daylight_name: [0; 32],
+        daylight_date: SystemTime16([0; 8]),
+        daylight_bias: 0,
+    };
     // 0 : pas d'heure d'été ; 1 : heure d'hiver ; 2 : heure d'été ; autre : échec
     let state = unsafe { GetTimeZoneInformation(&mut info) };
     let extra = match state {
@@ -236,7 +310,11 @@ fn system_offset(now: i64) -> Option<i32> {
     extern "C" {
         fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     }
-    let mut tm = Tm { fields: [0; 9], gmtoff: 0, zone: std::ptr::null() };
+    let mut tm = Tm {
+        fields: [0; 9],
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
     let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
     ok.then_some(tm.gmtoff as i32)
 }
@@ -265,7 +343,10 @@ mod zone_tests {
 
     #[test]
     fn the_system_offset_is_sane() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
         let off = system_offset(now).unwrap_or(0);
         assert!((-14 * 3600..=14 * 3600).contains(&off));
     }

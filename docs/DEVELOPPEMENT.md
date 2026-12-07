@@ -9,14 +9,15 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | Dossier ou fichier | Contenu |
 |---|---|
 | `src/main.rs` | démarrage : configuration, signaux, console |
-| `src/server.rs` | `Server` : boucle principale, joueurs connectés, console |
+| `src/server.rs` | `Server` : boucle principale, joueurs connectés, console, inventaires et fabrication vérifiés |
+| `src/server/` | les mécaniques du jeu, un fichier par thème : créatures (`mobs.rs`, et `mobs/` : abeilles, boss, raids, créatures récentes, manies), projectiles et explosions (`shots.rs`), feu et TNT, météo, survie (faim, expérience, sommeil), effets, portails, plusieurs mondes (`realms.rs`), redstone et entonnoirs, ateliers (`stations.rs`), blocs à clic droit (`block_use.rs`), outils sur les blocs (`handwork.rs`), plantes (`growth.rs`), spéléothèmes et colonnes de bulles (`dripstone.rs`), wagonnets, bateaux, porte-armures et tableaux, livres, cartes, sacs, balise, magnétite, pêche, élytres ; API de gestion (`api.rs`) et tableau de bord (`panel/`) ; formulaires et inventaires des plugins |
 | `src/player/` | `Player` : un joueur, sa sauvegarde et son chargement (hérite de `Human`) |
 | `src/entity/` | `Entity` → `Living` → `Human` : la hiérarchie des entités ; physique des objets au sol (`item_physics.rs`) |
 | `src/inventory/` | `Inventory` (base commune), `BaseInventory`, puis `PlayerInventory`, `ArmorInventory`, `ChestInventory`, `FurnaceInventory`, `CraftingGrid` ; `PlayerWindows` (tous les inventaires d'un joueur) ; `transaction.rs` (demandes du jeu) |
 | `src/block/` | `Block` (base de tous les blocs), types de blocs (`types.rs`), comportements dans le monde (`behavior.rs` : chute, appui, cultures, feuilles), registre `VanillaBlocks` couvrant tous les blocs du jeu |
 | `src/tile/` | `Tile` (base des données attachées aux blocs), `ContainerTile`, `FurnaceTile`, `SignTile`, `TileMap` et sa sauvegarde |
 | `src/item/` | `Item` (base de tous les objets), `Tool`, `Armor`, `Food` (`consumable.rs`), usure (`durable.rs`), `VanillaItems` ; `ItemStack` (une pile) |
-| `src/world/` | `World` : le monde, ses blocs modifiés et leur sauvegarde ; `vanilla.rs` : terrain à la manière du jeu ; `structures.rs` : villages, temples, mines, avant-postes, cités antiques, ruines de piste, chambres des épreuves, butin, `/locate` ; `liquid.rs` : écoulement de l'eau et de la lave ; `generator.rs` : terrain plat, premier terrain, choix du générateur |
+| `src/world/` | `World` : le monde, ses blocs modifiés et leur sauvegarde ; `vanilla.rs` : terrain à la manière du jeu (et `vanilla/underground.rs` : aquifères, filons, minerais, géodes, ravins, décor des grottes) ; `nether.rs` et `end.rs` : les deux autres dimensions et leurs structures ; `structures.rs` : villages, temples, mines, avant-postes, cités antiques, ruines de piste, chambres des épreuves, monuments, butin, `/locate` (`structures/handmade.rs` : les structures faites main quand les plans officiels manquent, `templates.rs` : les plans officiels) ; `mojang.rs` et `leveldb.rs` : mondes au format du jeu ; `liquid.rs` : écoulement de l'eau et de la lave ; `redstone.rs` : signaux de redstone, pistons, plaques de pression (branché au serveur par `server/redstone.rs`, qui gère aussi distributeurs, droppers et entonnoirs) ; `generator.rs` : terrain plat, premier terrain, choix du générateur |
 | `src/permission/` | `Permission`, règles par défaut, liste des opérateurs |
 | `src/utils/` | journal (`log.rs`), `server.properties` et `basalt.yml` (`config.rs`), JSON et base64 (`json.rs`), YAML (`yaml.rs`), compression et décompression (`deflate.rs`, `inflate.rs`) |
 | `src/security/` | authentification Xbox (`auth.rs`), SHA-2 et signatures (`crypto.rs`), clé du serveur (`identity.rs`) |
@@ -24,12 +25,13 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `src/network/protocol/versions.rs` | versions acceptées et différences entre protocoles |
 | `src/network/protocol/bedrock/` | paquets Bedrock, un fichier par thème : `codec`, `login`, `spawn`, `chunk`, `player`, `state`, `chat`, `blocks`, `items` |
 | `src/data/` | chargement des données du jeu : objets, blocs et états, recettes (`recipes.rs`), NBT, gzip |
-| `data/` | fichiers de données du jeu (projet BedrockData, licence CC0) ; `data/<protocole>/packets/` : paquets relevés auprès du serveur officiel par l'outil de capture |
+| `src/command/` | les commandes du jeu (`/tp`, `/give`, `/locate`…) et leurs arguments |
+| `src/tools/` | outils en ligne de commande : capture des données du serveur officiel (`capture`), palette des blocs (`gen-palette`) |
+| `data/` | fichiers de données du jeu (tirés du serveur officiel par le dépôt bedrock-data) ; `data/<protocole>/packets/` : paquets relevés auprès du serveur officiel par l'outil de capture |
 | `src/plugin/` | fiche `plugin.yml` (`manifest.rs`), moteur Lua et API (`lua.rs`), préambule et bac à sable (`sandbox.lua`), fil d'exécution dédié (`host.rs`), générateurs de terrain en Lua (`generator.rs`) |
 | `examples/stress.rs` | outil de charge : simule des centaines ou milliers de joueurs |
 | `tests/e2e.rs` | faux client : connexion, login, entrée en jeu, combat, objets, fabrication, coffres, plugins, terrain, `/locate`, générateur d'un plugin, PNJ |
-| `examples/plugins/EasyEdit/` | plugin d'exemple (non livré) : édition du monde en volume, plugin en plusieurs fichiers |
-| `plugins/Archipel/` | plugin fourni en exemple, avec un générateur de terrain : îles, palmiers, phares (`level-type=plugin:archipel`) |
+| `examples/plugins/` | plugins d'exemple (non livrés : Basalt n'installe aucun plugin) : EasyEdit (édition du monde en volume, plugin en plusieurs fichiers), MultiWorld, Area (zones protégées : sphères, cuboïdes, mondes, flags), Gardien, Archipel (générateur de terrain : îles, palmiers, phares, `level-type=plugin:archipel`) |
 
 Tests : `cargo test`
 
@@ -94,11 +96,26 @@ vérifier, posez `mojang-blocks.json` dans `target/` et lancez `cargo test gen_p
 ### Données à jour : le dépôt bedrock-data
 
 [BasaltMCBE/bedrock-data](https://github.com/BasaltMCBE/bedrock-data) se met à jour tout seul :
-chaque heure, une tâche GitHub regarde si le serveur officiel a une nouvelle version ; si oui,
-elle compile Basalt (branche `dev`), produit la palette (`gen-palette`), lance le serveur
-officiel et capture ses paquets (`capture --synthetic`), puis range le tout dans
-`versions/<version>/`. `index.json` donne, pour chaque protocole, la version la plus
-récente. L'installation et la mise à jour de Basalt y prennent les paquets de chaque protocole
-(`data/<protocole>/packets/`, version notée dans `data/<protocole>/bedrock-data.txt`).
-La palette des blocs n'est pas encore remplacée ainsi : Basalt n'en a qu'une pour tous les
-protocoles qu'il accepte, elle se met à jour avec le code.
+chaque heure, une tâche GitHub regarde si le serveur officiel a une nouvelle version, stable
+ou préversion ; si oui, elle compile Basalt (branche `main`), produit la palette
+(`gen-palette`), lance le serveur officiel et capture ses paquets (`capture --synthetic`),
+tire de ces paquets les fichiers de `data/` (`scripts/derive.py` : objets, composants,
+recettes, entités, biomes, correspondance blocs/objets ; les propriétés d'un bloc nouveau sont
+devinées d'après un bloc de la même famille et signalées), puis range le tout dans
+`versions/<version>/`. `index.json` donne, pour chaque protocole, la version la plus récente,
+son nom et s'il s'agit d'une préversion.
+
+L'installation et la mise à jour de Basalt y prennent, pour chaque protocole, les paquets
+(`data/<protocole>/packets/`) et les fichiers de données avec la palette des blocs
+(`data/<protocole>/`), version notée dans `data/<protocole>/bedrock-data.txt`, fichier
+`preview` pour une préversion. Au démarrage :
+
+- les fichiers de données de la version stable la plus récente ainsi rangée remplacent ceux
+  livrés avec Basalt (`data/item_palette.json`…), fichier par fichier ;
+- un protocole publié plus récent que ceux décrits dans `src/network/protocol/versions.rs` est
+  accepté (avec `versions.max-protocol: auto`, la valeur par défaut) et prend son nom dans
+  bedrock-data. Son encodage est supposé identique au dernier protocole décrit : le journal le
+  signale, et s'il a changé, il faut toujours le décrire dans `versions.rs`.
+
+Les fichiers de `data/` livrés avec Basalt sont ceux que produit bedrock-data (on peut les
+remplacer par ceux d'une version : `versions/<version>/data/` et `block_palette.nbt`).

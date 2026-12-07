@@ -1,10 +1,11 @@
 //! Transport de l'outil de capture : Basalt joue ici le rôle d'un joueur et se connecte
-//! au serveur officiel par RakNet (UDP), l'ancien transport du jeu.
+//! au serveur officiel par RakNet (UDP), l'ancien transport du jeu, ou par NetherNet.
 //!
-//! Le serveur officiel n'accepte une liaison NetherNet que d'un joueur muni d'un vrai
-//! compte ; en RakNet, avec `online-mode=false`, il accepte un joueur qui signe lui-même
-//! son identité. Il faut donc régler `transport=raknet` dans son `server.properties` le
-//! temps de la capture.
+//! Jusqu'à la 1.26, le serveur officiel n'accepte sans compte que RakNet (`transport=raknet`
+//! dans son `server.properties`, avec `online-mode=false`). Depuis la 1.27, il n'a plus de
+//! RakNet et accepte par NetherNet, avec `online-mode=false`, un joueur qui signe lui-même
+//! son identité : offre WebRTC signée par la clé du login, puis pas de chiffrement du jeu
+//! (la liaison est déjà chiffrée). L'outil essaie RakNet, puis NetherNet.
 //!
 //! Tout est écrit ici sans bibliothèque externe, ce qui permet de tester l'outil contre
 //! Basalt lui-même.
@@ -18,10 +19,49 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::crypto::Crypt;
 use crate::crypto::{sha256, EcKey, EcSecret};
 use crate::json::{base64_decode, base64_encode};
+#[cfg(feature = "nethernet")]
+use crate::network::nethernet_client::{server_info, NetherLink};
 use crate::tools::capture::{build_login_as, Capture, Stage};
+#[cfg(not(feature = "nethernet"))]
+use nethernet_absent::{server_info, NetherLink};
+
+/// Compilé sans NetherNet : seul RakNet reste possible.
+#[cfg(not(feature = "nethernet"))]
+mod nethernet_absent {
+    use std::net::SocketAddr;
+    const WHY: &str = "Basalt compilé sans NetherNet";
+    pub struct NetherLink;
+    pub fn server_info(_: SocketAddr) -> Result<String, String> {
+        Err(WHY.into())
+    }
+    impl NetherLink {
+        pub fn connect_signed(
+            _: SocketAddr,
+            _: u64,
+            _: &dyn Fn(&[u8]) -> Vec<u8>,
+            _: &str,
+        ) -> Result<NetherLink, String> {
+            Err(WHY.into())
+        }
+        pub fn is_open(&self) -> bool {
+            false
+        }
+        pub fn is_closed(&self) -> bool {
+            true
+        }
+        pub fn send(&mut self, _: &[u8]) -> Result<(), String> {
+            Err(WHY.into())
+        }
+        pub fn poll(&mut self) -> Result<Vec<Vec<u8>>, String> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 /// Marque des messages RakNet hors session.
-const MAGIC: [u8; 16] = [0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78];
+const MAGIC: [u8; 16] = [
+    0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78,
+];
 
 /// Adresse au format RakNet : version IP, puis adresse et port (IPv4 inversée bit à bit).
 fn put_addr(buf: &mut Vec<u8>, a: &SocketAddr) {
@@ -83,7 +123,9 @@ fn u24(d: &[u8], pos: usize) -> Option<u32> {
 impl RakClient {
     /// Attend un datagramme du serveur.
     fn recv_raw(&self, wait: Duration) -> Option<Vec<u8>> {
-        let _ = self.sock.set_read_timeout(Some(wait.max(Duration::from_millis(1))));
+        let _ = self
+            .sock
+            .set_read_timeout(Some(wait.max(Duration::from_millis(1))));
         let mut buf = [0u8; 4096];
         match self.sock.recv(&mut buf) {
             Ok(n) if n > 0 => Some(buf[..n].to_vec()),
@@ -138,10 +180,19 @@ impl RakClient {
                 }
             }
         }
-        let r = reply1.ok_or("le serveur officiel n'a pas répondu à l'ouverture de session RakNet")?;
+        let r =
+            reply1.ok_or("le serveur officiel n'a pas répondu à l'ouverture de session RakNet")?;
         let secure = r[25] != 0;
-        let (cookie, mtu_at) = if secure { (r.get(26..30).map(|c| c.to_vec()), 30) } else { (None, 26) };
-        let mtu = r.get(mtu_at..mtu_at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize).unwrap_or(1200).clamp(400, 1400);
+        let (cookie, mtu_at) = if secure {
+            (r.get(26..30).map(|c| c.to_vec()), 30)
+        } else {
+            (None, 26)
+        };
+        let mtu = r
+            .get(mtu_at..mtu_at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]) as usize)
+            .unwrap_or(1200)
+            .clamp(400, 1400);
 
         // 2. Seconde demande, avec le jeton anti-usurpation si le serveur en a donné un
         let mut p = vec![0x07];
@@ -237,7 +288,11 @@ impl RakClient {
         let order = self.order;
         self.order += 1;
         let chunk = self.mtu.saturating_sub(100).max(200);
-        let pieces: Vec<&[u8]> = if payload.len() <= chunk { vec![payload] } else { payload.chunks(chunk).collect() };
+        let pieces: Vec<&[u8]> = if payload.len() <= chunk {
+            vec![payload]
+        } else {
+            payload.chunks(chunk).collect()
+        };
         let count = pieces.len() as u32;
         let split_id = self.split_id;
         if count > 1 {
@@ -308,7 +363,8 @@ impl RakClient {
             let flags = *d.get(pos)?;
             let reliability = flags >> 5;
             let split = flags & 0x10 != 0;
-            let len = (u16::from_be_bytes([*d.get(pos + 1)?, *d.get(pos + 2)?]) as usize + 7) / 8;
+            let len =
+                (u16::from_be_bytes([*d.get(pos + 1)?, *d.get(pos + 2)?]) as usize).div_ceil(8);
             pos += 3;
             let mut reliable_index = None;
             if matches!(reliability, 2 | 3 | 4 | 6 | 7) {
@@ -355,7 +411,10 @@ impl RakClient {
                     if slot.iter().any(|p| p.is_none()) {
                         continue;
                     }
-                    self.parts.remove(&id).map(|v| v.into_iter().flatten().flatten().collect()).unwrap_or_default()
+                    self.parts
+                        .remove(&id)
+                        .map(|v| v.into_iter().flatten().flatten().collect())
+                        .unwrap_or_default()
                 }
             };
             match order_index {
@@ -425,17 +484,135 @@ impl RakClient {
     }
 }
 
+/// Le transport vers le serveur officiel : RakNet, ou NetherNet (1.27 et après). Les
+/// messages y ont la forme de RakNet : lot de jeu précédé de 0xfe ; 0x15 : fin de session.
+enum Link {
+    Rak(RakClient),
+    /// Liaison, messages reçus pas encore rendus, heure d'ouverture demandée
+    Net(NetherLink, VecDeque<Vec<u8>>, Instant),
+}
+
+impl Link {
+    fn send(&mut self, payload: &[u8]) {
+        match self {
+            Link::Rak(rak) => rak.send(payload),
+            Link::Net(link, _, _) => {
+                // NetherNet transporte les lots sans leur octet 0xfe de tête
+                if payload.first() == Some(&0xfe) {
+                    if let Err(e) = link.send(&payload[1..]) {
+                        warn!("NetherNet : envoi impossible ({})", e);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next(&mut self, wait: Duration) -> Option<Vec<u8>> {
+        match self {
+            Link::Rak(rak) => rak.next(wait),
+            Link::Net(link, inbox, opened) => {
+                let until = Instant::now() + wait;
+                loop {
+                    if let Some(m) = inbox.pop_front() {
+                        return Some(m);
+                    }
+                    let was_open = link.is_open();
+                    match link.poll() {
+                        Ok(messages) => inbox.extend(messages.into_iter().map(|m| {
+                            let mut p = Vec::with_capacity(m.len() + 1);
+                            p.push(0xfe);
+                            p.extend_from_slice(&m);
+                            p
+                        })),
+                        Err(e) => warn!("NetherNet : liaison perdue ({})", e),
+                    }
+                    if !was_open && link.is_open() {
+                        info!(
+                            "Liaison NetherNet ouverte ({} ms)",
+                            opened.elapsed().as_millis()
+                        );
+                    }
+                    if inbox.is_empty() && link.is_closed() {
+                        return Some(vec![0x15]);
+                    }
+                    if !link.is_open() && opened.elapsed() > Duration::from_secs(20) {
+                        warn!("NetherNet : la liaison WebRTC ne s'ouvre pas");
+                        return Some(vec![0x15]);
+                    }
+                    if !inbox.is_empty() {
+                        continue;
+                    }
+                    if Instant::now() >= until {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    fn leave(&mut self) {
+        match self {
+            Link::Rak(rak) => {
+                rak.send(&[0x15]);
+                rak.pump(Duration::from_millis(100));
+            }
+            // (la fermeture part quand la liaison est abandonnée)
+            Link::Net(_, _, _) => {}
+        }
+    }
+}
+
+/// Valeur numérique d'une clé d'un petit objet JSON plat.
+fn json_number(json: &str, key: &str) -> Option<i64> {
+    let at = json.find(&format!("\"{}\"", key))? + key.len() + 2;
+    let rest = json[at..].trim_start().strip_prefix(':')?.trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// Texte d'une clé d'un petit objet JSON plat.
+fn json_text(json: &str, key: &str) -> Option<String> {
+    let at = json.find(&format!("\"{}\"", key))? + key.len() + 2;
+    let rest = json[at..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
 /// Calcule la clé de chiffrement à partir du jeton envoyé par le serveur.
 pub fn session_key(jwt: &str, secret: &EcSecret) -> Result<[u8; 32], String> {
     let mut parts = jwt.split('.');
-    let header = parts.next().and_then(base64_decode).ok_or("jeton de chiffrement illisible")?;
-    let payload = parts.next().and_then(base64_decode).ok_or("jeton de chiffrement illisible")?;
-    let header = crate::json::parse(&String::from_utf8_lossy(&header)).map_err(|e| e.to_string())?;
-    let payload = crate::json::parse(&String::from_utf8_lossy(&payload)).map_err(|e| e.to_string())?;
-    let x5u = header.get("x5u").and_then(|v| v.as_str()).ok_or("jeton de chiffrement sans clé publique")?;
-    let salt = payload.get("salt").and_then(|v| v.as_str()).and_then(base64_decode).ok_or("jeton de chiffrement sans sel")?;
-    let server_key = EcKey::from_spki(&base64_decode(x5u).ok_or("clé du serveur illisible")?).map_err(|e| e.to_string())?;
-    let shared = secret.shared(&server_key).ok_or("secret partagé invalide")?;
+    let header = parts
+        .next()
+        .and_then(base64_decode)
+        .ok_or("jeton de chiffrement illisible")?;
+    let payload = parts
+        .next()
+        .and_then(base64_decode)
+        .ok_or("jeton de chiffrement illisible")?;
+    let header =
+        crate::json::parse(&String::from_utf8_lossy(&header)).map_err(|e| e.to_string())?;
+    let payload =
+        crate::json::parse(&String::from_utf8_lossy(&payload)).map_err(|e| e.to_string())?;
+    let x5u = header
+        .get("x5u")
+        .and_then(|v| v.as_str())
+        .ok_or("jeton de chiffrement sans clé publique")?;
+    let salt = payload
+        .get("salt")
+        .and_then(|v| v.as_str())
+        .and_then(base64_decode)
+        .ok_or("jeton de chiffrement sans sel")?;
+    let server_key = EcKey::from_spki(&base64_decode(x5u).ok_or("clé du serveur illisible")?)
+        .map_err(|e| e.to_string())?;
+    let shared = secret
+        .shared(&server_key)
+        .ok_or("secret partagé invalide")?;
     let mut material = salt;
     material.extend_from_slice(&shared);
     Ok(sha256(&material))
@@ -443,7 +620,15 @@ pub fn session_key(jwt: &str, secret: &EcSecret) -> Result<[u8; 32], String> {
 
 /// Lance la capture. `data_dir` reçoit les paquets, `payload` est le modèle de données client.
 pub fn run(host: &str, port: u16, data_dir: &Path, payload: &Path) -> Result<String, String> {
-    run_as(host, port, Some(data_dir), payload, "BasaltCapture", Duration::from_secs(3), ("", ""))
+    run_as(
+        host,
+        port,
+        Some(data_dir),
+        payload,
+        "BasaltCapture",
+        Duration::from_secs(3),
+        ("", ""),
+    )
 }
 
 /// Une session de capture. `name` : pseudo du faux joueur. `linger` : temps passé en jeu
@@ -451,7 +636,15 @@ pub fn run(host: &str, port: u16, data_dir: &Path, payload: &Path) -> Result<Str
 /// n'est enregistré — c'est le « témoin », second joueur dont la seule présence fait envoyer
 /// au premier le paquet d'apparition d'un joueur. `account` : identifiants de compte (`mid`,
 /// `xid`) inscrits dans le jeton ; vides par défaut.
-pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, name: &str, linger: Duration, account: (&str, &str)) -> Result<String, String> {
+pub fn run_as(
+    host: &str,
+    port: u16,
+    data_dir: Option<&Path>,
+    payload: &Path,
+    name: &str,
+    linger: Duration,
+    account: (&str, &str),
+) -> Result<String, String> {
     let server: SocketAddr = (host, port)
         .to_socket_addrs()
         .map_err(|e| format!("adresse {} : {}", host, e))?
@@ -463,29 +656,63 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
             payload.display()
         )
     })?;
-    let bind = if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let bind = if server.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
     let sock = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
     sock.connect(server).map_err(|e| e.to_string())?;
 
-    // 1. Le serveur officiel se présente
-    let motd = RakClient::ping(&sock).ok_or_else(|| {
-        format!(
-            "aucune réponse RakNet de {}. Dans le server.properties du serveur officiel, mettez transport=raknet (et online-mode=false), relancez-le, puis relancez la capture. Il affichera une erreur « TRANSPORT TYPE » : c'est attendu, elle concerne les vrais joueurs.",
-            server
-        )
-    })?;
-    let fields: Vec<&str> = motd.split(';').collect();
-    let protocol: i32 = fields.get(2).and_then(|p| p.parse().ok()).unwrap_or(2225);
-    info!("Serveur officiel trouvé : version {} (protocole {})", fields.get(3).unwrap_or(&"?"), protocol);
-
-    // 2. Session RakNet
-    let mut rak = RakClient::connect(sock, server)?;
-    info!("Session RakNet ouverte (datagrammes de {} octets)", rak.mtu);
-
-    // 3. Dialogue du jeu
     let secret = EcSecret::generate().ok_or("aucune source d'aléa disponible sur ce système")?;
     let spki = base64_encode(&secret.spki(), false, true);
-    let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // 1. Le serveur officiel se présente : en RakNet (jusqu'à la 1.26), sinon par la
+    // signalisation locale de NetherNet (1.27 et après : `GET /v1/join` sur le port TCP)
+    let (protocol, mut rak) = match RakClient::ping(&sock) {
+        Some(motd) => {
+            let fields: Vec<&str> = motd.split(';').collect();
+            let protocol: i32 = fields.get(2).and_then(|p| p.parse().ok()).unwrap_or(2225);
+            info!(
+                "Serveur officiel trouvé : version {} (protocole {}, RakNet)",
+                fields.get(3).unwrap_or(&"?"),
+                protocol
+            );
+            // 2. Session RakNet
+            let rak = RakClient::connect(sock, server)?;
+            info!("Session RakNet ouverte (datagrammes de {} octets)", rak.mtu);
+            (protocol, Link::Rak(rak))
+        }
+        None => {
+            let about = server_info(server).map_err(|e| {
+                format!(
+                    "ni RakNet ni NetherNet ne répondent en {} ({}). Vérifiez que le serveur officiel tourne, avec online-mode=false.",
+                    server, e
+                )
+            })?;
+            let protocol = json_number(&about, "protocol").ok_or_else(|| {
+                format!(
+                    "présentation NetherNet sans protocole : {}",
+                    about.chars().take(160).collect::<String>()
+                )
+            })? as i32;
+            info!(
+                "Serveur officiel trouvé : version {} (protocole {}, NetherNet)",
+                json_text(&about, "version").unwrap_or_else(|| "?".into()),
+                protocol
+            );
+            // 2. Liaison NetherNet : un identifiant propre à chaque joueur
+            let id = (guid_of(&sock) as u64) | 1;
+            let sign = |m: &[u8]| secret.sign_sha384(m).unwrap_or_else(|| vec![0u8; 96]);
+            let link = NetherLink::connect_signed(server, id, &sign, &format!("\"{}\"", spki))?;
+            (protocol, Link::Net(link, VecDeque::new(), Instant::now()))
+        }
+    };
+
+    // 3. Dialogue du jeu
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let sign = |m: &[u8]| secret.sign_sha384(m).unwrap_or_else(|| vec![0u8; 96]);
     // Le témoin se présente avec d'autres identifiants d'appareil que le joueur de capture
     // Le témoin se présente avec d'autres identifiants d'appareil ; `account.0 == "installation"`
@@ -494,7 +721,11 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let fill = account.0 == "installation";
     let account = if fill { ("", account.1) } else { account };
     let payload_b64 = if witness || fill {
-        let (varied, changed, keys) = super::capture::vary_client_payload_with(client_payload.trim(), witness, if witness { 2 } else { 1 });
+        let (varied, changed, keys) = super::capture::vary_client_payload_with(
+            client_payload.trim(),
+            witness,
+            if witness { 2 } else { 1 },
+        );
         // Noms de clés uniquement, jamais leurs valeurs
         info!("{} : identifiants modifiés [{}]", name, changed.join(", "));
         if witness {
@@ -504,11 +735,19 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     } else {
         client_payload.trim().to_string()
     };
-    let login = build_login_as(protocol, name, &spki, &payload_b64, &sign, now_unix, account);
+    let login = build_login_as(
+        protocol,
+        name,
+        &spki,
+        &payload_b64,
+        &sign,
+        now_unix,
+        account,
+    );
     let mut capture = Capture::new(protocol, login);
     let mut crypt: Option<Crypt> = None;
 
-    let send = |rak: &mut RakClient, crypt: &mut Option<Crypt>, message: &[u8]| {
+    let send = |rak: &mut Link, crypt: &mut Option<Crypt>, message: &[u8]| {
         let mut p = vec![0xfe];
         match crypt {
             Some(c) => p.extend_from_slice(&c.seal(message)),
@@ -529,7 +768,9 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     let mut pearls = 0;
     let mut waited = false;
     while Instant::now() < deadline && capture.stage != Stage::Failed {
-        let in_game = capture.complete || (capture.records.iter().any(|(id, _)| *id == 11) && last_packet.elapsed() > Duration::from_secs(4));
+        let in_game = capture.complete
+            || (capture.records.iter().any(|(id, _)| *id == 11)
+                && last_packet.elapsed() > Duration::from_secs(4));
         if in_game && end.is_none() {
             end = Some(Instant::now() + linger);
         }
@@ -541,11 +782,25 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         // dans la suite reçue dit où regarder la réponse du serveur.
         // (trois perles seulement : chacune blesse en retombant, et il faut rester en vie pour
         // les coups critiques qui suivent)
-        if !witness && pearls == 0 && !waited && capture.complete && end.is_some() && !capture.has_pearls() {
+        if !witness
+            && pearls == 0
+            && !waited
+            && capture.complete
+            && end.is_some()
+            && !capture.has_pearls()
+        {
             waited = true;
             info!("En jeu. En attente des perles : tapez « give @a ender_pearl 16 » dans la console du serveur officiel.");
         }
-        if !witness && pearls < 3 && capture.complete && end.is_some() && capture.has_pearls() && horn_at.map(|t: Instant| t.elapsed() > Duration::from_secs(6)).unwrap_or(true) {
+        if !witness
+            && pearls < 3
+            && capture.complete
+            && end.is_some()
+            && capture.has_pearls()
+            && horn_at
+                .map(|t: Instant| t.elapsed() > Duration::from_secs(6))
+                .unwrap_or(true)
+        {
             pearls += 1;
             horn_at = Some(Instant::now());
             info!("Perle {} sur 3 lancée", pearls);
@@ -570,8 +825,14 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
                 last_packet = Instant::now();
                 let replies = capture.on_message(&plain);
                 if let Some(jwt) = capture.handshake.take() {
-                    crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
-                    info!("Chiffrement convenu avec le serveur officiel");
+                    // NetherNet est déjà chiffré (DTLS) : le serveur officiel envoie bien sa poignée
+                    // de main, mais attend la suite en clair (chiffrée, elle coupe la liaison)
+                    if matches!(rak, Link::Rak(_)) {
+                        crypt = Some(Crypt::new(session_key(&jwt, &secret)?));
+                        info!("Chiffrement convenu avec le serveur officiel");
+                    } else {
+                        info!("Poignée de main du serveur officiel : NetherNet, sans chiffrement du jeu");
+                    }
                     let reply = capture.handshake_reply();
                     send(&mut rak, &mut crypt, &reply);
                 }
@@ -582,7 +843,9 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
                     announced = capture.stage;
                     match announced {
                         Stage::Login => info!("Réglages réseau reçus : login envoyé"),
-                        Stage::Recording => info!("Login accepté par le serveur officiel : enregistrement en cours"),
+                        Stage::Recording => {
+                            info!("Login accepté par le serveur officiel : enregistrement en cours")
+                        }
                         _ => {}
                     }
                 }
@@ -591,14 +854,17 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
         }
     }
     // Départ propre, puis on laisse le temps aux derniers acquittements
-    rak.send(&[0x15]);
-    rak.pump(Duration::from_millis(100));
+    rak.leave();
 
     if let Some(why) = &capture.refusal {
         return Err(why.clone());
     }
     // Numéros des paquets reçus et leur nombre : sert à repérer celui d'une commande (tp…)
-    let seen: Vec<String> = capture.seen.iter().map(|(id, n)| format!("{}×{}", id, n)).collect();
+    let seen: Vec<String> = capture
+        .seen
+        .iter()
+        .map(|(id, n)| format!("{}×{}", id, n))
+        .collect();
     info!("{} : paquets reçus par numéro : {}", name, seen.join(" "));
     let found = capture.found();
     if found.is_empty() {
@@ -611,11 +877,26 @@ pub fn run_as(host: &str, port: u16, data_dir: Option<&Path>, payload: &Path, na
     }
     let data_dir = match data_dir {
         Some(d) => d,
-        None => return Ok(format!("témoin « {} » : resté en jeu, rien à enregistrer", name)),
+        None => {
+            return Ok(format!(
+                "témoin « {} » : resté en jeu, rien à enregistrer",
+                name
+            ))
+        }
     };
-    let dir = capture.save(data_dir).map_err(|e| format!("écriture des fichiers : {}", e))?;
-    let list: Vec<String> = found.iter().map(|(name, size)| format!("{} ({} octets)", name, size)).collect();
-    Ok(format!("Capture réussie pour le protocole {} : {} — rangés dans {}", protocol, list.join(", "), dir.display()))
+    let dir = capture
+        .save(data_dir)
+        .map_err(|e| format!("écriture des fichiers : {}", e))?;
+    let list: Vec<String> = found
+        .iter()
+        .map(|(name, size)| format!("{} ({} octets)", name, size))
+        .collect();
+    Ok(format!(
+        "Capture réussie pour le protocole {} : {} — rangés dans {}",
+        protocol,
+        list.join(", "),
+        dir.display()
+    ))
 }
 
 #[cfg(test)]
@@ -623,13 +904,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_the_nethernet_presentation() {
+        let about = r#"{"name":"Dedicated Server","protocol":2269,"version":"1.27.0","level":"Bedrock level","players":0}"#;
+        assert_eq!(json_number(about, "protocol"), Some(2269));
+        assert_eq!(json_number(about, "players"), Some(0));
+        assert_eq!(json_text(about, "version").as_deref(), Some("1.27.0"));
+        assert_eq!(json_number(about, "absent"), None);
+    }
+
+    #[test]
     fn both_sides_derive_the_same_key_and_understand_each_other() {
         let client = EcSecret::generate().unwrap();
         let server = EcSecret::generate().unwrap();
         let salt = [9u8; 16];
-        let header = format!("{{\"x5u\":\"{}\",\"alg\":\"ES384\"}}", base64_encode(&server.spki(), false, true));
+        let header = format!(
+            "{{\"x5u\":\"{}\",\"alg\":\"ES384\"}}",
+            base64_encode(&server.spki(), false, true)
+        );
         let payload = format!("{{\"salt\":\"{}\"}}", base64_encode(&salt, false, true));
-        let jwt = format!("{}.{}.sig", base64_encode(header.as_bytes(), true, false), base64_encode(payload.as_bytes(), true, false));
+        let jwt = format!(
+            "{}.{}.sig",
+            base64_encode(header.as_bytes(), true, false),
+            base64_encode(payload.as_bytes(), true, false)
+        );
         let key = session_key(&jwt, &client).unwrap();
         // Côté serveur : même calcul avec la clé publique du joueur
         let mut material = salt.to_vec();

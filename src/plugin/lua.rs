@@ -20,7 +20,18 @@ type Hook = unsafe extern "C-unwind" fn(L, *mut c_void);
 type Alloc = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, usize) -> *mut c_void;
 
 /// Code Lua du bac à sable, exécuté avant chaque plugin protégé.
-const SANDBOX: &str = include_str!("sandbox.lua");
+const SANDBOX_BASE: &str = include_str!("sandbox.lua");
+
+/// Le préambule complet : `sandbox.lua`, avec à leur place les événements et l'accès au
+/// monde vanilla (`vanilla_events.lua`, `vanilla_api.lua`).
+fn sandbox() -> &'static str {
+    static FULL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FULL.get_or_init(|| {
+        SANDBOX_BASE
+            .replacen("--@vanilla-events\n", include_str!("vanilla_events.lua"), 1)
+            .replacen("--@vanilla-api\n", include_str!("vanilla_api.lua"), 1)
+    })
+}
 /// Temps accordé au chargement d'un plugin, puis à chacun de ses appels (millisecondes).
 const LOAD_BUDGET_MS: u64 = 3000;
 const CALL_BUDGET_MS: u64 = 250;
@@ -41,7 +52,12 @@ extern "C" {
 }
 
 /// Allocateur donné à Lua : compte la mémoire du plugin et refuse au-delà de sa limite.
-pub(crate) unsafe extern "C" fn limited_alloc(ud: *mut c_void, ptr: *mut c_void, osize: usize, nsize: usize) -> *mut c_void {
+pub(crate) unsafe extern "C" fn limited_alloc(
+    ud: *mut c_void,
+    ptr: *mut c_void,
+    osize: usize,
+    nsize: usize,
+) -> *mut c_void {
     let mem = &mut *(ud as *mut MemState);
     let old = if ptr.is_null() { 0 } else { osize };
     if nsize == 0 {
@@ -50,7 +66,11 @@ pub(crate) unsafe extern "C" fn limited_alloc(ud: *mut c_void, ptr: *mut c_void,
         return std::ptr::null_mut();
     }
     if nsize > old {
-        let cap = if nsize <= 65_536 { mem.limit + MEM_MARGIN } else { mem.limit };
+        let cap = if nsize <= 65_536 {
+            mem.limit + MEM_MARGIN
+        } else {
+            mem.limit
+        };
         if mem.used - old.min(mem.used) + nsize > cap {
             return std::ptr::null_mut();
         }
@@ -66,6 +86,11 @@ static CLOCK: OnceLock<Instant> = OnceLock::new();
 // Échéance de l'appel en cours (millisecondes depuis le démarrage) et mémoire du plugin appelé.
 // Propres à chaque fil d'exécution : un plugin ne tourne que sur le fil qui l'a chargé.
 thread_local! {
+    /// Gestionnaire des plugins pendant qu'il les appelle : un plugin peut alors lancer son
+    /// propre événement (`server.callEvent`) chez les autres, tout de suite
+    static HOST: std::cell::Cell<*const PluginManager> = const { std::cell::Cell::new(std::ptr::null()) };
+    /// Événements de plugin imbriqués (un écouteur qui en lance un autre…)
+    static EVENT_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     pub(crate) static DEADLINE_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
     pub(crate) static CURRENT_MEM: std::cell::Cell<*mut MemState> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
@@ -188,7 +213,8 @@ pub(crate) struct Api {
     pub(crate) newstate_alloc: unsafe extern "C" fn(Alloc, *mut c_void) -> L,
     pub(crate) sethook: unsafe extern "C" fn(L, Option<Hook>, c_int, c_int),
     pub(crate) error: unsafe extern "C-unwind" fn(L) -> c_int,
-    pub(crate) loadbufferx: unsafe extern "C" fn(L, *const c_char, usize, *const c_char, *const c_char) -> c_int,
+    pub(crate) loadbufferx:
+        unsafe extern "C" fn(L, *const c_char, usize, *const c_char, *const c_char) -> c_int,
     pub(crate) openlibs: unsafe extern "C" fn(L),
     pub(crate) close: unsafe extern "C" fn(L),
     pub(crate) loadfilex: unsafe extern "C" fn(L, *const c_char, *const c_char) -> c_int,
@@ -225,7 +251,7 @@ macro_rules! sym {
         if p.is_null() {
             return Err(format!("symbole {} absent de la bibliothèque Lua", $name));
         }
-        std::mem::transmute(p)
+        std::mem::transmute::<*mut c_void, _>(p)
     }};
 }
 
@@ -249,7 +275,10 @@ impl Api {
             let mut h = std::ptr::null_mut();
             // D'abord la bibliothèque livrée à côté du serveur (rien à installer sur la
             // machine), puis celle du système
-            if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            if let Some(dir) = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            {
                 for name in dl::NAMES {
                     let path = dir.join(name.trim_end_matches('\0'));
                     if !path.is_file() {
@@ -349,7 +378,12 @@ impl LVal {
             Value::Num(n) => LVal::Num(*n),
             Value::Str(s) => LVal::Str(s.clone()),
             Value::Arr(items) => LVal::List(items.iter().map(LVal::from_json).collect()),
-            Value::Obj(items) => LVal::Obj(items.iter().map(|(k, v)| (k.clone(), LVal::from_json(v))).collect()),
+            Value::Obj(items) => LVal::Obj(
+                items
+                    .iter()
+                    .map(|(k, v)| (k.clone(), LVal::from_json(v)))
+                    .collect(),
+            ),
         }
     }
 }
@@ -427,6 +461,11 @@ pub struct PlayerSnap {
     pub armor: [String; 4],
     /// Identifiant Xbox du joueur (vide s'il n'est pas vérifié)
     pub xuid: String,
+    /// Adresse IP de sa connexion
+    pub address: String,
+    /// Joueurs qui lui sont cachés (pseudos en minuscules), et caché à tous
+    pub hidden: Vec<String>,
+    pub vanished: bool,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur), et les pieds sur un bloc
@@ -442,6 +481,201 @@ pub struct PlayerSnap {
     pub perms: Vec<(String, bool)>,
     /// Le monde où il se trouve
     pub world: String,
+    /// Ses inventaires (sac et barre, armure, seconde main, coffre de l'Ender)
+    pub inv: Option<std::sync::Arc<InvSnap>>,
+}
+
+/// Un objet tel qu'un plugin le voit (dans un inventaire, un coffre…).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemSnap {
+    pub name: String,
+    pub count: u8,
+    /// Variante (couleur d'un lit…) et usure d'un outil
+    pub meta: u16,
+    pub damage: u16,
+    /// Nom propre et description
+    pub custom: String,
+    pub lore: Vec<String>,
+    /// Enchantements : (nom du jeu, niveau)
+    pub ench: Vec<(String, u8)>,
+}
+
+impl ItemSnap {
+    /// Une case vide ?
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 || self.name.is_empty()
+    }
+
+    /// La table Lua de cet objet (nil pour une case vide).
+    pub fn to_lval(&self) -> LVal {
+        if self.is_empty() {
+            return LVal::Nil;
+        }
+        let mut out = vec![
+            ("name".to_string(), LVal::Str(self.name.clone())),
+            ("count".to_string(), LVal::Int(self.count as i64)),
+        ];
+        if self.meta != 0 {
+            out.push(("meta".to_string(), LVal::Int(self.meta as i64)));
+        }
+        if self.damage != 0 {
+            out.push(("damage".to_string(), LVal::Int(self.damage as i64)));
+        }
+        if !self.custom.is_empty() {
+            out.push(("customName".to_string(), LVal::Str(self.custom.clone())));
+        }
+        if !self.lore.is_empty() {
+            out.push((
+                "lore".to_string(),
+                LVal::List(self.lore.iter().map(|l| LVal::Str(l.clone())).collect()),
+            ));
+        }
+        if !self.ench.is_empty() {
+            out.push((
+                "enchantments".to_string(),
+                LVal::Obj(
+                    self.ench
+                        .iter()
+                        .map(|(n, l)| (n.clone(), LVal::Int(*l as i64)))
+                        .collect(),
+                ),
+            ));
+        }
+        LVal::Obj(out)
+    }
+
+    /// Relit la fiche d'un objet envoyée par le préambule : « nom\tnom propre\tdescription
+    /// (lignes séparées par \x1f)\tenchantements (nom=niveau,…)\tvariante\tusure ».
+    pub fn from_sheet(sheet: &str, count: u8) -> ItemSnap {
+        let mut parts = sheet.split('\t');
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let custom = parts.next().unwrap_or("").to_string();
+        let lore = parts
+            .next()
+            .unwrap_or("")
+            .split('\u{1f}')
+            .filter(|l| !l.is_empty())
+            .map(|l| l.to_string())
+            .collect();
+        let ench = parts
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .map(|(n, l)| (n.trim().to_string(), l.trim().parse::<u8>().unwrap_or(1)))
+            .collect();
+        let meta = parts
+            .next()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        let damage = parts
+            .next()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        let name = if name.is_empty() || name.contains(':') {
+            name
+        } else {
+            format!("minecraft:{}", name)
+        };
+        ItemSnap {
+            count: if name.is_empty() { 0 } else { count },
+            name,
+            meta,
+            damage,
+            custom,
+            lore,
+            ench,
+        }
+    }
+}
+
+/// Les inventaires d'un joueur, tels que les plugins les voient.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InvSnap {
+    /// Sac et barre d'objets : 36 cases, la barre d'abord (0 à 8)
+    pub main: Vec<ItemSnap>,
+    /// Casque, plastron, jambières, bottes
+    pub armor: Vec<ItemSnap>,
+    pub offhand: Vec<ItemSnap>,
+    /// Coffre de l'Ender : 27 cases
+    pub ender: Vec<ItemSnap>,
+    /// Case de la barre tenue en main (0 à 8)
+    pub selected: u8,
+}
+
+impl InvSnap {
+    /// L'inventaire nommé : main, armor, offhand, ender.
+    pub fn part(&self, which: &str) -> Option<&Vec<ItemSnap>> {
+        match which {
+            "main" => Some(&self.main),
+            "armor" => Some(&self.armor),
+            "offhand" => Some(&self.offhand),
+            "ender" => Some(&self.ender),
+            _ => None,
+        }
+    }
+
+    pub fn part_mut(&mut self, which: &str) -> Option<&mut Vec<ItemSnap>> {
+        match which {
+            "main" => Some(&mut self.main),
+            "armor" => Some(&mut self.armor),
+            "offhand" => Some(&mut self.offhand),
+            "ender" => Some(&mut self.ender),
+            _ => None,
+        }
+    }
+}
+
+/// Un bloc porteur de données (coffre, four, panneau…), tel qu'un plugin le voit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TileSnap {
+    /// Sorte de données, nom du jeu : « Chest », « Furnace », « Sign »…
+    pub kind: String,
+    /// Contenu, case par case (vide : le bloc n'a pas d'inventaire)
+    pub items: Vec<ItemSnap>,
+    /// Autres données : texte d'un panneau, cuisson d'un four… (clé, valeur)
+    pub data: Vec<(String, LVal)>,
+}
+
+impl TileSnap {
+    pub fn to_lval(&self) -> LVal {
+        LVal::Obj(vec![
+            ("kind".to_string(), LVal::Str(self.kind.clone())),
+            ("size".to_string(), LVal::Int(self.items.len() as i64)),
+            (
+                "items".to_string(),
+                LVal::List(self.items.iter().map(|i| i.to_lval()).collect()),
+            ),
+            ("data".to_string(), LVal::Obj(self.data.clone())),
+        ])
+    }
+}
+
+/// Les blocs à données d'un monde, rangés par chunk (x >> 4, z >> 4). Chaque chunk est
+/// partagé : le serveur ne recopie que ceux qui ont changé.
+pub type TileChunks = std::sync::Arc<
+    std::collections::HashMap<
+        (i32, i32),
+        std::sync::Arc<std::collections::HashMap<(i32, i32, i32), TileSnap>>,
+    >,
+>;
+
+/// L'état d'un monde que les plugins lisent : heure, météo, règles du jeu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameSnap {
+    /// Heure du monde en ticks depuis sa création (le jour fait 24 000 ticks)
+    pub time: i64,
+    /// L'heure avance (règle doDaylightCycle)
+    pub day_cycle: bool,
+    /// « clear », « rain » ou « thunder », et ticks avant le prochain changement naturel
+    pub weather: String,
+    pub weather_left: u64,
+    /// Règles du jeu : (nom, valeur)
+    pub rules: Vec<(String, LVal)>,
+    /// Difficulté du serveur : « peaceful », « easy », « normal » ou « hard »
+    pub difficulty: String,
+    /// Point d'apparition du monde (bloc sous les pieds + 1)
+    pub spawn: (i32, i32, i32),
 }
 
 /// Informations du serveur visibles depuis les plugins. Les listes sont partagées (Arc) :
@@ -482,6 +716,30 @@ pub struct Info {
     pub blocks: Option<std::sync::Arc<crate::data::BlockNames>>,
     /// Créatures de chaque monde ouvert (photo du début du tick)
     pub mobs: std::sync::Arc<Vec<(String, Vec<MobSnap>)>>,
+    /// Blocs à données de chaque monde ouvert
+    pub tiles: std::sync::Arc<Vec<(String, TileChunks)>>,
+    /// Heure, météo et règles de chaque monde ouvert
+    pub games: std::sync::Arc<Vec<(String, GameSnap)>>,
+    /// Changements faits par le plugin pendant cet appel, pas encore appliqués par le
+    /// serveur : ses propres lectures les voient déjà (monde, position → données ; None :
+    /// plus de données)
+    pub tile_edits: std::collections::HashMap<(String, (i32, i32, i32)), Option<TileSnap>>,
+    /// Bannissements en cours : (cible, adresse IP ?, raison, par, fin en secondes ou -1)
+    pub bans: std::sync::Arc<Vec<(String, bool, String, String, i64)>>,
+    /// Groupes de permissions
+    pub groups: std::sync::Arc<Vec<GroupSnap>>,
+}
+
+/// Un groupe de permissions (`permissions.yml`) tel que les plugins le voient.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupSnap {
+    pub name: String,
+    pub permissions: Vec<(String, bool)>,
+    pub inherits: Vec<String>,
+    /// Pseudos des membres, en minuscules
+    pub members: Vec<String>,
+    /// Groupe de tous les joueurs
+    pub default: bool,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -531,6 +789,16 @@ struct Ctx {
     cmd_stamp: u64,
     /// Plugin protégé par le bac à sable (il ne joint que les bases permises)
     protected: bool,
+    /// Dossier src/ du plugin (terminé par « / ») et mémoire accordée, pour ses AsyncTask
+    src: String,
+    memory: usize,
+    /// Ce que ses AsyncTask renvoient (nouvelles, fins), déposé par les fils de travail ;
+    /// le numéro de la dernière tâche soumise et le nombre de tâches pas encore finies
+    async_out: super::worker::Outbox,
+    async_next: u64,
+    async_running: usize,
+    /// Requêtes HTTP du plugin pas encore revenues (`server.http`)
+    http_running: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Une base de données ouverte par un plugin.
@@ -628,8 +896,16 @@ impl Db {
             Db::Sqlite(handle) => super::sqlite::run(*handle, a, b, false),
             Db::Remote(tx) => {
                 let (to, from) = std::sync::mpsc::channel();
-                match tx.send(DbRequest { a: a.to_vec(), b: b.to_vec(), reply: DbReply::Wait(to) }) {
-                    Ok(()) => return from.recv().unwrap_or_else(|_| "Econnexion fermée".as_bytes().to_vec()),
+                match tx.send(DbRequest {
+                    a: a.to_vec(),
+                    b: b.to_vec(),
+                    reply: DbReply::Wait(to),
+                }) {
+                    Ok(()) => {
+                        return from
+                            .recv()
+                            .unwrap_or_else(|_| "Econnexion fermée".as_bytes().to_vec())
+                    }
                     Err(_) => Err("connexion fermée".to_string()),
                 }
             }
@@ -646,20 +922,445 @@ impl Ctx {
     /// Range une action, dans le monde visé s'il y en a un.
     fn push_in_world(&mut self, action: Action) {
         let target = std::mem::take(&mut self.target);
-        self.actions.push(if target.is_empty() { action } else { Action::In(target, Box::new(action)) });
+        self.actions.push(if target.is_empty() {
+            action
+        } else {
+            Action::In(target, Box::new(action))
+        });
     }
 
     /// La vue du monde visé (le principal par défaut).
     fn view(&mut self) -> Option<crate::world::WorldView> {
         let target = std::mem::take(&mut self.target);
-        if target.is_empty() || self.info.worlds.first().map(|w| w.eq_ignore_ascii_case(&target)).unwrap_or(false) {
+        if target.is_empty()
+            || self
+                .info
+                .worlds
+                .first()
+                .map(|w| w.eq_ignore_ascii_case(&target))
+                .unwrap_or(false)
+        {
             return self.info.world.clone();
         }
-        self.info.others.iter().find(|(n, _)| n.eq_ignore_ascii_case(&target)).map(|(_, v)| v.clone())
+        self.info
+            .others
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&target))
+            .map(|(_, v)| v.clone())
     }
 }
 
 static API: AtomicPtr<Api> = AtomicPtr::new(std::ptr::null_mut());
+
+impl Ctx {
+    /// Le monde visé par l'appel (le principal par défaut), par son nom.
+    fn target_world(&mut self) -> String {
+        let target = std::mem::take(&mut self.target);
+        let main = self.info.worlds.first().cloned().unwrap_or_default();
+        if target.is_empty() {
+            return main;
+        }
+        self.info
+            .worlds
+            .iter()
+            .find(|w| w.eq_ignore_ascii_case(&target))
+            .cloned()
+            .unwrap_or(target)
+    }
+
+    /// Les données du bloc à cette position, avec les changements faits pendant l'appel.
+    fn tile_at(&self, world: &str, pos: (i32, i32, i32)) -> Option<TileSnap> {
+        if let Some(edit) = self.info.tile_edits.get(&(world.to_string(), pos)) {
+            return edit.clone();
+        }
+        self.info
+            .tiles
+            .iter()
+            .find(|(w, _)| w.eq_ignore_ascii_case(world))
+            .and_then(|(_, chunks)| chunks.get(&(pos.0 >> 4, pos.2 >> 4)))
+            .and_then(|chunk| chunk.get(&pos))
+            .cloned()
+    }
+}
+
+/// Pose une valeur sur la pile Lua (un joueur y devient son pseudo).
+unsafe fn push_val(c: &Ctx, l: L, v: &LVal) {
+    let a = c.api;
+    match v {
+        LVal::Nil => (a.pushnil)(l),
+        LVal::Bool(b) => (a.pushboolean)(l, *b as c_int),
+        LVal::Int(i) => (a.pushinteger)(l, *i),
+        LVal::Num(n) => (a.pushnumber)(l, *n),
+        LVal::Str(s) | LVal::Player(s) => {
+            (a.pushlstring)(l, s.as_ptr() as *const c_char, s.len());
+        }
+        LVal::List(items) => {
+            (a.createtable)(l, items.len() as c_int, 0);
+            for (i, it) in items.iter().enumerate() {
+                push_val(c, l, it);
+                (a.rawseti)(l, -2, i as i64 + 1);
+            }
+        }
+        LVal::Map(items) => {
+            (a.createtable)(l, 0, items.len() as c_int);
+            for (k, it) in items {
+                push_val(c, l, it);
+                let key = CString::new(k.as_bytes()).unwrap_or_default();
+                (a.setfield)(l, -2, key.as_ptr());
+            }
+        }
+        LVal::Obj(items) => {
+            (a.createtable)(l, 0, items.len() as c_int);
+            for (k, it) in items {
+                push_val(c, l, it);
+                let key = CString::new(k.as_bytes()).unwrap_or_default();
+                (a.setfield)(l, -2, key.as_ptr());
+            }
+        }
+    }
+}
+
+/// `server._inv(pseudo, inventaire)` : le contenu d'un inventaire du joueur (main, armor,
+/// offhand, ender), case par case (nil : case vide), puis son nombre de cases et la case
+/// tenue en main. Rien si le joueur n'est pas en jeu.
+unsafe extern "C" fn l_inv(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(which)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "joueur:getInventory()");
+    };
+    let Some(inv) = c
+        .info
+        .pdata
+        .iter()
+        .find(|p| p.name == name)
+        .and_then(|p| p.inv.clone())
+    else {
+        return 0;
+    };
+    let Some(part) = inv.part(&which) else {
+        return 0;
+    };
+    push_val(
+        c,
+        l,
+        &LVal::List(part.iter().map(|i| i.to_lval()).collect()),
+    );
+    (c.api.pushinteger)(l, part.len() as i64);
+    (c.api.pushinteger)(l, inv.selected as i64);
+    3
+}
+
+/// `server._invset(pseudo, inventaire, case, fiche, quantité)` : met un objet dans une case
+/// (comptée à partir de 0 ; fiche vide : la case se vide). Case -1 : vide tout l'inventaire.
+/// La copie du plugin change tout de suite ; le serveur applique à la fin de l'appel.
+unsafe extern "C" fn l_invset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(which), Some(slot)) =
+        (arg_str(c, l, 1), arg_str(c, l, 2), arg_int(c, l, 3))
+    else {
+        return bad_call(c, "inventaire:setItem(case, objet)");
+    };
+    let sheet = arg_str(c, l, 4).unwrap_or_default();
+    let count = arg_int(c, l, 5).unwrap_or(1).clamp(0, 64) as u8;
+    let item = ItemSnap::from_sheet(&sheet, count);
+    let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+        .iter_mut()
+        .find(|p| p.name == name)
+    else {
+        return 0; // joueur parti entre-temps
+    };
+    let Some(inv) = p.inv.as_mut() else {
+        return 0;
+    };
+    let Some(part) = std::sync::Arc::make_mut(inv).part_mut(&which) else {
+        return bad_call(c, "inventaire inconnu");
+    };
+    if slot == -1 {
+        part.iter_mut().for_each(|i| *i = ItemSnap::default());
+    } else if slot < 0 || slot as usize >= part.len() {
+        return bad_call(c, "inventaire:setItem : case hors de l'inventaire");
+    } else {
+        part[slot as usize] = item;
+    }
+    if c.actions.len() < 4096 {
+        c.actions.push(Action::Modify(
+            c.name.clone(),
+            "inv".into(),
+            name,
+            format!("{}:{}", which, slot),
+            format!("{}\t{}", count, sheet),
+        ));
+    }
+    0
+}
+
+/// `server._tile(x, y, z)` : les données du bloc (sorte, contenu, autres données), ou nil.
+unsafe extern "C" fn l_tile(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z)) = (arg_int(c, l, 1), arg_int(c, l, 2), arg_int(c, l, 3)) else {
+        return bad_call(c, "world:getTile(x, y, z)");
+    };
+    let world = c.target_world();
+    match c.tile_at(&world, (x, y, z)) {
+        Some(t) => {
+            push_val(c, l, &t.to_lval());
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `server._tiles(x1, y1, z1, x2, y2, z2)` : les blocs à données du volume, en liste de
+/// { x, y, z, tile }.
+unsafe extern "C" fn l_tiles(l: L) -> c_int {
+    let c = ctx(l);
+    let mut v = [0i32; 6];
+    for (i, slot) in v.iter_mut().enumerate() {
+        match arg_int(c, l, i as c_int + 1) {
+            Some(n) => *slot = n,
+            None => return bad_call(c, "world:getTiles(x1, y1, z1, x2, y2, z2)"),
+        }
+    }
+    let lo = (v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]));
+    let hi = (v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5]));
+    let world = c.target_world();
+    let inside = |p: &(i32, i32, i32)| {
+        (lo.0..=hi.0).contains(&p.0) && (lo.1..=hi.1).contains(&p.1) && (lo.2..=hi.2).contains(&p.2)
+    };
+    let mut found: Vec<((i32, i32, i32), TileSnap)> = Vec::new();
+    if let Some((_, chunks)) = c
+        .info
+        .tiles
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+    {
+        for cx in (lo.0 >> 4)..=(hi.0 >> 4) {
+            for cz in (lo.2 >> 4)..=(hi.2 >> 4) {
+                if let Some(chunk) = chunks.get(&(cx, cz)) {
+                    for (p, t) in chunk.iter() {
+                        if inside(p) && !c.info.tile_edits.contains_key(&(world.clone(), *p)) {
+                            found.push((*p, t.clone()));
+                        }
+                    }
+                }
+                if found.len() > 100_000 {
+                    break;
+                }
+            }
+        }
+    }
+    for ((w, p), t) in &c.info.tile_edits {
+        if w == &world && inside(p) {
+            if let Some(t) = t {
+                found.push((*p, t.clone()));
+            }
+        }
+    }
+    found.sort_by_key(|(p, _)| (p.1, p.0, p.2));
+    let list = found
+        .into_iter()
+        .map(|(p, t)| {
+            LVal::Obj(vec![
+                ("x".into(), LVal::Int(p.0 as i64)),
+                ("y".into(), LVal::Int(p.1 as i64)),
+                ("z".into(), LVal::Int(p.2 as i64)),
+                ("tile".into(), t.to_lval()),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
+/// `server._tileset(x, y, z, quoi, a, b, c)` : change les données d'un bloc. quoi = « slot »
+/// (a : case à partir de 0, b : fiche de l'objet, c : quantité), « clear » (vide le
+/// contenu), « data » (a : clé, b : valeur en texte, par exemple le texte d'un panneau).
+unsafe extern "C" fn l_tileset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z), Some(what)) = (
+        arg_int(c, l, 1),
+        arg_int(c, l, 2),
+        arg_int(c, l, 3),
+        arg_str(c, l, 4),
+    ) else {
+        return bad_call(c, "tile:setItem(case, objet)");
+    };
+    let world = c.target_world();
+    let Some(mut tile) = c.tile_at(&world, (x, y, z)) else {
+        return bad_call(c, "pas de bloc à données à cette position");
+    };
+    let (key, value) = match what.as_str() {
+        "slot" => {
+            let Some(slot) = arg_int(c, l, 5) else {
+                return bad_call(c, "tile:setItem(case, objet)");
+            };
+            if slot < 0 || slot as usize >= tile.items.len() {
+                return bad_call(c, "tile:setItem : case hors du contenu");
+            }
+            let sheet = arg_str(c, l, 6).unwrap_or_default();
+            let count = arg_int(c, l, 7).unwrap_or(1).clamp(0, 64) as u8;
+            tile.items[slot as usize] = ItemSnap::from_sheet(&sheet, count);
+            (format!("slot:{}", slot), format!("{}\t{}", count, sheet))
+        }
+        "clear" => {
+            tile.items.iter_mut().for_each(|i| *i = ItemSnap::default());
+            ("clear".to_string(), String::new())
+        }
+        "data" => {
+            let (Some(k), Some(v)) = (arg_str(c, l, 5), arg_str(c, l, 6)) else {
+                return bad_call(c, "tile:setData(clé, valeur)");
+            };
+            tile.data.retain(|(key, _)| *key != k);
+            tile.data.push((k.clone(), LVal::Str(v.clone())));
+            (format!("data:{}", k), v)
+        }
+        _ => return bad_call(c, "tile : changement inconnu"),
+    };
+    c.info
+        .tile_edits
+        .insert((world.clone(), (x, y, z)), Some(tile));
+    if c.actions.len() < 4096 {
+        let action = Action::Modify(
+            c.name.clone(),
+            "tile".into(),
+            format!("{} {} {}", x, y, z),
+            key,
+            value,
+        );
+        c.actions.push(Action::In(world, Box::new(action)));
+    }
+    0
+}
+
+/// `server._tileinit(x, y, z, sorte, cases, texte)` : un bloc à données que le serveur n'a
+/// pas encore créé (coffre jamais ouvert) : le plugin le voit vide, de cette sorte et de
+/// cette taille, jusqu'à ce que le serveur le crée (au premier changement). Un panneau
+/// (« Sign ») reçoit un texte vide.
+unsafe extern "C" fn l_tileinit(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(x), Some(y), Some(z), Some(kind)) = (
+        arg_int(c, l, 1),
+        arg_int(c, l, 2),
+        arg_int(c, l, 3),
+        arg_str(c, l, 4),
+    ) else {
+        return 0;
+    };
+    let size = arg_int(c, l, 5).unwrap_or(0).clamp(0, 54) as usize;
+    let world = c.target_world();
+    if c.tile_at(&world, (x, y, z)).is_none() {
+        let data = if kind == "Sign" {
+            vec![("Text".to_string(), LVal::Str(String::new()))]
+        } else {
+            Vec::new()
+        };
+        c.info.tile_edits.insert(
+            (world, (x, y, z)),
+            Some(TileSnap {
+                kind,
+                items: vec![ItemSnap::default(); size],
+                data,
+            }),
+        );
+    }
+    0
+}
+
+/// `server._game()` : heure, météo et règles du monde visé.
+unsafe extern "C" fn l_game(l: L) -> c_int {
+    let c = ctx(l);
+    let world = c.target_world();
+    let Some(g) = c
+        .info
+        .games
+        .iter()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+        .map(|(_, g)| g.clone())
+    else {
+        return 0;
+    };
+    push_val(
+        c,
+        l,
+        &LVal::Obj(vec![
+            ("time".into(), LVal::Int(g.time)),
+            ("dayCycle".into(), LVal::Bool(g.day_cycle)),
+            ("weather".into(), LVal::Str(g.weather)),
+            ("weatherLeft".into(), LVal::Int(g.weather_left as i64)),
+            ("rules".into(), LVal::Obj(g.rules)),
+            ("difficulty".into(), LVal::Str(g.difficulty)),
+            ("spawnX".into(), LVal::Int(g.spawn.0 as i64)),
+            ("spawnY".into(), LVal::Int(g.spawn.1 as i64)),
+            ("spawnZ".into(), LVal::Int(g.spawn.2 as i64)),
+        ]),
+    );
+    1
+}
+
+/// `server._gameset(clé, valeur)` : change l'heure (« time »), son cours (« daycycle »), la
+/// météo (« weather », valeur « rain 600 » : temps et durée en ticks), une règle
+/// (« rule:keepInventory ») ou la difficulté de tout le serveur (« difficulty »). Appliqué par le serveur à la fin de l'appel, dans le monde visé.
+unsafe extern "C" fn l_gameset(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(key), Some(value)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "world:setTime(heure)");
+    };
+    let world = c.target_world();
+    // (la difficulté vaut pour tous les mondes)
+    if key == "difficulty" {
+        for (_, g) in std::sync::Arc::make_mut(&mut c.info.games).iter_mut() {
+            g.difficulty = value.clone();
+        }
+    }
+    if let Some((_, g)) = std::sync::Arc::make_mut(&mut c.info.games)
+        .iter_mut()
+        .find(|(w, _)| w.eq_ignore_ascii_case(&world))
+    {
+        match key.as_str() {
+            "difficulty" => {}
+            "time" => {
+                if let Ok(t) = value.parse() {
+                    g.time = t;
+                }
+            }
+            "daycycle" => g.day_cycle = value == "true",
+            "spawn" => {
+                let v: Vec<i32> = value
+                    .split_whitespace()
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                if v.len() == 3 {
+                    g.spawn = (v[0], v[1], v[2]);
+                }
+            }
+            "weather" => {
+                g.weather = value.split(' ').next().unwrap_or("clear").to_string();
+            }
+            k => {
+                if let Some(rule) = k.strip_prefix("rule:") {
+                    let v = match value.as_str() {
+                        "true" => LVal::Bool(true),
+                        "false" => LVal::Bool(false),
+                        n => n.parse().map(LVal::Int).unwrap_or(LVal::Str(n.to_string())),
+                    };
+                    match g
+                        .rules
+                        .iter_mut()
+                        .find(|(r, _)| r.eq_ignore_ascii_case(rule))
+                    {
+                        Some(r) => r.1 = v,
+                        None => g.rules.push((rule.to_string(), v)),
+                    }
+                }
+            }
+        }
+    }
+    if c.actions.len() < 4096 {
+        let action = Action::Modify(c.name.clone(), "game".into(), key, String::new(), value);
+        c.actions.push(Action::In(world, Box::new(action)));
+    }
+    0
+}
 
 /// Retrouve le contexte du plugin, passé en première « upvalue » de chaque fonction.
 unsafe fn ctx<'a>(l: L) -> &'a mut Ctx {
@@ -731,14 +1432,20 @@ unsafe extern "C" fn l_command(l: L) -> c_int {
     if (c.api.type_)(l, 2) == T_FUNCTION {
         if let (Some(name), Some(f)) = (arg_str(c, l, 1), arg_fn(c, l, 2)) {
             let name = name.trim_start_matches('/').to_lowercase();
-            let desc = c.declared.iter().find(|d| d.name == name).map(|d| d.description.clone()).unwrap_or_default();
+            let desc = c
+                .declared
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| d.description.clone())
+                .unwrap_or_default();
             c.commands.push((name, desc, f));
             return 0;
         }
     }
     match (arg_str(c, l, 1), arg_str(c, l, 2), arg_fn(c, l, 3)) {
         (Some(name), Some(desc), Some(f)) => {
-            c.commands.push((name.trim_start_matches('/').to_lowercase(), desc, f));
+            c.commands
+                .push((name.trim_start_matches('/').to_lowercase(), desc, f));
             0
         }
         _ => bad_call(c, "server.command(nom, description, fonction)"),
@@ -752,7 +1459,12 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
     let name = text(1).trim_start_matches('/').to_lowercase();
-    if name.is_empty() || name.len() > 32 || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
         return bad_call(c, "commande : nom fait de lettres, chiffres, _ et -");
     }
     let (description, usage, permission, default) = (text(2), text(3), text(4), text(5));
@@ -766,7 +1478,12 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
         c.code_perms.push((permission.clone(), default));
     }
     c.cmd_stamp += 1;
-    let decl = CommandDecl { name: name.clone(), description, usage, permission: (!permission.is_empty()).then_some(permission) };
+    let decl = CommandDecl {
+        name: name.clone(),
+        description,
+        usage,
+        permission: (!permission.is_empty()).then_some(permission),
+    };
     match c.declared.iter_mut().find(|d| d.name == name) {
         Some(existing) => *existing = decl,
         None => c.declared.push(decl),
@@ -774,7 +1491,7 @@ unsafe extern "C" fn l_command_decl(l: L) -> c_int {
     0
 }
 
-/// Minuteries en ticks, utilisées par afterSeconds / everySeconds.
+/// Minuteries en ticks, utilisées par le planificateur des plugins (getScheduler).
 unsafe fn add_timer(l: L, repeat: bool) -> c_int {
     let c = ctx(l);
     let mut ok = 0;
@@ -782,10 +1499,14 @@ unsafe fn add_timer(l: L, repeat: bool) -> c_int {
     match arg_fn(c, l, 2) {
         Some(f) if ok != 0 && ticks >= 1 => {
             let ticks = ticks as u64;
-            c.timers.push(Timer { at: c.tick + ticks, every: if repeat { ticks } else { 0 }, func: f });
+            c.timers.push(Timer {
+                at: c.tick + ticks,
+                every: if repeat { ticks } else { 0 },
+                func: f,
+            });
             0
         }
-        _ => bad_call(c, "server.afterSeconds/everySeconds(secondes, fonction)"),
+        _ => bad_call(c, "getScheduler() : tâche et nombre de ticks attendus"),
     }
 }
 
@@ -804,7 +1525,12 @@ unsafe extern "C" fn l_modify(l: L) -> c_int {
     if c.actions.len() >= 4096 {
         return 0;
     }
-    match (arg_str(c, l, 1), arg_str(c, l, 2), arg_str(c, l, 3), arg_str(c, l, 4)) {
+    match (
+        arg_str(c, l, 1),
+        arg_str(c, l, 2),
+        arg_str(c, l, 3),
+        arg_str(c, l, 4),
+    ) {
         (Some(kind), Some(name), Some(key), Some(value)) => {
             let action = Action::Modify(c.name.clone(), kind, name, key, value);
             c.push_in_world(action)
@@ -855,6 +1581,69 @@ unsafe extern "C" fn l_worlds(l: L) -> c_int {
     1
 }
 
+/// `server._bans()` : les bannissements en cours, { cible, ip, raison, par, fin } (fin : -1
+/// pour un bannissement définitif).
+unsafe extern "C" fn l_bans(l: L) -> c_int {
+    let c = ctx(l);
+    let list: Vec<LVal> = c
+        .info
+        .bans
+        .iter()
+        .map(|(target, ip, reason, by, until)| {
+            LVal::Map(vec![
+                ("target", LVal::Str(target.clone())),
+                ("ip", LVal::Bool(*ip)),
+                ("reason", LVal::Str(reason.clone())),
+                ("by", LVal::Str(by.clone())),
+                ("expires", LVal::Int(*until)),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
+/// `server._groups()` : les groupes de permissions, { name, permissions = { [n] = bool },
+/// inherits, members, default }.
+unsafe extern "C" fn l_groups(l: L) -> c_int {
+    let c = ctx(l);
+    let list: Vec<LVal> = c
+        .info
+        .groups
+        .iter()
+        .map(|g| {
+            LVal::Map(vec![
+                ("name", LVal::Str(g.name.clone())),
+                (
+                    "permissions",
+                    LVal::List(
+                        g.permissions
+                            .iter()
+                            .map(|(n, v)| {
+                                LVal::Map(vec![
+                                    ("node", LVal::Str(n.clone())),
+                                    ("value", LVal::Bool(*v)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                (
+                    "inherits",
+                    LVal::List(g.inherits.iter().map(|s| LVal::Str(s.clone())).collect()),
+                ),
+                (
+                    "members",
+                    LVal::List(g.members.iter().map(|s| LVal::Str(s.clone())).collect()),
+                ),
+                ("default", LVal::Bool(g.default)),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
 /// `server._useworld(nom)` : le prochain appel (lecture, pose de blocs, créature, PNJ) vise ce monde.
 unsafe extern "C" fn l_use_world(l: L) -> c_int {
     let c = ctx(l);
@@ -898,11 +1687,34 @@ unsafe extern "C" fn l_mobs(l: L) -> c_int {
     let main = c.info.worlds.first().cloned().unwrap_or_default();
     let wanted = if world.is_empty() { main } else { world };
     let mut out = String::new();
-    if let Some((_, mobs)) = c.info.mobs.iter().find(|(n, _)| n.eq_ignore_ascii_case(&wanted)) {
+    if let Some((_, mobs)) = c
+        .info
+        .mobs
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(&wanted))
+    {
         for m in mobs {
             use std::fmt::Write;
-            let name: String = m.name.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
-            let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", m.id, m.custom.as_deref().unwrap_or(m.looks), m.looks, m.custom.is_some() as u8, m.pos.0, m.pos.1, m.pos.2, m.health, m.max_health, m.baby as u8, name);
+            let name: String = m
+                .name
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                m.id,
+                m.custom.as_deref().unwrap_or(m.looks),
+                m.looks,
+                m.custom.is_some() as u8,
+                m.pos.0,
+                m.pos.1,
+                m.pos.2,
+                m.health,
+                m.max_health,
+                m.baby as u8,
+                name
+            );
         }
     }
     (c.api.pushlstring)(l, out.as_ptr() as *const c_char, out.len());
@@ -961,6 +1773,12 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "held" => text(&p.held),
         "armor" => text(&p.armor.join("\n")),
         "xuid" => text(&p.xuid),
+        "address" => text(&p.address),
+        "vanished" => {
+            (c.api.pushboolean)(l, p.vanished as c_int);
+            1
+        }
+        "hidden" => text(&p.hidden.join("\n")),
         "riding" | "flying" | "on_ground" | "parts_ok" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
@@ -1017,7 +1835,12 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
         },
         "gamemode" => match arg_num(c, l, 3) {
             Some(v) if [0.0, 1.0, 2.0, 3.0].contains(&v) => LVal::Num(v),
-            _ => return bad_call(c, "joueur:setGamemode(0 à 3) : 0 survie, 1 créatif, 2 aventure, 3 spectateur"),
+            _ => {
+                return bad_call(
+                    c,
+                    "joueur:setGamemode(0 à 3) : 0 survie, 1 créatif, 2 aventure, 3 spectateur",
+                )
+            }
         },
         "health" | "max_health" | "food" | "xp_level" | "xp_progress" => match arg_num(c, l, 3) {
             Some(v) => LVal::Num(v),
@@ -1025,7 +1848,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
         },
         _ => return 0,
     };
-    if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata).iter_mut().find(|p| p.name == name) {
+    if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+        .iter_mut()
+        .find(|p| p.name == name)
+    {
         match (key.as_str(), &value) {
             ("display", LVal::Str(s)) => p.display_name = s.clone(),
             ("tag", LVal::Str(s)) => p.name_tag = s.clone(),
@@ -1059,7 +1885,9 @@ const MAX_WRITE: usize = 1_000_000;
 
 /// Coordonnée entière, dans les limites du monde.
 unsafe fn arg_int(c: &Ctx, l: L, i: c_int) -> Option<i32> {
-    arg_num(c, l, i).filter(|v| v.abs() < 3.0e7).map(|v| v.floor() as i32)
+    arg_num(c, l, i)
+        .filter(|v| v.abs() < 3.0e7)
+        .map(|v| v.floor() as i32)
 }
 
 /// `server._block(x, y, z)` : état du bloc (entier), ou nil hors d'un appel.
@@ -1092,9 +1920,13 @@ unsafe extern "C" fn l_blocks(l: L) -> c_int {
     let (x1, x2) = (v[0].min(v[3]), v[0].max(v[3]));
     let (y1, y2) = (v[1].min(v[4]), v[1].max(v[4]));
     let (z1, z2) = (v[2].min(v[5]), v[2].max(v[5]));
-    let volume = (x2 as i64 - x1 as i64 + 1) * (y2 as i64 - y1 as i64 + 1) * (z2 as i64 - z1 as i64 + 1);
+    let volume =
+        (x2 as i64 - x1 as i64 + 1) * (y2 as i64 - y1 as i64 + 1) * (z2 as i64 - z1 as i64 + 1);
     if volume > MAX_READ {
-        return bad_call(c, "world:getBlocks : volume trop grand (1 000 000 blocs au plus)");
+        return bad_call(
+            c,
+            "world:getBlocks : volume trop grand (1 000 000 blocs au plus)",
+        );
     }
     let w = match c.view() {
         Some(w) => w,
@@ -1142,7 +1974,10 @@ unsafe extern "C" fn l_setblocks(l: L) -> c_int {
             }
         }
         if list.len() >= MAX_WRITE {
-            return bad_call(c, "world:setBlocks : trop de blocs d'un coup (1 000 000 au plus)");
+            return bad_call(
+                c,
+                "world:setBlocks : trop de blocs d'un coup (1 000 000 au plus)",
+            );
         }
         let fits = |v: i64| v.abs() < 30_000_000;
         if fits(q[0]) && fits(q[1]) && fits(q[2]) && (0..=u32::MAX as i64).contains(&q[3]) {
@@ -1161,8 +1996,17 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
         None => return 0,
     };
     let bare = name.split('[').next().unwrap_or("");
-    let full = if bare.contains(':') { name } else { format!("minecraft:{}", name) };
-    match c.info.blocks.as_ref().and_then(|b| b.state_from_spec(&full)) {
+    let full = if bare.contains(':') {
+        name
+    } else {
+        format!("minecraft:{}", name)
+    };
+    match c
+        .info
+        .blocks
+        .as_ref()
+        .and_then(|b| b.state_from_spec(&full))
+    {
         Some(s) => {
             (c.api.pushinteger)(l, s as i64);
             1
@@ -1205,8 +2049,19 @@ unsafe fn keep_db(c: &mut Ctx, l: L, db: Db) -> c_int {
 }
 
 unsafe fn too_many_dbs(c: &Ctx, l: L) -> Option<c_int> {
-    (c.dbs.iter().filter(|d| !matches!(d, Db::Closed)).count() >= super::sqlite::MAX_OPEN)
-        .then(|| push_bytes(c, l, format!("E{} bases ouvertes au plus par plugin : fermez-en une (db:close())", super::sqlite::MAX_OPEN).as_bytes()))
+    (c.dbs.iter().filter(|d| !matches!(d, Db::Closed)).count() >= super::sqlite::MAX_OPEN).then(
+        || {
+            push_bytes(
+                c,
+                l,
+                format!(
+                    "E{} bases ouvertes au plus par plugin : fermez-en une (db:close())",
+                    super::sqlite::MAX_OPEN
+                )
+                .as_bytes(),
+            )
+        },
+    )
 }
 
 /// server._sqlopen(chemin) : ouvre une base SQLite. Rend « H » et son numéro, ou « E » et
@@ -1228,14 +2083,22 @@ unsafe extern "C" fn l_sql_open(l: L) -> c_int {
 unsafe extern "C" fn l_mysql_open(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
-    let cfg = super::mysql::Config { host: text(1), port: text(2).parse().unwrap_or(3306), user: text(3), password: text(4), database: text(5) };
+    let cfg = super::mysql::Config {
+        host: text(1),
+        port: text(2).parse().unwrap_or(3306),
+        user: text(3),
+        password: text(4),
+        database: text(5),
+    };
     if let Some(refusal) = too_many_dbs(c, l) {
         return refusal;
     }
     if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
         return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
     }
-    match super::mysql::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+    match super::mysql::Conn::connect(cfg)
+        .and_then(|conn| remote_db(Box::new(conn), c.db_done.clone()))
+    {
         Ok(db) => keep_db(c, l, db),
         Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
     }
@@ -1246,14 +2109,22 @@ unsafe extern "C" fn l_mysql_open(l: L) -> c_int {
 unsafe extern "C" fn l_mongo_open(l: L) -> c_int {
     let c = ctx(l);
     let text = |i: c_int| arg_str(c, l, i).unwrap_or_default();
-    let cfg = super::mongo::Config { host: text(1), port: text(2).parse().unwrap_or(27017), user: text(3), password: text(4), auth_source: text(5) };
+    let cfg = super::mongo::Config {
+        host: text(1),
+        port: text(2).parse().unwrap_or(27017),
+        user: text(3),
+        password: text(4),
+        auth_source: text(5),
+    };
     if let Some(refusal) = too_many_dbs(c, l) {
         return refusal;
     }
     if !super::database_host_allowed(c.protected, &cfg.host, cfg.port) {
         return push_bytes(c, l, format!("Ece plugin n'a pas le droit de joindre {} : ajoutez cette adresse à plugins.database-hosts dans basalt.yml", crate::log::clean(&cfg.host, 64)).as_bytes());
     }
-    match super::mongo::Conn::connect(cfg).and_then(|conn| remote_db(Box::new(conn), c.db_done.clone())) {
+    match super::mongo::Conn::connect(cfg)
+        .and_then(|conn| remote_db(Box::new(conn), c.db_done.clone()))
+    {
         Ok(db) => keep_db(c, l, db),
         Err(why) => push_bytes(c, l, format!("E{why}").as_bytes()),
     }
@@ -1264,7 +2135,10 @@ unsafe extern "C" fn l_mongo_open(l: L) -> c_int {
 /// le document de commande et la réponse le document rendu. « E » et la raison en cas d'erreur.
 unsafe extern "C" fn l_sql_run(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     let (a, b) = (arg_bytes(c, l, 2), arg_bytes(c, l, 3));
     let reply = match slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
         Some(db) => db.run_now(a, b),
@@ -1278,11 +2152,20 @@ unsafe extern "C" fn l_sql_run(l: L) -> c_int {
 /// et la raison. Une base locale (SQLite) n'a pas de fil : rend « S », à exécuter sur place.
 unsafe extern "C" fn l_db_submit(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     let (a, b) = (arg_bytes(c, l, 2).to_vec(), arg_bytes(c, l, 3).to_vec());
     let ticket = c.db_ticket + 1;
     let sent = match slot.checked_sub(1).and_then(|s| c.dbs.get(s)) {
-        Some(Db::Remote(tx)) => tx.send(DbRequest { a, b, reply: DbReply::Later(ticket) }).map_err(|_| "Econnexion fermée"),
+        Some(Db::Remote(tx)) => tx
+            .send(DbRequest {
+                a,
+                b,
+                reply: DbReply::Later(ticket),
+            })
+            .map_err(|_| "Econnexion fermée"),
         Some(Db::Sqlite(_)) => Err("S"),
         _ => Err("Ecette base est fermée"),
     };
@@ -1312,12 +2195,195 @@ unsafe extern "C" fn l_db_take(l: L) -> c_int {
     }
 }
 
+/// server._http(méthode, adresse, en-têtes, corps, délai) : lance une requête HTTP sur un fil
+/// à part. Rend « T<numéro> » (la réponse arrivera comme celle d'une base de données) ou
+/// « E<raison> ». Les en-têtes : « Nom: valeur », un par ligne.
+unsafe extern "C" fn l_http(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(method), Some(url)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server.http.request({ url = ..., method = ... })");
+    };
+    let headers_text = arg_str(c, l, 3).unwrap_or_default();
+    let body = arg_bytes(c, l, 4).to_vec();
+    let timeout = arg_num(c, l, 5).unwrap_or(10.0).clamp(1.0, 30.0) as u64;
+    let refuse = |why: String| push_bytes(c, l, format!("E{why}").as_bytes());
+    if method.is_empty() || method.len() > 16 || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+        return refuse("méthode invalide (GET, POST, PUT, PATCH, DELETE…)".into());
+    }
+    if let Err(why) = super::http::split_url(&url) {
+        return refuse(why);
+    }
+    if body.len() > super::http::MAX_SENT {
+        return refuse("corps trop long (1 Mo au plus)".into());
+    }
+    let mut headers = Vec::new();
+    for line in headers_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(64)
+    {
+        let Some((k, v)) = line.split_once(':') else {
+            return refuse(format!(
+                "en-tête invalide : {}",
+                crate::log::clean(line, 64)
+            ));
+        };
+        let (k, v) = (k.trim(), v.trim());
+        if k.is_empty()
+            || !k
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || v.chars().any(|ch| ch.is_control())
+            || v.len() > 8192
+        {
+            return refuse(format!("en-tête invalide : {}", crate::log::clean(k, 64)));
+        }
+        headers.push((k.to_string(), v.to_string()));
+    }
+    if c.http_running.load(std::sync::atomic::Ordering::Relaxed) >= super::http::MAX_RUNNING {
+        return refuse(format!(
+            "trop de requêtes HTTP en cours ({} au plus par plugin)",
+            super::http::MAX_RUNNING
+        ));
+    }
+    let ticket = c.db_ticket + 1;
+    let req = super::http::Request {
+        method,
+        url,
+        headers,
+        body,
+        timeout,
+    };
+    if !super::http::spawn(
+        c.protected,
+        req,
+        ticket,
+        c.db_done.clone(),
+        c.http_running.clone(),
+    ) {
+        return refuse("fil de la requête impossible à lancer".into());
+    }
+    c.db_ticket = ticket;
+    c.db_waiting += 1;
+    push_bytes(c, l, format!("T{ticket}").as_bytes())
+}
+
+/// server._jsondecode(texte) : la valeur Lua, ou nil et la raison.
+unsafe extern "C" fn l_json_decode(l: L) -> c_int {
+    let c = ctx(l);
+    let text = String::from_utf8_lossy(arg_bytes(c, l, 1)).into_owned();
+    // (imbrication bornée : un texte hostile ne fait pas déborder la pile)
+    let mut depth = 0i32;
+    let mut deepest = 0i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    for b in text.bytes() {
+        if in_str {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    let parsed = if deepest > 128 {
+        Err("JSON trop imbriqué (128 niveaux au plus)")
+    } else {
+        crate::utils::json::parse(&text)
+    };
+    match parsed {
+        Ok(v) => {
+            push_val(c, l, &LVal::from_json(&v));
+            1
+        }
+        Err(why) => {
+            (c.api.pushnil)(l);
+            (c.api.pushlstring)(l, why.as_ptr() as *const c_char, why.len());
+            2
+        }
+    }
+}
+
+/// Tâches asynchrones pas encore finies, au plus, par plugin.
+const MAX_ASYNC: usize = 1024;
+
+/// server._async(fichier, champs) : envoie une AsyncTask au groupe de travail. Rend son
+/// numéro, ou nil et la raison.
+unsafe extern "C" fn l_async(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(module), Some(data)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server._async(fichier, champs)");
+    };
+    let refuse = |why: &str| {
+        (c.api.pushnil)(l);
+        (c.api.pushlstring)(l, why.as_ptr() as *const c_char, why.len());
+        2
+    };
+    if c.async_running >= MAX_ASYNC {
+        return refuse("trop de tâches en cours (1024 au plus)");
+    }
+    let id = c.async_next + 1;
+    let job = super::worker::Job {
+        plugin: c.name.clone(),
+        src: c.src.clone(),
+        protected: c.protected,
+        memory: c.memory,
+        module,
+        data,
+        id,
+        out: c.async_out.clone(),
+    };
+    if !super::worker::submit(job) {
+        return refuse("groupe de travail indisponible");
+    }
+    c.async_next = id;
+    c.async_running += 1;
+    (c.api.pushinteger)(l, id as i64);
+    1
+}
+
+/// server._asynctake() : le prochain message d'une AsyncTask — numéro, sorte (« p » une
+/// nouvelle, « d » la fin, « e » une erreur) et texte — ou rien.
+unsafe extern "C" fn l_async_take(l: L) -> c_int {
+    let c = ctx(l);
+    let next = c.async_out.lock().ok().and_then(|mut q| q.pop_front());
+    let Some(done) = next else { return 0 };
+    if done.kind != b'p' {
+        c.async_running = c.async_running.saturating_sub(1);
+    }
+    (c.api.pushinteger)(l, done.id as i64);
+    let kind = [done.kind];
+    (c.api.pushlstring)(l, kind.as_ptr() as *const c_char, 1);
+    (c.api.pushlstring)(l, done.text.as_ptr() as *const c_char, done.text.len());
+    3
+}
+
+/// server._asyncsize() : nombre de fils du groupe de travail.
+unsafe extern "C" fn l_async_size(l: L) -> c_int {
+    let c = ctx(l);
+    (c.api.pushinteger)(l, super::worker::workers() as i64);
+    1
+}
+
 /// server._hooks(lancer, reprendre) : le préambule confie au serveur la fonction qui lance
 /// chaque écouteur dans sa coroutine, et celle qui reprend les coroutines en attente.
 unsafe extern "C" fn l_hooks(l: L) -> c_int {
     let c = ctx(l);
     if c.run_ref == 0 {
-        if let (Some(run), Some(poll), Some(adopt)) = (arg_fn(c, l, 1), arg_fn(c, l, 2), arg_fn(c, l, 3)) {
+        if let (Some(run), Some(poll), Some(adopt)) =
+            (arg_fn(c, l, 1), arg_fn(c, l, 2), arg_fn(c, l, 3))
+        {
             c.run_ref = run;
             c.poll_ref = poll;
             c.adopt_ref = adopt;
@@ -1328,7 +2394,10 @@ unsafe extern "C" fn l_hooks(l: L) -> c_int {
 
 unsafe extern "C" fn l_sql_close(l: L) -> c_int {
     let c = ctx(l);
-    let slot = std::str::from_utf8(arg_bytes(c, l, 1)).ok().and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+    let slot = std::str::from_utf8(arg_bytes(c, l, 1))
+        .ok()
+        .and_then(|t| t.parse::<usize>().ok())
+        .unwrap_or(0);
     if let Some(db) = slot.checked_sub(1).and_then(|s| c.dbs.get_mut(s)) {
         db.close();
     }
@@ -1339,7 +2408,11 @@ unsafe extern "C" fn l_sql_close(l: L) -> c_int {
 /// compte), pour mesurer une durée ou découper un long travail en tranches.
 unsafe extern "C" fn l_millis(l: L) -> c_int {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0;
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
     (ctx(l).api.pushnumber)(l, ms);
     1
 }
@@ -1352,7 +2425,12 @@ unsafe extern "C" fn l_block_name(l: L) -> c_int {
     if ok == 0 {
         return 0;
     }
-    match c.info.blocks.as_ref().and_then(|b| b.names.get(&(state as u32))) {
+    match c
+        .info
+        .blocks
+        .as_ref()
+        .and_then(|b| b.names.get(&(state as u32)))
+    {
         Some(n) => {
             (c.api.pushlstring)(l, n.as_ptr() as *const c_char, n.len());
             1
@@ -1360,7 +2438,6 @@ unsafe extern "C" fn l_block_name(l: L) -> c_int {
         None => 0,
     }
 }
-
 
 /// `server._pdo(pseudo, action, …)` : message, téléportation, sauvegarde.
 unsafe extern "C" fn l_pdo(l: L) -> c_int {
@@ -1381,17 +2458,33 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             (Some(x), Some(y), Some(z)) => {
                 // Le plugin donne les pieds ; le serveur place les yeux au-dessus
                 let eye = y as f32 + crate::player::EYE_HEIGHT;
-                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata).iter_mut().find(|p| p.name == name) {
+                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+                    .iter_mut()
+                    .find(|p| p.name == name)
+                {
                     p.pos = (x as f32, eye, z as f32);
                 }
-                c.actions.push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
+                c.actions
+                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
             }
             _ => return bad_call(c, "joueur:teleport(x, y, z)"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
-        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale" | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
-            let text: String = arg_str(c, l, 3).unwrap_or_default().chars().filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control()).take(1024).collect();
-            let numbers: Vec<f64> = (4..=8).map_while(|i| arg_num(c, l, i)).filter(|n| n.is_finite()).collect();
+        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
+        | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
+        | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
+        | "transfer" => {
+            let text: String = arg_str(c, l, 3)
+                .unwrap_or_default()
+                .chars()
+                .filter(|ch| *ch == '\t' || *ch == '\u{1f}' || !ch.is_control())
+                // (une particule porte aussi ses variables Molang)
+                .take(if verb == "particle" { 4096 } else { 1024 })
+                .collect();
+            let numbers: Vec<f64> = (4..=8)
+                .map_while(|i| arg_num(c, l, i))
+                .filter(|n| n.is_finite())
+                .collect();
             c.actions.push(Action::PlayerFx(name, verb, text, numbers))
         }
         "give" => match arg_str(c, l, 3) {
@@ -1431,7 +2524,12 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
     if c.actions.len() >= 4096 {
         return 0;
     }
-    let name = arg_str(c, l, 1).map(|n| n.chars().filter(|c| !c.is_control()).take(32).collect::<String>());
+    let name = arg_str(c, l, 1).map(|n| {
+        n.chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect::<String>()
+    });
     let n = |i| arg_num(c, l, i).map(|v| v as f32);
     let order = match (verb, name) {
         ("spawn", Some(name)) => match (n(2), n(3), n(4)) {
@@ -1439,7 +2537,9 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             _ => return bad_call(c, "server.spawnNpc(nom, x, y, z)"),
         },
         ("walk", Some(name)) => match (n(2), n(3)) {
-            (Some(vx), Some(vz)) => NpcOrder::Walk(name, vx.clamp(-20.0, 20.0), vz.clamp(-20.0, 20.0)),
+            (Some(vx), Some(vz)) => {
+                NpcOrder::Walk(name, vx.clamp(-20.0, 20.0), vz.clamp(-20.0, 20.0))
+            }
             _ => return bad_call(c, "server.walkNpc(nom, vx, vz)"),
         },
         ("teleport", Some(name)) => match (n(2), n(3), n(4)) {
@@ -1447,7 +2547,14 @@ unsafe fn npc_order(l: L, verb: &str) -> c_int {
             _ => return bad_call(c, "server.teleportNpc(nom, x, y, z)"),
         },
         ("look", Some(name)) => match (n(2), n(3)) {
-            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(name, yaw, pitch.filter(|p| p.is_finite()).unwrap_or(0.0).clamp(-90.0, 90.0)),
+            (Some(yaw), pitch) if yaw.is_finite() => NpcOrder::Look(
+                name,
+                yaw,
+                pitch
+                    .filter(|p| p.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(-90.0, 90.0),
+            ),
             _ => return bad_call(c, "server.lookNpc(nom, direction, inclinaison)"),
         },
         ("remove", Some(name)) => NpcOrder::Remove(name),
@@ -1496,6 +2603,8 @@ pub struct Plugin {
     mem: *mut MemState,
     /// Dépassements de temps constatés ; au-delà de la limite, le plugin n'est plus appelé
     strikes: std::cell::Cell<u32>,
+    /// Le plugin est en train de tourner (un événement de plugin ne le rappelle pas)
+    busy: std::cell::Cell<bool>,
 }
 
 impl Plugin {
@@ -1506,7 +2615,11 @@ impl Plugin {
 
     /// Arme les limites pour l'appel qui suit.
     fn arm(&self, budget_ms: u64) {
-        let deadline = if self.mem.is_null() { u64::MAX } else { now_ms() + budget_ms };
+        let deadline = if self.mem.is_null() {
+            u64::MAX
+        } else {
+            now_ms() + budget_ms
+        };
         DEADLINE_MS.with(|d| d.set(deadline));
         CURRENT_MEM.with(|m| m.set(self.mem));
         set_current(&self.name);
@@ -1583,9 +2696,27 @@ impl Plugin {
 
     /// Appelle une fonction Lua référencée ; les erreurs sont journalisées.
     fn call(&self, func: c_int, args: &[LVal]) -> LVal {
-        if self.strikes.get() >= MAX_STRIKES {
-            return LVal::Nil; // plugin désactivé
+        if self.strikes.get() >= MAX_STRIKES || self.busy.get() {
+            return LVal::Nil; // plugin désactivé, ou déjà en train de tourner
         }
+        // (appel imbriqué, depuis l'événement d'un autre plugin : ses limites reviennent après)
+        let outer = (
+            DEADLINE_MS.with(|d| d.get()),
+            CURRENT_MEM.with(|m| m.get()),
+            CURRENT.lock().map(|c| c.clone()).unwrap_or_default(),
+        );
+        self.busy.set(true);
+        let res = self.call_inner(func, args);
+        self.busy.set(false);
+        if !outer.2.is_empty() {
+            DEADLINE_MS.with(|d| d.set(outer.0));
+            CURRENT_MEM.with(|m| m.set(outer.1));
+            set_current(&outer.2);
+        }
+        res
+    }
+
+    fn call_inner(&self, func: c_int, args: &[LVal]) -> LVal {
         unsafe {
             let a = self.api;
             let base = (a.gettop)(self.state);
@@ -1600,7 +2731,14 @@ impl Plugin {
                 self.push(v);
             }
             self.arm(CALL_BUDGET_MS);
-            let status = (a.pcallk)(self.state, args.len() as c_int + (run != 0) as c_int, 1, 0, 0, std::ptr::null());
+            let status = (a.pcallk)(
+                self.state,
+                args.len() as c_int + (run != 0) as c_int,
+                1,
+                0,
+                0,
+                std::ptr::null(),
+            );
             self.disarm();
             let res = if status != 0 {
                 let text = self.error_text();
@@ -1674,7 +2812,10 @@ pub struct PluginManager {
 /// Dossier des données quand le serveur n'en donne pas (tests) : à côté du dossier des
 /// plugins, `<dossier>-data`.
 fn default_data_dir(plugins: &Path) -> PathBuf {
-    let name = plugins.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "plugins".into());
+    let name = plugins
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "plugins".into());
     plugins.with_file_name(format!("{}-data", name))
 }
 
@@ -1690,7 +2831,10 @@ fn adopt_old_data(root: &Path, data: &Path) {
         .into_iter()
         .filter(|p| p.is_file())
         .filter(|p| {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             name == "config.yml" || name.ends_with(".data")
         })
         .collect();
@@ -1699,10 +2843,56 @@ fn adopt_old_data(root: &Path, data: &Path) {
     }
     for f in old {
         let target = data.join(f.file_name().unwrap());
-        if std::fs::rename(&f, &target).or_else(|_| std::fs::copy(&f, &target).map(|_| ())).is_ok() {
-            info!("Données de plugin déplacées : {} -> {}", f.display(), target.display());
+        if std::fs::rename(&f, &target)
+            .or_else(|_| std::fs::copy(&f, &target).map(|_| ()))
+            .is_ok()
+        {
+            info!(
+                "Données de plugin déplacées : {} -> {}",
+                f.display(),
+                target.display()
+            );
         }
     }
+}
+
+/// Rend le gestionnaire joignable par `server.callEvent` le temps d'un appel aux plugins.
+struct HostGuard(*const PluginManager);
+
+impl HostGuard {
+    fn enter(host: &PluginManager) -> HostGuard {
+        HostGuard(HOST.with(|h| h.replace(host as *const PluginManager)))
+    }
+}
+
+impl Drop for HostGuard {
+    fn drop(&mut self) {
+        HOST.with(|h| h.set(self.0));
+    }
+}
+
+/// Événements de plugin imbriqués, au plus.
+const MAX_EVENT_DEPTH: u32 = 8;
+
+/// server._callevent(nom, priorité, état JSON) : appelle, chez les autres plugins, les
+/// écouteurs de cet événement de plugin à cette priorité, et rend l'état qu'ils laissent.
+unsafe extern "C" fn l_call_event(l: L) -> c_int {
+    let c = ctx(l);
+    let (Some(name), Some(prio)) = (arg_str(c, l, 1), arg_str(c, l, 2)) else {
+        return bad_call(c, "server._callevent(nom, priorité, état)");
+    };
+    let state = String::from_utf8_lossy(arg_bytes(c, l, 3)).into_owned();
+    let host = HOST.with(|h| h.get());
+    let depth = EVENT_DEPTH.with(|d| d.get());
+    let out = if host.is_null() || depth >= MAX_EVENT_DEPTH {
+        state
+    } else {
+        EVENT_DEPTH.with(|d| d.set(depth + 1));
+        let out = (*host).fire_at(&format!("{}#{}", name, prio), state);
+        EVENT_DEPTH.with(|d| d.set(depth));
+        out
+    };
+    push_bytes(c, l, out.as_bytes())
 }
 
 impl PluginManager {
@@ -1715,7 +2905,15 @@ impl PluginManager {
                 None
             }
         };
-        PluginManager { api, dir: dir.to_path_buf(), data_dir: default_data_dir(dir), plugins: Vec::new(), sandbox: true, trusted: Vec::new(), memory_limit: 64 * 1024 * 1024 }
+        PluginManager {
+            api,
+            dir: dir.to_path_buf(),
+            data_dir: default_data_dir(dir),
+            plugins: Vec::new(),
+            sandbox: true,
+            trusted: Vec::new(),
+            memory_limit: 64 * 1024 * 1024,
+        }
     }
 
     /// Dossier des données des plugins (`plugin_data/` à côté de server.properties).
@@ -1727,7 +2925,11 @@ impl PluginManager {
     /// dispensés, `memory_mb` plafonne la mémoire de chaque plugin protégé.
     pub fn set_sandbox(&mut self, sandbox: bool, trusted: &str, memory_mb: usize) {
         self.sandbox = sandbox;
-        self.trusted = trusted.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        self.trusted = trusted
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         self.memory_limit = memory_mb.clamp(4, 4096) * 1024 * 1024;
     }
 
@@ -1747,14 +2949,22 @@ impl PluginManager {
         // fichiers par défaut dans resources/. Les formes d'avant sont refusées, avec la marche
         // à suivre.
         let mut found: Vec<Found> = Vec::new();
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
         entries.sort();
         const LAYOUT: &str = "attendu : plugins/<Nom>/plugin.yml, plugins/<Nom>/src/main.lua et, au besoin, plugins/<Nom>/resources/ (voir docs/PLUGINS.md)";
         for p in entries {
-            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if p.is_file() {
                 if p.extension().map(|x| x == "lua").unwrap_or(false) {
-                    error!("Plugin {} non chargé : un plugin n'est plus un simple fichier .lua — {}", stem, LAYOUT);
+                    error!(
+                        "Plugin {} non chargé : un plugin n'est plus un simple fichier .lua — {}",
+                        stem, LAYOUT
+                    );
                 }
                 continue;
             }
@@ -1764,7 +2974,10 @@ impl PluginManager {
             if !p.join("plugin.yml").is_file() {
                 let has_code = p.join("main.lua").is_file() || p.join("src").is_dir();
                 if has_code {
-                    error!("Plugin {} non chargé : plugin.yml manquant — {}", stem, LAYOUT);
+                    error!(
+                        "Plugin {} non chargé : plugin.yml manquant — {}",
+                        stem, LAYOUT
+                    );
                 }
                 continue;
             }
@@ -1782,12 +2995,20 @@ impl PluginManager {
                         if p.join(&m.main).is_file() {
                             error!("Plugin {} non chargé : le code doit être dans src/ (déplacez {} dans src/{}, et les modules avec lui) — {}", m.name, m.main, m.main, LAYOUT);
                         } else {
-                            error!("Plugin {} : fichier principal « src/{} » introuvable", m.name, m.main);
+                            error!(
+                                "Plugin {} : fichier principal « src/{} » introuvable",
+                                m.name, m.main
+                            );
                         }
                         continue;
                     }
                     let data = self.data_dir.join(&m.name);
-                    Found { manifest: m, dir: p.clone(), script, data }
+                    Found {
+                        manifest: m,
+                        dir: p.clone(),
+                        script,
+                        data,
+                    }
                 }
                 Err(e) => {
                     error!("Plugin {} : plugin.yml refusé — {}", stem, e);
@@ -1795,11 +3016,22 @@ impl PluginManager {
                 }
             };
             if !manifest::valid_name(&candidate.manifest.name) {
-                error!("Plugin {} : nom invalide (lettres, chiffres, _ et - seulement)", candidate.manifest.name);
+                error!(
+                    "Plugin {} : nom invalide (lettres, chiffres, _ et - seulement)",
+                    candidate.manifest.name
+                );
                 continue;
             }
-            if found.iter().any(|f| f.manifest.name.eq_ignore_ascii_case(&candidate.manifest.name)) {
-                error!("Plugin {} : un autre plugin porte déjà ce nom, celui de {} est ignoré", candidate.manifest.name, p.display());
+            if found.iter().any(|f| {
+                f.manifest
+                    .name
+                    .eq_ignore_ascii_case(&candidate.manifest.name)
+            }) {
+                error!(
+                    "Plugin {} : un autre plugin porte déjà ce nom, celui de {} est ignoré",
+                    candidate.manifest.name,
+                    p.display()
+                );
                 continue;
             }
             found.push(candidate);
@@ -1814,19 +3046,32 @@ impl PluginManager {
             let f = &found[i];
             let name = f.manifest.name.clone();
             // Une dépendance qui a échoué au chargement entraîne ceux qui en ont besoin
-            if let Some(missing) = f.manifest.depend.iter().find(|d| !self.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(d))) {
-                error!("Plugin {} non chargé : sa dépendance « {} » n'a pas pu être chargée", name, missing);
+            if let Some(missing) = f
+                .manifest
+                .depend
+                .iter()
+                .find(|d| !self.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(d)))
+            {
+                error!(
+                    "Plugin {} non chargé : sa dépendance « {} » n'a pas pu être chargée",
+                    name, missing
+                );
                 continue;
             }
             match self.load_one(api, f, info, constants) {
                 Ok(p) => {
-                    let label = if f.manifest.version == "0" { name.clone() } else { format!("{} v{}", name, f.manifest.version) };
+                    let label = if f.manifest.version == "0" {
+                        name.clone()
+                    } else {
+                        format!("{} v{}", name, f.manifest.version)
+                    };
                     if p.sandboxed() {
                         info!("Plugin chargé : {} (protégé)", label);
                     } else {
                         warn!("Plugin chargé : {} — SANS protection : il a les mêmes droits que le serveur", label);
                     }
-                    let handled: Vec<String> = unsafe { (*p.ctx).commands.iter().map(|c| c.0.clone()).collect() };
+                    let handled: Vec<String> =
+                        unsafe { (*p.ctx).commands.iter().map(|c| c.0.clone()).collect() };
                     for c in &f.manifest.commands {
                         if !handled.contains(&c.name) {
                             warn!("[{}] la commande « {} » est annoncée dans plugin.yml mais le plugin ne la traite pas", name, c.name);
@@ -1853,11 +3098,18 @@ impl PluginManager {
         unsafe {
             let protected = self.sandbox && !self.trusted.iter().any(|t| t == name);
             let mem = if protected {
-                Box::into_raw(Box::new(MemState { used: 0, limit: self.memory_limit }))
+                Box::into_raw(Box::new(MemState {
+                    used: 0,
+                    limit: self.memory_limit,
+                }))
             } else {
                 std::ptr::null_mut()
             };
-            let state = if protected { (api.newstate_alloc)(limited_alloc, mem as *mut c_void) } else { (api.newstate)() };
+            let state = if protected {
+                (api.newstate_alloc)(limited_alloc, mem as *mut c_void)
+            } else {
+                (api.newstate)()
+            };
             if state.is_null() {
                 if !mem.is_null() {
                     drop(Box::from_raw(mem));
@@ -1885,13 +3137,36 @@ impl PluginManager {
                 code_perms: Vec::new(),
                 cmd_stamp: 0,
                 protected: true,
+                src: String::new(),
+                memory: self.memory_limit,
+                async_out: Default::default(),
+                async_next: 0,
+                async_running: 0,
+                http_running: Default::default(),
                 wrap: 0,
                 declared: found.manifest.commands.clone(),
             }));
-            let plugin = Plugin { name: name.to_string(), manifest: found.manifest.clone(), api, state, ctx, mem, strikes: std::cell::Cell::new(0) };
+            let plugin = Plugin {
+                name: name.to_string(),
+                manifest: found.manifest.clone(),
+                api,
+                state,
+                ctx,
+                mem,
+                strikes: std::cell::Cell::new(0),
+                busy: std::cell::Cell::new(false),
+            };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 40] = [
+            let funcs: [(&str, CFn); 56] = [
+                ("_tileinit\0", l_tileinit),
+                ("_inv\0", l_inv),
+                ("_invset\0", l_invset),
+                ("_tile\0", l_tile),
+                ("_tiles\0", l_tiles),
+                ("_tileset\0", l_tileset),
+                ("_game\0", l_game),
+                ("_gameset\0", l_gameset),
                 ("millis\0", l_millis),
                 ("spawnNpc\0", l_npc_spawn),
                 ("walkNpc\0", l_npc_walk),
@@ -1924,6 +3199,14 @@ impl PluginManager {
                 ("on\0", l_on),
                 ("command\0", l_command),
                 ("_after\0", l_after),
+                ("_async\0", l_async),
+                ("_asynctake\0", l_async_take),
+                ("_asyncsize\0", l_async_size),
+                ("_http\0", l_http),
+                ("_jsondecode\0", l_json_decode),
+                ("_callevent\0", l_call_event),
+                ("_bans\0", l_bans),
+                ("_groups\0", l_groups),
                 ("_every\0", l_every),
                 ("setMotd\0", l_set_motd),
                 ("getMotd\0", l_motd),
@@ -1950,9 +3233,23 @@ impl PluginManager {
                 ("version", LVal::Str(m.version.clone())),
                 ("description", LVal::Str(m.description.clone())),
                 ("website", LVal::Str(m.website.clone())),
-                ("authors", LVal::List(m.authors.iter().map(|a| LVal::Str(a.clone())).collect())),
-                ("depend", LVal::List(m.depend.iter().map(|a| LVal::Str(a.clone())).collect())),
-                ("commands", LVal::List(m.commands.iter().map(|c| LVal::Str(c.name.clone())).collect())),
+                (
+                    "authors",
+                    LVal::List(m.authors.iter().map(|a| LVal::Str(a.clone())).collect()),
+                ),
+                (
+                    "depend",
+                    LVal::List(m.depend.iter().map(|a| LVal::Str(a.clone())).collect()),
+                ),
+                (
+                    "commands",
+                    LVal::List(
+                        m.commands
+                            .iter()
+                            .map(|c| LVal::Str(c.name.clone()))
+                            .collect(),
+                    ),
+                ),
             ]));
             (api.setfield)(state, -2, "plugin\0".as_ptr() as *const c_char);
             (api.setglobal)(state, "server\0".as_ptr() as *const c_char);
@@ -1969,16 +3266,27 @@ impl PluginManager {
                     }
                     t
                 };
-                for (path, global) in [(found.dir.join("src"), "__basalt_src\0"), (found.dir.join("resources"), "__basalt_res\0"), (found.data.clone(), "__basalt_data\0")] {
+                for (path, global) in [
+                    (found.dir.join("src"), "__basalt_src\0"),
+                    (found.dir.join("resources"), "__basalt_res\0"),
+                    (found.data.clone(), "__basalt_data\0"),
+                ] {
                     let text = slash(&path);
                     (api.pushlstring)(state, text.as_ptr() as *const c_char, text.len());
                     (api.setglobal)(state, global.as_ptr() as *const c_char);
                 }
                 (*plugin.ctx).protected = protected;
+                (*plugin.ctx).src = slash(&found.dir.join("src"));
                 (api.pushboolean)(state, protected as c_int);
                 (api.setglobal)(state, "__basalt_protected\0".as_ptr() as *const c_char);
                 plugin.arm(LOAD_BUDGET_MS);
-                let failed = (api.loadbufferx)(state, SANDBOX.as_ptr() as *const c_char, SANDBOX.len(), "=preambule\0".as_ptr() as *const c_char, "t\0".as_ptr() as *const c_char) != 0
+                let failed = (api.loadbufferx)(
+                    state,
+                    sandbox().as_ptr() as *const c_char,
+                    sandbox().len(),
+                    "=preambule\0".as_ptr() as *const c_char,
+                    "t\0".as_ptr() as *const c_char,
+                ) != 0
                     || (api.pcallk)(state, 0, 0, 0, 0, std::ptr::null()) != 0;
                 plugin.disarm();
                 if failed {
@@ -1989,9 +3297,14 @@ impl PluginManager {
                 // 8 = contrôle toutes les N instructions
                 (api.sethook)(state, Some(watchdog), 8, 10_000);
             }
-            let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "chemin invalide")?;
+            let cpath =
+                CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "chemin invalide")?;
             // Mode « t » : du texte Lua seulement, jamais de code compilé
-            let mode = if protected { "t\0".as_ptr() as *const c_char } else { std::ptr::null() };
+            let mode = if protected {
+                "t\0".as_ptr() as *const c_char
+            } else {
+                std::ptr::null()
+            };
             if (api.loadfilex)(state, cpath.as_ptr(), mode) != 0 {
                 return Err(plugin.error_text());
             }
@@ -2043,6 +3356,7 @@ impl PluginManager {
 
     /// Appelle tous les gestionnaires d'un événement et renvoie leurs résultats.
     pub fn dispatch(&mut self, event: &str, args: &[LVal]) -> Vec<LVal> {
+        let _host = HostGuard::enter(self);
         let mut out = Vec::new();
         for p in &self.plugins {
             for f in p.handlers(event) {
@@ -2056,6 +3370,7 @@ impl PluginManager {
     /// chargement des plugins, reçoit l'état laissé par le précédent (JSON) et renvoie l'état
     /// modifié. Renvoie l'état final, ou None si personne n'écoute.
     pub fn fire(&mut self, event: &str, state: &str) -> Option<String> {
+        let _host = HostGuard::enter(self);
         let mut current = state.to_string();
         let mut heard = false;
         for prio in PRIORITIES {
@@ -2083,6 +3398,29 @@ impl PluginManager {
         }
     }
 
+    /// Un événement de plugin, à une priorité : chaque écouteur des plugins qui ne tournent pas
+    /// déjà reçoit l'état laissé par le précédent. Rend l'état final.
+    fn fire_at(&self, key: &str, state: String) -> String {
+        let mut current = state;
+        for p in &self.plugins {
+            if p.busy.get() {
+                continue;
+            }
+            for f in p.handlers(key) {
+                let arg = match crate::json::parse(&current) {
+                    Ok(v) => LVal::from_json(&v),
+                    Err(_) => return current,
+                };
+                if let LVal::Str(next) = p.call(f, &[arg]) {
+                    if next.len() <= 1 << 20 && crate::json::parse(&next).is_ok() {
+                        current = next;
+                    }
+                }
+            }
+        }
+        current
+    }
+
     /// Événements écoutés (sans la priorité), pour ne pas déranger les plugins pour rien.
     pub fn listening(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -2098,6 +3436,7 @@ impl PluginManager {
 
     /// Exécute les minuteries arrivées à échéance.
     pub fn run_timers(&mut self, tick: u64) {
+        let _host = HostGuard::enter(self);
         for p in &self.plugins {
             // Les réponses des bases de données arrivées depuis le dernier tick : leurs
             // coroutines reprennent
@@ -2105,6 +3444,8 @@ impl PluginManager {
             if waiting > 0 && poll != 0 {
                 p.call(poll, &[]);
             }
+            // Les tâches planifiées pendant ce passage comptent à partir de ce tick
+            unsafe { (*p.ctx).tick = tick };
             let timers = unsafe { std::mem::take(&mut (*p.ctx).timers) };
             let mut keep = Vec::new();
             for t in timers {
@@ -2114,7 +3455,11 @@ impl PluginManager {
                 }
                 p.call(t.func, &[]);
                 if t.every > 0 {
-                    keep.push(Timer { at: tick + t.every, every: t.every, func: t.func });
+                    keep.push(Timer {
+                        at: tick + t.every,
+                        every: t.every,
+                        func: t.func,
+                    });
                 } else {
                     unsafe { (p.api.unref)(p.state, REGISTRY, t.func) };
                 }
@@ -2143,11 +3488,14 @@ impl PluginManager {
 
     /// Lance la commande d'un plugin ; `sender` est le joueur, ou None pour la console.
     pub fn run_command_as(&mut self, name: &str, args: &[&str], sender: Option<&str>) -> bool {
+        let _host = HostGuard::enter(self);
         for p in &self.plugins {
             let found = unsafe { (*p.ctx).commands.iter().find(|c| c.0 == name).map(|c| c.2) };
             if let Some(f) = found {
                 let list = LVal::List(args.iter().map(|a| LVal::Str(a.to_string())).collect());
-                let who = sender.map(|s| LVal::Player(s.to_string())).unwrap_or(LVal::Nil);
+                let who = sender
+                    .map(|s| LVal::Player(s.to_string()))
+                    .unwrap_or(LVal::Nil);
                 p.call(f, &[list, who]);
                 return true;
             }
@@ -2178,17 +3526,26 @@ impl PluginManager {
 
     /// Change chaque fois qu'un plugin inscrit une commande ou en refait la fiche.
     pub fn commands_stamp(&self) -> u64 {
-        self.plugins.iter().map(|p| unsafe { (*p.ctx).cmd_stamp }).sum()
+        self.plugins
+            .iter()
+            .map(|p| unsafe { (*p.ctx).cmd_stamp })
+            .sum()
     }
 
     /// Fiches des commandes des plugins : celles des plugin.yml et celles écrites dans le code.
     pub fn command_decls(&self) -> Vec<CommandDecl> {
-        self.plugins.iter().flat_map(|p| unsafe { (*p.ctx).declared.iter().cloned() }).collect()
+        self.plugins
+            .iter()
+            .flat_map(|p| unsafe { (*p.ctx).declared.iter().cloned() })
+            .collect()
     }
 
     /// Permission exigée par une commande de plugin.
     pub fn command_permission(&self, command: &str) -> Option<String> {
-        self.command_decls().into_iter().find(|c| c.name == command).and_then(|c| c.permission)
+        self.command_decls()
+            .into_iter()
+            .find(|c| c.name == command)
+            .and_then(|c| c.permission)
     }
 
     /// Récupère les actions demandées par les plugins depuis le dernier appel.

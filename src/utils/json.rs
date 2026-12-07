@@ -125,7 +125,10 @@ mod writer_tests {
             ("n".into(), Value::Num(3.0)),
             ("x".into(), Value::Num(-0.5)),
             ("ok".into(), Value::Bool(true)),
-            ("list".into(), Value::Arr(vec![Value::Null, Value::Arr(vec![])])),
+            (
+                "list".into(),
+                Value::Arr(vec![Value::Null, Value::Arr(vec![])]),
+            ),
         ]);
         let text = v.to_json();
         assert!(text.contains("\"n\":3,"));
@@ -139,7 +142,10 @@ struct Parser<'a> {
 }
 
 pub fn parse(text: &str) -> Result<Value, &'static str> {
-    let mut p = Parser { s: text.as_bytes(), pos: 0 };
+    let mut p = Parser {
+        s: text.as_bytes(),
+        pos: 0,
+    };
     let v = p.value(0)?;
     p.ws();
     if p.pos != p.s.len() {
@@ -268,7 +274,10 @@ impl<'a> Parser<'a> {
                         b'b' => '\u{8}',
                         b'f' => '\u{c}',
                         b'u' => {
-                            let hex = self.s.get(self.pos..self.pos + 4).ok_or("JSON : \\u invalide")?;
+                            let hex = self
+                                .s
+                                .get(self.pos..self.pos + 4)
+                                .ok_or("JSON : \\u invalide")?;
                             self.pos += 4;
                             let n = std::str::from_utf8(hex)
                                 .ok()
@@ -320,9 +329,11 @@ pub fn base64_encode(data: &[u8], url_safe: bool, pad: bool) -> String {
     } else {
         b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     };
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         out.push(table[(n >> 18) as usize & 63] as char);
         out.push(table[(n >> 12) as usize & 63] as char);
         if c.len() > 1 {
@@ -353,7 +364,13 @@ mod tests {
     #[test]
     fn parses_nested() {
         let v = parse(r#"{"a":[1,2,{"b":"c\né"}],"d":true,"e":null}"#).unwrap();
-        assert_eq!(v.get("a").unwrap().as_arr().unwrap()[2].get("b").unwrap().as_str(), Some("c\né"));
+        assert_eq!(
+            v.get("a").unwrap().as_arr().unwrap()[2]
+                .get("b")
+                .unwrap()
+                .as_str(),
+            Some("c\né")
+        );
         assert_eq!(v.get("d"), Some(&Value::Bool(true)));
     }
 
@@ -369,7 +386,10 @@ mod tests {
         for len in 0..40usize {
             let data: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
             for (url, pad) in [(false, true), (true, false), (false, false)] {
-                assert_eq!(base64_decode(&base64_encode(&data, url, pad)).unwrap(), data);
+                assert_eq!(
+                    base64_decode(&base64_encode(&data, url, pad)).unwrap(),
+                    data
+                );
             }
         }
         assert_eq!(base64_encode(b"hello", false, true), "aGVsbG8=");

@@ -89,12 +89,23 @@ mod tests {
 
     #[test]
     fn modes_are_read_like_the_game_command() {
-        for (text, mode) in [("survival", GameMode::Survival), ("c", GameMode::Creative), ("2", GameMode::Adventure), ("sp", GameMode::Spectator), ("Spectator", GameMode::Spectator)] {
+        for (text, mode) in [
+            ("survival", GameMode::Survival),
+            ("c", GameMode::Creative),
+            ("2", GameMode::Adventure),
+            ("sp", GameMode::Spectator),
+            ("Spectator", GameMode::Spectator),
+        ] {
             assert_eq!(GameMode::parse(text), Some(mode), "{}", text);
         }
         assert_eq!(GameMode::parse("hardcore"), None);
         assert_eq!(GameMode::Spectator.bedrock_id(), 6);
-        for m in [GameMode::Survival, GameMode::Creative, GameMode::Adventure, GameMode::Spectator] {
+        for m in [
+            GameMode::Survival,
+            GameMode::Creative,
+            GameMode::Adventure,
+            GameMode::Spectator,
+        ] {
             assert_eq!(GameMode::from_save_id(m.save_id()), m);
         }
         assert!(!GameMode::Adventure.can_build() && GameMode::Adventure.takes_damage());

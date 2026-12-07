@@ -154,8 +154,8 @@ if [ -d "$SRC/data" ]; then
     rm -rf ./data
     mv ./data.new ./data
 fi
-# Plugins fournis (Archipel…) : leur code suit la version ; leurs données sont dans
-# plugin_data/, jamais touché. Vos propres plugins ne sont pas modifiés.
+# Plugins livrés dans l'archive (aucun par défaut) : leur code suit la version ; leurs
+# données sont dans plugin_data/, jamais touché. Vos propres plugins ne sont pas modifiés.
 mkdir -p plugins
 if [ -d "$SRC/plugins" ]; then
     for d in "$SRC"/plugins/*/; do
@@ -182,6 +182,8 @@ if [ "$OS" = Darwin ] && command -v xattr >/dev/null 2>&1; then
     done
 fi
 [ -d "$SRC/docs" ] && { rm -rf ./docs; cp -r "$SRC/docs" ./docs; }
+# Autocomplétion des plugins dans VS Code (docs/VSCODE.md) : gardé s'il a été modifié
+[ -f "$SRC/.luarc.json" ] && [ ! -f ./.luarc.json ] && cp "$SRC/.luarc.json" ./.luarc.json
 printf '%s\n' "$VERSION" > .version
 
 # Lua 5.4 (pour les plugins) est livré avec le serveur ; à défaut, celui du système sert
@@ -269,43 +271,69 @@ EOF
 fi
 
 # Données du jeu à jour (dépôt BasaltMCBE/bedrock-data, produit automatiquement à chaque
-# version du serveur officiel) : pour chaque protocole, les paquets relevés auprès du serveur
-# officiel, rangés dans data/<protocole>/packets/. BASALT_NO_DATA_UPDATE=1 pour s'en passer.
-DATA_URL="https://raw.githubusercontent.com/BasaltMCBE/bedrock-data/main"
+# version du serveur officiel, stable ou préversion) : pour chaque protocole, les paquets relevés
+# auprès du serveur officiel (data/<protocole>/packets/) et les fichiers de données tirés de ces
+# paquets (data/<protocole>/ : objets, recettes, palette des blocs…, qui remplacent ceux livrés
+# avec Basalt). BASALT_NO_DATA_UPDATE=1 pour s'en passer.
+# (BASALT_DATA_URL : autre adresse, pour les essais)
+DATA_URL="${BASALT_DATA_URL:-https://raw.githubusercontent.com/BasaltMCBE/bedrock-data/main}"
 if [ -d data ] && [ -z "${BASALT_NO_DATA_UPDATE:-}" ]; then
-    INDEX=$(curl -sSfL --proto '=https' "$DATA_URL/index.json" 2>/dev/null || true)
-    PAIRS=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"protocols":{\([^}]*\)}.*/\1/p' | tr ',' '\n' | tr -d '"')
+    INDEX=$(curl -sSfL --proto '=https,file' "$DATA_URL/index.json" 2>/dev/null | tr -d ' \n' || true)
+    PAIRS=$(printf '%s' "$INDEX" | sed -n 's/.*"protocols":{\([^}]*\)}.*/\1/p' | tr ',' '\n' | tr -d '"')
+    PREVIEWS=$(printf '%s' "$INDEX" | sed -n 's/.*"previews":\[\([^]]*\)\].*/\1/p' | tr ',' ' ' | tr -d '"')
     if [ -z "$PAIRS" ]; then
         warn "$(m "Données du jeu à jour introuvables (bedrock-data) : celles livrées avec Basalt sont gardées." "Up-to-date game data not found (bedrock-data): keeping the data shipped with Basalt.")"
     fi
-    LATEST=$(printf '%s' "$INDEX" | tr -d ' \n' | sed -n 's/.*"latest":"\([0-9.]*\)".*/\1/p')
+    LATEST=$(printf '%s' "$INDEX" | sed -n 's/.*"latest":"\([0-9.]*\)".*/\1/p')
     [ -z "$LATEST" ] || say "$(m "Données du jeu : dernière version sur bedrock-data, Minecraft $LATEST." "Game data: latest version on bedrock-data, Minecraft $LATEST.")"
     for PAIR in $PAIRS; do
         PROTO=${PAIR%%:*}; BDSV=${PAIR#*:}
         case "$PROTO$BDSV" in *[!0-9.]*) continue ;; esac
         STAMP="data/$PROTO/bedrock-data.txt"
-        if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ]; then
+        # (la seconde marque : les fichiers de données de cette version ont été pris, ou elle n'en a pas)
+        if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$BDSV" ] && [ "$(cat "data/$PROTO/bedrock-data-files.txt" 2>/dev/null)" = "$BDSV" ]; then
             say "$(m "Données du protocole $PROTO déjà à jour (Minecraft $BDSV)." "Data for protocol $PROTO already up to date (Minecraft $BDSV).")"
             continue
         fi
-        MANIFEST=$(curl -sSfL --proto '=https' "$DATA_URL/versions/$BDSV/manifest.json" 2>/dev/null || true)
-        FILES=$(printf '%s' "$MANIFEST" | tr -d ' \n' | sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '"')
+        MANIFEST=$(curl -sSfL --proto '=https,file' "$DATA_URL/versions/$BDSV/manifest.json" 2>/dev/null | tr -d ' \n' || true)
+        FILES=$(printf '%s' "$MANIFEST" | sed -n 's/.*"files":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '"')
         [ -n "$FILES" ] || FILES="actor_identifiers.bin biome_definitions.bin crafting_data.bin creative_content.bin item_registry.bin trim_data.bin"
-        mkdir -p "$TMP/packets-$PROTO"
+        DFILES=$(printf '%s' "$MANIFEST" | sed -n 's/.*"data_files":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | tr -d '"')
+        mkdir -p "$TMP/packets-$PROTO" "$TMP/files-$PROTO"
         GOT=0
         for F in $FILES; do
             case "$F" in *[!A-Za-z0-9_.-]* | .*) continue ;; esac
-            curl -sSfL --proto '=https' -o "$TMP/packets-$PROTO/$F" "$DATA_URL/versions/$BDSV/packets/$F" && GOT=$((GOT + 1))
+            curl -sSfL --proto '=https,file' -o "$TMP/packets-$PROTO/$F" "$DATA_URL/versions/$BDSV/packets/$F" && GOT=$((GOT + 1))
         done
         if [ "$GOT" -gt 0 ] && [ -f "$TMP/packets-$PROTO/item_registry.bin" ]; then
             mkdir -p "data/$PROTO/packets"
             cp "$TMP/packets-$PROTO"/* "data/$PROTO/packets/"
             printf '%s' "$BDSV" > "$STAMP"
+            # Préversion : ses données ne remplacent pas celles des versions stables
+            case " $PREVIEWS " in
+                *" $PROTO "*) : > "data/$PROTO/preview" ;;
+                *) rm -f "data/$PROTO/preview" ;;
+            esac
+            # Fichiers de données : tous ou aucun (palette des blocs et objets vont ensemble)
+            DGOT=0; DWANT=0
+            if [ -n "$DFILES" ]; then
+                for F in $DFILES block_palette.nbt; do
+                    case "$F" in *[!A-Za-z0-9_.-]* | .*) continue ;; esac
+                    DWANT=$((DWANT + 1))
+                    if [ "$F" = block_palette.nbt ]; then U="$DATA_URL/versions/$BDSV/$F"; else U="$DATA_URL/versions/$BDSV/data/$F"; fi
+                    curl -sSfL --proto '=https,file' -o "$TMP/files-$PROTO/$F" "$U" && DGOT=$((DGOT + 1))
+                done
+            fi
+            if [ "$DWANT" -gt 0 ] && [ "$DGOT" = "$DWANT" ]; then
+                cp "$TMP/files-$PROTO"/* "data/$PROTO/"
+                GOT=$((GOT + DGOT))
+            fi
+            [ "$DWANT" -gt 0 ] && [ "$DGOT" != "$DWANT" ] || printf '%s' "$BDSV" > "data/$PROTO/bedrock-data-files.txt"
             ok "$(m "Données du jeu pour le protocole $PROTO (Minecraft $BDSV) : $GOT fichiers." "Game data for protocol $PROTO (Minecraft $BDSV): $GOT files.")"
         else
             warn "$(m "Données du protocole $PROTO incomplètes sur bedrock-data : celles livrées avec Basalt sont gardées." "Data for protocol $PROTO is incomplete on bedrock-data: keeping the data shipped with Basalt.")"
         fi
-        rm -rf "$TMP/packets-$PROTO"
+        rm -rf "$TMP/packets-$PROTO" "$TMP/files-$PROTO"
     done
 fi
 

@@ -42,7 +42,22 @@ pub(super) struct Holder {
 
 /// Objets dont on veut savoir qui en détient le plus.
 const RARE: [&str; 16] = [
-    "diamond_block", "diamond", "netherite_ingot", "netherite_block", "ancient_debris", "emerald_block", "enchanted_golden_apple", "totem_of_undying", "elytra", "nether_star", "beacon", "dragon_egg", "shulker_box", "gold_block", "iron_block", "trident",
+    "diamond_block",
+    "diamond",
+    "netherite_ingot",
+    "netherite_block",
+    "ancient_debris",
+    "emerald_block",
+    "enchanted_golden_apple",
+    "totem_of_undying",
+    "elytra",
+    "nether_star",
+    "beacon",
+    "dragon_egg",
+    "shulker_box",
+    "gold_block",
+    "iron_block",
+    "trident",
 ];
 
 /// Nombre de lignes gardées dans chaque partie du rapport
@@ -53,8 +68,15 @@ fn short(name: &str) -> &str {
 }
 
 /// Compose le rapport à partir de tout ce qui a été relevé.
-pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabled: &HashSet<String>, seconds: f64) -> Json {
-    let obj = |pairs: Vec<(&str, Json)>| Json::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+pub(super) fn report(
+    holders: &[Holder],
+    max_stack: &dyn Fn(&str) -> u32,
+    disabled: &HashSet<String>,
+    seconds: f64,
+) -> Json {
+    let obj = |pairs: Vec<(&str, Json)>| {
+        Json::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    };
     let num = |n: usize| Json::Num(n as f64);
     let text = |s: &str| Json::Str(s.to_string());
     // Totaux par objet, et qui en a le plus
@@ -74,12 +96,23 @@ pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabl
             if *count > max_stack(item) {
                 impossible += 1;
                 if alerts.len() < TOP {
-                    alerts.push(obj(vec![("kind", text("stack")), ("where", text(&h.label)), ("item", text(short(item))), ("count", num(*count as usize)), ("max", num(max_stack(item) as usize))]));
+                    alerts.push(obj(vec![
+                        ("kind", text("stack")),
+                        ("where", text(&h.label)),
+                        ("item", text(short(item))),
+                        ("count", num(*count as usize)),
+                        ("max", num(max_stack(item) as usize)),
+                    ]));
                 }
             }
         }
         for (item, count) in mine {
-            let t = totals.entry(item).or_insert(Total { all: 0, containers: 0, players: 0, holders: Vec::new() });
+            let t = totals.entry(item).or_insert(Total {
+                all: 0,
+                containers: 0,
+                players: 0,
+                holders: Vec::new(),
+            });
             t.all += count;
             if h.kind == "container" {
                 t.containers += count;
@@ -92,7 +125,11 @@ pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabl
     // Conteneurs jumeaux : même contenu, case pour case, et assez rempli pour que ce ne soit
     // pas un hasard (au moins trois cases différentes et 64 objets)
     let mut twins: HashMap<&[Option<Slot>], Vec<usize>> = HashMap::new();
-    for (index, h) in holders.iter().enumerate().filter(|(_, h)| h.kind == "container") {
+    for (index, h) in holders
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.kind == "container")
+    {
         let filled = h.slots.iter().flatten().count();
         let amount: u64 = h.slots.iter().flatten().map(|s| s.1 as u64).sum();
         let kinds: HashSet<&str> = h.slots.iter().flatten().map(|s| s.0.as_str()).collect();
@@ -104,14 +141,40 @@ pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabl
     groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
     let twin_groups = groups.len();
     for g in groups.into_iter().take(50) {
-        let amount: u64 = holders[g[0]].slots.iter().flatten().map(|s| s.1 as u64).sum();
-        alerts.push(obj(vec![("kind", text("twins")), ("count", num(g.len())), ("items", num(amount as usize)), ("where", Json::Arr(g.iter().take(12).map(|i| text(&holders[*i].label)).collect()))]));
+        let amount: u64 = holders[g[0]]
+            .slots
+            .iter()
+            .flatten()
+            .map(|s| s.1 as u64)
+            .sum();
+        alerts.push(obj(vec![
+            ("kind", text("twins")),
+            ("count", num(g.len())),
+            ("items", num(amount as usize)),
+            (
+                "where",
+                Json::Arr(
+                    g.iter()
+                        .take(12)
+                        .map(|i| text(&holders[*i].label))
+                        .collect(),
+                ),
+            ),
+        ]));
     }
     // Objets désactivés encore présents
-    let mut off: Vec<(&str, u64)> = totals.iter().filter(|(item, _)| disabled.contains(**item)).map(|(item, t)| (*item, t.all)).collect();
+    let mut off: Vec<(&str, u64)> = totals
+        .iter()
+        .filter(|(item, _)| disabled.contains(**item))
+        .map(|(item, t)| (*item, t.all))
+        .collect();
     off.sort();
     for (item, count) in off {
-        alerts.push(obj(vec![("kind", text("disabled")), ("item", text(item)), ("count", num(count as usize))]));
+        alerts.push(obj(vec![
+            ("kind", text("disabled")),
+            ("item", text(item)),
+            ("count", num(count as usize)),
+        ]));
     }
     // Les totaux, du plus abondant au plus rare
     let mut rows: Vec<(&str, &mut Total)> = totals.iter_mut().map(|(k, v)| (*k, v)).collect();
@@ -125,11 +188,33 @@ pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabl
             ("total", num(t.all as usize)),
             ("containers", num(t.containers as usize)),
             ("players", num(t.players as usize)),
-            ("top", Json::Arr(t.holders.iter().take(5).map(|(count, i)| obj(vec![("where", text(&holders[*i].label)), ("count", num(*count as usize))])).collect())),
+            (
+                "top",
+                Json::Arr(
+                    t.holders
+                        .iter()
+                        .take(5)
+                        .map(|(count, i)| {
+                            obj(vec![
+                                ("where", text(&holders[*i].label)),
+                                ("count", num(*count as usize)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ])
     };
-    let rare: Vec<Json> = rows.iter_mut().filter(|(item, _)| RARE.contains(item)).map(|(item, t)| line(item, t)).collect();
-    let all: Vec<Json> = rows.iter_mut().take(TOP).map(|(item, t)| line(item, t)).collect();
+    let rare: Vec<Json> = rows
+        .iter_mut()
+        .filter(|(item, _)| RARE.contains(item))
+        .map(|(item, t)| line(item, t))
+        .collect();
+    let all: Vec<Json> = rows
+        .iter_mut()
+        .take(TOP)
+        .map(|(item, t)| line(item, t))
+        .collect();
     let count_of = |kind: &str| holders.iter().filter(|h| h.kind == kind).count();
     obj(vec![
         ("seconds", Json::Num((seconds * 100.0).round() / 100.0)),
@@ -148,15 +233,24 @@ pub(super) fn report(holders: &[Holder], max_stack: &dyn Fn(&str) -> u32, disabl
 
 /// Les cases d'un inventaire enregistré d'un joueur absent.
 fn saved_slots(player: &crate::player::Player) -> Vec<Option<Slot>> {
-    player.items.iter().filter(|i| i.3 > 0).map(|i| Some((i.2.clone(), i.3 as u32))).collect()
+    player
+        .items
+        .iter()
+        .filter(|i| i.3 > 0)
+        .map(|i| Some((i.2.clone(), i.3 as u32)))
+        .collect()
 }
 
 impl Server {
     /// Lance une analyse. Faux si une autre est déjà en cours.
     pub(super) fn start_scan(&mut self) -> bool {
-        let Some(d) = self.data.clone() else { return false };
+        let Some(d) = self.data.clone() else {
+            return false;
+        };
         {
-            let Ok(mut state) = self.scan.lock() else { return false };
+            let Ok(mut state) = self.scan.lock() else {
+                return false;
+            };
             if state.running {
                 return false;
             }
@@ -164,50 +258,94 @@ impl Server {
         }
         let started = Instant::now();
         let name_of = |id: i16| d.item_by_id(id).map(|def| def.name.clone());
-        let slots_of = |slots: &[inventory::ItemStack]| -> Vec<Option<Slot>> { slots.iter().map(|s| if s.is_empty() { None } else { name_of(s.id).map(|n| (n, s.count as u32)) }).collect() };
+        let slots_of = |slots: &[inventory::ItemStack]| -> Vec<Option<Slot>> {
+            slots
+                .iter()
+                .map(|s| {
+                    if s.is_empty() {
+                        None
+                    } else {
+                        name_of(s.id).map(|n| (n, s.count as u32))
+                    }
+                })
+                .collect()
+        };
         // La copie de ce qui est en mémoire : conteneurs, puis joueurs en jeu
         let mut holders: Vec<Holder> = Vec::new();
         for pos in self.world.tiles.positions() {
-            let Some(inv) = self.world.tiles.get(pos).and_then(|t| t.inventory()) else { continue };
+            let Some(inv) = self.world.tiles.get(pos).and_then(|t| t.inventory()) else {
+                continue;
+            };
             let slots = slots_of(inv.slots());
             if slots.iter().any(|s| s.is_some()) {
-                holders.push(Holder { label: format!("conteneur {} {} {}", pos.0, pos.1, pos.2), kind: "container", slots });
+                holders.push(Holder {
+                    label: format!("conteneur {} {} {}", pos.0, pos.1, pos.2),
+                    kind: "container",
+                    slots,
+                });
             }
         }
         let mut online: HashSet<String> = HashSet::new();
         for c in self.clients.values().filter(|c| c.joined) {
-            let Some(name) = c.name.as_ref() else { continue };
+            let Some(name) = c.name.as_ref() else {
+                continue;
+            };
             online.insert(name.to_lowercase());
             let mut slots = slots_of(&c.inv.main.slots);
             slots.extend(slots_of(&c.inv.armor.slots));
             slots.extend(slots_of(&c.inv.offhand.slots));
-            holders.push(Holder { label: format!("joueur {}", name), kind: "player", slots });
+            holders.push(Holder {
+                label: format!("joueur {}", name),
+                kind: "player",
+                slots,
+            });
         }
-        let (state, root, disabled) = (self.scan.clone(), self.cfg.root.clone(), self.disabled.clone());
-        let spawned = std::thread::Builder::new().name("analyse".into()).spawn(move || {
-            // Les joueurs absents : leurs fichiers, lus ici pour ne pas ralentir le serveur
-            if let Ok(entries) = std::fs::read_dir(root.join("players")) {
-                for entry in entries.filter_map(|e| e.ok()) {
-                    let path = entry.path();
-                    let (Some(stem), Some("dat")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str())) else { continue };
-                    if online.contains(&stem.to_lowercase()) {
-                        continue;
-                    }
-                    if let Ok(Some(player)) = crate::player::Player::load(&root, stem) {
-                        let slots = saved_slots(&player);
-                        if !slots.is_empty() {
-                            holders.push(Holder { label: format!("joueur absent {}", player.name), kind: "offline", slots });
+        let (state, root, disabled) = (
+            self.scan.clone(),
+            self.cfg.root.clone(),
+            self.disabled.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("analyse".into())
+            .spawn(move || {
+                // Les joueurs absents : leurs fichiers, lus ici pour ne pas ralentir le serveur
+                if let Ok(entries) = std::fs::read_dir(root.join("players")) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let path = entry.path();
+                        let (Some(stem), Some("dat")) = (
+                            path.file_stem().and_then(|s| s.to_str()),
+                            path.extension().and_then(|e| e.to_str()),
+                        ) else {
+                            continue;
+                        };
+                        if online.contains(&stem.to_lowercase()) {
+                            continue;
+                        }
+                        if let Ok(Some(player)) = crate::player::Player::load(&root, stem) {
+                            let slots = saved_slots(&player);
+                            if !slots.is_empty() {
+                                holders.push(Holder {
+                                    label: format!("joueur absent {}", player.name),
+                                    kind: "offline",
+                                    slots,
+                                });
+                            }
                         }
                     }
                 }
-            }
-            let max_stack = |item: &str| VanillaItems::get(item).max_stack_size() as u32;
-            let json = report(&holders, &max_stack, &disabled, started.elapsed().as_secs_f64()).to_json();
-            if let Ok(mut s) = state.lock() {
-                s.report = Some(json);
-                s.running = false;
-            }
-        });
+                let max_stack = |item: &str| VanillaItems::get(item).max_stack_size() as u32;
+                let json = report(
+                    &holders,
+                    &max_stack,
+                    &disabled,
+                    started.elapsed().as_secs_f64(),
+                )
+                .to_json();
+                if let Ok(mut s) = state.lock() {
+                    s.report = Some(json);
+                    s.running = false;
+                }
+            });
         if spawned.is_err() {
             if let Ok(mut s) = self.scan.lock() {
                 s.running = false;
@@ -245,35 +383,90 @@ mod tests {
 
     #[test]
     fn the_report_counts_everything_and_points_at_what_is_odd() {
-        let rich = vec![slot("diamond_block", 64), slot("gold_ingot", 32), None, slot("emerald", 10)];
+        let rich = vec![
+            slot("diamond_block", 64),
+            slot("gold_ingot", 32),
+            None,
+            slot("emerald", 10),
+        ];
         let holders = vec![
-            Holder { label: "conteneur 0 64 0".into(), kind: "container", slots: rich.clone() },
-            Holder { label: "conteneur 5 64 0".into(), kind: "container", slots: rich.clone() },
+            Holder {
+                label: "conteneur 0 64 0".into(),
+                kind: "container",
+                slots: rich.clone(),
+            },
+            Holder {
+                label: "conteneur 5 64 0".into(),
+                kind: "container",
+                slots: rich.clone(),
+            },
             // (le même contenu rangé autrement n'est pas un jumeau)
-            Holder { label: "conteneur 9 64 0".into(), kind: "container", slots: vec![slot("gold_ingot", 32), slot("diamond_block", 64), slot("emerald", 10)] },
+            Holder {
+                label: "conteneur 9 64 0".into(),
+                kind: "container",
+                slots: vec![
+                    slot("gold_ingot", 32),
+                    slot("diamond_block", 64),
+                    slot("emerald", 10),
+                ],
+            },
             // (trop peu rempli pour compter comme jumeau)
-            Holder { label: "conteneur 1 1 1".into(), kind: "container", slots: vec![slot("dirt", 3)] },
-            Holder { label: "conteneur 2 2 2".into(), kind: "container", slots: vec![slot("dirt", 3)] },
-            Holder { label: "joueur Alex".into(), kind: "player", slots: vec![slot("diamond_block", 200), slot("tnt", 5)] },
-            Holder { label: "joueur absent zoe".into(), kind: "offline", slots: vec![slot("diamond_block", 1)] },
+            Holder {
+                label: "conteneur 1 1 1".into(),
+                kind: "container",
+                slots: vec![slot("dirt", 3)],
+            },
+            Holder {
+                label: "conteneur 2 2 2".into(),
+                kind: "container",
+                slots: vec![slot("dirt", 3)],
+            },
+            Holder {
+                label: "joueur Alex".into(),
+                kind: "player",
+                slots: vec![slot("diamond_block", 200), slot("tnt", 5)],
+            },
+            Holder {
+                label: "joueur absent zoe".into(),
+                kind: "offline",
+                slots: vec![slot("diamond_block", 1)],
+            },
         ];
         let disabled: HashSet<String> = ["tnt".to_string()].into_iter().collect();
         let r = report(&holders, &|_| 64, &disabled, 0.5);
         let n = |key: &str| r.get(key).and_then(|v| v.as_f64()).unwrap() as u64;
-        assert_eq!((n("containers"), n("players_online"), n("players_offline")), (5, 1, 1));
+        assert_eq!(
+            (n("containers"), n("players_online"), n("players_offline")),
+            (5, 1, 1)
+        );
         assert_eq!((n("impossible_stacks"), n("twin_groups")), (1, 1));
         // 64 × 3 dans les coffres, 200 et 1 chez les joueurs
         let totals = r.get("totals").and_then(|t| t.as_arr()).unwrap();
         let diamonds = &totals[0];
-        assert_eq!(diamonds.get("item").and_then(|v| v.as_str()), Some("diamond_block"));
+        assert_eq!(
+            diamonds.get("item").and_then(|v| v.as_str()),
+            Some("diamond_block")
+        );
         assert_eq!(diamonds.get("total").and_then(|v| v.as_f64()), Some(393.0));
-        assert_eq!((diamonds.get("containers").and_then(|v| v.as_f64()), diamonds.get("players").and_then(|v| v.as_f64())), (Some(192.0), Some(201.0)));
+        assert_eq!(
+            (
+                diamonds.get("containers").and_then(|v| v.as_f64()),
+                diamonds.get("players").and_then(|v| v.as_f64())
+            ),
+            (Some(192.0), Some(201.0))
+        );
         // Celui qui en a le plus est nommé en premier
         let top = diamonds.get("top").and_then(|t| t.as_arr()).unwrap();
-        assert_eq!(top[0].get("where").and_then(|v| v.as_str()), Some("joueur Alex"));
+        assert_eq!(
+            top[0].get("where").and_then(|v| v.as_str()),
+            Some("joueur Alex")
+        );
         // Les alertes : la pile de 200, les deux coffres jumeaux, la TNT désactivée
         let alerts = r.get("alerts").and_then(|a| a.as_arr()).unwrap();
-        let kinds: Vec<&str> = alerts.iter().filter_map(|a| a.get("kind").and_then(|k| k.as_str())).collect();
+        let kinds: Vec<&str> = alerts
+            .iter()
+            .filter_map(|a| a.get("kind").and_then(|k| k.as_str()))
+            .collect();
         assert_eq!(kinds, vec!["stack", "twins", "disabled"]);
         let twins = alerts[1].get("where").and_then(|w| w.as_arr()).unwrap();
         assert_eq!(twins.len(), 2);

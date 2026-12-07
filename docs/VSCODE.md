@@ -33,6 +33,21 @@ répondez **Oui** : sans cela, les extensions restent désactivées.
 C'est tout. Le dossier de Basalt contient déjà un fichier `.luarc.json` qui dit à
 l'extension où se trouve la description de l'API (`docs/vscode/basalt-api.lua`).
 
+Il manque ? (serveur installé avant la version qui le livre, ou fichier effacé) Créez à la
+racine du serveur, à côté de `server.properties`, un fichier nommé **`.luarc.json`** (avec le
+point devant) qui contient :
+
+```json
+{
+  "runtime.version": "Lua 5.4",
+  "workspace.library": ["docs/vscode/basalt-api.lua"],
+  "workspace.checkThirdParty": false,
+  "diagnostics.globals": ["server", "GameMode", "EventPriority", "TextFormat", "PlayerInteractEvent", "EntityDamageEvent"]
+}
+```
+
+puis rechargez VS Code (`Ctrl+Maj+P`, « Developer: Reload Window »).
+
 ## 4. Vérifier que ça marche
 
 Créez un plugin `plugins/Essai/` (sa fiche `plugin.yml` et `src/main.lua`, voir

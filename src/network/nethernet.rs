@@ -33,8 +33,8 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::framing::{self, Reassembler};
 use crate::identity::ServerIdentity;
-use crate::transport::{NetEvent, MAX_PACKET_GAME, MAX_PACKET_LOGIN};
 use crate::signaling::{sdp_fingerprints, sdp_insert_identity};
+use crate::transport::{NetEvent, MAX_PACKET_GAME, MAX_PACKET_LOGIN};
 
 /// Canal qui transporte les paquets du jeu.
 const RELIABLE_CHANNEL: &str = "ReliableDataChannel";
@@ -70,7 +70,12 @@ struct Prepared {
 }
 
 /// Prépare une session : la partie coûteuse de l'acceptation d'un joueur.
-fn prepare(identity: &ServerIdentity, port: u16, public_ip: Option<IpAddr>, job: &Job) -> Result<Ready, (u16, &'static str)> {
+fn prepare(
+    identity: &ServerIdentity,
+    port: u16,
+    public_ip: Option<IpAddr>,
+    job: &Job,
+) -> Result<Ready, (u16, &'static str)> {
     let mut rtc = Rtc::builder().build(Instant::now());
     // Candidats : l'adresse par laquelle le joueur a joint le serveur, plus celle que le
     // système utiliserait pour joindre chacune des adresses annoncées par le joueur
@@ -97,7 +102,10 @@ fn prepare(identity: &ServerIdentity, port: u16, public_ip: Option<IpAddr>, job:
         return Err((503, "no usable address"));
     }
     let offer = SdpOffer::from_sdp_string(&job.offer).map_err(|_| (400, "invalid SDP offer"))?;
-    let answer = rtc.sdp_api().accept_offer(offer).map_err(|_| (400, "SDP offer rejected"))?;
+    let answer = rtc
+        .sdp_api()
+        .accept_offer(offer)
+        .map_err(|_| (400, "SDP offer rejected"))?;
     let sdp = answer.to_sdp_string();
     // Le jeu refuse toute réponse qui ne porte pas l'identité signée du serveur.
     let fingerprints = sdp_fingerprints(&sdp);
@@ -109,26 +117,39 @@ fn prepare(identity: &ServerIdentity, port: u16, public_ip: Option<IpAddr>, job:
 }
 
 /// Lance les fils de préparation. Ils s'arrêtent d'eux-mêmes quand le transport est fermé.
-fn start_preparers(identity: Arc<ServerIdentity>, port: u16, public_ip: Option<IpAddr>) -> (Sender<Job>, Receiver<Prepared>) {
+fn start_preparers(
+    identity: Arc<ServerIdentity>,
+    port: u16,
+    public_ip: Option<IpAddr>,
+) -> (Sender<Job>, Receiver<Prepared>) {
     let (job_tx, job_rx) = channel::<Job>();
     let (done_tx, done_rx) = channel::<Prepared>();
     let job_rx = Arc::new(Mutex::new(job_rx));
     for n in 0..PREPARE_THREADS {
         let (jobs, done, identity) = (job_rx.clone(), done_tx.clone(), identity.clone());
-        let _ = std::thread::Builder::new().name(format!("nethernet-preparation-{}", n)).spawn(move || loop {
-            let next = match jobs.lock() {
-                Ok(queue) => queue.recv(),
-                Err(_) => break,
-            };
-            let job = match next {
-                Ok(job) => job,
-                Err(_) => break,
-            };
-            let result = prepare(&identity, port, public_ip, &job);
-            if done.send(Prepared { key: job.key, cpk: job.cpk, result }).is_err() {
-                break;
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name(format!("nethernet-preparation-{}", n))
+            .spawn(move || loop {
+                let next = match jobs.lock() {
+                    Ok(queue) => queue.recv(),
+                    Err(_) => break,
+                };
+                let job = match next {
+                    Ok(job) => job,
+                    Err(_) => break,
+                };
+                let result = prepare(&identity, port, public_ip, &job);
+                if done
+                    .send(Prepared {
+                        key: job.key,
+                        cpk: job.cpk,
+                        result,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            });
     }
     (job_tx, done_rx)
 }
@@ -190,7 +211,11 @@ pub struct NetherNet {
 
 /// Adresse locale que le système utiliserait pour joindre `remote` (aucun paquet n'est émis).
 fn route_local_ip(remote: SocketAddr) -> Option<IpAddr> {
-    let bind = if remote.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let bind = if remote.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
     let probe = UdpSocket::bind(bind).ok()?;
     probe.connect(remote).ok()?;
     let ip = probe.local_addr().ok()?.ip();
@@ -219,7 +244,14 @@ fn sdp_candidates(sdp: &str) -> Vec<SocketAddr> {
 
 impl Peer {
     /// Nouvelle connexion WebRTC, en attente de son canal de données.
-    fn new(key: SocketAddr, rtc: Rtc, locals: Vec<SocketAddr>, cpk: Option<String>, debug: bool, now: Instant) -> Peer {
+    fn new(
+        key: SocketAddr,
+        rtc: Rtc,
+        locals: Vec<SocketAddr>,
+        cpk: Option<String>,
+        debug: bool,
+        now: Instant,
+    ) -> Peer {
         Peer {
             key,
             rtc,
@@ -279,7 +311,7 @@ impl Peer {
             }
             if !outcome.starts_with("Ok") {
                 if self.debug {
-                    info!("[nethernet] {} : écriture refusée ({})", self.key, outcome);
+                    debug!("[nethernet] {} : écriture refusée ({})", self.key, outcome);
                 }
                 self.dead = Some(Some("écriture impossible sur la liaison WebRTC"));
                 return;
@@ -306,11 +338,20 @@ impl Peer {
                     let _t = crate::timings::scope("NetherNet — envoi d'un datagramme (système)");
                     self.sent += 1;
                     if self.debug && self.sent <= 3 {
-                        info!("[nethernet] {} : envoi n°{} vers {} ({} octets)", self.key, self.sent, t.destination, t.contents.len());
+                        debug!(
+                            "[nethernet] {} : envoi n°{} vers {} ({} octets)",
+                            self.key,
+                            self.sent,
+                            t.destination,
+                            t.contents.len()
+                        );
                     }
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
                         if self.debug && self.sent <= 20 {
-                            info!("[nethernet] {} : envoi vers {} impossible ({})", self.key, t.destination, e);
+                            debug!(
+                                "[nethernet] {} : envoi vers {} impossible ({})",
+                                self.key, t.destination, e
+                            );
                         }
                     }
                 }
@@ -330,7 +371,7 @@ impl Peer {
         match event {
             Event::ChannelOpen(id, label) => {
                 if self.debug {
-                    info!("[nethernet] {} : canal « {} » ouvert", self.key, label);
+                    debug!("[nethernet] {} : canal « {} » ouvert", self.key, label);
                 }
                 if label == RELIABLE_CHANNEL {
                     self.reliable = Some(id);
@@ -358,7 +399,11 @@ impl Peer {
             }
             Event::ChannelClose(id) => {
                 if self.debug {
-                    info!("[nethernet] {} : canal fermé par le jeu (fiable : {})", self.key, Some(id) == self.reliable);
+                    debug!(
+                        "[nethernet] {} : canal fermé par le jeu (fiable : {})",
+                        self.key,
+                        Some(id) == self.reliable
+                    );
                 }
                 if Some(id) == self.reliable {
                     self.dead = Some(None);
@@ -366,7 +411,7 @@ impl Peer {
             }
             Event::IceConnectionStateChange(state) => {
                 if self.debug {
-                    info!("[nethernet] {} : état ICE {:?}", self.key, state);
+                    debug!("[nethernet] {} : état ICE {:?}", self.key, state);
                 }
                 if state == IceConnectionState::Disconnected {
                     // (pas un départ volontaire : plus aucune réponse aux vérifications de la liaison)
@@ -375,7 +420,10 @@ impl Peer {
             }
             Event::Connected => {
                 if self.debug {
-                    info!("[nethernet] {} : liaison chiffrée établie (ICE + DTLS)", self.key);
+                    debug!(
+                        "[nethernet] {} : liaison chiffrée établie (ICE + DTLS)",
+                        self.key
+                    );
                 }
             }
             _ => {}
@@ -387,8 +435,15 @@ impl NetherNet {
     pub const AVAILABLE: bool = true;
 
     /// Ouvre le socket UDP de la liaison WebRTC et charge la clé du serveur.
-    pub fn bind(ip: &str, port: u16, public_ip: &str, domain: &str, cpk_as_jwk: bool) -> Result<NetherNet, String> {
-        let socket = UdpSocket::bind(format!("{}:{}", ip, port)).map_err(|e| format!("port UDP {} : {}", port, e))?;
+    pub fn bind(
+        ip: &str,
+        port: u16,
+        public_ip: &str,
+        domain: &str,
+        cpk_as_jwk: bool,
+    ) -> Result<NetherNet, String> {
+        let socket = UdpSocket::bind(format!("{}:{}", ip, port))
+            .map_err(|e| format!("port UDP {} : {}", port, e))?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         // (tous les joueurs arrivent sur cette prise : voir network::sockbuf)
         if !crate::network::sockbuf::enlarge(&socket, 16 << 20) {
@@ -397,9 +452,16 @@ impl NetherNet {
         let port = socket.local_addr().map(|a| a.port()).unwrap_or(port);
         let public_ip = match public_ip.trim() {
             "" => None,
-            text => Some(text.parse::<IpAddr>().map_err(|_| format!("public-ip (basalt.yml) invalide : {}", text))?),
+            text => Some(
+                text.parse::<IpAddr>()
+                    .map_err(|_| format!("public-ip (basalt.yml) invalide : {}", text))?,
+            ),
         };
-        let identity = Arc::new(ServerIdentity::load_or_generate(Path::new("server-identity.key"), domain, cpk_as_jwk)?);
+        let identity = Arc::new(ServerIdentity::load_or_generate(
+            Path::new("server-identity.key"),
+            domain,
+            cpk_as_jwk,
+        )?);
         let (jobs, prepared) = start_preparers(identity.clone(), port, public_ip);
         Ok(NetherNet {
             socket,
@@ -420,7 +482,10 @@ impl NetherNet {
     /// Une instance sœur : même port (le socket est partagé), même clé, ses propres sessions.
     /// Sert à répartir les liaisons sur plusieurs fils.
     pub fn sibling(&self) -> Result<NetherNet, String> {
-        let socket = self.socket.try_clone().map_err(|e| format!("partage du port UDP : {}", e))?;
+        let socket = self
+            .socket
+            .try_clone()
+            .map_err(|e| format!("partage du port UDP : {}", e))?;
         let (jobs, prepared) = start_preparers(self.identity.clone(), self.port, self.public_ip);
         Ok(NetherNet {
             socket,
@@ -441,11 +506,16 @@ impl NetherNet {
     /// Les datagrammes seront remis par `feed` : `poll` ne lit plus le socket. Renvoie une
     /// copie du socket pour le fil qui lira à sa place, en lecture bloquante (50 ms au plus).
     pub fn external_reads(&mut self) -> Result<UdpSocket, String> {
-        let reader = self.socket.try_clone().map_err(|e| format!("partage du port UDP : {}", e))?;
+        let reader = self
+            .socket
+            .try_clone()
+            .map_err(|e| format!("partage du port UDP : {}", e))?;
         // (le mode du socket est commun à toutes ses copies : les envois deviennent
         // bloquants eux aussi, ce qui en UDP ne dure que le temps de vider le tampon)
         reader.set_nonblocking(false).map_err(|e| e.to_string())?;
-        reader.set_read_timeout(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
+        reader
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .map_err(|e| e.to_string())?;
         self.reads = false;
         Ok(reader)
     }
@@ -481,16 +551,37 @@ impl NetherNet {
     pub fn health(&self) -> (usize, usize, usize, u128, usize, usize) {
         let now = Instant::now();
         let waiting = self.peers.values().filter(|p| !p.announced).count();
-        let oldest = self.preparing.values().map(|at| now.duration_since(*at).as_millis()).max().unwrap_or(0);
+        let oldest = self
+            .preparing
+            .values()
+            .map(|at| now.duration_since(*at).as_millis())
+            .max()
+            .unwrap_or(0);
         let queued: usize = self.peers.values().map(|p| p.outbound_bytes).sum();
-        let worst = self.peers.values().map(|p| p.outbound_bytes).max().unwrap_or(0);
-        (self.peers.len(), waiting, self.preparing.len(), oldest, queued, worst)
+        let worst = self
+            .peers
+            .values()
+            .map(|p| p.outbound_bytes)
+            .max()
+            .unwrap_or(0);
+        (
+            self.peers.len(),
+            waiting,
+            self.preparing.len(),
+            oldest,
+            queued,
+            worst,
+        )
     }
 
     /// Sessions dont la file d'envoi dépasse `floor` octets, avec la taille de cette file :
     /// celles dont le jeu ne suit plus (voir `NetherNetHandle::slow_sessions`).
     pub fn backlogs(&self, floor: usize) -> Vec<(SocketAddr, usize)> {
-        self.peers.iter().filter(|(_, p)| p.outbound_bytes > floor).map(|(k, p)| (*k, p.outbound_bytes)).collect()
+        self.peers
+            .iter()
+            .filter(|(_, p)| p.outbound_bytes > floor)
+            .map(|(k, p)| (*k, p.outbound_bytes))
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -524,7 +615,13 @@ impl NetherNet {
             Some(j) => j,
             None => return Err((503, "server busy")),
         };
-        let job = Job { key, local_ip, offer: offer.to_string(), cpk, now_unix };
+        let job = Job {
+            key,
+            local_ip,
+            offer: offer.to_string(),
+            cpk,
+            now_unix,
+        };
         if jobs.send(job).is_err() {
             return Err((503, "server busy"));
         }
@@ -548,15 +645,26 @@ impl NetherNet {
             match done.result {
                 Ok((rtc, locals, answer)) => {
                     if self.debug {
-                        info!("[nethernet] {} : réponse envoyée, candidats {:?}", done.key, locals);
+                        debug!(
+                            "[nethernet] {} : réponse envoyée, candidats {:?}",
+                            done.key, locals
+                        );
                     }
-                    self.peers.insert(done.key, Peer::new(done.key, rtc, locals, done.cpk, self.debug, now));
+                    self.peers.insert(
+                        done.key,
+                        Peer::new(done.key, rtc, locals, done.cpk, self.debug, now),
+                    );
                     out.push((done.key, Ok(answer)));
                 }
                 Err(why) => out.push((done.key, Err(why))),
             }
         }
-        let late: Vec<SocketAddr> = self.preparing.iter().filter(|(_, at)| now.duration_since(**at) > PREPARE_TIMEOUT).map(|(k, _)| *k).collect();
+        let late: Vec<SocketAddr> = self
+            .preparing
+            .iter()
+            .filter(|(_, at)| now.duration_since(**at) > PREPARE_TIMEOUT)
+            .map(|(k, _)| *k)
+            .collect();
         for key in late {
             self.preparing.remove(&key);
             out.push((key, Err((503, "server busy"))));
@@ -576,7 +684,9 @@ impl NetherNet {
                     self.on_datagram(&buf[..n], source, now, events);
                 }
                 Ok(_) => {}
-                Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => break,
+                Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                    break
+                }
                 Err(_) => {}
             }
         }
@@ -594,7 +704,7 @@ impl NetherNet {
             }
             if peer.debug && now.duration_since(peer.stats_at) >= Duration::from_secs(5) {
                 peer.stats_at = now;
-                info!(
+                debug!(
                     "[nethernet] {} : datagrammes reçus {} / envoyés {}, messages reçus {} / envoyés {}, en attente {} ({} octets), écritures refusées {}, réassemblage en cours {} octets",
                     peer.key,
                     peer.received,
@@ -612,7 +722,7 @@ impl NetherNet {
             }
             if peer.close_at.map(|t| now >= t).unwrap_or(false) || !peer.rtc.is_alive() {
                 if peer.debug && peer.dead.is_none() {
-                    info!(
+                    debug!(
                         "[nethernet] {} : fin de session (fermeture demandée par le serveur : {}, liaison encore active : {})",
                         peer.key,
                         peer.close_at.is_some(),
@@ -627,7 +737,13 @@ impl NetherNet {
     }
 
     /// Datagramme UDP reçu : rattaché à sa connexion par l'adresse, ou reconnu par STUN.
-    fn on_datagram(&mut self, data: &[u8], source: SocketAddr, now: Instant, events: &mut Vec<NetEvent>) {
+    fn on_datagram(
+        &mut self,
+        data: &[u8],
+        source: SocketAddr,
+        now: Instant,
+        events: &mut Vec<NetEvent>,
+    ) {
         // Session déjà associée à cette adresse, sinon celle qui reconnaît le paquet (STUN)
         let key = match self.by_remote.get(&source) {
             Some(k) => Some(*k),
@@ -639,13 +755,24 @@ impl NetherNet {
                             Ok(c) => c,
                             Err(_) => {
                                 if self.debug {
-                                    info!("[nethernet] datagramme inconnu de {} ({} octets), ignoré", source, data.len());
+                                    debug!(
+                                        "[nethernet] datagramme inconnu de {} ({} octets), ignoré",
+                                        source,
+                                        data.len()
+                                    );
                                 }
                                 return;
                             }
                         };
-                        let probe =
-                            Input::Receive(now, Receive { proto: Protocol::Udp, source, destination: *local, contents });
+                        let probe = Input::Receive(
+                            now,
+                            Receive {
+                                proto: Protocol::Udp,
+                                source,
+                                destination: *local,
+                                contents,
+                            },
+                        );
                         if peer.rtc.accepts(&probe) {
                             found = Some(*k);
                             break 'search;
@@ -653,7 +780,7 @@ impl NetherNet {
                     }
                 }
                 if found.is_none() && self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] datagramme de {} ({} octets, type 0x{:02x}) sans session correspondante",
                         source,
                         data.len(),
@@ -678,7 +805,13 @@ impl NetherNet {
         };
         peer.received += 1;
         if peer.debug && peer.received <= 3 {
-            info!("[nethernet] {} : datagramme n°{} reçu de {} ({} octets)", peer.key, peer.received, source, data.len());
+            debug!(
+                "[nethernet] {} : datagramme n°{} reçu de {} ({} octets)",
+                peer.key,
+                peer.received,
+                source,
+                data.len()
+            );
         }
         let destination = match peer.route {
             Some((from, local)) if from == source => local,
@@ -688,9 +821,18 @@ impl NetherNet {
                 local
             }
         };
-        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents });
+        let input = Input::Receive(
+            now,
+            Receive {
+                proto: Protocol::Udp,
+                source,
+                destination,
+                contents,
+            },
+        );
         {
-            let _t = crate::timings::scope("NetherNet — datagramme reçu (déchiffrement, négociation)");
+            let _t =
+                crate::timings::scope("NetherNet — datagramme reçu (déchiffrement, négociation)");
             if peer.rtc.handle_input(input).is_err() {
                 peer.dead = Some(Some("datagramme WebRTC invalide"));
                 return;
@@ -718,7 +860,12 @@ impl NetherNet {
 
     /// Retire les sessions terminées et prévient la couche de jeu.
     fn reap(&mut self, events: &mut Vec<NetEvent>) {
-        let gone: Vec<SocketAddr> = self.peers.iter().filter(|(_, p)| p.dead.is_some()).map(|(k, _)| *k).collect();
+        let gone: Vec<SocketAddr> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.dead.is_some())
+            .map(|(k, _)| *k)
+            .collect();
         if gone.is_empty() {
             return;
         }
@@ -732,7 +879,7 @@ impl NetherNet {
                 } else if let Some(why) = reason {
                     warn!("{} : connexion NetherNet fermée ({})", key, why);
                 } else if self.debug {
-                    info!(
+                    debug!(
                         "[nethernet] {} : négociation abandonnée ({} datagrammes reçus, {} envoyés)",
                         key, peer.received, peer.sent
                     );
@@ -750,7 +897,10 @@ impl NetherNet {
 
     /// Sessions en cours et la clé publique prouvée par chaque joueur.
     pub fn peer_list(&self) -> Vec<(SocketAddr, Option<String>)> {
-        self.peers.iter().map(|(k, p)| (*k, p.cpk.clone())).collect()
+        self.peers
+            .iter()
+            .map(|(k, p)| (*k, p.cpk.clone()))
+            .collect()
     }
 
     /// Clé publique que le joueur a prouvée dans son offre, si elle a été vérifiée.

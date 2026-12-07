@@ -110,15 +110,19 @@ function server.date(format, time)
 end
 
 -- Fonctions brutes du serveur, gardées ici et retirées de `server` : les plugins passent par
--- les objets joueur et les minuteries en secondes définis plus bas.
+-- les objets joueur et le planificateur (getScheduler) définis plus bas.
 local raw_players, raw_kick, raw_after, raw_every = server._players, server._kick, server._after, server._every
 server._players, server._kick, server._after, server._every = nil, nil, nil, nil
+local raw_async, raw_async_take, raw_async_size = server._async, server._asynctake, server._asyncsize
+server._async, server._asynctake, server._asyncsize = nil, nil, nil
 
 -- Anciennes fonctions retirées : un plugin qui les appelle reçoit une erreur qui dit quoi
 -- utiliser à la place, au lieu de « attempt to call a nil value ».
 local REMOVED = {
-  every = "server.everySeconds(secondes, fonction)",
-  after = "server.afterSeconds(secondes, fonction)",
+  every = "server.getScheduler():scheduleRepeatingTask(fonction, ticks)",
+  after = "server.getScheduler():scheduleDelayedTask(fonction, ticks)",
+  everySeconds = "server.getScheduler():scheduleRepeatingTask(fonction, ticks) (20 ticks par seconde)",
+  afterSeconds = "server.getScheduler():scheduleDelayedTask(fonction, ticks) (20 ticks par seconde)",
   players = "server.getOnlinePlayers()",
   kick = "server.getPlayer(pseudo):kick(raison)",
   position = "server.getPlayer(pseudo):getPosition()",
@@ -174,6 +178,146 @@ end
 -- Enregistre et ferme un monde ; ses joueurs passent dans le monde principal
 function server.worlds.unload(name)
   modify("world", "unload", world_name(name, "server.worlds.unload(nom)"), "")
+end
+-- Copie un monde modèle (fermé de préférence) vers un autre, qui doit être fermé : ce qui s'y
+-- trouvait est remplacé. La copie se fait en arrière-plan ; server.worlds.load(cible) l'attend.
+function server.worlds.copy(source, target)
+  world_name(source, "server.worlds.copy(modèle, copie)")
+  world_name(target, "server.worlds.copy(modèle, copie)")
+  modify("world", "copy", source, target)
+end
+-- Remet un monde à neuf depuis un modèle : fermé s'il est ouvert (ses joueurs passent dans le
+-- monde principal), remplacé par une copie du modèle, puis rouvert (WorldLoadEvent à la fin)
+function server.worlds.reset(name, template)
+  world_name(name, "server.worlds.reset(monde, modèle)")
+  world_name(template, "server.worlds.reset(monde, modèle)")
+  modify("world", "reset", name, template)
+end
+-- Supprime le dossier d'un monde fermé
+function server.worlds.delete(name)
+  modify("world", "delete", world_name(name, "server.worlds.delete(nom)"), "")
+end
+-- Bannissements (voir docs/PLUGINS.md, « Bannissements »). Une durée en secondes, ou rien
+-- pour un bannissement définitif ; la cible d'addIp est une adresse ou le pseudo d'un joueur en jeu.
+local raw_bans = server._bans
+server._bans = nil
+local function ban_text(v, what)
+  if type(v) ~= "string" or v == "" or #v > 64 or v:find("[|%c]") then
+    error("server.bans : " .. what .. " invalide", 3)
+  end
+  return v
+end
+local function ban_extra(reason, seconds)
+  if reason ~= nil and type(reason) ~= "string" then error("server.bans : la raison est un texte", 3) end
+  if seconds ~= nil and (type(seconds) ~= "number" or seconds < 1) then
+    error("server.bans : la durée est un nombre de secondes (rien : définitif)", 3)
+  end
+  local r = tostring(reason or ""):gsub("[|%c]", " ")
+  return tostring(seconds and math.floor(seconds) or 0) .. "|" .. r:sub(1, 200)
+end
+local function ban_entry(target, ip)
+  target = tostring(target):lower()
+  local now = server.time()
+  for _, b in ipairs(raw_bans()) do
+    if b.ip == ip and b.target == target and (b.expires < 0 or b.expires > now) then
+      return { target = b.target, reason = b.reason, by = b.by, expires = b.expires >= 0 and b.expires or nil }
+    end
+  end
+  return nil
+end
+server.bans = {}
+function server.bans.add(name, reason, seconds) modify("ban", "add", ban_text(name, "pseudo"), ban_extra(reason, seconds)) end
+function server.bans.addIp(target, reason, seconds) modify("ban", "add-ip", ban_text(target, "adresse"), ban_extra(reason, seconds)) end
+function server.bans.remove(name) modify("ban", "remove", ban_text(name, "pseudo"), "") end
+function server.bans.removeIp(ip) modify("ban", "remove-ip", ban_text(ip, "adresse"), "") end
+-- Le bannissement en cours ({ target, reason, by, expires }), ou nil
+function server.bans.get(name) return ban_entry(name, false) end
+function server.bans.getIp(ip) return ban_entry(ip, true) end
+function server.bans.isBanned(name) return ban_entry(name, false) ~= nil end
+function server.bans.isIpBanned(ip) return ban_entry(ip, true) ~= nil end
+-- Tous les bannissements en cours : { target, ip, reason, by, expires }
+function server.bans.list()
+  local out, now = {}, server.time()
+  for _, b in ipairs(raw_bans()) do
+    if b.expires < 0 or b.expires > now then
+      out[#out + 1] = { target = b.target, ip = b.ip, reason = b.reason, by = b.by, expires = b.expires >= 0 and b.expires or nil }
+    end
+  end
+  return out
+end
+-- Groupes de permissions (voir docs/PLUGINS.md, « Groupes de permissions ») : rangés dans
+-- permissions.yml ; un changement est visible au tick suivant.
+do
+local raw_groups = server._groups
+server._groups = nil
+local function group_name(v)
+  if type(v) ~= "string" or not v:lower():match("^[a-z0-9_%-]+$") or #v > 32 then
+    error("server.permissions : nom de groupe invalide (minuscules, chiffres, _ et -)", 3)
+  end
+  return v:lower()
+end
+local function perm_node(v)
+  if type(v) ~= "string" or v == "" or #v > 64 or not v:lower():match("^[a-z0-9_%.%-%*]+$") then
+    error("server.permissions : permission invalide", 3)
+  end
+  return v:lower()
+end
+local function group_table(g)
+  local perms = {}
+  for _, p in ipairs(g.permissions) do perms[p.node] = p.value end
+  return { name = g.name, permissions = perms, inherits = g.inherits, members = g.members, default = g.default }
+end
+server.permissions = {}
+-- Tous les groupes : { name, permissions = { [permission] = true|false }, inherits, members, default }
+function server.permissions.groups()
+  local out = {}
+  for _, g in ipairs(raw_groups()) do out[#out + 1] = group_table(g) end
+  return out
+end
+function server.permissions.getGroup(name)
+  name = group_name(name)
+  for _, g in ipairs(raw_groups()) do
+    if g.name == name then return group_table(g) end
+  end
+  return nil
+end
+function server.permissions.createGroup(name) modify("perm", "create", group_name(name), "") end
+function server.permissions.deleteGroup(name) modify("perm", "delete", group_name(name), "") end
+-- true : accordée ; false : retirée ; nil : le groupe n'en dit plus rien
+function server.permissions.setGroupPermission(name, node, value)
+  local v = value == nil and "default" or (value == true and "true" or "false")
+  modify("perm", "set", group_name(name), perm_node(node) .. "|" .. v)
+end
+function server.permissions.addInherit(name, parent) modify("perm", "inherit", group_name(name), group_name(parent)) end
+function server.permissions.removeInherit(name, parent) modify("perm", "uninherit", group_name(name), group_name(parent)) end
+-- Groupe de tous les joueurs (nil : aucun)
+function server.permissions.setDefaultGroup(name)
+  if name == nil then modify("perm", "nodefault", "", "") else modify("perm", "default", group_name(name), "") end
+end
+local function player_name(p)
+  local n = type(p) == "table" and p.name or p
+  if type(n) ~= "string" or n == "" or #n > 32 or n:find("[|%c]") then
+    error("server.permissions : pseudo invalide", 3)
+  end
+  return n
+end
+function server.permissions.addMember(name, player) modify("perm", "add", group_name(name), player_name(player)) end
+function server.permissions.removeMember(name, player) modify("perm", "remove", group_name(name), player_name(player)) end
+-- Groupes d'un joueur (en jeu ou non), le groupe de tous en premier
+function server.permissions.groupsOf(player)
+  local key, out = player_name(player):lower(), {}
+  for _, g in ipairs(raw_groups()) do
+    if g.default then table.insert(out, 1, g.name) end
+  end
+  for _, g in ipairs(raw_groups()) do
+    if not g.default then
+      for _, m in ipairs(g.members) do
+        if m == key then out[#out + 1] = g.name break end
+      end
+    end
+  end
+  return out
+end
 end
 local ITEM_KEYS = { food = "number", saturation = "number", leftover = "string", durability = "number", attackDamage = "number" }
 local BLOCK_KEYS = { drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean" }
@@ -290,7 +434,7 @@ local NEW_ENTITY_KEYS = {
   looks = "string", ownModel = "boolean", name = "string", nameVisible = "boolean", health = "number", speed = "number", scale = "number",
   width = "number", height = "number", hostile = "boolean", attackDamage = "number", sight = "number",
   potion = "string", projectile = "string", projectileDamage = "number", shootInterval = "number", shootRange = "number", explosion = "number",
-  xp = "number", xpMax = "number", drops = "table", _drops = "string",
+  xp = "number", xpMax = "number", drops = "table", _drops = "string", _spawn = "string", _think = "boolean",
 }
 local create_entity = creator("new-entity", NEW_ENTITY_KEYS, "server.entities.create(\"monserveur:vache_doree\", { looks = \"minecraft:cow\", health = 30 })")
 server.entities = {}
@@ -429,11 +573,27 @@ function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
 function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
+-- boules de feu de BedWars, recul sur mesure
+function Player:setMotion(x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+    error("joueur:setMotion(x, y, z) : trois nombres attendus", 2)
+  end
+  pdo(self.name, "motion", "", x, y, z)
+end
+-- Le pousse dans la direction de son regard (force en blocs par tick, hauteur en plus)
+function Player:launch(force, height)
+  local yaw, pitch = math.rad(self:getYaw()), math.rad(self:getPitch())
+  local f = tonumber(force) or 1
+  self:setMotion(-math.sin(yaw) * math.cos(pitch) * f, -math.sin(pitch) * f + (tonumber(height) or 0), math.cos(yaw) * math.cos(pitch) * f)
+end
 -- Date de première connexion, en secondes comme server.time().
 function Player:getFirstPlayed() return pget(self.name, "first_played") end
 -- Actions sur le joueur, exécutées par le serveur quand l'appel du plugin se termine.
 function Player:sendMessage(text) pdo(self.name, "message", tostring(text)) end
 function Player:kick(reason) kick(self.name, reason) end
+-- Bannit le joueur (durée en secondes, rien : définitif) ; il est expulsé aussitôt
+function Player:ban(reason, seconds) server.bans.add(self.name, reason, seconds) end
 function Player:save() pdo(self.name, "save") end
 -- Nom et description d'un objet donné : « objet<TAB>nom<TAB>lignes » (lignes séparées par 0x1F)
 local function labelled(item, options, usage)
@@ -465,16 +625,67 @@ function Player:give(item, count, options) pdo(self.name, "give", labelled(tostr
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
+-- Options d'une particule : ses variables Molang (variable.<nom> dans le fichier de la
+-- particule) et ce qu'elle suit. Rend (JSON des variables, joueur suivi, créature suivie).
+--   { color = "#ff4040", size = 0.3, speed = { 0, 1, 0 }, follow = joueur }
+-- Un nombre : float ; « #rrggbb » ou « #rrggbbaa », ou { r = 1, g = 0, b = 0, a = 1 } :
+-- couleur (.r .g .b .a de 0 à 1) ; { x, y, z } ou { x = …, y = …, z = … } : vecteur.
+local function particle_options(options, usage)
+  if options == nil then return "", "", 0 end
+  if type(options) ~= "table" then error(usage .. " : options en table", 3) end
+  local f = function(v) return string.format("%.6g", tonumber(v) or 0) end
+  local member = function(pairs_)
+    local parts = {}
+    for _, kv in ipairs(pairs_) do
+      parts[#parts + 1] = '{"name":".' .. kv[1] .. '","value":{"type":"float","value":' .. f(kv[2]) .. '}}'
+    end
+    return '{"type":"member_array","value":[' .. table.concat(parts, ",") .. ']}'
+  end
+  local vars, follow_player, follow_creature, count = {}, "", 0, 0
+  for key, v in pairs(options) do
+    if key == "follow" then
+      if type(v) == "table" and getmetatable(v) == Player then follow_player = v.name
+      elseif type(v) == "table" and tonumber(v.id) then follow_creature = tonumber(v.id)
+      elseif v ~= nil then error(usage .. " : follow attend un joueur ou une créature", 3) end
+    else
+      if type(key) ~= "string" or not key:match("^[%a_][%w_]*$") or #key > 32 then error(usage .. " : nom de variable invalide : " .. tostring(key), 3) end
+      count = count + 1
+      if count > 16 then error(usage .. " : 16 variables au plus", 3) end
+      local value
+      if type(v) == "number" then
+        value = '{"type":"float","value":' .. f(v) .. '}'
+      elseif type(v) == "string" and v:match("^#%x%x%x%x%x%x$") or type(v) == "string" and v:match("^#%x%x%x%x%x%x%x%x$") then
+        local c = function(i) return tonumber(v:sub(i, i + 1), 16) / 255 end
+        value = member({ { "r", c(2) }, { "g", c(4) }, { "b", c(6) }, { "a", #v == 9 and c(8) or 1 } })
+      elseif type(v) == "table" and v.r ~= nil then
+        value = member({ { "r", v.r }, { "g", v.g }, { "b", v.b }, { "a", v.a == nil and 1 or v.a } })
+      elseif type(v) == "table" and (v.x ~= nil or v[1] ~= nil) then
+        value = member({ { "x", v.x or v[1] }, { "y", v.y or v[2] }, { "z", v.z or v[3] } })
+      else
+        error(usage .. " : valeur de « " .. key .. " » : nombre, couleur « #rrggbb » ou vecteur { x, y, z }", 3)
+      end
+      vars[#vars + 1] = '{"name":"variable.' .. key .. '","value":' .. value .. '}'
+    end
+  end
+  return (#vars > 0 and "[" .. table.concat(vars, ",") .. "]" or ""), follow_player, follow_creature
+end
 -- Particule visible de ce joueur seulement : joueur:spawnParticle("minecraft:heart_particle") à
--- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources.
-function Player:spawnParticle(name, x, y, z)
-  if type(name) ~= "string" or name == "" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
+-- ses pieds, ou à l'endroit donné. Les noms sont ceux des packs de ressources. `options` :
+-- variables Molang et `follow` (voir particle_options).
+function Player:spawnParticle(name, x, y, z, options)
+  local usage = "joueur:spawnParticle(nom, x, y, z, options)"
+  if type(name) ~= "string" or name == "" or name:find("[\t%c]") then error(usage, 2) end
+  if type(x) == "table" and y == nil then options, x = x, nil end
   if x == nil then
     local px, py, pz = self:getPosition()
     x, y, z = px, py, pz
   end
-  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("joueur:spawnParticle(nom, x, y, z)", 2) end
-  pdo(self.name, "particle", name, x, y, z)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error(usage, 2) end
+  local vars, follow_player, follow_creature = particle_options(options, usage)
+  if vars == "" and follow_player == "" and follow_creature == 0 then
+    return pdo(self.name, "particle", name, x, y, z)
+  end
+  pdo(self.name, "particle", name .. "\t" .. vars .. "\t" .. follow_player, x, y, z, follow_creature)
 end
 -- Son entendu de ce joueur seulement : joueur:playSound("random.orb"), avec au besoin le volume
 -- (1), la hauteur (1) et l'endroit (là où il est). Les noms sont ceux des packs de ressources.
@@ -576,6 +787,34 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Cacher un joueur à celui-ci (Hide and Seek, spectateurs), le lui remontrer
+local function pname(p, usage)
+  if type(p) == "table" and p.name then return p.name end
+  if type(p) == "string" and p ~= "" then return p end
+  error(usage .. " : un joueur ou un pseudo attendu", 3)
+end
+function Player:hidePlayer(other) pdo(self.name, "hide", pname(other, "joueur:hidePlayer(autre)")) end
+function Player:showPlayer(other) pdo(self.name, "show", pname(other, "joueur:showPlayer(autre)")) end
+-- Ce joueur voit-il l'autre (ni caché à lui, ni caché à tous) ?
+function Player:canSee(other)
+  local name = s_lower(pname(other, "joueur:canSee(autre)"))
+  if server.getPlayer(name) and server.getPlayer(name):isVanished() then return false end
+  for hidden in s_gmatch(pget(self.name, "hidden") or "", "[^\n]+") do
+    if hidden == name then return false end
+  end
+  return true
+end
+-- Envoie le joueur sur un autre serveur du réseau (ses données sont enregistrées avant)
+function Player:transfer(address, port)
+  if type(address) ~= "string" or address == "" then error("joueur:transfer(adresse, port) : adresse attendue", 2) end
+  pdo(self.name, "transfer", address, tonumber(port) or 19132)
+end
+-- Caché à tous les autres joueurs (il voit toujours les autres)
+function Player:setVanished(on) pdo(self.name, "vanish", on and "true" or "false") end
+function Player:isVanished() return pget(self.name, "vanished") == true end
+-- Adresse IP de sa connexion
+function Player:getAddress() return pget(self.name, "address") or "" end
+Player.getIp = Player.getAddress
 -- En selle sur une créature, ou dans un bateau
 function Player:isRiding() return pget(self.name, "riding") == true end
 -- En vol (créatif ou spectateur), et les pieds sur un bloc
@@ -625,6 +864,18 @@ function Player:setPermission(node, value)
   if value ~= nil then value = (value == true) end
   pset(self.name, "perm:" .. tostring(node):lower(), value)
 end
+
+-- Groupes de permissions du joueur
+function Player:getGroups() return server.permissions.groupsOf(self.name) end
+function Player:inGroup(name)
+  name = tostring(name):lower()
+  for _, g in ipairs(server.permissions.groupsOf(self.name)) do
+    if g == name then return true end
+  end
+  return false
+end
+function Player:addGroup(name) server.permissions.addMember(name, self.name) end
+function Player:removeGroup(name) server.permissions.removeMember(name, self.name) end
 
 -- Objet joueur : il ne garde que le pseudo, tout le reste est lu au moment voulu.
 local function wrap(name)
@@ -680,43 +931,6 @@ TextFormat = {
   OBFUSCATED = "§k", BOLD = "§l", ITALIC = "§o", RESET = "§r",
 }
 
--- Minuteries en secondes, qu'on peut arrêter :
---   local annonce = server.everySeconds(600, function() server.broadcast("Pensez à voter !") end)
---   annonce:stop()
-local Timer = {}
-Timer.__index = Timer
--- Minuterie rendue par afterSeconds / everySeconds.
-function Timer:stop() self.stopped = true end
-function Timer:isRunning() return not self.stopped end
--- Secondes -> ticks (20 par seconde), au moins 1. Erreur si ce n'est pas un nombre positif.
-local function ticks_of(seconds, what)
-  seconds = tonumber(seconds)
-  if not seconds or seconds ~= seconds or seconds <= 0 then
-    error(what .. " : un nombre de secondes plus grand que 0 est attendu", 3)
-  end
-  return math.max(1, math.floor(seconds * 20 + 0.5))
-end
--- Appelle `fn` une fois après tant de secondes, sauf si la minuterie a été arrêtée avant.
-function server.afterSeconds(seconds, fn)
-  if type(fn) ~= "function" then error("server.afterSeconds(secondes, fonction) : la fonction manque", 2) end
-  local timer = setmetatable({}, Timer)
-  raw_after(ticks_of(seconds, "server.afterSeconds"), function()
-    if timer.stopped then return end
-    timer.stopped = true
-    fn()
-  end)
-  return timer
-end
--- Appelle `fn` toutes les tant de secondes, en lui passant la minuterie (pour qu'elle
--- puisse s'arrêter d'elle-même).
-function server.everySeconds(seconds, fn)
-  if type(fn) ~= "function" then error("server.everySeconds(secondes, fonction) : la fonction manque", 2) end
-  local timer = setmetatable({}, Timer)
-  raw_every(ticks_of(seconds, "server.everySeconds"), function()
-    if not timer.stopped then fn(timer) end
-  end)
-  return timer
-end
 -- Données enregistrées : n'importe quelle table (nombres, textes, vrai/faux, tables),
 -- gardée dans plugins/<plugin>/<nom>.data et retrouvée après un redémarrage.
 --   local points = server.loadData("points", {})
@@ -809,6 +1023,94 @@ local function db_exchange(db, a, b)
   end
   return sql_run(db.handle, a, b)
 end
+-- Requêtes HTTP (voir docs/PLUGINS.md, « Requêtes HTTP »). Comme une requête MySQL, elle
+-- part sur un autre fil et la coroutine de l'écouteur se met en pause jusqu'à la réponse :
+--   local r = server.http.get("https://exemple.fr/api")
+--   if r.ok then local data = r:json() end
+-- Avec une fonction en dernier argument, l'appel rend la main tout de suite et la fonction
+-- reçoit la réponse plus tard (utile hors d'un écouteur, au chargement par exemple).
+local http_submit, json_decode, s_upper = server._http, server._jsondecode, string.upper
+server._http, server._jsondecode = nil, nil
+local real_co_create = coroutine.create
+local Response = {}
+Response.__index = Response
+Response.__name = "HttpResponse"
+function Response:json()
+  local v, why = json_decode(self.body or "")
+  if v == nil and why then error("réponse JSON illisible : " .. tostring(why), 2) end
+  return v
+end
+local function http_answer(r)
+  if s_sub(r, 1, 1) ~= "R" then
+    return setmetatable({ ok = false, status = 0, body = "", contentType = "", error = s_sub(r, 2) }, Response)
+  end
+  local status, kind, at = s_unpack("<I2s4", r, 2)
+  local body = s_unpack("<s4", r, at)
+  return setmetatable({ ok = status >= 200 and status < 300, status = status, body = body, contentType = kind }, Response)
+end
+local function http_wait(method, url, headers, body, timeout)
+  local co = pausable()
+  if not co then
+    error("server.http : appelez-le dans un écouteur, une commande ou une tâche planifiée, ou donnez une fonction qui recevra la réponse", 4)
+  end
+  local ticket = http_submit(method, url, headers, body, timeout)
+  if s_sub(ticket, 1, 1) ~= "T" then
+    return http_answer(ticket)
+  end
+  db_waiters[ticket] = co
+  return http_answer(co_yield())
+end
+local function http_call(level, options, callback)
+  if type(options) ~= "table" or type(options.url) ~= "string" then
+    error("server.http.request({ url = ..., method = \"GET\", headers = { ... }, body = ..., timeout = 10 }, [fonction])", level)
+  end
+  local method = s_upper(tostring(options.method or "GET"))
+  local lines = {}
+  if options.headers ~= nil then
+    if type(options.headers) ~= "table" then error("server.http : headers est une table { [\"Nom\"] = \"valeur\" }", level) end
+    for k, v in pairs(options.headers) do lines[#lines + 1] = tostring(k) .. ": " .. tostring(v) end
+  end
+  local body = options.body
+  if type(body) == "table" then
+    body = server.json.encode(body)
+    if options.headers == nil or (options.headers["Content-Type"] == nil and options.headers["content-type"] == nil) then
+      lines[#lines + 1] = "Content-Type: application/json"
+    end
+  elseif body ~= nil and type(body) ~= "string" then
+    error("server.http : body est un texte ou une table (envoyée en JSON)", level)
+  end
+  local headers = table.concat(lines, "\n")
+  local timeout = tonumber(options.timeout) or 10
+  if callback == nil then
+    return http_wait(method, options.url, headers, body or "", timeout)
+  end
+  if type(callback) ~= "function" then error("server.http : le dernier argument doit être une fonction", level) end
+  local co = real_co_create(function()
+    callback(http_wait(method, options.url, headers, body or "", timeout))
+  end)
+  own_coroutines[co] = true
+  wake(co)
+end
+server.http = {}
+-- server.http.request({ url, method, headers, body, timeout }, [fonction]) : la réponse
+-- { ok, status, body, contentType, error } ; r:json() la lit en JSON
+function server.http.request(options, callback) return http_call(3, options, callback) end
+function server.http.get(url, headers, callback)
+  if type(headers) == "function" then headers, callback = nil, headers end
+  return http_call(3, { url = url, headers = headers }, callback)
+end
+function server.http.post(url, body, headers, callback)
+  if type(headers) == "function" then headers, callback = nil, headers end
+  return http_call(3, { url = url, method = "POST", body = body, headers = headers }, callback)
+end
+server.json = {}
+-- server.json.decode(texte) : la valeur Lua (null devient nil) ; erreur si illisible
+function server.json.decode(text)
+  local v, why = json_decode(tostring(text))
+  if v == nil and why then error("server.json.decode : " .. tostring(why), 2) end
+  return v
+end
+
 -- Une transaction réserve la base : les requêtes des autres coroutines attendent sa fin, pour
 -- ne pas se glisser entre son début et sa validation.
 local function db_reserve(db, level)
@@ -1373,7 +1675,7 @@ local EVENTS = {
   PlayerDismountEvent = { fields = { { "player", "player" }, { "entity", "creature" } } },
   PlayerToggleSneakEvent = { fields = { { "player", "player" }, { "sneaking", "boolean" } } },
   PlayerJumpEvent = { fields = { { "player", "player" } } },
-  PlayerMoveEvent = { fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
+  PlayerMoveEvent = { cancellable = true, fields = { { "player", "player" }, { "from", "position" }, { "to", "position" } } },
   NpcInteractEvent = { fields = { { "player", "player" }, { "npc", "string" }, { "action", "string" } } },
   PluginMessageEvent = { fields = { { "sender", "string" }, { "channel", "string" }, { "data", "string" } } },
   PlayerCommandPreprocessEvent = { cancellable = true, fields = { { "player", "player" }, { "message", "string", true } } },
@@ -1382,7 +1684,7 @@ local EVENTS = {
   BlockPlaceEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" } } },
   SignChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "text", "string", true } } },
   PlayerInteractEvent = { cancellable = true, fields = { { "player", "player" }, { "block", "block" }, { "action", "number" } } },
-  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" } } },
+  EntityDamageEvent = { cancellable = true, fields = { { "entity", "player" }, { "cause", "string" }, { "baseDamage", "number", true }, { "damager", "player" }, { "knockback", "number", true }, { "knockbackVertical", "number", true } } },
   PlayerDeathEvent = { fields = { { "player", "player" }, { "deathMessage", "string", true }, { "keepInventory", "boolean", true } } },
   PlayerRespawnEvent = { fields = { { "player", "player" }, { "respawnPosition", "position", true } } },
   PlayerDropItemEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
@@ -1393,7 +1695,7 @@ local EVENTS = {
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },
-  PlayerPortalEvent = { fields = { { "player", "player" }, { "portal", "string" }, { "world", "string" }, { "block", "block" } } },
+  PlayerPortalEvent = { cancellable = true, fields = { { "player", "player" }, { "portal", "string" }, { "world", "string" }, { "block", "block" } } },
   PlayerBedLeaveEvent = { fields = { { "player", "player" }, { "bed", "block" } } },
   LeavesDecayEvent = { cancellable = true, fields = { { "block", "block" } } },
   BlockFallEvent = { cancellable = true, fields = { { "block", "block" } } },
@@ -1402,7 +1704,7 @@ local EVENTS = {
   CreatureDamageEvent = { cancellable = true, fields = { { "entity", "creature" }, { "damage", "number", true }, { "cause", "string" }, { "damager", "player" } } },
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
-  ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true } } },
+  ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true }, { "world", "string" } } },
   -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
   PluginEnableEvent = { fields = {} },
   PluginDisableEvent = { fields = {} },
@@ -1416,6 +1718,7 @@ local EVENTS = {
 local CHILDREN = { EntityDamageByEntityEvent = { parent = "EntityDamageEvent", when = function(d) return d.damager ~= nil end } }
 EntityDamageEvent = { CAUSE_FALL = "FALL", CAUSE_VOID = "VOID", CAUSE_ENTITY_ATTACK = "ENTITY_ATTACK", CAUSE_SUICIDE = "SUICIDE", CAUSE_CUSTOM = "CUSTOM", CAUSE_STARVATION = "STARVATION", CAUSE_MAGIC = "MAGIC", CAUSE_FIRE = "FIRE", CAUSE_FIRE_TICK = "FIRE_TICK", CAUSE_DROWNING = "DROWNING", CAUSE_CONTACT = "CONTACT", CAUSE_SUFFOCATION = "SUFFOCATION" }
 PlayerInteractEvent = { LEFT_CLICK_BLOCK = 0, RIGHT_CLICK_BLOCK = 1 }
+--@vanilla-events
 
 -- Petit encodeur JSON pour rendre l'état modifié au serveur
 local function encode(v, depth)
@@ -1461,6 +1764,9 @@ function Block:getPosition() return self.x, self.y, self.z end
 function Block:getX() return self.x end
 function Block:getY() return self.y end
 function Block:getZ() return self.z end
+-- Monde du bloc : son nom, et l'objet monde (comme Position::getWorld dans PocketMine)
+function Block:getWorldName() return (self.world and self.world ~= "") and self.world or server.worlds.default() end
+function Block:getWorld() return server.getWorld(self:getWorldName()) or server.getWorld() end
 
 -- ---------------------------------------------------------------------------------------
 -- Le monde, comme World dans PocketMine : lire et poser des blocs.
@@ -1507,7 +1813,7 @@ function World:getBlock(x, y, z)
   use_world(self.name)
   local state = raw_block(x, y, z)
   if not state then return nil end
-  return setmetatable({ name = server.blockName(state), state = state, x = x, y = y, z = z }, Block)
+  return setmetatable({ name = server.blockName(state), state = state, x = x, y = y, z = z, world = self:getName() }, Block)
 end
 -- États de tout un volume, dans une table plate rangée par y, puis x, puis z
 function World:getBlocks(x1, y1, z1, x2, y2, z2) use_world(self.name) return raw_blocks(x1, y1, z1, x2, y2, z2) end
@@ -1540,8 +1846,8 @@ local function nearby(world, x, y, z, usage)
   end
   return list
 end
-function World:spawnParticle(name, x, y, z)
-  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z)")) do p:spawnParticle(name, x, y, z) end
+function World:spawnParticle(name, x, y, z, options)
+  for _, p in ipairs(nearby(self, x, y, z, "monde:spawnParticle(nom, x, y, z, options)")) do p:spawnParticle(name, x, y, z, options) end
 end
 function World:playSound(name, x, y, z, volume, pitch)
   for _, p in ipairs(nearby(self, x, y, z, "monde:playSound(nom, x, y, z, volume, hauteur)")) do p:playSound(name, volume, pitch, x, y, z) end
@@ -1609,7 +1915,7 @@ list_entities = function(world, kind)
       list[#list + 1] = setmetatable({
         id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
         x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
-        baby = baby == "1", name = name,
+        baby = baby == "1", name = name, world = world ~= "" and world or nil,
       }, Creature)
     end
   end
@@ -1621,6 +1927,9 @@ function Creature:getLooks() return self.looks end
 function Creature:isCustom() return self.custom == true end
 function Creature:isBaby() return self.baby == true end
 function Creature:getPosition() return self.x, self.y, self.z end
+-- Monde où se trouve la créature : son nom, et l'objet monde
+function Creature:getWorldName() return (self.world and self.world ~= "") and self.world or server.worlds.default() end
+function Creature:getWorld() return server.getWorld(self:getWorldName()) or server.getWorld() end
 function Creature:getHealth() return self.health end
 function Creature:getMaxHealth() return self.maxHealth end
 function Creature:getNameTag() return self.name end
@@ -1714,7 +2023,7 @@ for name, spec in pairs(EVENTS) do
         for k, value in pairs(v) do copy[k] = value end
         return setmetatable(copy, Creature)
       end
-      if kind == "block" then return setmetatable({ name = v.name, x = v.x, y = v.y, z = v.z }, Block) end
+      if kind == "block" then return setmetatable({ name = v.name, x = v.x, y = v.y, z = v.z, world = v.world or self._data.world }, Block) end
       if kind == "position" then return v.x, v.y, v.z end
       if kind == "drops" or kind == "item" then
         -- copie : la modifier ne change rien tant qu'elle n'est pas rendue par set…
@@ -1796,6 +2105,85 @@ local function listen_bridged(name, fn, priority)
   table.insert(lists[priority], fn)
 end
 
+-- ---------------------------------------------------------------------------------------
+-- Événements de plugin, comme ceux de PocketMine : un plugin les lance, les autres (et
+-- lui-même) les écoutent comme ceux du jeu, avec priorités et annulation.
+--   local ev = server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)
+--   if not ev:isCancelled() then payer(ev:getPrice()) end
+--   function Eco:onShopBuy(event) event:setPrice(event:getPrice() * 2) end
+-- ---------------------------------------------------------------------------------------
+local custom = (function()
+local call_event = server._callevent
+server._callevent = nil
+local CustomEvent = setmetatable({}, { __index = Event })
+CustomEvent.__name = "CustomEvent"
+-- Une valeur rangée dans l'événement : un joueur passe par son pseudo
+local function custom_store(v, where)
+  local t = type(v)
+  if t == "function" or t == "userdata" or t == "thread" then error(where .. " : valeur de type " .. t .. " impossible dans un événement", 3) end
+  if t == "table" and getmetatable(v) == Player then return { __player = v.name } end
+  return v
+end
+local function custom_value(v)
+  if type(v) == "table" and v.__player then return wrap(v.__player) end
+  return v
+end
+local function custom_check(self, where)
+  if self._priority == "MONITOR" then error("un écouteur MONITOR ne doit rien modifier", 3) end
+  if type(where) ~= "string" or where == "" then error("nom de champ attendu", 3) end
+end
+-- event:get("price"), event:set("price", 60), event:getSender() (le plugin qui l'a lancé)
+function CustomEvent:get(field) return custom_value(self._data.fields[field]) end
+function CustomEvent:set(field, v)
+  custom_check(self, field)
+  self._data.fields[field] = custom_store(v, "event:set")
+end
+function CustomEvent:getSender() return self._data.sender end
+function CustomEvent:getFields()
+  local out = {}
+  for k, v in pairs(self._data.fields) do out[k] = custom_value(v) end
+  return out
+end
+-- event:getPrice(), event:isPaid(), event:setPrice(60) : d'après les champs passés à callEvent
+CustomEvent.__index = function(self, key)
+  local m = CustomEvent[key]
+  if m ~= nil or type(key) ~= "string" then return m end
+  local verb, rest = key:match("^(%l+)(%u.*)$")
+  if not verb then return nil end
+  local field = rest:sub(1, 1):lower() .. rest:sub(2)
+  if verb == "get" or verb == "is" then
+    return function(ev) return custom_value(ev._data.fields[field]) end
+  elseif verb == "set" then
+    return function(ev, v)
+      custom_check(ev, field)
+      ev._data.fields[field] = custom_store(v, "event:" .. key)
+    end
+  end
+  return nil
+end
+-- Les écouteurs de ce plugin pour ses propres événements : le serveur ne rappelle pas un
+-- plugin qui tourne déjà, il les appelle donc lui-même
+local own_custom = {}
+local function listen_custom(name, fn, priority, handleCancelled)
+  local handler = function(data)
+    if type(data) ~= "table" then return nil end
+    if data.cancelled and not handleCancelled then return nil end
+    if type(data.fields) ~= "table" then data.fields = {} end
+    fn(setmetatable({ _name = name, _spec = { cancellable = data.cancellable == true }, _data = data, _priority = priority }, CustomEvent))
+    if priority == "MONITOR" then return nil end
+    return encode(data)
+  end
+  raw_on(name .. "#" .. priority, handler)
+  own_custom[name] = own_custom[name] or {}
+  own_custom[name][priority] = own_custom[name][priority] or {}
+  table.insert(own_custom[name][priority], handler)
+end
+local function custom_name(name)
+  return type(name) == "string" and #name <= 64 and name:match("^%u[%w_]*Event$") ~= nil
+end
+return { listen = listen_custom, name = custom_name, store = custom_store, own = own_custom, class = CustomEvent, call = call_event }
+end)()
+
 -- Nom d'événement le plus proche d'un nom mal écrit, pour le message d'erreur.
 local function closest_event(name)
   local best, score = nil, 99
@@ -1807,6 +2195,16 @@ local function closest_event(name)
   return ""
 end
 
+-- Un nom en « …Event » qui n'est pas un événement du jeu, ni presque (deux lettres d'écart au
+-- plus : sans doute une faute de frappe) : un événement de plugin.
+local function plugin_event_name(name)
+  if not custom.name(name) or EVENTS[name] or CHILDREN[name] then return false end
+  for k in pairs(EVENTS) do
+    if distance(name:lower(), k:lower()) <= 2 then return false end
+  end
+  return true
+end
+
 -- Enregistre une fonction pour un événement. `priority` : EventPriority (NORMAL par défaut) ;
 -- `handleCancelled` : reçoit aussi les événements déjà annulés (non par défaut).
 function server.registerEvent(name, fn, priority, handleCancelled)
@@ -1814,10 +2212,12 @@ function server.registerEvent(name, fn, priority, handleCancelled)
   local target, when = name, nil
   if CHILDREN[name] then target, when = CHILDREN[name].parent, CHILDREN[name].when end
   local spec = EVENTS[target]
-  if not spec then error("événement inconnu : " .. name .. closest_event(name), 2) end
+  if not spec and not plugin_event_name(name) then error("événement inconnu : " .. name .. closest_event(name), 2) end
   if type(fn) ~= "function" then error("fonction attendue pour " .. name, 2) end
   priority = priority or "NORMAL"
   if not EventPriority[priority] then error("priorité inconnue : " .. tostring(priority), 2) end
+  -- (un nom inconnu du jeu : un événement de plugin, lancé par server.callEvent)
+  if not spec then return custom.listen(name, fn, priority, handleCancelled) end
   if BRIDGED[name] then return listen_bridged(name, fn, priority) end
   raw_on(target .. "#" .. priority, function(data)
     if type(data) ~= "table" then return nil end
@@ -1912,7 +2312,12 @@ function server.registerEvents(listener)
       if key == "onEnable" then name = "PluginEnableEvent"
       elseif key == "onDisable" then name = "PluginDisableEvent"
       elseif key:match("^on%u") then name = key:sub(3) .. "Event" end
-      if EVENTS[name] or CHILDREN[name] then
+      if EVENTS[name] or CHILDREN[name] or (key:match("^on%u") and plugin_event_name(name)) then
+        -- (un nom qui ressemble à un événement du jeu est sans doute mal écrit : prévenir,
+        -- mais l'écouter quand même comme événement de plugin)
+        if not (EVENTS[name] or CHILDREN[name]) and closest_event(name) ~= "" then
+          server.warn("écouteur : « " .. key .. " » écoute l'événement de plugin " .. name .. closest_event(name))
+        end
         local prio = listener.priorities and listener.priorities[key]
         local cancelled = listener.handleCancelled and listener.handleCancelled[key]
         server.registerEvent(name, function(event) return fn(listener, event) end, prio, cancelled)
@@ -1923,6 +2328,32 @@ function server.registerEvents(listener)
     end
   end
   return count
+end
+
+-- Lance un événement de plugin : ses écouteurs, dans tous les plugins, sont appelés tout de
+-- suite, par ordre de priorité. Rend l'événement tel qu'ils l'ont laissé (annulé ou non,
+-- champs modifiés). `cancellable` : vrai pour qu'on puisse l'annuler.
+function server.callEvent(name, fields, cancellable)
+  if not custom.name(name) then error("server.callEvent(nom, champs, annulable) : nom en « …Event » (ShopBuyEvent par exemple), 64 caractères au plus", 2) end
+  if EVENTS[name] or CHILDREN[name] then error("server.callEvent : " .. name .. " est un événement du jeu, seul le serveur le lance", 2) end
+  if not plugin_event_name(name) then error("server.callEvent : " .. name .. " ressemble trop à un événement du jeu" .. closest_event(name) .. ", choisissez un autre nom", 2) end
+  if fields ~= nil and type(fields) ~= "table" then error("server.callEvent(nom, champs, annulable) : champs en table", 2) end
+  local stored = {}
+  for k, v in pairs(fields or {}) do
+    if type(k) ~= "string" then error("server.callEvent : noms de champs en texte", 2) end
+    stored[k] = custom.store(v, "server.callEvent")
+  end
+  local data = { fields = stored, cancellable = cancellable == true, cancelled = false, sender = server.plugin and server.plugin.name or "" }
+  for _, prio in ipairs(PRIORITY_ORDER) do
+    local back = json_decode(custom.call(name, prio, encode(data)))
+    if type(back) == "table" then
+      data = back
+      if type(data.fields) ~= "table" then data.fields = {} end
+      data.cancellable = cancellable == true
+    end
+    for _, h in ipairs(custom.own[name] and custom.own[name][prio] or {}) do h(data) end
+  end
+  return setmetatable({ _name = name, _spec = { cancellable = cancellable == true }, _data = data }, custom.class)
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -1972,6 +2403,8 @@ local function json(v)
   end
   return "null"
 end
+-- server.json.encode(valeur) : texte JSON d'une valeur Lua (une liste vide s'écrit {})
+function server.json.encode(v) return json(v) end
 
 local function new_form(kind, title)
   forms_count = forms_count + 1
@@ -2124,9 +2557,302 @@ function Form:send(player)
 end
 
 
+-- (Planificateur et AsyncTask : leurs variables restent dans ce bloc, sauf ces deux-là.)
+local scheduler, module_tables   -- module_tables : fichiers chargés par require
+do
+-- ---------------------------------------------------------------------------------------
+-- Tâches planifiées, comme le TaskScheduler de PocketMine. Les durées se comptent en ticks,
+-- vingt par seconde.
+--
+--   local Annonce = class(Task)
+--   function Annonce:onRun() server.broadcast("Pensez à voter !") end
+--   local handler = self:getScheduler():scheduleRepeatingTask(Annonce(), 20 * 600)
+--   handler:cancel()
+--
+--   self:getScheduler():scheduleDelayedTask(ClosureTask(function() ... end), 40)
+--
+-- Une simple fonction est acceptée à la place de la tâche (comme une ClosureTask). Elle
+-- reçoit son TaskHandler, pour pouvoir s'arrêter d'elle-même.
+Task = class()
+-- À redéfinir : le travail de la tâche.
+function Task:onRun() end
+-- Appelée quand la tâche est annulée (handler:cancel() ou cancelAllTasks()).
+function Task:onCancel() end
+function Task:getHandler() return rawget(self, "_handler") end
+function Task:getTaskId()
+  local h = rawget(self, "_handler")
+  return h and h:getTaskId() or -1
+end
+function Task:getName() return "Task" end
+
+ClosureTask = class(Task)
+function ClosureTask:init(fn)
+  if type(fn) ~= "function" then error("ClosureTask(fonction) : la fonction manque", 3) end
+  self._fn = fn
+end
+function ClosureTask:onRun() return self._fn(self:getHandler()) end
+function ClosureTask:getName() return "ClosureTask" end
+
+local TaskHandler = {}
+TaskHandler.__index = TaskHandler
+local scheduled = {}     -- handler -> true, les tâches en attente
+local next_task_id = 0
+function TaskHandler:getTask() return self.task end
+function TaskHandler:getTaskId() return self.id end
+function TaskHandler:getDelay() return self.delay end
+function TaskHandler:getPeriod() return self.period end
+function TaskHandler:isDelayed() return self.delay > 0 end
+function TaskHandler:isRepeating() return self.period > 0 end
+function TaskHandler:isCancelled() return self.cancelled end
+function TaskHandler:getOwnerName() return server.plugin.name end
+function TaskHandler:getTaskName() return self.task:getName() end
+-- Annule la tâche : elle ne tournera plus, et sa méthode onCancel est appelée.
+function TaskHandler:cancel()
+  if self.cancelled then return end
+  self.cancelled = true
+  scheduled[self] = nil
+  self.task:onCancel()
+end
+-- Fin normale d'une tâche à un coup : plus en attente, sans onCancel.
+local function finish(handler)
+  handler.cancelled = true
+  scheduled[handler] = nil
+end
+
+-- Nombre de ticks entier, au moins `min`. Erreur si ce n'est pas un nombre.
+local function ticks_of(ticks, min, what)
+  ticks = tonumber(ticks)
+  if not ticks or ticks ~= ticks or ticks == math.huge or ticks < min then
+    error(what .. " : un nombre de ticks d'au moins " .. min .. " est attendu (20 ticks par seconde)", 3)
+  end
+  return math.floor(ticks + 0.5)
+end
+local function task_of(task, what)
+  if type(task) == "function" then return ClosureTask(task) end
+  if type(task) ~= "table" or type(task.is) ~= "function" or not task:is(Task) then
+    error(what .. " : une tâche est attendue (un objet d'une classe héritée de Task, ClosureTask(fonction) ou une fonction)", 3)
+  end
+  local h = rawget(task, "_handler")
+  if h and not h.cancelled then
+    error(what .. " : cette tâche est déjà planifiée (tâche n°" .. h.id .. ")", 3)
+  end
+  return task
+end
+-- Lance `task` après `delay` ticks (au moins un : le tick suivant), puis tous les `period`
+-- ticks si `period` > 0. Chaque passage planifie le suivant : une tâche annulée s'arrête là.
+local function add_task(task, delay, period)
+  next_task_id = next_task_id + 1
+  local handler = setmetatable({ task = task, id = next_task_id, delay = delay, period = period, cancelled = false }, TaskHandler)
+  rawset(task, "_handler", handler)
+  scheduled[handler] = true
+  local function run()
+    if handler.cancelled then return end
+    if period > 0 then
+      raw_after(period, run)
+    else
+      finish(handler)
+    end
+    task:onRun()
+  end
+  raw_after(math.max(1, delay), run)
+  return handler
+end
+
+scheduler = {}
+-- Au tick suivant.
+function scheduler:scheduleTask(task)
+  return add_task(task_of(task, "scheduleTask"), 0, 0)
+end
+-- Une fois, dans `delay` ticks.
+function scheduler:scheduleDelayedTask(task, delay)
+  task = task_of(task, "scheduleDelayedTask")
+  return add_task(task, ticks_of(delay, 1, "scheduleDelayedTask"), 0)
+end
+-- Tous les `period` ticks, en commençant au tick suivant.
+function scheduler:scheduleRepeatingTask(task, period)
+  task = task_of(task, "scheduleRepeatingTask")
+  return add_task(task, 0, ticks_of(period, 1, "scheduleRepeatingTask"))
+end
+-- Dans `delay` ticks, puis tous les `period` ticks.
+function scheduler:scheduleDelayedRepeatingTask(task, delay, period)
+  task = task_of(task, "scheduleDelayedRepeatingTask")
+  return add_task(task, ticks_of(delay, 1, "scheduleDelayedRepeatingTask"), ticks_of(period, 1, "scheduleDelayedRepeatingTask"))
+end
+-- Annule toutes les tâches du plugin.
+function scheduler:cancelAllTasks()
+  local all = {}
+  for h in pairs(scheduled) do all[#all + 1] = h end
+  table.sort(all, function(a, b) return a.id < b.id end)
+  for _, h in ipairs(all) do h:cancel() end
+end
+-- Vrai si la tâche attend de tourner.
+function scheduler:isQueued(task)
+  local h = type(task) == "table" and rawget(task, "_handler")
+  return h and scheduled[h] == true or false
+end
+-- Le planificateur, aussi pour les plugins écrits sans PluginBase.
+function server.getScheduler() return scheduler end
+
+-- ---------------------------------------------------------------------------------------
+-- Tâches asynchrones, comme les AsyncTask de PocketMine : onRun tourne sur un autre fil,
+-- dans un Lua à part qui ne voit que le fichier de la tâche et ses champs (ni `server`, ni
+-- joueurs, ni monde) ; onCompletion et onProgressUpdate reviennent sur le fil du plugin.
+--
+--   -- src/taches/premiers.lua
+--   local Premiers = class(AsyncTask)
+--   function Premiers:init(max, joueur) self.max = max ; self:storeLocal("joueur", joueur) end
+--   function Premiers:onRun() ... self:publishProgress(50) ... self:setResult(n) end
+--   function Premiers:onCompletion() self:fetchLocal("joueur"):sendMessage(self:getResult() .. " nombres premiers") end
+--   return Premiers
+--
+--   -- src/main.lua
+--   local Premiers = require("taches.premiers")
+--   server.getAsyncPool():submitTask(Premiers(1000000, joueur))
+--
+-- Les champs de la tâche (self.max) partent sur l'autre fil : textes, nombres, vrai/faux et
+-- tables de ces valeurs. Un joueur, une fonction ou un objet reste ici, avec storeLocal.
+AsyncTask = class()
+local async_info = setmetatable({}, { __mode = "k" })   -- tâche -> son état sur ce fil
+local async_running = {}                                -- numéro -> tâche
+local async_pending, async_polling = 0, false
+local real_pcall = pcall
+local function info_of(task)
+  local i = async_info[task]
+  if not i then i = { locals = {} } ; async_info[task] = i end
+  return i
+end
+-- À redéfinir : sur le fil de travail.
+function AsyncTask:onRun() end
+-- À redéfinir : sur le fil du plugin, quand onRun est fini.
+function AsyncTask:onCompletion() end
+-- À redéfinir : sur le fil du plugin, pour chaque publishProgress.
+function AsyncTask:onProgressUpdate(progress) end
+-- À redéfinir : sur le fil du plugin, si onRun a échoué (l'erreur est déjà au journal).
+function AsyncTask:onError() end
+function AsyncTask:getResult() return info_of(self).result end
+function AsyncTask:hasResult() return info_of(self).has == true end
+function AsyncTask:setResult(value) local i = info_of(self) ; i.result, i.has = value, true end
+function AsyncTask:isFinished() return info_of(self).finished == true end
+function AsyncTask:isCrashed() return info_of(self).crashed == true end
+function AsyncTask:getTaskId() return info_of(self).id or -1 end
+function AsyncTask:publishProgress()
+  error("publishProgress : seulement dans onRun, sur le fil de travail", 2)
+end
+-- Garde une valeur sur le fil du plugin (un joueur, une fonction…), à reprendre dans
+-- onCompletion ou onProgressUpdate.
+function AsyncTask:storeLocal(key, value) info_of(self).locals[key] = value end
+function AsyncTask:fetchLocal(key)
+  local v = info_of(self).locals[key]
+  if v == nil then error("fetchLocal : rien n'est gardé sous « " .. tostring(key) .. " »", 2) end
+  return v
+end
+
+-- Vérifie qu'une valeur peut partir sur un autre fil.
+local function plain(v, path, depth)
+  local t = type(v)
+  if t == "string" or t == "number" or t == "boolean" then return end
+  if t == "table" and getmetatable(v) == nil and depth < 32 then
+    for k, x in pairs(v) do
+      local tk = type(k)
+      if tk ~= "string" and tk ~= "number" then
+        error("submitTask : le champ « " .. path .. " » a une clé de type " .. tk, 4)
+      end
+      plain(x, path .. "." .. tostring(k), depth + 1)
+    end
+    return
+  end
+  error("submitTask : le champ « " .. path .. " » (" .. t .. ") ne peut pas partir sur un autre fil :"
+    .. " gardez-le avec self:storeLocal(clé, valeur) et reprenez-le avec self:fetchLocal(clé)", 4)
+end
+local function decode(text)
+  local f = real_load("return " .. text, "=asynctask", "t", {})
+  if not f then return nil end
+  local ok, v = real_pcall(f)
+  if ok then return v end
+end
+-- Appelle une méthode de la tâche ; son erreur va au journal sans arrêter les autres. Une
+-- limite du serveur (temps, mémoire) n'est pas étouffée.
+local function call(task, method, ...)
+  local ok, e = real_pcall(task[method], task, ...)
+  if not ok then
+    if type(e) == "string" and e:sub(1, 15) == "basalt: limite " then error(e, 0) end
+    server.warn("AsyncTask " .. method .. " : " .. tostring(e))
+  end
+end
+local function poll()
+  if async_pending <= 0 then async_polling = false return end
+  raw_after(1, poll)
+  while true do
+    local id, kind, text = raw_async_take()
+    if not id then break end
+    local task = async_running[id]
+    if task then
+      local i = info_of(task)
+      if kind == "p" then
+        call(task, "onProgressUpdate", decode(text))
+      else
+        async_running[id] = nil
+        async_pending = async_pending - 1
+        i.finished = true
+        if kind == "d" then
+          if text ~= "" then i.result, i.has = decode(text), true end
+          call(task, "onCompletion")
+        else
+          i.crashed = true
+          server.warn("AsyncTask n°" .. id .. " a échoué : " .. tostring(text))
+          call(task, "onError")
+        end
+      end
+    end
+  end
+end
+
+local async_pool = {}
+-- Envoie la tâche sur un fil de travail ; rend son numéro.
+function async_pool:submitTask(task)
+  if type(task) ~= "table" or type(task.is) ~= "function" or not task:is(AsyncTask) then
+    error("submitTask(tâche) : un objet d'une classe héritée de AsyncTask est attendu", 2)
+  end
+  local i = info_of(task)
+  if i.id then error("submitTask : cette tâche a déjà été soumise (n°" .. i.id .. ")", 2) end
+  local cls, module = getmetatable(task), nil
+  for name, value in pairs(module_tables or {}) do
+    if value == cls then module = name break end
+  end
+  if not module then
+    error("submitTask : la classe de la tâche doit être rendue par son propre fichier de src/"
+      .. " (return MaTache), chargé avec require : c'est ce fichier que lit l'autre fil", 2)
+  end
+  local fields = {}
+  for k, v in pairs(task) do
+    if type(k) ~= "string" and type(k) ~= "number" then
+      error("submitTask : une clé de type " .. type(k) .. " ne peut pas partir sur un autre fil", 2)
+    end
+    plain(v, tostring(k), 0)
+    fields[k] = v
+  end
+  local id, why = raw_async(module, serialize(fields, "", 0))
+  if not id then error("submitTask : " .. tostring(why), 2) end
+  i.id = id
+  async_running[id] = task
+  async_pending = async_pending + 1
+  if not async_polling then
+    async_polling = true
+    raw_after(1, poll)
+  end
+  return id
+end
+-- Nombre de fils de travail.
+function async_pool:getSize() return raw_async_size() end
+-- Tâches soumises par le plugin et pas encore finies.
+function async_pool:getTaskCount() return async_pending end
+function server.getAsyncPool() return async_pool end
+end
+
 if not protected then
   -- Plugin de confiance : le require normal de Lua, qui cherche d'abord dans src/
   package.path = src .. "?.lua;" .. src .. "?/init.lua;" .. package.path
+  module_tables = package.loaded
   return
 end
 
@@ -2135,6 +2861,7 @@ end
 -- Chargement des propres fichiers du plugin, dans src/ : require("config") lit
 -- src/config.lua, require("outils.texte") lit src/outils/texte.lua. Texte Lua uniquement.
 local loaded = {}
+module_tables = loaded
 local standard = { string = string, table = table, math = math, utf8 = utf8, coroutine = coroutine }
 -- require limité aux fichiers du plugin (et aux bibliothèques standard autorisées).
 local function own_require(name)
@@ -2254,11 +2981,6 @@ local description = {
   getAuthors = function() return server.plugin.authors end,
   getWebsite = function() return server.plugin.website end,
   getDepend = function() return server.plugin.depend end,
-}
--- (les durées se comptent en ticks, vingt par seconde, comme dans PocketMine)
-local scheduler = {
-  scheduleDelayedTask = function(_, task, ticks) return server.afterSeconds((tonumber(ticks) or 1) / 20, task) end,
-  scheduleRepeatingTask = function(_, task, ticks) return server.everySeconds((tonumber(ticks) or 1) / 20, task) end,
 }
 -- ---------------------------------------------------------------------------------------
 -- Commandes : une classe par commande, avec les arguments du jeu.
@@ -2548,7 +3270,7 @@ string.dump = nil
 
 -- Liste blanche : tout ce qui n'est pas ici est retiré
 local keep = {
-  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true, class = true, PluginBase = true, Listener = true, Command = true, Arg = true,
+  server = true, string = true, table = true, math = true, utf8 = true, coroutine = true, class = true, PluginBase = true, Listener = true, Task = true, ClosureTask = true, AsyncTask = true, Command = true, Arg = true,
   pairs = true, ipairs = true, next = true, select = true, type = true,
   tostring = true, tonumber = true, error = true, assert = true,
   setmetatable = true, getmetatable = true,
@@ -2556,6 +3278,7 @@ local keep = {
   _G = true, _VERSION = true,
   EventPriority = true, EntityDamageEvent = true, PlayerInteractEvent = true, GameMode = true, TextFormat = true,
 }
+--@vanilla-api
 local names = {}
 for k in pairs(_G) do names[#names + 1] = k end
 for _, k in ipairs(names) do

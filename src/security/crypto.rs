@@ -19,32 +19,100 @@ const K256: [u32; 64] = [
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
-const H256: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+const H256: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
 const K512: [u64; 80] = [
-    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
-    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
-    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
-    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
-    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
-    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
-    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
-    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
-    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
-    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
-    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
-    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
-    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
-    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
-    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+    0x428a2f98d728ae22,
+    0x7137449123ef65cd,
+    0xb5c0fbcfec4d3b2f,
+    0xe9b5dba58189dbbc,
+    0x3956c25bf348b538,
+    0x59f111f1b605d019,
+    0x923f82a4af194f9b,
+    0xab1c5ed5da6d8118,
+    0xd807aa98a3030242,
+    0x12835b0145706fbe,
+    0x243185be4ee4b28c,
+    0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f,
+    0x80deb1fe3b1696b1,
+    0x9bdc06a725c71235,
+    0xc19bf174cf692694,
+    0xe49b69c19ef14ad2,
+    0xefbe4786384f25e3,
+    0x0fc19dc68b8cd5b5,
+    0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275,
+    0x4a7484aa6ea6e483,
+    0x5cb0a9dcbd41fbd4,
+    0x76f988da831153b5,
+    0x983e5152ee66dfab,
+    0xa831c66d2db43210,
+    0xb00327c898fb213f,
+    0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2,
+    0xd5a79147930aa725,
+    0x06ca6351e003826f,
+    0x142929670a0e6e70,
+    0x27b70a8546d22ffc,
+    0x2e1b21385c26c926,
+    0x4d2c6dfc5ac42aed,
+    0x53380d139d95b3df,
+    0x650a73548baf63de,
+    0x766a0abb3c77b2a8,
+    0x81c2c92e47edaee6,
+    0x92722c851482353b,
+    0xa2bfe8a14cf10364,
+    0xa81a664bbc423001,
+    0xc24b8b70d0f89791,
+    0xc76c51a30654be30,
+    0xd192e819d6ef5218,
+    0xd69906245565a910,
+    0xf40e35855771202a,
+    0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8,
+    0x1e376c085141ab53,
+    0x2748774cdf8eeb99,
+    0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63,
+    0x4ed8aa4ae3418acb,
+    0x5b9cca4f7763e373,
+    0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc,
+    0x78a5636f43172f60,
+    0x84c87814a1f0ab72,
+    0x8cc702081a6439ec,
+    0x90befffa23631e28,
+    0xa4506cebde82bde9,
+    0xbef9a3f7b2c67915,
+    0xc67178f2e372532b,
+    0xca273eceea26619c,
+    0xd186b8c721c0c207,
+    0xeada7dd6cde0eb1e,
+    0xf57d4f7fee6ed178,
+    0x06f067aa72176fba,
+    0x0a637dc5a2c898a6,
+    0x113f9804bef90dae,
+    0x1b710b35131c471b,
+    0x28db77f523047d84,
+    0x32caab7b40c72493,
+    0x3c9ebe0a15c9bebc,
+    0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6,
+    0x597f299cfc657e2a,
+    0x5fcb6fab3ad6faec,
+    0x6c44198c4a475817,
 ];
 const H384: [u64; 8] = [
-    0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
-    0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+    0xcbbb9d5dc1059ed8,
+    0x629a292a367cd507,
+    0x9159015a3070dd17,
+    0x152fecd8f70e5939,
+    0x67332667ffc00b31,
+    0x8eb44a8768581511,
+    0xdb0c2e0d64f98fa7,
+    0x47b5481dbefa4fa4,
 ];
 
 /// Remplissage SHA-2 : un bit 1, des zéros, puis la longueur en bits.
@@ -52,7 +120,7 @@ fn pad(data: &[u8], block: usize) -> Vec<u8> {
     let mut m = data.to_vec();
     m.push(0x80);
     let len_bytes = block / 8;
-    while (m.len() + len_bytes) % block != 0 {
+    while !(m.len() + len_bytes).is_multiple_of(block) {
         m.push(0);
     }
     let bits = (data.len() as u128) * 8;
@@ -64,19 +132,26 @@ fn pad(data: &[u8], block: usize) -> Vec<u8> {
 /// son numéro Xbox (voir `player_uuid`) ; jamais à protéger quoi que ce soit.
 pub fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10,
-        15, 21, 6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
-    let k: Vec<u32> = (0..64).map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32).collect();
+    let k: Vec<u32> = (0..64)
+        .map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32)
+        .collect();
     let mut m = data.to_vec();
     m.push(0x80);
     while m.len() % 64 != 56 {
         m.push(0);
     }
     m.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
-    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    let (mut a0, mut b0, mut c0, mut d0) =
+        (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
     for chunk in m.chunks(64) {
-        let w: Vec<u32> = chunk.chunks(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let w: Vec<u32> = chunk
+            .chunks(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
             let (f, g) = match i / 16 {
@@ -121,22 +196,43 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     for chunk in pad(data, 64).chunks(64) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let mut v = h;
         for i in 0..64 {
             let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K256[i]).wrapping_add(w[i]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K256[i])
+                .wrapping_add(w[i]);
             let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
             let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             let t2 = s0.wrapping_add(maj);
-            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+            v = [
+                t1.wrapping_add(t2),
+                v[0],
+                v[1],
+                v[2],
+                v[3].wrapping_add(t1),
+                v[4],
+                v[5],
+                v[6],
+            ];
         }
         for i in 0..8 {
             h[i] = h[i].wrapping_add(v[i]);
@@ -162,17 +258,33 @@ pub fn sha384(data: &[u8]) -> [u8; 48] {
         for i in 16..80 {
             let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
             let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let mut v = h;
         for i in 0..80 {
             let s1 = v[4].rotate_right(14) ^ v[4].rotate_right(18) ^ v[4].rotate_right(41);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K512[i]).wrapping_add(w[i]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K512[i])
+                .wrapping_add(w[i]);
             let s0 = v[0].rotate_right(28) ^ v[0].rotate_right(34) ^ v[0].rotate_right(39);
             let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             let t2 = s0.wrapping_add(maj);
-            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+            v = [
+                t1.wrapping_add(t2),
+                v[0],
+                v[1],
+                v[2],
+                v[3].wrapping_add(t1),
+                v[4],
+                v[5],
+                v[6],
+            ];
         }
         for i in 0..8 {
             h[i] = h[i].wrapping_add(v[i]);
@@ -201,7 +313,12 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     for chunk in m.chunks(64) {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -214,7 +331,12 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
                 2 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
                 _ => (b ^ c ^ d, 0xCA62C1D6),
             };
-            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*word);
+            let t = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*word);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -249,7 +371,12 @@ pub fn hmac(hash: &dyn Fn(&[u8]) -> Vec<u8>, key: &[u8], message: &[u8]) -> Vec<
 }
 
 /// PBKDF2 (une seule tranche : la longueur rendue est celle du hachage).
-pub fn pbkdf2(hash: &dyn Fn(&[u8]) -> Vec<u8>, password: &[u8], salt: &[u8], rounds: u32) -> Vec<u8> {
+pub fn pbkdf2(
+    hash: &dyn Fn(&[u8]) -> Vec<u8>,
+    password: &[u8],
+    salt: &[u8],
+    rounds: u32,
+) -> Vec<u8> {
     let mut first = salt.to_vec();
     first.extend_from_slice(&1u32.to_be_bytes());
     let mut u = hmac(hash, password, &first);
@@ -384,7 +511,11 @@ fn der<'a>(data: &'a [u8], pos: &mut usize) -> Option<(u8, &'a [u8])> {
 
 /// Clé publique RSA d'un texte PEM (« BEGIN PUBLIC KEY ») : le module et l'exposant.
 fn rsa_public_key(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
-    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).flat_map(|l| l.trim().chars()).collect();
+    let body: String = pem
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .flat_map(|l| l.trim().chars())
+        .collect();
     let data = crate::json::base64_decode(&body)?;
     let (_, outer) = der(&data, &mut 0)?;
     let mut pos = 0;
@@ -397,7 +528,12 @@ fn rsa_public_key(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut pos = 0;
     let (_, n) = der(key, &mut pos)?;
     let (_, e) = der(key, &mut pos)?;
-    let strip = |v: &[u8]| v.iter().skip_while(|b| **b == 0).copied().collect::<Vec<u8>>();
+    let strip = |v: &[u8]| {
+        v.iter()
+            .skip_while(|b| **b == 0)
+            .copied()
+            .collect::<Vec<u8>>()
+    };
     Some((strip(n), strip(e)))
 }
 
@@ -406,7 +542,7 @@ fn rsa_public_key(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
 pub fn rsa_oaep_sha1(pem: &str, message: &[u8]) -> Option<Vec<u8>> {
     let (n, e) = rsa_public_key(pem)?;
     let k = n.len();
-    if k < 128 || k > 1024 || message.len() + 42 > k {
+    if !(128..=1024).contains(&k) || message.len() + 42 > k {
         return None;
     }
     let mask = |seed: &[u8], len: usize| {
@@ -439,7 +575,10 @@ pub fn rsa_oaep_sha1(pem: &str, message: &[u8]) -> Option<Vec<u8>> {
     block.extend_from_slice(&seed);
     block.extend_from_slice(&db);
     let n = big::from_be(&n);
-    Some(big::to_be(&big::pow_mod(&big::from_be(&block), &big::from_be(&e), &n), k))
+    Some(big::to_be(
+        &big::pow_mod(&big::from_be(&block), &big::from_be(&e), &n),
+        k,
+    ))
 }
 
 // ------------------------------------------------------- Aléa du système ----
@@ -449,7 +588,9 @@ pub fn rsa_oaep_sha1(pem: &str, message: &[u8]) -> Option<Vec<u8>> {
 #[cfg(unix)]
 pub fn os_random(buf: &mut [u8]) -> bool {
     use std::io::Read;
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).is_ok()
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .is_ok()
 }
 
 /// Octets aléatoires du système ; faux si le système n'en fournit pas.
@@ -490,7 +631,10 @@ fn from_be(bytes: &[u8], k: usize) -> Option<Num> {
 
 /// Grand nombre (mots de 64 bits, poids faible d'abord) -> octets gros-boutistes.
 fn to_be(n: &[u64]) -> Vec<u8> {
-    n.iter().rev().flat_map(|w| w.to_be_bytes().to_vec()).collect()
+    n.iter()
+        .rev()
+        .flat_map(|w| w.to_be_bytes().to_vec())
+        .collect()
 }
 
 /// a >= b
@@ -549,7 +693,12 @@ impl Mont {
         for _ in 0..6 {
             inv = inv.wrapping_mul(2u64.wrapping_sub(m[0].wrapping_mul(inv)));
         }
-        let mut mont = Mont { m: m.to_vec(), n0: inv.wrapping_neg(), r2: vec![0; k], one: vec![0; k] };
+        let mut mont = Mont {
+            m: m.to_vec(),
+            n0: inv.wrapping_neg(),
+            r2: vec![0; k],
+            one: vec![0; k],
+        };
         // R^2 mod m par doublements successifs
         let mut t = vec![0u64; k];
         t[0] = 1;
@@ -656,7 +805,8 @@ pub struct RsaKey {
 }
 
 const SHA256_DIGEST_INFO: [u8; 19] = [
-    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05,
+    0x00, 0x04, 0x20,
 ];
 
 impl RsaKey {
@@ -666,7 +816,7 @@ impl RsaKey {
         if n.len() < 256 || n.len() > 512 {
             return Err("clé RSA : taille non admise (2048 à 4096 bits)");
         }
-        let k = (n.len() + 7) / 8;
+        let k = n.len().div_ceil(8);
         let m = from_be(&n, k).ok_or("clé RSA invalide")?;
         if m[0] & 1 == 0 {
             return Err("clé RSA : module pair");
@@ -675,7 +825,11 @@ impl RsaKey {
         if e < 3 || e & 1 == 0 {
             return Err("clé RSA : exposant invalide");
         }
-        Ok(RsaKey { mont: Mont::new(&m), e, bytes: n.len() })
+        Ok(RsaKey {
+            mont: Mont::new(&m),
+            e,
+            bytes: n.len(),
+        })
     }
 
     /// Vérifie une signature RSASSA-PKCS1-v1_5 avec SHA-256.
@@ -688,7 +842,9 @@ impl RsaKey {
             Some(s) if !ge(&s, &self.mont.m) => s,
             _ => return false,
         };
-        let em = self.mont.leave(&self.mont.pow(&self.mont.enter(&s), &[self.e]));
+        let em = self
+            .mont
+            .leave(&self.mont.pow(&self.mont.enter(&s), &[self.e]));
         let em = to_be(&em);
         let em = &em[em.len() - self.bytes..];
 
@@ -705,16 +861,51 @@ impl RsaKey {
 
 // ---------------------------------------------------------- ECDSA P-384 ----
 
-const P: [u64; 6] = [0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff];
-const N: [u64; 6] = [0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff];
-const B: [u64; 6] = [0x2a85c8edd3ec2aef, 0xc656398d8a2ed19d, 0x0314088f5013875a, 0x181d9c6efe814112, 0x988e056be3f82d19, 0xb3312fa7e23ee7e4];
-const GX: [u64; 6] = [0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38, 0x6e1d3b628ba79b98, 0x8eb1c71ef320ad74, 0xaa87ca22be8b0537];
-const GY: [u64; 6] = [0x7a431d7c90ea0e5f, 0x0a60b1ce1d7e819d, 0xe9da3113b5f0b8c0, 0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f];
+const P: [u64; 6] = [
+    0x00000000ffffffff,
+    0xffffffff00000000,
+    0xfffffffffffffffe,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+];
+const N: [u64; 6] = [
+    0xecec196accc52973,
+    0x581a0db248b0a77a,
+    0xc7634d81f4372ddf,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+];
+const B: [u64; 6] = [
+    0x2a85c8edd3ec2aef,
+    0xc656398d8a2ed19d,
+    0x0314088f5013875a,
+    0x181d9c6efe814112,
+    0x988e056be3f82d19,
+    0xb3312fa7e23ee7e4,
+];
+const GX: [u64; 6] = [
+    0x3a545e3872760ab7,
+    0x5502f25dbf55296c,
+    0x59f741e082542a38,
+    0x6e1d3b628ba79b98,
+    0x8eb1c71ef320ad74,
+    0xaa87ca22be8b0537,
+];
+const GY: [u64; 6] = [
+    0x7a431d7c90ea0e5f,
+    0x0a60b1ce1d7e819d,
+    0xe9da3113b5f0b8c0,
+    0xf8f41dbd289a147c,
+    0x5d9e98bf9292dc29,
+    0x3617de4a96262c6f,
+];
 
 /// En-tête DER d'une clé publique P-384 (SubjectPublicKeyInfo), suivi de X et Y.
 const SPKI_PREFIX: [u8; 24] = [
-    0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00,
-    0x22, 0x03, 0x62, 0x00, 0x04,
+    0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b,
+    0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00, 0x04,
 ];
 
 /// Clé publique P-384 (coordonnées affines, vérifiées sur la courbe).
@@ -758,7 +949,11 @@ impl Curve {
     fn double(&self, p: &Point) -> Point {
         let f = &self.f;
         if is_zero(&p.z) || is_zero(&p.y) {
-            return Point { x: f.one.clone(), y: f.one.clone(), z: vec![0; 6] };
+            return Point {
+                x: f.one.clone(),
+                y: f.one.clone(),
+                z: vec![0; 6],
+            };
         }
         let delta = f.mul(&p.z, &p.z);
         let gamma = f.mul(&p.y, &p.y);
@@ -775,7 +970,11 @@ impl Curve {
         let g4 = f.add(&g2, &g2);
         let g8 = f.add(&f.add(&g4, &g4), &f.add(&g4, &g4));
         let y3 = f.sub(&f.mul(&alpha, &f.sub(&beta4, &x3)), &g8);
-        Point { x: x3, y: y3, z: z3 }
+        Point {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
     }
 
     /// Somme de deux points.
@@ -797,7 +996,11 @@ impl Curve {
             if s1 == s2 {
                 return self.double(p);
             }
-            return Point { x: f.one.clone(), y: f.one.clone(), z: vec![0; 6] };
+            return Point {
+                x: f.one.clone(),
+                y: f.one.clone(),
+                z: vec![0; 6],
+            };
         }
         let h = f.sub(&u2, &u1);
         let r = f.sub(&s2, &s1);
@@ -807,12 +1010,20 @@ impl Curve {
         let x3 = f.sub(&f.sub(&f.mul(&r, &r), &h3), &f.add(&v, &v));
         let y3 = f.sub(&f.mul(&r, &f.sub(&v, &x3)), &f.mul(&s1, &h3));
         let z3 = f.mul(&h, &f.mul(&p.z, &q.z));
-        Point { x: x3, y: y3, z: z3 }
+        Point {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
     }
 
     /// k * P, bit par bit.
     fn scalar_mul(&self, k: &[u64], p: &Point) -> Point {
-        let mut acc = Point { x: self.f.one.clone(), y: self.f.one.clone(), z: vec![0; 6] };
+        let mut acc = Point {
+            x: self.f.one.clone(),
+            y: self.f.one.clone(),
+            z: vec![0; 6],
+        };
         for i in (0..384).rev() {
             acc = self.double(&acc);
             if (k[i / 64] >> (i % 64)) & 1 == 1 {
@@ -866,8 +1077,16 @@ impl EcKey {
 
         let c = Curve::new();
         let one = c.f.one.clone();
-        let g = Point { x: c.f.enter(&GX), y: c.f.enter(&GY), z: one.clone() };
-        let q = Point { x: c.f.enter(&self.x), y: c.f.enter(&self.y), z: one };
+        let g = Point {
+            x: c.f.enter(&GX),
+            y: c.f.enter(&GY),
+            z: one.clone(),
+        };
+        let q = Point {
+            x: c.f.enter(&self.x),
+            y: c.f.enter(&self.y),
+            z: one,
+        };
         let sum = c.add(&c.scalar_mul(&u1, &g), &c.scalar_mul(&u2, &q));
         if is_zero(&sum.z) {
             return false;
@@ -892,7 +1111,10 @@ fn affine(c: &Curve, p: &Point) -> (Num, Num) {
     let zi = c.f.pow(&p.z, &p_minus_2);
     let zi2 = c.f.mul(&zi, &zi);
     let zi3 = c.f.mul(&zi2, &zi);
-    (c.f.leave(&c.f.mul(&p.x, &zi2)), c.f.leave(&c.f.mul(&p.y, &zi3)))
+    (
+        c.f.leave(&c.f.mul(&p.x, &zi2)),
+        c.f.leave(&c.f.mul(&p.y, &zi3)),
+    )
 }
 
 /// Nombre -> 48 octets gros-boutistes.
@@ -932,9 +1154,16 @@ impl EcSecret {
     pub fn generate() -> Option<EcSecret> {
         let d = random_scalar()?;
         let c = Curve::new();
-        let g = Point { x: c.f.enter(&GX), y: c.f.enter(&GY), z: c.f.one.clone() };
+        let g = Point {
+            x: c.f.enter(&GX),
+            y: c.f.enter(&GY),
+            z: c.f.one.clone(),
+        };
         let (x, y) = affine(&c, &c.scalar_mul(&d, &g));
-        Some(EcSecret { d, public: EcKey { x, y } })
+        Some(EcSecret {
+            d,
+            public: EcKey { x, y },
+        })
     }
 
     /// Clé publique envoyée au client.
@@ -953,7 +1182,11 @@ impl EcSecret {
     /// Secret partagé avec une autre clé (ECDH) : coordonnée x, 48 octets.
     pub fn shared(&self, peer: &EcKey) -> Option<[u8; 48]> {
         let c = Curve::new();
-        let q = Point { x: c.f.enter(&peer.x), y: c.f.enter(&peer.y), z: c.f.one.clone() };
+        let q = Point {
+            x: c.f.enter(&peer.x),
+            y: c.f.enter(&peer.y),
+            z: c.f.one.clone(),
+        };
         let s = c.scalar_mul(&self.d, &q);
         if is_zero(&s.z) {
             return None;
@@ -968,7 +1201,11 @@ impl EcSecret {
             sub_assign(&mut z, &N);
         }
         let c = Curve::new();
-        let g = Point { x: c.f.enter(&GX), y: c.f.enter(&GY), z: c.f.one.clone() };
+        let g = Point {
+            x: c.f.enter(&GX),
+            y: c.f.enter(&GY),
+            z: c.f.one.clone(),
+        };
         let fn_ = Mont::new(&N);
         let mut n_minus_2 = N.to_vec();
         sub_assign(&mut n_minus_2, &[2, 0, 0, 0, 0, 0]);
@@ -1020,7 +1257,12 @@ impl Aes256 {
             if q & 0x80 != 0 {
                 q ^= 0x09;
             }
-            sbox[p as usize] = q ^ q.rotate_left(1) ^ q.rotate_left(2) ^ q.rotate_left(3) ^ q.rotate_left(4) ^ 0x63;
+            sbox[p as usize] = q
+                ^ q.rotate_left(1)
+                ^ q.rotate_left(2)
+                ^ q.rotate_left(3)
+                ^ q.rotate_left(4)
+                ^ 0x63;
             if p == 1 {
                 break;
             }
@@ -1034,10 +1276,20 @@ impl Aes256 {
         for i in 8..60 {
             let mut t = w[i - 1];
             if i % 8 == 0 {
-                t = [sbox[t[1] as usize] ^ rcon, sbox[t[2] as usize], sbox[t[3] as usize], sbox[t[0] as usize]];
+                t = [
+                    sbox[t[1] as usize] ^ rcon,
+                    sbox[t[2] as usize],
+                    sbox[t[3] as usize],
+                    sbox[t[0] as usize],
+                ];
                 rcon = xtime(rcon);
             } else if i % 8 == 4 {
-                t = [sbox[t[0] as usize], sbox[t[1] as usize], sbox[t[2] as usize], sbox[t[3] as usize]];
+                t = [
+                    sbox[t[0] as usize],
+                    sbox[t[1] as usize],
+                    sbox[t[2] as usize],
+                    sbox[t[3] as usize],
+                ];
             }
             for j in 0..4 {
                 w[i][j] = w[i - 8][j] ^ t[j];
@@ -1098,7 +1350,12 @@ impl BedrockCipher {
         let mut counter = [0u8; 16];
         counter[..12].copy_from_slice(&key[..12]);
         counter[15] = 2;
-        BedrockCipher { aes: Aes256::new(key), counter, stream: [0; 16], used: 16 }
+        BedrockCipher {
+            aes: Aes256::new(key),
+            counter,
+            stream: [0; 16],
+            used: 16,
+        }
     }
 
     /// Chiffre ou déchiffre sur place (la même opération).
@@ -1135,7 +1392,13 @@ impl Crypt {
     /// Chiffrement d'une session : un flux dans chaque sens, et un compteur de paquets
     /// pour la somme de contrôle.
     pub fn new(key: [u8; 32]) -> Crypt {
-        Crypt { key, enc: BedrockCipher::new(&key), dec: BedrockCipher::new(&key), sent: 0, received: 0 }
+        Crypt {
+            key,
+            enc: BedrockCipher::new(&key),
+            dec: BedrockCipher::new(&key),
+            sent: 0,
+            received: 0,
+        }
     }
 
     /// Somme de contrôle d'un paquet : SHA-256(compteur, données, clé), 8 premiers octets.
@@ -1170,7 +1433,9 @@ impl Crypt {
         let sum = self.checksum(self.received, &out[..body]);
         self.received += 1;
         if sum != out[body..] {
-            return Err("déchiffrement incohérent (clé différente, message altéré ou rejoué)".into());
+            return Err(
+                "déchiffrement incohérent (clé différente, message altéré ou rejoué)".into(),
+            );
         }
         out.truncate(body);
         Ok(out)
@@ -1182,7 +1447,10 @@ mod capture_crypto_tests {
     #[test]
     fn sha1_hmac_and_pbkdf2_match_the_reference_values() {
         let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(hex(&super::sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(
+            hex(&super::sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
         assert_eq!(hex(&super::sha1(&[b'a'; 200])), {
             // (deux blocs et plus : valeur de référence calculée à part)
             "e61cfffe0d9195a525fc6cf06ca2d77119c24a40"
@@ -1190,11 +1458,27 @@ mod capture_crypto_tests {
         let s256 = |d: &[u8]| super::sha256(d).to_vec();
         let s1 = |d: &[u8]| super::sha1(d).to_vec();
         // RFC 4231, cas 2, et RFC 2202, cas 2
-        assert_eq!(hex(&super::hmac(&s256, b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        assert_eq!(hex(&super::hmac(&s1, b"Jefe", b"what do ya want for nothing?")), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
+        assert_eq!(
+            hex(&super::hmac(
+                &s256,
+                b"Jefe",
+                b"what do ya want for nothing?"
+            )),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(
+            hex(&super::hmac(&s1, b"Jefe", b"what do ya want for nothing?")),
+            "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+        );
         // RFC 6070 (SHA-1, 4096 tours) et RFC 7914 §11 (SHA-256, 1 tour, 32 premiers octets)
-        assert_eq!(hex(&super::pbkdf2(&s1, b"password", b"salt", 4096)), "4b007901b765489abead49d926f721d065a429c1");
-        assert_eq!(hex(&super::pbkdf2(&s256, b"passwd", b"salt", 1)), "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+        assert_eq!(
+            hex(&super::pbkdf2(&s1, b"password", b"salt", 4096)),
+            "4b007901b765489abead49d926f721d065a429c1"
+        );
+        assert_eq!(
+            hex(&super::pbkdf2(&s256, b"passwd", b"salt", 1)),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+        );
     }
 
     /// Le mot de passe chiffré pour une clé publique se déchiffre avec la clé privée :
@@ -1205,16 +1489,50 @@ mod capture_crypto_tests {
         let dir = std::env::temp_dir().join(format!("basalt-rsa-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let at = |n: &str| dir.join(n).to_string_lossy().to_string();
-        let made = Command::new("openssl").args(["genrsa", "-out", &at("cle.pem"), "2048"]).output();
+        let made = Command::new("openssl")
+            .args(["genrsa", "-out", &at("cle.pem"), "2048"])
+            .output();
         if !made.map(|o| o.status.success()).unwrap_or(false) {
             return; // pas d'openssl sur cette machine
         }
-        assert!(Command::new("openssl").args(["rsa", "-in", &at("cle.pem"), "-pubout", "-out", &at("pub.pem")]).output().unwrap().status.success());
+        assert!(Command::new("openssl")
+            .args([
+                "rsa",
+                "-in",
+                &at("cle.pem"),
+                "-pubout",
+                "-out",
+                &at("pub.pem")
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success());
         let pem = std::fs::read_to_string(at("pub.pem")).unwrap();
         let secret = b"mot de passe \x00\x01\xff";
-        std::fs::write(at("chiffre.bin"), super::rsa_oaep_sha1(&pem, secret).unwrap()).unwrap();
-        let out = Command::new("openssl").args(["pkeyutl", "-decrypt", "-inkey", &at("cle.pem"), "-in", &at("chiffre.bin"), "-pkeyopt", "rsa_padding_mode:oaep"]).output().unwrap();
-        assert!(out.status.success(), "openssl ne déchiffre pas : {}", String::from_utf8_lossy(&out.stderr));
+        std::fs::write(
+            at("chiffre.bin"),
+            super::rsa_oaep_sha1(&pem, secret).unwrap(),
+        )
+        .unwrap();
+        let out = Command::new("openssl")
+            .args([
+                "pkeyutl",
+                "-decrypt",
+                "-inkey",
+                &at("cle.pem"),
+                "-in",
+                &at("chiffre.bin"),
+                "-pkeyopt",
+                "rsa_padding_mode:oaep",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "openssl ne déchiffre pas : {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert_eq!(out.stdout, secret);
         assert!(super::rsa_oaep_sha1("pas une clé", secret).is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1224,8 +1542,14 @@ mod capture_crypto_tests {
     fn md5_matches_the_reference_values() {
         let hex = |d: [u8; 16]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(super::md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(hex(super::md5(b"The quick brown fox jumps over the lazy dog")), "9e107d9d372bb6826bd81d3542a419d6");
-        assert_eq!(hex(super::md5(&[b'a'; 100])), "36a92cc94a9e0fa21f625f8bfb007adf");
+        assert_eq!(
+            hex(super::md5(b"The quick brown fox jumps over the lazy dog")),
+            "9e107d9d372bb6826bd81d3542a419d6"
+        );
+        assert_eq!(
+            hex(super::md5(&[b'a'; 100])),
+            "36a92cc94a9e0fa21f625f8bfb007adf"
+        );
         let id = super::player_uuid("42");
         assert_eq!((id[6] >> 4, id[8] >> 6), (3, 2));
     }
@@ -1241,7 +1565,10 @@ mod capture_crypto_tests {
         let out = aes.encrypt_block(plain.as_slice().try_into().unwrap());
         assert_eq!(
             out,
-            [0x8e, 0xa2, 0xb7, 0xca, 0x51, 0x67, 0x45, 0xbf, 0xea, 0xfc, 0x49, 0x90, 0x4b, 0x49, 0x60, 0x89]
+            [
+                0x8e, 0xa2, 0xb7, 0xca, 0x51, 0x67, 0x45, 0xbf, 0xea, 0xfc, 0x49, 0x90, 0x4b, 0x49,
+                0x60, 0x89
+            ]
         );
     }
 
@@ -1249,15 +1576,28 @@ mod capture_crypto_tests {
     fn counter_mode_matches_the_standard_vector() {
         // NIST SP 800-38A, F.5.5 (CTR-AES256), premier bloc, en partant du même bloc compteur
         let key = [
-            0x60, 0x3d, 0xeb, 0x10, 0x15, 0xca, 0x71, 0xbe, 0x2b, 0x73, 0xae, 0xf0, 0x85, 0x7d, 0x77, 0x81, 0x1f, 0x35, 0x2c,
-            0x07, 0x3b, 0x61, 0x08, 0xd7, 0x2d, 0x98, 0x10, 0xa3, 0x09, 0x14, 0xdf, 0xf4,
+            0x60, 0x3d, 0xeb, 0x10, 0x15, 0xca, 0x71, 0xbe, 0x2b, 0x73, 0xae, 0xf0, 0x85, 0x7d,
+            0x77, 0x81, 0x1f, 0x35, 0x2c, 0x07, 0x3b, 0x61, 0x08, 0xd7, 0x2d, 0x98, 0x10, 0xa3,
+            0x09, 0x14, 0xdf, 0xf4,
         ];
         let aes = Aes256::new(&key);
-        let counter = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff];
-        let plain = [0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a];
+        let counter = [
+            0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd,
+            0xfe, 0xff,
+        ];
+        let plain = [
+            0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93,
+            0x17, 0x2a,
+        ];
         let ks = aes.encrypt_block(&counter);
         let out: Vec<u8> = plain.iter().zip(ks.iter()).map(|(a, b)| a ^ b).collect();
-        assert_eq!(out, [0x60, 0x1e, 0xc3, 0x13, 0x77, 0x57, 0x89, 0xa5, 0xb7, 0xa7, 0xf5, 0x04, 0xbb, 0xf3, 0xd2, 0x28]);
+        assert_eq!(
+            out,
+            [
+                0x60, 0x1e, 0xc3, 0x13, 0x77, 0x57, 0x89, 0xa5, 0xb7, 0xa7, 0xf5, 0x04, 0xbb, 0xf3,
+                0xd2, 0x28
+            ]
+        );
         // Le flux se poursuit d'un appel à l'autre
         let mut a = BedrockCipher::new(&key);
         let mut b = BedrockCipher::new(&key);

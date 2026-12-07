@@ -17,12 +17,32 @@ pub fn fuel_time(short: &str) -> u32 {
         "coal" | "charcoal" => 1_600,
         "stick" | "bamboo" => 100,
         "bookshelf" | "crafting_table" | "chest" | "bow" | "fishing_rod" | "ladder" => 300,
-        _ if short.ends_with("_planks") || short.ends_with("_log") || short.ends_with("_wood") || short.ends_with("_stem") || short.ends_with("_hyphae") => 300,
+        _ if short.ends_with("_planks")
+            || short.ends_with("_log")
+            || short.ends_with("_wood")
+            || short.ends_with("_stem")
+            || short.ends_with("_hyphae") =>
+        {
+            300
+        }
         _ if short.ends_with("_slab") && is_wood(short) => 150,
-        _ if is_wood(short) && (short.ends_with("_stairs") || short.ends_with("_fence") || short.ends_with("_fence_gate") || short.ends_with("_trapdoor") || short.ends_with("_pressure_plate")) => 300,
+        _ if is_wood(short)
+            && (short.ends_with("_stairs")
+                || short.ends_with("_fence")
+                || short.ends_with("_fence_gate")
+                || short.ends_with("_trapdoor")
+                || short.ends_with("_pressure_plate")) =>
+        {
+            300
+        }
         _ if is_wood(short) && (short.ends_with("_door") || short.ends_with("_sign")) => 200,
         _ if short.starts_with("wooden_") => 200,
-        _ if short.ends_with("_sapling") || short.ends_with("_button") && is_wood(short) || short.ends_with("_wool") => 100,
+        _ if short.ends_with("_sapling")
+            || short.ends_with("_button") && is_wood(short)
+            || short.ends_with("_wool") =>
+        {
+            100
+        }
         _ if short.ends_with("_carpet") => 67,
         _ => 0,
     }
@@ -30,11 +50,20 @@ pub fn fuel_time(short: &str) -> u32 {
 
 /// Objet en bois (bon combustible) ?
 fn is_wood(short: &str) -> bool {
-    ["oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "bamboo", "pale_oak", "wooden"].iter().any(|w| short.contains(w))
+    [
+        "oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "bamboo", "pale_oak",
+        "wooden",
+    ]
+    .iter()
+    .any(|w| short.contains(w))
 }
 
 /// Résultat de la cuisson d'un objet : (objet obtenu, est-ce un minerai, est-ce un aliment).
 pub fn smelt_result(short: &str) -> Option<(&'static str, bool, bool)> {
+    // (recettes ajoutées ou retirées par les plugins)
+    if let Some(answer) = crate::data::plugin_recipes::smelt(short) {
+        return answer;
+    }
     let ore = |r| Some((r, true, false));
     let food = |r| Some((r, false, true));
     let other = |r| Some((r, false, false));
@@ -78,11 +107,17 @@ pub fn smelt_result(short: &str) -> Option<(&'static str, bool, bool)> {
 /// Expérience gagnée par objet cuit, en sortant le résultat du four (valeurs des recettes du
 /// jeu ; un reste fractionnaire donne un point de plus, au hasard).
 pub fn smelt_xp(result_short: &str) -> f32 {
+    if let Some(xp) = crate::data::plugin_recipes::smelt_xp(result_short) {
+        return xp;
+    }
     match result_short {
         "netherite_scrap" => 2.0,
         "gold_ingot" | "diamond" | "emerald" | "green_dye" => 1.0,
         "iron_ingot" | "copper_ingot" => 0.7,
-        "cooked_beef" | "cooked_porkchop" | "cooked_chicken" | "cooked_mutton" | "cooked_rabbit" | "cooked_cod" | "cooked_salmon" | "baked_potato" | "hardened_clay" => 0.35,
+        "cooked_beef" | "cooked_porkchop" | "cooked_chicken" | "cooked_mutton"
+        | "cooked_rabbit" | "cooked_cod" | "cooked_salmon" | "baked_potato" | "hardened_clay" => {
+            0.35
+        }
         "redstone" | "brick" => 0.3,
         "lapis_lazuli" | "quartz" => 0.2,
         "charcoal" | "sponge" => 0.15,
@@ -104,7 +139,13 @@ pub struct FurnaceTile {
 impl FurnaceTile {
     /// Four éteint et vide.
     pub fn new(kind: TileType) -> FurnaceTile {
-        FurnaceTile { kind, inventory: FurnaceInventory::new(), burn_left: 0, cook: 0, burn_total: 0 }
+        FurnaceTile {
+            kind,
+            inventory: FurnaceInventory::new(),
+            burn_left: 0,
+            cook: 0,
+            burn_total: 0,
+        }
     }
 
     /// Le feu brûle-t-il encore ?
@@ -133,7 +174,8 @@ impl FurnaceTile {
             return None;
         }
         let name = ctx.name_of(input.id)?;
-        let (result, is_ore, is_food) = smelt_result(name.strip_prefix("minecraft:").unwrap_or(&name))?;
+        let (result, is_ore, is_food) =
+            smelt_result(name.strip_prefix("minecraft:").unwrap_or(&name))?;
         let allowed = match self.kind {
             TileType::BlastFurnace => is_ore,
             TileType::Smoker => is_food,
@@ -179,12 +221,24 @@ impl Tile for FurnaceTile {
         // Rallumer le feu seulement s'il y a quelque chose à cuire : pas de combustible gaspillé
         if self.burn_left == 0 && result.is_some() {
             let fuel = self.inventory.fuel();
-            let time = if fuel.is_empty() { 0 } else { ctx.name_of(fuel.id).map(|n| fuel_time(n.strip_prefix("minecraft:").unwrap_or(&n))).unwrap_or(0) };
+            let time = if fuel.is_empty() {
+                0
+            } else {
+                ctx.name_of(fuel.id)
+                    .map(|n| fuel_time(n.strip_prefix("minecraft:").unwrap_or(&n)))
+                    .unwrap_or(0)
+            };
             if time > 0 {
                 // Dans un haut fourneau ou un fumoir, le combustible part deux fois plus vite
                 self.burn_left = time * self.cook_time() / 200;
                 self.burn_total = self.burn_left;
-                self.inventory.set_item(1, ItemStack { count: fuel.count - 1, ..fuel });
+                self.inventory.set_item(
+                    1,
+                    ItemStack {
+                        count: fuel.count - 1,
+                        ..fuel
+                    },
+                );
             }
         }
         if self.burn_left > 0 {
@@ -195,9 +249,22 @@ impl Tile for FurnaceTile {
                     if self.cook >= self.cook_time() {
                         self.cook = 0;
                         let input = self.inventory.smelting();
-                        self.inventory.set_item(0, ItemStack { count: input.count - 1, ..input });
+                        self.inventory.set_item(
+                            0,
+                            ItemStack {
+                                count: input.count - 1,
+                                ..input
+                            },
+                        );
                         let out = self.inventory.result();
-                        let new = if out.is_empty() { ItemStack::new(id, 1, ctx.next_net_id()) } else { ItemStack { count: out.count + 1, ..out } };
+                        let new = if out.is_empty() {
+                            ItemStack::new(id, 1, ctx.next_net_id())
+                        } else {
+                            ItemStack {
+                                count: out.count + 1,
+                                ..out
+                            }
+                        };
                         self.inventory.set_item(2, new);
                     }
                 }
@@ -216,12 +283,20 @@ impl Tile for FurnaceTile {
 
     /// Jauges affichées : cuisson et combustible restant.
     fn gauges(&self) -> Option<(u32, u32, u32, u32)> {
-        Some((self.cook, self.cook_time(), self.burn_left, self.burn_total.max(self.burn_left).max(1)))
+        Some((
+            self.cook,
+            self.cook_time(),
+            self.burn_left,
+            self.burn_total.max(self.burn_left).max(1),
+        ))
     }
 
     /// Temps de feu et de cuisson, enregistrés avec le monde.
     fn save_extra(&self) -> Vec<(&'static str, Tag)> {
-        vec![("BurnTime", Tag::Int(self.burn_left as i32)), ("CookTime", Tag::Int(self.cook as i32))]
+        vec![
+            ("BurnTime", Tag::Int(self.burn_left as i32)),
+            ("CookTime", Tag::Int(self.cook as i32)),
+        ]
     }
 
     /// Relit ces temps (bornés au cas où le fichier serait faux).

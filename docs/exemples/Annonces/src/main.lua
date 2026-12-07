@@ -8,9 +8,10 @@ local config = server.getConfig({
 
 local numero = 1
 
-server.everySeconds(config.minutes * 60, function()
+-- 20 ticks par seconde : config.minutes * 60 * 20 ticks entre deux annonces
+server.getScheduler():scheduleRepeatingTask(function()
   if #config.annonces == 0 then return end
   server.broadcast(TextFormat.GOLD .. "[Annonce] " .. TextFormat.WHITE .. config.annonces[numero])
   numero = numero + 1
   if numero > #config.annonces then numero = 1 end
-end)
+end, config.minutes * 60 * 20)

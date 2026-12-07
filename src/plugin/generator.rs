@@ -105,6 +105,8 @@ struct Buf {
     sx: i32,
     sz: i32,
     srng: Rng,
+    /// Coffres de butin posés par le générateur : (x local, y, z local, butin)
+    chests: Vec<(u8, i16, u8, crate::world::structures::Loot)>,
 }
 
 impl Buf {
@@ -121,15 +123,23 @@ thread_local! {
 impl LuaGenerator {
     /// Cherche `src/generators/<nom>.lua` dans les dossiers des plugins et le charge (un essai
     /// sur ce fil, pour signaler tout de suite une erreur).
-    pub fn load(plugins_dir: &Path, name: &str, seed: u64, data: Arc<GameData>, memory_mb: usize) -> Result<Arc<LuaGenerator>, String> {
+    pub fn load(
+        plugins_dir: &Path,
+        name: &str,
+        seed: u64,
+        data: Arc<GameData>,
+        memory_mb: usize,
+    ) -> Result<Arc<LuaGenerator>, String> {
         if Api::shared().is_none() {
             return Err("bibliothèque Lua 5.4 introuvable".into());
         }
         if !super::manifest::valid_name(name) {
             return Err(format!("nom de générateur invalide : {}", name));
         }
-        let (plugin, path) = find(plugins_dir, name).ok_or_else(|| format!("aucun plugin ne fournit src/generators/{}.lua", name))?;
-        let source = std::fs::read_to_string(&path).map_err(|e| format!("{} : {}", path.display(), e))?;
+        let (plugin, path) = find(plugins_dir, name)
+            .ok_or_else(|| format!("aucun plugin ne fournit src/generators/{}.lua", name))?;
+        let source =
+            std::fs::read_to_string(&path).map_err(|e| format!("{} : {}", path.display(), e))?;
         let g = Arc::new(LuaGenerator {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             name: name.to_string(),
@@ -161,14 +171,25 @@ impl LuaGenerator {
     /// Crée la copie Lua du générateur pour le fil courant.
     unsafe fn open(&self) -> Result<State, String> {
         let api = Api::shared().ok_or("bibliothèque Lua 5.4 introuvable")?;
-        let mem = Box::into_raw(Box::new(MemState { used: 0, limit: self.memory }));
+        let mem = Box::into_raw(Box::new(MemState {
+            used: 0,
+            limit: self.memory,
+        }));
         let l = (api.newstate_alloc)(lua::limited_alloc, mem as *mut c_void);
         if l.is_null() {
             drop(Box::from_raw(mem));
             return Err("mémoire insuffisante".into());
         }
         (api.openlibs)(l);
-        let ctx = Box::into_raw(Box::new(Ctx { api, generator: self, palette: std::ptr::null(), names: HashMap::new(), buf: None, errors: Vec::new(), height: 0 }));
+        let ctx = Box::into_raw(Box::new(Ctx {
+            api,
+            generator: self,
+            palette: std::ptr::null(),
+            names: HashMap::new(),
+            buf: None,
+            errors: Vec::new(),
+            height: 0,
+        }));
         let reg = |name: &str, f: CFn| {
             (api.pushlightuserdata)(l, ctx as *mut c_void);
             (api.pushcclosure)(l, f, 1);
@@ -206,12 +227,26 @@ impl LuaGenerator {
             ("vanilla", c_vanilla),
             ("random", c_random),
             ("setAt", s_set),
+            ("loot", s_loot),
         ]);
-        let structure = table(&[("set", s_set), ("fill", s_fill), ("get", s_get), ("random", s_random), ("height", s_height)]);
+        let structure = table(&[
+            ("set", s_set),
+            ("fill", s_fill),
+            ("get", s_get),
+            ("random", s_random),
+            ("height", s_height),
+            ("loot", s_loot),
+        ]);
         // Bac à sable : le langage, sans accès au système ; un hasard déterministe
         let prelude = "io, os, package, require, dofile, loadfile, load, debug, collectgarbage = nil, nil, nil, nil, nil, nil, nil, nil, nil\n\
                        math.random = __random\nmath.randomseed = function() end\n__random = nil\n";
-        if (api.loadbufferx)(l, prelude.as_ptr() as *const c_char, prelude.len(), "=preambule\0".as_ptr() as *const c_char, "t\0".as_ptr() as *const c_char) != 0
+        if (api.loadbufferx)(
+            l,
+            prelude.as_ptr() as *const c_char,
+            prelude.len(),
+            "=preambule\0".as_ptr() as *const c_char,
+            "t\0".as_ptr() as *const c_char,
+        ) != 0
             || (api.pcallk)(l, 0, 0, 0, 0, std::ptr::null()) != 0
         {
             return Err(error_text(api, l));
@@ -227,7 +262,13 @@ impl LuaGenerator {
             lua::CURRENT_MEM.with(|m| m.set(std::ptr::null_mut()));
         };
         arm(3000);
-        let failed = (api.loadbufferx)(l, self.source.as_ptr() as *const c_char, self.source.len(), chunk_name.as_ptr(), "t\0".as_ptr() as *const c_char) != 0
+        let failed = (api.loadbufferx)(
+            l,
+            self.source.as_ptr() as *const c_char,
+            self.source.len(),
+            chunk_name.as_ptr(),
+            "t\0".as_ptr() as *const c_char,
+        ) != 0
             || (api.pcallk)(l, 0, 1, 0, 0, std::ptr::null()) != 0;
         disarm();
         if failed {
@@ -237,7 +278,10 @@ impl LuaGenerator {
         }
         if (api.type_)(l, -1) != T_TABLE {
             (api.close)(l);
-            return Err("le fichier doit renvoyer une table (return { terrain = function(chunk) … end })".into());
+            return Err(
+                "le fichier doit renvoyer une table (return { terrain = function(chunk) … end })"
+                    .into(),
+            );
         }
         let func = |name: &str| -> c_int {
             let n = CString::new(name).unwrap_or_default();
@@ -262,17 +306,36 @@ impl LuaGenerator {
             while (api.rawgeti)(l, -1, i) == T_TABLE {
                 let num = |name: &str, default: i64| -> i64 {
                     let n = CString::new(name).unwrap_or_default();
-                    let v = if (api.getfield)(l, -1, n.as_ptr()) == T_NUMBER { (api.tointegerx)(l, -1, std::ptr::null_mut()) } else { default };
+                    let v = if (api.getfield)(l, -1, n.as_ptr()) == T_NUMBER {
+                        (api.tointegerx)(l, -1, std::ptr::null_mut())
+                    } else {
+                        default
+                    };
                     (api.settop)(l, -2);
                     v
                 };
-                let (spacing, separation, salt, reach) = (num("spacing", 32).clamp(1, 4096) as i32, num("separation", 8).max(0) as i32, num("salt", i as i64) as u64, num("reach", 1).clamp(0, 8) as i32);
+                let (spacing, separation, salt, reach) = (
+                    num("spacing", 32).clamp(1, 4096) as i32,
+                    num("separation", 8).max(0) as i32,
+                    num("salt", i) as u64,
+                    num("reach", 1).clamp(0, 8) as i32,
+                );
                 let (build, check) = (func("build"), func("check"));
                 if build == 0 {
                     (api.close)(l);
-                    return Err(format!("structures[{}] : fonction build(structure) absente", i));
+                    return Err(format!(
+                        "structures[{}] : fonction build(structure) absente",
+                        i
+                    ));
                 }
-                structures.push(StructureDef { spacing, separation: separation.min(spacing - 1).max(0), salt, reach, build, check });
+                structures.push(StructureDef {
+                    spacing,
+                    separation: separation.min(spacing - 1).max(0),
+                    salt,
+                    reach,
+                    build,
+                    check,
+                });
                 (api.settop)(l, -2);
                 i += 1;
             }
@@ -280,7 +343,17 @@ impl LuaGenerator {
         }
         (api.settop)(l, -2);
         (api.settop)(l, 0);
-        Ok(State { l, mem, ctx, chunk, structure, terrain, decorate, spawn, structures })
+        Ok(State {
+            l,
+            mem,
+            ctx,
+            chunk,
+            structure,
+            terrain,
+            decorate,
+            spawn,
+            structures,
+        })
     }
 
     /// Génère un chunk. En cas d'erreur du script, le chunk reste vide (de l'air) et
@@ -288,16 +361,22 @@ impl LuaGenerator {
     pub fn generate(&self, palette: &Palette, cx: i32, cz: i32) -> Column {
         STATES.with(|states| {
             let mut states = states.borrow_mut();
-            let entry = states.entry(self.id).or_insert_with(|| match unsafe { self.open() } {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    self.report(&e);
-                    None
-                }
-            });
+            let entry = states
+                .entry(self.id)
+                .or_insert_with(|| match unsafe { self.open() } {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        self.report(&e);
+                        None
+                    }
+                });
             match entry {
                 Some(state) => unsafe { self.run(state, palette, cx, cz) },
-                None => Column::from_blocks(&vec![palette.air; 256 * HEIGHT], palette.air, Biome::Plains),
+                None => Column::from_blocks(
+                    &vec![palette.air; 256 * HEIGHT],
+                    palette.air,
+                    Biome::Plains,
+                ),
             }
         })
     }
@@ -320,6 +399,7 @@ impl LuaGenerator {
             sx: 0,
             sz: 0,
             srng: Rng::new(0),
+            chests: Vec::new(),
         });
         // chunk.x, chunk.z
         (api.rawgeti)(l, REGISTRY, st.chunk as i64);
@@ -358,9 +438,17 @@ impl LuaGenerator {
                 let span = def.reach / def.spacing + 1;
                 for rx in rx0 - span..=rx0 + span {
                     for rz in rz0 - span..=rz0 + span {
-                        let mut r = Rng::new(mix(self.seed, rx as i64, rz as i64, def.salt.wrapping_add(0x7374_7275)));
+                        let mut r = Rng::new(mix(
+                            self.seed,
+                            rx as i64,
+                            rz as i64,
+                            def.salt.wrapping_add(0x7374_7275),
+                        ));
                         let range = (def.spacing - def.separation).max(1) as u32;
-                        let (sx, sz) = (rx * def.spacing + r.below(range) as i32, rz * def.spacing + r.below(range) as i32);
+                        let (sx, sz) = (
+                            rx * def.spacing + r.below(range) as i32,
+                            rz * def.spacing + r.below(range) as i32,
+                        );
                         if (sx - cx).abs() > def.reach || (sz - cz).abs() > def.reach {
                             continue;
                         }
@@ -410,6 +498,7 @@ impl LuaGenerator {
         }
         let buf = ctx.buf.take().unwrap_or_else(|| unreachable!());
         let mut column = Column::from_blocks(&buf.blocks, palette.air, Biome::Plains);
+        column.chests = buf.chests;
         column.biome_ids = Some(match (buf.biome_ids, buf.biome_set) {
             (Some(ids), false) => ids,
             _ => {
@@ -432,7 +521,10 @@ impl LuaGenerator {
     pub fn spawn(&self) -> Option<(i32, i32, i32)> {
         STATES.with(|states| {
             let mut states = states.borrow_mut();
-            let st = states.entry(self.id).or_insert_with(|| unsafe { self.open() }.ok()).as_ref()?;
+            let st = states
+                .entry(self.id)
+                .or_insert_with(|| unsafe { self.open() }.ok())
+                .as_ref()?;
             if st.spawn == 0 {
                 return None;
             }
@@ -442,7 +534,13 @@ impl LuaGenerator {
                 lua::DEADLINE_MS.with(|d| d.set(lua::now_ms() + 1000));
                 let ok = (api.pcallk)(st.l, 0, 3, 0, 0, std::ptr::null()) == 0;
                 lua::DEADLINE_MS.with(|d| d.set(u64::MAX));
-                let v = ok.then(|| ((api.tointegerx)(st.l, -3, std::ptr::null_mut()), (api.tointegerx)(st.l, -2, std::ptr::null_mut()), (api.tointegerx)(st.l, -1, std::ptr::null_mut())));
+                let v = ok.then(|| {
+                    (
+                        (api.tointegerx)(st.l, -3, std::ptr::null_mut()),
+                        (api.tointegerx)(st.l, -2, std::ptr::null_mut()),
+                        (api.tointegerx)(st.l, -1, std::ptr::null_mut()),
+                    )
+                });
                 (api.settop)(st.l, 0);
                 v.map(|(x, y, z)| (x as i32, y as i32, z as i32))
             }
@@ -455,14 +553,21 @@ impl LuaGenerator {
 /// son fichier principal, comme pour le chargement des plugins.
 fn find(plugins_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
     let file = format!("{}.lua", name);
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(plugins_dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(plugins_dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
     dirs.sort();
     for d in dirs {
         let candidate = d.join("src").join("generators").join(&file);
         if !candidate.is_file() {
             continue;
         }
-        let manifest = std::fs::read_to_string(d.join("plugin.yml")).ok().and_then(|s| crate::plugin::manifest::Manifest::parse(&s).ok());
+        let manifest = std::fs::read_to_string(d.join("plugin.yml"))
+            .ok()
+            .and_then(|s| crate::plugin::manifest::Manifest::parse(&s).ok());
         match manifest {
             Some(m) if d.join("src").join(&m.main).is_file() => return Some((m.name, candidate)),
             _ => warn!("Générateur {} ignoré : {} n'est pas un plugin complet (plugin.yml et src/<fichier principal>)", name, d.display()),
@@ -507,7 +612,9 @@ unsafe fn text(c: &Ctx, l: L, i: c_int) -> Option<String> {
     }
     let mut len = 0usize;
     let p = (c.api.tolstring)(l, i, &mut len);
-    (!p.is_null()).then(|| String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).into_owned())
+    (!p.is_null()).then(|| {
+        String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).into_owned()
+    })
 }
 
 /// Appel invalide : noté pour être affiché, sans interrompre le générateur.
@@ -536,7 +643,11 @@ fn resolve(c: &mut Ctx, name: &str) -> Option<u32> {
         return Some(*id);
     }
     let g = unsafe { &*c.generator };
-    let full = if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
+    let full = if name.contains(':') {
+        name.to_string()
+    } else {
+        format!("minecraft:{}", name)
+    };
     let id = g.data.state_from_spec(&full);
     match id {
         Some(id) => {
@@ -584,7 +695,10 @@ unsafe extern "C" fn g_vanilla_height(l: L) -> c_int {
     let c = ctx(l);
     match (int(c, l, 1), int(c, l, 2)) {
         (Some(x), Some(z)) => {
-            (c.api.pushinteger)(l, (*c.generator).vanilla.surface(x as i32, z as i32).0 as i64);
+            (c.api.pushinteger)(
+                l,
+                (*c.generator).vanilla.surface(x as i32, z as i32).0 as i64,
+            );
             1
         }
         _ => fail(c, "vanillaHeight(x, z)"),
@@ -596,7 +710,10 @@ unsafe extern "C" fn g_vanilla_biome(l: L) -> c_int {
     let c = ctx(l);
     match (int(c, l, 1), int(c, l, 2)) {
         (Some(x), Some(z)) => {
-            let name = (*c.generator).vanilla.surface_biome_at(x as i32, z as i32).name();
+            let name = (*c.generator)
+                .vanilla
+                .surface_biome_at(x as i32, z as i32)
+                .name();
             (c.api.pushlstring)(l, name.as_ptr() as *const c_char, name.len());
             1
         }
@@ -634,7 +751,8 @@ unsafe extern "C" fn g_random(l: L) -> c_int {
 
 /// Coordonnées locales (0 à 15) valides ?
 fn local(x: i64, y: i64, z: i64) -> Option<(usize, i32, usize)> {
-    ((0..16).contains(&x) && (0..16).contains(&z) && (MIN_Y as i64..=MAX_Y as i64).contains(&y)).then_some((x as usize, y as i32, z as usize))
+    ((0..16).contains(&x) && (0..16).contains(&z) && (MIN_Y as i64..=MAX_Y as i64).contains(&y))
+        .then_some((x as usize, y as i32, z as usize))
 }
 
 /// `chunk:set(x, y, z, bloc)` (x et z de 0 à 15)
@@ -644,7 +762,9 @@ unsafe extern "C" fn c_set(l: L) -> c_int {
         (Some(x), Some(y), Some(z)) => (x, y, z),
         _ => return fail(c, "chunk:set(x, y, z, bloc)"),
     };
-    let Some(b) = block_arg(c, l, 5) else { return 0 };
+    let Some(b) = block_arg(c, l, 5) else {
+        return 0;
+    };
     if let (Some((x, y, z)), Some(buf)) = (local(x, y, z), c.buf.as_mut()) {
         buf.blocks[Buf::at(x, z, y)] = b;
     }
@@ -676,11 +796,20 @@ unsafe fn fill(c: &mut Ctx, l: L, absolute: bool) -> c_int {
             None => return fail(c, "fill(x1, y1, z1, x2, y2, z2, bloc)"),
         }
     }
-    let Some(b) = block_arg(c, l, 8) else { return 0 };
+    let Some(b) = block_arg(c, l, 8) else {
+        return 0;
+    };
     let Some(buf) = c.buf.as_mut() else { return 0 };
-    let (ox, oz) = if absolute { (buf.cx as i64 * 16, buf.cz as i64 * 16) } else { (0, 0) };
+    let (ox, oz) = if absolute {
+        (buf.cx as i64 * 16, buf.cz as i64 * 16)
+    } else {
+        (0, 0)
+    };
     let (x1, x2) = ((v[0].min(v[3]) - ox).max(0), (v[0].max(v[3]) - ox).min(15));
-    let (y1, y2) = (v[1].min(v[4]).max(MIN_Y as i64), v[1].max(v[4]).min(MAX_Y as i64));
+    let (y1, y2) = (
+        v[1].min(v[4]).max(MIN_Y as i64),
+        v[1].max(v[4]).min(MAX_Y as i64),
+    );
     let (z1, z2) = ((v[2].min(v[5]) - oz).max(0), (v[2].max(v[5]) - oz).min(15));
     for x in x1..=x2 {
         for z in z1..=z2 {
@@ -702,7 +831,9 @@ unsafe extern "C" fn c_fill(l: L) -> c_int {
 unsafe extern "C" fn c_height(l: L) -> c_int {
     let c = ctx(l);
     let (x, z) = match (int(c, l, 2), int(c, l, 3)) {
-        (Some(x), Some(z)) if (0..16).contains(&x) && (0..16).contains(&z) => (x as usize, z as usize),
+        (Some(x), Some(z)) if (0..16).contains(&x) && (0..16).contains(&z) => {
+            (x as usize, z as usize)
+        }
         _ => return fail(c, "chunk:height(x, z) avec x et z de 0 à 15"),
     };
     let air = (*c.palette).air;
@@ -723,12 +854,16 @@ unsafe extern "C" fn c_height(l: L) -> c_int {
 unsafe extern "C" fn c_biome(l: L) -> c_int {
     let c = ctx(l);
     let (cols, name) = match (int(c, l, 2), int(c, l, 3), text(c, l, 4), text(c, l, 2)) {
-        (Some(x), Some(z), Some(n), _) if (0..16).contains(&x) && (0..16).contains(&z) => (Some((x as usize, z as usize)), n),
+        (Some(x), Some(z), Some(n), _) if (0..16).contains(&x) && (0..16).contains(&z) => {
+            (Some((x as usize, z as usize)), n)
+        }
         (_, _, _, Some(n)) => (None, n),
         _ => return fail(c, "chunk:biome(nom) ou chunk:biome(x, z, nom)"),
     };
     let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
-    let Some(b) = B::ALL.iter().find(|b| b.name() == short) else { return fail(c, &format!("biome inconnu : {}", name)) };
+    let Some(b) = B::ALL.iter().find(|b| b.name() == short) else {
+        return fail(c, &format!("biome inconnu : {}", name));
+    };
     let id = b.id();
     if let Some(buf) = c.buf.as_mut() {
         if !buf.biome_set {
@@ -773,7 +908,13 @@ unsafe extern "C" fn c_vanilla(l: L) -> c_int {
 /// chunk:random(…) : même tirage que math.random, propre au chunk.
 unsafe extern "C" fn c_random(l: L) -> c_int {
     let c = ctx(l);
-    let Some(mut rng) = c.buf.as_mut().map(|b| std::mem::replace(&mut b.rng, Rng::new(0))) else { return 0 };
+    let Some(mut rng) = c
+        .buf
+        .as_mut()
+        .map(|b| std::mem::replace(&mut b.rng, Rng::new(0)))
+    else {
+        return 0;
+    };
     let r = push_random(c, l, &mut rng, 2);
     if let Some(b) = c.buf.as_mut() {
         b.rng = rng;
@@ -789,10 +930,46 @@ unsafe extern "C" fn s_set(l: L) -> c_int {
         (Some(x), Some(y), Some(z)) => (x, y, z),
         _ => return fail(c, "structure:set(x, y, z, bloc)"),
     };
-    let Some(b) = block_arg(c, l, 5) else { return 0 };
+    let Some(b) = block_arg(c, l, 5) else {
+        return 0;
+    };
     if let Some(buf) = c.buf.as_mut() {
         if let Some((lx, y, lz)) = local(x - buf.cx as i64 * 16, y, z - buf.cz as i64 * 16) {
             buf.blocks[Buf::at(lx, lz, y)] = b;
+        }
+    }
+    0
+}
+
+/// `structure:loot(x, y, z, butin)` (et `chunk:loot`) : le coffre posé là (coordonnées du
+/// monde) se remplit, à sa première ouverture, du butin de ce nom (« desert_pyramid »…),
+/// comme un coffre de structure du jeu ; `LootGenerateEvent` le voit passer.
+unsafe extern "C" fn s_loot(l: L) -> c_int {
+    let c = ctx(l);
+    let (x, y, z) = match (int(c, l, 2), int(c, l, 3), int(c, l, 4)) {
+        (Some(x), Some(y), Some(z)) => (x, y, z),
+        _ => return fail(c, "structure:loot(x, y, z, \"desert_pyramid\")"),
+    };
+    let mut len = 0usize;
+    let p = (c.api.tolstring)(l, 5, &mut len);
+    let name = if p.is_null() {
+        String::new()
+    } else {
+        String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).to_string()
+    };
+    let Some(loot) = crate::world::structures::Loot::from_name(&name) else {
+        return fail(
+            c,
+            "structure:loot(x, y, z, butin) : butin inconnu (village, desert_pyramid, dungeon…)",
+        );
+    };
+    if let Some(buf) = c.buf.as_mut() {
+        if let Some((lx, y, lz)) = local(x - buf.cx as i64 * 16, y, z - buf.cz as i64 * 16) {
+            if buf.chests.len() < 4096 {
+                buf.chests
+                    .retain(|ch| (ch.0, ch.1, ch.2) != (lx as u8, y as i16, lz as u8));
+                buf.chests.push((lx as u8, y as i16, lz as u8, loot));
+            }
         }
     }
     0
@@ -824,7 +1001,13 @@ unsafe extern "C" fn s_get(l: L) -> c_int {
 /// qui la construit.
 unsafe extern "C" fn s_random(l: L) -> c_int {
     let c = ctx(l);
-    let Some(mut rng) = c.buf.as_mut().map(|b| std::mem::replace(&mut b.srng, Rng::new(0))) else { return 0 };
+    let Some(mut rng) = c
+        .buf
+        .as_mut()
+        .map(|b| std::mem::replace(&mut b.srng, Rng::new(0)))
+    else {
+        return 0;
+    };
     let r = push_random(c, l, &mut rng, 2);
     if let Some(b) = c.buf.as_mut() {
         b.srng = rng;
@@ -866,23 +1049,32 @@ mod tests {
 
     fn setup() -> Option<(Arc<GameData>, Palette)> {
         Api::shared()?;
-        let data = Arc::new(GameData::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).ok()?);
+        let data =
+            Arc::new(GameData::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("data")).ok()?);
         let d = data.clone();
         let p = Palette::new(&move |n| d.state_from_spec(n));
         Some((data, p))
     }
 
     fn plugins() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins")
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("plugins")
     }
 
     /// Le générateur d'exemple : îles, eau, phares ; le même résultat sur tous les fils.
     #[test]
     fn example_generator_builds_islands_and_lighthouses() {
         let Some((data, p)) = setup() else { return };
-        let g = LuaGenerator::load(&plugins(), "archipel", 42, data.clone(), 64).expect("chargement");
+        let g =
+            LuaGenerator::load(&plugins(), "archipel", 42, data.clone(), 64).expect("chargement");
         assert_eq!(g.plugin, "Archipel");
-        let name = |s: u32| data.block_name(s).unwrap_or("?").trim_start_matches("minecraft:").to_string();
+        let name = |s: u32| {
+            data.block_name(s)
+                .unwrap_or("?")
+                .trim_start_matches("minecraft:")
+                .to_string()
+        };
         let (mut water, mut grass, mut concrete) = (0, 0, 0);
         // Autour du point d'apparition, qui est sur une île
         let (sx, _, sz) = g.spawn().expect("apparition");
@@ -892,9 +1084,8 @@ mod tests {
                 assert_eq!(name(col.get(3, -64, 3)), "bedrock");
                 for x in 0..16 {
                     for z in 0..16 {
-                        match name(col.get(x, 62, z)).as_str() {
-                            "water" => water += 1,
-                            _ => {}
+                        if name(col.get(x, 62, z)).as_str() == "water" {
+                            water += 1
                         }
                         for y in 60..110 {
                             let n = name(col.get(x, y, z));
@@ -908,7 +1099,12 @@ mod tests {
                 }
             }
         }
-        assert!(water > 1000 && grass > 1000, "eau {} herbe {}", water, grass);
+        assert!(
+            water > 1000 && grass > 1000,
+            "eau {} herbe {}",
+            water,
+            grass
+        );
         let start = std::time::Instant::now();
         for cx in 100..110 {
             for cz in 0..10 {
@@ -937,13 +1133,20 @@ mod tests {
         let (x, y, z) = g.spawn().expect("apparition");
         let col = g.generate(&p, x >> 4, z >> 4);
         assert!(y > 63, "apparition sous la mer : {}", y);
-        assert_eq!(name(col.get((x & 15) as usize, y - 1, (z & 15) as usize)), "grass_block");
+        assert_eq!(
+            name(col.get((x & 15) as usize, y - 1, (z & 15) as usize)),
+            "grass_block"
+        );
     }
 
     fn write_gen(dir: &Path, name: &str, code: &str) {
         let d = dir.join("Test").join("src").join("generators");
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dir.join("Test").join("plugin.yml"), "name: Test\nversion: 1.0.0\nmain: main.lua\napi: 1\n").unwrap();
+        std::fs::write(
+            dir.join("Test").join("plugin.yml"),
+            "name: Test\nversion: 1.0.0\nmain: main.lua\napi: 1\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("Test").join("src").join("main.lua"), "").unwrap();
         std::fs::write(d.join(format!("{}.lua", name)), code).unwrap();
     }
@@ -955,18 +1158,37 @@ mod tests {
         let Some((data, p)) = setup() else { return };
         let dir = std::env::temp_dir().join(format!("basalt-gen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        write_gen(&dir, "plante", "return { terrain = function(chunk) error('oups') end }");
-        write_gen(&dir, "boucle", "return { terrain = function(chunk) while true do end end }");
+        write_gen(
+            &dir,
+            "plante",
+            "return { terrain = function(chunk) error('oups') end }",
+        );
+        write_gen(
+            &dir,
+            "boucle",
+            "return { terrain = function(chunk) while true do end end }",
+        );
         write_gen(&dir, "vide", "return { }");
-        write_gen(&dir, "syntaxe", "return { terrain = function(chunk) chunk:set( end }");
-        write_gen(&dir, "systeme", "return { terrain = function(chunk) os.execute('echo') end }");
+        write_gen(
+            &dir,
+            "syntaxe",
+            "return { terrain = function(chunk) chunk:set( end }",
+        );
+        write_gen(
+            &dir,
+            "systeme",
+            "return { terrain = function(chunk) os.execute('echo') end }",
+        );
         let air = p.air;
         let g = LuaGenerator::load(&dir, "plante", 1, data.clone(), 16).unwrap();
         assert_eq!(g.generate(&p, 0, 0).get(0, 0, 0), air);
         let g = LuaGenerator::load(&dir, "boucle", 1, data.clone(), 16).unwrap();
         let start = std::time::Instant::now();
         assert_eq!(g.generate(&p, 0, 0).get(0, 0, 0), air);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "boucle sans fin non arrêtée");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "boucle sans fin non arrêtée"
+        );
         assert!(LuaGenerator::load(&dir, "vide", 1, data.clone(), 16).is_err());
         assert!(LuaGenerator::load(&dir, "syntaxe", 1, data.clone(), 16).is_err());
         assert!(LuaGenerator::load(&dir, "absent", 1, data.clone(), 16).is_err());
@@ -995,9 +1217,39 @@ mod tests {
         let g = LuaGenerator::load(&dir, "deco", 12345, data.clone(), 32).unwrap();
         let col = g.generate(&p, 0, 0);
         let v = Vanilla::new(12345).generate(&p, 0, 0);
-        assert_eq!(col.get(3, 0, 3), v.get(3, 0, 3), "terrain du jeu sous la décoration");
-        let gold = (MIN_Y..=MAX_Y).any(|y| data.block_name(col.get(8, y, 8)) == Some("minecraft:gold_block"));
+        assert_eq!(
+            col.get(3, 0, 3),
+            v.get(3, 0, 3),
+            "terrain du jeu sous la décoration"
+        );
+        let gold = (MIN_Y..=MAX_Y)
+            .any(|y| data.block_name(col.get(8, y, 8)) == Some("minecraft:gold_block"));
         assert!(gold, "bloc d'or posé au sommet");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_generator_can_fill_its_chests_with_loot() {
+        let Some((data, p)) = setup() else { return };
+        let dir = std::env::temp_dir().join(format!("basalt-gen-l-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_gen(
+            &dir,
+            "butin",
+            "local CHEST = block('chest')\n\
+             return { terrain = function(chunk)\n\
+               chunk:set(3, 70, 4, CHEST)\n\
+               chunk:loot(chunk.x * 16 + 3, 70, chunk.z * 16 + 4, 'desert_pyramid')\n\
+               chunk:loot(chunk.x * 16 + 40, 70, chunk.z * 16, 'village')\n\
+             end }",
+        );
+        let g = LuaGenerator::load(&dir, "butin", 7, data.clone(), 32).unwrap();
+        let col = g.generate(&p, 2, -1);
+        assert_eq!(
+            col.chests,
+            vec![(3, 70, 4, crate::world::structures::Loot::DesertPyramid)],
+            "le coffre du chunk, pas celui d'à côté"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

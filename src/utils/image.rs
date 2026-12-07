@@ -26,7 +26,11 @@ impl Mean {
     }
 
     fn done(self, w: usize, h: usize) -> Option<Image> {
-        (self.rgba.len() == w * h * 4).then_some(Image { w, h, rgba: self.rgba })
+        (self.rgba.len() == w * h * 4).then_some(Image {
+            w,
+            h,
+            rgba: self.rgba,
+        })
     }
 }
 
@@ -50,7 +54,13 @@ pub fn average(data: &[u8]) -> Option<[u8; 3]> {
         }
         weight += p[3] as u64;
     }
-    (weight > 0).then(|| [(sum[0] / weight) as u8, (sum[1] / weight) as u8, (sum[2] / weight) as u8])
+    (weight > 0).then(|| {
+        [
+            (sum[0] / weight) as u8,
+            (sum[1] / weight) as u8,
+            (sum[2] / weight) as u8,
+        ]
+    })
 }
 
 /// Écrit une image en PNG (couleurs et opacité sur 8 bits).
@@ -60,7 +70,11 @@ pub fn to_png(image: &Image) -> Vec<u8> {
         for &b in data {
             c ^= b as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    (c >> 1) ^ 0xedb8_8320
+                } else {
+                    c >> 1
+                };
             }
         }
         !c
@@ -94,12 +108,21 @@ pub fn to_png(image: &Image) -> Vec<u8> {
 }
 
 fn png(data: &[u8]) -> Option<Image> {
-    let (mut at, mut head, mut palette, mut alpha, mut packed) = (8, None, Vec::new(), Vec::new(), Vec::new());
+    let (mut at, mut head, mut palette, mut alpha, mut packed) =
+        (8, None, Vec::new(), Vec::new(), Vec::new());
     while at + 8 <= data.len() {
         let len = u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
         let body = data.get(at + 8..at + 8 + len)?;
         match &data[at + 4..at + 8] {
-            b"IHDR" if len >= 13 => head = Some((u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize, u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize, body[8], body[9], body[12])),
+            b"IHDR" if len >= 13 => {
+                head = Some((
+                    u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize,
+                    u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize,
+                    body[8],
+                    body[9],
+                    body[12],
+                ))
+            }
             b"PLTE" => palette = body.to_vec(),
             b"tRNS" => alpha = body.to_vec(),
             b"IDAT" => packed.extend_from_slice(body),
@@ -123,7 +146,7 @@ fn png(data: &[u8]) -> Option<Image> {
     if !(depth == 8 || (depth < 8 && channels == 1 && [1, 2, 4].contains(&depth))) {
         return None;
     }
-    let row = (w * channels * depth as usize + 7) / 8;
+    let row = (w * channels * depth as usize).div_ceil(8);
     let raw = inflate(packed.get(2..)?, (row + 1) * h + 64).ok()?;
     if raw.len() < (row + 1) * h {
         return None;
@@ -135,15 +158,29 @@ fn png(data: &[u8]) -> Option<Image> {
         let filter = raw[y * (row + 1)];
         line.copy_from_slice(&raw[y * (row + 1) + 1..(y + 1) * (row + 1)]);
         for i in 0..row {
-            let (left, up, corner) = (if i >= step { line[i - step] } else { 0 }, before[i], if i >= step { before[i - step] } else { 0 });
+            let (left, up, corner) = (
+                if i >= step { line[i - step] } else { 0 },
+                before[i],
+                if i >= step { before[i - step] } else { 0 },
+            );
             line[i] = line[i].wrapping_add(match filter {
                 1 => left,
                 2 => up,
                 3 => ((left as u16 + up as u16) / 2) as u8,
                 4 => {
                     let p = left as i32 + up as i32 - corner as i32;
-                    let (pa, pb, pc) = ((p - left as i32).abs(), (p - up as i32).abs(), (p - corner as i32).abs());
-                    if pa <= pb && pa <= pc { left } else if pb <= pc { up } else { corner }
+                    let (pa, pb, pc) = (
+                        (p - left as i32).abs(),
+                        (p - up as i32).abs(),
+                        (p - corner as i32).abs(),
+                    );
+                    if pa <= pb && pa <= pc {
+                        left
+                    } else if pb <= pc {
+                        up
+                    } else {
+                        corner
+                    }
                 }
                 _ => 0,
             });
@@ -159,7 +196,11 @@ fn png(data: &[u8]) -> Option<Image> {
             };
             match kind {
                 0 => {
-                    let v = if depth == 8 { sample(0) } else { (sample(0) as u16 * 255 / ((1u16 << depth) - 1)) as u8 };
+                    let v = if depth == 8 {
+                        sample(0)
+                    } else {
+                        (sample(0) as u16 * 255 / ((1u16 << depth) - 1)) as u8
+                    };
                     mean.add(v, v, v, 255)
                 }
                 2 => mean.add(sample(0), sample(1), sample(2), 255),
@@ -183,7 +224,11 @@ fn tga(data: &[u8]) -> Option<Image> {
     if data.len() < 18 || data[1] != 0 || !(data[2] == 2 || data[2] == 10) {
         return None;
     }
-    let (w, h, bytes) = (u16::from_le_bytes([data[12], data[13]]) as usize, u16::from_le_bytes([data[14], data[15]]) as usize, (data[16] / 8) as usize);
+    let (w, h, bytes) = (
+        u16::from_le_bytes([data[12], data[13]]) as usize,
+        u16::from_le_bytes([data[14], data[15]]) as usize,
+        (data[16] / 8) as usize,
+    );
     if w == 0 || h == 0 || w * h > MAX_PIXELS || !(bytes == 3 || bytes == 4) {
         return None;
     }
@@ -230,7 +275,14 @@ mod tests {
     use super::*;
 
     /// Un PNG sans compression (blocs « stockés ») : de quoi essayer chaque format.
-    fn png_of(w: u32, h: u32, depth: u8, kind: u8, rows: &[Vec<u8>], extra: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    fn png_of(
+        w: u32,
+        h: u32,
+        depth: u8,
+        kind: u8,
+        rows: &[Vec<u8>],
+        extra: &[(&[u8; 4], Vec<u8>)],
+    ) -> Vec<u8> {
         let mut out = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
         let mut chunk = |name: &[u8; 4], body: &[u8]| {
             out.extend_from_slice(&(body.len() as u32).to_be_bytes());
@@ -262,13 +314,41 @@ mod tests {
         let rgba = png_of(2, 1, 8, 6, &[vec![0, 200, 100, 50, 255, 9, 9, 9, 0]], &[]);
         assert_eq!(average(&rgba), Some([200, 100, 50]));
         // Les filtres : « gauche » sur la première ligne, « haut » sur la seconde
-        let filtered = png_of(2, 2, 8, 2, &[vec![1, 10, 20, 30, 10, 20, 30], vec![2, 0, 0, 0, 0, 0, 0]], &[]);
+        let filtered = png_of(
+            2,
+            2,
+            8,
+            2,
+            &[vec![1, 10, 20, 30, 10, 20, 30], vec![2, 0, 0, 0, 0, 0, 0]],
+            &[],
+        );
         assert_eq!(average(&filtered), Some([15, 30, 45]));
         // Une palette de deux couleurs sur un bit, la seconde transparente
-        let indexed = png_of(8, 1, 1, 3, &[vec![0, 0b0000_1111]], &[(b"PLTE", vec![40, 80, 120, 255, 255, 255]), (b"tRNS", vec![255, 0])]);
+        let indexed = png_of(
+            8,
+            1,
+            1,
+            3,
+            &[vec![0, 0b0000_1111]],
+            &[
+                (b"PLTE", vec![40, 80, 120, 255, 255, 255]),
+                (b"tRNS", vec![255, 0]),
+            ],
+        );
         assert_eq!(average(&indexed), Some([40, 80, 120]));
         // Les filtres « Paeth » et « moyenne », sur une image tirée au hasard
-        let mixed = png_of(3, 3, 8, 2, &[vec![4, 120, 155, 52, 82, 90, 27, 100, 45, 187], vec![3, 145, 71, 4, 166, 244, 87, 9, 201, 59], vec![4, 160, 121, 103, 30, 86, 199, 45, 94, 106]], &[]);
+        let mixed = png_of(
+            3,
+            3,
+            8,
+            2,
+            &[
+                vec![4, 120, 155, 52, 82, 90, 27, 100, 45, 187],
+                vec![3, 145, 71, 4, 166, 244, 87, 9, 201, 59],
+                vec![4, 160, 121, 103, 30, 86, 199, 45, 94, 106],
+            ],
+            &[],
+        );
         assert_eq!(average(&mixed), Some([131, 120, 94]));
         assert_eq!(average(b"pas une image"), None);
     }
@@ -301,7 +381,11 @@ mod tests {
 
     #[test]
     fn a_written_png_reads_back_the_same() {
-        let image = Image { w: 3, h: 2, rgba: (0..24).map(|i| (i * 11) as u8).collect() };
+        let image = Image {
+            w: 3,
+            h: 2,
+            rgba: (0..24).map(|i| (i * 11) as u8).collect(),
+        };
         let back = decode(&to_png(&image)).unwrap();
         assert_eq!((back.w, back.h, back.rgba), (3, 2, image.rgba));
     }

@@ -110,6 +110,25 @@ impl Block for Fragile {
     }
 }
 
+/// Générateur de monstres : il garde sa créature (données `MobSpawner`), et ne donne rien
+/// une fois cassé, même à la soie.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spawner {
+    pub base: BaseBlock,
+}
+
+impl Block for Spawner {
+    fn base(&self) -> &BaseBlock {
+        &self.base
+    }
+    fn tile(&self) -> Option<TileType> {
+        Some(TileType::MobSpawner)
+    }
+    fn drops_with_tool(&self, _tool: &dyn Item) -> Vec<Drop> {
+        Vec::new()
+    }
+}
+
 /// Toile d'araignée : du fil à l'épée, la toile elle-même aux cisailles, rien autrement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cobweb {

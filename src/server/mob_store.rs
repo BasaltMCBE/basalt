@@ -51,7 +51,11 @@ impl Region {
         }
         for v in doc.get("mobs").and_then(|m| m.as_arr()).unwrap_or(&[]) {
             if let Some(r) = MobRecord::from_json(v) {
-                region.chunks.entry(chunk_of(r.pos.0, r.pos.2)).or_default().push(r);
+                region
+                    .chunks
+                    .entry(chunk_of(r.pos.0, r.pos.2))
+                    .or_default()
+                    .push(r);
             }
         }
         Some(region)
@@ -59,12 +63,24 @@ impl Region {
 
     /// Texte du fichier : les créatures rangées, plus celles en mémoire (`live`).
     pub fn encode(&self, live: &[MobRecord]) -> String {
-        let mut mobs: Vec<Json> = self.chunks.values().flatten().map(|r| r.to_json()).collect();
+        let mut mobs: Vec<Json> = self
+            .chunks
+            .values()
+            .flatten()
+            .map(|r| r.to_json())
+            .collect();
         mobs.extend(live.iter().map(|r| r.to_json()));
         let mut populated: Vec<&(i32, i32)> = self.populated.iter().collect();
         populated.sort();
-        let populated = populated.into_iter().map(|(x, z)| Json::Str(format!("{},{}", x, z))).collect();
-        Json::Obj(vec![("mobs".into(), Json::Arr(mobs)), ("populated".into(), Json::Arr(populated))]).to_json()
+        let populated = populated
+            .into_iter()
+            .map(|(x, z)| Json::Str(format!("{},{}", x, z)))
+            .collect();
+        Json::Obj(vec![
+            ("mobs".into(), Json::Arr(mobs)),
+            ("populated".into(), Json::Arr(populated)),
+        ])
+        .to_json()
     }
 
     /// Nombre de créatures rangées.
@@ -81,16 +97,23 @@ pub(super) struct MobStore {
     tx: Sender<((i32, i32), Option<String>)>,
     rx: Receiver<((i32, i32), Option<String>)>,
     /// Copie au format du jeu dans la base du monde (voir `actors.rs`) : empreinte des entités
-    /// de chaque chunk déjà écrit, régions déjà passées en revue, prochain numéro d'entité
+    /// de chaque chunk déjà écrit, régions déjà passées en revue
     pub exported: HashMap<(i32, i32), u64>,
     pub exported_regions: HashSet<(i32, i32)>,
-    pub next_actor: Option<u32>,
 }
 
 impl MobStore {
     pub fn new(dir: PathBuf) -> MobStore {
         let (tx, rx) = channel();
-        MobStore { dir, regions: HashMap::new(), loading: HashSet::new(), tx, rx, exported: HashMap::new(), exported_regions: HashSet::new(), next_actor: None }
+        MobStore {
+            dir,
+            regions: HashMap::new(),
+            loading: HashSet::new(),
+            tx,
+            rx,
+            exported: HashMap::new(),
+            exported_regions: HashSet::new(),
+        }
     }
 
     fn path(dir: &Path, r: (i32, i32)) -> PathBuf {
@@ -127,7 +150,10 @@ impl MobStore {
             let region = match text {
                 None => Region::default(),
                 Some(t) => Region::parse(&t).unwrap_or_else(|| {
-                    warn!("{} illisible : animaux de cette région perdus", Self::path(&self.dir, r).display());
+                    warn!(
+                        "{} illisible : animaux de cette région perdus",
+                        Self::path(&self.dir, r).display()
+                    );
                     Region::default()
                 }),
             };
@@ -140,7 +166,10 @@ impl MobStore {
         if self.regions.contains_key(&r) {
             return;
         }
-        let region = std::fs::read_to_string(Self::path(&self.dir, r)).ok().and_then(|t| Region::parse(&t)).unwrap_or_default();
+        let region = std::fs::read_to_string(Self::path(&self.dir, r))
+            .ok()
+            .and_then(|t| Region::parse(&t))
+            .unwrap_or_default();
         self.regions.insert(r, region);
         self.loading.remove(&r);
     }
@@ -150,7 +179,9 @@ impl MobStore {
         let (dir, path) = (self.dir.clone(), Self::path(&self.dir, r));
         crate::background::DISK.run(move || {
             let tmp = path.with_extension("json.tmp");
-            let done = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&tmp, text.as_bytes())).and_then(|_| std::fs::rename(&tmp, &path));
+            let done = std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(&tmp, text.as_bytes()))
+                .and_then(|_| std::fs::rename(&tmp, &path));
             if let Err(e) = done {
                 warn!("Animaux non enregistrés dans {} : {}", path.display(), e);
             }

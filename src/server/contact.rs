@@ -41,24 +41,54 @@ pub(super) enum Hazard {
     Magma,
     Berries,
     Wall,
+    /// Une stalactite tombée
+    Stalactite,
+    /// La pointe d'une stalagmite, à l'arrivée d'une chute
+    Stalagmite,
 }
 
 /// Boîte d'un joueur : (min, max), d'après la position de ses yeux telle que le jeu l'envoie
 /// (pieds + 1,62, quelle que soit la posture).
-pub(super) fn player_box(eye_pos: (f32, f32, f32), sneaking: bool, swimming: bool) -> ((f32, f32, f32), (f32, f32, f32)) {
+pub(super) fn player_box(
+    eye_pos: (f32, f32, f32),
+    sneaking: bool,
+    swimming: bool,
+) -> ((f32, f32, f32), (f32, f32, f32)) {
     let feet = eye_pos.1 - crate::player::EYE_HEIGHT;
-    let height = if swimming { SWIM_HEIGHT } else if sneaking { SNEAK_HEIGHT } else { HEIGHT };
-    ((eye_pos.0 - HALF_WIDTH, feet, eye_pos.2 - HALF_WIDTH), (eye_pos.0 + HALF_WIDTH, feet + height, eye_pos.2 + HALF_WIDTH))
+    let height = if swimming {
+        SWIM_HEIGHT
+    } else if sneaking {
+        SNEAK_HEIGHT
+    } else {
+        HEIGHT
+    };
+    (
+        (eye_pos.0 - HALF_WIDTH, feet, eye_pos.2 - HALF_WIDTH),
+        (
+            eye_pos.0 + HALF_WIDTH,
+            feet + height,
+            eye_pos.2 + HALF_WIDTH,
+        ),
+    )
 }
 
 /// Hauteur réelle des yeux d'un joueur, selon sa posture.
 pub(super) fn real_eye(eye_pos: (f32, f32, f32), sneaking: bool, swimming: bool) -> f32 {
     let feet = eye_pos.1 - crate::player::EYE_HEIGHT;
-    feet + if swimming { SWIM_EYE } else if sneaking { SNEAK_EYE } else { crate::player::EYE_HEIGHT }
+    feet + if swimming {
+        SWIM_EYE
+    } else if sneaking {
+        SNEAK_EYE
+    } else {
+        crate::player::EYE_HEIGHT
+    }
 }
 
 /// La boîte touche-t-elle le cactus de ce bloc ?
-pub(super) fn touches_cactus(b: ((f32, f32, f32), (f32, f32, f32)), (x, y, z): (i32, i32, i32)) -> bool {
+pub(super) fn touches_cactus(
+    b: ((f32, f32, f32), (f32, f32, f32)),
+    (x, y, z): (i32, i32, i32),
+) -> bool {
     let (lo, hi) = b;
     let (cx0, cx1) = (x as f32 - TOUCH, x as f32 + 1.0 + TOUCH);
     let (cz0, cz1) = (z as f32 - TOUCH, z as f32 + 1.0 + TOUCH);
@@ -70,8 +100,32 @@ pub(super) fn touches_cactus(b: ((f32, f32, f32), (f32, f32, f32)), (x, y, z): (
 /// pas toute la case), d'après leur nom.
 fn airy(short: &str) -> bool {
     const PARTS: [&str; 26] = [
-        "glass", "leaves", "stairs", "fence", "_wall", "door", "pane", "bars", "chest", "sign", "banner", "scaffolding", "piston", "cake", "ladder", "rail",
-        "honey", "chain", "cauldron", "anvil", "campfire", "_head", "skull", "candle", "shulker_box", "copper_grate",
+        "glass",
+        "leaves",
+        "stairs",
+        "fence",
+        "_wall",
+        "door",
+        "pane",
+        "bars",
+        "chest",
+        "sign",
+        "banner",
+        "scaffolding",
+        "piston",
+        "cake",
+        "ladder",
+        "rail",
+        "honey",
+        "chain",
+        "cauldron",
+        "anvil",
+        "campfire",
+        "_head",
+        "skull",
+        "candle",
+        "shulker_box",
+        "copper_grate",
     ];
     if short.contains("slab") {
         // (une double dalle est un bloc plein)
@@ -81,9 +135,49 @@ fn airy(short: &str) -> bool {
         || short.ends_with("_bed")
         || matches!(
             short,
-            "bed" | "cactus" | "slime" | "lantern" | "soul_lantern" | "hopper" | "bell" | "lectern" | "grindstone" | "stonecutter_block" | "stonecutter" | "enchanting_table" | "brewing_stand" | "end_rod" | "flower_pot" | "azalea" | "flowering_azalea" | "big_dripleaf"
-                | "pointed_dripstone" | "powder_snow" | "barrier" | "beacon" | "conduit" | "farmland" | "dirt_path" | "grass_path" | "soul_sand" | "mud" | "snow_layer" | "daylight_detector" | "daylight_detector_inverted"
-                | "end_portal_frame" | "composter" | "lightning_rod" | "decorated_pot" | "sculk_shrieker" | "sculk_sensor" | "calibrated_sculk_sensor" | "trial_spawner" | "vault" | "mob_spawner" | "crafter" | "heavy_core"
+            "bed"
+                | "cactus"
+                | "slime"
+                | "lantern"
+                | "soul_lantern"
+                | "hopper"
+                | "bell"
+                | "lectern"
+                | "grindstone"
+                | "stonecutter_block"
+                | "stonecutter"
+                | "enchanting_table"
+                | "brewing_stand"
+                | "end_rod"
+                | "flower_pot"
+                | "azalea"
+                | "flowering_azalea"
+                | "big_dripleaf"
+                | "pointed_dripstone"
+                | "powder_snow"
+                | "barrier"
+                | "beacon"
+                | "conduit"
+                | "farmland"
+                | "dirt_path"
+                | "grass_path"
+                | "soul_sand"
+                | "mud"
+                | "snow_layer"
+                | "daylight_detector"
+                | "daylight_detector_inverted"
+                | "end_portal_frame"
+                | "composter"
+                | "lightning_rod"
+                | "decorated_pot"
+                | "sculk_shrieker"
+                | "sculk_sensor"
+                | "calibrated_sculk_sensor"
+                | "trial_spawner"
+                | "vault"
+                | "mob_spawner"
+                | "crafter"
+                | "heavy_core"
         )
 }
 
@@ -93,7 +187,9 @@ impl Server {
         if state == self.world.air || !self.blocks_movement(state) {
             return false;
         }
-        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else { return false };
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else {
+            return false;
+        };
         // (blocs créés par les plugins : seulement s'ils sont solides, ce qu'a vérifié
         // blocks_movement)
         let short = name.trim_start_matches("minecraft:");
@@ -115,32 +211,68 @@ impl Server {
         let addrs: Vec<SocketAddr> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.joined && c.stage == Stage::InGame && c.dead.is_none() && c.mode.takes_damage() && c.riding.is_none() && c.sleeping.is_none())
+            .filter(|(_, c)| {
+                c.joined
+                    && c.stage == Stage::InGame
+                    && c.dead.is_none()
+                    && c.mode.takes_damage()
+                    && c.riding.is_none()
+                    && c.sleeping.is_none()
+            })
             .map(|(a, _)| *a)
             .collect();
         for addr in addrs {
-            let Some(c) = self.clients.get(&addr) else { continue };
+            let Some(c) = self.clients.get(&addr) else {
+                continue;
+            };
             let (pos, sneaking, swimming, last) = (c.pos, c.sneaking, c.swimming, c.contact_at);
             let b = player_box(pos, sneaking, swimming);
-            let moved = last.map(|l| ((pos.0 - l.0).powi(2) + (pos.1 - l.1).powi(2) + (pos.2 - l.2).powi(2)).sqrt() > BERRY_MOVE).unwrap_or(false);
+            let moved = last
+                .map(|l| {
+                    ((pos.0 - l.0).powi(2) + (pos.1 - l.1).powi(2) + (pos.2 - l.2).powi(2)).sqrt()
+                        > BERRY_MOVE
+                })
+                .unwrap_or(false);
             // Les blocs que la boîte (élargie du contact) recouvre
-            let (x0, x1) = ((b.0 .0 - TOUCH).floor() as i32, (b.1 .0 + TOUCH).floor() as i32);
-            let (y0, y1) = ((b.0 .1 - TOUCH).floor() as i32, (b.1 .1 - 0.001).floor() as i32);
-            let (z0, z1) = ((b.0 .2 - TOUCH).floor() as i32, (b.1 .2 + TOUCH).floor() as i32);
+            let (x0, x1) = (
+                (b.0 .0 - TOUCH).floor() as i32,
+                (b.1 .0 + TOUCH).floor() as i32,
+            );
+            let (y0, y1) = (
+                (b.0 .1 - TOUCH).floor() as i32,
+                (b.1 .1 - 0.001).floor() as i32,
+            );
+            let (z0, z1) = (
+                (b.0 .2 - TOUCH).floor() as i32,
+                (b.1 .2 + TOUCH).floor() as i32,
+            );
             let mut hazard = None;
             'look: for x in x0..=x1 {
                 for y in y0..=y1 {
                     for z in z0..=z1 {
-                        if self.block_here((x, y, z), "cactus").is_some() && touches_cactus(b, (x, y, z)) {
+                        if self.block_here((x, y, z), "cactus").is_some()
+                            && touches_cactus(b, (x, y, z))
+                        {
                             hazard = Some(Hazard::Cactus);
                             break 'look;
                         }
                         if moved && hazard.is_none() {
                             // (le buisson n'a pas de boîte : il pique qui est dedans)
-                            let inside = b.0 .0 < x as f32 + 1.0 && b.1 .0 > x as f32 && b.0 .1 < y as f32 + 1.0 && b.1 .1 > y as f32 && b.0 .2 < z as f32 + 1.0 && b.1 .2 > z as f32;
+                            let inside = b.0 .0 < x as f32 + 1.0
+                                && b.1 .0 > x as f32
+                                && b.0 .1 < y as f32 + 1.0
+                                && b.1 .1 > y as f32
+                                && b.0 .2 < z as f32 + 1.0
+                                && b.1 .2 > z as f32;
                             if inside {
-                                if let Some(state) = self.block_here((x, y, z), "sweet_berry_bush") {
-                                    let grown = self.data.as_ref().and_then(|d| d.prop(state, "growth")).map(|p| matches!(p, crate::data::Prop::Int(g) if g >= 1)).unwrap_or(true);
+                                if let Some(state) = self.block_here((x, y, z), "sweet_berry_bush")
+                                {
+                                    let grown = self
+                                        .data
+                                        .as_ref()
+                                        .and_then(|d| d.prop(state, "growth"))
+                                        .map(|p| matches!(p, crate::data::Prop::Int(g) if g >= 1))
+                                        .unwrap_or(true);
                                     if grown {
                                         hazard = Some(Hazard::Berries);
                                     }
@@ -154,10 +286,23 @@ impl Server {
             // un rien enfoncé)
             if hazard.is_none() && !sneaking {
                 let feet = b.0 .1;
-                let under = (pos.0.floor() as i32, (feet - 0.05).floor() as i32, pos.2.floor() as i32);
+                let under = (
+                    pos.0.floor() as i32,
+                    (feet - 0.05).floor() as i32,
+                    pos.2.floor() as i32,
+                );
                 let standing = feet - (under.1 as f32 + 1.0) < 0.1;
                 if standing && self.block_here(under, "magma").is_some() {
-                    let cold_feet = self.clients.get(&addr).map(|c| c.inv.armor.slots[3].ench.level(crate::item::enchant::FROST_WALKER) > 0).unwrap_or(false);
+                    let cold_feet = self
+                        .clients
+                        .get(&addr)
+                        .map(|c| {
+                            c.inv.armor.slots[3]
+                                .ench
+                                .level(crate::item::enchant::FROST_WALKER)
+                                > 0
+                        })
+                        .unwrap_or(false);
                     if !cold_feet && self.effect_level(&addr, effects::FIRE_RESISTANCE) == 0 {
                         hazard = Some(Hazard::Magma);
                     }
@@ -165,11 +310,24 @@ impl Server {
             }
             // La tête dans un bloc plein, quelques tours de suite
             let eye = real_eye(pos, sneaking, swimming);
-            let head = (pos.0.floor() as i32, eye.floor() as i32, pos.2.floor() as i32);
-            let walled = crate::world::World::in_bounds(head.1) && self.world.get_loaded(head.0, head.1, head.2).map(|s| self.suffocates(s)).unwrap_or(false);
+            let head = (
+                pos.0.floor() as i32,
+                eye.floor() as i32,
+                pos.2.floor() as i32,
+            );
+            let walled = crate::world::World::in_bounds(head.1)
+                && self
+                    .world
+                    .get_loaded(head.0, head.1, head.2)
+                    .map(|s| self.suffocates(s))
+                    .unwrap_or(false);
             if let Some(c) = self.clients.get_mut(&addr) {
                 c.contact_at = Some(pos);
-                c.in_wall = if walled { c.in_wall.saturating_add(1) } else { 0 };
+                c.in_wall = if walled {
+                    c.in_wall.saturating_add(1)
+                } else {
+                    0
+                };
                 if hazard.is_none() && c.in_wall >= WALL_CHECKS {
                     hazard = Some(Hazard::Wall);
                 }
@@ -191,8 +349,15 @@ mod tests {
     #[test]
     fn a_cactus_is_touched_from_its_sides_and_its_top_only() {
         // Pieds au sol (y = 64), cactus en (1, 64, 0) : le joueur collé à son flanc ouest
-        let against = (1.0 + CACTUS_INSET - HALF_WIDTH, 64.0 + crate::player::EYE_HEIGHT, 0.5);
-        assert!(touches_cactus(player_box(against, false, false), (1, 64, 0)));
+        let against = (
+            1.0 + CACTUS_INSET - HALF_WIDTH,
+            64.0 + crate::player::EYE_HEIGHT,
+            0.5,
+        );
+        assert!(touches_cactus(
+            player_box(against, false, false),
+            (1, 64, 0)
+        ));
         // Arrêté au bord de la case : touché aussi
         let edge = (1.0 - HALF_WIDTH, against.1, against.2);
         assert!(touches_cactus(player_box(edge, false, false), (1, 64, 0)));
@@ -207,7 +372,10 @@ mod tests {
         assert!(!touches_cactus(player_box(above, false, false), (1, 64, 0)));
         // En coin, en diagonale à distance : rien
         let corner = (0.5, 64.0 + crate::player::EYE_HEIGHT, -0.5);
-        assert!(!touches_cactus(player_box(corner, false, false), (1, 64, 0)));
+        assert!(!touches_cactus(
+            player_box(corner, false, false),
+            (1, 64, 0)
+        ));
     }
 
     #[test]
@@ -222,10 +390,37 @@ mod tests {
 
     #[test]
     fn only_full_blocks_choke() {
-        for name in ["glass", "oak_leaves", "oak_stairs", "oak_fence", "chest", "stone_slab", "cobblestone_wall", "iron_bars", "oak_door", "barrier", "soul_sand", "powder_snow"] {
+        for name in [
+            "glass",
+            "oak_leaves",
+            "oak_stairs",
+            "oak_fence",
+            "chest",
+            "stone_slab",
+            "cobblestone_wall",
+            "iron_bars",
+            "oak_door",
+            "barrier",
+            "soul_sand",
+            "powder_snow",
+        ] {
             assert!(airy(name), "{}", name);
         }
-        for name in ["stone", "dirt", "sand", "gravel", "oak_planks", "white_wool", "obsidian", "netherrack", "oak_double_slab", "bedrock", "sea_lantern", "jack_o_lantern", "redstone_block"] {
+        for name in [
+            "stone",
+            "dirt",
+            "sand",
+            "gravel",
+            "oak_planks",
+            "white_wool",
+            "obsidian",
+            "netherrack",
+            "oak_double_slab",
+            "bedrock",
+            "sea_lantern",
+            "jack_o_lantern",
+            "redstone_block",
+        ] {
             assert!(!airy(name), "{}", name);
         }
     }

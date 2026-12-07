@@ -51,10 +51,18 @@ impl Skin {
 
     /// Skin envoyé par le client à la connexion ; None si les données sont invalides.
     pub fn from_client_data(doc: &Value) -> Option<Skin> {
-        let text = |key: &str, max: usize| -> String { doc.get(key).and_then(|v| v.as_str()).filter(|s| s.len() <= max && !s.chars().any(|c| c.is_control())).unwrap_or("").to_string() };
+        let text = |key: &str, max: usize| -> String {
+            doc.get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| s.len() <= max && !s.chars().any(|c| c.is_control()))
+                .unwrap_or("")
+                .to_string()
+        };
         let blob = |key: &str, max: usize| -> Option<Vec<u8>> {
             match doc.get(key).and_then(|v| v.as_str()) {
-                Some(s) if s.len() <= max * 4 / 3 + 8 => json::base64_decode(s).filter(|b| b.len() <= max),
+                Some(s) if s.len() <= max * 4 / 3 + 8 => {
+                    json::base64_decode(s).filter(|b| b.len() <= max)
+                }
                 Some(_) => None,
                 None => Some(Vec::new()),
             }
@@ -73,7 +81,8 @@ impl Skin {
         if width == 0 || height == 0 || data.len() != (width as usize) * (height as usize) * 4 {
             return None;
         }
-        let (mut cape_width, mut cape_height) = (number("CapeImageWidth"), number("CapeImageHeight"));
+        let (mut cape_width, mut cape_height) =
+            (number("CapeImageWidth"), number("CapeImageHeight"));
         let mut cape = blob("CapeData", MAX_IMAGE)?;
         if cape.len() != (cape_width as usize) * (cape_height as usize) * 4 {
             cape.clear();
@@ -86,7 +95,11 @@ impl Skin {
             return None;
         }
         // « #AARRGGBB »
-        let colour = doc.get("SkinColor").and_then(|v| v.as_str()).and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()).unwrap_or(0);
+        let colour = doc
+            .get("SkinColor")
+            .and_then(|v| v.as_str())
+            .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
+            .unwrap_or(0);
         Some(Skin {
             id,
             patch,
@@ -118,7 +131,9 @@ impl Skin {
             patch: br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#.to_vec(),
             width: 64,
             height: 64,
-            data: std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect(),
+            data: std::iter::repeat_n([0xb0u8, 0xb0, 0xb0, 0xff], 64 * 64)
+                .flatten()
+                .collect(),
             cape_width: 0,
             cape_height: 0,
             cape: Vec::new(),
@@ -142,21 +157,43 @@ impl Skin {
     pub fn with_files(&self, path: &str, slim: bool) -> Result<Skin, String> {
         let image = read_image(&format!("{path}.png"))?;
         let geometry = match std::fs::metadata(format!("{path}.geo.json")) {
-            Ok(m) if m.len() as usize > MAX_GEOMETRY => return Err(format!("{path}.geo.json : forme trop lourde ({} Ko au plus)", MAX_GEOMETRY / 1024)),
-            Ok(_) => Some(std::fs::read(format!("{path}.geo.json")).map_err(|e| format!("{path}.geo.json : {e}"))?),
+            Ok(m) if m.len() as usize > MAX_GEOMETRY => {
+                return Err(format!(
+                    "{path}.geo.json : forme trop lourde ({} Ko au plus)",
+                    MAX_GEOMETRY / 1024
+                ))
+            }
+            Ok(_) => Some(
+                std::fs::read(format!("{path}.geo.json"))
+                    .map_err(|e| format!("{path}.geo.json : {e}"))?,
+            ),
             Err(_) => None,
         };
         let (patch, geometry, wide_arms) = match geometry {
             Some(g) => {
-                let name = geometry_name(&g).ok_or_else(|| format!("{path}.geo.json : pas de forme « geometry.… » dans ce fichier"))?;
-                (format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(), g, !slim)
+                let name = geometry_name(&g).ok_or_else(|| {
+                    format!("{path}.geo.json : pas de forme « geometry.… » dans ce fichier")
+                })?;
+                (
+                    format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(),
+                    g,
+                    !slim,
+                )
             }
             None => {
                 if ![(64, 32), (64, 64), (128, 128)].contains(&(image.w, image.h)) {
                     return Err(format!("{path}.png : {} × {} points ; sans forme (.geo.json), un skin fait 64 × 32, 64 × 64 ou 128 × 128", image.w, image.h));
                 }
-                let name = if slim { "geometry.humanoid.customSlim" } else { "geometry.humanoid.custom" };
-                (format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(), b"null\n".to_vec(), !slim)
+                let name = if slim {
+                    "geometry.humanoid.customSlim"
+                } else {
+                    "geometry.humanoid.custom"
+                };
+                (
+                    format!(r#"{{"geometry":{{"default":"{name}"}}}}"#).into_bytes(),
+                    b"null\n".to_vec(),
+                    !slim,
+                )
             }
         };
         // Le jeu garde les images par identifiant : il change avec le contenu
@@ -186,7 +223,10 @@ impl Skin {
     pub fn with_cape(&self, path: &str) -> Result<Skin, String> {
         let image = read_image(&format!("{path}.png"))?;
         if (image.w, image.h) != (64, 32) {
-            return Err(format!("{path}.png : {} × {} points ; une cape fait 64 × 32", image.w, image.h));
+            return Err(format!(
+                "{path}.png : {} × {} points ; une cape fait 64 × 32",
+                image.w, image.h
+            ));
         }
         let mut seed = image.rgba.clone();
         seed.extend_from_slice(self.id.as_bytes());
@@ -195,15 +235,38 @@ impl Skin {
         let own = self.id.split(".cape-").next().unwrap_or("");
         // Un skin du créateur de personnage (« persona ») ne montre pas d'image de cape : il
         // est annoncé comme un skin ordinaire, avec la même image et la même forme
-        Ok(Skin { id: format!("{own}.cape-{mark}"), cape_width: 64, cape_height: 32, cape: image.rgba, cape_id: format!("basalt.cape.{mark}"), persona: false, cape_on_classic: false, forced: true, ..self.clone() })
+        Ok(Skin {
+            id: format!("{own}.cape-{mark}"),
+            cape_width: 64,
+            cape_height: 32,
+            cape: image.rgba,
+            cape_id: format!("basalt.cape.{mark}"),
+            persona: false,
+            cape_on_classic: false,
+            forced: true,
+            ..self.clone()
+        })
     }
 
     /// Ce skin accepte-t-il des pièces (`with_parts`) ? Il faut le personnage ordinaire, bras
     /// larges ou fins, et une image de 64 × 64 points. Un skin du créateur de personnage, un
     /// skin de la boutique ou un personnage sur mesure ont leur propre forme : rien à y greffer.
     pub fn takes_parts(&self) -> bool {
-        let shape = std::str::from_utf8(&self.patch).ok().and_then(|t| json::parse(t).ok()).and_then(|d| d.get("geometry").and_then(|g| g.get("default")).and_then(|n| n.as_str()).map(|n| n.to_string()));
-        !self.persona && (self.width, self.height) == (64, 64) && matches!(shape.as_deref(), Some("geometry.humanoid.custom") | Some("geometry.humanoid.customSlim"))
+        let shape = std::str::from_utf8(&self.patch)
+            .ok()
+            .and_then(|t| json::parse(t).ok())
+            .and_then(|d| {
+                d.get("geometry")
+                    .and_then(|g| g.get("default"))
+                    .and_then(|n| n.as_str())
+                    .map(|n| n.to_string())
+            });
+        !self.persona
+            && (self.width, self.height) == (64, 64)
+            && matches!(
+                shape.as_deref(),
+                Some("geometry.humanoid.custom") | Some("geometry.humanoid.customSlim")
+            )
     }
 
     /// Le même skin avec des pièces en plus (chapeau, ailes, queue…) : pour chacune, l'image
@@ -217,16 +280,28 @@ impl Skin {
         if !self.takes_parts() {
             return Err("ce skin n'accepte pas de pièces (il faut un skin ordinaire de 64 × 64 points, pas un skin du créateur de personnage ni de la boutique)".into());
         }
-        let slim = std::str::from_utf8(&self.patch).map(|t| t.contains("customSlim")).unwrap_or(false);
+        let slim = std::str::from_utf8(&self.patch)
+            .map(|t| t.contains("customSlim"))
+            .unwrap_or(false);
         let mut bones = humanoid_bones(slim);
-        let body: Vec<String> = bones.iter().filter_map(|b| b.get("name").and_then(|n| n.as_str()).map(|n| n.to_string())).collect();
+        let body: Vec<String> = bones
+            .iter()
+            .filter_map(|b| {
+                b.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|n| n.to_string())
+            })
+            .collect();
         // Rangement des images : sous le skin, de gauche à droite, une nouvelle rangée au besoin
         let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
         let (mut x, mut y, mut row) = (0usize, 64usize, 0usize);
         for (rank, path) in paths.iter().enumerate() {
             let image = read_image(&format!("{path}.png"))?;
             if image.w > 256 || image.h > 256 {
-                return Err(format!("{path}.png : {} × {} points (256 × 256 au plus pour une pièce)", image.w, image.h));
+                return Err(format!(
+                    "{path}.png : {} × {} points (256 × 256 au plus pour une pièce)",
+                    image.w, image.h
+                ));
             }
             if x + image.w > 256 {
                 x = 0;
@@ -234,38 +309,72 @@ impl Skin {
                 row = 0;
             }
             if y + image.h > 512 {
-                return Err("trop de pièces : leurs images ne tiennent plus dans celle du skin".into());
+                return Err(
+                    "trop de pièces : leurs images ne tiennent plus dans celle du skin".into(),
+                );
             }
             let file = format!("{path}.geo.json");
-            let size = std::fs::metadata(&file).map_err(|_| format!("{file} : fichier introuvable"))?.len() as usize;
+            let size = std::fs::metadata(&file)
+                .map_err(|_| format!("{file} : fichier introuvable"))?
+                .len() as usize;
             if size > MAX_GEOMETRY {
-                return Err(format!("{file} : forme trop lourde ({} Ko au plus)", MAX_GEOMETRY / 1024));
+                return Err(format!(
+                    "{file} : forme trop lourde ({} Ko au plus)",
+                    MAX_GEOMETRY / 1024
+                ));
             }
             let text = std::fs::read_to_string(&file).map_err(|e| format!("{file} : {e}"))?;
             let doc = json::parse(&text).map_err(|e| format!("{file} : {e}"))?;
             let shape = doc.get("minecraft:geometry").and_then(|g| g.as_arr()).and_then(|a| a.first()).ok_or_else(|| format!("{file} : forme au format « minecraft:geometry » attendue (export Blockbench « Bedrock Entity »)"))?;
-            let stated = |key: &str| shape.get("description").and_then(|d| d.get(key)).and_then(|v| v.as_f64()).map(|v| v as usize);
+            let stated = |key: &str| {
+                shape
+                    .get("description")
+                    .and_then(|d| d.get(key))
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as usize)
+            };
             if let (Some(w), Some(h)) = (stated("texture_width"), stated("texture_height")) {
                 if (w, h) != (image.w, image.h) {
                     return Err(format!("{file} : la forme annonce une image de {w} × {h} points, {path}.png en fait {} × {}", image.w, image.h));
                 }
             }
-            let part = shape.get("bones").and_then(|b| b.as_arr()).ok_or_else(|| format!("{file} : aucun os"))?;
+            let part = shape
+                .get("bones")
+                .and_then(|b| b.as_arr())
+                .ok_or_else(|| format!("{file} : aucun os"))?;
             if part.len() > 64 {
                 return Err(format!("{file} : {} os (64 au plus)", part.len()));
             }
             // Un os du nom d'un os du personnage et sans cube n'est qu'un repère d'accroche :
             // il n'est pas repris. Les autres sont renommés, pour ne gêner ni le personnage ni
             // les autres pièces.
-            let has_cubes = |b: &Value| b.get("cubes").and_then(|c| c.as_arr()).map(|c| !c.is_empty()).unwrap_or(false);
-            let name_of = |b: &Value| b.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-            let kept: Vec<&Value> = part.iter().filter(|b| !name_of(b).is_empty() && !(body.contains(&name_of(b)) && !has_cubes(b))).collect();
+            let has_cubes = |b: &Value| {
+                b.get("cubes")
+                    .and_then(|c| c.as_arr())
+                    .map(|c| !c.is_empty())
+                    .unwrap_or(false)
+            };
+            let name_of = |b: &Value| {
+                b.get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let kept: Vec<&Value> = part
+                .iter()
+                .filter(|b| {
+                    !name_of(b).is_empty() && !(body.contains(&name_of(b)) && !has_cubes(b))
+                })
+                .collect();
             let own: Vec<String> = kept.iter().map(|b| name_of(b)).collect();
             for bone in kept {
                 let name = name_of(bone);
                 let Value::Obj(fields) = bone else { continue };
                 let mut out: Vec<(String, Value)> = Vec::new();
-                let mut parent = bone.get("parent").and_then(|p| p.as_str()).map(|p| p.to_string());
+                let mut parent = bone
+                    .get("parent")
+                    .and_then(|p| p.as_str())
+                    .map(|p| p.to_string());
                 // (des cubes posés directement dans « head » : ils suivent la tête)
                 if body.contains(&name) {
                     parent = Some(name.clone());
@@ -283,7 +392,17 @@ impl Skin {
                 for (key, value) in fields {
                     match key.as_str() {
                         "name" | "parent" => {}
-                        "cubes" => out.push((key.clone(), Value::Arr(value.as_arr().unwrap_or(&[]).iter().map(|c| shifted(c, x as f64, y as f64)).collect()))),
+                        "cubes" => out.push((
+                            key.clone(),
+                            Value::Arr(
+                                value
+                                    .as_arr()
+                                    .unwrap_or(&[])
+                                    .iter()
+                                    .map(|c| shifted(c, x as f64, y as f64))
+                                    .collect(),
+                            ),
+                        )),
                         _ => out.push((key.clone(), value.clone())),
                     }
                 }
@@ -294,8 +413,22 @@ impl Skin {
             x += image.w;
             placed.push((image, at, y));
         }
-        let width = placed.iter().map(|(i, x, _)| x + i.w).max().unwrap_or(64).max(64);
-        let height = placed.iter().map(|(i, _, y)| y + i.h).max().unwrap_or(64).max(64);
+        let width = placed
+            .iter()
+            .map(|(i, x, _)| x + i.w)
+            .max()
+            .unwrap_or(64)
+            .max(64);
+        let height = placed
+            .iter()
+            .map(|(i, _, y)| y + i.h)
+            .max()
+            .unwrap_or(64)
+            .max(64);
+        // (le jeu n'affiche qu'une image carrée, de côté puissance de deux : 128 × 128,
+        // 256 × 256 ; un 64 × 128 est ignoré et les pièces restent invisibles)
+        let side = width.max(height).next_power_of_two();
+        let (width, height) = (side, side);
         let mut data = vec![0u8; width * height * 4];
         let mut paste = |rgba: &[u8], w: usize, h: usize, at: (usize, usize)| {
             for line in 0..h {
@@ -308,16 +441,28 @@ impl Skin {
             paste(&image.rgba, image.w, image.h, (*x, *y));
         }
         let description = Value::Obj(vec![
-            ("identifier".into(), Value::Str("geometry.basalt.parts".into())),
+            (
+                "identifier".into(),
+                Value::Str("geometry.basalt.parts".into()),
+            ),
             ("texture_width".into(), Value::Num(width as f64)),
             ("texture_height".into(), Value::Num(height as f64)),
             ("visible_bounds_width".into(), Value::Num(4.0)),
             ("visible_bounds_height".into(), Value::Num(4.0)),
-            ("visible_bounds_offset".into(), Value::Arr(vec![Value::Num(0.0), Value::Num(1.0), Value::Num(0.0)])),
+            (
+                "visible_bounds_offset".into(),
+                Value::Arr(vec![Value::Num(0.0), Value::Num(1.0), Value::Num(0.0)]),
+            ),
         ]);
         let geometry = Value::Obj(vec![
             ("format_version".into(), Value::Str("1.12.0".into())),
-            ("minecraft:geometry".into(), Value::Arr(vec![Value::Obj(vec![("description".into(), description), ("bones".into(), Value::Arr(bones))])])),
+            (
+                "minecraft:geometry".into(),
+                Value::Arr(vec![Value::Obj(vec![
+                    ("description".into(), description),
+                    ("bones".into(), Value::Arr(bones)),
+                ])]),
+            ),
         ])
         .to_json()
         .into_bytes();
@@ -344,7 +489,11 @@ impl Skin {
 
     /// Place occupée en mémoire, à peu près.
     pub fn size(&self) -> usize {
-        self.data.len() + self.cape.len() + self.geometry.len() + self.patch.len() + self.animation_data.len()
+        self.data.len()
+            + self.cape.len()
+            + self.geometry.len()
+            + self.patch.len()
+            + self.animation_data.len()
     }
 }
 
@@ -352,10 +501,15 @@ impl Skin {
 /// une table par face (`{"north": {"uv": [u, v], …}, …}`).
 fn shifted(cube: &Value, dx: f64, dy: f64) -> Value {
     let moved = |uv: &Value| match uv.as_arr() {
-        Some([u, v]) => Value::Arr(vec![Value::Num(u.as_f64().unwrap_or(0.0) + dx), Value::Num(v.as_f64().unwrap_or(0.0) + dy)]),
+        Some([u, v]) => Value::Arr(vec![
+            Value::Num(u.as_f64().unwrap_or(0.0) + dx),
+            Value::Num(v.as_f64().unwrap_or(0.0) + dy),
+        ]),
         _ => uv.clone(),
     };
-    let Value::Obj(fields) = cube else { return cube.clone() };
+    let Value::Obj(fields) = cube else {
+        return cube.clone();
+    };
     Value::Obj(
         fields
             .iter()
@@ -367,7 +521,21 @@ fn shifted(cube: &Value, dx: f64, dy: f64) -> Value {
                         faces
                             .iter()
                             .map(|(face, f)| match f {
-                                Value::Obj(inner) => (face.clone(), Value::Obj(inner.iter().map(|(k, v)| if k == "uv" { (k.clone(), moved(v)) } else { (k.clone(), v.clone()) }).collect())),
+                                Value::Obj(inner) => (
+                                    face.clone(),
+                                    Value::Obj(
+                                        inner
+                                            .iter()
+                                            .map(|(k, v)| {
+                                                if k == "uv" {
+                                                    (k.clone(), moved(v))
+                                                } else {
+                                                    (k.clone(), v.clone())
+                                                }
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
                                 _ => (face.clone(), f.clone()),
                             })
                             .collect(),
@@ -383,7 +551,11 @@ fn shifted(cube: &Value, dx: f64, dy: f64) -> Value {
 /// mêmes noms que ceux du jeu, que ses animations cherchent (`head`, `body`, `leftArm`…), et
 /// la seconde couche (`hat`, `jacket`, manches, jambes de pantalon).
 fn humanoid_bones(slim: bool) -> Vec<Value> {
-    let (arm, top, shoulder, right) = if slim { (3, 11.5, 21.5, -7.0) } else { (4, 12.0, 22.0, -8.0) };
+    let (arm, top, shoulder, right) = if slim {
+        (3, 11.5, 21.5, -7.0)
+    } else {
+        (4, 12.0, 22.0, -8.0)
+    };
     let text = format!(
         r#"[
 {{"name":"root","pivot":[0,0,0]}},
@@ -414,34 +586,59 @@ fn humanoid_bones(slim: bool) -> Vec<Value> {
 /// Lit une image PNG d'un plugin (512 × 512 points au plus).
 fn read_image(file: &str) -> Result<crate::utils::image::Image, String> {
     match std::fs::metadata(file) {
-        Ok(m) if m.len() > 2 * 1024 * 1024 => return Err(format!("{file} : fichier trop lourd (2 Mo au plus)")),
+        Ok(m) if m.len() > 2 * 1024 * 1024 => {
+            return Err(format!("{file} : fichier trop lourd (2 Mo au plus)"))
+        }
         Ok(_) => {}
         Err(_) => return Err(format!("{file} : fichier introuvable")),
     }
     let data = std::fs::read(file).map_err(|e| format!("{file} : {e}"))?;
-    let image = crate::utils::image::decode(&data).ok_or_else(|| format!("{file} : image illisible (PNG 8 bits attendu)"))?;
+    let image = crate::utils::image::decode(&data)
+        .ok_or_else(|| format!("{file} : image illisible (PNG 8 bits attendu)"))?;
     if image.w == 0 || image.h == 0 || image.w > 512 || image.h > 512 {
-        return Err(format!("{file} : {} × {} points (512 × 512 au plus)", image.w, image.h));
+        return Err(format!(
+            "{file} : {} × {} points (512 × 512 au plus)",
+            image.w, image.h
+        ));
     }
     Ok(image)
 }
 
 /// Courte empreinte d'un contenu, pour les identifiants.
 fn mark(data: &[u8]) -> String {
-    crate::crypto::sha256(data)[..8].iter().map(|b| format!("{b:02x}")).collect()
+    crate::crypto::sha256(data)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Nom de la première forme d'un fichier de géométrie : « geometry.… ». Les deux écritures du
 /// jeu sont lues : la récente (`minecraft:geometry`) et l'ancienne (le nom en clé).
 fn geometry_name(data: &[u8]) -> Option<String> {
     let doc = json::parse(std::str::from_utf8(data).ok()?).ok()?;
-    let fine = |s: &str| s.starts_with("geometry.") && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c));
-    if let Some(name) = doc.get("minecraft:geometry").and_then(|g| g.as_arr()).and_then(|a| a.first()).and_then(|g| g.get("description")).and_then(|d| d.get("identifier")).and_then(|i| i.as_str()) {
+    let fine = |s: &str| {
+        s.starts_with("geometry.")
+            && s.len() <= 128
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c))
+    };
+    if let Some(name) = doc
+        .get("minecraft:geometry")
+        .and_then(|g| g.as_arr())
+        .and_then(|a| a.first())
+        .and_then(|g| g.get("description"))
+        .and_then(|d| d.get("identifier"))
+        .and_then(|i| i.as_str())
+    {
         return fine(name).then(|| name.to_string());
     }
     match &doc {
         // (« geometry.nom:geometry.parent » : seul le nom compte)
-        Value::Obj(fields) => fields.iter().map(|(k, _)| k.split(':').next().unwrap_or("")).find(|k| fine(k)).map(|k| k.to_string()),
+        Value::Obj(fields) => fields
+            .iter()
+            .map(|(k, _)| k.split(':').next().unwrap_or(""))
+            .find(|k| fine(k))
+            .map(|k| k.to_string()),
         _ => None,
     }
 }
@@ -456,7 +653,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("basalt-skin-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let at = |n: &str| dir.join(n).to_string_lossy().to_string();
-        let png = |w: usize, h: usize, v: u8| crate::utils::image::to_png(&crate::utils::image::Image { w, h, rgba: vec![v; w * h * 4] });
+        let png = |w: usize, h: usize, v: u8| {
+            crate::utils::image::to_png(&crate::utils::image::Image {
+                w,
+                h,
+                rgba: vec![v; w * h * 4],
+            })
+        };
         std::fs::write(at("roi.png"), png(64, 64, 7)).unwrap();
         std::fs::write(at("large.png"), png(32, 32, 7)).unwrap();
         std::fs::write(at("aile.png"), png(32, 32, 9)).unwrap();
@@ -464,24 +667,45 @@ mod tests {
         std::fs::write(at("cape.png"), png(64, 32, 3)).unwrap();
         let base = Skin::standard();
         let roi = base.with_files(&at("roi"), true).unwrap();
-        assert_eq!((roi.width, roi.height, roi.data.len(), roi.wide_arms), (64, 64, 64 * 64 * 4, false));
-        assert!(std::str::from_utf8(&roi.patch).unwrap().contains("geometry.humanoid.customSlim"));
+        assert_eq!(
+            (roi.width, roi.height, roi.data.len(), roi.wide_arms),
+            (64, 64, 64 * 64 * 4, false)
+        );
+        assert!(std::str::from_utf8(&roi.patch)
+            .unwrap()
+            .contains("geometry.humanoid.customSlim"));
         assert_ne!(roi.id, base.id);
         // Sans forme, seules les tailles ordinaires passent ; avec une forme, l'image est libre
         assert!(base.with_files(&at("large"), false).is_err());
         assert!(base.with_files(&at("absent"), false).is_err());
         let aile = base.with_files(&at("aile"), false).unwrap();
-        assert!(std::str::from_utf8(&aile.patch).unwrap().contains("\"geometry.aile\""));
+        assert!(std::str::from_utf8(&aile.patch)
+            .unwrap()
+            .contains("\"geometry.aile\""));
         assert!(aile.geometry.starts_with(b"{\"format_version\""));
         // La cape s'ajoute sans toucher à l'image, et change l'identifiant
         let caped = roi.with_cape(&at("cape")).unwrap();
-        assert_eq!((caped.cape_width, caped.cape_height, caped.cape.len()), (64, 32, 64 * 32 * 4));
+        assert_eq!(
+            (caped.cape_width, caped.cape_height, caped.cape.len()),
+            (64, 32, 64 * 32 * 4)
+        );
         assert_eq!(caped.data, roi.data);
-        let persona = Skin { persona: true, ..roi.clone() }.with_cape(&at("cape")).unwrap();
-        assert!(!persona.persona, "une cape sur un skin persona ne s'affiche pas");
+        let persona = Skin {
+            persona: true,
+            ..roi.clone()
+        }
+        .with_cape(&at("cape"))
+        .unwrap();
+        assert!(
+            !persona.persona,
+            "une cape sur un skin persona ne s'affiche pas"
+        );
         assert_ne!(caped.id, roi.id);
         assert!(roi.with_cape(&at("roi")).is_err());
-        assert_eq!(geometry_name(br#"{"geometry.vieux:geometry.humanoid":{}}"#).as_deref(), Some("geometry.vieux"));
+        assert_eq!(
+            geometry_name(br#"{"geometry.vieux:geometry.humanoid":{}}"#).as_deref(),
+            Some("geometry.vieux")
+        );
         // Pièces : l'image s'agrandit, le skin reste en haut à gauche, les os de la pièce
         // suivent ceux du personnage, renommés, leurs coordonnées d'image décalées
         std::fs::write(at("chapeau.png"), png(32, 16, 0x44)).unwrap();
@@ -494,25 +718,91 @@ mod tests {
         )
         .unwrap();
         let hat = roi.with_parts(&[at("chapeau"), at("chapeau")]).unwrap();
-        assert_eq!((hat.width, hat.height), (64, 80));
+        // (64 × 80 arrondi au carré : 128 × 128)
+        assert_eq!((hat.width, hat.height), (128, 128));
         assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
-        assert_eq!(hat.data[(64 * 64 + 40) * 4], 0x44, "la seconde pièce est rangée à côté de la première");
-        assert_eq!(hat.data[(64 * 64 + 63) * 4 + 3], 0x44);
+        assert_eq!(
+            hat.data[(128 * 64 + 40) * 4],
+            0x44,
+            "la seconde pièce est rangée à côté de la première"
+        );
+        assert_eq!(hat.data[(128 * 64 + 63) * 4 + 3], 0x44);
         let shape = json::parse(std::str::from_utf8(&hat.geometry).unwrap()).unwrap();
-        let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0].get("bones").unwrap().as_arr().unwrap().to_vec();
-        let bone = |name: &str| bones.iter().find(|b| b.get("name").and_then(|n| n.as_str()) == Some(name)).cloned().unwrap_or_else(|| panic!("os {name} absent"));
-        assert_eq!(bones.iter().filter(|b| b.get("name").and_then(|n| n.as_str()) == Some("head")).count(), 1, "le repère « head » de la pièce n'est pas repris");
-        assert_eq!(bone("leftArm").get("cubes").unwrap().as_arr().unwrap()[0].get("size").unwrap().as_arr().unwrap()[0], Value::Num(3.0), "bras fins");
-        assert_eq!(bone("p0_bord").get("parent").unwrap().as_str(), Some("head"));
+        let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0]
+            .get("bones")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .to_vec();
+        let bone = |name: &str| {
+            bones
+                .iter()
+                .find(|b| b.get("name").and_then(|n| n.as_str()) == Some(name))
+                .cloned()
+                .unwrap_or_else(|| panic!("os {name} absent"))
+        };
+        assert_eq!(
+            bones
+                .iter()
+                .filter(|b| b.get("name").and_then(|n| n.as_str()) == Some("head"))
+                .count(),
+            1,
+            "le repère « head » de la pièce n'est pas repris"
+        );
+        assert_eq!(
+            bone("leftArm").get("cubes").unwrap().as_arr().unwrap()[0]
+                .get("size")
+                .unwrap()
+                .as_arr()
+                .unwrap()[0],
+            Value::Num(3.0),
+            "bras fins"
+        );
+        assert_eq!(
+            bone("p0_bord").get("parent").unwrap().as_str(),
+            Some("head")
+        );
         // (l'os de la cape est retourné, comme dans le jeu : ce qui s'y accroche se soulève vers l'arrière)
-        assert_eq!(bone("cape").get("rotation").unwrap(), &Value::Arr(vec![Value::Num(0.0), Value::Num(180.0), Value::Num(0.0)]));
-        assert_eq!(bone("p0_pointe").get("parent").unwrap().as_str(), Some("p0_bord"));
-        assert_eq!(bone("p0_bord").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap(), &Value::Arr(vec![Value::Num(0.0), Value::Num(64.0)]));
-        assert_eq!(bone("p1_bord").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap(), &Value::Arr(vec![Value::Num(32.0), Value::Num(64.0)]));
-        assert_eq!(bone("p1_pointe").get("cubes").unwrap().as_arr().unwrap()[0].get("uv").unwrap().get("north").unwrap().get("uv").unwrap(), &Value::Arr(vec![Value::Num(40.0), Value::Num(68.0)]));
-        assert!(std::str::from_utf8(&hat.patch).unwrap().contains("geometry.basalt.parts"));
+        assert_eq!(
+            bone("cape").get("rotation").unwrap(),
+            &Value::Arr(vec![Value::Num(0.0), Value::Num(180.0), Value::Num(0.0)])
+        );
+        assert_eq!(
+            bone("p0_pointe").get("parent").unwrap().as_str(),
+            Some("p0_bord")
+        );
+        assert_eq!(
+            bone("p0_bord").get("cubes").unwrap().as_arr().unwrap()[0]
+                .get("uv")
+                .unwrap(),
+            &Value::Arr(vec![Value::Num(0.0), Value::Num(64.0)])
+        );
+        assert_eq!(
+            bone("p1_bord").get("cubes").unwrap().as_arr().unwrap()[0]
+                .get("uv")
+                .unwrap(),
+            &Value::Arr(vec![Value::Num(32.0), Value::Num(64.0)])
+        );
+        assert_eq!(
+            bone("p1_pointe").get("cubes").unwrap().as_arr().unwrap()[0]
+                .get("uv")
+                .unwrap()
+                .get("north")
+                .unwrap()
+                .get("uv")
+                .unwrap(),
+            &Value::Arr(vec![Value::Num(40.0), Value::Num(68.0)])
+        );
+        assert!(std::str::from_utf8(&hat.patch)
+            .unwrap()
+            .contains("geometry.basalt.parts"));
         // Refus propres : skin persona, personnage sur mesure, pièce introuvable
-        assert!(Skin { persona: true, ..roi.clone() }.with_parts(&[at("chapeau")]).is_err());
+        assert!(Skin {
+            persona: true,
+            ..roi.clone()
+        }
+        .with_parts(&[at("chapeau")])
+        .is_err());
         assert!(aile.with_parts(&[at("chapeau")]).is_err());
         assert!(roi.with_parts(&[at("absente")]).is_err());
         assert!(roi.takes_parts() && !hat.takes_parts());
@@ -546,7 +836,10 @@ mod tests {
         assert_eq!(skin.engine_version, b"1.14.0");
         assert_eq!(skin.profile_hash, "abc=");
         // Dans un jeton : en-tête, données, signature
-        let jwt = format!("e30.{}.sig", base64_encode(client_data(64, 32, 64 * 32).as_bytes(), true, false));
+        let jwt = format!(
+            "e30.{}.sig",
+            base64_encode(client_data(64, 32, 64 * 32).as_bytes(), true, false)
+        );
         assert_eq!(Skin::from_client_jwt(&jwt).map(|s| s.height), Some(32));
     }
 

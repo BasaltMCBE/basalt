@@ -16,8 +16,15 @@ pub struct BaseItem {
 impl BaseItem {
     /// Valeurs communes d'un objet ; le préfixe minecraft: est ajouté s'il manque.
     pub fn new(name: &str, max_stack_size: u8) -> BaseItem {
-        let name = if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
-        BaseItem { name, max_stack_size: max_stack_size.clamp(1, 64) }
+        let name = if name.contains(':') {
+            name.to_string()
+        } else {
+            format!("minecraft:{}", name)
+        };
+        BaseItem {
+            name,
+            max_stack_size: max_stack_size.clamp(1, 64),
+        }
     }
 }
 

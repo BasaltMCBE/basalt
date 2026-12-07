@@ -55,12 +55,12 @@ pub const WANTED: [(u32, &str); 15] = [
 
 /// Réponses du jeu 1.26.65 à l'échange des packs de ressources, relevées telles quelles.
 const PACKS_DOWNLOADED: [u8; 21] = [
-    0x02, 0x13, 0x64, 0x6f, 0x77, 0x6e, 0x6c, 0x6f, 0x61, 0x64, 0x69, 0x6e, 0x67, 0x66, 0x69, 0x6e, 0x69, 0x73, 0x68, 0x65,
-    0x64,
+    0x02, 0x13, 0x64, 0x6f, 0x77, 0x6e, 0x6c, 0x6f, 0x61, 0x64, 0x69, 0x6e, 0x67, 0x66, 0x69, 0x6e,
+    0x69, 0x73, 0x68, 0x65, 0x64,
 ];
 const PACKS_STACK_DONE: [u8; 27] = [
-    0x03, 0x19, 0x72, 0x65, 0x73, 0x6f, 0x75, 0x72, 0x63, 0x65, 0x70, 0x61, 0x63, 0x6b, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x66,
-    0x69, 0x6e, 0x69, 0x73, 0x68, 0x65, 0x64,
+    0x03, 0x19, 0x72, 0x65, 0x73, 0x6f, 0x75, 0x72, 0x63, 0x65, 0x70, 0x61, 0x63, 0x6b, 0x73, 0x74,
+    0x61, 0x63, 0x6b, 0x66, 0x69, 0x6e, 0x69, 0x73, 0x68, 0x65, 0x64,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,7 +100,11 @@ pub struct Capture {
 }
 
 /// Découpe un lot du serveur officiel (qui peut contenir des centaines de paquets).
-fn decode_all(d: &[u8], compression: bool, max: usize) -> Result<Vec<(u32, Vec<u8>)>, &'static str> {
+fn decode_all(
+    d: &[u8],
+    compression: bool,
+    max: usize,
+) -> Result<Vec<(u32, Vec<u8>)>, &'static str> {
     let owned;
     let data: &[u8] = if compression {
         match d.first() {
@@ -118,10 +122,15 @@ fn decode_all(d: &[u8], compression: bool, max: usize) -> Result<Vec<(u32, Vec<u
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < data.len() {
-        let len = bedrock::read_varu32(data, &mut pos).ok_or("longueur de paquet invalide")? as usize;
-        let end = pos.checked_add(len).filter(|e| *e <= data.len()).ok_or("paquet tronqué")?;
+        let len =
+            bedrock::read_varu32(data, &mut pos).ok_or("longueur de paquet invalide")? as usize;
+        let end = pos
+            .checked_add(len)
+            .filter(|e| *e <= data.len())
+            .ok_or("paquet tronqué")?;
         let mut p = pos;
-        let header = bedrock::read_varu32(&data[..end], &mut p).ok_or("en-tête de paquet invalide")?;
+        let header =
+            bedrock::read_varu32(&data[..end], &mut p).ok_or("en-tête de paquet invalide")?;
         out.push((header & 0x3ff, data[p..end].to_vec()));
         pos = end;
     }
@@ -139,24 +148,81 @@ fn b64url(data: &[u8]) -> String {
 pub fn describe_model(payload_b64: &str) -> Vec<(String, String)> {
     use crate::json::Value;
     const SHOWN: [&str; 22] = [
-        "ArmSize", "CurrentInputMode", "DefaultInputMode", "DeviceOS", "GraphicsMode", "GuiScale", "MemoryTier", "PlatformType", "UIProfile", "SkinImageHeight", "SkinImageWidth", "CapeImageHeight", "CapeImageWidth", "MaxViewDistance", "LanguageCode", "GameVersion",
-        "SkinColor", "CapeOnClassicSkin", "PremiumSkin", "PersonaSkin", "TrustedSkin", "OverrideSkin",
+        "ArmSize",
+        "CurrentInputMode",
+        "DefaultInputMode",
+        "DeviceOS",
+        "GraphicsMode",
+        "GuiScale",
+        "MemoryTier",
+        "PlatformType",
+        "UIProfile",
+        "SkinImageHeight",
+        "SkinImageWidth",
+        "CapeImageHeight",
+        "CapeImageWidth",
+        "MaxViewDistance",
+        "LanguageCode",
+        "GameVersion",
+        "SkinColor",
+        "CapeOnClassicSkin",
+        "PremiumSkin",
+        "PersonaSkin",
+        "TrustedSkin",
+        "OverrideSkin",
     ];
     // (contenu décodé montré : version du moteur, et nom de la géométrie)
     const DECODED: [&str; 2] = ["SkinGeometryDataEngineVersion", "SkinResourcePatch"];
-    let Some(doc) = crate::json::base64_decode(payload_b64.trim()).and_then(|b| String::from_utf8(b).ok()).and_then(|j| crate::json::parse(&j).ok()) else {
+    let Some(doc) = crate::json::base64_decode(payload_b64.trim())
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|j| crate::json::parse(&j).ok())
+    else {
         return vec![("(modèle)".into(), "illisible".into())];
     };
-    let Value::Obj(entries) = doc else { return vec![("(modèle)".into(), "pas un objet".into())] };
+    let Value::Obj(entries) = doc else {
+        return vec![("(modèle)".into(), "pas un objet".into())];
+    };
     let mut out = Vec::new();
     for (k, v) in entries {
         let text = match &v {
             Value::Null => "null".to_string(),
             Value::Bool(b) => format!("booléen {}", b),
             Value::Num(n) if SHOWN.contains(&k.as_str()) => format!("nombre {}", n),
-            Value::Num(n) => format!("nombre ({})", if n.fract() == 0.0 { "entier" } else { "décimal" }),
-            Value::Arr(a) => format!("liste de {} élément(s){}", a.len(), a.first().map(|f| format!(", le premier : {}", match f { Value::Obj(o) => format!("objet [{}]", o.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")), Value::Str(_) => "texte".into(), _ => "autre".into() })).unwrap_or_default()),
-            Value::Obj(o) => format!("objet [{}]", o.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")),
+            Value::Num(n) => format!(
+                "nombre ({})",
+                if n.fract() == 0.0 {
+                    "entier"
+                } else {
+                    "décimal"
+                }
+            ),
+            Value::Arr(a) => format!(
+                "liste de {} élément(s){}",
+                a.len(),
+                a.first()
+                    .map(|f| format!(
+                        ", le premier : {}",
+                        match f {
+                            Value::Obj(o) => format!(
+                                "objet [{}]",
+                                o.iter()
+                                    .map(|(k, _)| k.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                            Value::Str(_) => "texte".into(),
+                            _ => "autre".into(),
+                        }
+                    ))
+                    .unwrap_or_default()
+            ),
+            Value::Obj(o) => format!(
+                "objet [{}]",
+                o.iter()
+                    .map(|(k, _)| k.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Value::Str(s) if SHOWN.contains(&k.as_str()) => format!("texte « {} »", s),
             Value::Str(s) => {
                 let decoded = crate::json::base64_decode(s);
@@ -165,7 +231,14 @@ pub fn describe_model(payload_b64: &str) -> Vec<(String, String)> {
                     t.push_str(&format!(", base64 de {} octets", d.len()));
                     if DECODED.contains(&k.as_str()) {
                         let inner = String::from_utf8_lossy(&d);
-                        t.push_str(&format!(" : {}", inner.chars().filter(|c| !c.is_control()).take(160).collect::<String>()));
+                        t.push_str(&format!(
+                            " : {}",
+                            inner
+                                .chars()
+                                .filter(|c| !c.is_control())
+                                .take(160)
+                                .collect::<String>()
+                        ));
                     }
                 }
                 t
@@ -182,17 +255,43 @@ pub fn describe_model(payload_b64: &str) -> Vec<(String, String)> {
 /// Renvoie le JSON en base64 pour les URL, comme la partie centrale du jeton du jeu.
 pub fn synthetic_client_payload(game_version: &str, seed: u64) -> String {
     // Identifiants stables pour une même graine (le témoin en change, voir `vary_client_payload_with`)
-    let hex = |n: u64, len: usize| format!("{:016x}{:016x}", n.wrapping_mul(0x9e37_79b9_7f4a_7c15), n ^ 0x5bd1_e995).chars().take(len).collect::<String>();
+    let hex = |n: u64, len: usize| {
+        format!(
+            "{:016x}{:016x}",
+            n.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            n ^ 0x5bd1_e995
+        )
+        .chars()
+        .take(len)
+        .collect::<String>()
+    };
     let uuid = |n: u64| {
         let h = hex(n, 32);
-        format!("{}-{}-4{}-a{}-{}", &h[0..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+        format!(
+            "{}-{}-4{}-a{}-{}",
+            &h[0..8],
+            &h[8..12],
+            &h[13..16],
+            &h[17..20],
+            &h[20..32]
+        )
     };
     let std64 = |d: &[u8]| base64_encode(d, false, true);
     // Skin uni (gris clair, opaque)
-    let skin: Vec<u8> = std::iter::repeat([0xb0u8, 0xb0, 0xb0, 0xff]).take(64 * 64).flatten().collect();
+    let skin: Vec<u8> = std::iter::repeat_n([0xb0u8, 0xb0, 0xb0, 0xff], 64 * 64)
+        .flatten()
+        .collect();
     let patch = std64(br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
     // (mêmes clés que le jeu 1.26.65 sous Windows, relevées par `basalt capture --compare`)
-    let profile: Vec<u8> = (0..32u64).map(|i| (seed.wrapping_mul(31).wrapping_add(i).wrapping_mul(0x9e37_79b9) >> 7) as u8).collect();
+    let profile: Vec<u8> = (0..32u64)
+        .map(|i| {
+            (seed
+                .wrapping_mul(31)
+                .wrapping_add(i)
+                .wrapping_mul(0x9e37_79b9)
+                >> 7) as u8
+        })
+        .collect();
     let json = format!(
         concat!(
             "{{",
@@ -239,11 +338,16 @@ pub fn vary_client_payload_report(payload_b64: &str) -> (String, Vec<String>, Ve
 /// `bump` : modifier les identifiants présents (pour le témoin). `serial` : numéro inscrit dans
 /// l'identifiant d'installation (`SelfSignedId`) quand le modèle le laisse vide — deux joueurs
 /// dont cet identifiant est vide sont pris pour la même installation du jeu.
-pub fn vary_client_payload_with(payload_b64: &str, bump_ids: bool, serial: u8) -> (String, Vec<String>, Vec<String>) {
-    let mut json = match crate::json::base64_decode(payload_b64).and_then(|b| String::from_utf8(b).ok()) {
-        Some(j) => j,
-        None => return (payload_b64.to_string(), Vec::new(), Vec::new()),
-    };
+pub fn vary_client_payload_with(
+    payload_b64: &str,
+    bump_ids: bool,
+    serial: u8,
+) -> (String, Vec<String>, Vec<String>) {
+    let mut json =
+        match crate::json::base64_decode(payload_b64).and_then(|b| String::from_utf8(b).ok()) {
+            Some(j) => j,
+            None => return (payload_b64.to_string(), Vec::new(), Vec::new()),
+        };
     // Début de la valeur associée à une clé (espaces tolérés autour des deux-points)
     fn value_start(json: &str, key: &str) -> Option<usize> {
         let marker = format!("\"{}\"", key);
@@ -272,22 +376,39 @@ pub fn vary_client_payload_with(payload_b64: &str, bump_ids: bool, serial: u8) -
                 None => return false,
             }
         } else {
-            match json[start..].find(|c| c == ',' || c == '}') {
+            match json[start..].find([',', '}']) {
                 Some(e) => start + e,
                 None => return false,
             }
         };
-        let at = match json[start..end].char_indices().rev().find(|(_, c)| c.is_ascii_alphanumeric()) {
+        let at = match json[start..end]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_ascii_alphanumeric())
+        {
             Some((i, _)) => start + i,
             None => return false,
         };
-        let new = if json.as_bytes()[at] == b'7' { "3" } else { "7" };
+        let new = if json.as_bytes()[at] == b'7' {
+            "3"
+        } else {
+            "7"
+        };
         json.replace_range(at..at + 1, new);
         true
     }
     let mut changed = Vec::new();
     if bump_ids {
-        for key in ["ClientRandomId", "SelfSignedId", "DeviceId", "PlayFabId", "PlatformOnlineId", "PlatformUserId", "PlatformOfflineId", "ThirdPartyName"] {
+        for key in [
+            "ClientRandomId",
+            "SelfSignedId",
+            "DeviceId",
+            "PlayFabId",
+            "PlatformOnlineId",
+            "PlatformUserId",
+            "PlatformOfflineId",
+            "ThirdPartyName",
+        ] {
             if bump(&mut json, key) {
                 changed.push(key.to_string());
             }
@@ -296,7 +417,10 @@ pub fn vary_client_payload_with(payload_b64: &str, bump_ids: bool, serial: u8) -
     // Identifiant d'installation vide : on en inscrit un, propre à ce joueur
     if let Some(start) = value_start(&json, "SelfSignedId") {
         if json[start..].starts_with("\"\"") {
-            json.replace_range(start..start + 2, &format!("\"b45a17c0-de00-4000-8000-0000000000{:02x}\"", serial));
+            json.replace_range(
+                start..start + 2,
+                &format!("\"b45a17c0-de00-4000-8000-0000000000{:02x}\"", serial),
+            );
             changed.push("SelfSignedId (était vide)".to_string());
         }
     }
@@ -319,7 +443,13 @@ pub fn vary_client_payload_with(payload_b64: &str, bump_ids: bool, serial: u8) -
                     j += if bytes[j] == b'\\' { 2 } else { 1 };
                 }
                 if expect_key && depth == 1 {
-                    let name: String = json.get(i + 1..j.min(json.len())).unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+                    let name: String = json
+                        .get(i + 1..j.min(json.len()))
+                        .unwrap_or("")
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .take(40)
+                        .collect();
                     keys.push(name);
                 }
                 expect_key = false;
@@ -343,7 +473,15 @@ pub fn build_login(
     sign: &dyn Fn(&[u8]) -> Vec<u8>,
     now: u64,
 ) -> Vec<u8> {
-    build_login_as(protocol, name, spki_b64, client_payload, sign, now, ("", ""))
+    build_login_as(
+        protocol,
+        name,
+        spki_b64,
+        client_payload,
+        sign,
+        now,
+        ("", ""),
+    )
 }
 
 /// Comme `build_login`, avec les identifiants de compte du jeton : (`mid`, `xid`). Deux joueurs
@@ -359,7 +497,12 @@ pub fn build_login_as(
     account: (&str, &str),
 ) -> Vec<u8> {
     // Uniquement des chiffres et des lettres : ces valeurs sont placées telles quelles dans le jeton
-    let clean = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect::<String>();
+    let clean = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(32)
+            .collect::<String>()
+    };
     let (mid, xid) = (clean(account.0), clean(account.1));
     let header = b64url(format!("{{\"alg\":\"ES384\",\"x5u\":\"{}\"}}", spki_b64).as_bytes());
     let jwt = |payload_b64: &str| -> String {
@@ -504,16 +647,23 @@ impl Capture {
     /// dans la table des objets, deux octets, petit bout d'abord — 642 pour la corne donne
     /// bien les « 82 02 » relevés). La position est la dernière où le serveur a placé le joueur.
     pub fn use_item(&self, item: u16) -> Vec<u8> {
-        let mut body = vec![0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00];
+        let mut body = vec![
+            0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00,
+        ];
         // L'objet tel que le serveur le connaît dans la première case (quantité et numéro de
         // pile compris) : le serveur officiel refuse la demande, et renvoie tout l'inventaire,
         // si l'objet annoncé n'est pas exactement le sien (capture du 30/11). À défaut : son
         // numéro, un exemplaire, sans donnée.
-        match self.first_slot().filter(|d| d.len() >= 2 && d[..2] == item.to_le_bytes()) {
+        match self
+            .first_slot()
+            .filter(|d| d.len() >= 2 && d[..2] == item.to_le_bytes())
+        {
             Some(known) => body.extend_from_slice(&known),
             None => {
                 body.extend_from_slice(&item.to_le_bytes());
-                body.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                body.extend_from_slice(&[
+                    0x01, 0x00, 0x00, 0x00, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ]);
             }
         }
         let at = self.position().unwrap_or((0.0, 0.0, 0.0));
@@ -528,7 +678,13 @@ impl Capture {
     /// reçu (paquet 49, fenêtre 0). Disposition relevée : numéro (2 octets), quantité (2),
     /// donnée, « porte un numéro de pile » puis ce numéro, bloc, longueur du reste et reste.
     pub fn first_slot(&self) -> Option<Vec<u8>> {
-        let body = self.sequence.iter().rev().filter(|(i, _)| *i == 49).map(|(_, b)| b).find(|b| b.first() == Some(&0))?;
+        let body = self
+            .sequence
+            .iter()
+            .rev()
+            .filter(|(i, _)| *i == 49)
+            .map(|(_, b)| b)
+            .find(|b| b.first() == Some(&0))?;
         let mut pos = 1;
         (bedrock::read_varu32(body, &mut pos)? >= 1).then_some(())?;
         let start = pos;
@@ -550,7 +706,14 @@ impl Capture {
     /// renvoie l'inventaire, vide.
     pub fn has_pearls(&self) -> bool {
         let id = ENDER_PEARL.to_le_bytes();
-        self.sequence.iter().filter(|(i, _)| *i == 49 || *i == 50).any(|(_, b)| b.windows(4).any(|w| w[0] == id[0] && w[1] == id[1] && (1..=64).contains(&w[2]) && w[3] == 0))
+        self.sequence
+            .iter()
+            .filter(|(i, _)| *i == 49 || *i == 50)
+            .any(|(_, b)| {
+                b.windows(4).any(|w| {
+                    w[0] == id[0] && w[1] == id[1] && (1..=64).contains(&w[2]) && w[3] == 0
+                })
+            })
     }
 
     /// Repère posé dans la suite des paquets reçus (« perle lancée ») : le rapport montre ce
@@ -562,17 +725,29 @@ impl Capture {
     /// Où le serveur a placé le joueur en dernier : son dernier déplacement imposé (paquet 19
     /// à son propre numéro, après une perle par exemple), sinon son point d'apparition.
     fn position(&self) -> Option<(f32, f32, f32)> {
-        let start = self.records.iter().find(|(i, _)| *i == 11).map(|(_, b)| b)?;
+        let start = self
+            .records
+            .iter()
+            .find(|(i, _)| *i == 11)
+            .map(|(_, b)| b)?;
         let mut pos = 0;
         bedrock::read_varu64(start, &mut pos)?;
         let me = bedrock::read_varu64(start, &mut pos)?;
-        let moved = self.sequence.iter().rev().filter(|(id, _)| *id == 19).find_map(|(_, b)| {
-            let mut p = 0;
-            let who = bedrock::read_varu64(b, &mut p)?;
-            let f = |q: usize| b.get(q..q + 4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]]));
-            (who == me).then_some(())?;
-            Some((f(p)?, f(p + 4)?, f(p + 8)?))
-        });
+        let moved = self
+            .sequence
+            .iter()
+            .rev()
+            .filter(|(id, _)| *id == 19)
+            .find_map(|(_, b)| {
+                let mut p = 0;
+                let who = bedrock::read_varu64(b, &mut p)?;
+                let f = |q: usize| {
+                    b.get(q..q + 4)
+                        .map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+                };
+                (who == me).then_some(())?;
+                Some((f(p)?, f(p + 4)?, f(p + 8)?))
+            });
         moved.or_else(|| self.spawn_position())
     }
 
@@ -580,12 +755,21 @@ impl Capture {
     /// tous les gestes (44) autres que le bras levé, et ce que le serveur envoie dans les
     /// instants qui suivent chaque perle lancée (le voile passe peut-être par un autre paquet).
     pub fn pearl_report(&self) -> String {
-        let hex = |b: &[u8]| b.iter().take(160).map(|x| format!("{:02x}", x)).collect::<String>();
+        let hex = |b: &[u8]| {
+            b.iter()
+                .take(160)
+                .map(|x| format!("{:02x}", x))
+                .collect::<String>()
+        };
         let mut text = String::from("# Perle de l'Ender et coup critique : voile d'attente (142), gestes (44), suites d'une perle lancée\n");
         let (mut after, mut swings, mut lines) = (0usize, 0usize, 0usize);
         for (n, (id, body)) in self.sequence.iter().enumerate() {
             if *id == MARK {
-                text.push_str(&format!("{} --- {} ---\n", n, String::from_utf8_lossy(body)));
+                text.push_str(&format!(
+                    "{} --- {} ---\n",
+                    n,
+                    String::from_utf8_lossy(body)
+                ));
                 after = 40;
                 continue;
             }
@@ -593,13 +777,20 @@ impl Capture {
             swings += swing as usize;
             // (terrain et déplacements des autres : sans intérêt ici, et très nombreux)
             let noisy = matches!(*id, 58 | 121 | 18 | 40 | 111 | 13 | 14 | 39);
-            let keep = *id == 142 || (*id == 44 && (!swing || swings <= 3)) || (after > 0 && !noisy);
+            let keep =
+                *id == 142 || (*id == 44 && (!swing || swings <= 3)) || (after > 0 && !noisy);
             if after > 0 && !noisy {
                 after -= 1;
             }
             if keep && lines < 600 {
                 lines += 1;
-                text.push_str(&format!("{} id={} len={} {}\n", n, id, body.len(), hex(body)));
+                text.push_str(&format!(
+                    "{} id={} len={} {}\n",
+                    n,
+                    id,
+                    body.len(),
+                    hex(body)
+                ));
             }
         }
         for (what, id) in [("voile d'attente (142)", 142u32), ("geste (44)", 44)] {
@@ -610,20 +801,34 @@ impl Capture {
         if !self.has_pearls() {
             text.push_str("# aucune perle reçue dans l'inventaire : le « give » n'est pas arrivé, rien n'a été lancé\n");
         }
-        if !self.sequence.iter().any(|(i, b)| *i == 44 && b.first() != Some(&1)) {
-            text.push_str("# aucun geste autre que le bras levé : le coup critique n'a pas été vu\n");
+        if !self
+            .sequence
+            .iter()
+            .any(|(i, b)| *i == 44 && b.first() != Some(&1))
+        {
+            text.push_str(
+                "# aucun geste autre que le bras levé : le coup critique n'a pas été vu\n",
+            );
         }
         text
     }
 
     /// Position d'apparition lue dans le paquet de début de partie.
     fn spawn_position(&self) -> Option<(f32, f32, f32)> {
-        let start = self.records.iter().find(|(i, _)| *i == 11).map(|(_, b)| b)?;
+        let start = self
+            .records
+            .iter()
+            .find(|(i, _)| *i == 11)
+            .map(|(_, b)| b)?;
         let mut pos = 0;
         bedrock::read_varu64(start, &mut pos)?;
         bedrock::read_varu64(start, &mut pos)?;
         bedrock::read_vari32(start, &mut pos)?; // mode de jeu
-        let f = |p: usize| start.get(p..p + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let f = |p: usize| {
+            start
+                .get(p..p + 4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
         Some((f(pos)?, f(pos + 4)?, f(pos + 8)?))
     }
 
@@ -633,22 +838,38 @@ impl Capture {
     pub fn focus_report(&self) -> String {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
         let has = |b: &[u8], word: &[u8]| b.windows(word.len()).any(|w| w == word);
-        let mut text = String::from("# Voile d'attente (142), son de la corne (123), tatou (13 puis 39, 165 et autres)\n");
+        let mut text = String::from(
+            "# Voile d'attente (142), son de la corne (123), tatou (13 puis 39, 165 et autres)\n",
+        );
         let mut armadillo = false;
         let mut lines = 0;
         for (n, (id, body)) in self.sequence.iter().enumerate() {
             let born = *id == 13 && has(body, b"armadillo");
             armadillo |= born;
-            let keep = *id == 142 || (*id == 123 && has(body, b"horn")) || born || (armadillo && !matches!(*id, 13 | 18 | 40 | 111 | 123));
+            let keep = *id == 142
+                || (*id == 123 && has(body, b"horn"))
+                || born
+                || (armadillo && !matches!(*id, 13 | 18 | 40 | 111 | 123));
             if keep && lines < 400 {
                 lines += 1;
-                text.push_str(&format!("{} id={} len={} {}\n", n, id, body.len(), hex(body)));
+                text.push_str(&format!(
+                    "{} id={} len={} {}\n",
+                    n,
+                    id,
+                    body.len(),
+                    hex(body)
+                ));
             }
         }
         // Propriétés d'entité annoncées à l'entrée en jeu (165) : sans elles, le jeu ne sait pas
         // lire l'état « déroulé » du tatou
         for (id, body) in self.records.iter().filter(|(id, _)| *id == 165) {
-            text.push_str(&format!("entree id={} len={} {}\n", id, body.len(), hex(body)));
+            text.push_str(&format!(
+                "entree id={} len={} {}\n",
+                id,
+                body.len(),
+                hex(body)
+            ));
         }
         if !self.sequence.iter().any(|(id, _)| *id == 142) {
             text.push_str("# aucun paquet 142 reçu\n");
@@ -666,7 +887,10 @@ impl Capture {
 
     /// Premier message à envoyer une fois la liaison ouverte.
     pub fn hello(&self) -> Vec<u8> {
-        self.pack(bedrock::ID_REQUEST_NETWORK_SETTINGS, &self.protocol.to_be_bytes())
+        self.pack(
+            bedrock::ID_REQUEST_NETWORK_SETTINGS,
+            &self.protocol.to_be_bytes(),
+        )
     }
 
     /// Traite un message du serveur ; renvoie les messages à lui envoyer.
@@ -683,7 +907,10 @@ impl Capture {
         for (id, body) in packets {
             match (self.stage, id) {
                 (Stage::Settings, bedrock::ID_NETWORK_SETTINGS) => {
-                    let algorithm = body.get(2..4).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0);
+                    let algorithm = body
+                        .get(2..4)
+                        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                        .unwrap_or(0);
                     if algorithm != 0 && algorithm != 0xffff {
                         self.refusal = Some("le serveur officiel utilise une compression non gérée : mettez compression-algorithm=zlib dans son server.properties".into());
                         self.stage = Stage::Failed;
@@ -697,7 +924,11 @@ impl Capture {
                     // raison (entier), « sans message » (booléen), puis le texte
                     let mut pos = 0;
                     let reason = bedrock::read_vari32(&body, &mut pos).unwrap_or(-1);
-                    let text: String = body[pos.min(body.len())..].iter().filter(|b| (0x20..0x7f).contains(*b)).map(|b| *b as char).collect();
+                    let text: String = body[pos.min(body.len())..]
+                        .iter()
+                        .filter(|b| (0x20..0x7f).contains(*b))
+                        .map(|b| *b as char)
+                        .collect();
                     self.refusal = Some(format!(
                         "déconnecté par le serveur officiel à l'étape {:?} : raison {} ({}) {}",
                         self.stage,
@@ -712,14 +943,22 @@ impl Capture {
                     // ServerToClientHandshake : une chaîne contenant le jeton
                     let mut pos = 0;
                     let len = bedrock::read_varu32(&body, &mut pos).unwrap_or(0) as usize;
-                    let jwt = body.get(pos..pos + len).map(|b| String::from_utf8_lossy(b).to_string());
+                    let jwt = body
+                        .get(pos..pos + len)
+                        .map(|b| String::from_utf8_lossy(b).to_string());
                     self.handshake = jwt;
                     return out;
                 }
                 (Stage::Login, bedrock::ID_PLAY_STATUS) => {
-                    let status = body.get(..4).map(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(-1);
+                    let status = body
+                        .get(..4)
+                        .map(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+                        .unwrap_or(-1);
                     if status != bedrock::STATUS_LOGIN_SUCCESS {
-                        self.refusal = Some(format!("login refusé par le serveur officiel (code {})", status));
+                        self.refusal = Some(format!(
+                            "login refusé par le serveur officiel (code {})",
+                            status
+                        ));
                         self.stage = Stage::Failed;
                         return out;
                     }
@@ -736,11 +975,15 @@ impl Capture {
                         self.complete = true;
                         // Comme le vrai jeu : « je suis apparu ». Le serveur officiel montre
                         // alors ce joueur aux autres.
-                        let runtime_id = self.records.iter().find(|(i, _)| *i == 11).and_then(|(_, start)| {
-                            let mut pos = 0;
-                            bedrock::read_varu64(start, &mut pos)?; // identifiant unique (même longueur d'écriture)
-                            bedrock::read_varu64(start, &mut pos)
-                        });
+                        let runtime_id =
+                            self.records
+                                .iter()
+                                .find(|(i, _)| *i == 11)
+                                .and_then(|(_, start)| {
+                                    let mut pos = 0;
+                                    bedrock::read_varu64(start, &mut pos)?; // identifiant unique (même longueur d'écriture)
+                                    bedrock::read_varu64(start, &mut pos)
+                                });
                         if let Some(runtime_id) = runtime_id {
                             let mut body = Vec::new();
                             let mut v = runtime_id;
@@ -767,16 +1010,28 @@ impl Capture {
                     // (174), déplacement imposé (19, 161) et changement de dimension (61)
                     // (et ce qui entoure un changement de dimension : état du jeu 2, point
                     // d'apparition 43, réapparition 45)
-                    if matches!(id, 58 | 121 | 70 | 174 | 19 | 161 | 61 | 2 | 43 | 45) && self.terrain.len() < 20_000 {
-                        let start = *self.terrain_start.get_or_insert_with(std::time::Instant::now);
-                        self.terrain.push((start.elapsed().as_millis(), id, body.clone()));
+                    if matches!(id, 58 | 121 | 70 | 174 | 19 | 161 | 61 | 2 | 43 | 45)
+                        && self.terrain.len() < 20_000
+                    {
+                        let start = *self
+                            .terrain_start
+                            .get_or_insert_with(std::time::Instant::now);
+                        self.terrain
+                            .push((start.elapsed().as_millis(), id, body.clone()));
                     }
                     // (ni le terrain, ni l'heure, ni les gros paquets de données)
-                    if self.complete && !matches!(id, 58 | 10 | 121) && body.len() <= 4000 && self.sequence.len() < 20_000 {
+                    if self.complete
+                        && !matches!(id, 58 | 10 | 121)
+                        && body.len() <= 4000
+                        && self.sequence.len() < 20_000
+                    {
                         self.sequence.push((id, body.clone()));
                     }
                     // Les paquets recherchés sont toujours gardés ; les autres jusqu'à une limite
-                    if self.records.len() < 4096 || id == 165 || WANTED.iter().any(|(w, _)| *w == id) {
+                    if self.records.len() < 4096
+                        || id == 165
+                        || WANTED.iter().any(|(w, _)| *w == id)
+                    {
                         self.records.push((id, body));
                     }
                 }
@@ -789,19 +1044,30 @@ impl Capture {
     /// Le paquet à garder pour un identifiant : le plus gros reçu (la liste des joueurs
     /// arrive en plusieurs fois, la plus complète est la plus instructive).
     fn pick(&self, id: u32) -> Option<&Vec<u8>> {
-        self.records.iter().filter(|(i, _)| *i == id).map(|(_, b)| b).max_by_key(|b| b.len())
+        self.records
+            .iter()
+            .filter(|(i, _)| *i == id)
+            .map(|(_, b)| b)
+            .max_by_key(|b| b.len())
     }
 
     /// Le retrait d'un joueur de la liste : le plus petit paquet « liste des joueurs » reçu,
     /// s'il est bien plus court qu'un ajout (qui porte un skin entier). Il n'arrive que si un
     /// autre joueur quitte pendant la capture : voir le « témoin ».
     fn list_removal(&self) -> Option<&Vec<u8>> {
-        self.records.iter().filter(|(i, b)| *i == 63 && b.len() < 512).map(|(_, b)| b).min_by_key(|b| b.len())
+        self.records
+            .iter()
+            .filter(|(i, b)| *i == 63 && b.len() < 512)
+            .map(|(_, b)| b)
+            .min_by_key(|b| b.len())
     }
 
     /// Paquets utiles trouvés : (nom, taille).
     pub fn found(&self) -> Vec<(&'static str, usize)> {
-        let mut out: Vec<(&'static str, usize)> = WANTED.iter().filter_map(|(id, name)| self.pick(*id).map(|b| (*name, b.len()))).collect();
+        let mut out: Vec<(&'static str, usize)> = WANTED
+            .iter()
+            .filter_map(|(id, name)| self.pick(*id).map(|b| (*name, b.len())))
+            .collect();
         if let Some(b) = self.list_removal() {
             out.push((REMOVAL_FILE, b.len()));
         }
@@ -814,7 +1080,9 @@ impl Capture {
     /// autres en abrégé.
     pub fn chunk_report(&self) -> String {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{:02x}", x)).collect::<String>();
-        let mut text = String::from("# Terrain envoyé par le serveur officiel : instant (ms), paquet, détail\n");
+        let mut text = String::from(
+            "# Terrain envoyé par le serveur officiel : instant (ms), paquet, détail\n",
+        );
         let mut full: std::collections::HashMap<Option<i32>, u32> = Default::default();
         for (ms, id, body) in self.terrain.iter() {
             match *id {
@@ -832,7 +1100,16 @@ impl Capture {
                     } else {
                         format!("{}…{}", head, hex(&body[body.len().saturating_sub(6)..]))
                     };
-                    text.push_str(&format!("{} chunk x={:?} z={:?} dim={:?} sous-chunks={:?} taille={} {}\n", ms, x, z, dim, count, body.len(), content));
+                    text.push_str(&format!(
+                        "{} chunk x={:?} z={:?} dim={:?} sous-chunks={:?} taille={} {}\n",
+                        ms,
+                        x,
+                        z,
+                        dim,
+                        count,
+                        body.len(),
+                        content
+                    ));
                 }
                 121 => {
                     let mut pos = 0;
@@ -840,9 +1117,24 @@ impl Capture {
                     let y = bedrock::read_vari32(body, &mut pos);
                     let z = bedrock::read_vari32(body, &mut pos);
                     let radius = bedrock::read_varu32(body, &mut pos);
-                    text.push_str(&format!("{} zone centre=({:?}, {:?}, {:?}) rayon={:?} taille={} {}\n", ms, x, y, z, radius, body.len(), hex(&body[..body.len().min(64)])));
+                    text.push_str(&format!(
+                        "{} zone centre=({:?}, {:?}, {:?}) rayon={:?} taille={} {}\n",
+                        ms,
+                        x,
+                        y,
+                        z,
+                        radius,
+                        body.len(),
+                        hex(&body[..body.len().min(64)])
+                    ));
                 }
-                _ => text.push_str(&format!("{} id={} taille={} {}\n", ms, id, body.len(), hex(&body[..body.len().min(96)]))),
+                _ => text.push_str(&format!(
+                    "{} id={} taille={} {}\n",
+                    ms,
+                    id,
+                    body.len(),
+                    hex(&body[..body.len().min(96)])
+                )),
             }
         }
         text
@@ -862,7 +1154,8 @@ impl Capture {
         }
         // La suite des paquets reçus en jeu, en clair : un par ligne (numéro d'ordre, identifiant
         // du paquet, taille, contenu en hexadécimal). Reste dans logs/, jamais publié.
-        let mut text = String::from("# Paquets reçus du serveur officiel une fois en jeu, dans l'ordre\n");
+        let mut text =
+            String::from("# Paquets reçus du serveur officiel une fois en jeu, dans l'ordre\n");
         for (n, (id, body)) in self.sequence.iter().enumerate() {
             let hex: String = body.iter().map(|b| format!("{:02x}", b)).collect();
             text.push_str(&format!("{} id={} len={} {}\n", n, id, body.len(), hex));
@@ -885,13 +1178,20 @@ mod tests {
         let b64 = synthetic_client_payload("1.26.65", 1);
         let json = String::from_utf8(crate::json::base64_decode(&b64).unwrap()).unwrap();
         let doc = crate::json::parse(&json).unwrap();
-        assert_eq!(doc.get("GameVersion").and_then(|v| v.as_str()), Some("1.26.65"));
-        let skin = crate::json::base64_decode(doc.get("SkinData").unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(
+            doc.get("GameVersion").and_then(|v| v.as_str()),
+            Some("1.26.65")
+        );
+        let skin =
+            crate::json::base64_decode(doc.get("SkinData").unwrap().as_str().unwrap()).unwrap();
         assert_eq!(skin.len(), 64 * 64 * 4);
         // Le témoin en tire d'autres identifiants, comme d'un vrai modèle
         let (_, changed, _) = vary_client_payload_with(&b64, true, 2);
         assert!(changed.iter().any(|k| k == "DeviceId"), "{:?}", changed);
-        assert_ne!(synthetic_client_payload("1.26.65", 1), synthetic_client_payload("1.26.65", 2));
+        assert_ne!(
+            synthetic_client_payload("1.26.65", 1),
+            synthetic_client_payload("1.26.65", 2)
+        );
     }
 
     #[test]
@@ -899,7 +1199,10 @@ mod tests {
         let original = r#"{"ClientRandomId":-4521,"DeviceId":"abcdef07","GameVersion":"1.26.65","SelfSignedId":"3f2a-00c1","SkinData":"AAAA"}"#;
         let varied = vary_client_payload(&b64url(original.as_bytes()));
         let text = String::from_utf8(crate::json::base64_decode(&varied).unwrap()).unwrap();
-        assert_eq!(text, r#"{"ClientRandomId":-4527,"DeviceId":"abcdef03","GameVersion":"1.26.65","SelfSignedId":"3f2a-00c7","SkinData":"AAAA"}"#);
+        assert_eq!(
+            text,
+            r#"{"ClientRandomId":-4527,"DeviceId":"abcdef03","GameVersion":"1.26.65","SelfSignedId":"3f2a-00c7","SkinData":"AAAA"}"#
+        );
         // Un modèle sans ces clés, ou illisible, est rendu tel quel
         let plain = b64url(br#"{"GameVersion":"1.26.65"}"#);
         assert_eq!(vary_client_payload(&plain), plain);
@@ -914,7 +1217,10 @@ mod tests {
         let empty = b64url(br#"{"DeviceId":"d1","SelfSignedId":""}"#);
         let (one, changed, _) = vary_client_payload_with(&empty, false, 1);
         let text = String::from_utf8(crate::json::base64_decode(&one).unwrap()).unwrap();
-        assert_eq!(text, r#"{"DeviceId":"d1","SelfSignedId":"b45a17c0-de00-4000-8000-000000000001"}"#);
+        assert_eq!(
+            text,
+            r#"{"DeviceId":"d1","SelfSignedId":"b45a17c0-de00-4000-8000-000000000001"}"#
+        );
         assert_eq!(changed, vec!["SelfSignedId (était vide)"]);
         assert_ne!(vary_client_payload_with(&empty, true, 2).0, one);
         assert_eq!(keys, vec!["SelfSignedId", "DeviceId", "SkinData", "Nested"]);
@@ -927,7 +1233,14 @@ mod tests {
     #[test]
     fn login_is_readable_by_our_own_parser() {
         let payload = b64url(br#"{"GameVersion":"1.26.65","ThirdPartyName":"x"}"#);
-        let body = build_login(2225, "BasaltCapture", "QUJD", &payload, &fake_sign, 1_800_000_000);
+        let body = build_login(
+            2225,
+            "BasaltCapture",
+            "QUJD",
+            &payload,
+            &fake_sign,
+            1_800_000_000,
+        );
         let login = bedrock::parse_login(&body).unwrap();
         assert_eq!(login.protocol, 2225);
         assert_eq!(login.name, "BasaltCapture");
@@ -943,15 +1256,37 @@ mod tests {
     fn dialogue_reaches_recording_and_keeps_wanted_packets() {
         let mut c = Capture::new(2225, vec![1, 2, 3]);
         let hello = bedrock::decode_batch(&c.hello(), false, 1000).unwrap();
-        assert_eq!(hello, vec![(bedrock::ID_REQUEST_NETWORK_SETTINGS, 2225i32.to_be_bytes().to_vec())]);
+        assert_eq!(
+            hello,
+            vec![(
+                bedrock::ID_REQUEST_NETWORK_SETTINGS,
+                2225i32.to_be_bytes().to_vec()
+            )]
+        );
         // réglages réseau : seuil 1, compression zlib
-        let out = c.on_message(&server_batch(bedrock::ID_NETWORK_SETTINGS, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0], false));
+        let out = c.on_message(&server_batch(
+            bedrock::ID_NETWORK_SETTINGS,
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            false,
+        ));
         assert_eq!(c.stage, Stage::Login);
-        assert_eq!(bedrock::decode_batch(&out[0], true, 1000).unwrap()[0], (bedrock::ID_LOGIN, vec![1, 2, 3]));
-        assert!(c.on_message(&server_batch(bedrock::ID_PLAY_STATUS, &[0, 0, 0, 0], true)).is_empty());
+        assert_eq!(
+            bedrock::decode_batch(&out[0], true, 1000).unwrap()[0],
+            (bedrock::ID_LOGIN, vec![1, 2, 3])
+        );
+        assert!(c
+            .on_message(&server_batch(bedrock::ID_PLAY_STATUS, &[0, 0, 0, 0], true))
+            .is_empty());
         assert_eq!(c.stage, Stage::Recording);
-        let out = c.on_message(&server_batch(bedrock::ID_RESOURCE_PACKS_INFO, &[0; 22], true));
-        assert_eq!(bedrock::decode_batch(&out[0], true, 1000).unwrap()[0].0, bedrock::ID_RESOURCE_PACK_RESPONSE);
+        let out = c.on_message(&server_batch(
+            bedrock::ID_RESOURCE_PACKS_INFO,
+            &[0; 22],
+            true,
+        ));
+        assert_eq!(
+            bedrock::decode_batch(&out[0], true, 1000).unwrap()[0].0,
+            bedrock::ID_RESOURCE_PACK_RESPONSE
+        );
         c.on_message(&server_batch(162, &[9, 9], true));
         c.on_message(&server_batch(52, &[1], true));
         c.on_message(&server_batch(58, &[0; 40], true));
@@ -961,7 +1296,10 @@ mod tests {
         assert_eq!(c.found(), vec![("crafting_data", 1), ("item_registry", 2)]);
         let dir = std::env::temp_dir().join(format!("basalt-capture-test-{}", std::process::id()));
         let saved = c.save(&dir).unwrap();
-        assert_eq!(std::fs::read(saved.join("item_registry.bin")).unwrap(), vec![9, 9]);
+        assert_eq!(
+            std::fs::read(saved.join("item_registry.bin")).unwrap(),
+            vec![9, 9]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -982,8 +1320,16 @@ mod tests {
         let text = c.focus_report();
         assert!(text.contains("id=142 len=3 010203"), "{}", text);
         assert!(text.contains("entree id=165 len=2 aabb"), "{}", text);
-        assert!(text.contains("id=39 len=2 0707") && !text.contains("id=39 len=1"), "{}", text);
-        assert!(!text.contains("id=18") && !text.contains("aucun"), "{}", text);
+        assert!(
+            text.contains("id=39 len=2 0707") && !text.contains("id=39 len=1"),
+            "{}",
+            text
+        );
+        assert!(
+            !text.contains("id=18") && !text.contains("aucun"),
+            "{}",
+            text
+        );
         // La demande d'utilisation porte la position d'apparition, puis quinze octets nuls
         let sent = c.use_held_item();
         let packets = decode_all(&sent, false, 1 << 20).unwrap();
@@ -992,7 +1338,13 @@ mod tests {
         assert_eq!(body.len(), 57);
         // (identique, hors position, à la demande relevée d'un vrai jeu)
         let real = "000002000200000000ff0000820201000000000a00000000000000000000";
-        assert_eq!(body[..30].iter().map(|b| format!("{:02x}", b)).collect::<String>(), real);
+        assert_eq!(
+            body[..30]
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect::<String>(),
+            real
+        );
         assert_eq!(&body[30..34], &5.0f32.to_le_bytes());
         // La perle : même demande, son numéro à la place de celui de la corne
         let pearl = decode_all(&c.use_item(ENDER_PEARL), false, 1 << 20).unwrap();
@@ -1001,7 +1353,10 @@ mod tests {
         assert_eq!(pearl[0].1[14..30], body[14..30]);
         // Une fois l'inventaire reçu, la demande reprend la première case telle quelle
         // (inventaire relevé auprès du serveur officiel : 16 perles, pile numéro 3)
-        let mut inventory = vec![0x00, 0x24, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01, 0x06, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut inventory = vec![
+            0x00, 0x24, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01, 0x06, 0x00, 0x0a, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ];
         inventory.extend_from_slice(&[0u8; 35 * 8 + 10]);
         c.sequence.push((49, inventory.clone()));
         assert_eq!(c.first_slot().unwrap(), inventory[2..21].to_vec());
@@ -1009,7 +1364,12 @@ mod tests {
         assert_eq!(exact[0].1[12..31], inventory[2..21]);
         assert_eq!(exact[0].1.len(), 12 + 19 + 12 + 15);
         // (une case qui porte autre chose n'est pas reprise)
-        assert_eq!(decode_all(&c.use_item(GOAT_HORN), false, 1 << 20).unwrap()[0].1.len(), 57);
+        assert_eq!(
+            decode_all(&c.use_item(GOAT_HORN), false, 1 << 20).unwrap()[0]
+                .1
+                .len(),
+            57
+        );
     }
 
     #[test]
@@ -1023,22 +1383,46 @@ mod tests {
         c.sequence.push((123, vec![7, 7]));
         c.sequence.push((44, vec![4, 5, 0, 0, 0, 0, 0]));
         let text = c.pearl_report();
-        assert!(text.contains("--- perle lancée ---") && text.contains("id=142 len=3 010203") && text.contains("id=123 len=2 0707"), "{}", text);
-        assert!(text.contains("id=44 len=7 04050000000000") && !text.contains("id=58") && !text.contains("aucun paquet") && !text.contains("aucun geste"), "{}", text);
+        assert!(
+            text.contains("--- perle lancée ---")
+                && text.contains("id=142 len=3 010203")
+                && text.contains("id=123 len=2 0707"),
+            "{}",
+            text
+        );
+        assert!(
+            text.contains("id=44 len=7 04050000000000")
+                && !text.contains("id=58")
+                && !text.contains("aucun paquet")
+                && !text.contains("aucun geste"),
+            "{}",
+            text
+        );
         assert!(text.contains("aucune perle reçue"), "{}", text);
-        assert!(Capture::new(2225, Vec::new()).pearl_report().contains("le coup critique n'a pas été vu"));
+        assert!(Capture::new(2225, Vec::new())
+            .pearl_report()
+            .contains("le coup critique n'a pas été vu"));
         // Les perles ne comptent qu'une fois données : un inventaire vide n'en contient pas
         assert!(!c.has_pearls());
         c.sequence.push((49, vec![0; 300]));
         assert!(!c.has_pearls());
-        c.sequence.push((50, vec![0x00, 0x00, 0x00, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01]));
+        c.sequence.push((
+            50,
+            vec![0x00, 0x00, 0x00, 0xa9, 0x01, 0x10, 0x00, 0x00, 0x01],
+        ));
         assert!(c.has_pearls());
     }
 
     #[test]
     fn chunked_bodies_are_reassembled() {
-        assert_eq!(unchunk(b"3\r\nv=0\r\n5\r\n\r\no=-\r\n0\r\n\r\n"), b"v=0\r\no=-".to_vec());
-        assert_eq!(unchunk(b"a;ext=1\r\n0123456789\r\n0\r\n\r\n"), b"0123456789".to_vec());
+        assert_eq!(
+            unchunk(b"3\r\nv=0\r\n5\r\n\r\no=-\r\n0\r\n\r\n"),
+            b"v=0\r\no=-".to_vec()
+        );
+        assert_eq!(
+            unchunk(b"a;ext=1\r\n0123456789\r\n0\r\n\r\n"),
+            b"0123456789".to_vec()
+        );
         // tronqué ou invalide : ce qui a pu être lu, sans planter
         assert_eq!(unchunk(b"ff\r\nabc"), Vec::<u8>::new());
         assert_eq!(unchunk(b"zz\r\nabc\r\n"), Vec::<u8>::new());
@@ -1047,11 +1431,19 @@ mod tests {
     #[test]
     fn refusals_are_reported() {
         let mut c = Capture::new(2225, vec![]);
-        c.on_message(&server_batch(bedrock::ID_NETWORK_SETTINGS, &[1, 0, 1, 0], false));
+        c.on_message(&server_batch(
+            bedrock::ID_NETWORK_SETTINGS,
+            &[1, 0, 1, 0],
+            false,
+        ));
         assert_eq!(c.stage, Stage::Failed);
         assert!(c.refusal.as_ref().unwrap().contains("zlib"));
         let mut c = Capture::new(2225, vec![]);
-        c.on_message(&server_batch(bedrock::ID_DISCONNECT, b"\x00\x00\x0bNot allowed", false));
+        c.on_message(&server_batch(
+            bedrock::ID_DISCONNECT,
+            b"\x00\x00\x0bNot allowed",
+            false,
+        ));
         assert!(c.refusal.unwrap().contains("Not allowed"));
         let mut c = Capture::new(2225, vec![]);
         c.on_message(&[0xff, 0xff, 0xff]);
@@ -1067,12 +1459,21 @@ mod terrain_tests {
     fn the_terrain_report_names_each_chunk() {
         let mut c = Capture::new(0, Vec::new());
         // chunk (x=-1, z=2), dimension 0, 4 sous-chunks, puis du contenu
-        c.terrain.push((0, 58, vec![0x01, 0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb]));
+        c.terrain.push((
+            0,
+            58,
+            vec![0x01, 0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0xaa, 0xbb],
+        ));
         // zone servie : centre (16, -59, 32), rayon 256 blocs
-        c.terrain.push((35, 121, vec![0x20, 0x75, 0x40, 0x80, 0x02, 0, 0, 0, 0]));
+        c.terrain
+            .push((35, 121, vec![0x20, 0x75, 0x40, 0x80, 0x02, 0, 0, 0, 0]));
         let text = c.chunk_report();
         assert!(text.contains("0 chunk x=Some(-1) z=Some(2) dim=Some(0) sous-chunks=Some(4) taille=10 01040004000000 02aabb".replace(" 02aabb", "02aabb").as_str()), "{}", text);
-        assert!(text.contains("35 zone centre=(Some(16), Some(-59), Some(32)) rayon=Some(256)"), "{}", text);
+        assert!(
+            text.contains("35 zone centre=(Some(16), Some(-59), Some(32)) rayon=Some(256)"),
+            "{}",
+            text
+        );
     }
 }
 
@@ -1083,7 +1484,12 @@ mod dimension_report_tests {
     #[test]
     fn two_chunks_of_each_dimension_are_kept_whole() {
         let mut c = Capture::new(0, Vec::new());
-        let chunk = |dim: u8| vec![0x00, 0x00, dim, 0x00, 0x01, 0x08, 0x00, 0x00, 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
+        let chunk = |dim: u8| {
+            vec![
+                0x00, 0x00, dim, 0x00, 0x01, 0x08, 0x00, 0x00, 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+                0xff, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+            ]
+        };
         for _ in 0..3 {
             c.terrain.push((0, 58, chunk(0)));
         }
@@ -1092,7 +1498,11 @@ mod dimension_report_tests {
             c.terrain.push((9, 58, chunk(2)));
         }
         let text = c.chunk_report();
-        let whole = |t: &str| t.lines().filter(|l| l.contains("chunk") && !l.contains('…')).count();
+        let whole = |t: &str| {
+            t.lines()
+                .filter(|l| l.contains("chunk") && !l.contains('…'))
+                .count()
+        };
         assert_eq!(whole(&text), 4, "{}", text);
         assert!(text.contains("5 id=61 taille=5 0200000000"), "{}", text);
         assert!(text.contains("dim=Some(1)"), "{}", text);

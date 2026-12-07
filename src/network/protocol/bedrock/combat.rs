@@ -14,6 +14,13 @@ pub const ID_DEATH_INFO: u32 = 189;
 /// Événements d'une entité (ActorEvent)
 pub const EVENT_HURT: u8 = 2;
 pub const EVENT_DEATH: u8 = 3;
+/// Totem d'immortalité consommé : son animation et son bruit
+pub const EVENT_CONSUME_TOTEM: u8 = 65;
+/// L'agonie de l'Ender Dragon (il s'élève dans des éclats de lumière)
+pub const EVENT_ENDER_DRAGON_DEATH: u8 = 37;
+/// Le golem de fer tend un coquelicot, puis le reprend
+pub const EVENT_GOLEM_OFFER_FLOWER: u8 = 19;
+pub const EVENT_GOLEM_WITHDRAW_FLOWER: u8 = 20;
 /// Objet au sol dont la pile change de taille (fusion) ; donnée : nouvelle quantité.
 pub const EVENT_ITEM_STACK_SIZE: u8 = 69;
 
@@ -183,7 +190,10 @@ mod tests {
         assert_eq!(set_actor_motion(1, (0.0, 0.5, 0.0)).len(), 1 + 12 + 1);
         assert_eq!(death_info("Mort"), vec![4, b'M', b'o', b'r', b't', 0]);
         // PlayerAction « réapparaître » : identifiant, action (zigzag), puis le reste
-        assert_eq!(read_player_action(&[0x01, 0x0e, 0, 0, 0, 0]), Some((1, ACTION_RESPAWN)));
+        assert_eq!(
+            read_player_action(&[0x01, 0x0e, 0, 0, 0, 0]),
+            Some((1, ACTION_RESPAWN))
+        );
     }
 
     #[test]
@@ -196,7 +206,10 @@ mod tests {
         let other = vec![0x00, 0x02, 0x00, 0x07, 0x01];
         assert_eq!(read_attack(&other), None);
         // Coup tel que le jeu 1.26 l'envoie (relevé) : en-tête avec l'indicateur, cible 1, action 2
-        let real = [0x00, 0x00, 0x03, 0x00, 0x01, 0x02, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let real = [
+            0x00, 0x00, 0x03, 0x00, 0x01, 0x02, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00,
+        ];
         let (target, action) = read_attack(&real).unwrap();
         assert_eq!(target, 1);
         assert!(is_attack(action));

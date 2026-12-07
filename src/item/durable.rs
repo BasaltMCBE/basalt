@@ -31,7 +31,7 @@ pub enum Usage {
 pub fn apply_wear(stack: &mut ItemStack, item: &dyn Item, usage: Usage) -> bool {
     let max = item.max_durability().min(u16::MAX as u32) as u16;
     let cost = item.wear(usage);
-    if stack.is_empty() || max == 0 || cost == 0 {
+    if stack.is_empty() || max == 0 || cost == 0 || crate::item::label::unbreakable(stack.label) {
         return false;
     }
     stack.damage = stack.damage.saturating_add(cost);
@@ -52,7 +52,10 @@ mod tests {
         let pickaxe = VanillaItems::get("wooden_pickaxe");
         let sword = VanillaItems::get("iron_sword");
         // Une pioche : un cran en minant, deux en frappant ; une épée, l'inverse
-        assert_eq!((pickaxe.wear(Usage::Mine), pickaxe.wear(Usage::Strike)), (1, 2));
+        assert_eq!(
+            (pickaxe.wear(Usage::Mine), pickaxe.wear(Usage::Strike)),
+            (1, 2)
+        );
         assert_eq!((sword.wear(Usage::Mine), sword.wear(Usage::Strike)), (2, 1));
         // 59 utilisations pour une pioche en bois, puis elle casse
         let mut stack = ItemStack::new(1, 1, 0);
@@ -64,7 +67,38 @@ mod tests {
         assert!(stack.is_empty());
         // Un objet ordinaire ne s'use pas
         let mut bread = ItemStack::new(2, 3, 0);
-        assert!(!apply_wear(&mut bread, VanillaItems::get("bread").as_ref(), Usage::Strike));
+        assert!(!apply_wear(
+            &mut bread,
+            VanillaItems::get("bread").as_ref(),
+            Usage::Strike
+        ));
         assert_eq!((bread.count, bread.damage), (3, 0));
+    }
+}
+
+#[cfg(test)]
+mod unbreakable_tests {
+    use super::*;
+    use crate::item::VanillaItems;
+
+    #[test]
+    fn an_unbreakable_item_never_wears() {
+        let pickaxe = VanillaItems::get("wooden_pickaxe");
+        let mut stack = ItemStack::new(1, 1, 0);
+        stack.label = crate::item::label::with_unbreakable(0, true);
+        for _ in 0..200 {
+            assert!(!apply_wear(&mut stack, pickaxe.as_ref(), Usage::Mine));
+        }
+        assert_eq!(stack.damage, 0);
+        // (la marque reste quand une autre donnée change, et ne se voit pas)
+        let dyed = crate::item::label::with_color(stack.label, 0xff0000);
+        assert!(crate::item::label::unbreakable(dyed));
+        assert!(
+            crate::item::label::shown_lore(&crate::item::label::get(dyed).unwrap().1).is_empty()
+        );
+        // De nouveau cassable : il s'use
+        stack.label = crate::item::label::with_unbreakable(stack.label, false);
+        apply_wear(&mut stack, pickaxe.as_ref(), Usage::Mine);
+        assert_eq!(stack.damage, 1);
     }
 }

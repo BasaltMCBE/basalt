@@ -17,7 +17,8 @@ type Stmt = *mut c_void;
 struct Lib {
     open_v2: unsafe extern "C" fn(*const c_char, *mut Db, c_int, *const c_char) -> c_int,
     close: unsafe extern "C" fn(Db) -> c_int,
-    prepare_v2: unsafe extern "C" fn(Db, *const c_char, c_int, *mut Stmt, *mut *const c_char) -> c_int,
+    prepare_v2:
+        unsafe extern "C" fn(Db, *const c_char, c_int, *mut Stmt, *mut *const c_char) -> c_int,
     bind_null: unsafe extern "C" fn(Stmt, c_int) -> c_int,
     bind_int64: unsafe extern "C" fn(Stmt, c_int, i64) -> c_int,
     bind_double: unsafe extern "C" fn(Stmt, c_int, f64) -> c_int,
@@ -44,7 +45,13 @@ unsafe impl Send for Lib {}
 unsafe impl Sync for Lib {}
 
 #[cfg(unix)]
-const NAMES: &[&str] = &["libsqlite3.so.0\0", "libsqlite3.so\0", "libsqlite3.dylib\0", "/usr/lib/libsqlite3.dylib\0", "libsqlite3.0.dylib\0"];
+const NAMES: &[&str] = &[
+    "libsqlite3.so.0\0",
+    "libsqlite3.so\0",
+    "libsqlite3.dylib\0",
+    "/usr/lib/libsqlite3.dylib\0",
+    "libsqlite3.0.dylib\0",
+];
 #[cfg(windows)]
 const NAMES: &[&str] = &["sqlite3.dll\0", "winsqlite3.dll\0"];
 
@@ -66,7 +73,7 @@ fn lib() -> Option<&'static Lib> {
                 if p.is_null() {
                     return None;
                 }
-                std::mem::transmute(p)
+                std::mem::transmute::<*mut std::ffi::c_void, _>(p)
             }};
         }
         Some(Lib {
@@ -119,9 +126,18 @@ pub fn open(path: &str) -> Result<usize, String> {
     unsafe {
         let mut db: Db = std::ptr::null_mut();
         // (lecture et écriture, création, accès protégé entre fils)
-        let code = (lib.open_v2)(file.as_ptr(), &mut db, 0x2 | 0x4 | 0x10000, std::ptr::null());
+        let code = (lib.open_v2)(
+            file.as_ptr(),
+            &mut db,
+            0x2 | 0x4 | 0x10000,
+            std::ptr::null(),
+        );
         if code != 0 {
-            let why = if db.is_null() { "mémoire insuffisante".to_string() } else { message(lib, db) };
+            let why = if db.is_null() {
+                "mémoire insuffisante".to_string()
+            } else {
+                message(lib, db)
+            };
             if !db.is_null() {
                 (lib.close)(db);
             }
@@ -131,7 +147,12 @@ pub fn open(path: &str) -> Result<usize, String> {
         // Une base de plugin reste dans son fichier : pas d'autre base attachée
         (lib.limit)(db, 7, 0);
         let handle = db as usize;
-        let _ = run(handle, format!("PRAGMA max_page_count = {MAX_PAGES}").as_bytes(), &[], true);
+        let _ = run(
+            handle,
+            format!("PRAGMA max_page_count = {MAX_PAGES}").as_bytes(),
+            &[],
+            true,
+        );
         Ok(handle)
     }
 }
@@ -165,7 +186,11 @@ fn first_word(sql: &[u8]) -> String {
             break;
         }
     }
-    sql[i..].iter().take_while(|b| b.is_ascii_alphabetic()).map(|b| b.to_ascii_lowercase() as char).collect()
+    sql[i..]
+        .iter()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .map(|b| b.to_ascii_lowercase() as char)
+        .collect()
 }
 
 /// Exécute une instruction et rend sa réponse : `R`, lignes changées et dernier identifiant
@@ -195,7 +220,14 @@ pub fn run(handle: usize, sql: &[u8], params: &[u8], internal: bool) -> Result<V
     unsafe {
         let mut stmt: Stmt = std::ptr::null_mut();
         let mut tail: *const c_char = std::ptr::null();
-        if (lib.prepare_v2)(db, sql.as_ptr() as *const c_char, sql.len() as c_int, &mut stmt, &mut tail) != 0 {
+        if (lib.prepare_v2)(
+            db,
+            sql.as_ptr() as *const c_char,
+            sql.len() as c_int,
+            &mut stmt,
+            &mut tail,
+        ) != 0
+        {
             return Err(message(lib, db));
         }
         if stmt.is_null() {
@@ -223,11 +255,19 @@ pub fn run(handle: usize, sql: &[u8], params: &[u8], internal: bool) -> Result<V
                 b'n' => (lib.bind_null)(stmt, rank),
                 b'i' if at + 8 <= params.len() => {
                     at += 8;
-                    (lib.bind_int64)(stmt, rank, i64::from_le_bytes(params[at - 8..at].try_into().unwrap()))
+                    (lib.bind_int64)(
+                        stmt,
+                        rank,
+                        i64::from_le_bytes(params[at - 8..at].try_into().unwrap()),
+                    )
                 }
                 b'd' if at + 8 <= params.len() => {
                     at += 8;
-                    (lib.bind_double)(stmt, rank, f64::from_le_bytes(params[at - 8..at].try_into().unwrap()))
+                    (lib.bind_double)(
+                        stmt,
+                        rank,
+                        f64::from_le_bytes(params[at - 8..at].try_into().unwrap()),
+                    )
                 }
                 b's' if at + 4 <= params.len() => {
                     let len = u32::from_le_bytes(params[at..at + 4].try_into().unwrap()) as usize;
@@ -237,7 +277,13 @@ pub fn run(handle: usize, sql: &[u8], params: &[u8], internal: bool) -> Result<V
                     }
                     at += len;
                     // (-1 : SQLite garde sa propre copie du texte)
-                    (lib.bind_text)(stmt, rank, params[at - len..].as_ptr() as *const c_char, len as c_int, -1)
+                    (lib.bind_text)(
+                        stmt,
+                        rank,
+                        params[at - len..].as_ptr() as *const c_char,
+                        len as c_int,
+                        -1,
+                    )
                 }
                 _ => return done(stmt, "valeurs mal formées".into()),
             };
@@ -246,7 +292,10 @@ pub fn run(handle: usize, sql: &[u8], params: &[u8], internal: bool) -> Result<V
             }
         }
         if rank != wanted {
-            return done(stmt, format!("l'instruction attend {wanted} valeur(s), {rank} donnée(s)"));
+            return done(
+                stmt,
+                format!("l'instruction attend {wanted} valeur(s), {rank} donnée(s)"),
+            );
         }
         let columns = (lib.column_count)(stmt).max(0);
         let mut out = vec![b'R'];
@@ -254,7 +303,11 @@ pub fn run(handle: usize, sql: &[u8], params: &[u8], internal: bool) -> Result<V
         out.extend_from_slice(&(columns as u32).to_le_bytes());
         for c in 0..columns {
             let p = (lib.column_name)(stmt, c);
-            let name = if p.is_null() { &b""[..] } else { std::ffi::CStr::from_ptr(p).to_bytes() };
+            let name = if p.is_null() {
+                &b""[..]
+            } else {
+                std::ffi::CStr::from_ptr(p).to_bytes()
+            };
             out.extend_from_slice(&(name.len() as u32).to_le_bytes());
             out.extend_from_slice(name);
         }
@@ -322,7 +375,13 @@ mod tests {
         let file = std::env::temp_dir().join(format!("basalt-sqlite-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let db = open(&file.to_string_lossy()).unwrap();
-        run(db, b"CREATE TABLE t (nom TEXT, points INTEGER, taux REAL)", &[], false).unwrap();
+        run(
+            db,
+            b"CREATE TABLE t (nom TEXT, points INTEGER, taux REAL)",
+            &[],
+            false,
+        )
+        .unwrap();
         let mut params = vec![b's'];
         params.extend_from_slice(&5u32.to_le_bytes());
         params.extend_from_slice(b"Steve");
@@ -330,11 +389,18 @@ mod tests {
         params.extend_from_slice(&42i64.to_le_bytes());
         params.push(b'n');
         let reply = run(db, b"INSERT INTO t VALUES (?, ?, ?)", &params, false).unwrap();
-        assert_eq!((reply[0], i64::from_le_bytes(reply[1..9].try_into().unwrap()), i64::from_le_bytes(reply[9..17].try_into().unwrap())), (b'R', 1, 1));
+        assert_eq!(
+            (
+                reply[0],
+                i64::from_le_bytes(reply[1..9].try_into().unwrap()),
+                i64::from_le_bytes(reply[9..17].try_into().unwrap())
+            ),
+            (b'R', 1, 1)
+        );
         let reply = run(db, b"SELECT nom, points, taux FROM t", &[], false).unwrap();
         assert!(reply.windows(5).any(|w| w == b"Steve") && reply.ends_with(b"n"));
         // Refus : mauvais nombre de valeurs, deux instructions, sortie du fichier, limite de taille
-        assert!(run(db, b"INSERT INTO t VALUES (?, ?, ?)", &[b'n'], false).is_err());
+        assert!(run(db, b"INSERT INTO t VALUES (?, ?, ?)", b"n", false).is_err());
         assert!(run(db, b"SELECT 1; DROP TABLE t", &[], false).is_err());
         assert!(run(db, b"SELECT 1; -- fin\n", &[], false).is_ok());
         assert!(run(db, b"ATTACH DATABASE '/tmp/autre.db' AS autre", &[], false).is_err());

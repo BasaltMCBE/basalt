@@ -41,7 +41,11 @@ pub trait Inventory {
         if slot >= self.size() || (!item.is_empty() && !self.accepts(slot, &item)) {
             return false;
         }
-        self.slots_mut()[slot] = if item.count == 0 { ItemStack::EMPTY } else { item };
+        self.slots_mut()[slot] = if item.count == 0 {
+            ItemStack::EMPTY
+        } else {
+            item
+        };
         true
     }
 
@@ -58,7 +62,12 @@ pub trait Inventory {
 
     /// Emplacements occupés : (numéro, objet).
     fn contents(&self) -> Vec<(usize, ItemStack)> {
-        self.slots().iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| (i, *s)).collect()
+        self.slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(i, s)| (i, *s))
+            .collect()
     }
 
     /// Première case vide.
@@ -73,7 +82,11 @@ pub trait Inventory {
 
     /// Nombre total d'exemplaires d'un objet.
     fn count(&self, id: i16) -> u32 {
-        self.slots().iter().filter(|s| !s.is_empty() && s.id == id).map(|s| s.count as u32).sum()
+        self.slots()
+            .iter()
+            .filter(|s| !s.is_empty() && s.id == id)
+            .map(|s| s.count as u32)
+            .sum()
     }
 
     /// Au moins `count` objets de ce type ?
@@ -90,7 +103,12 @@ pub trait Inventory {
 
     /// Idem pour un objet avec sa variante et son usure (`kind` : seuls ces champs et le type
     /// comptent). Un outil usé ne rejoint que les piles de même usure — donc aucune.
-    fn add_kind(&mut self, kind: ItemStack, mut count: u32, next_net_id: &mut dyn FnMut() -> i32) -> u32 {
+    fn add_kind(
+        &mut self,
+        kind: ItemStack,
+        mut count: u32,
+        next_net_id: &mut dyn FnMut() -> i32,
+    ) -> u32 {
         let id = kind.id;
         let max = self.max_stack().min(crate::item::max_stack_of(id));
         for i in 0..self.size() {
@@ -109,9 +127,20 @@ pub trait Inventory {
             if count == 0 {
                 return 0;
             }
-            let fresh = ItemStack { id, count: count.min(max as u32) as u8, net_id: 0, meta: kind.meta, damage: kind.damage, ench: kind.ench, label: kind.label };
+            let fresh = ItemStack {
+                id,
+                count: count.min(max as u32) as u8,
+                net_id: 0,
+                meta: kind.meta,
+                damage: kind.damage,
+                ench: kind.ench,
+                label: kind.label,
+            };
             if self.slots()[i].is_empty() && self.accepts(i, &fresh) {
-                self.slots_mut()[i] = ItemStack { net_id: next_net_id(), ..fresh };
+                self.slots_mut()[i] = ItemStack {
+                    net_id: next_net_id(),
+                    ..fresh
+                };
                 count -= fresh.count as u32;
             }
         }

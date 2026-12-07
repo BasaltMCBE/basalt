@@ -23,6 +23,8 @@ use super::templates::{pick as pick_plan, Layout, Rules, Templates};
 use super::vanilla::{Vanilla, B};
 use super::{MAX_Y, MIN_Y};
 
+mod handmade;
+
 /// Ce que contient un coffre de structure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loot {
@@ -43,6 +45,243 @@ pub enum Loot {
     WoodlandMansion,
     /// Coffres des forteresses du Nether
     NetherFortress,
+    /// Vestiges de bastion : logements (et coffres ordinaires), pont, écuries, trésor
+    BastionOther,
+    BastionBridge,
+    BastionHoglinStable,
+    BastionTreasure,
+    /// Forts : l'autel d'un couloir, la réserve d'un carrefour, la bibliothèque
+    StrongholdCorridor,
+    StrongholdCrossing,
+    StrongholdLibrary,
+    /// Coffres des cités et des navires de l'End
+    EndCity,
+    /// Trésor enfoui sous une plage (le cœur de la mer toujours)
+    BuriedTreasure,
+    /// Coffres des donjons
+    Dungeon,
+    /// Sable et gravier suspects, au pinceau : un seul objet tiré (pyramide du désert, puits
+    /// du désert, ruines océaniques froides et chaudes, ruines de piste communes et rares)
+    ArchaeologyDesertPyramid,
+    ArchaeologyDesertWell,
+    ArchaeologyOceanRuinCold,
+    ArchaeologyOceanRuinWarm,
+    ArchaeologyTrailCommon,
+    ArchaeologyTrailRare,
+    /// Coffres-forts des chambres des épreuves (ouverts d'une clé), et sinistres (clé sinistre)
+    TrialVault,
+    TrialVaultOminous,
+    /// Table de butin d'un plugin (`server.lootTables.register`), par son numéro (voir
+    /// `plugin_loot::intern`)
+    Plugin(u16),
+}
+
+impl Loot {
+    /// Toutes les sortes de butin, avec le nom que voient les plugins (`LootGenerateEvent`).
+    pub const ALL: [(Loot, &'static str); 34] = [
+        (Loot::Village, "village"),
+        (Loot::DesertPyramid, "desert_pyramid"),
+        (Loot::JungleTemple, "jungle_temple"),
+        (Loot::Mineshaft, "mineshaft"),
+        (Loot::PillagerOutpost, "pillager_outpost"),
+        (Loot::AncientCity, "ancient_city"),
+        (Loot::TrialCorridor, "trial_corridor"),
+        (Loot::TrialSupply, "trial_supply"),
+        (Loot::ShipwreckSupply, "shipwreck_supply"),
+        (Loot::ShipwreckTreasure, "shipwreck_treasure"),
+        (Loot::ShipwreckMap, "shipwreck_map"),
+        (Loot::OceanRuin, "ocean_ruin"),
+        (Loot::Igloo, "igloo"),
+        (Loot::RuinedPortal, "ruined_portal"),
+        (Loot::WoodlandMansion, "woodland_mansion"),
+        (Loot::NetherFortress, "nether_fortress"),
+        (Loot::BastionOther, "bastion_other"),
+        (Loot::BastionBridge, "bastion_bridge"),
+        (Loot::BastionHoglinStable, "bastion_hoglin_stable"),
+        (Loot::BastionTreasure, "bastion_treasure"),
+        (Loot::StrongholdCorridor, "stronghold_corridor"),
+        (Loot::StrongholdCrossing, "stronghold_crossing"),
+        (Loot::StrongholdLibrary, "stronghold_library"),
+        (Loot::EndCity, "end_city"),
+        (Loot::BuriedTreasure, "buried_treasure"),
+        (Loot::Dungeon, "dungeon"),
+        (Loot::ArchaeologyDesertPyramid, "archaeology_desert_pyramid"),
+        (Loot::ArchaeologyDesertWell, "archaeology_desert_well"),
+        (
+            Loot::ArchaeologyOceanRuinCold,
+            "archaeology_ocean_ruin_cold",
+        ),
+        (
+            Loot::ArchaeologyOceanRuinWarm,
+            "archaeology_ocean_ruin_warm",
+        ),
+        (
+            Loot::ArchaeologyTrailCommon,
+            "archaeology_trail_ruins_common",
+        ),
+        (Loot::ArchaeologyTrailRare, "archaeology_trail_ruins_rare"),
+        (Loot::TrialVault, "trial_vault"),
+        (Loot::TrialVaultOminous, "trial_vault_ominous"),
+    ];
+
+    /// Le nom de ce butin (« desert_pyramid »).
+    pub fn name(self) -> &'static str {
+        if let Loot::Plugin(i) = self {
+            return plugin_loot::name_of(i);
+        }
+        Self::ALL
+            .iter()
+            .find(|(l, _)| *l == self)
+            .map(|(_, n)| *n)
+            .unwrap_or("?")
+    }
+
+    /// Le butin d'après son nom (« desert_pyramid », ou « monplugin:tresor » pour une table
+    /// de plugin).
+    pub fn from_name(name: &str) -> Option<Loot> {
+        let short = name.trim_start_matches("minecraft:").to_ascii_lowercase();
+        if let Some(l) = Self::ALL.iter().find(|(_, n)| *n == short).map(|(l, _)| *l) {
+            return Some(l);
+        }
+        // (une table de plugin porte l'espace de noms de son plugin)
+        if name.contains(':') && !name.starts_with("minecraft:") {
+            return plugin_loot::intern(name).map(Loot::Plugin);
+        }
+        None
+    }
+}
+
+/// Tables de butin des plugins (`server.lootTables`) : elles s'ajoutent aux tables du jeu ou
+/// en prennent la place (même nom). Partagées par tout le processus ; `reload` les vide.
+pub mod plugin_loot {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Une ligne : objet (nom complet), quantité de `min` à `max`, poids, variante.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Entry {
+        pub item: String,
+        pub min: u8,
+        pub max: u8,
+        pub weight: u32,
+        pub meta: u16,
+    }
+
+    /// Une table : nombre de tirages (de… à…), lignes.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Table {
+        pub rolls: (u32, u32),
+        pub entries: Vec<Entry>,
+    }
+
+    /// Tables au plus, et noms retenus au plus.
+    pub const MAX_TABLES: usize = 1024;
+    const MAX_NAMES: usize = 4096;
+
+    static TABLES: Mutex<Option<HashMap<String, Arc<Table>>>> = Mutex::new(None);
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    fn key(name: &str) -> String {
+        name.trim_start_matches("minecraft:").to_ascii_lowercase()
+    }
+
+    /// Numéro d'un nom de table de plugin (le même pour toute la vie du processus).
+    pub fn intern(name: &str) -> Option<u16> {
+        let name = key(name);
+        let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = names.iter().position(|n| *n == name) {
+            return Some(i as u16);
+        }
+        if names.len() >= MAX_NAMES {
+            return None;
+        }
+        names.push(Box::leak(name.into_boxed_str()));
+        Some((names.len() - 1) as u16)
+    }
+
+    pub fn name_of(i: u16) -> &'static str {
+        NAMES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(i as usize)
+            .copied()
+            .unwrap_or("?")
+    }
+
+    /// Enregistre (ou remplace) une table. Faux s'il y en a déjà trop.
+    pub fn register(name: &str, table: Table) -> bool {
+        let mut all = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        let all = all.get_or_insert_with(HashMap::new);
+        let name = key(name);
+        if all.len() >= MAX_TABLES && !all.contains_key(&name) {
+            return false;
+        }
+        all.insert(name, Arc::new(table));
+        true
+    }
+
+    pub fn remove(name: &str) {
+        if let Some(all) = TABLES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            all.remove(&key(name));
+        }
+    }
+
+    pub fn clear_all() {
+        *TABLES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn get(name: &str) -> Option<Arc<Table>> {
+        TABLES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .get(&key(name))
+            .cloned()
+    }
+
+    /// Tire une table comme celles du jeu : (case 0 à 26, objet, nombre, variante). Le même
+    /// tirage pour une graine et une position données.
+    pub fn roll(t: &Table, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, String, u8, u16)> {
+        let mut rng = super::Rng::new(super::mix(
+            seed ^ (pos.1 as u64).wrapping_mul(0x9e37),
+            pos.0 as i64,
+            pos.2 as i64,
+            4243,
+        ));
+        let total: u32 = t.entries.iter().map(|e| e.weight).sum();
+        if total == 0 {
+            return Vec::new();
+        }
+        let (lo, hi) = (t.rolls.0.min(t.rolls.1), t.rolls.0.max(t.rolls.1).min(27));
+        let rolls = lo.min(27) + rng.below(hi - lo.min(hi) + 1);
+        let mut used = [false; 27];
+        let mut out = Vec::new();
+        for _ in 0..rolls {
+            let mut pick = rng.below(total);
+            let Some(e) = t.entries.iter().find(|e| {
+                if pick < e.weight {
+                    true
+                } else {
+                    pick -= e.weight;
+                    false
+                }
+            }) else {
+                continue;
+            };
+            let (a, b) = (e.min.min(e.max), e.min.max(e.max));
+            let count = a + rng.below((b - a) as u32 + 1) as u8;
+            if count == 0 {
+                continue;
+            }
+            let mut slot = rng.below(27) as usize;
+            while used[slot] {
+                slot = (slot + 1) % 27;
+            }
+            used[slot] = true;
+            out.push((slot, e.item.clone(), count, e.meta));
+        }
+        out
+    }
 }
 
 /// Une structure calculée : ses blocs et ses coffres, rangés par chunk.
@@ -60,41 +299,86 @@ pub struct Plan {
     no_trees: Vec<(i32, i32, i32, i32)>,
     /// Pièces rigides dont le relief épouse la base
     pads: Vec<super::vanilla::Pad>,
+    /// Générateurs de monstres (x local, y, z local, créature)
+    spawners: HashMap<(i32, i32), Vec<(u8, i16, u8, &'static str)>>,
+    /// Habitants posés une fois pour toutes (grands gardiens, sorcière, illageois…)
+    mobs: HashMap<(i32, i32), Vec<((i32, i32, i32), &'static str)>>,
+    /// Endroits où naissent les créatures propres à la structure (gardiens, sorcières,
+    /// pillards), et lesquelles
+    spawns: Vec<((i32, i32, i32), &'static str)>,
 }
 
 impl Plan {
+    /// Générateurs de monstres de la structure dans ce chunk.
+    pub fn spawners_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8, &'static str)] {
+        self.spawners
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
     /// Pièces dont le terrain doit épouser la base.
     pub fn pads(&self) -> &[super::vanilla::Pad] {
         &self.pads
     }
     /// Blocs de la structure qui tombent dans ce chunk : (x, y, z locaux, état).
     pub fn blocks_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8, u32)] {
-        self.blocks.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+        self.blocks
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Vrai si un arbre dont le pied est en (x, z) gênerait la structure.
     pub fn blocks_tree(&self, x: i32, z: i32) -> bool {
-        self.no_trees.iter().any(|&(x0, z0, x1, z1)| x >= x0 && x <= x1 && z >= z0 && z <= z1)
+        self.no_trees
+            .iter()
+            .any(|&(x0, z0, x1, z1)| x >= x0 && x <= x1 && z >= z0 && z <= z1)
     }
 
     /// Cloches de la structure dans ce chunk.
     pub fn bells_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8)] {
-        self.bells.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+        self.bells
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Lits de la structure dans ce chunk, avec leur couleur.
     pub fn beds_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8, u8)] {
-        self.beds.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+        self.beds
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Colonnes de ce chunk où les arbres sont abattus au-dessus d'une hauteur.
     pub fn clear_in(&self, cx: i32, cz: i32) -> &[(u8, u8, i16)] {
-        self.clear.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+        self.clear
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Coffres de la structure dans ce chunk, avec leur table de butin.
     pub fn chests_in(&self, cx: i32, cz: i32) -> &[(u8, i16, u8, Loot)] {
-        self.chests.get(&(cx, cz)).map(|v| v.as_slice()).unwrap_or(&[])
+        self.chests
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Habitants de la structure posés dans ce chunk.
+    pub fn mobs_in(&self, cx: i32, cz: i32) -> &[((i32, i32, i32), &'static str)] {
+        self.mobs
+            .get(&(cx, cz))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Endroits où naissent les créatures propres à la structure.
+    pub fn spawns(&self) -> &[((i32, i32, i32), &'static str)] {
+        &self.spawns
     }
 
     /// Plan vide : rien à construire ici (biome ou terrain refusé).
@@ -122,10 +406,24 @@ enum Kind {
     /// Squelette fossile enfoui (désert, marais) : un chunk sur 64, comme les mines
     Fossil,
     Mansion,
+    /// Fort : en anneaux autour du centre du monde, comme dans le jeu (voir `strongholds`)
+    Stronghold,
+    /// Monument océanique : océans profonds
+    Monument,
+    /// Cabane de sorcière : marais
+    SwampHut,
+    /// Trésor enfoui : un chunk de plage sur cent
+    BuriedTreasure,
+    /// Puits du désert : un chunk de désert sur mille
+    DesertWell,
+    /// Donjon : une salle sous terre, un chunk sur huit
+    Dungeon,
 }
 
 /// Structures placées sur une grille : (sorte, espacement, séparation, sel, portée en chunks).
-const GRID: [(Kind, i32, i32, u64, i32); 12] = [
+const GRID: [(Kind, i32, i32, u64, i32); 14] = [
+    (Kind::Monument, 32, 5, 10_387_313, 4),
+    (Kind::SwampHut, 32, 8, 14_357_620, 1),
     (Kind::Village, 34, 8, 10_387_312, 6),
     (Kind::DesertPyramid, 32, 8, 14_357_617, 2),
     (Kind::JungleTemple, 32, 8, 14_357_619, 2),
@@ -147,10 +445,15 @@ pub struct PlanCache {
     /// demandé de nouveau repasse dans les récents ; les autres sont oubliés au tri suivant.
     /// (Auparavant tout était vidé d'un coup : les grandes structures proches, comme une
     /// cité antique, étaient alors recalculées en boucle.)
-    plans: Mutex<(HashMap<(Kind, i32, i32), Arc<Plan>>, HashMap<(Kind, i32, i32), Arc<Plan>>)>,
+    plans: Mutex<(
+        HashMap<(Kind, i32, i32), Arc<Plan>>,
+        HashMap<(Kind, i32, i32), Arc<Plan>>,
+    )>,
     /// Vrai dès qu'un chunk a été généré avec les plans officiels (sans eux, les épaves,
     /// ruines océaniques, igloos et portails en ruine n'existent pas : `/locate` le sait)
     official: std::sync::atomic::AtomicBool,
+    /// Les forts du monde (chunks), calculés une fois
+    strongholds: std::sync::OnceLock<Vec<(i32, i32)>>,
 }
 
 const CACHE_PLANS: usize = 2048;
@@ -160,14 +463,19 @@ const CACHE_PLANS: usize = 2048;
 fn grid_start(seed: u64, rx: i32, rz: i32, spacing: i32, separation: i32, salt: u64) -> (i32, i32) {
     let mut r = Rng::new(mix(seed, rx as i64, rz as i64, salt));
     let range = (spacing - separation) as u32;
-    (rx * spacing + r.below(range) as i32, rz * spacing + r.below(range) as i32)
+    (
+        rx * spacing + r.below(range) as i32,
+        rz * spacing + r.below(range) as i32,
+    )
 }
 
 /// Les structures dont un morceau tombe dans ce chunk.
 pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Vec<Arc<Plan>> {
     let seed = v.seed();
     if p.templates.is_some() {
-        cache.official.store(true, std::sync::atomic::Ordering::Relaxed);
+        cache
+            .official
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let mut starts: Vec<(Kind, i32, i32)> = Vec::new();
     for (kind, spacing, separation, salt, reach) in GRID {
@@ -181,13 +489,32 @@ pub fn near(v: &Vanilla, p: &Palette, cache: &PlanCache, cx: i32, cz: i32) -> Ve
             }
         }
     }
+    for &(sx, sz) in strongholds(v, cache) {
+        if (sx - cx).abs() <= STRONGHOLD_REACH && (sz - cz).abs() <= STRONGHOLD_REACH {
+            starts.push((Kind::Stronghold, sx, sz));
+        }
+    }
+    // Trésors, puits et donjons : chacun tient dans son chunk
+    for (kind, salt, odds) in [
+        (Kind::BuriedTreasure, 77_003, 100),
+        (Kind::DesertWell, 77_004, 1000),
+        (Kind::Dungeon, 77_005, 8),
+    ] {
+        if mix(seed, cx as i64, cz as i64, salt).is_multiple_of(odds) {
+            starts.push((kind, cx, cz));
+        }
+    }
     for dx in -5..=5 {
         for dz in -5..=5 {
             if mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_001) % 1000 < 4 {
                 starts.push((Kind::Mineshaft, cx + dx, cz + dz));
             }
             // Fossiles : petits, un chunk de portée suffit
-            if dx.abs() <= 1 && dz.abs() <= 1 && p.templates.is_some() && mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_002) % 64 == 0 {
+            if dx.abs() <= 1
+                && dz.abs() <= 1
+                && p.templates.is_some()
+                && mix(seed, (cx + dx) as i64, (cz + dz) as i64, 77_002).is_multiple_of(64)
+            {
                 starts.push((Kind::Fossil, cx + dx, cz + dz));
             }
         }
@@ -232,6 +559,7 @@ fn build(v: &Vanilla, p: &Palette, (kind, sx, sz): (Kind, i32, i32)) -> Plan {
     // ruines de piste assemblés comme dans le jeu
     if let Some(t) = p.templates.clone() {
         if official(&mut b, &t, &mut rng, kind, sx, sz) {
+            outpost_spawns(&mut b, kind, x, z);
             return b.finish();
         }
     }
@@ -273,10 +601,125 @@ fn build(v: &Vanilla, p: &Palette, (kind, sx, sz): (Kind, i32, i32)) -> Plan {
                 ancient_city(&mut b, &mut rng, x, z);
             }
         }
+        Kind::Stronghold => {
+            if let Some((x, y, z)) = placed(v, kind, sx, sz) {
+                stronghold(&mut b, &mut rng, x, y, z);
+            }
+        }
         // Sans les plans du jeu, pas de version faite à la main
-        Kind::Shipwreck | Kind::OceanRuin | Kind::Igloo | Kind::RuinedPortal | Kind::Fossil | Kind::Mansion => {}
+        // Sans les plans du jeu : les versions faites à la main
+        Kind::Shipwreck => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::shipwreck(&mut b, &mut rng, at);
+            }
+        }
+        Kind::OceanRuin => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::ocean_ruin(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Igloo => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::igloo(&mut b, &mut rng, at);
+            }
+        }
+        Kind::RuinedPortal => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::ruined_portal(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Fossil => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::fossil(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Mansion => {
+            if let Some(at) = placed(v, kind, sx, sz) {
+                handmade::mansion(&mut b, &mut rng, at);
+            }
+        }
+        Kind::Monument => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::monument(&mut b, &mut rng, x, z);
+            }
+        }
+        Kind::SwampHut => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::swamp_hut(&mut b, &mut rng, x, z);
+            }
+        }
+        Kind::BuriedTreasure => {
+            if let Some((tx, _, tz)) = placed(v, kind, sx, sz) {
+                handmade::buried_treasure(&mut b, tx, tz);
+            }
+        }
+        Kind::DesertWell => {
+            if placed(v, kind, sx, sz).is_some() {
+                handmade::desert_well(&mut b, x, z);
+            }
+        }
+        Kind::Dungeon => {
+            if let Some((dx, dy, dz)) = placed(v, kind, sx, sz) {
+                handmade::dungeon(&mut b, &mut rng, dx, dy, dz);
+            }
+        }
     }
+    outpost_spawns(&mut b, kind, x, z);
     b.finish()
+}
+
+/// Les pillards naissent autour de leur avant-poste (sur le sol, à moins de 20 blocs).
+fn outpost_spawns(b: &mut Builder, kind: Kind, x: i32, z: i32) {
+    if kind != Kind::PillagerOutpost || b.blocks.is_empty() {
+        return;
+    }
+    for i in 0..12 {
+        let angle = i as f64 * std::f64::consts::TAU / 12.0;
+        let r = if i % 2 == 0 { 9.0 } else { 16.0 };
+        let (px, pz) = (
+            x + (angle.cos() * r).round() as i32,
+            z + (angle.sin() * r).round() as i32,
+        );
+        let top = b.top(px, pz);
+        b.spawns.push(((px, top + 1, pz), "minecraft:pillager"));
+    }
+}
+
+/// Habitants des structures posés dans ce chunk (le serveur les fait apparaître quand un
+/// joueur découvre le chunk).
+pub fn mobs(
+    v: &Vanilla,
+    p: &Palette,
+    cache: &PlanCache,
+    cx: i32,
+    cz: i32,
+) -> Vec<((i32, i32, i32), &'static str)> {
+    near(v, p, cache, cx, cz)
+        .iter()
+        .flat_map(|plan| plan.mobs_in(cx, cz).to_vec())
+        .collect()
+}
+
+/// Un endroit où faire naître une créature propre à une structure proche de (x, z) — gardien
+/// d'un monument, sorcière d'une cabane, pillard d'un avant-poste — et laquelle (`pick`
+/// choisit l'endroit). Seulement dans les structures déjà calculées : rien n'est bâti pour
+/// répondre.
+pub fn spawn_near(
+    cache: &PlanCache,
+    x: i32,
+    z: i32,
+    pick: u32,
+) -> Option<((i32, i32, i32), &'static str)> {
+    let plans = cache.plans.lock().ok()?;
+    let close: Vec<((i32, i32, i32), &'static str)> = plans
+        .0
+        .values()
+        .chain(plans.1.values())
+        .flat_map(|p| p.spawns.iter())
+        .filter(|(s, _)| (s.0 - x).abs() <= 48 && (s.2 - z).abs() <= 48)
+        .copied()
+        .collect();
+    (!close.is_empty()).then(|| close[pick as usize % close.len()])
 }
 
 // --- Manoir des bois --------------------------------------------------------------------
@@ -382,7 +825,10 @@ impl MGrid {
         }
     }
     fn edges_to(&self, x: i32, y: i32, v: i32) -> bool {
-        self.get(x - 1, y) == v || self.get(x + 1, y) == v || self.get(x, y + 1) == v || self.get(x, y - 1) == v
+        self.get(x - 1, y) == v
+            || self.get(x + 1, y) == v
+            || self.get(x, y + 1) == v
+            || self.get(x, y - 1) == v
     }
 }
 
@@ -416,7 +862,16 @@ impl MansionGrid {
         corridor(&mut base, rng, ex - 2, ey - 1, M4::W, 3);
         corridor(&mut base, rng, ex - 2, ey + 2, M4::W, 3);
         while clean_edges(&mut base) {}
-        let mut g = MansionGrid { base, third: MGrid::new(M_BLOCKED), rooms: [MGrid::new(M_CLEAR), MGrid::new(M_CLEAR), MGrid::new(M_CLEAR)], entrance: (ex, ey) };
+        let mut g = MansionGrid {
+            base,
+            third: MGrid::new(M_BLOCKED),
+            rooms: [
+                MGrid::new(M_CLEAR),
+                MGrid::new(M_CLEAR),
+                MGrid::new(M_CLEAR),
+            ],
+            entrance: (ex, ey),
+        };
         let base = g.base.clone();
         identify_rooms(&base, &mut g.rooms[0], rng);
         identify_rooms(&base, &mut g.rooms[1], rng);
@@ -532,12 +987,18 @@ fn clean_edges(g: &mut MGrid) -> bool {
             if g.get(x, y) != M_CLEAR {
                 continue;
             }
-            let k = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(dx, dy)| is_house(g, x + dx, y + dy)).count();
+            let k = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .filter(|(dx, dy)| is_house(g, x + dx, y + dy))
+                .count();
             if k >= 3 {
                 g.set(x, y, M_ROOM);
                 changed = true;
             } else if k == 2 {
-                let l = [(1, 1), (-1, 1), (1, -1), (-1, -1)].iter().filter(|(dx, dy)| is_house(g, x + dx, y + dy)).count();
+                let l = [(1, 1), (-1, 1), (1, -1), (-1, -1)]
+                    .iter()
+                    .filter(|(dx, dy)| is_house(g, x + dx, y + dy))
+                    .count();
                 if l <= 1 {
                     g.set(x, y, M_ROOM);
                     changed = true;
@@ -660,22 +1121,39 @@ impl Placer<'_> {
         self.add_m(name, pos, rot, 0);
     }
     fn add_m(&mut self, name: &str, pos: (i32, i32, i32), rot: u8, mirror: u8) {
-        self.pieces.push(MPiece { name: name.to_string(), pos, rot: rot & 3, mirror });
+        self.pieces.push(MPiece {
+            name: name.to_string(),
+            pos,
+            rot: rot & 3,
+            mirror,
+        });
     }
 
     fn create(&mut self, pos: (i32, i32, i32), rot: u8, grid: &MansionGrid) {
-        let mut a = Walk { pos, rot, wall: "wall_flat" };
+        let mut a = Walk {
+            pos,
+            rot,
+            wall: "wall_flat",
+        };
         // Entrée
         let w = M4::W.turn(rot);
         self.add("entrance", rel(a.pos, w, 9), rot);
         a.pos = rel(a.pos, M4::S.turn(rot), 16);
-        let mut b = Walk { pos: (a.pos.0, a.pos.1 + 8, a.pos.2), rot, wall: "wall_window" };
+        let mut b = Walk {
+            pos: (a.pos.0, a.pos.1 + 8, a.pos.2),
+            rot,
+            wall: "wall_window",
+        };
         self.start = (grid.entrance.0 + 1, grid.entrance.1 + 1);
         let (i, j) = (grid.entrance.0 + 1, grid.entrance.1);
         let (sx, sy) = self.start;
         self.outer_walls(&mut a, &grid.base, M4::S, sx, sy, i, j);
         self.outer_walls(&mut b, &grid.base, M4::S, sx, sy, i, j);
-        let mut c = Walk { pos: (a.pos.0, a.pos.1 + 19, a.pos.2), rot, wall: "wall_window" };
+        let mut c = Walk {
+            pos: (a.pos.0, a.pos.1 + 19, a.pos.2),
+            rot,
+            wall: "wall_window",
+        };
         'third: for k in 0..11 {
             for l in (0..11).rev() {
                 if is_house(&grid.third, l, k) {
@@ -687,37 +1165,73 @@ impl Placer<'_> {
                 }
             }
         }
-        self.roof((pos.0, pos.1 + 16, pos.2), rot, &grid.base, Some(&grid.third));
+        self.roof(
+            (pos.0, pos.1 + 16, pos.2),
+            rot,
+            &grid.base,
+            Some(&grid.third),
+        );
         self.roof((pos.0, pos.1 + 27, pos.2), rot, &grid.third, None);
         for floor in 0..3usize {
-            let base = (pos.0, pos.1 + 8 * floor as i32 + if floor == 2 { 3 } else { 0 }, pos.2);
+            let base = (
+                pos.0,
+                pos.1 + 8 * floor as i32 + if floor == 2 { 3 } else { 0 },
+                pos.2,
+            );
             let rooms = &grid.rooms[floor];
             let g = if floor == 2 { &grid.third } else { &grid.base };
-            let (south, west) = if floor == 0 { ("carpet_south_1", "carpet_west_1") } else { ("carpet_south_2", "carpet_west_2") };
+            let (south, west) = if floor == 0 {
+                ("carpet_south_1", "carpet_west_1")
+            } else {
+                ("carpet_south_2", "carpet_west_2")
+            };
             for y in 0..11 {
                 for x in 0..11 {
                     if g.get(x, y) != M_CORRIDOR {
                         continue;
                     }
-                    let p = rel(rel(base, M4::S.turn(rot), 8 + (y - sy) * 8), M4::E.turn(rot), (x - sx) * 8);
+                    let p = rel(
+                        rel(base, M4::S.turn(rot), 8 + (y - sy) * 8),
+                        M4::E.turn(rot),
+                        (x - sx) * 8,
+                    );
                     self.add("corridor_floor", p, rot);
-                    let open = |dx: i32, dy: i32| g.get(x + dx, y + dy) == M_CORRIDOR || rooms.get(x + dx, y + dy) & M_CORRIDOR_FLAG == M_CORRIDOR_FLAG;
+                    let open = |dx: i32, dy: i32| {
+                        g.get(x + dx, y + dy) == M_CORRIDOR
+                            || rooms.get(x + dx, y + dy) & M_CORRIDOR_FLAG == M_CORRIDOR_FLAG
+                    };
                     let up = |p: (i32, i32, i32)| (p.0, p.1 + 1, p.2);
                     if open(0, -1) {
                         self.add("carpet_north", up(rel(p, M4::E.turn(rot), 1)), rot);
                     }
                     if open(1, 0) {
-                        self.add("carpet_east", up(rel(rel(p, M4::S.turn(rot), 1), M4::E.turn(rot), 5)), rot);
+                        self.add(
+                            "carpet_east",
+                            up(rel(rel(p, M4::S.turn(rot), 1), M4::E.turn(rot), 5)),
+                            rot,
+                        );
                     }
                     if open(0, 1) {
-                        self.add(south, rel(rel(p, M4::S.turn(rot), 5), M4::W.turn(rot), 1), rot);
+                        self.add(
+                            south,
+                            rel(rel(p, M4::S.turn(rot), 5), M4::W.turn(rot), 1),
+                            rot,
+                        );
                     }
                     if open(-1, 0) {
-                        self.add(west, rel(rel(p, M4::W.turn(rot), 1), M4::N.turn(rot), 1), rot);
+                        self.add(
+                            west,
+                            rel(rel(p, M4::W.turn(rot), 1), M4::N.turn(rot), 1),
+                            rot,
+                        );
                     }
                 }
             }
-            let (wall, door) = if floor == 0 { ("indoors_wall_1", "indoors_door_1") } else { ("indoors_wall_2", "indoors_door_2") };
+            let (wall, door) = if floor == 0 {
+                ("indoors_wall_1", "indoors_door_1")
+            } else {
+                ("indoors_wall_2", "indoors_door_2")
+            };
             for y in 0..11 {
                 for x in 0..11 {
                     let mut stairs_top = floor == 2 && g.get(x, y) == M_START;
@@ -744,7 +1258,11 @@ impl Placer<'_> {
                     } else {
                         None
                     };
-                    let p3 = rel(rel(base, M4::S.turn(rot), 8 + (y - sy) * 8), M4::E.turn(rot), -1 + (x - sx) * 8);
+                    let p3 = rel(
+                        rel(base, M4::S.turn(rot), 8 + (y - sy) * 8),
+                        M4::E.turn(rot),
+                        -1 + (x - sx) * 8,
+                    );
                     let pick = |d: M4| if front == Some(d) { door } else { wall };
                     if is_house(g, x - 1, y) && !grid.is_room_id(x - 1, y, floor, id) {
                         self.add(pick(M4::W), p3, rot);
@@ -753,10 +1271,18 @@ impl Placer<'_> {
                         self.add(pick(M4::E), rel(p3, M4::E.turn(rot), 8), rot);
                     }
                     if is_house(g, x, y + 1) && !grid.is_room_id(x, y + 1, floor, id) {
-                        self.add(pick(M4::S), rel(rel(p3, M4::S.turn(rot), 7), M4::E.turn(rot), 7), rot + 1);
+                        self.add(
+                            pick(M4::S),
+                            rel(rel(p3, M4::S.turn(rot), 7), M4::E.turn(rot), 7),
+                            rot + 1,
+                        );
                     }
                     if g.get(x, y - 1) == M_CORRIDOR && !stairs_top {
-                        self.add(pick(M4::N), rel(rel(p3, M4::N.turn(rot), 1), M4::E.turn(rot), 7), rot + 1);
+                        self.add(
+                            pick(M4::N),
+                            rel(rel(p3, M4::N.turn(rot), 1), M4::E.turn(rot), 7),
+                            rot + 1,
+                        );
                     }
                     if kind == M_1X1 {
                         self.room_1x1(p3, rot, front, floor);
@@ -790,7 +1316,16 @@ impl Placer<'_> {
         }
     }
 
-    fn outer_walls(&mut self, w: &mut Walk, g: &MGrid, mut d: M4, sx: i32, sy: i32, ex: i32, ey: i32) {
+    fn outer_walls(
+        &mut self,
+        w: &mut Walk,
+        g: &MGrid,
+        mut d: M4,
+        sx: i32,
+        sy: i32,
+        ex: i32,
+        ey: i32,
+    ) {
         let (mut i, mut j) = (sx, sy);
         let d1 = d;
         loop {
@@ -842,7 +1377,12 @@ impl Placer<'_> {
 
     fn roof(&mut self, pos: (i32, i32, i32), rot: u8, g: &MGrid, upper: Option<&MGrid>) {
         let (sx, sy) = self.start;
-        let (s, e, w, n) = (M4::S.turn(rot), M4::E.turn(rot), M4::W.turn(rot), M4::N.turn(rot));
+        let (s, e, w, n) = (
+            M4::S.turn(rot),
+            M4::E.turn(rot),
+            M4::W.turn(rot),
+            M4::N.turn(rot),
+        );
         let cell = |x: i32, y: i32| rel(rel(pos, s, 8 + (y - sy) * 8), e, (x - sx) * 8);
         for y in 0..11 {
             for x in 0..11 {
@@ -942,7 +1482,11 @@ impl Placer<'_> {
 
     fn room_1x1(&mut self, pos: (i32, i32, i32), rot: u8, front: Option<M4>, floor: usize) {
         let mut r1 = 0u8;
-        let mut name = if floor == 0 { format!("1x1_a{}", self.rng.below(5) + 1) } else { format!("1x1_b{}", self.rng.below(5) + 1) };
+        let mut name = if floor == 0 {
+            format!("1x1_a{}", self.rng.below(5) + 1)
+        } else {
+            format!("1x1_b{}", self.rng.below(5) + 1)
+        };
         match front {
             Some(M4::E) => {}
             Some(M4::N) => r1 = 3,
@@ -967,8 +1511,21 @@ impl Placer<'_> {
         self.add(&name, (pos.0 + zx, pos.1, pos.2 + zz), r1 + rot);
     }
 
-    fn room_1x2(&mut self, pos: (i32, i32, i32), rot: u8, front: M4, side: M4, floor: usize, stairs: bool) {
-        let (e, s, w, n) = (M4::E.turn(rot), M4::S.turn(rot), M4::W.turn(rot), M4::N.turn(rot));
+    fn room_1x2(
+        &mut self,
+        pos: (i32, i32, i32),
+        rot: u8,
+        front: M4,
+        side: M4,
+        floor: usize,
+        stairs: bool,
+    ) {
+        let (e, s, w, n) = (
+            M4::E.turn(rot),
+            M4::S.turn(rot),
+            M4::W.turn(rot),
+            M4::N.turn(rot),
+        );
         let side_name = |rng: &mut Rng| -> String {
             if floor == 0 {
                 format!("1x2_a{}", rng.below(9) + 1)
@@ -1100,7 +1657,11 @@ impl Placer<'_> {
             _ => {}
         }
         let p = rel(rel(pos, E.turn(rot), i), S.turn(rot), j);
-        let name = if floor == 0 { format!("2x2_a{}", self.rng.below(4) + 1) } else { format!("2x2_b{}", self.rng.below(5) + 1) };
+        let name = if floor == 0 {
+            format!("2x2_a{}", self.rng.below(4) + 1)
+        } else {
+            format!("2x2_b{}", self.rng.below(5) + 1)
+        };
         self.add_m(&name, p, r1, mirror);
     }
 }
@@ -1112,7 +1673,11 @@ fn mansion(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32
     }
     let rot = rng.below(4) as u8;
     let grid = MansionGrid::new(rng);
-    let mut placer = Placer { rng, start: (0, 0), pieces: Vec::new() };
+    let mut placer = Placer {
+        rng,
+        start: (0, 0),
+        pieces: Vec::new(),
+    };
     placer.create((x, y, z), rot, &grid);
     let pieces = std::mem::take(&mut placer.pieces);
     let air = b.p.air;
@@ -1121,7 +1686,9 @@ fn mansion(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32
     for piece in &pieces {
         // « indoors_wall_1 » s'appelle « indoors_wall » dans les fichiers
         let path = format!("mansion/{}", piece.name);
-        let Some(tpl) = t.get(&path).or_else(|| t.get(path.trim_end_matches("_1"))) else { continue };
+        let Some(tpl) = t.get(&path).or_else(|| t.get(path.trim_end_matches("_1"))) else {
+            continue;
+        };
         // Position d'un point du plan : miroir, puis rotation autour du coin du plan (le jeu)
         let place = |(lx, ly, lz): (i32, i32, i32)| {
             let (mut px, mut pz) = (lx, lz);
@@ -1159,7 +1726,15 @@ fn mansion(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32
                     _ => D::S,
                 };
                 let at = place(local);
-                b.chest(at, if dir.is_empty() { facing } else { facing.turn(piece.rot) }, Loot::WoodlandMansion);
+                b.chest(
+                    at,
+                    if dir.is_empty() {
+                        facing
+                    } else {
+                        facing.turn(piece.rot)
+                    },
+                    Loot::WoodlandMansion,
+                );
             }
         }
     }
@@ -1175,7 +1750,8 @@ fn mansion(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32
         }
     }
     if min.0 <= max.0 {
-        b.no_trees.push((min.0 - 3, min.1 - 3, max.0 + 3, max.1 + 3));
+        b.no_trees
+            .push((min.0 - 3, min.1 - 3, max.0 + 3, max.1 + 3));
         for cx in min.0..=max.0 {
             for cz in min.1..=max.1 {
                 b.clear.push((cx, cz, y));
@@ -1193,7 +1769,9 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
     let (x, z) = (sx * 16 + 8, sz * 16 + 8);
     match kind {
         Kind::Village => {
-            let Some(style) = Style::for_biome(b.biome(x, z)) else { return true };
+            let Some(style) = Style::for_biome(b.biome(x, z)) else {
+                return true;
+            };
             let theme = match style.theme {
                 Theme::Plains => "plains",
                 Theme::Desert => "desert",
@@ -1205,21 +1783,29 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
             if b.top(x, z) <= SEA_LEVEL {
                 return true;
             }
-            let Some(start) = pick_plan(&t.pool(&format!("village/{}/town_centers", theme)), rng) else { return false };
+            let Some(start) = pick_plan(&t.pool(&format!("village/{}/town_centers", theme)), rng)
+            else {
+                return false;
+            };
             let rot = rng.below(4) as u8;
             let y = ground(b, x, z);
             let terminators = format!("village/{}/terminators", theme);
             let rules = Rules {
                 depth: 6,
                 reach: 80,
-                follows_ground: &|pool| pool.ends_with("/streets") || pool.ends_with("/terminators"),
+                follows_ground: &|pool| {
+                    pool.ends_with("/streets") || pool.ends_with("/terminators")
+                },
                 fallback: &|pool| pool.ends_with("/streets").then(|| terminators.clone()),
                 empty_chance: &|pool| {
                     if pool.ends_with("/houses") {
                         0.15
                     } else if pool.ends_with("/decor") {
                         0.7
-                    } else if pool.ends_with("/streets") || pool.ends_with("/town_centers") || pool.ends_with("/well_bottoms") {
+                    } else if pool.ends_with("/streets")
+                        || pool.ends_with("/town_centers")
+                        || pool.ends_with("/well_bottoms")
+                    {
                         0.0
                     } else {
                         // Animaux, chats, villageois, arbres : pas de blocs à poser
@@ -1228,65 +1814,207 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
                 },
                 max_drop: Some((4, 6)),
             };
-            let layout = t.assemble(start, rot, (x, z), y, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)));
-            let under = if style.theme == Theme::Desert { "sandstone" } else { "dirt" };
-            place_layout(b, rng, &layout, Placing { under: Some(under), air: true, planks: Some(style.planks), clear_trees: true, archaeology: false, carve: false, integrity: 1.0, markers: no_markers, slopes: true });
+            let layout = t.assemble(start, rot, (x, z), y, &rules, rng, &mut |x, z| {
+                (ground(b, x, z), b.top(x, z))
+            });
+            let under = if style.theme == Theme::Desert {
+                "sandstone"
+            } else {
+                "dirt"
+            };
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: Some(under),
+                    air: true,
+                    planks: Some(style.planks),
+                    clear_trees: true,
+                    archaeology: false,
+                    carve: false,
+                    integrity: 1.0,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::PillagerOutpost => {
-            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else { return true };
-            let tower = if rng.below(4) == 0 { "pillageroutpost/watchtower_overgrown" } else { "pillageroutpost/watchtower" };
-            let Some(tower) = t.get(tower) else { return false };
-            let rules = Rules { depth: 0, reach: 40, follows_ground: &|_| false, fallback: &|_| None, empty_chance: &|_| 1.0, max_drop: None };
-            let mut layout = t.assemble(tower, rng.below(4) as u8, (x, z), y - 1, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)));
+            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
+            let tower = if rng.below(4) == 0 {
+                "pillageroutpost/watchtower_overgrown"
+            } else {
+                "pillageroutpost/watchtower"
+            };
+            let Some(tower) = t.get(tower) else {
+                return false;
+            };
+            let rules = Rules {
+                depth: 0,
+                reach: 40,
+                follows_ground: &|_| false,
+                fallback: &|_| None,
+                empty_chance: &|_| 1.0,
+                max_drop: None,
+            };
+            let mut layout = t.assemble(
+                tower,
+                rng.below(4) as u8,
+                (x, z),
+                y - 1,
+                &rules,
+                rng,
+                &mut |x, z| (ground(b, x, z), b.top(x, z)),
+            );
             // Tentes, cages, rondins et cibles autour de la tour, posés sur le sol
             let features = t.pool("pillager_outpost/features");
             for _ in 0..(3 + rng.below(3)) {
-                let Some(f) = pick_plan(&features, rng) else { break };
+                let Some(f) = pick_plan(&features, rng) else {
+                    break;
+                };
                 let angle = rng.unit() * std::f64::consts::TAU;
                 let dist = 13.0 + rng.unit() * 8.0;
-                let (fx, fz) = (x + (angle.cos() * dist) as i32, z + (angle.sin() * dist) as i32);
+                let (fx, fz) = (
+                    x + (angle.cos() * dist) as i32,
+                    z + (angle.sin() * dist) as i32,
+                );
                 let fy = ground(b, fx, fz) + 1;
-                let piece = t.assemble(f, rng.below(4) as u8, (fx, fz), fy, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)));
-                if piece.pieces.iter().all(|p| layout.pieces.iter().all(|q| !overlap(&p.bbox, &q.bbox))) {
+                let piece = t.assemble(
+                    f,
+                    rng.below(4) as u8,
+                    (fx, fz),
+                    fy,
+                    &rules,
+                    rng,
+                    &mut |x, z| (ground(b, x, z), b.top(x, z)),
+                );
+                if piece
+                    .pieces
+                    .iter()
+                    .all(|p| layout.pieces.iter().all(|q| !overlap(&p.bbox, &q.bbox)))
+                {
                     layout.pieces.extend(piece.pieces);
                 }
             }
-            place_layout(b, rng, &layout, Placing { under: Some("dirt"), air: true, planks: None, clear_trees: true, archaeology: false, carve: false, integrity: 1.0, markers: no_markers, slopes: true });
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: Some("dirt"),
+                    air: true,
+                    planks: None,
+                    clear_trees: true,
+                    archaeology: false,
+                    carve: false,
+                    integrity: 1.0,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::AncientCity => {
             if placed(b.v, kind, sx, sz).is_none() {
                 return true;
             }
-            let Some(start) = pick_plan(&t.pool("ancient_city/city_center"), rng) else { return false };
+            let Some(start) = pick_plan(&t.pool("ancient_city/city_center"), rng) else {
+                return false;
+            };
             let rot = rng.below(4) as u8;
             // Le point d'ancrage du centre est à y = -27, comme dans le jeu
             let anchor = start.anchor_y("minecraft:city_anchor").unwrap_or(24);
-            let rules = Rules { depth: 7, reach: 116, follows_ground: &|_| false, fallback: &|_| None, empty_chance: &|_| 0.0, max_drop: None };
-            let layout = t.assemble(start, rot, (x, z), -27 - anchor, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)));
-            place_layout(b, rng, &layout, Placing { under: None, air: true, planks: None, clear_trees: false, archaeology: false, carve: true, integrity: 1.0, markers: no_markers, slopes: true });
+            let rules = Rules {
+                depth: 7,
+                reach: 116,
+                follows_ground: &|_| false,
+                fallback: &|_| None,
+                empty_chance: &|_| 0.0,
+                max_drop: None,
+            };
+            let layout = t.assemble(
+                start,
+                rot,
+                (x, z),
+                -27 - anchor,
+                &rules,
+                rng,
+                &mut |x, z| (ground(b, x, z), b.top(x, z)),
+            );
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: true,
+                    planks: None,
+                    clear_trees: false,
+                    archaeology: false,
+                    carve: true,
+                    integrity: 1.0,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::TrailRuins => {
             if placed(b.v, kind, sx, sz).is_none() {
                 return true;
             }
-            let Some(start) = pick_plan(&t.pool("trail_ruins/tower"), rng) else { return false };
+            let Some(start) = pick_plan(&t.pool("trail_ruins/tower"), rng) else {
+                return false;
+            };
             let rot = rng.below(4) as u8;
             // Enfouies : le bas de la tour est 15 blocs sous la surface
             let y = ground(b, x, z) - 15;
-            let rules = Rules { depth: 7, reach: 80, follows_ground: &|_| false, fallback: &|_| None, empty_chance: &|_| 0.0, max_drop: None };
-            let layout = t.assemble(start, rot, (x, z), y, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)));
-            place_layout(b, rng, &layout, Placing { under: None, air: false, planks: None, clear_trees: false, archaeology: true, carve: false, integrity: 1.0, markers: no_markers, slopes: true });
+            let rules = Rules {
+                depth: 7,
+                reach: 80,
+                follows_ground: &|_| false,
+                fallback: &|_| None,
+                empty_chance: &|_| 0.0,
+                max_drop: None,
+            };
+            let layout = t.assemble(start, rot, (x, z), y, &rules, rng, &mut |x, z| {
+                (ground(b, x, z), b.top(x, z))
+            });
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: false,
+                    planks: None,
+                    clear_trees: false,
+                    archaeology: true,
+                    carve: false,
+                    integrity: 1.0,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::Shipwreck => {
-            let Some((x, _, z)) = placed(b.v, kind, sx, sz) else { return true };
+            let Some((x, _, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
             let beached = matches!(b.biome(x, z), B::Beach | B::SnowyBeach);
             // Échouée : jamais à l'envers
-            let list: Vec<_> = t.pool("shipwreck").into_iter().filter(|p| !beached || !p.path.contains("upsidedown")).collect();
-            let Some(ship) = pick_plan(&list, rng) else { return false };
+            let list: Vec<_> = t
+                .pool("shipwreck")
+                .into_iter()
+                .filter(|p| !beached || !p.path.contains("upsidedown"))
+                .collect();
+            let Some(ship) = pick_plan(&list, rng) else {
+                return false;
+            };
             let rot = rng.below(4) as u8;
             let (sx_, _, sz_) = ship.size();
             let (w, d) = if rot & 1 == 1 { (sz_, sx_) } else { (sx_, sz_) };
@@ -1299,17 +2027,39 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
                 }
             }
             let y = if beached {
-                floors.iter().min().copied().unwrap_or(SEA_LEVEL) + 1 - ship.size().1 / 2 - rng.below(3) as i32
+                floors.iter().min().copied().unwrap_or(SEA_LEVEL) + 1
+                    - ship.size().1 / 2
+                    - rng.below(3) as i32
             } else {
                 floors.iter().sum::<i32>() / floors.len() as i32 + 1
             };
             let layout = single(t, ship, rot, (x, z), y, rng, b);
-            place_layout(b, rng, &layout, Placing { under: None, air: false, planks: None, clear_trees: false, archaeology: false, carve: false, integrity: 1.0, markers: shipwreck_markers, slopes: true });
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: false,
+                    planks: None,
+                    clear_trees: false,
+                    archaeology: false,
+                    carve: false,
+                    integrity: 1.0,
+                    markers: shipwreck_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::OceanRuin => {
-            let Some((x, _, z)) = placed(b.v, kind, sx, sz) else { return true };
-            let warm = matches!(b.biome(x, z), B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean);
+            let Some((x, _, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
+            let warm = matches!(
+                b.biome(x, z),
+                B::WarmOcean | B::LukewarmOcean | B::DeepLukewarmOcean
+            );
             let all = t.pool("ruin");
             let name = |p: &str| p.rsplit('/').next().unwrap_or("").to_string();
             let of = |big: bool| -> Vec<_> {
@@ -1322,53 +2072,149 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
                     .collect()
             };
             let big = rng.below(10) < 3;
-            let Some(main) = pick_plan(&of(big), rng) else { return false };
-            let mut layout = single(t, main, rng.below(4) as u8, (x, z), ruin_floor(b, x, z), rng, b);
+            let Some(main) = pick_plan(&of(big), rng) else {
+                return false;
+            };
+            let mut layout = single(
+                t,
+                main,
+                rng.below(4) as u8,
+                (x, z),
+                ruin_floor(b, x, z),
+                rng,
+                b,
+            );
             let integrity = if big { 0.9 } else { 0.8 };
             // Autour d'une grande ruine, souvent quelques petites (un hameau englouti)
             if big && rng.below(10) < 9 {
                 let small = of(false);
                 for _ in 0..(4 + rng.below(5)) {
-                    let Some(r) = pick_plan(&small, rng) else { break };
+                    let Some(r) = pick_plan(&small, rng) else {
+                        break;
+                    };
                     let angle = rng.unit() * std::f64::consts::TAU;
                     let dist = 14.0 + rng.unit() * 14.0;
-                    let (rx, rz) = (x + (angle.cos() * dist) as i32, z + (angle.sin() * dist) as i32);
-                    let piece = single(t, r, rng.below(4) as u8, (rx, rz), ruin_floor(b, rx, rz), rng, b);
-                    if piece.pieces.iter().all(|p| layout.pieces.iter().all(|q| !overlap(&p.bbox, &q.bbox))) {
+                    let (rx, rz) = (
+                        x + (angle.cos() * dist) as i32,
+                        z + (angle.sin() * dist) as i32,
+                    );
+                    let piece = single(
+                        t,
+                        r,
+                        rng.below(4) as u8,
+                        (rx, rz),
+                        ruin_floor(b, rx, rz),
+                        rng,
+                        b,
+                    );
+                    if piece
+                        .pieces
+                        .iter()
+                        .all(|p| layout.pieces.iter().all(|q| !overlap(&p.bbox, &q.bbox)))
+                    {
                         layout.pieces.extend(piece.pieces);
                     }
                 }
             }
-            place_layout(b, rng, &layout, Placing { under: None, air: false, planks: None, clear_trees: false, archaeology: true, carve: false, integrity, markers: ruin_markers, slopes: true });
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: false,
+                    planks: None,
+                    clear_trees: false,
+                    archaeology: true,
+                    carve: false,
+                    integrity,
+                    markers: ruin_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         Kind::Igloo => {
-            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else { return true };
+            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
             igloo(b, t, rng, x, y - 1, z)
         }
         Kind::RuinedPortal => {
-            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else { return true };
+            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
             let all = t.pool("ruined_portal");
             let giant = rng.below(20) == 0;
-            let list: Vec<_> = all.iter().filter(|p| p.path.contains("giant") == giant).cloned().collect();
-            let Some(portal) = pick_plan(&list, rng) else { return false };
+            let list: Vec<_> = all
+                .iter()
+                .filter(|p| p.path.contains("giant") == giant)
+                .cloned()
+                .collect();
+            let Some(portal) = pick_plan(&list, rng) else {
+                return false;
+            };
             // Souvent un peu enfoui
             let y = y - rng.below(3) as i32;
             let layout = single(t, portal, rng.below(4) as u8, (x, z), y, rng, b);
             ruined_portal_ground(b, rng, &layout);
-            place_layout(b, rng, &layout, Placing { under: None, air: false, planks: None, clear_trees: true, archaeology: false, carve: false, integrity: 1.0, markers: no_markers, slopes: true });
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: false,
+                    planks: None,
+                    clear_trees: true,
+                    archaeology: false,
+                    carve: false,
+                    integrity: 1.0,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             weather_portal(b, rng, &layout);
             true
         }
         Kind::Mansion => {
-            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else { return true };
+            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
             mansion(b, t, rng, x, y, z)
         }
         Kind::Fossil => {
-            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else { return true };
-            let Some(f) = pick_plan(&t.pool("fossils"), rng) else { return false };
-            let layout = single(t, f, rng.below(4) as u8, (x, z), y - rng.below(6) as i32, rng, b);
-            place_layout(b, rng, &layout, Placing { under: None, air: false, planks: None, clear_trees: false, archaeology: false, carve: false, integrity: 0.9, markers: no_markers, slopes: true });
+            let Some((x, y, z)) = placed(b.v, kind, sx, sz) else {
+                return true;
+            };
+            let Some(f) = pick_plan(&t.pool("fossils"), rng) else {
+                return false;
+            };
+            let layout = single(
+                t,
+                f,
+                rng.below(4) as u8,
+                (x, z),
+                y - rng.below(6) as i32,
+                rng,
+                b,
+            );
+            place_layout(
+                b,
+                rng,
+                &layout,
+                Placing {
+                    under: None,
+                    air: false,
+                    planks: None,
+                    clear_trees: false,
+                    archaeology: false,
+                    carve: false,
+                    integrity: 0.9,
+                    markers: no_markers,
+                    slopes: true,
+                },
+            );
             true
         }
         _ => false,
@@ -1376,14 +2222,35 @@ fn official(b: &mut Builder, t: &Templates, rng: &mut Rng, kind: Kind, sx: i32, 
 }
 
 /// Une pièce seule (sans jigsaw), centrée sur (x, z), le bas à `y`.
-fn single(t: &Templates, piece: std::sync::Arc<super::templates::Template>, rot: u8, (x, z): (i32, i32), y: i32, rng: &mut Rng, b: &mut Builder) -> Layout {
-    let rules = Rules { depth: 0, reach: 64, follows_ground: &|_| false, fallback: &|_| None, empty_chance: &|_| 1.0, max_drop: None };
-    t.assemble(piece, rot, (x, z), y, &rules, rng, &mut |x, z| (ground(b, x, z), b.top(x, z)))
+fn single(
+    t: &Templates,
+    piece: std::sync::Arc<super::templates::Template>,
+    rot: u8,
+    (x, z): (i32, i32),
+    y: i32,
+    rng: &mut Rng,
+    b: &mut Builder,
+) -> Layout {
+    let rules = Rules {
+        depth: 0,
+        reach: 64,
+        follows_ground: &|_| false,
+        fallback: &|_| None,
+        empty_chance: &|_| 1.0,
+        max_drop: None,
+    };
+    t.assemble(piece, rot, (x, z), y, &rules, rng, &mut |x, z| {
+        (ground(b, x, z), b.top(x, z))
+    })
 }
 
 /// Fond de l'océan sous une ruine : le plus bas autour du centre (la ruine s'y enfonce).
 fn ruin_floor(b: &mut Builder, x: i32, z: i32) -> i32 {
-    [(0, 0), (-4, -4), (4, -4), (-4, 4), (4, 4)].iter().map(|(dx, dz)| b.top(x + dx, z + dz)).min().unwrap_or(SEA_LEVEL - 10)
+    [(0, 0), (-4, -4), (4, -4), (-4, 4), (4, 4)]
+        .iter()
+        .map(|(dx, dz)| b.top(x + dx, z + dz))
+        .min()
+        .unwrap_or(SEA_LEVEL - 10)
 }
 
 /// Repères des épaves : le coffre est sous le repère.
@@ -1410,8 +2277,18 @@ fn igloo_markers(m: &str) -> Option<(i32, Loot, bool)> {
 /// tronçons et le laboratoire caché dessous (décalages du jeu).
 fn igloo(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32) -> bool {
     let cellar = rng.below(2) == 0;
-    let top = if cellar { "igloo/igloo_top_trapdoor" } else { "igloo/igloo_top_no_trapdoor" };
-    let (Some(top), Some(ladder), Some(lab)) = (t.get(top), t.get("igloo/igloo_middle"), t.get("igloo/igloo_bottom")) else { return false };
+    let top = if cellar {
+        "igloo/igloo_top_trapdoor"
+    } else {
+        "igloo/igloo_top_no_trapdoor"
+    };
+    let (Some(top), Some(ladder), Some(lab)) = (
+        t.get(top),
+        t.get("igloo/igloo_middle"),
+        t.get("igloo/igloo_bottom"),
+    ) else {
+        return false;
+    };
     let rot = rng.below(4) as u8;
     // (plan, coin dans le repère de la hutte non tournée)
     let mut parts = vec![(top.clone(), (0, 0, 0))];
@@ -1434,21 +2311,51 @@ fn igloo(b: &mut Builder, t: &Templates, rng: &mut Rng, x: i32, y: i32, z: i32) 
     for (tpl, (dx, dy, dz)) in parts {
         let (sx, sy, sz) = tpl.size();
         let corners = [(0, 0), (sx - 1, 0), (0, sz - 1), (sx - 1, sz - 1)].map(turn);
-        let (mx, mz) = (corners.iter().map(|c| c.0).min().unwrap_or(0), corners.iter().map(|c| c.1).min().unwrap_or(0));
+        let (mx, mz) = (
+            corners.iter().map(|c| c.0).min().unwrap_or(0),
+            corners.iter().map(|c| c.1).min().unwrap_or(0),
+        );
         let (rx, rz) = turn((dx, dz));
         let at = (ox + rx + mx, y + dy, oz + rz + mz);
         let (w, d) = if rot & 1 == 1 { (sz, sx) } else { (sx, sz) };
-        let bbox = super::templates::Box3 { min: at, max: (at.0 + w - 1, at.1 + sy - 1, at.2 + d - 1) };
-        layout.pieces.push(super::templates::Piece { template: tpl, rot, at, follows_ground: false, bbox, ground_delta: 1 });
+        let bbox = super::templates::Box3 {
+            min: at,
+            max: (at.0 + w - 1, at.1 + sy - 1, at.2 + d - 1),
+        };
+        layout.pieces.push(super::templates::Piece {
+            template: tpl,
+            rot,
+            at,
+            follows_ground: false,
+            bbox,
+            ground_delta: 1,
+        });
     }
-    place_layout(b, rng, &layout, Placing { under: Some("dirt"), air: true, planks: None, clear_trees: true, archaeology: false, carve: false, integrity: 1.0, markers: igloo_markers, slopes: false });
+    place_layout(
+        b,
+        rng,
+        &layout,
+        Placing {
+            under: Some("dirt"),
+            air: true,
+            planks: None,
+            clear_trees: true,
+            archaeology: false,
+            carve: false,
+            integrity: 1.0,
+            markers: igloo_markers,
+            slopes: false,
+        },
+    );
     true
 }
 
 /// Sol d'un portail en ruine : une plaque de netherrack et de magma autour, qui s'effiloche
 /// vers l'extérieur.
 fn ruined_portal_ground(b: &mut Builder, rng: &mut Rng, layout: &Layout) {
-    let Some(p) = layout.pieces.first() else { return };
+    let Some(p) = layout.pieces.first() else {
+        return;
+    };
     let (netherrack, magma) = (b.id("netherrack"), b.id("magma"));
     let (lo, hi) = (p.bbox.min, p.bbox.max);
     let (cx, cz) = ((lo.0 + hi.0) as f64 / 2.0, (lo.2 + hi.2) as f64 / 2.0);
@@ -1460,7 +2367,14 @@ fn ruined_portal_ground(b: &mut Builder, rng: &mut Rng, layout: &Layout) {
                 continue;
             }
             let g = b.top(x, z);
-            b.put((x, g, z), if rng.below(12) == 0 { magma } else { netherrack });
+            b.put(
+                (x, g, z),
+                if rng.below(12) == 0 {
+                    magma
+                } else {
+                    netherrack
+                },
+            );
         }
     }
 }
@@ -1560,7 +2474,11 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
             let (lo, hi) = (piece.bbox.min, piece.bbox.max);
             // (dernier bloc plein sous la pièce : sa couche du bas si elle est le sol, sinon
             // le bloc du dessous)
-            b.pads.push(super::vanilla::Pad { min: (lo.0, lo.2), max: (hi.0, hi.2), floor: lo.1 + piece.ground_delta - 1 });
+            b.pads.push(super::vanilla::Pad {
+                min: (lo.0, lo.2),
+                max: (hi.0, hi.2),
+                floor: lo.1 + piece.ground_delta - 1,
+            });
         }
         b.tops.clear();
     }
@@ -1568,7 +2486,8 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
         let (ax, ay, az) = piece.at;
         let mut columns: HashMap<(i32, i32), i32> = HashMap::new();
         // Coffres et repères : jamais retirés par l'usure
-        let mut keep: std::collections::HashSet<(i32, i32, i32)> = piece.template.chests(piece.rot).map(|(p, _)| p).collect();
+        let mut keep: std::collections::HashSet<(i32, i32, i32)> =
+            piece.template.chests(piece.rot).map(|(p, _)| p).collect();
         for ((rx, ry, rz), m) in piece.template.markers(piece.rot) {
             if let Some((dy, loot, put_chest)) = (how.markers)(m) {
                 let pos = (ax + rx, ay + ry + dy, az + rz);
@@ -1589,14 +2508,25 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
                 let top = b.top(x, z);
                 let g = top.max(SEA_LEVEL);
                 // Chemin sur l'eau : un pont de planches
-                let s = if top < SEA_LEVEL && (state == path || state == grass || state == dirt) && ry == 0 { planks.unwrap_or(state) } else { state };
+                let s = if top < SEA_LEVEL
+                    && (state == path || state == grass || state == dirt)
+                    && ry == 0
+                {
+                    planks.unwrap_or(state)
+                } else {
+                    state
+                };
                 b.put((x, g + ry, z), s);
                 columns.entry((x, z)).or_insert(g + 1);
                 continue;
             } else {
                 ay + ry
             };
-            if how.integrity < 1.0 && state != air && !keep.contains(&(rx, ry, rz)) && rng.unit() > how.integrity {
+            if how.integrity < 1.0
+                && state != air
+                && !keep.contains(&(rx, ry, rz))
+                && rng.unit() > how.integrity
+            {
                 continue;
             }
             let s = if how.archaeology && state == gravel && rng.below(6) == 0 {
@@ -1631,7 +2561,12 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
             }
             // Pas d'arbre dont le pied est sur la pièce ou tout près (sa couronne la toucherait)
             const M: i32 = 3;
-            b.no_trees.push((piece.bbox.min.0 - M, piece.bbox.min.2 - M, piece.bbox.max.0 + M, piece.bbox.max.2 + M));
+            b.no_trees.push((
+                piece.bbox.min.0 - M,
+                piece.bbox.min.2 - M,
+                piece.bbox.max.0 + M,
+                piece.bbox.max.2 + M,
+            ));
         }
     }
     for &((x, y, z), state, follows) in &layout.finals {
@@ -1641,7 +2576,14 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
         let (y, state) = if follows {
             // Bout de chemin d'une rue posée sur l'eau : en planches aussi
             let top = b.top(x, z);
-            let s = if top < SEA_LEVEL && y == 0 && (state == path || state == grass || state == dirt) { planks.unwrap_or(state) } else { state };
+            let s = if top < SEA_LEVEL
+                && y == 0
+                && (state == path || state == grass || state == dirt)
+            {
+                planks.unwrap_or(state)
+            } else {
+                state
+            };
             (top.max(SEA_LEVEL) + y, s)
         } else {
             (y, state)
@@ -1651,20 +2593,30 @@ fn place_layout(b: &mut Builder, rng: &mut Rng, layout: &Layout, how: Placing) {
     // Terre mise à nu : là où une pièce a creusé le terrain (l'air de son plan), la terre du
     // sous-sol restait apparente en plaques autour des maisons. Elle se couvre d'herbe.
     if how.under.map(|u| u != "sandstone").unwrap_or(false) && how.air {
-        let dug: Vec<(i32, i32, i32)> = b.blocks.iter().filter(|(_, s)| **s == air).map(|(p, _)| *p).collect();
+        let dug: Vec<(i32, i32, i32)> = b
+            .blocks
+            .iter()
+            .filter(|(_, s)| **s == air)
+            .map(|(p, _)| *p)
+            .collect();
         for (x, y, z) in dug {
             if b.blocks.contains_key(&(x, y - 1, z)) {
                 continue;
             }
             let top = b.top(x, z);
-            if top >= SEA_LEVEL && y - 1 < top && y - 1 >= top - 3 {
+            if top >= SEA_LEVEL && y - 1 < top && y > top - 3 {
                 let cover = b.cover(x, z, grass);
                 b.put((x, y - 1, z), cover);
             }
         }
         // … et la terre que les plans posent eux-mêmes à l'air libre (sous un point d'attache,
         // au pied d'un mur) : dans le jeu l'herbe la gagne vite ; ici elle ne pousse pas seule
-        let bare: Vec<(i32, i32, i32)> = b.blocks.iter().filter(|(_, s)| **s == dirt).map(|(p, _)| *p).collect();
+        let bare: Vec<(i32, i32, i32)> = b
+            .blocks
+            .iter()
+            .filter(|(_, s)| **s == dirt)
+            .map(|(p, _)| *p)
+            .collect();
         for (x, y, z) in bare {
             let open = match b.blocks.get(&(x, y + 1, z)) {
                 Some(s) => *s == air,
@@ -1690,23 +2642,52 @@ fn soft_noise(seed: u64, x: i32, y: i32, z: i32) -> f64 {
         t * t * (3.0 - 2.0 * t)
     };
     let (fx, fy, fz) = (f(x), f(y), f(z));
-    let at = |i: i32, j: i32, k: i32| (mix(seed, (gx + i) as i64, (gy + j) as i64 * 1_000_003 + (gz + k) as i64, 4_242) % 1000) as f64 / 1000.0;
+    let at = |i: i32, j: i32, k: i32| {
+        (mix(
+            seed,
+            (gx + i) as i64,
+            (gy + j) as i64 * 1_000_003 + (gz + k) as i64,
+            4_242,
+        ) % 1000) as f64
+            / 1000.0
+    };
     let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    let plane = |j: i32| lerp(lerp(at(0, j, 0), at(1, j, 0), fx), lerp(at(0, j, 1), at(1, j, 1), fx), fz);
+    let plane = |j: i32| {
+        lerp(
+            lerp(at(0, j, 0), at(1, j, 0), fx),
+            lerp(at(0, j, 1), at(1, j, 1), fx),
+            fz,
+        )
+    };
     lerp(plane(0), plane(1), fy)
 }
 
 /// Sculk de la cité antique : des plaques sur les sols (ceux des pièces et celui de la
 /// caverne), avec des capteurs, des hurleurs qui appellent le Warden, et quelques
 /// catalyseurs, comme les plaques de sculk que le jeu ajoute autour des cités.
-fn sculk_patches(b: &mut Builder, rng: &mut Rng, layout: &Layout, mut floors: Vec<(i32, i32, i32)>) {
+fn sculk_patches(
+    b: &mut Builder,
+    rng: &mut Rng,
+    layout: &Layout,
+    mut floors: Vec<(i32, i32, i32)>,
+) {
     let air = b.p.air;
     // Sols des pièces : bloc de roche avec de l'air au-dessus
-    let rock: Vec<u32> = ["deepslate", "cobbled_deepslate", "polished_deepslate", "deepslate_bricks", "deepslate_tiles", "cracked_deepslate_bricks", "cracked_deepslate_tiles", "smooth_basalt", "chiseled_deepslate"]
-        .iter()
-        .filter_map(|n| b.p.named.get(*n).copied())
-        .chain([b.p.deepslate])
-        .collect();
+    let rock: Vec<u32> = [
+        "deepslate",
+        "cobbled_deepslate",
+        "polished_deepslate",
+        "deepslate_bricks",
+        "deepslate_tiles",
+        "cracked_deepslate_bricks",
+        "cracked_deepslate_tiles",
+        "smooth_basalt",
+        "chiseled_deepslate",
+    ]
+    .iter()
+    .filter_map(|n| b.p.named.get(*n).copied())
+    .chain([b.p.deepslate])
+    .collect();
     for (&(x, y, z), s) in &b.blocks {
         if rock.contains(s) && b.blocks.get(&(x, y + 1, z)) == Some(&air) {
             floors.push((x, y, z));
@@ -1718,7 +2699,12 @@ fn sculk_patches(b: &mut Builder, rng: &mut Rng, layout: &Layout, mut floors: Ve
     floors.sort_unstable();
     floors.dedup();
     let floor_set: std::collections::HashSet<(i32, i32, i32)> = floors.iter().copied().collect();
-    let (sculk, sensor, shrieker, catalyst) = (b.id("sculk"), b.id("sculk_sensor"), b.id("sculk_shrieker[can_summon=1]"), b.id("sculk_catalyst"));
+    let (sculk, sensor, shrieker, catalyst) = (
+        b.id("sculk"),
+        b.id("sculk_sensor"),
+        b.id("sculk_shrieker[can_summon=1]"),
+        b.id("sculk_catalyst"),
+    );
     let patches = 12 + layout.pieces.len() as u32 * 2;
     for n in 0..patches {
         let (cx, cy, cz) = floors[rng.below(floors.len() as u32) as usize];
@@ -1769,7 +2755,7 @@ fn loot_of(table: &str) -> Loot {
 
 /// Directions, dans le sens des aiguilles d'une montre.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum D {
+pub(crate) enum D {
     N = 0,
     E = 1,
     S = 2,
@@ -1778,15 +2764,15 @@ enum D {
 
 impl D {
     /// Direction d'après son numéro (0 nord, 1 est, 2 sud, 3 ouest).
-    fn from(n: u8) -> D {
+    pub(crate) fn from(n: u8) -> D {
         [D::N, D::E, D::S, D::W][(n & 3) as usize]
     }
     /// Tourne de quarts de tour dans le sens des aiguilles d'une montre.
-    fn turn(self, quarter: u8) -> D {
+    pub(crate) fn turn(self, quarter: u8) -> D {
         D::from(self as u8 + quarter)
     }
     /// Pas d'un bloc dans cette direction, en (x, z).
-    fn step(self) -> (i32, i32) {
+    pub(crate) fn step(self) -> (i32, i32) {
         match self {
             D::N => (0, -1),
             D::E => (1, 0),
@@ -1795,11 +2781,11 @@ impl D {
         }
     }
     /// Nom utilisé par minecraft:cardinal_direction.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         ["north", "east", "south", "west"][self as usize]
     }
     /// `weirdo_direction` d'un escalier qui monte vers cette direction
-    fn stairs(self) -> u8 {
+    pub(crate) fn stairs(self) -> u8 {
         match self {
             D::E => 0,
             D::W => 1,
@@ -1818,7 +2804,7 @@ impl D {
         }
     }
     /// `facing_direction` (échelle, distributeur) tourné vers cette direction
-    fn facing(self) -> u8 {
+    pub(crate) fn facing(self) -> u8 {
         match self {
             D::N => 2,
             D::S => 3,
@@ -1871,12 +2857,31 @@ struct Builder<'a> {
     pads: Vec<super::vanilla::Pad>,
     /// Barrières posées : reliées à leurs voisines à la fin
     fences: HashMap<(i32, i32, i32), &'static str>,
+    /// Générateurs de monstres
+    spawners: Vec<((i32, i32, i32), &'static str)>,
+    /// Habitants posés une fois pour toutes, et endroits où naissent les créatures propres
+    mobs: Vec<((i32, i32, i32), &'static str)>,
+    spawns: Vec<((i32, i32, i32), &'static str)>,
 }
 
 impl<'a> Builder<'a> {
     /// Nouveau chantier vide.
     fn new(v: &'a Vanilla, p: &'a Palette) -> Builder<'a> {
-        Builder { v, p, blocks: HashMap::new(), chests: Vec::new(), clear: Vec::new(), beds: Vec::new(), no_trees: Vec::new(), tops: HashMap::new(), pads: Vec::new(), fences: HashMap::new() }
+        Builder {
+            v,
+            p,
+            blocks: HashMap::new(),
+            chests: Vec::new(),
+            clear: Vec::new(),
+            beds: Vec::new(),
+            no_trees: Vec::new(),
+            tops: HashMap::new(),
+            pads: Vec::new(),
+            fences: HashMap::new(),
+            spawners: Vec::new(),
+            mobs: Vec::new(),
+            spawns: Vec::new(),
+        }
     }
 
     /// État d'un bloc d'après son nom ; erreur en test si le nom est absent de block_specs().
@@ -1909,6 +2914,13 @@ impl<'a> Builder<'a> {
                 self.fences.remove(&pos);
             }
         }
+    }
+
+    /// Remplit une case d'eau.
+    fn water(&mut self, pos: (i32, i32, i32)) {
+        let w = self.p.water;
+        self.put(pos, w);
+        self.fences.remove(&pos);
     }
 
     /// Vide une case (l'air remplace le terrain).
@@ -1946,20 +2958,28 @@ impl<'a> Builder<'a> {
 
     /// Coffre tourné vers `front`, rempli à la première ouverture.
     fn chest(&mut self, pos: (i32, i32, i32), front: D, loot: Loot) {
-        self.set(pos, &format!("chest[minecraft:cardinal_direction={}]", front.name()));
+        self.set(
+            pos,
+            &format!("chest[minecraft:cardinal_direction={}]", front.name()),
+        );
         self.chests.push((pos, loot));
     }
 
     /// Termine le chantier : relie les barrières puis range les blocs par chunk.
     fn finish(mut self) -> Plan {
         // Chaque barrière se relie aux barrières et aux blocs pleins voisins
-        let fences: Vec<((i32, i32, i32), &'static str)> = self.fences.iter().map(|(p, f)| (*p, *f)).collect();
+        let fences: Vec<((i32, i32, i32), &'static str)> =
+            self.fences.iter().map(|(p, f)| (*p, *f)).collect();
         let air = self.p.air;
         for ((x, y, z), fence) in fences {
             let mut bits = 0u8;
             for (bit, (dx, dz)) in [(1u8, (1, 0)), (2, (0, -1)), (4, (0, 1)), (8, (-1, 0))] {
                 let n = (x + dx, y, z + dz);
-                let solid = self.blocks.get(&n).map(|s| *s != air && !self.p.aquatic.contains(s)).unwrap_or(false);
+                let solid = self
+                    .blocks
+                    .get(&n)
+                    .map(|s| *s != air && !self.p.aquatic.contains(s))
+                    .unwrap_or(false);
                 if self.fences.contains_key(&n) || solid {
                     bits |= bit;
                 }
@@ -1968,24 +2988,68 @@ impl<'a> Builder<'a> {
             self.put((x, y, z), s);
         }
         let mut plan = Plan::default();
-        let bells: std::collections::HashSet<u32> = self.p.named.iter().filter(|(n, _)| n.starts_with("bell[") || n.as_str() == "bell").map(|(_, s)| *s).collect();
+        let bells: std::collections::HashSet<u32> = self
+            .p
+            .named
+            .iter()
+            .filter(|(n, _)| n.starts_with("bell[") || n.as_str() == "bell")
+            .map(|(_, s)| *s)
+            .collect();
         for ((x, y, z), s) in self.blocks {
-            plan.blocks.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, s));
+            plan.blocks.entry((x >> 4, z >> 4)).or_default().push((
+                (x & 15) as u8,
+                y as i16,
+                (z & 15) as u8,
+                s,
+            ));
             if bells.contains(&s) {
-                plan.bells.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8));
+                plan.bells.entry((x >> 4, z >> 4)).or_default().push((
+                    (x & 15) as u8,
+                    y as i16,
+                    (z & 15) as u8,
+                ));
             }
         }
         plan.no_trees = self.no_trees;
         plan.pads = self.pads;
         for ((x, y, z), color) in self.beds {
-            plan.beds.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, color));
+            plan.beds.entry((x >> 4, z >> 4)).or_default().push((
+                (x & 15) as u8,
+                y as i16,
+                (z & 15) as u8,
+                color,
+            ));
         }
         for (x, z, y) in self.clear {
-            plan.clear.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, (z & 15) as u8, y as i16));
+            plan.clear.entry((x >> 4, z >> 4)).or_default().push((
+                (x & 15) as u8,
+                (z & 15) as u8,
+                y as i16,
+            ));
         }
         for ((x, y, z), loot) in self.chests {
-            plan.chests.entry((x >> 4, z >> 4)).or_default().push(((x & 15) as u8, y as i16, (z & 15) as u8, loot));
+            plan.chests.entry((x >> 4, z >> 4)).or_default().push((
+                (x & 15) as u8,
+                y as i16,
+                (z & 15) as u8,
+                loot,
+            ));
         }
+        for ((x, y, z), mob) in self.spawners {
+            plan.spawners.entry((x >> 4, z >> 4)).or_default().push((
+                (x & 15) as u8,
+                y as i16,
+                (z & 15) as u8,
+                mob,
+            ));
+        }
+        for (pos, mob) in self.mobs {
+            plan.mobs
+                .entry((pos.0 >> 4, pos.2 >> 4))
+                .or_default()
+                .push((pos, mob));
+        }
+        plan.spawns = self.spawns;
         plan
     }
 
@@ -2003,9 +3067,21 @@ impl<'a> Builder<'a> {
 // --- Blocs employés ---------------------------------------------------------------------
 
 const WOODS: [&str; 3] = ["oak", "spruce", "acacia"];
-const STAIRS: [&str; 6] = ["oak", "spruce", "acacia", "stone", "sandstone", "mossy_cobblestone"];
+const STAIRS: [&str; 6] = [
+    "oak",
+    "spruce",
+    "acacia",
+    "stone",
+    "sandstone",
+    "mossy_cobblestone",
+];
 const DOORS: [&str; 3] = ["wooden_door", "spruce_door", "acacia_door"];
-const FENCES: [&str; 4] = ["oak_fence", "spruce_fence", "acacia_fence", "dark_oak_fence"];
+const FENCES: [&str; 4] = [
+    "oak_fence",
+    "spruce_fence",
+    "acacia_fence",
+    "dark_oak_fence",
+];
 
 /// Barrière reliée à ses voisines : bits 1 est, 2 nord, 4 sud, 8 ouest.
 fn fence_spec(fence: &str, bits: u8) -> String {
@@ -2019,57 +3095,158 @@ fn fence_spec(fence: &str, bits: u8) -> String {
     )
 }
 const PLAIN: [&str; 42] = [
-    "oak_planks", "spruce_planks", "acacia_planks", "oak_log", "spruce_log", "acacia_log", "stripped_oak_log", "cobblestone", "mossy_cobblestone",
-    "stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks", "sandstone", "cut_sandstone", "chiseled_sandstone",
-    "smooth_sandstone", "orange_terracotta", "blue_terracotta", "white_terracotta", "glass", "crafting_table", "bookshelf", "smithing_table",
-    "cartography_table", "fletching_table", "web", "grass_path", "dirt", "white_wool", "yellow_wool", "white_carpet", "oak_fence", "spruce_fence",
-    "acacia_fence", "dark_oak_fence", "water", "lava", "stone", "tnt", "gravel", "coarse_dirt",
+    "oak_planks",
+    "spruce_planks",
+    "acacia_planks",
+    "oak_log",
+    "spruce_log",
+    "acacia_log",
+    "stripped_oak_log",
+    "cobblestone",
+    "mossy_cobblestone",
+    "stone_bricks",
+    "mossy_stone_bricks",
+    "cracked_stone_bricks",
+    "chiseled_stone_bricks",
+    "sandstone",
+    "cut_sandstone",
+    "chiseled_sandstone",
+    "smooth_sandstone",
+    "orange_terracotta",
+    "blue_terracotta",
+    "white_terracotta",
+    "glass",
+    "crafting_table",
+    "bookshelf",
+    "smithing_table",
+    "cartography_table",
+    "fletching_table",
+    "web",
+    "grass_path",
+    "dirt",
+    "white_wool",
+    "yellow_wool",
+    "white_carpet",
+    "oak_fence",
+    "spruce_fence",
+    "acacia_fence",
+    "dark_oak_fence",
+    "water",
+    "lava",
+    "stone",
+    "tnt",
+    "gravel",
+    "coarse_dirt",
 ];
 
 /// Tous les états de blocs que les structures emploient, sous la forme acceptée par la
 /// palette (`nom[propriété=valeur,…]`).
 pub fn block_specs() -> Vec<String> {
     let mut out: Vec<String> = PLAIN.iter().map(|s| s.to_string()).collect();
+    out.extend(handmade::block_specs());
     // Portails en ruine (plans officiels)
-    out.extend(["obsidian", "crying_obsidian", "netherrack", "magma"].iter().map(|s| s.to_string()));
+    out.extend(
+        ["obsidian", "crying_obsidian", "netherrack", "magma"]
+            .iter()
+            .map(|s| s.to_string()),
+    );
     for m in STAIRS {
         for d in [D::N, D::E, D::S, D::W] {
             for up in 0..2 {
-                out.push(format!("{}_stairs[weirdo_direction={},upside_down_bit={}]", m, d.stairs(), up));
+                out.push(format!(
+                    "{}_stairs[weirdo_direction={},upside_down_bit={}]",
+                    m,
+                    d.stairs(),
+                    up
+                ));
             }
         }
     }
     for door in DOORS {
         for d in [D::N, D::E, D::S, D::W] {
             for upper in 0..2 {
-                out.push(format!("{}[minecraft:cardinal_direction={},upper_block_bit={}]", door, d.door(), upper));
+                out.push(format!(
+                    "{}[minecraft:cardinal_direction={},upper_block_bit={}]",
+                    door,
+                    d.door(),
+                    upper
+                ));
             }
         }
     }
     for d in [D::N, D::E, D::S, D::W] {
         out.push(format!("chest[minecraft:cardinal_direction={}]", d.name()));
-        out.push(format!("furnace[minecraft:cardinal_direction={}]", d.name()));
+        out.push(format!(
+            "furnace[minecraft:cardinal_direction={}]",
+            d.name()
+        ));
         out.push(format!("ladder[facing_direction={}]", d.facing()));
         out.push(format!("dispenser[facing_direction={}]", d.facing()));
     }
     for d in [D::N, D::E, D::S, D::W] {
+        for eye in 0..2 {
+            out.push(format!(
+                "end_portal_frame[minecraft:cardinal_direction={},end_portal_eye_bit={}]",
+                d.name(),
+                eye
+            ));
+        }
+        out.push(format!(
+            "stone_brick_stairs[weirdo_direction={},upside_down_bit=0]",
+            d.stairs()
+        ));
+    }
+    out.extend(
+        ["iron_bars", "mob_spawner", "bookshelf", "web", "lava"]
+            .iter()
+            .map(|s| s.to_string()),
+    );
+    for d in [D::N, D::E, D::S, D::W] {
         out.push(format!("vault[minecraft:cardinal_direction={}]", d.name()));
-        out.push(format!("deepslate_brick_stairs[weirdo_direction={},upside_down_bit=0]", d.stairs()));
+        out.push(format!(
+            "deepslate_brick_stairs[weirdo_direction={},upside_down_bit=0]",
+            d.stairs()
+        ));
     }
     for d in [D::N, D::E, D::S, D::W] {
-        for block in ["blast_furnace", "smoker", "lectern", "stonecutter_block", "anvil"] {
-            out.push(format!("{}[minecraft:cardinal_direction={}]", block, d.name()));
+        for block in [
+            "blast_furnace",
+            "smoker",
+            "lectern",
+            "stonecutter_block",
+            "anvil",
+        ] {
+            out.push(format!(
+                "{}[minecraft:cardinal_direction={}]",
+                block,
+                d.name()
+            ));
         }
         out.push(format!("loom[direction={}]", legacy(d)));
-        out.push(format!("grindstone[attachment=standing,direction={}]", legacy(d)));
+        out.push(format!(
+            "grindstone[attachment=standing,direction={}]",
+            legacy(d)
+        ));
         for attachment in ["standing", "hanging", "side", "multiple"] {
-            out.push(format!("bell[attachment={},direction={}]", attachment, legacy(d)));
+            out.push(format!(
+                "bell[attachment={},direction={}]",
+                attachment,
+                legacy(d)
+            ));
         }
         for head in 0..2 {
-            out.push(format!("bed[direction={},head_piece_bit={}]", legacy(d), head));
+            out.push(format!(
+                "bed[direction={},head_piece_bit={}]",
+                legacy(d),
+                head
+            ));
         }
     }
-    for log in ["stripped_oak_log", "stripped_acacia_log", "stripped_spruce_log"] {
+    for log in [
+        "stripped_oak_log",
+        "stripped_acacia_log",
+        "stripped_spruce_log",
+    ] {
         for axis in ["x", "z"] {
             out.push(format!("{}[pillar_axis={}]", log, axis));
         }
@@ -2090,7 +3267,10 @@ pub fn block_specs() -> Vec<String> {
         out.push(format!("{}_slab[minecraft:vertical_half=bottom]", w));
         out.push(format!("{}_slab[minecraft:vertical_half=top]", w));
     }
-    for conn in ["minecraft:connection_east=1,minecraft:connection_west=1", "minecraft:connection_north=1,minecraft:connection_south=1"] {
+    for conn in [
+        "minecraft:connection_east=1,minecraft:connection_west=1",
+        "minecraft:connection_north=1,minecraft:connection_south=1",
+    ] {
         out.push(format!("glass_pane[{}]", conn));
     }
     out.extend(
@@ -2361,7 +3541,10 @@ impl Job {
     /// Bloc de métier, tourné vers `front` quand il a une orientation.
     fn block(self, front: D) -> String {
         match self {
-            Job::Armorer => format!("blast_furnace[minecraft:cardinal_direction={}]", front.name()),
+            Job::Armorer => format!(
+                "blast_furnace[minecraft:cardinal_direction={}]",
+                front.name()
+            ),
             Job::Butcher => format!("smoker[minecraft:cardinal_direction={}]", front.name()),
             Job::Cartographer => "cartography_table".into(),
             Job::Cleric => "brewing_stand".into(),
@@ -2369,10 +3552,16 @@ impl Job {
             Job::Fletcher => "fletching_table".into(),
             Job::Leatherworker => "cauldron[cauldron_liquid=water,fill_level=6]".into(),
             Job::Librarian => format!("lectern[minecraft:cardinal_direction={}]", front.name()),
-            Job::Mason => format!("stonecutter_block[minecraft:cardinal_direction={}]", front.name()),
+            Job::Mason => format!(
+                "stonecutter_block[minecraft:cardinal_direction={}]",
+                front.name()
+            ),
             Job::Shepherd => format!("loom[direction={}]", legacy(front)),
             Job::Toolsmith => "smithing_table".into(),
-            Job::Weaponsmith => format!("grindstone[attachment=standing,direction={}]", legacy(front)),
+            Job::Weaponsmith => format!(
+                "grindstone[attachment=standing,direction={}]",
+                legacy(front)
+            ),
         }
     }
 }
@@ -2432,7 +3621,17 @@ fn village(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32, style: &Style) {
     }
     let mut taken: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
     // Place centrale (7×7) avec sa cloche
-    meeting_point(b, rng, Frame { x: cx - 3, y: y0, z: cz - 3, rot: 0 }, style);
+    meeting_point(
+        b,
+        rng,
+        Frame {
+            x: cx - 3,
+            y: y0,
+            z: cz - 3,
+            rot: 0,
+        },
+        style,
+    );
     for x in cx - 4..=cx + 4 {
         for z in cz - 4..=cz + 4 {
             taken.insert((x, z));
@@ -2481,7 +3680,11 @@ fn village(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32, style: &Style) {
                 let t = b.top(rx, rz);
                 if t >= SEA_LEVEL {
                     // La rue suit le relief : chemin sur le sol, rien au-dessus
-                    let path = if style.theme == Theme::Taiga && rng.below(6) == 0 { "coarse_dirt" } else { style.path };
+                    let path = if style.theme == Theme::Taiga && rng.below(6) == 0 {
+                        "coarse_dirt"
+                    } else {
+                        style.path
+                    };
                     b.set((rx, t, rz), path);
                     b.air((rx, t + 1, rz));
                     b.air((rx, t + 2, rz));
@@ -2499,7 +3702,16 @@ fn village(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32, style: &Style) {
                     }
                     // Façade tournée vers la rue
                     let towards = if side == 1 { dir.turn(3) } else { dir.turn(1) };
-                    if try_building(b, &mut taken, kind, style, rng, (x + px * side * 2, z + pz * side * 2), towards, y0) {
+                    if try_building(
+                        b,
+                        &mut taken,
+                        kind,
+                        style,
+                        rng,
+                        (x + px * side * 2, z + pz * side * 2),
+                        towards,
+                        y0,
+                    ) {
                         buildings += 1;
                         if let Building::Workshop(_) = kind {
                             job_index += 1;
@@ -2508,15 +3720,38 @@ fn village(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32, style: &Style) {
                 }
                 // Rue secondaire
                 if depth < 2 && rng.below(3) == 0 {
-                    let side = if rng.below(2) == 0 { dir.turn(1) } else { dir.turn(3) };
+                    let side = if rng.below(2) == 0 {
+                        dir.turn(1)
+                    } else {
+                        dir.turn(3)
+                    };
                     let (ox, oz) = side.step();
-                    streets.push((x + ox * 2, z + oz * 2, side, 10 + rng.below(16) as i32, depth + 1));
+                    streets.push((
+                        x + ox * 2,
+                        z + oz * 2,
+                        side,
+                        10 + rng.below(16) as i32,
+                        depth + 1,
+                    ));
                 }
             } else if i % 10 == 5 && rng.below(2) == 0 {
                 let side = if rng.below(2) == 0 { 1 } else { -1 };
                 let towards = if side == 1 { dir.turn(3) } else { dir.turn(1) };
-                let kind = if rng.below(3) == 0 { Building::Decoration } else { Building::Lamp };
-                try_building(b, &mut taken, kind, style, rng, (x + px * side * 2, z + pz * side * 2), towards, y0);
+                let kind = if rng.below(3) == 0 {
+                    Building::Decoration
+                } else {
+                    Building::Lamp
+                };
+                try_building(
+                    b,
+                    &mut taken,
+                    kind,
+                    style,
+                    rng,
+                    (x + px * side * 2, z + pz * side * 2),
+                    towards,
+                    y0,
+                );
             }
         }
     }
@@ -2539,12 +3774,31 @@ fn pick_building(rng: &mut Rng) -> Building {
 /// Pose un bâtiment dont la porte donne sur `door` (la case qui touche la rue), façade
 /// tournée vers `facing`. Faux si la place est prise ou le terrain trop accidenté.
 #[allow(clippy::too_many_arguments)]
-fn try_building(b: &mut Builder, taken: &mut std::collections::HashSet<(i32, i32)>, kind: Building, style: &Style, rng: &mut Rng, door: (i32, i32), facing: D, y0: i32) -> bool {
+fn try_building(
+    b: &mut Builder,
+    taken: &mut std::collections::HashSet<(i32, i32)>,
+    kind: Building,
+    style: &Style,
+    rng: &mut Rng,
+    door: (i32, i32),
+    facing: D,
+    y0: i32,
+) -> bool {
     let (w, d) = kind.size();
     let rot = (facing as u8 + 2) & 3; // la façade locale (sud) tournée vers `facing`
-    let probe = Frame { x: 0, y: 0, z: 0, rot };
+    let probe = Frame {
+        x: 0,
+        y: 0,
+        z: 0,
+        rot,
+    };
     let (ox, _, oz) = probe.at(w / 2, 0, d - 1);
-    let frame0 = Frame { x: door.0 - ox, y: 0, z: door.1 - oz, rot };
+    let frame0 = Frame {
+        x: door.0 - ox,
+        y: 0,
+        z: door.1 - oz,
+        rot,
+    };
     // Emprise (avec une case de marge, sauf côté façade qui donne sur la rue) libre
     let mut cells = Vec::new();
     for lx in -1..=w {
@@ -2556,9 +3810,18 @@ fn try_building(b: &mut Builder, taken: &mut std::collections::HashSet<(i32, i32
             cells.push((x, z));
         }
     }
-    let corners = [frame0.at(0, 0, 0), frame0.at(w - 1, 0, 0), frame0.at(0, 0, d - 1), frame0.at(w - 1, 0, d - 1), frame0.at(w / 2, 0, d / 2)];
+    let corners = [
+        frame0.at(0, 0, 0),
+        frame0.at(w - 1, 0, 0),
+        frame0.at(0, 0, d - 1),
+        frame0.at(w - 1, 0, d - 1),
+        frame0.at(w / 2, 0, d / 2),
+    ];
     let tops: Vec<i32> = corners.iter().map(|(x, _, z)| b.top(*x, *z)).collect();
-    let (lo, hi) = (*tops.iter().min().unwrap_or(&0), *tops.iter().max().unwrap_or(&0));
+    let (lo, hi) = (
+        *tops.iter().min().unwrap_or(&0),
+        *tops.iter().max().unwrap_or(&0),
+    );
     if lo < SEA_LEVEL || hi - lo > 5 || (b.top(door.0, door.1) - y0).abs() > 12 {
         return false;
     }
@@ -2604,7 +3867,10 @@ fn prepare(b: &mut Builder, f: Frame, w: i32, d: i32, height: i32, base: &str) {
 
 /// Cloche posée au sol, tournée vers la façade.
 fn bell(f: &Frame) -> String {
-    format!("bell[attachment=standing,direction={}]", legacy(f.dir(D::S)))
+    format!(
+        "bell[attachment=standing,direction={}]",
+        legacy(f.dir(D::S))
+    )
 }
 
 /// Place centrale (7×7) : la cloche, et un décor propre au biome.
@@ -2623,7 +3889,14 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
             b.set(f.at(3, 2, 3), &bell(&f));
             for (lx, lz) in [(1, 1), (5, 1), (1, 5), (5, 5)] {
                 b.set(f.at(lx, 0, lz), "grass_block");
-                b.set(f.at(lx, 1, lz), if rng.below(2) == 0 { "poppy" } else { "dandelion" });
+                b.set(
+                    f.at(lx, 1, lz),
+                    if rng.below(2) == 0 {
+                        "poppy"
+                    } else {
+                        "dandelion"
+                    },
+                );
             }
             for (lx, lz) in [(0, 3), (6, 3)] {
                 b.set(f.at(lx, 1, lz), "oak_fence");
@@ -2635,12 +3908,18 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
             for lx in 1..=5 {
                 for lz in 1..=5 {
                     let edge = lx == 1 || lx == 5 || lz == 1 || lz == 5;
-                    b.set(f.at(lx, 0, lz), if edge { "cut_sandstone" } else { "water" });
+                    b.set(
+                        f.at(lx, 0, lz),
+                        if edge { "cut_sandstone" } else { "water" },
+                    );
                     if !edge {
                         b.set(f.at(lx, -1, lz), "water");
                         b.set(f.at(lx, -2, lz), "sandstone");
                     } else {
-                        b.set(f.at(lx, 1, lz), "sandstone_slab[minecraft:vertical_half=bottom]");
+                        b.set(
+                            f.at(lx, 1, lz),
+                            "sandstone_slab[minecraft:vertical_half=bottom]",
+                        );
                     }
                 }
             }
@@ -2653,7 +3932,14 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
         Theme::Savanna => {
             for lx in 1..=5 {
                 for lz in 1..=5 {
-                    b.set(f.at(lx, 0, lz), if (lx + lz) % 2 == 0 { "orange_terracotta" } else { "yellow_terracotta" });
+                    b.set(
+                        f.at(lx, 0, lz),
+                        if (lx + lz) % 2 == 0 {
+                            "orange_terracotta"
+                        } else {
+                            "yellow_terracotta"
+                        },
+                    );
                 }
             }
             for (lx, lz) in [(1, 1), (5, 1), (1, 5), (5, 5)] {
@@ -2661,7 +3947,10 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
             }
             for lx in 1..=5 {
                 for lz in 1..=5 {
-                    b.set(f.at(lx, 4, lz), "acacia_slab[minecraft:vertical_half=bottom]");
+                    b.set(
+                        f.at(lx, 4, lz),
+                        "acacia_slab[minecraft:vertical_half=bottom]",
+                    );
                 }
             }
             b.set(f.at(3, 1, 3), "acacia_log");
@@ -2671,7 +3960,17 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
         Theme::Taiga => {
             b.set(f.at(3, 1, 3), "campfire[extinguished=0]");
             for (lx, lz, axis) in [(3, 1, "x"), (3, 5, "x"), (1, 3, "z"), (5, 3, "z")] {
-                b.set(f.at(lx, 1, lz), &format!("spruce_log[pillar_axis={}]", if (f.rot % 2 == 0) == (axis == "x") { "x" } else { "z" }));
+                b.set(
+                    f.at(lx, 1, lz),
+                    &format!(
+                        "spruce_log[pillar_axis={}]",
+                        if f.rot.is_multiple_of(2) == (axis == "x") {
+                            "x"
+                        } else {
+                            "z"
+                        }
+                    ),
+                );
             }
             b.fill(f.at(0, 1, 0), f.at(0, 3, 0), "spruce_log");
             b.set(f.at(0, 4, 0), "spruce_planks");
@@ -2683,7 +3982,14 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
         Theme::Snowy => {
             for lx in 1..=5 {
                 for lz in 1..=5 {
-                    b.set(f.at(lx, 0, lz), if lx == 3 || lz == 3 { "blue_ice" } else { "packed_ice" });
+                    b.set(
+                        f.at(lx, 0, lz),
+                        if lx == 3 || lz == 3 {
+                            "blue_ice"
+                        } else {
+                            "packed_ice"
+                        },
+                    );
                 }
             }
             for (lx, lz) in [(2, 2), (4, 2), (2, 4), (4, 4)] {
@@ -2691,7 +3997,10 @@ fn meeting_point(b: &mut Builder, rng: &mut Rng, f: Frame, s: &Style) {
             }
             for lx in 2..=4 {
                 for lz in 2..=4 {
-                    b.set(f.at(lx, 4, lz), "spruce_slab[minecraft:vertical_half=bottom]");
+                    b.set(
+                        f.at(lx, 4, lz),
+                        "spruce_slab[minecraft:vertical_half=bottom]",
+                    );
                     b.set(f.at(lx, 5, lz), "snow_layer[height=0]");
                 }
             }
@@ -2712,20 +4021,33 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
             let corner = (lx == 0 || lx == w - 1) && (lz == 0 || lz == d - 1);
             let edge = lx == 0 || lx == w - 1 || lz == 0 || lz == d - 1;
             // Plancher (bordure du socle, intérieur dans la matière du biome)
-            b.set(f.at(lx, 0, lz), if edge { s.base } else if s.theme == Theme::Desert && (lx + lz) % 4 == 0 { s.accent } else { s.floor });
+            b.set(
+                f.at(lx, 0, lz),
+                if edge {
+                    s.base
+                } else if s.theme == Theme::Desert && (lx + lz) % 4 == 0 {
+                    s.accent
+                } else {
+                    s.floor
+                },
+            );
             for ly in 1..=wall_top {
                 if corner {
                     b.set(f.at(lx, ly, lz), s.log);
                 } else if edge {
-                    let window = ly == 2 && ((lx == 0 || lx == w - 1) && lz % 2 == 0 && lz > 0 && lz < d - 1 || (lz == 0 && lx % 2 == 1));
+                    let window = ly == 2
+                        && ((lx == 0 || lx == w - 1) && lz % 2 == 0 && lz > 0 && lz < d - 1
+                            || (lz == 0 && lx % 2 == 1));
                     if window {
                         let along_x = lz == 0 || lz == d - 1;
-                        let pane = match (f.rot % 2 == 0) == along_x {
+                        let pane = match f.rot.is_multiple_of(2) == along_x {
                             true => "glass_pane[minecraft:connection_east=1,minecraft:connection_west=1]",
                             false => "glass_pane[minecraft:connection_north=1,minecraft:connection_south=1]",
                         };
                         b.set(f.at(lx, ly, lz), pane);
-                    } else if ly == 1 && matches!(s.theme, Theme::Plains | Theme::Taiga | Theme::Snowy) {
+                    } else if ly == 1
+                        && matches!(s.theme, Theme::Plains | Theme::Taiga | Theme::Snowy)
+                    {
                         b.set(f.at(lx, ly, lz), s.base);
                     } else if s.theme == Theme::Savanna && ly == wall_top {
                         b.set(f.at(lx, ly, lz), s.stripped);
@@ -2744,8 +4066,22 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
         b.air(f.at(w / 2, 1, d - 1));
         b.air(f.at(w / 2, 2, d - 1));
     } else {
-        b.set(f.at(w / 2, 1, d - 1), &format!("{}[minecraft:cardinal_direction={},upper_block_bit=0]", s.door, out.door()));
-        b.set(f.at(w / 2, 2, d - 1), &format!("{}[minecraft:cardinal_direction={},upper_block_bit=1]", s.door, out.door()));
+        b.set(
+            f.at(w / 2, 1, d - 1),
+            &format!(
+                "{}[minecraft:cardinal_direction={},upper_block_bit=0]",
+                s.door,
+                out.door()
+            ),
+        );
+        b.set(
+            f.at(w / 2, 2, d - 1),
+            &format!(
+                "{}[minecraft:cardinal_direction={},upper_block_bit=1]",
+                s.door,
+                out.door()
+            ),
+        );
     }
     let step = f.at(w / 2, 0, d);
     if b.top(step.0, step.2) < step.1 {
@@ -2753,10 +4089,22 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
     }
     // Lit contre le mur du fond (tête au nord local), et un second dans les grandes maisons
     let head = f.dir(D::N);
-    let beds: &[i32] = if w >= 9 { &[1, w - 2] } else if w >= 7 && job.is_none() { &[1, 2] } else { &[1] };
+    let beds: &[i32] = if w >= 9 {
+        &[1, w - 2]
+    } else if w >= 7 && job.is_none() {
+        &[1, 2]
+    } else {
+        &[1]
+    };
     for lx in beds {
-        b.set(f.at(*lx, 1, 1), &format!("bed[direction={},head_piece_bit=1]", legacy(head)));
-        b.set(f.at(*lx, 1, 2), &format!("bed[direction={},head_piece_bit=0]", legacy(head)));
+        b.set(
+            f.at(*lx, 1, 1),
+            &format!("bed[direction={},head_piece_bit=1]", legacy(head)),
+        );
+        b.set(
+            f.at(*lx, 1, 2),
+            &format!("bed[direction={},head_piece_bit=0]", legacy(head)),
+        );
     }
     // Mobilier
     let inside = f.dir(D::N);
@@ -2765,7 +4113,10 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
             b.set(f.at(w - 2, 1, d - 2), &job.block(out));
             match job {
                 Job::Armorer | Job::Toolsmith | Job::Weaponsmith => {
-                    b.set(f.at(w - 2, 1, 1), &format!("anvil[minecraft:cardinal_direction={}]", f.dir(D::E).name()));
+                    b.set(
+                        f.at(w - 2, 1, 1),
+                        &format!("anvil[minecraft:cardinal_direction={}]", f.dir(D::E).name()),
+                    );
                     b.chest(f.at(w - 2, 1, 2), f.dir(D::W), Loot::Village);
                 }
                 Job::Cartographer => b.set(f.at(w - 2, 1, 1), "bookshelf"),
@@ -2783,7 +4134,13 @@ fn house(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32, d: i32, jo
         None => {
             b.set(f.at(w - 2, 1, 1), "crafting_table");
             if w >= 7 {
-                b.set(f.at(w - 2, 1, 2), &format!("furnace[minecraft:cardinal_direction={}]", f.dir(D::W).name()));
+                b.set(
+                    f.at(w - 2, 1, 2),
+                    &format!(
+                        "furnace[minecraft:cardinal_direction={}]",
+                        f.dir(D::W).name()
+                    ),
+                );
             }
             if rng.below(3) == 0 || w >= 9 {
                 b.chest(f.at(w - 2, 1, d - 2), inside, Loot::Village);
@@ -2817,9 +4174,21 @@ fn library(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng) {
         b.set(f.at(1, 1, lz), "bookshelf");
         b.set(f.at(7, 1, lz), "bookshelf");
     }
-    b.set(f.at(4, 1, 4), &format!("lectern[minecraft:cardinal_direction={}]", f.dir(D::S).name()));
-    b.set(f.at(4, 1, 1), &format!("bed[direction={},head_piece_bit=1]", legacy(f.dir(D::N))));
-    b.set(f.at(4, 1, 2), &format!("bed[direction={},head_piece_bit=0]", legacy(f.dir(D::N))));
+    b.set(
+        f.at(4, 1, 4),
+        &format!(
+            "lectern[minecraft:cardinal_direction={}]",
+            f.dir(D::S).name()
+        ),
+    );
+    b.set(
+        f.at(4, 1, 1),
+        &format!("bed[direction={},head_piece_bit=1]", legacy(f.dir(D::N))),
+    );
+    b.set(
+        f.at(4, 1, 2),
+        &format!("bed[direction={},head_piece_bit=0]", legacy(f.dir(D::N))),
+    );
 }
 
 /// Toit à deux pentes (faîte dans la profondeur), avec débord ; plat au désert.
@@ -2830,7 +4199,10 @@ fn roof(b: &mut Builder, f: Frame, s: &Style, w: i32, d: i32, base: i32) {
                 b.set(f.at(lx, base, lz), "smooth_sandstone");
                 let edge = lx == 0 || lx == w - 1 || lz == 0 || lz == d - 1;
                 if edge {
-                    b.set(f.at(lx, base + 1, lz), "sandstone_slab[minecraft:vertical_half=bottom]");
+                    b.set(
+                        f.at(lx, base + 1, lz),
+                        "sandstone_slab[minecraft:vertical_half=bottom]",
+                    );
                 }
             }
         }
@@ -2845,10 +4217,27 @@ fn roof(b: &mut Builder, f: Frame, s: &Style, w: i32, d: i32, base: i32) {
         }
         for lz in -1..=d {
             if xl == xr {
-                b.set(f.at(xl, ly, lz), &format!("{}_slab[minecraft:vertical_half=bottom]", s.wood));
+                b.set(
+                    f.at(xl, ly, lz),
+                    &format!("{}_slab[minecraft:vertical_half=bottom]", s.wood),
+                );
             } else {
-                b.set(f.at(xl, ly, lz), &format!("{}_stairs[weirdo_direction={},upside_down_bit=0]", s.wood, left.stairs()));
-                b.set(f.at(xr, ly, lz), &format!("{}_stairs[weirdo_direction={},upside_down_bit=0]", s.wood, right.stairs()));
+                b.set(
+                    f.at(xl, ly, lz),
+                    &format!(
+                        "{}_stairs[weirdo_direction={},upside_down_bit=0]",
+                        s.wood,
+                        left.stairs()
+                    ),
+                );
+                b.set(
+                    f.at(xr, ly, lz),
+                    &format!(
+                        "{}_stairs[weirdo_direction={},upside_down_bit=0]",
+                        s.wood,
+                        right.stairs()
+                    ),
+                );
             }
             if s.snow {
                 b.set(f.at(xl, ly + 1, lz), "snow_layer[height=0]");
@@ -2857,7 +4246,11 @@ fn roof(b: &mut Builder, f: Frame, s: &Style, w: i32, d: i32, base: i32) {
         }
         // Pignons, avec une poutre au faîte
         for lx in (xl + 1)..xr {
-            let gable = if s.theme == Theme::Snowy { "spruce_planks" } else { s.planks };
+            let gable = if s.theme == Theme::Snowy {
+                "spruce_planks"
+            } else {
+                s.planks
+            };
             b.set(f.at(lx, ly, 0), gable);
             b.set(f.at(lx, ly, d - 1), gable);
         }
@@ -2870,11 +4263,25 @@ fn farm(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32) {
     let d = 9;
     prepare(b, f, w, d, 3, "dirt");
     let crops = match s.theme {
-        Theme::Taiga | Theme::Snowy => ["potatoes[growth=7]", "carrots[growth=7]", "wheat[growth=7]"],
-        Theme::Desert => ["wheat[growth=7]", "potatoes[growth=7]", "beetroot[growth=7]"],
+        Theme::Taiga | Theme::Snowy => {
+            ["potatoes[growth=7]", "carrots[growth=7]", "wheat[growth=7]"]
+        }
+        Theme::Desert => [
+            "wheat[growth=7]",
+            "potatoes[growth=7]",
+            "beetroot[growth=7]",
+        ],
         _ => ["wheat[growth=7]", "carrots[growth=7]", "beetroot[growth=7]"],
     };
-    let border = if s.theme == Theme::Desert { "sandstone".to_string() } else { format!("{}[pillar_axis={}]", s.log, if f.rot % 2 == 0 { "x" } else { "z" }) };
+    let border = if s.theme == Theme::Desert {
+        "sandstone".to_string()
+    } else {
+        format!(
+            "{}[pillar_axis={}]",
+            s.log,
+            if f.rot.is_multiple_of(2) { "x" } else { "z" }
+        )
+    };
     let channels: Vec<i32> = if w >= 13 { vec![3, 9] } else { vec![3] };
     for (plot, lx0) in [(0, 1), (1, 7)] {
         if plot == 1 && w < 13 {
@@ -2887,7 +4294,14 @@ fn farm(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32) {
                     b.set(f.at(lx, 0, lz), "water");
                 } else {
                     b.set(f.at(lx, 0, lz), "farmland[moisturized_amount=7]");
-                    b.set(f.at(lx, 1, lz), if rng.below(5) == 0 { "wheat[growth=4]" } else { crop });
+                    b.set(
+                        f.at(lx, 1, lz),
+                        if rng.below(5) == 0 {
+                            "wheat[growth=4]"
+                        } else {
+                            crop
+                        },
+                    );
                 }
             }
         }
@@ -2908,10 +4322,21 @@ fn farm(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng, w: i32) {
 /// Enclos : barrières, foin, abreuvoir.
 fn pen(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng) {
     prepare(b, f, 7, 7, 3, "dirt");
-    let fence = if s.theme == Theme::Desert { "oak_fence" } else { s.fence };
+    let fence = if s.theme == Theme::Desert {
+        "oak_fence"
+    } else {
+        s.fence
+    };
     for lx in 0..7 {
         for lz in 0..7 {
-            b.set(f.at(lx, 0, lz), if rng.below(4) == 0 { "coarse_dirt" } else { "grass_block" });
+            b.set(
+                f.at(lx, 0, lz),
+                if rng.below(4) == 0 {
+                    "coarse_dirt"
+                } else {
+                    "grass_block"
+                },
+            );
             let edge = lx == 0 || lx == 6 || lz == 0 || lz == 6;
             if edge && !(lz == 6 && lx == 3) {
                 b.set(f.at(lx, 1, lz), fence);
@@ -2921,7 +4346,10 @@ fn pen(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng) {
     b.set(f.at(1, 1, 1), "hay_block[pillar_axis=y]");
     b.set(f.at(2, 1, 1), "hay_block[pillar_axis=x]");
     b.set(f.at(1, 2, 1), "hay_block[pillar_axis=y]");
-    b.set(f.at(5, 1, 1), "cauldron[cauldron_liquid=water,fill_level=6]");
+    b.set(
+        f.at(5, 1, 1),
+        "cauldron[cauldron_liquid=water,fill_level=6]",
+    );
 }
 
 /// Lampadaire, selon le biome.
@@ -2976,7 +4404,12 @@ fn decoration(b: &mut Builder, f: Frame, s: &Style, rng: &mut Rng) {
 /// sous une plaque de pression, et (depuis la 1.20) une pièce enfouie de sable suspect.
 fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
     let y0 = b.top(x0 + 10, z0 + 10);
-    let f = Frame { x: x0, y: y0, z: z0, rot: 0 };
+    let f = Frame {
+        x: x0,
+        y: y0,
+        z: z0,
+        rot: 0,
+    };
     for lx in 0..21 {
         for lz in 0..21 {
             b.foundation(f.at(lx, 0, lz), "sandstone");
@@ -2989,7 +4422,14 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
     for k in 0..=10 {
         for lx in k..=20 - k {
             for lz in k..=20 - k {
-                b.set(f.at(lx, k, lz), if k == 10 { "chiseled_sandstone" } else { "sandstone" });
+                b.set(
+                    f.at(lx, k, lz),
+                    if k == 10 {
+                        "chiseled_sandstone"
+                    } else {
+                        "sandstone"
+                    },
+                );
             }
         }
     }
@@ -3014,10 +4454,24 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
         }
     }
     // Motif de terre cuite au centre
-    for (dx, dz) in [(0, 0)] {
+    {
+        let (dx, dz) = (0, 0);
         b.set(f.at(10 + dx, 0, 10 + dz), "blue_terracotta");
     }
-    for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, -2), (0, 2), (-2, 0), (2, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+    for (dx, dz) in [
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+        (0, -2),
+        (0, 2),
+        (-2, 0),
+        (2, 0),
+        (-1, 0),
+        (1, 0),
+        (0, -1),
+        (0, 1),
+    ] {
         b.set(f.at(10 + dx, 0, 10 + dz), "orange_terracotta");
     }
     // Tours en façade
@@ -3026,7 +4480,15 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
             for lz in 16..21 {
                 let edge = lx == tx || lx == tx + 4 || lz == 16 || lz == 20;
                 for ly in 1..=9 {
-                    let name = if ly == 9 { "cut_sandstone" } else if ly == 7 && edge { "orange_terracotta" } else if edge { "sandstone" } else { "" };
+                    let name = if ly == 9 {
+                        "cut_sandstone"
+                    } else if ly == 7 && edge {
+                        "orange_terracotta"
+                    } else if edge {
+                        "sandstone"
+                    } else {
+                        ""
+                    };
                     if !name.is_empty() {
                         b.set(f.at(lx, ly, lz), name);
                     } else {
@@ -3075,7 +4537,10 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
         for lz in 2..=6 {
             for ly in -5..=-2 {
                 let edge = lx == 4 || lx == 16 || lz == 2 || lz == 6 || ly == -5 || ly == -2;
-                b.set(f.at(lx, ly, lz), if edge { "cut_sandstone" } else { "sand" });
+                b.set(
+                    f.at(lx, ly, lz),
+                    if edge { "cut_sandstone" } else { "sand" },
+                );
             }
         }
     }
@@ -3102,8 +4567,19 @@ fn desert_pyramid(b: &mut Builder, x0: i32, z0: i32) {
 /// lianes, un coffre à chaque étage et un piège à flèches.
 fn jungle_temple(b: &mut Builder, rng: &mut Rng, x0: i32, z0: i32) {
     let y0 = b.top(x0 + 6, z0 + 7);
-    let f = Frame { x: x0, y: y0, z: z0, rot: 0 };
-    let stone = |rng: &mut Rng| if rng.below(3) == 0 { "mossy_cobblestone" } else { "cobblestone" };
+    let f = Frame {
+        x: x0,
+        y: y0,
+        z: z0,
+        rot: 0,
+    };
+    let stone = |rng: &mut Rng| {
+        if rng.below(3) == 0 {
+            "mossy_cobblestone"
+        } else {
+            "cobblestone"
+        }
+    };
     for lx in 0..12 {
         for lz in 0..15 {
             b.foundation(f.at(lx, 0, lz), "cobblestone");
@@ -3142,14 +4618,23 @@ fn jungle_temple(b: &mut Builder, rng: &mut Rng, x0: i32, z0: i32) {
         for ly in 1..=3 {
             b.air(f.at(lx, ly, 14));
         }
-        b.set(f.at(lx, 0, 15), &format!("stone_stairs[weirdo_direction={},upside_down_bit=0]", D::N.stairs()));
+        b.set(
+            f.at(lx, 0, 15),
+            &format!(
+                "stone_stairs[weirdo_direction={},upside_down_bit=0]",
+                D::N.stairs()
+            ),
+        );
     }
     for (lx, lz) in [(0, 4), (0, 10), (11, 4), (11, 10)] {
         b.air(f.at(lx, 7, lz));
     }
     // Échelle vers l'étage, trou dans le plancher
     for ly in 1..=5 {
-        b.set(f.at(1, ly, 7), &format!("ladder[facing_direction={}]", D::E.facing()));
+        b.set(
+            f.at(1, ly, 7),
+            &format!("ladder[facing_direction={}]", D::E.facing()),
+        );
     }
     // Coffres
     b.chest(f.at(9, 6, 2), D::S, Loot::JungleTemple);
@@ -3158,17 +4643,20 @@ fn jungle_temple(b: &mut Builder, rng: &mut Rng, x0: i32, z0: i32) {
     b.set(f.at(7, 1, 1), "lever[lever_direction=north]");
     b.set(f.at(6, 1, 1), "lever[lever_direction=north]");
     // Piège : distributeur face au couloir, fil tendu
-    b.set(f.at(10, 1, 7), &format!("dispenser[facing_direction={}]", D::W.facing()));
+    b.set(
+        f.at(10, 1, 7),
+        &format!("dispenser[facing_direction={}]", D::W.facing()),
+    );
     b.set(f.at(1, 1, 9), "tripwire_hook[direction=0]");
     // Lianes sur les murs extérieurs
     for _ in 0..40 {
         let side = rng.below(4);
         let ly = 1 + rng.below(9) as i32;
         let (pos, bits) = match side {
-            0 => (f.at(rng.below(12) as i32, ly, -1), 1),  // devant le mur nord, accrochée au sud
-            1 => (f.at(rng.below(12) as i32, ly, 15), 4),  // devant le mur sud, accrochée au nord
-            2 => (f.at(-1, ly, rng.below(15) as i32), 8),  // à l'ouest, accrochée à l'est
-            _ => (f.at(12, ly, rng.below(15) as i32), 2),  // à l'est, accrochée à l'ouest
+            0 => (f.at(rng.below(12) as i32, ly, -1), 1), // devant le mur nord, accrochée au sud
+            1 => (f.at(rng.below(12) as i32, ly, 15), 4), // devant le mur sud, accrochée au nord
+            2 => (f.at(-1, ly, rng.below(15) as i32), 8), // à l'ouest, accrochée à l'est
+            _ => (f.at(12, ly, rng.below(15) as i32), 2), // à l'est, accrochée à l'ouest
         };
         let top = b.top(pos.0, pos.2);
         if pos.1 > top {
@@ -3289,13 +4777,32 @@ fn mineshaft(b: &mut Builder, rng: &mut Rng, x: i32, z: i32) {
 fn outpost_biome(b: B) -> bool {
     matches!(
         b,
-        B::Plains | B::SunflowerPlains | B::Desert | B::Savanna | B::SavannaPlateau | B::SnowyPlains | B::Taiga | B::SnowyTaiga | B::Grove | B::Meadow | B::CherryGrove | B::SnowySlopes
+        B::Plains
+            | B::SunflowerPlains
+            | B::Desert
+            | B::Savanna
+            | B::SavannaPlateau
+            | B::SnowyPlains
+            | B::Taiga
+            | B::SnowyTaiga
+            | B::Grove
+            | B::Meadow
+            | B::CherryGrove
+            | B::SnowySlopes
     )
 }
 
 /// Biomes des ruines de piste.
 fn trail_ruins_biome(b: B) -> bool {
-    matches!(b, B::Taiga | B::SnowyTaiga | B::OldGrowthPineTaiga | B::OldGrowthSpruceTaiga | B::OldGrowthBirchForest | B::Jungle)
+    matches!(
+        b,
+        B::Taiga
+            | B::SnowyTaiga
+            | B::OldGrowthPineTaiga
+            | B::OldGrowthSpruceTaiga
+            | B::OldGrowthBirchForest
+            | B::Jungle
+    )
 }
 
 impl<'a> Builder<'a> {
@@ -3345,9 +4852,23 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
     b.fill((x0 - 1, y0, z0 - 1), (x0 + 7, y0, z0 + 7), "cobblestone");
     for y in y0 + 1..=y0 + 15 {
         for i in 0..=6 {
-            for (x, z) in [(x0 + i, z0), (x0 + i, z0 + 6), (x0, z0 + i), (x0 + 6, z0 + i)] {
+            for (x, z) in [
+                (x0 + i, z0),
+                (x0 + i, z0 + 6),
+                (x0, z0 + i),
+                (x0 + 6, z0 + i),
+            ] {
                 let corner = (x == x0 || x == x0 + 6) && (z == z0 || z == z0 + 6);
-                b.set((x, y, z), if corner { "dark_oak_log" } else if y <= y0 + 1 { "cobblestone" } else { "birch_planks" });
+                b.set(
+                    (x, y, z),
+                    if corner {
+                        "dark_oak_log"
+                    } else if y <= y0 + 1 {
+                        "cobblestone"
+                    } else {
+                        "birch_planks"
+                    },
+                );
             }
         }
     }
@@ -3370,13 +4891,28 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
         b.air((x0 + 1, y, z0 + 5));
     }
     for y in y0 + 1..=y0 + 15 {
-        b.set((x0 + 1, y, z0 + 5), &format!("ladder[facing_direction={}]", D::S.facing()));
+        b.set(
+            (x0 + 1, y, z0 + 5),
+            &format!("ladder[facing_direction={}]", D::S.facing()),
+        );
     }
     // Terrasse
-    b.fill((x0 - 1, y0 + 15, z0 - 1), (x0 + 7, y0 + 15, z0 + 7), "dark_oak_planks");
-    b.set((x0 + 1, y0 + 15, z0 + 5), &format!("ladder[facing_direction={}]", D::S.facing()));
+    b.fill(
+        (x0 - 1, y0 + 15, z0 - 1),
+        (x0 + 7, y0 + 15, z0 + 7),
+        "dark_oak_planks",
+    );
+    b.set(
+        (x0 + 1, y0 + 15, z0 + 5),
+        &format!("ladder[facing_direction={}]", D::S.facing()),
+    );
     for i in -1..=7 {
-        for (x, z) in [(x0 + i, z0 - 1), (x0 + i, z0 + 7), (x0 - 1, z0 + i), (x0 + 7, z0 + i)] {
+        for (x, z) in [
+            (x0 + i, z0 - 1),
+            (x0 + i, z0 + 7),
+            (x0 - 1, z0 + i),
+            (x0 + 7, z0 + i),
+        ] {
             let corner = (x == x0 - 1 || x == x0 + 7) && (z == z0 - 1 || z == z0 + 7);
             if corner {
                 b.fill((x, y0 + 16, z), (x, y0 + 18, z), "dark_oak_log");
@@ -3389,18 +4925,37 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
     for dx in -1..=7 {
         for dz in -1..=7 {
             let rim = dx == -1 || dx == 7 || dz == -1 || dz == 7;
-            b.set((x0 + dx, y0 + 19, z0 + dz), if rim { "dark_oak_slab[minecraft:vertical_half=bottom]" } else { "dark_oak_planks" });
+            b.set(
+                (x0 + dx, y0 + 19, z0 + dz),
+                if rim {
+                    "dark_oak_slab[minecraft:vertical_half=bottom]"
+                } else {
+                    "dark_oak_planks"
+                },
+            );
         }
     }
-    b.fill((x0 + 1, y0 + 20, z0 + 1), (x0 + 5, y0 + 20, z0 + 5), "dark_oak_slab[minecraft:vertical_half=bottom]");
-    b.container((x0 + 4, y0 + 16, z0 + 3), &format!("chest[minecraft:cardinal_direction={}]", D::S.name()), Loot::PillagerOutpost);
+    b.fill(
+        (x0 + 1, y0 + 20, z0 + 1),
+        (x0 + 5, y0 + 20, z0 + 5),
+        "dark_oak_slab[minecraft:vertical_half=bottom]",
+    );
+    b.container(
+        (x0 + 4, y0 + 16, z0 + 3),
+        &format!("chest[minecraft:cardinal_direction={}]", D::S.name()),
+        Loot::PillagerOutpost,
+    );
     b.set((x0 + 5, y0 + 16, z0 + 1), "crafting_table");
     // Alentours : deux ou trois installations
     let features = 2 + rng.below(2) as i32;
     for k in 0..features {
-        let angle = (k as f64 + rng.below(100) as f64 / 100.0) * std::f64::consts::TAU / features as f64;
+        let angle =
+            (k as f64 + rng.below(100) as f64 / 100.0) * std::f64::consts::TAU / features as f64;
         let d = 11.0 + rng.below(4) as f64;
-        let (fx, fz) = (x0 + 3 + (angle.cos() * d) as i32, z0 + 3 + (angle.sin() * d) as i32);
+        let (fx, fz) = (
+            x0 + 3 + (angle.cos() * d) as i32,
+            z0 + 3 + (angle.sin() * d) as i32,
+        );
         let gy = b.top(fx, fz) + 1;
         match rng.below(4) {
             // Cage de chêne noir
@@ -3420,7 +4975,10 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
                                 b.air((fx + dx, y, fz + dz));
                             }
                         }
-                        b.set((fx + dx, gy + 3, fz + dz), "dark_oak_slab[minecraft:vertical_half=bottom]");
+                        b.set(
+                            (fx + dx, gy + 3, fz + dz),
+                            "dark_oak_slab[minecraft:vertical_half=bottom]",
+                        );
                     }
                 }
             }
@@ -3431,7 +4989,13 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
                     let y = b.top(x, z) + 1;
                     b.set((x, y, z), "dark_oak_fence");
                     b.set((x, y + 1, z), "hay_block[pillar_axis=y]");
-                    b.set((x, y + 2, z), &format!("carved_pumpkin[minecraft:cardinal_direction={}]", D::S.name()));
+                    b.set(
+                        (x, y + 2, z),
+                        &format!(
+                            "carved_pumpkin[minecraft:cardinal_direction={}]",
+                            D::S.name()
+                        ),
+                    );
                 }
             }
             // Tas de bûches
@@ -3472,9 +5036,28 @@ fn pillager_outpost(b: &mut Builder, rng: &mut Rng, x0: i32, y0: i32, z0: i32) {
 // par des routes de terre cuite colorée, remplies de gravier où se cache du gravier suspect.
 // Seul le haut d'une tour dépasse.
 fn trail_ruins(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
-    const FLOOR: [&str; 6] = ["mud_bricks", "hardened_clay", "brown_terracotta", "red_terracotta", "yellow_terracotta", "light_gray_terracotta"];
-    const WALL: [&str; 5] = ["mud_bricks", "mud_bricks", "packed_mud", "hardened_clay", "brown_terracotta"];
-    const ROAD: [&str; 5] = ["red_terracotta", "yellow_terracotta", "light_blue_terracotta", "cyan_terracotta", "purple_terracotta"];
+    const FLOOR: [&str; 6] = [
+        "mud_bricks",
+        "hardened_clay",
+        "brown_terracotta",
+        "red_terracotta",
+        "yellow_terracotta",
+        "light_gray_terracotta",
+    ];
+    const WALL: [&str; 5] = [
+        "mud_bricks",
+        "mud_bricks",
+        "packed_mud",
+        "hardened_clay",
+        "brown_terracotta",
+    ];
+    const ROAD: [&str; 5] = [
+        "red_terracotta",
+        "yellow_terracotta",
+        "light_blue_terracotta",
+        "cyan_terracotta",
+        "purple_terracotta",
+    ];
     let top = b.top(cx, cz);
     let floor = top - 9 - rng.below(3) as i32;
     // Salles : la première au centre, les autres en chaîne
@@ -3490,7 +5073,9 @@ fn trail_ruins(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
             2 => (px + rng.below(pw as u32) as i32 - w / 2, pz + pd + gap),
             _ => (px + rng.below(pw as u32) as i32 - w / 2, pz - gap - d),
         };
-        if rooms.iter().any(|(ox, oz, ow, od)| x < ox + ow + 1 && x + w + 1 > *ox && z < oz + od + 1 && z + d + 1 > *oz) {
+        if rooms.iter().any(|(ox, oz, ow, od)| {
+            x < ox + ow + 1 && x + w + 1 > *ox && z < oz + od + 1 && z + d + 1 > *oz
+        }) {
             continue;
         }
         // Route depuis la salle d'origine : trois de large, en terre cuite colorée
@@ -3501,10 +5086,20 @@ fn trail_ruins(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         for s in 0..=steps {
             let (rx, rz) = (ax + (bx - ax) * s / steps, az + (bz - az) * s / steps);
             for o in -1..=1 {
-                let (qx, qz) = if (bx - ax).abs() > (bz - az).abs() { (rx, rz + o) } else { (rx + o, rz) };
-                b.set((qx, floor, qz), if rng.below(5) == 0 { "gravel" } else { colour });
+                let (qx, qz) = if (bx - ax).abs() > (bz - az).abs() {
+                    (rx, rz + o)
+                } else {
+                    (rx + o, rz)
+                };
+                b.set(
+                    (qx, floor, qz),
+                    if rng.below(5) == 0 { "gravel" } else { colour },
+                );
                 for y in floor + 1..=floor + 3 {
-                    b.set((qx, y, qz), if rng.below(3) == 0 { "dirt" } else { "gravel" });
+                    b.set(
+                        (qx, y, qz),
+                        if rng.below(3) == 0 { "dirt" } else { "gravel" },
+                    );
                 }
             }
         }
@@ -3512,7 +5107,11 @@ fn trail_ruins(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     }
     let tower = rng.below(rooms.len() as u32) as usize;
     for (i, (x0, z0, w, d)) in rooms.iter().copied().enumerate() {
-        let height = if i == tower { (top - floor + 2).max(6) } else { 4 + rng.below(3) as i32 };
+        let height = if i == tower {
+            (top - floor + 2).max(6)
+        } else {
+            4 + rng.below(3) as i32
+        };
         let wall = pick(rng, &WALL);
         for dx in 0..w {
             for dz in 0..d {
@@ -3523,7 +5122,16 @@ fn trail_ruins(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
                     if edge {
                         // Murs usés : des briques manquent, plus souvent vers le haut
                         let broken = rng.below(100) < 4 + ((y - floor) * 3) as u32;
-                        b.set((x, y, z), if broken { "gravel" } else if rng.below(6) == 0 { pick(rng, &FLOOR) } else { wall });
+                        b.set(
+                            (x, y, z),
+                            if broken {
+                                "gravel"
+                            } else if rng.below(6) == 0 {
+                                pick(rng, &FLOOR)
+                            } else {
+                                wall
+                            },
+                        );
                     } else if y <= floor + 2 && rng.below(100) < 7 {
                         b.set((x, y, z), "suspicious_gravel");
                     } else if y <= floor + 4 {
@@ -3562,10 +5170,26 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
     // Piliers et lumières
     for (sx, sz) in [(-5, -5), (5, -5), (-5, 5), (5, 5)] {
         for y in y0 + 1..=y0 + 9 {
-            b.set((cx + sx, y, cz + sz), if y % 3 == 0 { "waxed_copper" } else { "chiseled_tuff_bricks" });
+            b.set(
+                (cx + sx, y, cz + sz),
+                if y % 3 == 0 {
+                    "waxed_copper"
+                } else {
+                    "chiseled_tuff_bricks"
+                },
+            );
         }
     }
-    for (lx, lz) in [(-3, -3), (3, -3), (-3, 3), (3, 3), (0, -6), (0, 6), (-6, 0), (6, 0)] {
+    for (lx, lz) in [
+        (-3, -3),
+        (3, -3),
+        (-3, 3),
+        (3, 3),
+        (0, -6),
+        (0, 6),
+        (-6, 0),
+        (6, 0),
+    ] {
         b.set((cx + lx, y0 + 10, cz + lz), "waxed_copper_bulb[lit=1]");
     }
     b.set((cx, y0 + 1, cz), "chiseled_tuff_bricks");
@@ -3595,9 +5219,17 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
                         continue;
                     }
                     let name = if y == y0 {
-                        if o == 0 && s % 4 == 0 { "waxed_cut_copper" } else { "polished_tuff" }
+                        if o == 0 && s % 4 == 0 {
+                            "waxed_cut_copper"
+                        } else {
+                            "polished_tuff"
+                        }
                     } else if y == y0 + 5 {
-                        if o == 0 && s % 3 == 0 { "waxed_copper_grate" } else { "tuff_bricks" }
+                        if o == 0 && s % 3 == 0 {
+                            "waxed_copper_grate"
+                        } else {
+                            "tuff_bricks"
+                        }
                     } else if y == y0 + 1 {
                         "waxed_cut_copper"
                     } else {
@@ -3620,7 +5252,14 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
         // Un coffre dans le couloir, parfois
         if rng.below(2) == 0 {
             let s = 9 + 2 + rng.below((len - 4) as u32) as i32;
-            b.container((cx + dx * s + px, y0 + 1, cz + dz * s + pz), &format!("chest[minecraft:cardinal_direction={}]", side.turn(2).name()), Loot::TrialCorridor);
+            b.container(
+                (cx + dx * s + px, y0 + 1, cz + dz * s + pz),
+                &format!(
+                    "chest[minecraft:cardinal_direction={}]",
+                    side.turn(2).name()
+                ),
+                Loot::TrialCorridor,
+            );
         }
         // La salle (13 × 13, 8 de haut)
         let (rx, rz) = (cx + dx * (9 + len + 6), cz + dz * (9 + len + 6));
@@ -3645,18 +5284,28 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
                 for (ox, oz) in [(-6, -6), (6, -6), (-6, 6), (6, 6)] {
                     b.set((rx + ox, y0 + 1, rz + oz), "decorated_pot");
                 }
-                b.container((rx + dx * 5, y0 + 1, rz + dz * 5), &format!("chest[minecraft:cardinal_direction={}]", facing.name()), Loot::TrialCorridor);
+                b.container(
+                    (rx + dx * 5, y0 + 1, rz + dz * 5),
+                    &format!("chest[minecraft:cardinal_direction={}]", facing.name()),
+                    Loot::TrialCorridor,
+                );
             }
             // Salle des coffres-forts : estrade et deux « vaults » tournés vers l'entrée
             1 => {
                 let (bx, bz) = (rx + dx * 4, rz + dz * 4);
                 for o in -3..=3 {
                     for k in -1..=2 {
-                        b.set((bx + px * o + dx * k, y0 + 1, bz + pz * o + dz * k), "polished_tuff");
+                        b.set(
+                            (bx + px * o + dx * k, y0 + 1, bz + pz * o + dz * k),
+                            "polished_tuff",
+                        );
                     }
                 }
                 for o in [-2, 2] {
-                    b.set((bx + px * o, y0 + 2, bz + pz * o), &format!("vault[minecraft:cardinal_direction={}]", facing.name()));
+                    b.set(
+                        (bx + px * o, y0 + 2, bz + pz * o),
+                        &format!("vault[minecraft:cardinal_direction={}]", facing.name()),
+                    );
                 }
                 b.set((bx, y0 + 2, bz), "chiseled_copper");
                 for (ox, oz) in [(-6, -6), (6, -6), (-6, 6), (6, 6)] {
@@ -3668,13 +5317,21 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
                 for o in -5..=5 {
                     let (x, z) = (rx + dx * 6 + px * o, rz + dz * 6 + pz * o);
                     if o % 2 == 0 {
-                        b.container((x, y0 + 1, z), "barrel[facing_direction=1]", Loot::TrialSupply);
+                        b.container(
+                            (x, y0 + 1, z),
+                            "barrel[facing_direction=1]",
+                            Loot::TrialSupply,
+                        );
                     } else {
                         b.set((x, y0 + 1, z), "hay_block[pillar_axis=y]");
                     }
                 }
                 for o in [-5, 5] {
-                    b.container((rx + px * o * 6 / 5 + dx, y0 + 1, rz + pz * o * 6 / 5 + dz), &format!("chest[minecraft:cardinal_direction={}]", facing.name()), Loot::TrialSupply);
+                    b.container(
+                        (rx + px * o * 6 / 5 + dx, y0 + 1, rz + pz * o * 6 / 5 + dz),
+                        &format!("chest[minecraft:cardinal_direction={}]", facing.name()),
+                        Loot::TrialSupply,
+                    );
                 }
                 b.set((rx - px * 6, y0 + 1, rz - pz * 6), "crafting_table");
                 b.set((rx, y0 + 1, rz), "decorated_pot");
@@ -3683,16 +5340,29 @@ fn trial_chambers(b: &mut Builder, rng: &mut Rng, cx: i32, y0: i32, cz: i32) {
             _ => {
                 for o in -6..=6 {
                     for k in 4..=6 {
-                        b.set((rx + px * o + dx * k, y0 + 4, rz + pz * o + dz * k), "tuff_bricks");
+                        b.set(
+                            (rx + px * o + dx * k, y0 + 4, rz + pz * o + dz * k),
+                            "tuff_bricks",
+                        );
                     }
-                    b.set((rx + px * o + dx * 4, y0 + 5, rz + pz * o + dz * 4), "waxed_copper_grate");
+                    b.set(
+                        (rx + px * o + dx * 4, y0 + 5, rz + pz * o + dz * 4),
+                        "waxed_copper_grate",
+                    );
                 }
                 for k in 1..=3 {
-                    b.set((rx + px * 6 + dx * k, y0 + k, rz + pz * 6 + dz * k), "tuff_bricks");
+                    b.set(
+                        (rx + px * 6 + dx * k, y0 + k, rz + pz * 6 + dz * k),
+                        "tuff_bricks",
+                    );
                 }
                 b.set((rx, y0 + 1, rz), "chiseled_tuff_bricks");
                 b.set((rx, y0 + 2, rz), "trial_spawner");
-                b.container((rx + dx * 6, y0 + 5, rz + dz * 6), &format!("chest[minecraft:cardinal_direction={}]", facing.name()), Loot::TrialSupply);
+                b.container(
+                    (rx + dx * 6, y0 + 5, rz + dz * 6),
+                    &format!("chest[minecraft:cardinal_direction={}]", facing.name()),
+                    Loot::TrialSupply,
+                );
             }
         }
     }
@@ -3754,9 +5424,19 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     }
     // Le grand cadre, au nord
     let (px, pz) = (cx, cz - 20);
-    b.fill((px - 15, fy + 1, pz - 4), (px + 15, fy + 2, pz + 4), "deepslate_bricks");
+    b.fill(
+        (px - 15, fy + 1, pz - 4),
+        (px + 15, fy + 2, pz + 4),
+        "deepslate_bricks",
+    );
     for x in px - 15..=px + 15 {
-        b.set((x, fy + 2, pz + 5), &format!("deepslate_brick_stairs[weirdo_direction={},upside_down_bit=0]", D::N.stairs()));
+        b.set(
+            (x, fy + 2, pz + 5),
+            &format!(
+                "deepslate_brick_stairs[weirdo_direction={},upside_down_bit=0]",
+                D::N.stairs()
+            ),
+        );
     }
     for x in px - 9..=px + 9 {
         for y in fy + 3..=fy + 15 {
@@ -3768,8 +5448,16 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     }
     for side in [-1, 1] {
         let tx = px + side * 12;
-        b.fill((tx - 1, fy + 3, pz - 2), (tx + 1, fy + 17, pz + 2), "deepslate_bricks");
-        b.fill((tx - 1, fy + 18, pz - 2), (tx + 1, fy + 18, pz + 2), "chiseled_deepslate");
+        b.fill(
+            (tx - 1, fy + 3, pz - 2),
+            (tx + 1, fy + 17, pz + 2),
+            "deepslate_bricks",
+        );
+        b.fill(
+            (tx - 1, fy + 18, pz - 2),
+            (tx + 1, fy + 18, pz + 2),
+            "chiseled_deepslate",
+        );
         b.set((tx, fy + 19, pz), "soul_lantern[hanging=0]");
         for y in (fy + 5..=fy + 15).step_by(5) {
             b.set((tx, y, pz + 3), "soul_lantern[hanging=0]");
@@ -3778,7 +5466,14 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     // Grande allée vers le sud, bordée de colonnes
     for z in pz + 6..=cz + hd - 4 {
         for dx in -2..=2 {
-            b.set((cx + dx, fy, z), if dx.abs() == 2 { "polished_deepslate" } else { "deepslate_bricks" });
+            b.set(
+                (cx + dx, fy, z),
+                if dx.abs() == 2 {
+                    "polished_deepslate"
+                } else {
+                    "deepslate_bricks"
+                },
+            );
         }
         if (z - pz) % 7 == 0 {
             for side in [-4, 4] {
@@ -3790,7 +5485,8 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         }
     }
     // Maisons, de part et d'autre de l'allée
-    let mut taken: Vec<(i32, i32, i32, i32)> = vec![(px - 16, pz - 5, 33, 11), (cx - 5, pz + 6, 11, hd + 30)];
+    let mut taken: Vec<(i32, i32, i32, i32)> =
+        vec![(px - 16, pz - 5, 33, 11), (cx - 5, pz + 6, 11, hd + 30)];
     for _ in 0..40 {
         if taken.len() >= 16 {
             break;
@@ -3799,11 +5495,15 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
         let x0 = cx - hw + 3 + rng.below((2 * hw - 6 - w) as u32) as i32;
         let z0 = cz - hd + 3 + rng.below((2 * hd - 6 - d) as u32) as i32;
         // Dans la caverne, et à l'écart des autres
-        let inside = |x: i32, z: i32| ((x - cx) as f64 / hw as f64).powi(2) + ((z - cz) as f64 / hd as f64).powi(2) < 0.8;
+        let inside = |x: i32, z: i32| {
+            ((x - cx) as f64 / hw as f64).powi(2) + ((z - cz) as f64 / hd as f64).powi(2) < 0.8
+        };
         if !(inside(x0, z0) && inside(x0 + w, z0) && inside(x0, z0 + d) && inside(x0 + w, z0 + d)) {
             continue;
         }
-        if taken.iter().any(|(ox, oz, ow, od)| x0 < ox + ow + 2 && x0 + w + 2 > *ox && z0 < oz + od + 2 && z0 + d + 2 > *oz) {
+        if taken.iter().any(|(ox, oz, ow, od)| {
+            x0 < ox + ow + 2 && x0 + w + 2 > *ox && z0 < oz + od + 2 && z0 + d + 2 > *oz
+        }) {
             continue;
         }
         taken.push((x0, z0, w, d));
@@ -3811,7 +5511,10 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
     }
     // Sculk : des plaques sur le sol, avec capteurs et hurleurs
     for _ in 0..34 {
-        let (sx, sz) = (cx - hw + rng.below((2 * hw) as u32) as i32, cz - hd + rng.below((2 * hd) as u32) as i32);
+        let (sx, sz) = (
+            cx - hw + rng.below((2 * hw) as u32) as i32,
+            cz - hd + rng.below((2 * hd) as u32) as i32,
+        );
         let radius = 2 + rng.below(4) as i32;
         for dx in -radius..=radius {
             for dz in -radius..=radius {
@@ -3819,8 +5522,13 @@ fn ancient_city(b: &mut Builder, rng: &mut Rng, cx: i32, cz: i32) {
                     continue;
                 }
                 let (x, z) = (sx + dx, sz + dz);
-                let r = ((x - cx) as f64 / hw as f64).powi(2) + ((z - cz) as f64 / hd as f64).powi(2);
-                if r > 0.95 || taken.iter().any(|(ox, oz, ow, od)| x >= *ox && x < ox + ow && z >= *oz && z < oz + od) {
+                let r =
+                    ((x - cx) as f64 / hw as f64).powi(2) + ((z - cz) as f64 / hd as f64).powi(2);
+                if r > 0.95
+                    || taken
+                        .iter()
+                        .any(|(ox, oz, ow, od)| x >= *ox && x < ox + ow && z >= *oz && z < oz + od)
+                {
                     continue;
                 }
                 b.set((x, fy, z), "sculk");
@@ -3845,15 +5553,38 @@ fn city_house(b: &mut Builder, rng: &mut Rng, x0: i32, fy: i32, z0: i32, w: i32,
         for dz in 0..d {
             let (x, z) = (x0 + dx, z0 + dz);
             let edge = dx == 0 || dx == w - 1 || dz == 0 || dz == d - 1;
-            b.set((x, fy, z), if edge { "deepslate_bricks" } else if rng.below(3) == 0 { "light_blue_wool" } else { "gray_wool" });
+            b.set(
+                (x, fy, z),
+                if edge {
+                    "deepslate_bricks"
+                } else if rng.below(3) == 0 {
+                    "light_blue_wool"
+                } else {
+                    "gray_wool"
+                },
+            );
             for y in fy + 1..=fy + h {
                 if edge {
-                    b.set((x, y, z), if rng.below(7) == 0 { "cracked_deepslate_bricks" } else { "deepslate_bricks" });
+                    b.set(
+                        (x, y, z),
+                        if rng.below(7) == 0 {
+                            "cracked_deepslate_bricks"
+                        } else {
+                            "deepslate_bricks"
+                        },
+                    );
                 } else {
                     b.air((x, y, z));
                 }
             }
-            b.set((x, fy + h + 1, z), if edge { "deepslate_tile_slab[minecraft:vertical_half=bottom]" } else { "deepslate_tiles" });
+            b.set(
+                (x, fy + h + 1, z),
+                if edge {
+                    "deepslate_tile_slab[minecraft:vertical_half=bottom]"
+                } else {
+                    "deepslate_tiles"
+                },
+            );
         }
     }
     // Porte du côté de l'allée centrale, fenêtres
@@ -3866,17 +5597,235 @@ fn city_house(b: &mut Builder, rng: &mut Rng, x0: i32, fy: i32, z0: i32, w: i32,
     }
     // Intérieur
     for _ in 0..3 {
-        let (x, z) = (x0 + 1 + rng.below((w - 2) as u32) as i32, z0 + 1 + rng.below((d - 2) as u32) as i32);
-        b.set((x, fy + 1, z), &format!("candle[candles={},lit=0]", rng.below(4)));
+        let (x, z) = (
+            x0 + 1 + rng.below((w - 2) as u32) as i32,
+            z0 + 1 + rng.below((d - 2) as u32) as i32,
+        );
+        b.set(
+            (x, fy + 1, z),
+            &format!("candle[candles={},lit=0]", rng.below(4)),
+        );
     }
     b.set((x0 + 1, fy + h, z0 + 1), "soul_lantern[hanging=1]");
     if rng.below(3) != 0 {
         let front = if door_z == z0 { D::N } else { D::S };
         let z = if door_z == z0 { z0 + d - 2 } else { z0 + 1 };
-        b.container((x0 + w - 2, fy + 1, z), &format!("chest[minecraft:cardinal_direction={}]", front.name()), Loot::AncientCity);
+        b.container(
+            (x0 + w - 2, fy + 1, z),
+            &format!("chest[minecraft:cardinal_direction={}]", front.name()),
+            Loot::AncientCity,
+        );
     }
     if rng.below(2) == 0 {
         b.set((x0 + 1, fy + 1, z0 + d - 2), "sculk_shrieker[can_summon=1]");
+    }
+}
+
+// --- Forts ------------------------------------------------------------------------------
+//
+// Les 128 forts du monde sont posés en huit anneaux autour du centre, comme dans le jeu :
+// trois sur le premier (entre 1 280 et 2 816 blocs), puis de plus en plus. Chacun a un
+// couloir à autel, un carrefour avec sa réserve, une bibliothèque, une prison, et la salle du
+// portail de l'End : douze cadres autour d'un bassin de lave, un générateur de poissons
+// d'argent au pied de l'escalier.
+
+/// Un fort déborde d'au plus ce nombre de chunks autour de son chunk de départ.
+const STRONGHOLD_REACH: i32 = 3;
+
+/// Les chunks des 128 forts de ce monde.
+fn strongholds<'c>(v: &Vanilla, cache: &'c PlanCache) -> &'c [(i32, i32)] {
+    cache
+        .strongholds
+        .get_or_init(|| stronghold_chunks(v.seed()))
+}
+
+/// Les chunks des 128 forts d'une graine, anneau par anneau.
+pub fn stronghold_chunks(seed: u64) -> Vec<(i32, i32)> {
+    let mut rng = Rng::new(mix(seed, 0, 0, 0x5354_524f));
+    let mut out = Vec::with_capacity(128);
+    let (mut ring, mut per_ring, mut placed_in_ring) = (0, 3, 0);
+    let mut angle = rng.unit() * std::f64::consts::TAU;
+    const SPREAD: f64 = 32.0;
+    while out.len() < 128 {
+        let dist = 4.0 * SPREAD + SPREAD * ring as f64 * 6.0 + (rng.unit() - 0.5) * SPREAD * 2.5;
+        out.push((
+            (angle.cos() * dist).round() as i32,
+            (angle.sin() * dist).round() as i32,
+        ));
+        angle += std::f64::consts::TAU / per_ring as f64;
+        placed_in_ring += 1;
+        if placed_in_ring == per_ring {
+            ring += 1;
+            placed_in_ring = 0;
+            per_ring += 2 * per_ring / (ring + 1);
+            per_ring = per_ring.min(128 - out.len());
+            angle += rng.unit() * std::f64::consts::PI;
+        }
+    }
+    out
+}
+
+/// Pierre taillée, moussue ou fissurée.
+fn brick(b: &mut Builder, rng: &mut Rng, pos: (i32, i32, i32)) {
+    let n = match rng.below(10) {
+        0..=4 => "stone_bricks",
+        5..=7 => "mossy_stone_bricks",
+        _ => "cracked_stone_bricks",
+    };
+    b.set(pos, n);
+}
+
+/// Une pièce fermée de pierre taillée (bornes incluses, murs compris), vidée dedans.
+fn brick_room(b: &mut Builder, rng: &mut Rng, a: (i32, i32, i32), c: (i32, i32, i32)) {
+    for x in a.0..=c.0 {
+        for y in a.1..=c.1 {
+            for z in a.2..=c.2 {
+                if x == a.0 || x == c.0 || y == a.1 || y == c.1 || z == a.2 || z == c.2 {
+                    brick(b, rng, (x, y, z));
+                } else {
+                    b.air((x, y, z));
+                }
+            }
+        }
+    }
+}
+
+/// Le fort dont l'anneau du portail est centré en (x, y, z) (y : hauteur des cadres).
+fn stronghold(b: &mut Builder, rng: &mut Rng, rx: i32, ry: i32, rz: i32) {
+    let (x0, y0, z0) = (rx - 56, ry - 4, rz);
+    // Le couloir de l'autel, d'ouest en est
+    brick_room(b, rng, (x0, y0, z0 - 2), (x0 + 23, y0 + 4, z0 + 2));
+    b.chest((x0 + 11, y0 + 1, z0 - 1), D::S, Loot::StrongholdCorridor);
+    b.set((x0 + 11, y0 + 1, z0 - 2), "chiseled_stone_bricks");
+    b.set(
+        (x0 + 5, y0 + 1, z0 + 1),
+        "torch[torch_facing_direction=top]",
+    );
+    b.set(
+        (x0 + 18, y0 + 1, z0 - 1),
+        "torch[torch_facing_direction=top]",
+    );
+    // Le carrefour et sa réserve
+    let (cx, cz) = (x0 + 29, z0);
+    brick_room(b, rng, (x0 + 24, y0, z0 - 5), (x0 + 34, y0 + 7, z0 + 5));
+    for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
+        b.set(
+            (cx + dx, y0 + 1, cz + dz),
+            "torch[torch_facing_direction=top]",
+        );
+    }
+    for y in y0 + 1..y0 + 7 {
+        b.set((cx, y, cz), "stone_bricks");
+    }
+    b.chest((x0 + 33, y0 + 1, z0 + 3), D::W, Loot::StrongholdCrossing);
+    // La bibliothèque, au nord
+    brick_room(b, rng, (x0 + 22, y0, z0 - 17), (x0 + 36, y0 + 7, z0 - 6));
+    b.fill((x0 + 23, y0, z0 - 16), (x0 + 35, y0, z0 - 7), "oak_planks");
+    for y in y0 + 1..=y0 + 5 {
+        for x in x0 + 23..=x0 + 35 {
+            b.set((x, y, z0 - 16), "bookshelf");
+            if x != cx && y <= y0 + 3 && !(cx - 1..=cx + 1).contains(&x) {
+                b.set((x, y, z0 - 12), "bookshelf");
+                b.set((x, y, z0 - 9), "bookshelf");
+            }
+        }
+        for z in z0 - 16..=z0 - 7 {
+            b.set((x0 + 23, y, z), "bookshelf");
+            b.set((x0 + 35, y, z), "bookshelf");
+        }
+    }
+    for _ in 0..6 {
+        let pos = (
+            x0 + 24 + rng.below(11) as i32,
+            y0 + 4 + rng.below(3) as i32,
+            z0 - 15 + rng.below(8) as i32,
+        );
+        b.set(pos, "web");
+    }
+    b.chest((x0 + 34, y0 + 1, z0 - 14), D::W, Loot::StrongholdLibrary);
+    for y in y0 + 1..=y0 + 3 {
+        b.air((cx, y, z0 - 6));
+        b.air((cx, y, z0 - 5));
+    }
+    // La prison, au sud
+    brick_room(b, rng, (x0 + 25, y0, z0 + 6), (x0 + 33, y0 + 4, z0 + 12));
+    for y in y0 + 1..=y0 + 3 {
+        for x in x0 + 26..=x0 + 32 {
+            b.set((x, y, z0 + 9), "iron_bars");
+        }
+        for z in z0 + 9..=z0 + 11 {
+            b.set((cx, y, z), "iron_bars");
+        }
+    }
+    for y in y0 + 1..=y0 + 2 {
+        b.air((cx, y, z0 + 5));
+        b.air((cx, y, z0 + 6));
+    }
+    // Le couloir du portail, puis la salle
+    brick_room(b, rng, (x0 + 35, y0, z0 - 2), (x0 + 44, y0 + 4, z0 + 2));
+    brick_room(b, rng, (x0 + 45, y0, z0 - 6), (x0 + 62, y0 + 9, z0 + 6));
+    for y in y0 + 1..=y0 + 3 {
+        for z in z0 - 1..=z0 + 1 {
+            for x in [x0 + 23, x0 + 24, x0 + 34, x0 + 35, x0 + 44, x0 + 45] {
+                b.air((x, y, z));
+            }
+        }
+    }
+    // L'estrade : pierre jusque sous les cadres, la lave au milieu, l'escalier à l'ouest
+    b.fill(
+        (rx - 3, y0 + 1, rz - 3),
+        (rx + 3, ry - 1, rz + 3),
+        "stone_bricks",
+    );
+    b.fill((rx - 1, ry - 1, rz - 1), (rx + 1, ry - 1, rz + 1), "lava");
+    for (i, x) in (rx - 6..=rx - 4).enumerate() {
+        let top = y0 + 1 + i as i32;
+        for z in rz - 1..=rz + 1 {
+            if top > y0 + 1 {
+                b.fill((x, y0 + 1, z), (x, top - 1, z), "stone_bricks");
+            }
+            b.set(
+                (x, top, z),
+                &format!(
+                    "stone_brick_stairs[weirdo_direction={},upside_down_bit=0]",
+                    D::E.stairs()
+                ),
+            );
+        }
+    }
+    // Les douze cadres, tournés vers le bassin ; chacun a une chance sur dix d'avoir son œil
+    for i in -1..=1 {
+        for (pos, facing) in [
+            ((rx + i, ry, rz - 2), D::S),
+            ((rx + i, ry, rz + 2), D::N),
+            ((rx - 2, ry, rz + i), D::E),
+            ((rx + 2, ry, rz + i), D::W),
+        ] {
+            let eye = u8::from(rng.below(10) == 0);
+            b.set(
+                pos,
+                &format!(
+                    "end_portal_frame[minecraft:cardinal_direction={},end_portal_eye_bit={}]",
+                    facing.name(),
+                    eye
+                ),
+            );
+        }
+    }
+    for i in -1..=1 {
+        for j in -1..=1 {
+            b.air((rx + i, ry, rz + j));
+        }
+    }
+    // Le générateur de poissons d'argent, au pied de l'escalier
+    b.set((rx - 6, y0 + 1, rz + 3), "mob_spawner");
+    b.spawners
+        .push(((rx - 6, y0 + 1, rz + 3), "minecraft:silverfish"));
+    for (dx, dz) in [(-8, -5), (-8, 5), (5, -5), (5, 5)] {
+        b.set(
+            (rx + dx, y0 + 1, rz + dz),
+            "torch[torch_facing_direction=top]",
+        );
     }
 }
 
@@ -3900,28 +5849,43 @@ pub enum Target {
     Igloo,
     RuinedPortal,
     Mansion,
+    Stronghold,
+    Monument,
+    SwampHut,
+    BuriedTreasure,
 }
 
 impl Target {
     /// Nom donné à la commande (ceux du jeu, et quelques variantes).
     pub fn parse(name: &str) -> Option<Target> {
-        Some(match name.trim().trim_start_matches("minecraft:").to_ascii_lowercase().as_str() {
-            "village" => Target::Village,
-            "desert_pyramid" | "desert_temple" | "pyramid" => Target::DesertPyramid,
-            "jungle_temple" | "jungle_pyramid" => Target::JungleTemple,
-            "temple" => Target::Temple,
-            "mineshaft" => Target::Mineshaft,
-            "pillager_outpost" | "outpost" => Target::PillagerOutpost,
-            "trail_ruins" => Target::TrailRuins,
-            "trial_chambers" | "trial_chamber" => Target::TrialChambers,
-            "ancient_city" => Target::AncientCity,
-            "shipwreck" => Target::Shipwreck,
-            "ocean_ruin" | "ocean_ruins" => Target::OceanRuin,
-            "igloo" => Target::Igloo,
-            "ruined_portal" => Target::RuinedPortal,
-            "mansion" | "woodland_mansion" => Target::Mansion,
-            _ => return None,
-        })
+        Some(
+            match name
+                .trim()
+                .trim_start_matches("minecraft:")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "village" => Target::Village,
+                "desert_pyramid" | "desert_temple" | "pyramid" => Target::DesertPyramid,
+                "jungle_temple" | "jungle_pyramid" => Target::JungleTemple,
+                "temple" => Target::Temple,
+                "mineshaft" => Target::Mineshaft,
+                "pillager_outpost" | "outpost" => Target::PillagerOutpost,
+                "trail_ruins" => Target::TrailRuins,
+                "trial_chambers" | "trial_chamber" => Target::TrialChambers,
+                "ancient_city" => Target::AncientCity,
+                "shipwreck" => Target::Shipwreck,
+                "ocean_ruin" | "ocean_ruins" => Target::OceanRuin,
+                "igloo" => Target::Igloo,
+                "ruined_portal" => Target::RuinedPortal,
+                "mansion" | "woodland_mansion" => Target::Mansion,
+                "monument" | "ocean_monument" => Target::Monument,
+                "swamp_hut" | "witch_hut" => Target::SwampHut,
+                "buried_treasure" => Target::BuriedTreasure,
+                "stronghold" => Target::Stronghold,
+                _ => return None,
+            },
+        )
     }
 
     /// « se trouve » ou « se trouvent », selon le nom.
@@ -3949,18 +5913,22 @@ impl Target {
             Target::Igloo => "L'igloo le plus proche",
             Target::RuinedPortal => "Le portail en ruine le plus proche",
             Target::Mansion => "Le manoir le plus proche",
+            Target::Monument => "Le monument océanique le plus proche",
+            Target::SwampHut => "La cabane de sorcière la plus proche",
+            Target::BuriedTreasure => "Le trésor enfoui le plus proche",
+            Target::Stronghold => "Le fort le plus proche",
         }
     }
 }
 
 /// Structures du jeu que la commande connaît mais que Basalt ne génère pas encore.
-pub const NOT_GENERATED: [&str; 10] = [
-    "bastion_remnant", "buried_treasure", "end_city", "fortress", "mansion", "monument", "ocean_ruins", "ruined_portal", "shipwreck", "stronghold",
-];
+pub const NOT_GENERATED: [&str; 0] = [];
 
 /// Cases d'une couronne carrée de rayon `r` autour de l'origine.
 fn ring(r: i32) -> impl Iterator<Item = (i32, i32)> {
-    (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (dx, dz))).filter(move |(dx, dz)| dx.abs().max(dz.abs()) == r)
+    (-r..=r)
+        .flat_map(move |dx| (-r..=r).map(move |dz| (dx, dz)))
+        .filter(move |(dx, dz)| dx.abs().max(dz.abs()) == r)
 }
 
 /// La structure de cette sorte est-elle bien générée à cet emplacement de départ ?
@@ -3970,13 +5938,20 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
     // Le biome d'abord (rapide), la hauteur du sol seulement s'il convient
     let biome = v.surface_biome_at(x, z);
     match kind {
+        // Le fort : sous terre, à 35 blocs sous la surface (entre -40 et 20) ; rend le centre
+        // de l'anneau de son portail
+        Kind::Stronghold => {
+            let y = (v.surface(x, z).0 - 35).clamp(-40, 20);
+            Some((x + 25, y + 4, z))
+        }
         Kind::Village => {
-            if Style::for_biome(biome).is_none() {
-                return None;
-            }
+            Style::for_biome(biome)?;
             let top = v.surface(x, z).0;
             // Pas de village au bord d'une falaise : la place du centre doit être à peu près plane
-            let around: Vec<i32> = [(-8, -8), (8, -8), (-8, 8), (8, 8)].iter().map(|(dx, dz)| v.surface(x + dx, z + dz).0).collect();
+            let around: Vec<i32> = [(-8, -8), (8, -8), (-8, 8), (8, 8)]
+                .iter()
+                .map(|(dx, dz)| v.surface(x + dx, z + dz).0)
+                .collect();
             let flat = around.iter().all(|h| (h - top).abs() <= 6);
             (flat && top > SEA_LEVEL && top <= SEA_LEVEL + 60).then_some((x, top + 1, z))
         }
@@ -4006,14 +5981,19 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
         }
         Kind::PillagerOutpost => {
             // Un emplacement sur cinq, comme le jeu, et jamais à moins de 10 chunks d'un village
-            if mix(v.seed(), sx as i64, sz as i64, 165_745_297) % 5 != 0 || !outpost_biome(biome) {
+            if !mix(v.seed(), sx as i64, sz as i64, 165_745_297).is_multiple_of(5)
+                || !outpost_biome(biome)
+            {
                 return None;
             }
             let (rx0, rz0) = (sx.div_euclid(34), sz.div_euclid(34));
             for rx in rx0 - 1..=rx0 + 1 {
                 for rz in rz0 - 1..=rz0 + 1 {
                     let (vx, vz) = grid_start(v.seed(), rx, rz, 34, 8, 10_387_312);
-                    if (vx - sx).abs() <= 10 && (vz - sz).abs() <= 10 && Style::for_biome(v.surface_biome_at(vx * 16 + 8, vz * 16 + 8)).is_some() {
+                    if (vx - sx).abs() <= 10
+                        && (vz - sz).abs() <= 10
+                        && Style::for_biome(v.surface_biome_at(vx * 16 + 8, vz * 16 + 8)).is_some()
+                    {
                         return None;
                     }
                 }
@@ -4037,7 +6017,9 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
             // Assez de roche au-dessus
             (v.surface(x, z).0 > y + 30).then_some((x, y, z))
         }
-        Kind::AncientCity => (v.deep_dark_at(x, z) && v.surface(x, z).0 > -10).then_some((x, -50, z)),
+        Kind::AncientCity => {
+            (v.deep_dark_at(x, z) && v.surface(x, z).0 > -10).then_some((x, -50, z))
+        }
         // Épave : au fond de l'océan, ou échouée sur une plage
         Kind::Shipwreck => {
             if !biome.ocean() && !matches!(biome, B::Beach | B::SnowyBeach) {
@@ -4072,7 +6054,11 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
             if !matches!(biome, B::DarkForest | B::PaleGarden) {
                 return None;
             }
-            let low = [(-16, -16), (16, -16), (-16, 16), (16, 16), (0, 0)].iter().map(|(dx, dz)| v.surface(x + dx, z + dz).0).min().unwrap_or(0);
+            let low = [(-16, -16), (16, -16), (-16, 16), (16, 16), (0, 0)]
+                .iter()
+                .map(|(dx, dz)| v.surface(x + dx, z + dz).0)
+                .min()
+                .unwrap_or(0);
             (low > SEA_LEVEL).then_some((x, low + 1, z))
         }
         Kind::Fossil => {
@@ -4081,6 +6067,59 @@ fn placed(v: &Vanilla, kind: Kind, sx: i32, sz: i32) -> Option<(i32, i32, i32)> 
             }
             let top = v.surface(x, z).0;
             (top > SEA_LEVEL).then_some((x, top - 15, z))
+        }
+        // Monument : au milieu d'un océan profond, entouré d'océan sur 29 blocs
+        Kind::Monument => {
+            if !matches!(
+                biome,
+                B::DeepOcean | B::DeepColdOcean | B::DeepLukewarmOcean | B::DeepFrozenOcean
+            ) {
+                return None;
+            }
+            let wet = [
+                (-29, -29),
+                (29, -29),
+                (-29, 29),
+                (29, 29),
+                (0, -29),
+                (0, 29),
+                (-29, 0),
+                (29, 0),
+            ]
+            .iter()
+            .all(|(dx, dz)| v.surface_biome_at(x + dx, z + dz).ocean());
+            let top = v.surface(x, z).0;
+            (wet && top < SEA_LEVEL - 20).then_some((x, SEA_LEVEL - 23, z))
+        }
+        Kind::SwampHut => {
+            if biome != B::Swamp {
+                return None;
+            }
+            let top = v.surface(x, z).0;
+            Some((x, top.max(SEA_LEVEL) + 3, z))
+        }
+        // Le trésor : au point (9, 9) du chunk, sous le sable d'une plage
+        Kind::BuriedTreasure => {
+            let (tx, tz) = (sx * 16 + 9, sz * 16 + 9);
+            if !matches!(v.surface_biome_at(tx, tz), B::Beach | B::SnowyBeach) {
+                return None;
+            }
+            let top = v.surface(tx, tz).0;
+            Some((tx, top - 2, tz))
+        }
+        Kind::DesertWell => {
+            if biome != B::Desert {
+                return None;
+            }
+            let top = v.surface(x, z).0;
+            (top > SEA_LEVEL).then_some((x, top, z))
+        }
+        // Donjon : sous terre, à une hauteur tirée au hasard, loin sous la surface
+        Kind::Dungeon => {
+            let top = v.surface(x, z).0;
+            let mut rng = Rng::new(mix(v.seed(), sx as i64, sz as i64, 77_006));
+            let y = -56 + rng.below(110) as i32;
+            (y < top - 12).then_some((x - 2 + rng.below(5) as i32, y, z - 2 + rng.below(5) as i32))
         }
     }
 }
@@ -4103,16 +6142,26 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
         Target::Igloo => &[Kind::Igloo],
         Target::RuinedPortal => &[Kind::RuinedPortal],
         Target::Mansion => &[Kind::Mansion],
+        Target::Monument => &[Kind::Monument],
+        Target::SwampHut => &[Kind::SwampHut],
+        Target::BuriedTreasure => &[Kind::BuriedTreasure],
+        Target::Stronghold => {
+            let dist = |&&(sx, sz): &&(i32, i32)| {
+                ((sx * 16 + 8 - x) as i64).pow(2) + ((sz * 16 + 8 - z) as i64).pow(2)
+            };
+            let &(sx, sz) = strongholds(v, &v.structures).iter().min_by_key(dist)?;
+            return placed(v, Kind::Stronghold, sx, sz);
+        }
     };
-    // Structures qui n'existent qu'avec les plans officiels
-    if matches!(what, Target::Shipwreck | Target::OceanRuin | Target::Igloo | Target::RuinedPortal | Target::Mansion) && !v.structures.official.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
     let dist = |p: &(i32, i32, i32)| ((p.0 - x) as i64).pow(2) + ((p.2 - z) as i64).pow(2);
     let mut best: Option<(i32, i32, i32)> = None;
     for kind in kinds {
         // (espacement de la grille en chunks, séparation, sel ; 1 pour les mines : chaque chunk)
-        let (spacing, separation, salt) = GRID.iter().find(|g| g.0 == *kind).map(|g| (g.1, g.2, g.3)).unwrap_or((1, 0, 0));
+        let (spacing, separation, salt) = GRID
+            .iter()
+            .find(|g| g.0 == *kind)
+            .map(|g| (g.1, g.2, g.3))
+            .unwrap_or((1, 0, 0));
         let rings = (10_000 / (spacing * 16)).clamp(20, 640);
         let (rx0, rz0) = ((x >> 4).div_euclid(spacing), (z >> 4).div_euclid(spacing));
         let mut found_at = None;
@@ -4125,6 +6174,11 @@ pub fn locate(v: &Vanilla, what: Target, x: i32, z: i32) -> Option<(i32, i32, i3
                 let (rx, rz) = (rx0 + dx, rz0 + dz);
                 let (sx, sz) = if *kind == Kind::Mineshaft {
                     if mix(v.seed(), rx as i64, rz as i64, 77_001) % 1000 >= 4 {
+                        continue;
+                    }
+                    (rx, rz)
+                } else if *kind == Kind::BuriedTreasure {
+                    if !mix(v.seed(), rx as i64, rz as i64, 77_003).is_multiple_of(100) {
                         continue;
                     }
                     (rx, rz)
@@ -4172,6 +6226,162 @@ pub fn locate_biome(v: &Vanilla, biome: B, x: i32, z: i32) -> Option<(i32, i32, 
 /// Objets possibles : (nom, minimum, maximum, poids).
 fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
     match kind {
+        // (les tables des plugins sont tirées par `plugin_loot::roll`)
+        Loot::Plugin(_) => (&[], (0, 0)),
+        // Archéologie (tables du jeu) : un objet par bloc
+        Loot::ArchaeologyDesertPyramid => (
+            &[
+                ("archer_pottery_sherd", 1, 1, 1),
+                ("miner_pottery_sherd", 1, 1, 1),
+                ("prize_pottery_sherd", 1, 1, 1),
+                ("skull_pottery_sherd", 1, 1, 1),
+                ("diamond", 1, 1, 1),
+                ("tnt", 1, 1, 1),
+                ("gunpowder", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyDesertWell => (
+            &[
+                ("arms_up_pottery_sherd", 1, 1, 2),
+                ("brewer_pottery_sherd", 1, 1, 2),
+                ("brick", 1, 1, 1),
+                ("emerald", 1, 1, 1),
+                ("stick", 1, 1, 1),
+                ("suspicious_stew", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinCold => (
+            &[
+                ("blade_pottery_sherd", 1, 1, 1),
+                ("explorer_pottery_sherd", 1, 1, 1),
+                ("mourner_pottery_sherd", 1, 1, 1),
+                ("plenty_pottery_sherd", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyOceanRuinWarm => (
+            &[
+                ("angler_pottery_sherd", 1, 1, 1),
+                ("shelter_pottery_sherd", 1, 1, 1),
+                ("snort_pottery_sherd", 1, 1, 1),
+                ("sniffer_egg", 1, 1, 1),
+                ("iron_axe", 1, 1, 1),
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("coal", 1, 1, 2),
+                ("gold_nugget", 1, 1, 2),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailCommon => (
+            &[
+                ("emerald", 1, 1, 2),
+                ("wheat", 1, 1, 2),
+                ("wooden_hoe", 1, 1, 2),
+                ("clay_ball", 1, 1, 2),
+                ("brick", 1, 1, 2),
+                ("yellow_dye", 1, 1, 2),
+                ("blue_dye", 1, 1, 2),
+                ("light_blue_dye", 1, 1, 2),
+                ("white_dye", 1, 1, 2),
+                ("orange_dye", 1, 1, 2),
+                ("red_candle", 1, 1, 2),
+                ("green_candle", 1, 1, 2),
+                ("purple_candle", 1, 1, 2),
+                ("brown_candle", 1, 1, 2),
+                ("magenta_stained_glass_pane", 1, 1, 1),
+                ("pink_stained_glass_pane", 1, 1, 1),
+                ("blue_stained_glass_pane", 1, 1, 1),
+                ("light_blue_stained_glass_pane", 1, 1, 1),
+                ("red_stained_glass_pane", 1, 1, 1),
+                ("yellow_stained_glass_pane", 1, 1, 1),
+                ("purple_stained_glass_pane", 1, 1, 1),
+                ("spruce_hanging_sign", 1, 1, 1),
+                ("oak_hanging_sign", 1, 1, 1),
+                ("gold_nugget", 1, 1, 1),
+                ("coal", 1, 1, 1),
+                ("wheat_seeds", 1, 1, 1),
+                ("beetroot_seeds", 1, 1, 1),
+                ("deadbush", 1, 1, 1),
+                ("flower_pot", 1, 1, 1),
+                ("string", 1, 1, 1),
+                ("lead", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        Loot::ArchaeologyTrailRare => (
+            &[
+                ("burn_pottery_sherd", 1, 1, 1),
+                ("danger_pottery_sherd", 1, 1, 1),
+                ("friend_pottery_sherd", 1, 1, 1),
+                ("heart_pottery_sherd", 1, 1, 1),
+                ("heartbreak_pottery_sherd", 1, 1, 1),
+                ("howl_pottery_sherd", 1, 1, 1),
+                ("sheaf_pottery_sherd", 1, 1, 1),
+                ("wayfinder_armor_trim_smithing_template", 1, 1, 1),
+                ("raiser_armor_trim_smithing_template", 1, 1, 1),
+                ("shaper_armor_trim_smithing_template", 1, 1, 1),
+                ("host_armor_trim_smithing_template", 1, 1, 1),
+                ("music_disc_relic", 1, 1, 1),
+            ],
+            (1, 1),
+        ),
+        // Coffres-forts : ce que donne une clé (deux à quatre tirages)
+        Loot::TrialVault => (
+            &[
+                ("emerald", 2, 4, 5),
+                ("arrow", 2, 8, 4),
+                ("iron_ingot", 1, 2, 3),
+                ("wind_charge", 1, 3, 4),
+                ("honey_bottle", 1, 2, 3),
+                ("ominous_bottle", 1, 1, 2),
+                ("diamond", 1, 2, 1),
+                ("shield", 1, 1, 2),
+                ("bow", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("iron_axe", 1, 1, 2),
+                ("iron_chestplate", 1, 1, 2),
+                ("golden_carrot", 1, 1, 2),
+                ("golden_apple", 1, 1, 1),
+                ("diamond_chestplate", 1, 1, 1),
+                ("diamond_axe", 1, 1, 1),
+                ("bolt_armor_trim_smithing_template", 1, 1, 1),
+                ("guster_pottery_sherd", 1, 1, 1),
+                ("scrape_pottery_sherd", 1, 1, 1),
+                ("music_disc_precipice", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
+        Loot::TrialVaultOminous => (
+            &[
+                ("emerald", 4, 10, 5),
+                ("wind_charge", 4, 12, 4),
+                ("diamond", 2, 3, 3),
+                ("emerald_block", 1, 1, 2),
+                ("iron_block", 1, 1, 2),
+                ("crossbow", 1, 1, 2),
+                ("golden_apple", 1, 1, 2),
+                ("diamond_axe", 1, 1, 2),
+                ("diamond_chestplate", 1, 1, 2),
+                ("diamond_block", 1, 1, 1),
+                ("enchanted_golden_apple", 1, 1, 1),
+                ("flow_armor_trim_smithing_template", 1, 1, 1),
+                ("flow_banner_pattern", 1, 1, 1),
+                ("music_disc_creator", 1, 1, 1),
+                ("heavy_core", 1, 1, 1),
+            ],
+            (2, 4),
+        ),
         Loot::Village => (
             &[
                 ("bread", 1, 4, 15),
@@ -4338,7 +6548,13 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             (3, 6),
         ),
         Loot::ShipwreckMap => (
-            &[("paper", 1, 10, 20), ("feather", 1, 5, 10), ("book", 1, 5, 5), ("clock", 1, 1, 1), ("compass", 1, 1, 1)],
+            &[
+                ("paper", 1, 10, 20),
+                ("feather", 1, 5, 10),
+                ("book", 1, 5, 5),
+                ("clock", 1, 1, 1),
+                ("compass", 1, 1, 1),
+            ],
             (3, 6),
         ),
         Loot::OceanRuin => (
@@ -4408,6 +6624,166 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             ],
             (2, 4),
         ),
+        Loot::BuriedTreasure => (
+            &[
+                ("iron_ingot", 1, 4, 20),
+                ("gold_ingot", 1, 4, 10),
+                ("tnt", 1, 2, 5),
+                ("emerald", 4, 8, 5),
+                ("diamond", 1, 2, 5),
+                ("prismarine_crystals", 1, 5, 5),
+                ("cooked_cod", 2, 4, 10),
+                ("cooked_salmon", 2, 4, 10),
+                ("leather_chestplate", 1, 1, 1),
+                ("iron_sword", 1, 1, 1),
+            ],
+            (5, 10),
+        ),
+        Loot::Dungeon => (
+            &[
+                ("saddle", 1, 1, 20),
+                ("golden_apple", 1, 1, 15),
+                ("enchanted_golden_apple", 1, 1, 2),
+                ("music_disc_otherside", 1, 1, 2),
+                ("music_disc_13", 1, 1, 15),
+                ("music_disc_cat", 1, 1, 15),
+                ("name_tag", 1, 1, 20),
+                ("golden_horse_armor", 1, 1, 10),
+                ("iron_horse_armor", 1, 1, 15),
+                ("diamond_horse_armor", 1, 1, 5),
+                ("book", 1, 1, 10),
+                ("iron_ingot", 1, 4, 10),
+                ("gold_ingot", 1, 4, 5),
+                ("bread", 1, 1, 20),
+                ("wheat", 1, 4, 20),
+                ("bucket", 1, 1, 10),
+                ("redstone", 1, 4, 15),
+                ("coal", 1, 4, 15),
+                ("melon_seeds", 2, 4, 10),
+                ("pumpkin_seeds", 2, 4, 10),
+                ("beetroot_seeds", 2, 4, 10),
+                ("bone", 1, 8, 10),
+                ("gunpowder", 1, 8, 10),
+                ("rotten_flesh", 1, 8, 10),
+                ("string", 1, 8, 10),
+            ],
+            (3, 8),
+        ),
+        // Vestiges de bastion (tables du jeu, réduites à un seul tirage pondéré)
+        Loot::BastionOther => (
+            &[
+                ("diamond_pickaxe", 1, 1, 6),
+                ("diamond_shovel", 1, 1, 6),
+                ("crossbow", 1, 1, 6),
+                ("ancient_debris", 1, 1, 12),
+                ("netherite_scrap", 1, 1, 4),
+                ("arrow", 10, 22, 10),
+                ("piglin_banner_pattern", 1, 1, 9),
+                ("music_disc_pigstep", 1, 1, 5),
+                ("golden_carrot", 6, 17, 12),
+                ("golden_apple", 1, 1, 9),
+                ("book", 1, 1, 10),
+                ("iron_sword", 1, 1, 2),
+                ("iron_block", 1, 1, 2),
+                ("golden_boots", 1, 1, 1),
+                ("golden_axe", 1, 1, 1),
+                ("gold_block", 1, 1, 2),
+                ("crying_obsidian", 1, 5, 2),
+                ("gold_ingot", 2, 6, 2),
+                ("iron_ingot", 1, 6, 2),
+                ("golden_sword", 1, 1, 2),
+                ("golden_chestplate", 1, 1, 2),
+                ("golden_helmet", 1, 1, 2),
+                ("golden_leggings", 1, 1, 2),
+                ("string", 4, 6, 4),
+                ("leather", 1, 3, 4),
+                ("arrow", 5, 17, 4),
+                ("iron_nugget", 2, 6, 4),
+                ("gold_nugget", 2, 6, 4),
+                ("cooked_porkchop", 2, 5, 4),
+                ("magma_cream", 2, 6, 4),
+                ("obsidian", 4, 6, 4),
+                ("gilded_blackstone", 1, 5, 2),
+            ],
+            (2, 6),
+        ),
+        Loot::BastionBridge => (
+            &[
+                ("lodestone", 1, 1, 6),
+                ("crossbow", 1, 1, 6),
+                ("arrow", 10, 28, 6),
+                ("gilded_blackstone", 8, 12, 6),
+                ("crying_obsidian", 3, 8, 6),
+                ("gold_block", 1, 1, 6),
+                ("gold_ingot", 4, 9, 6),
+                ("iron_ingot", 4, 9, 6),
+                ("golden_sword", 1, 1, 6),
+                ("golden_chestplate", 1, 1, 6),
+                ("golden_helmet", 1, 1, 6),
+                ("golden_leggings", 1, 1, 6),
+                ("golden_boots", 1, 1, 6),
+                ("golden_axe", 1, 1, 6),
+                ("string", 1, 6, 6),
+                ("leather", 1, 3, 6),
+                ("arrow", 5, 17, 6),
+                ("iron_nugget", 2, 6, 6),
+                ("gold_nugget", 2, 6, 6),
+            ],
+            (3, 7),
+        ),
+        Loot::BastionHoglinStable => (
+            &[
+                ("diamond_shovel", 1, 1, 15),
+                ("diamond_pickaxe", 1, 1, 12),
+                ("netherite_scrap", 1, 1, 8),
+                ("ancient_debris", 1, 1, 12),
+                ("ancient_debris", 2, 2, 5),
+                ("saddle", 1, 1, 12),
+                ("gold_block", 2, 4, 16),
+                ("golden_carrot", 8, 17, 10),
+                ("golden_apple", 1, 1, 10),
+                ("golden_axe", 1, 1, 6),
+                ("crying_obsidian", 1, 5, 6),
+                ("glowstone", 3, 6, 6),
+                ("gilded_blackstone", 2, 5, 6),
+                ("soul_sand", 2, 7, 6),
+                ("crimson_nylium", 2, 7, 6),
+                ("gold_nugget", 2, 8, 6),
+                ("leather", 1, 3, 6),
+                ("arrow", 5, 17, 6),
+                ("string", 3, 8, 6),
+                ("porkchop", 2, 5, 6),
+                ("cooked_porkchop", 2, 5, 6),
+                ("crimson_fungus", 2, 7, 6),
+                ("crimson_roots", 2, 7, 6),
+            ],
+            (3, 7),
+        ),
+        Loot::BastionTreasure => (
+            &[
+                ("netherite_ingot", 1, 1, 15),
+                ("ancient_debris", 1, 1, 10),
+                ("netherite_scrap", 1, 1, 8),
+                ("ancient_debris", 2, 2, 4),
+                ("diamond_sword", 1, 1, 6),
+                ("diamond_chestplate", 1, 1, 6),
+                ("diamond_helmet", 1, 1, 6),
+                ("diamond_leggings", 1, 1, 6),
+                ("diamond_boots", 1, 1, 6),
+                ("diamond", 2, 6, 5),
+                ("enchanted_golden_apple", 1, 1, 2),
+                ("arrow", 12, 25, 12),
+                ("gold_block", 2, 5, 12),
+                ("iron_block", 2, 5, 12),
+                ("gold_ingot", 3, 9, 12),
+                ("iron_ingot", 3, 9, 12),
+                ("crying_obsidian", 3, 5, 12),
+                ("quartz", 8, 23, 12),
+                ("gilded_blackstone", 5, 15, 12),
+                ("magma_cream", 3, 8, 12),
+            ],
+            (4, 8),
+        ),
         Loot::WoodlandMansion => (
             &[
                 ("lead", 1, 1, 20),
@@ -4435,6 +6811,81 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
             ],
             (2, 7),
         ),
+        Loot::StrongholdCorridor => (
+            &[
+                ("ender_pearl", 1, 1, 10),
+                ("diamond", 1, 3, 3),
+                ("iron_ingot", 1, 5, 10),
+                ("gold_ingot", 1, 3, 5),
+                ("redstone", 4, 9, 5),
+                ("bread", 1, 3, 15),
+                ("apple", 1, 3, 15),
+                ("iron_pickaxe", 1, 1, 5),
+                ("iron_sword", 1, 1, 5),
+                ("iron_chestplate", 1, 1, 5),
+                ("iron_helmet", 1, 1, 5),
+                ("iron_leggings", 1, 1, 5),
+                ("iron_boots", 1, 1, 5),
+                ("golden_apple", 1, 1, 1),
+                ("saddle", 1, 1, 1),
+                ("iron_horse_armor", 1, 1, 1),
+                ("golden_horse_armor", 1, 1, 1),
+                ("diamond_horse_armor", 1, 1, 1),
+                ("book", 1, 1, 1),
+            ],
+            (2, 3),
+        ),
+        Loot::StrongholdCrossing => (
+            &[
+                ("iron_ingot", 1, 5, 10),
+                ("gold_ingot", 1, 3, 5),
+                ("redstone", 4, 9, 5),
+                ("coal", 3, 8, 10),
+                ("bread", 1, 3, 15),
+                ("apple", 1, 3, 15),
+                ("iron_pickaxe", 1, 1, 1),
+                ("book", 1, 1, 1),
+            ],
+            (1, 4),
+        ),
+        Loot::StrongholdLibrary => (
+            &[
+                ("book", 1, 3, 20),
+                ("paper", 2, 7, 20),
+                ("empty_map", 1, 1, 1),
+                ("compass", 1, 1, 1),
+                ("bookshelf", 1, 1, 2),
+            ],
+            (2, 10),
+        ),
+        Loot::EndCity => (
+            &[
+                ("diamond", 2, 7, 5),
+                ("iron_ingot", 4, 8, 10),
+                ("gold_ingot", 2, 7, 15),
+                ("emerald", 2, 6, 2),
+                ("beetroot_seeds", 1, 10, 5),
+                ("saddle", 1, 1, 3),
+                ("iron_horse_armor", 1, 1, 1),
+                ("golden_horse_armor", 1, 1, 1),
+                ("diamond_horse_armor", 1, 1, 1),
+                ("diamond_sword", 1, 1, 3),
+                ("diamond_boots", 1, 1, 3),
+                ("diamond_chestplate", 1, 1, 3),
+                ("diamond_leggings", 1, 1, 3),
+                ("diamond_helmet", 1, 1, 3),
+                ("diamond_pickaxe", 1, 1, 3),
+                ("diamond_shovel", 1, 1, 3),
+                ("iron_sword", 1, 1, 3),
+                ("iron_boots", 1, 1, 3),
+                ("iron_chestplate", 1, 1, 3),
+                ("iron_leggings", 1, 1, 3),
+                ("iron_helmet", 1, 1, 3),
+                ("iron_pickaxe", 1, 1, 3),
+                ("iron_shovel", 1, 1, 3),
+            ],
+            (2, 6),
+        ),
         Loot::TrialSupply => (
             &[
                 ("arrow", 4, 14, 2),
@@ -4459,7 +6910,15 @@ fn table(kind: Loot) -> (&'static [(&'static str, u8, u8, u32)], (u32, u32)) {
 /// pour une graine et une position données.
 pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static str, u8)> {
     let (items, (lo, hi)) = table(kind);
-    let mut rng = Rng::new(mix(seed ^ (pos.1 as u64).wrapping_mul(0x9e37), pos.0 as i64, pos.2 as i64, 4242));
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let mut rng = Rng::new(mix(
+        seed ^ (pos.1 as u64).wrapping_mul(0x9e37),
+        pos.0 as i64,
+        pos.2 as i64,
+        4242,
+    ));
     let total: u32 = items.iter().map(|i| i.3).sum();
     let rolls = lo + rng.below(hi - lo + 1);
     let mut used = [false; 27];
@@ -4474,7 +6933,9 @@ pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static
                 false
             }
         });
-        let Some((name, min, max, _)) = item else { continue };
+        let Some((name, min, max, _)) = item else {
+            continue;
+        };
         let count = min + rng.below((max - min + 1) as u32) as u8;
         let mut slot = rng.below(27) as usize;
         while used[slot] {
@@ -4482,6 +6943,15 @@ pub fn loot(kind: Loot, seed: u64, pos: (i32, i32, i32)) -> Vec<(usize, &'static
         }
         used[slot] = true;
         out.push((slot, *name, count));
+    }
+    // Le trésor enfoui garde toujours le cœur de la mer
+    if kind == Loot::BuriedTreasure {
+        let slot = (0..27)
+            .find(|s| !used[(s + 13) % 27])
+            .map(|s| (s + 13) % 27)
+            .unwrap_or(13);
+        out.retain(|i| i.0 != slot);
+        out.push((slot, "heart_of_the_sea", 1));
     }
     out
 }
@@ -4491,9 +6961,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plugin_loot_tables_have_names_and_roll() {
+        let t = plugin_loot::Table {
+            rolls: (2, 2),
+            entries: vec![plugin_loot::Entry {
+                item: "minecraft:diamond".into(),
+                min: 1,
+                max: 3,
+                weight: 1,
+                meta: 0,
+            }],
+        };
+        assert!(plugin_loot::register("Essai:Tresor", t));
+        let l = Loot::from_name("essai:tresor").expect("table de plugin");
+        assert_eq!(l.name(), "essai:tresor");
+        assert_eq!(Loot::from_name("essai:tresor"), Some(l));
+        let got = plugin_loot::roll(&plugin_loot::get("essai:tresor").unwrap(), 1, (0, 0, 0));
+        assert_eq!(got.len(), 2);
+        assert!(got
+            .iter()
+            .all(|g| g.1 == "minecraft:diamond" && (1..=3).contains(&g.2)));
+        assert!(loot(l, 1, (0, 0, 0)).is_empty());
+        assert_eq!(Loot::from_name("minecraft:nothing"), None);
+        plugin_loot::remove("essai:tresor");
+        assert!(plugin_loot::get("essai:tresor").is_none());
+    }
+
+    #[test]
     fn frames_rotate_like_directions() {
         for rot in 0..4u8 {
-            let f = Frame { x: 0, y: 0, z: 0, rot };
+            let f = Frame {
+                x: 0,
+                y: 0,
+                z: 0,
+                rot,
+            };
             let (x, _, z) = f.at(0, 0, 1);
             assert_eq!((x, z), f.dir(D::S).step(), "rotation {}", rot);
             let (x, _, z) = f.at(1, 0, 0);
@@ -4511,17 +7013,110 @@ mod tests {
         assert!(slots.iter().all(|s| *s < 27));
     }
 
+    #[test]
+    fn strongholds_sit_in_rings_around_the_centre() {
+        let list = stronghold_chunks(12345);
+        assert_eq!(list.len(), 128);
+        assert_eq!(list, stronghold_chunks(12345));
+        assert_ne!(list, stronghold_chunks(54321));
+        // Les trois premiers entre 1 280 et 2 816 blocs du centre, les suivants plus loin
+        for (i, (x, z)) in list.iter().enumerate() {
+            let d = ((x * x + z * z) as f64).sqrt() * 16.0;
+            if i < 3 {
+                assert!((1280.0..=2816.0).contains(&d), "fort {} à {} blocs", i, d);
+            } else {
+                assert!(d > 1280.0 + 1024.0, "fort {} à {} blocs", i, d);
+            }
+        }
+    }
+
+    /// Un fort : les douze cadres de son portail autour d'un bassin de lave, trois coffres,
+    /// un générateur de poissons d'argent ; /locate le trouve.
+    #[test]
+    fn a_stronghold_has_its_portal_room() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
+        let p = Palette::new(&|n| data.state_from_spec(n));
+        let v = Vanilla::new(12345);
+        let (sx, sz) = stronghold_chunks(12345)[0];
+        let plan = build(&v, &p, (Kind::Stronghold, sx, sz));
+        let ring = placed(&v, Kind::Stronghold, sx, sz).unwrap();
+        let mut blocks: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        for ((cx, cz), list) in &plan.blocks {
+            assert!((cx - sx).abs() <= STRONGHOLD_REACH && (cz - sz).abs() <= STRONGHOLD_REACH);
+            for (x, y, z, st) in list {
+                blocks.insert((cx * 16 + *x as i32, *y as i32, cz * 16 + *z as i32), *st);
+            }
+        }
+        let name = |pos: (i32, i32, i32)| {
+            blocks
+                .get(&pos)
+                .and_then(|s| data.block_name(*s))
+                .unwrap_or("")
+                .to_string()
+        };
+        let frames = (-2..=2)
+            .flat_map(|dx| (-2..=2).map(move |dz| (dx, dz)))
+            .filter(|(dx, dz)| {
+                name((ring.0 + dx, ring.1, ring.2 + dz)) == "minecraft:end_portal_frame"
+            })
+            .count();
+        assert_eq!(frames, 12);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                assert_eq!(
+                    name((ring.0 + dx, ring.1 - 1, ring.2 + dz)),
+                    "minecraft:lava"
+                );
+                assert_eq!(name((ring.0 + dx, ring.1, ring.2 + dz)), "minecraft:air");
+            }
+        }
+        let loots: Vec<Loot> = plan.chests.values().flatten().map(|c| c.3).collect();
+        for want in [
+            Loot::StrongholdCorridor,
+            Loot::StrongholdCrossing,
+            Loot::StrongholdLibrary,
+        ] {
+            assert!(loots.contains(&want), "{:?}", want);
+        }
+        let spawners: Vec<_> = plan.spawners.values().flatten().collect();
+        assert_eq!(spawners.len(), 1);
+        assert_eq!(spawners[0].3, "minecraft:silverfish");
+        // Sous terre
+        assert!(ring.1 < v.surface(ring.0, ring.2).0);
+        // /locate le trouve, depuis le centre du monde
+        let near = locate(&v, Target::Stronghold, 0, 0).unwrap();
+        let best = stronghold_chunks(12345)
+            .iter()
+            .take(3)
+            .map(|&(x, z)| placed(&v, Kind::Stronghold, x, z).unwrap())
+            .min_by_key(|p| (p.0 as i64).pow(2) + (p.2 as i64).pow(2))
+            .unwrap();
+        assert_eq!(near, best);
+        assert_eq!(
+            Target::parse("minecraft:stronghold"),
+            Some(Target::Stronghold)
+        );
+    }
+
     /// Sur la graine 12345 : un village, une pyramide, un temple et une mine connus se
     /// génèrent avec leurs coffres, et le monde retrouve ces coffres à leur place.
     #[test]
     fn known_structures_are_built_with_their_chests() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
         let p = Palette::new(&|n| data.state_from_spec(n));
         let v = Vanilla::new(12345);
         let count = |plan: &Plan| plan.chests.values().map(|c| c.len()).sum::<usize>();
         let village = build(&v, &p, (Kind::Village, 46, -17));
-        assert!(village.blocks.values().map(|b| b.len()).sum::<usize>() > 3000, "village trop petit");
+        assert!(
+            village.blocks.values().map(|b| b.len()).sum::<usize>() > 3000,
+            "village trop petit"
+        );
         assert!(count(&village) >= 1);
         let pyramid = build(&v, &p, (Kind::DesertPyramid, 71, -31));
         assert_eq!(count(&pyramid), 4);
@@ -4533,9 +7128,17 @@ mod tests {
         let ((cx, cz), list) = pyramid.chests.iter().next().unwrap();
         let (x, y, z, _) = list[0];
         let pos = (cx * 16 + x as i32, y as i32, cz * 16 + z as i32);
-        let mut world = super::super::World::with_generator(super::super::generator::Generator::new(super::super::generator::Kind::Vanilla, 12345, Palette::new(&|n| data.state_from_spec(n))));
+        let mut world =
+            super::super::World::with_generator(super::super::generator::Generator::new(
+                super::super::generator::Kind::Vanilla,
+                12345,
+                Palette::new(&|n| data.state_from_spec(n)),
+            ));
         assert_eq!(world.structure_chest(pos), Some(Loot::DesertPyramid));
-        assert!(data.block_name(world.get(pos.0, pos.1, pos.2)).unwrap().ends_with("chest"));
+        assert!(data
+            .block_name(world.get(pos.0, pos.1, pos.2))
+            .unwrap()
+            .ends_with("chest"));
         let air = world.air;
         world.set(pos.0, pos.1, pos.2, air);
         assert_eq!(world.structure_chest(pos), None);
@@ -4547,15 +7150,27 @@ mod tests {
     fn locate_finds_generated_structures() {
         let v = Vanilla::new(12345);
         let p = Palette::new(&|_| None);
-        for what in [Target::Village, Target::DesertPyramid, Target::JungleTemple, Target::Mineshaft] {
-            let (x, _, z) = locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
+        for what in [
+            Target::Village,
+            Target::DesertPyramid,
+            Target::JungleTemple,
+            Target::Mineshaft,
+        ] {
+            let (x, _, z) =
+                locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
             let kind = match what {
                 Target::Village => Kind::Village,
                 Target::DesertPyramid => Kind::DesertPyramid,
                 Target::JungleTemple => Kind::JungleTemple,
                 _ => Kind::Mineshaft,
             };
-            assert!(!build(&v, &p, (kind, (x - 8) >> 4, (z - 8) >> 4)).is_empty(), "{:?} indiquée en {} {} mais absente", what, x, z);
+            assert!(
+                !build(&v, &p, (kind, (x - 8) >> 4, (z - 8) >> 4)).is_empty(),
+                "{:?} indiquée en {} {} mais absente",
+                what,
+                x,
+                z
+            );
         }
         let (x, _, z) = locate_biome(&v, B::Desert, 0, 0).expect("pas de désert");
         assert_eq!(v.surface_biome_at(x, z), B::Desert);
@@ -4569,28 +7184,67 @@ mod tests {
     #[test]
     fn recent_structures_are_found_and_built() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
         let p = Palette::new(&|n| data.state_from_spec(n));
         let v = Vanilla::new(12345);
         for (what, kind, signature, chests) in [
-            (Target::PillagerOutpost, Kind::PillagerOutpost, "dark_oak_fence", 1),
+            (
+                Target::PillagerOutpost,
+                Kind::PillagerOutpost,
+                "dark_oak_fence",
+                1,
+            ),
             (Target::TrailRuins, Kind::TrailRuins, "suspicious_gravel", 0),
             (Target::TrialChambers, Kind::TrialChambers, "vault", 3),
-            (Target::AncientCity, Kind::AncientCity, "reinforced_deepslate", 2),
+            (
+                Target::AncientCity,
+                Kind::AncientCity,
+                "reinforced_deepslate",
+                2,
+            ),
         ] {
             let started = std::time::Instant::now();
-            let (x, y, z) = locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
+            let (x, y, z) =
+                locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
             let found_in = started.elapsed();
             let plan = build(&v, &p, (kind, (x - 8) >> 4, (z - 8) >> 4));
-            let names: Vec<&str> = plan.blocks.values().flatten().filter_map(|b| data.block_name(b.3)).collect();
-            let has = |n: &str| names.iter().any(|b| b.trim_start_matches("minecraft:") == n);
+            let names: Vec<&str> = plan
+                .blocks
+                .values()
+                .flatten()
+                .filter_map(|b| data.block_name(b.3))
+                .collect();
+            let has = |n: &str| {
+                names
+                    .iter()
+                    .any(|b| b.trim_start_matches("minecraft:") == n)
+            };
             let count = plan.chests.values().map(|c| c.len()).sum::<usize>();
-            eprintln!("{:?} en {} {} {} ({} blocs, {} coffres, trouvé en {:?})", what, x, y, z, names.len(), count, found_in);
+            eprintln!(
+                "{:?} en {} {} {} ({} blocs, {} coffres, trouvé en {:?})",
+                what,
+                x,
+                y,
+                z,
+                names.len(),
+                count,
+                found_in
+            );
             assert!(has(signature), "{:?} sans {}", what, signature);
             if what == Target::TrialChambers {
                 // Le monde lui-même contient la structure : générateur au centre du hall
-                let world = super::super::World::with_generator(super::super::generator::Generator::new(super::super::generator::Kind::Vanilla, 12345, Palette::new(&|n| data.state_from_spec(n))));
-                assert_eq!(data.block_name(world.get(x, y + 2, z)), Some("minecraft:trial_spawner"));
+                let world =
+                    super::super::World::with_generator(super::super::generator::Generator::new(
+                        super::super::generator::Kind::Vanilla,
+                        12345,
+                        Palette::new(&|n| data.state_from_spec(n)),
+                    ));
+                assert_eq!(
+                    data.block_name(world.get(x, y + 2, z)),
+                    Some("minecraft:trial_spawner")
+                );
             }
             assert!(count >= chests, "{:?} : {} coffres", what, count);
         }
@@ -4601,17 +7255,27 @@ mod tests {
     #[test]
     fn official_plans_are_assembled() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        let path = std::env::var("BASALT_STRUCTURES").unwrap_or_else(|_| "/tmp/vs/structures".into());
-        let Ok(t) = Templates::load(std::path::Path::new(&path), &|n| data.state_from_spec(n)) else {
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
+        let path =
+            std::env::var("BASALT_STRUCTURES").unwrap_or_else(|_| "/tmp/vs/structures".into());
+        let Ok(t) = Templates::load(std::path::Path::new(&path), &|n| data.state_from_spec(n))
+        else {
             eprintln!("plans absents : test ignoré");
             return;
         };
-        let p = Palette::new(&|n| data.state_from_spec(n)).with_templates(Some(std::sync::Arc::new(t)));
+        let p =
+            Palette::new(&|n| data.state_from_spec(n)).with_templates(Some(std::sync::Arc::new(t)));
         let v = Vanilla::new(12345);
         for (what, kind, signature, chests) in [
             (Target::Village, Kind::Village, "bell", 1),
-            (Target::PillagerOutpost, Kind::PillagerOutpost, "dark_oak_fence", 1),
+            (
+                Target::PillagerOutpost,
+                Kind::PillagerOutpost,
+                "dark_oak_fence",
+                1,
+            ),
             (Target::TrailRuins, Kind::TrailRuins, "suspicious_gravel", 0),
             (Target::AncientCity, Kind::AncientCity, "sculk_shrieker", 2),
             (Target::Shipwreck, Kind::Shipwreck, "chest", 1),
@@ -4622,10 +7286,20 @@ mod tests {
         ] {
             // Le monde sait qu'il a les plans (sinon `locate` ignore ces structures)
             near(&v, &p, &v.structures, 0, 0);
-            let (x, _, z) = locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
+            let (x, _, z) =
+                locate(&v, what, 0, 0).unwrap_or_else(|| panic!("{:?} introuvable", what));
             let plan = build(&v, &p, (kind, (x - 8) >> 4, (z - 8) >> 4));
-            let names: Vec<&str> = plan.blocks.values().flatten().filter_map(|b| data.block_name(b.3)).collect();
-            let has = |n: &str| names.iter().any(|b| b.trim_start_matches("minecraft:") == n);
+            let names: Vec<&str> = plan
+                .blocks
+                .values()
+                .flatten()
+                .filter_map(|b| data.block_name(b.3))
+                .collect();
+            let has = |n: &str| {
+                names
+                    .iter()
+                    .any(|b| b.trim_start_matches("minecraft:") == n)
+            };
             let count = plan.chests.values().map(|c| c.len()).sum::<usize>();
             eprintln!("{:?} : {} blocs, {} coffres", what, names.len(), count);
             assert!(has(signature), "{:?} sans {}", what, signature);
@@ -4634,31 +7308,62 @@ mod tests {
             assert!(!has("jigsaw") && !has("structure_block"));
         }
         // Un fossile, dans le premier chunk de désert ou de marais qui en a un
-        let fossil = (0..4000).map(|i| (i % 64 - 32, i / 64 - 32)).find_map(|(cx, cz)| {
-            (mix(v.seed(), cx as i64, cz as i64, 77_002) % 64 == 0 && placed(&v, Kind::Fossil, cx, cz).is_some()).then(|| build(&v, &p, (Kind::Fossil, cx, cz)))
-        });
+        let fossil = (0..4000)
+            .map(|i| (i % 64 - 32, i / 64 - 32))
+            .find_map(|(cx, cz)| {
+                (mix(v.seed(), cx as i64, cz as i64, 77_002).is_multiple_of(64)
+                    && placed(&v, Kind::Fossil, cx, cz).is_some())
+                .then(|| build(&v, &p, (Kind::Fossil, cx, cz)))
+            });
         if let Some(plan) = fossil {
-            assert!(plan.blocks.values().flatten().any(|b| data.block_name(b.3) == Some("minecraft:bone_block")), "fossile sans os");
+            assert!(
+                plan.blocks
+                    .values()
+                    .flatten()
+                    .any(|b| data.block_name(b.3) == Some("minecraft:bone_block")),
+                "fossile sans os"
+            );
         }
         // Le monde généré contient bien le village, sans erreur
         let (x, y, z) = locate(&v, Target::Village, 0, 0).unwrap();
-        let world = super::super::World::with_generator(super::super::generator::Generator::new(super::super::generator::Kind::Vanilla, 12345, p.clone()));
+        let world = super::super::World::with_generator(super::super::generator::Generator::new(
+            super::super::generator::Kind::Vanilla,
+            12345,
+            p.clone(),
+        ));
         assert_ne!(world.get(x, y - 1, z), p.air);
         // Les lits gardent leur couleur : envoyée avec le chunk
         let plan = build(&v, &p, (Kind::Village, (x - 8) >> 4, (z - 8) >> 4));
-        let (&(cx, cz), beds) = plan.beds.iter().find(|(_, b)| !b.is_empty()).expect("des lits");
-        assert!(plan.beds.values().flatten().any(|b| b.3 != 14), "pas que des lits rouges");
+        let (&(cx, cz), beds) = plan
+            .beds
+            .iter()
+            .find(|(_, b)| !b.is_empty())
+            .expect("des lits");
+        assert!(
+            plan.beds.values().flatten().any(|b| b.3 != 14),
+            "pas que des lits rouges"
+        );
         let (bx, by, bz, _) = beds[0];
         world.get(cx * 16 + bx as i32, by as i32, cz * 16 + bz as i32);
         let (_, payload) = world.chunk_payload(cx, cz);
-        assert!(payload.windows(3).any(|w| w == b"Bed"), "couleur des lits absente du chunk");
+        assert!(
+            payload.windows(3).any(|w| w == b"Bed"),
+            "couleur des lits absente du chunk"
+        );
         // Épave : ses escaliers et dalles gardent l'eau de la mer
         let (x, _, z) = locate(&v, Target::Shipwreck, 0, 0).unwrap();
         let plan = build(&v, &p, (Kind::Shipwreck, (x - 8) >> 4, (z - 8) >> 4));
-        let wet = plan.blocks.iter().flat_map(|((cx, cz), list)| list.iter().map(move |b| (cx * 16 + b.0 as i32, b.1 as i32, cz * 16 + b.2 as i32))).filter(|&(x, y, z)| {
-            world.get(x, y, z);
-            world.is_wet(x, y, z)
-        });
+        let wet = plan
+            .blocks
+            .iter()
+            .flat_map(|((cx, cz), list)| {
+                list.iter()
+                    .map(move |b| (cx * 16 + b.0 as i32, b.1 as i32, cz * 16 + b.2 as i32))
+            })
+            .filter(|&(x, y, z)| {
+                world.get(x, y, z);
+                world.is_wet(x, y, z)
+            });
         assert!(wet.count() > 10, "épave sans eau dans ses blocs");
     }
 
@@ -4666,10 +7371,44 @@ mod tests {
     #[test]
     fn loot_items_exist() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        let Ok(data) = crate::data::GameData::load(&dir) else { return };
-        for kind in [Loot::Village, Loot::DesertPyramid, Loot::JungleTemple, Loot::Mineshaft, Loot::PillagerOutpost, Loot::AncientCity, Loot::TrialCorridor, Loot::TrialSupply, Loot::ShipwreckSupply, Loot::ShipwreckTreasure, Loot::ShipwreckMap, Loot::OceanRuin, Loot::Igloo, Loot::RuinedPortal, Loot::WoodlandMansion, Loot::NetherFortress] {
+        let Ok(data) = crate::data::GameData::load(&dir) else {
+            return;
+        };
+        for kind in [
+            Loot::Village,
+            Loot::DesertPyramid,
+            Loot::JungleTemple,
+            Loot::Mineshaft,
+            Loot::PillagerOutpost,
+            Loot::AncientCity,
+            Loot::TrialCorridor,
+            Loot::TrialSupply,
+            Loot::ShipwreckSupply,
+            Loot::ShipwreckTreasure,
+            Loot::ShipwreckMap,
+            Loot::OceanRuin,
+            Loot::Igloo,
+            Loot::RuinedPortal,
+            Loot::WoodlandMansion,
+            Loot::NetherFortress,
+            Loot::BastionOther,
+            Loot::BastionBridge,
+            Loot::BastionHoglinStable,
+            Loot::BastionTreasure,
+            Loot::BuriedTreasure,
+            Loot::Dungeon,
+            Loot::StrongholdCorridor,
+            Loot::StrongholdCrossing,
+            Loot::StrongholdLibrary,
+            Loot::EndCity,
+        ] {
             for (name, ..) in table(kind).0 {
-                assert!(data.item(&format!("minecraft:{}", name)).is_some() || data.item(name).is_some(), "objet inconnu : {}", name);
+                assert!(
+                    data.item(&format!("minecraft:{}", name)).is_some()
+                        || data.item(name).is_some(),
+                    "objet inconnu : {}",
+                    name
+                );
             }
         }
     }
@@ -4681,8 +7420,11 @@ mod tests {
         if std::env::var("OFFICIAL").is_err() {
             return p;
         }
-        let path = std::env::var("BASALT_STRUCTURES").unwrap_or_else(|_| "/tmp/vs/structures".into());
-        let t = Templates::load(std::path::Path::new(&path), &|n| data.state_from_spec(n)).ok().map(std::sync::Arc::new);
+        let path =
+            std::env::var("BASALT_STRUCTURES").unwrap_or_else(|_| "/tmp/vs/structures".into());
+        let t = Templates::load(std::path::Path::new(&path), &|n| data.state_from_spec(n))
+            .ok()
+            .map(std::sync::Arc::new);
         p.with_templates(t)
     }
 
@@ -4699,7 +7441,11 @@ mod tests {
         'search: for r in 0..40i32 {
             for (dx, dz) in ring(r) {
                 let (sx, sz) = grid_start(v.seed(), dx, dz, 34, 8, 10_387_312);
-                if matches!(v.surface_biome_at(sx * 16 + 8, sz * 16 + 8), B::Taiga | B::SnowyTaiga) && placed(&v, Kind::Village, sx, sz).is_some() {
+                if matches!(
+                    v.surface_biome_at(sx * 16 + 8, sz * 16 + 8),
+                    B::Taiga | B::SnowyTaiga
+                ) && placed(&v, Kind::Village, sx, sz).is_some()
+                {
                     found = Some((sx * 16 + 8, sz * 16 + 8));
                     break 'search;
                 }
@@ -4717,8 +7463,17 @@ mod tests {
                         while y > MIN_Y && col.get(lx, y, lz) == p.air {
                             y -= 1;
                         }
-                        let n = data.block_name(col.get(lx, y, lz)).unwrap_or("?").trim_start_matches("minecraft:");
-                        out.push_str(&format!("{} {} {} {}\n", cx * 16 + lx as i32, y, cz * 16 + lz as i32, n));
+                        let n = data
+                            .block_name(col.get(lx, y, lz))
+                            .unwrap_or("?")
+                            .trim_start_matches("minecraft:");
+                        out.push_str(&format!(
+                            "{} {} {} {}\n",
+                            cx * 16 + lx as i32,
+                            y,
+                            cz * 16 + lz as i32,
+                            n
+                        ));
                     }
                 }
             }
@@ -4750,12 +7505,26 @@ mod tests {
             let (x, _, z) = locate(&v, what, 0, 0).unwrap();
             let started = std::time::Instant::now();
             let plan = build(&v, &p, (kind, (x - 8) >> 4, (z - 8) >> 4));
-            eprintln!("{} : {} blocs en {:?}", label, plan.blocks.values().map(|b| b.len()).sum::<usize>(), started.elapsed());
+            eprintln!(
+                "{} : {} blocs en {:?}",
+                label,
+                plan.blocks.values().map(|b| b.len()).sum::<usize>(),
+                started.elapsed()
+            );
             let mut out = String::new();
             for ((cx, cz), list) in &plan.blocks {
                 for (bx, y, bz, s) in list {
-                    let n = data.block_name(*s).unwrap_or("?").trim_start_matches("minecraft:");
-                    out.push_str(&format!("{} {} {} {}\n", cx * 16 + *bx as i32, y, cz * 16 + *bz as i32, n));
+                    let n = data
+                        .block_name(*s)
+                        .unwrap_or("?")
+                        .trim_start_matches("minecraft:");
+                    out.push_str(&format!(
+                        "{} {} {} {}\n",
+                        cx * 16 + *bx as i32,
+                        y,
+                        cz * 16 + *bz as i32,
+                        n
+                    ));
                 }
             }
             std::fs::write(format!("/tmp/plan-{}.txt", label), out).unwrap();
@@ -4770,14 +7539,28 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let data = crate::data::GameData::load(&dir).unwrap();
         let p = test_palette(&data);
-        let v = Vanilla::new(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345));
+        let v = Vanilla::new(
+            std::env::var("SEED")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(12345),
+        );
         let mut done: Vec<String> = Vec::new();
         let write = |plan: &Plan, label: &str| {
             let mut out = String::new();
             for ((cx, cz), list) in &plan.blocks {
                 for (bx, y, bz, s) in list {
-                    let n = data.block_name(*s).unwrap_or("?").trim_start_matches("minecraft:");
-                    out.push_str(&format!("{} {} {} {}\n", cx * 16 + *bx as i32, y, cz * 16 + *bz as i32, n));
+                    let n = data
+                        .block_name(*s)
+                        .unwrap_or("?")
+                        .trim_start_matches("minecraft:");
+                    out.push_str(&format!(
+                        "{} {} {} {}\n",
+                        cx * 16 + *bx as i32,
+                        y,
+                        cz * 16 + *bz as i32,
+                        n
+                    ));
                 }
             }
             std::fs::write(format!("/tmp/village-{}.txt", label), out).unwrap();
@@ -4786,7 +7569,9 @@ mod tests {
             for (dx, dz) in ring(r) {
                 let (sx, sz) = grid_start(v.seed(), dx, dz, 34, 8, 10_387_312);
                 let biome = v.surface_biome_at(sx * 16 + 8, sz * 16 + 8);
-                let Some(style) = Style::for_biome(biome) else { continue };
+                let Some(style) = Style::for_biome(biome) else {
+                    continue;
+                };
                 let label = format!("{:?}", style.theme).to_lowercase();
                 if done.contains(&label) {
                     continue;
@@ -4804,7 +7589,10 @@ mod tests {
             }
         }
         let (x, _, z) = locate(&v, Target::DesertPyramid, 0, 0).unwrap();
-        write(&build(&v, &p, (Kind::DesertPyramid, (x - 8) >> 4, (z - 8) >> 4)), "pyramid");
+        write(
+            &build(&v, &p, (Kind::DesertPyramid, (x - 8) >> 4, (z - 8) >> 4)),
+            "pyramid",
+        );
     }
 
     /// Un village a sa cloche, et le plan sait où elle est (le golem de fer y apparaît).
@@ -4821,7 +7609,12 @@ mod tests {
         // Elle est bien parmi les blocs du plan, à la même place
         let (chunk, list) = plan.bells.iter().next().unwrap();
         let (bx, by, bz) = list[0];
-        let state = plan.blocks_in(chunk.0, chunk.1).iter().find(|(x, y, z, _)| (*x, *y, *z) == (bx, by, bz)).map(|b| b.3).unwrap();
+        let state = plan
+            .blocks_in(chunk.0, chunk.1)
+            .iter()
+            .find(|(x, y, z, _)| (*x, *y, *z) == (bx, by, bz))
+            .map(|b| b.3)
+            .unwrap();
         assert_eq!(data.block_name(state), Some("minecraft:bell"));
     }
 
@@ -4832,9 +7625,17 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
         let data = crate::data::GameData::load(&dir).unwrap();
         let p = Palette::new(&|n| data.state_from_spec(n));
-        let seed: u64 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(12345);
+        let seed: u64 = std::env::var("SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(12345);
         let v = Vanilla::new(seed);
-        for (kind, spacing, sep, salt) in [(Kind::Village, 34, 8, 10_387_312u64), (Kind::DesertPyramid, 32, 8, 14_357_617), (Kind::JungleTemple, 32, 8, 14_357_619), (Kind::Mineshaft, 1, 0, 0)] {
+        for (kind, spacing, sep, salt) in [
+            (Kind::Village, 34, 8, 10_387_312u64),
+            (Kind::DesertPyramid, 32, 8, 14_357_617),
+            (Kind::JungleTemple, 32, 8, 14_357_619),
+            (Kind::Mineshaft, 1, 0, 0),
+        ] {
             let mut found = None;
             'search: for r in 0..40i32 {
                 for rx in -r..=r {
@@ -4843,7 +7644,9 @@ mod tests {
                             continue;
                         }
                         let (sx, sz) = if kind == Kind::Mineshaft {
-                            if mix(seed, rx as i64, rz as i64, 77_001) % 1000 >= 4 { continue; }
+                            if mix(seed, rx as i64, rz as i64, 77_001) % 1000 >= 4 {
+                                continue;
+                            }
                             (rx, rz)
                         } else {
                             grid_start(seed, rx, rz, spacing, sep, salt)
@@ -4856,24 +7659,52 @@ mod tests {
                     }
                 }
             }
-            let Some((sx, sz, plan)) = found else { eprintln!("{:?} : aucune trouvée", kind); continue };
+            let Some((sx, sz, plan)) = found else {
+                eprintln!("{:?} : aucune trouvée", kind);
+                continue;
+            };
             let count: usize = plan.blocks.values().map(|v| v.len()).sum();
             let chests: usize = plan.chests.values().map(|v| v.len()).sum();
-            eprintln!("{:?} en chunk {} {} (bloc {} {}) : {} blocs, {} coffres", kind, sx, sz, sx * 16 + 8, sz * 16 + 8, count, chests);
+            eprintln!(
+                "{:?} en chunk {} {} (bloc {} {}) : {} blocs, {} coffres",
+                kind,
+                sx,
+                sz,
+                sx * 16 + 8,
+                sz * 16 + 8,
+                count,
+                chests
+            );
             let mut top: HashMap<(i32, i32), (i16, u32)> = HashMap::new();
             for ((cx, cz), list) in &plan.blocks {
                 for (x, y, z, s) in list {
-                    if *s == p.air { continue; }
+                    if *s == p.air {
+                        continue;
+                    }
                     let key = (cx * 16 + *x as i32, cz * 16 + *z as i32);
                     let e = top.entry(key).or_insert((*y, *s));
-                    if *y > e.0 { *e = (*y, *s); }
+                    if *y > e.0 {
+                        *e = (*y, *s);
+                    }
                 }
             }
-            let (minx, maxx) = (top.keys().map(|k| k.0).min().unwrap(), top.keys().map(|k| k.0).max().unwrap());
-            let (minz, maxz) = (top.keys().map(|k| k.1).min().unwrap(), top.keys().map(|k| k.1).max().unwrap());
+            let (minx, maxx) = (
+                top.keys().map(|k| k.0).min().unwrap(),
+                top.keys().map(|k| k.0).max().unwrap(),
+            );
+            let (minz, maxz) = (
+                top.keys().map(|k| k.1).min().unwrap(),
+                top.keys().map(|k| k.1).max().unwrap(),
+            );
             if kind == Kind::Mineshaft {
-                let room = plan.blocks.get(&(sx, sz)).and_then(|l| l.iter().find(|b| b.0 == 8 && b.2 == 8).map(|b| b.1));
-                eprintln!("  étendue {}..{} x {}..{}, salle vers y = {:?}", minx, maxx, minz, maxz, room);
+                let room = plan
+                    .blocks
+                    .get(&(sx, sz))
+                    .and_then(|l| l.iter().find(|b| b.0 == 8 && b.2 == 8).map(|b| b.1));
+                eprintln!(
+                    "  étendue {}..{} x {}..{}, salle vers y = {:?}",
+                    minx, maxx, minz, maxz, room
+                );
                 continue;
             }
             for z in minz..=maxz {
@@ -4883,14 +7714,30 @@ mod tests {
                         None => ' ',
                         Some((_, s)) => {
                             let n = data.block_names.get(s).map(|s| s.as_str()).unwrap_or("?");
-                            if n.contains("path") || n.contains("smooth_sandstone") && kind == Kind::Village { '=' }
-                            else if n.contains("stairs") || n.contains("slab") { '^' }
-                            else if n.contains("water") { '~' }
-                            else if n.contains("farmland") || n.contains("wheat") || n.contains("carrot") || n.contains("potato") || n.contains("beetroot") { ',' }
-                            else if n.contains("fence") || n.contains("torch") { 'i' }
-                            else if n.contains("terracotta") { 'T' }
-                            else if n.contains("chest") { 'C' }
-                            else { '#' }
+                            if n.contains("path")
+                                || n.contains("smooth_sandstone") && kind == Kind::Village
+                            {
+                                '='
+                            } else if n.contains("stairs") || n.contains("slab") {
+                                '^'
+                            } else if n.contains("water") {
+                                '~'
+                            } else if n.contains("farmland")
+                                || n.contains("wheat")
+                                || n.contains("carrot")
+                                || n.contains("potato")
+                                || n.contains("beetroot")
+                            {
+                                ','
+                            } else if n.contains("fence") || n.contains("torch") {
+                                'i'
+                            } else if n.contains("terracotta") {
+                                'T'
+                            } else if n.contains("chest") {
+                                'C'
+                            } else {
+                                '#'
+                            }
                         }
                     });
                 }
@@ -4914,8 +7761,21 @@ mod tests {
                 all.insert((cx * 16 + *x as i32, *y as i32, cz * 16 + *z as i32), *s);
             }
         }
-        let (x0, z0): (i32, i32) = (std::env::var("LX").ok().and_then(|s| s.parse().ok()).unwrap_or(736), std::env::var("LZ").ok().and_then(|s| s.parse().ok()).unwrap_or(-272));
-        let ys: Vec<i32> = all.keys().filter(|(x, _, z)| (*x - x0).abs() < 12 && (*z - z0).abs() < 12).map(|k| k.1).collect();
+        let (x0, z0): (i32, i32) = (
+            std::env::var("LX")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(736),
+            std::env::var("LZ")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(-272),
+        );
+        let ys: Vec<i32> = all
+            .keys()
+            .filter(|(x, _, z)| (*x - x0).abs() < 12 && (*z - z0).abs() < 12)
+            .map(|k| k.1)
+            .collect();
         let (ymin, ymax) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
         for y in ymin..=ymax {
             eprintln!("y = {}", y);
@@ -4926,7 +7786,12 @@ mod tests {
                         None => ' ',
                         Some(s) if *s == p.air => '.',
                         Some(s) => {
-                            let n = data.block_names.get(s).map(|s| s.as_str()).unwrap_or("?").trim_start_matches("minecraft:");
+                            let n = data
+                                .block_names
+                                .get(s)
+                                .map(|s| s.as_str())
+                                .unwrap_or("?")
+                                .trim_start_matches("minecraft:");
                             match n {
                                 _ if n.contains("door") => 'D',
                                 _ if n.contains("stairs") => '^',

@@ -21,9 +21,9 @@ end
 server.registerEvents(Compteur)
 
 -- Enregistre aussi les scores toutes les minutes (et pas à chaque bloc : c'est plus léger)
-server.everySeconds(60, function()
+server.getScheduler():scheduleRepeatingTask(function()
   server.saveData("points", points)
-end)
+end, 1200)
 
 server.command("points", function(args, joueur)
   local meilleur, record = nil, 0

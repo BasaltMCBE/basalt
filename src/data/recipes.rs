@@ -15,7 +15,7 @@ use crate::json::Value;
 
 /// Ingrédient d'une case : un objet précis, ou une famille d'objets (« planks »…).
 #[derive(Debug, Clone, PartialEq)]
-enum Ingredient {
+pub(crate) enum Ingredient {
     Item(String),
     Tag(String),
 }
@@ -31,7 +31,7 @@ impl Ingredient {
     }
 
     /// Cet objet convient-il ?
-    fn accepts(&self, item: &str) -> bool {
+    pub(crate) fn accepts(&self, item: &str) -> bool {
         match self {
             Ingredient::Item(name) => name == item,
             Ingredient::Tag(tag) => has_tag(item, tag),
@@ -47,7 +47,17 @@ impl Cut {
         if !(1.0..=64.0).contains(&count) {
             return None;
         }
-        Some(Cut { id: r.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(), net_id: r.get("netId").and_then(|n| n.as_f64()).unwrap_or(-1.0) as i64, input, output: output.get("id")?.as_str()?.to_string(), count: count as u8 })
+        Some(Cut {
+            id: r
+                .get("id")
+                .and_then(|i| i.as_str())
+                .unwrap_or("")
+                .to_string(),
+            net_id: r.get("netId").and_then(|n| n.as_f64()).unwrap_or(-1.0) as i64,
+            input,
+            output: output.get("id")?.as_str()?.to_string(),
+            count: count as u8,
+        })
     }
 }
 
@@ -63,16 +73,20 @@ impl Smith {
 }
 
 #[derive(Debug, Clone)]
-enum Shape {
+pub(crate) enum Shape {
     /// Cases ligne par ligne (`None` : case vide)
-    Shaped { width: usize, height: usize, cells: Vec<Option<Ingredient>> },
+    Shaped {
+        width: usize,
+        height: usize,
+        cells: Vec<Option<Ingredient>>,
+    },
     Shapeless(Vec<Ingredient>),
 }
 
 #[derive(Debug, Clone)]
-struct Recipe {
-    shape: Shape,
-    count: u16,
+pub(crate) struct Recipe {
+    pub(crate) shape: Shape,
+    pub(crate) count: u16,
 }
 
 /// Ce qu'une fabrication validée retire de la grille.
@@ -109,7 +123,7 @@ struct Smith {
 
 #[derive(Default, Clone)]
 pub struct Recipes {
-    by_output: HashMap<String, Vec<Recipe>>,
+    pub(crate) by_output: HashMap<String, Vec<Recipe>>,
     cuts: Vec<Cut>,
     smiths: Vec<Smith>,
     /// Alambic : (potion, variante, ingrédient) → (potion, variante)
@@ -142,17 +156,28 @@ impl Recipes {
             if block != "crafting_table" && block != "deprecated" {
                 continue; // four, feu de camp… : pas dans la grille
             }
-            let output = match r.get("output").and_then(|o| o.as_arr()).and_then(|o| o.first()) {
+            let output = match r
+                .get("output")
+                .and_then(|o| o.as_arr())
+                .and_then(|o| o.first())
+            {
                 Some(o) => o,
                 None => continue,
             };
-            let (name, count) = match (output.get("id").and_then(|v| v.as_str()), output.get("count").and_then(|v| v.as_f64())) {
-                (Some(n), Some(c)) if c >= 1.0 && c <= 64.0 => (n.to_string(), c as u16),
+            let (name, count) = match (
+                output.get("id").and_then(|v| v.as_str()),
+                output.get("count").and_then(|v| v.as_f64()),
+            ) {
+                (Some(n), Some(c)) if (1.0..=64.0).contains(&c) => (n.to_string(), c as u16),
                 _ => continue,
             };
             let shape = match (r.get("shape").and_then(|s| s.as_arr()), r.get("input")) {
                 (Some(rows), Some(Value::Obj(keys))) => {
-                    let rows: Vec<Vec<char>> = rows.iter().filter_map(|row| row.as_str()).map(|s| s.chars().collect()).collect();
+                    let rows: Vec<Vec<char>> = rows
+                        .iter()
+                        .filter_map(|row| row.as_str())
+                        .map(|s| s.chars().collect())
+                        .collect();
                     let height = rows.len();
                     let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
                     if height == 0 || height > 3 || width == 0 || width > 3 {
@@ -164,7 +189,11 @@ impl Recipes {
                         for x in 0..width {
                             match row.get(x) {
                                 None | Some(' ') => cells.push(None),
-                                Some(c) => match keys.iter().find(|(k, _)| k.chars().next() == Some(*c)).and_then(|(_, v)| Ingredient::read(v)) {
+                                Some(c) => match keys
+                                    .iter()
+                                    .find(|(k, _)| k.starts_with(*c))
+                                    .and_then(|(_, v)| Ingredient::read(v))
+                                {
                                     Some(i) => cells.push(Some(i)),
                                     None => ok = false,
                                 },
@@ -174,7 +203,11 @@ impl Recipes {
                     if !ok {
                         continue;
                     }
-                    Shape::Shaped { width, height, cells }
+                    Shape::Shaped {
+                        width,
+                        height,
+                        cells,
+                    }
                 }
                 (None, Some(Value::Arr(list))) => {
                     let items: Vec<Ingredient> = list.iter().filter_map(Ingredient::read).collect();
@@ -185,48 +218,110 @@ impl Recipes {
                 }
                 _ => continue,
             };
-            by_output.entry(name).or_default().push(Recipe { shape, count });
+            by_output
+                .entry(name)
+                .or_default()
+                .push(Recipe { shape, count });
         }
-        let text = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_str()).map(|x| x.to_string());
-        let number = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 32767.0) as u16;
+        let text =
+            |v: &Value, key: &str| v.get(key).and_then(|x| x.as_str()).map(|x| x.to_string());
+        let number = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(|x| x.as_f64())
+                .unwrap_or(0.0)
+                .clamp(0.0, 32767.0) as u16
+        };
         let mut potion_mixes = HashMap::new();
-        for m in doc.get("potionMixes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
-            if let (Some(input), Some(reagent), Some(output)) = (text(m, "inputId"), text(m, "reagentId"), text(m, "outputId")) {
-                potion_mixes.insert((input, number(m, "inputMeta"), reagent), (output, number(m, "outputMeta")));
+        for m in doc
+            .get("potionMixes")
+            .and_then(|v| v.as_arr())
+            .unwrap_or(&[])
+        {
+            if let (Some(input), Some(reagent), Some(output)) = (
+                text(m, "inputId"),
+                text(m, "reagentId"),
+                text(m, "outputId"),
+            ) {
+                potion_mixes.insert(
+                    (input, number(m, "inputMeta"), reagent),
+                    (output, number(m, "outputMeta")),
+                );
             }
         }
         let mut container_mixes = Vec::new();
-        for m in doc.get("containerMixes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
-            if let (Some(input), Some(reagent), Some(output)) = (text(m, "inputId"), text(m, "reagentId"), text(m, "outputId")) {
+        for m in doc
+            .get("containerMixes")
+            .and_then(|v| v.as_arr())
+            .unwrap_or(&[])
+        {
+            if let (Some(input), Some(reagent), Some(output)) = (
+                text(m, "inputId"),
+                text(m, "reagentId"),
+                text(m, "outputId"),
+            ) {
                 container_mixes.push((input, reagent, output));
             }
         }
-        Recipes { by_output, cuts, smiths, potion_mixes, container_mixes }
+        Recipes {
+            by_output,
+            cuts,
+            smiths,
+            potion_mixes,
+            container_mixes,
+        }
     }
 
     /// Tailleur de pierre : ce que donne `input` (nom complet) pour la recette que le jeu
     /// désigne — par son numéro, ou à défaut par l'objet qu'il annonce. Renvoie (objet, quantité).
-    pub fn stonecut(&self, net_id: u32, input: &str, announced: Option<&str>) -> Option<(String, u8)> {
+    pub fn stonecut(
+        &self,
+        net_id: u32,
+        input: &str,
+        announced: Option<&str>,
+    ) -> Option<(String, u8)> {
         self.stonecut_named(None, net_id, input, announced)
     }
 
     /// Idem, quand le numéro du jeu a pu être rattaché à une recette par son nom (voir
     /// `cut_net_ids`) : c'est alors elle, et elle seule, si le bloc posé lui convient.
-    pub fn stonecut_named(&self, recipe: Option<&str>, net_id: u32, input: &str, announced: Option<&str>) -> Option<(String, u8)> {
+    pub fn stonecut_named(
+        &self,
+        recipe: Option<&str>,
+        net_id: u32,
+        input: &str,
+        announced: Option<&str>,
+    ) -> Option<(String, u8)> {
         if let Some(name) = recipe {
-            return self.cuts.iter().find(|c| c.id == name && c.input.accepts(input)).map(|c| (c.output.clone(), c.count));
+            return self
+                .cuts
+                .iter()
+                .find(|c| c.id == name && c.input.accepts(input))
+                .map(|c| (c.output.clone(), c.count));
         }
         let fits = |c: &&Cut| c.input.accepts(input);
-        let by_id = self.cuts.iter().filter(fits).find(|c| c.net_id == net_id as i64);
+        let by_id = self
+            .cuts
+            .iter()
+            .filter(fits)
+            .find(|c| c.net_id == net_id as i64);
         let by_name = || {
             let wanted = announced?;
-            let wanted = if wanted.contains(':') { wanted.to_string() } else { format!("minecraft:{}", wanted) };
+            let wanted = if wanted.contains(':') {
+                wanted.to_string()
+            } else {
+                format!("minecraft:{}", wanted)
+            };
             self.cuts.iter().filter(fits).find(|c| c.output == wanted)
         };
         // (le numéro d'abord ; mais si le jeu annonce autre chose que cette recette, c'est
         // l'objet annoncé qui compte : les numéros peuvent différer d'une version à l'autre)
         let cut = match (by_id, announced) {
-            (Some(c), Some(a)) if c.output.trim_start_matches("minecraft:") != a.trim_start_matches("minecraft:") => by_name()?,
+            (Some(c), Some(a))
+                if c.output.trim_start_matches("minecraft:")
+                    != a.trim_start_matches("minecraft:") =>
+            {
+                by_name()?
+            }
             (Some(c), _) => c,
             (None, _) => by_name()?,
         };
@@ -242,18 +337,27 @@ impl Recipes {
     /// liste d'ingrédients : type, sorte, valeur, variante, quantité), puis son numéro. Son nom
     /// est au début de l'entrée : le dernier nom de recette connu avant l'atelier.
     pub fn cut_net_ids(&self, packet: &[u8]) -> HashMap<u32, String> {
-        let names: std::collections::HashSet<&[u8]> = self.cuts.iter().map(|c| c.id.as_bytes()).filter(|n| !n.is_empty()).collect();
+        let names: std::collections::HashSet<&[u8]> = self
+            .cuts
+            .iter()
+            .map(|c| c.id.as_bytes())
+            .filter(|n| !n.is_empty())
+            .collect();
         let marker = b"\x0bstonecutter";
         let mut out = HashMap::new();
         let mut from = 0;
-        while let Some(found) = packet[from..].windows(marker.len()).position(|w| w == marker) {
+        while let Some(found) = packet[from..]
+            .windows(marker.len())
+            .position(|w| w == marker)
+        {
             let at = from + found;
             from = at + marker.len();
             // Le nom : en remontant, la première chaîne (longueur puis texte) qui est une recette
             let name = (at.saturating_sub(600)..at).rev().find_map(|p| {
                 let len = *packet.get(p)? as usize;
                 let text = packet.get(p + 1..p + 1 + len)?;
-                (len > 0 && p + 1 + len <= at && names.contains(text)).then(|| String::from_utf8_lossy(text).to_string())
+                (len > 0 && p + 1 + len <= at && names.contains(text))
+                    .then(|| String::from_utf8_lossy(text).to_string())
             });
             let Some(name) = name else { continue };
             if let Some(id) = Self::trailing_net_id(packet, from) {
@@ -303,20 +407,46 @@ impl Recipes {
 
     /// Table de forgeron : l'objet obtenu avec ce modèle, cet objet et cette matière.
     pub fn smith(&self, template: &str, base: &str, addition: &str) -> Option<String> {
-        self.smiths.iter().find(|s| s.template.accepts(template) && s.base.accepts(base) && s.addition.accepts(addition)).map(|s| s.result.clone())
+        if let Some(out) = super::plugin_recipes::smith(template, base, addition) {
+            return Some(out);
+        }
+        self.smiths
+            .iter()
+            .find(|s| {
+                s.template.accepts(template) && s.base.accepts(base) && s.addition.accepts(addition)
+            })
+            .map(|s| s.result.clone())
+            .filter(|out| !super::plugin_recipes::smith_removed(out))
     }
 
     /// Alambic : ce que devient ce flacon (nom complet, variante) avec cet ingrédient.
     pub fn brew(&self, input: &str, meta: u16, reagent: &str) -> Option<(String, u16)> {
-        if let Some(out) = self.potion_mixes.get(&(input.to_string(), meta, reagent.to_string())) {
+        match super::plugin_recipes::brew(input, meta, reagent) {
+            Some(answer) => answer,
+            None => self.brew_own(input, meta, reagent),
+        }
+    }
+
+    fn brew_own(&self, input: &str, meta: u16, reagent: &str) -> Option<(String, u16)> {
+        if let Some(out) = self
+            .potion_mixes
+            .get(&(input.to_string(), meta, reagent.to_string()))
+        {
             return Some(out.clone());
         }
-        self.container_mixes.iter().find(|(i, r, _)| i == input && r == reagent).map(|(_, _, o)| (o.clone(), meta))
+        self.container_mixes
+            .iter()
+            .find(|(i, r, _)| i == input && r == reagent)
+            .map(|(_, _, o)| (o.clone(), meta))
     }
 
     /// Nombre de recettes du tailleur de pierre, de la table de forgeron et de l'alambic.
     pub fn station_counts(&self) -> (usize, usize, usize) {
-        (self.cuts.len(), self.smiths.len(), self.potion_mixes.len() + self.container_mixes.len())
+        (
+            self.cuts.len(),
+            self.smiths.len(),
+            self.potion_mixes.len() + self.container_mixes.len(),
+        )
     }
 
     /// Nombre de recettes.
@@ -330,8 +460,80 @@ impl Recipes {
 
     /// Vérifie une fabrication. `grid` : les 13 cases de la grille du jeu (28 à 40) avec le nom
     /// et la quantité de leur objet. `output` et `count` : ce que le jeu annonce avoir créé.
-    pub fn check(&self, grid: &[Option<(String, u8)>; 13], output: &str, count: u16) -> Option<Craft> {
-        let output = if output.contains(':') { output.to_string() } else { format!("minecraft:{}", output) };
+    /// La recette que dessine une grille de 3×3 (cases 0 à 8, ligne par ligne), quelle qu'elle
+    /// soit : (objet créé, quantité, cases utilisées). Pour le crafter.
+    pub fn find(&self, grid: &[Option<(String, u8)>; 9]) -> Option<(String, u16, Vec<usize>)> {
+        self.find_own(grid, true)
+            .or_else(|| super::plugin_recipes::with(|r| r.compiled.find_own(grid, false)))
+    }
+
+    /// `find`, sur ces recettes seulement ; `vanilla` : écarter les objets retirés par un plugin.
+    pub(crate) fn find_own(
+        &self,
+        grid: &[Option<(String, u8)>; 9],
+        vanilla: bool,
+    ) -> Option<(String, u16, Vec<usize>)> {
+        let cells: Vec<(usize, Option<&(String, u8)>)> =
+            (0..9).map(|i| (i, grid[i].as_ref())).collect();
+        if cells.iter().all(|(_, c)| c.is_none()) {
+            return None;
+        }
+        // (ordre fixe : le même résultat d'une fois sur l'autre)
+        let mut outputs: Vec<&String> = self.by_output.keys().collect();
+        outputs.sort();
+        for output in outputs {
+            if vanilla && super::plugin_recipes::removed(output) {
+                continue;
+            }
+            for recipe in &self.by_output[output] {
+                let used = match &recipe.shape {
+                    Shape::Shaped {
+                        width,
+                        height,
+                        cells: pattern,
+                    } => match_shaped(3, &cells, *width, *height, pattern),
+                    Shape::Shapeless(items) => match_shapeless(&cells, items),
+                };
+                if let Some(used) = used {
+                    return Some((output.clone(), recipe.count, used));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn check(
+        &self,
+        grid: &[Option<(String, u8)>; 13],
+        output: &str,
+        count: u16,
+    ) -> Option<Craft> {
+        let full = if output.contains(':') {
+            output.to_string()
+        } else {
+            format!("minecraft:{}", output)
+        };
+        let vanilla = if super::plugin_recipes::removed(&full) {
+            None
+        } else {
+            self.check_own(grid, output, count)
+        };
+        vanilla
+            .or_else(|| super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count)))
+    }
+
+    /// `check`, sur ces recettes seulement.
+    pub(crate) fn check_own(
+        &self,
+        grid: &[Option<(String, u8)>; 13],
+        output: &str,
+        count: u16,
+    ) -> Option<Craft> {
+        let output = if output.contains(':') {
+            output.to_string()
+        } else {
+            format!("minecraft:{}", output)
+        };
         let recipes = self.by_output.get(&output)?;
         // Grille d'établi (cases 32 à 40) si elle porte quelque chose, sinon grille 2×2 (28 à 31)
         let big = grid[4..].iter().any(|c| c.is_some());
@@ -344,12 +546,16 @@ impl Recipes {
             return None;
         }
         for recipe in recipes {
-            if count == 0 || count % recipe.count != 0 {
+            if count == 0 || !count.is_multiple_of(recipe.count) {
                 continue;
             }
             let times = count / recipe.count;
             let used = match &recipe.shape {
-                Shape::Shaped { width, height, cells: pattern } => match_shaped(size, &cells, *width, *height, pattern),
+                Shape::Shaped {
+                    width,
+                    height,
+                    cells: pattern,
+                } => match_shaped(size, &cells, *width, *height, pattern),
                 Shape::Shapeless(items) => match_shapeless(&cells, items),
             };
             let used = match used {
@@ -357,10 +563,23 @@ impl Recipes {
                 None => continue,
             };
             // Chaque case utilisée doit pouvoir fournir un objet par fabrication
-            if times > 64 || used.iter().any(|slot| cells.iter().find(|(s, _)| s == slot).and_then(|(_, c)| *c).map(|(_, n)| (*n as u16) < times).unwrap_or(true)) {
+            if times > 64
+                || used.iter().any(|slot| {
+                    cells
+                        .iter()
+                        .find(|(s, _)| s == slot)
+                        .and_then(|(_, c)| *c)
+                        .map(|(_, n)| (*n as u16) < times)
+                        .unwrap_or(true)
+                })
+            {
                 continue;
             }
-            return Some(Craft { times, consumed: used.into_iter().map(|s| (s, times as u8)).collect(), result: None });
+            return Some(Craft {
+                times,
+                consumed: used.into_iter().map(|s| (s, times as u8)).collect(),
+                result: None,
+            });
         }
         None
     }
@@ -368,7 +587,13 @@ impl Recipes {
 
 /// Recette avec forme : n'importe quelle position dans la grille, éventuellement retournée
 /// de gauche à droite ; toutes les autres cases doivent être vides. Renvoie les cases utilisées.
-fn match_shaped(size: usize, cells: &[(usize, Option<&(String, u8)>)], width: usize, height: usize, pattern: &[Option<Ingredient>]) -> Option<Vec<usize>> {
+fn match_shaped(
+    size: usize,
+    cells: &[(usize, Option<&(String, u8)>)],
+    width: usize,
+    height: usize,
+    pattern: &[Option<Ingredient>],
+) -> Option<Vec<usize>> {
     if width > size || height > size {
         return None;
     }
@@ -382,7 +607,11 @@ fn match_shaped(size: usize, cells: &[(usize, Option<&(String, u8)>)], width: us
                         let (slot, item) = cells[gy * size + gx];
                         let inside = gx >= ox && gx < ox + width && gy >= oy && gy < oy + height;
                         let want = if inside {
-                            let px = if mirror { width - 1 - (gx - ox) } else { gx - ox };
+                            let px = if mirror {
+                                width - 1 - (gx - ox)
+                            } else {
+                                gx - ox
+                            };
                             pattern[(gy - oy) * width + px].as_ref()
                         } else {
                             None
@@ -405,13 +634,24 @@ fn match_shaped(size: usize, cells: &[(usize, Option<&(String, u8)>)], width: us
 
 /// Recette sans forme : chaque objet de la grille correspond à un ingrédient différent, et
 /// tous les ingrédients sont présents.
-fn match_shapeless(cells: &[(usize, Option<&(String, u8)>)], items: &[Ingredient]) -> Option<Vec<usize>> {
-    let filled: Vec<(usize, &str)> = cells.iter().filter_map(|(s, c)| c.map(|(n, _)| (*s, n.as_str()))).collect();
+fn match_shapeless(
+    cells: &[(usize, Option<&(String, u8)>)],
+    items: &[Ingredient],
+) -> Option<Vec<usize>> {
+    let filled: Vec<(usize, &str)> = cells
+        .iter()
+        .filter_map(|(s, c)| c.map(|(n, _)| (*s, n.as_str())))
+        .collect();
     if filled.len() != items.len() {
         return None;
     }
     // Affectation par essais successifs (au plus 9 objets)
-    fn assign(filled: &[(usize, &str)], items: &[Ingredient], taken: &mut [bool], i: usize) -> bool {
+    fn assign(
+        filled: &[(usize, &str)],
+        items: &[Ingredient],
+        taken: &mut [bool],
+        i: usize,
+    ) -> bool {
         if i == filled.len() {
             return true;
         }
@@ -434,7 +674,10 @@ fn match_shapeless(cells: &[(usize, Option<&(String, u8)>)], items: &[Ingredient
     }
 }
 
-const WOODS: [&str; 12] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "bamboo", "crimson", "warped"];
+const WOODS: [&str; 12] = [
+    "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak",
+    "bamboo", "crimson", "warped",
+];
 
 /// Familles d'objets employées par les recettes. Les données du jeu ne donnent pas leur
 /// contenu : il est reconstitué d'après les noms des objets.
@@ -447,16 +690,25 @@ pub fn has_tag(item: &str, tag: &str) -> bool {
         "wooden_slabs" => wood("_slab"),
         "logs" | "logs_that_burn" => {
             let burns = !(short.contains("crimson") || short.contains("warped"));
-            let log = short.ends_with("_log") || short.ends_with("_wood") || short.ends_with("_stem") || short.ends_with("_hyphae") || short == "bamboo_block" || short == "stripped_bamboo_block";
+            let log = short.ends_with("_log")
+                || short.ends_with("_wood")
+                || short.ends_with("_stem")
+                || short.ends_with("_hyphae")
+                || short == "bamboo_block"
+                || short == "stripped_bamboo_block";
             log && (tag == "logs" || burns)
         }
         "wool" => short.ends_with("_wool"),
         "coals" => short == "coal" || short == "charcoal",
         "egg" => short == "egg" || short == "blue_egg" || short == "brown_egg",
-        "metal_nuggets" => short == "iron_nugget" || short == "gold_nugget" || short == "copper_nugget",
+        "metal_nuggets" => {
+            short == "iron_nugget" || short == "gold_nugget" || short == "copper_nugget"
+        }
         "mushrooms_for_stew" => short == "red_mushroom" || short == "brown_mushroom",
         "soul_fire_base_blocks" => short == "soul_sand" || short == "soul_soil",
-        "stone_crafting_materials" | "stone_tool_materials" => short == "cobblestone" || short == "blackstone" || short == "cobbled_deepslate",
+        "stone_crafting_materials" | "stone_tool_materials" => {
+            short == "cobblestone" || short == "blackstone" || short == "cobbled_deepslate"
+        }
         _ => false,
     }
 }
@@ -488,34 +740,91 @@ mod tests {
         let r = recipes();
         // Bâtons dans la grille 2×2, à droite : 2 planches donnent 4 bâtons
         let g = grid(&[(29, "spruce_planks", 3), (31, "oak_planks", 5)]);
-        assert_eq!(r.check(&g, "minecraft:stick", 4), Some(Craft { times: 1, consumed: vec![(29, 1), (31, 1)], result: None }));
+        assert_eq!(
+            r.check(&g, "minecraft:stick", 4),
+            Some(Craft {
+                times: 1,
+                consumed: vec![(29, 1), (31, 1)],
+                result: None
+            })
+        );
         // En série : 3 fois (12 bâtons), limité par la plus petite pile
         assert_eq!(r.check(&g, "minecraft:stick", 12).unwrap().times, 3);
-        assert!(r.check(&g, "minecraft:stick", 16).is_none(), "4 fois : il manque une planche");
+        assert!(
+            r.check(&g, "minecraft:stick", 16).is_none(),
+            "4 fois : il manque une planche"
+        );
         // Hache : forme retournée acceptée, sur l'établi
-        let axe = grid(&[(33, "iron_ingot", 1), (34, "iron_ingot", 1), (36, "stick", 1), (37, "iron_ingot", 1), (39, "stick", 1)]);
+        let axe = grid(&[
+            (33, "iron_ingot", 1),
+            (34, "iron_ingot", 1),
+            (36, "stick", 1),
+            (37, "iron_ingot", 1),
+            (39, "stick", 1),
+        ]);
         assert!(r.check(&axe, "iron_axe", 1).is_some(), "hache retournée");
         // Planches sans forme, n'importe où
-        assert!(r.check(&grid(&[(38, "oak_log", 1)]), "oak_planks", 4).is_some());
+        assert!(r
+            .check(&grid(&[(38, "oak_log", 1)]), "oak_planks", 4)
+            .is_some());
     }
 
     #[test]
     fn anything_else_is_refused() {
         let r = recipes();
         let g = grid(&[(29, "oak_planks", 1), (31, "oak_planks", 1)]);
-        assert!(r.check(&g, "diamond_block", 1).is_none(), "objet sans rapport avec la grille");
-        assert!(r.check(&g, "stick", 5).is_none(), "quantité qui n'est pas un multiple de la recette");
-        assert!(r.check(&grid(&[(29, "oak_planks", 1), (31, "dirt", 1)]), "stick", 4).is_none(), "mauvais ingrédient");
-        assert!(r.check(&grid(&[(29, "oak_planks", 1), (31, "oak_planks", 1), (28, "dirt", 1)]), "stick", 4).is_none(), "objet en trop");
+        assert!(
+            r.check(&g, "diamond_block", 1).is_none(),
+            "objet sans rapport avec la grille"
+        );
+        assert!(
+            r.check(&g, "stick", 5).is_none(),
+            "quantité qui n'est pas un multiple de la recette"
+        );
+        assert!(
+            r.check(&grid(&[(29, "oak_planks", 1), (31, "dirt", 1)]), "stick", 4)
+                .is_none(),
+            "mauvais ingrédient"
+        );
+        assert!(
+            r.check(
+                &grid(&[
+                    (29, "oak_planks", 1),
+                    (31, "oak_planks", 1),
+                    (28, "dirt", 1)
+                ]),
+                "stick",
+                4
+            )
+            .is_none(),
+            "objet en trop"
+        );
         assert!(r.check(&grid(&[]), "stick", 4).is_none(), "grille vide");
-        assert!(r.check(&grid(&[(28, "cobblestone", 1)]), "stone", 1).is_none(), "recette du four");
+        assert!(
+            r.check(&grid(&[(28, "cobblestone", 1)]), "stone", 1)
+                .is_none(),
+            "recette du four"
+        );
         // Hache dans la grille 2×2 : trop petite
-        assert!(r.check(&grid(&[(28, "iron_ingot", 1), (29, "iron_ingot", 1), (30, "iron_ingot", 1), (31, "stick", 1)]), "iron_axe", 1).is_none());
+        assert!(r
+            .check(
+                &grid(&[
+                    (28, "iron_ingot", 1),
+                    (29, "iron_ingot", 1),
+                    (30, "iron_ingot", 1),
+                    (31, "stick", 1)
+                ]),
+                "iron_axe",
+                1
+            )
+            .is_none());
     }
 
     #[test]
     fn real_recipes_load() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("recipes.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data")
+            .join("recipes.json");
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(_) => return,
@@ -523,38 +832,116 @@ mod tests {
         let r = Recipes::parse(&crate::json::parse(&text).unwrap());
         assert!(r.len() > 2500, "{} recettes", r.len());
         // Établi : 4 planches en carré, n'importe quel bois
-        let g = grid(&[(28, "oak_planks", 1), (29, "birch_planks", 1), (30, "oak_planks", 1), (31, "spruce_planks", 1)]);
+        let g = grid(&[
+            (28, "oak_planks", 1),
+            (29, "birch_planks", 1),
+            (30, "oak_planks", 1),
+            (31, "spruce_planks", 1),
+        ]);
         assert!(r.check(&g, "crafting_table", 1).is_some());
         // Torches : charbon de bois sur un bâton
-        assert!(r.check(&grid(&[(28, "charcoal", 1), (30, "stick", 1)]), "torch", 4).is_some());
+        assert!(r
+            .check(&grid(&[(28, "charcoal", 1), (30, "stick", 1)]), "torch", 4)
+            .is_some());
         // Coffre : 8 planches autour d'une case vide
-        let chest: Vec<(usize, &str, u8)> = [32, 33, 34, 35, 37, 38, 39, 40].iter().map(|s| (*s, "oak_planks", 1)).collect();
+        let chest: Vec<(usize, &str, u8)> = [32, 33, 34, 35, 37, 38, 39, 40]
+            .iter()
+            .map(|s| (*s, "oak_planks", 1))
+            .collect();
         assert!(r.check(&grid(&chest), "chest", 1).is_some());
         assert!(r.check(&grid(&chest), "diamond", 1).is_none());
         // Ateliers : tailleur de pierre, table de forgeron, alambic
         let (cuts, smiths, mixes) = r.station_counts();
-        assert!(cuts > 300 && smiths >= 10 && mixes > 200, "{} {} {}", cuts, smiths, mixes);
-        assert_eq!(r.stonecut(u32::MAX, "minecraft:cobbled_deepslate", Some("minecraft:chiseled_deepslate")), Some(("minecraft:chiseled_deepslate".to_string(), 1)));
-        assert_eq!(r.stonecut(2035, "minecraft:cobbled_deepslate", None).map(|c| c.0), Some("minecraft:chiseled_deepslate".to_string()));
-        assert!(r.stonecut(2035, "minecraft:dirt", Some("minecraft:chiseled_deepslate")).is_none(), "mauvais bloc dans le tailleur");
-        assert!(r.stonecut(u32::MAX, "minecraft:cobbled_deepslate", Some("minecraft:diamond_block")).is_none());
+        assert!(
+            cuts > 300 && smiths >= 10 && mixes > 200,
+            "{} {} {}",
+            cuts,
+            smiths,
+            mixes
+        );
+        assert_eq!(
+            r.stonecut(
+                u32::MAX,
+                "minecraft:cobbled_deepslate",
+                Some("minecraft:chiseled_deepslate")
+            ),
+            Some(("minecraft:chiseled_deepslate".to_string(), 1))
+        );
+        assert_eq!(
+            r.stonecut(2035, "minecraft:cobbled_deepslate", None)
+                .map(|c| c.0),
+            Some("minecraft:chiseled_deepslate".to_string())
+        );
+        assert!(
+            r.stonecut(2035, "minecraft:dirt", Some("minecraft:chiseled_deepslate"))
+                .is_none(),
+            "mauvais bloc dans le tailleur"
+        );
+        assert!(r
+            .stonecut(
+                u32::MAX,
+                "minecraft:cobbled_deepslate",
+                Some("minecraft:diamond_block")
+            )
+            .is_none());
         // Les numéros du serveur officiel, lus dans son paquet de recettes : un par recette
         // du tailleur. Le 3323 relevé en jeu (pierre posée, deux objets pris) est une dalle.
-        let packet = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("2225").join("packets").join("crafting_data.bin");
+        let packet = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data")
+            .join("2225")
+            .join("packets")
+            .join("crafting_data.bin");
         if let Ok(packet) = std::fs::read(packet) {
             let ids = r.cut_net_ids(&packet);
             assert_eq!(ids.len(), cuts, "un numéro par recette du tailleur");
             let names: std::collections::HashSet<&String> = ids.values().collect();
             assert_eq!(names.len(), cuts, "aucune recette comptée deux fois");
-            let slab = r.stonecut_named(ids.get(&3323).map(|n| n.as_str()), 3323, "minecraft:stone", None);
-            assert_eq!(slab.as_ref().map(|s| s.1), Some(2), "{:?} : {:?}", ids.get(&3323), slab);
-            assert!(r.stonecut_named(ids.get(&3323).map(|n| n.as_str()), 3323, "minecraft:dirt", None).is_none());
+            let slab = r.stonecut_named(
+                ids.get(&3323).map(|n| n.as_str()),
+                3323,
+                "minecraft:stone",
+                None,
+            );
+            assert_eq!(
+                slab.as_ref().map(|s| s.1),
+                Some(2),
+                "{:?} : {:?}",
+                ids.get(&3323),
+                slab
+            );
+            assert!(r
+                .stonecut_named(
+                    ids.get(&3323).map(|n| n.as_str()),
+                    3323,
+                    "minecraft:dirt",
+                    None
+                )
+                .is_none());
         }
-        assert_eq!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:diamond_axe", "minecraft:netherite_ingot"), Some("minecraft:netherite_axe".to_string()));
-        assert!(r.smith("minecraft:netherite_upgrade_smithing_template", "minecraft:iron_axe", "minecraft:netherite_ingot").is_none());
+        assert_eq!(
+            r.smith(
+                "minecraft:netherite_upgrade_smithing_template",
+                "minecraft:diamond_axe",
+                "minecraft:netherite_ingot"
+            ),
+            Some("minecraft:netherite_axe".to_string())
+        );
+        assert!(r
+            .smith(
+                "minecraft:netherite_upgrade_smithing_template",
+                "minecraft:iron_axe",
+                "minecraft:netherite_ingot"
+            )
+            .is_none());
         // Eau + verrue du Nether : potion étrange (4) ; + poudre à canon : potion jetable
-        assert_eq!(r.brew("minecraft:potion", 0, "minecraft:nether_wart"), Some(("minecraft:potion".to_string(), 4)));
-        assert_eq!(r.brew("minecraft:potion", 9, "minecraft:gunpowder"), Some(("minecraft:splash_potion".to_string(), 9)));
+        assert_eq!(
+            r.brew("minecraft:potion", 0, "minecraft:nether_wart"),
+            Some(("minecraft:potion".to_string(), 4))
+        );
+        assert_eq!(
+            r.brew("minecraft:potion", 9, "minecraft:gunpowder"),
+            Some(("minecraft:splash_potion".to_string(), 9))
+        );
         assert!(r.brew("minecraft:potion", 0, "minecraft:dirt").is_none());
     }
 }

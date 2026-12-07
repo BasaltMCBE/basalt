@@ -3,12 +3,124 @@
 -- (sumneko.lua). Ce fichier ne s'exécute pas : il décrit les fonctions, pour que l'éditeur
 -- propose les noms, affiche l'aide et signale les fautes. Voir docs/PLUGINS.md, qui fait foi.
 
----@class Timer
-local Timer = {}
---- Arrête la minuterie.
-function Timer:stop() end
+---@class TaskHandler
+local TaskHandler = {}
+--- Annule la tâche : elle ne tournera plus, et sa méthode onCancel est appelée.
+function TaskHandler:cancel() end
 ---@return boolean
-function Timer:isRunning() end
+function TaskHandler:isCancelled() end
+---@return Task
+function TaskHandler:getTask() end
+---@return integer
+function TaskHandler:getTaskId() end
+---@return integer délai avant le premier passage, en ticks
+function TaskHandler:getDelay() end
+---@return integer période en ticks (0 : tâche à un coup)
+function TaskHandler:getPeriod() end
+---@return boolean
+function TaskHandler:isDelayed() end
+---@return boolean
+function TaskHandler:isRepeating() end
+---@return string
+function TaskHandler:getOwnerName() end
+---@return string
+function TaskHandler:getTaskName() end
+
+--- Tâche planifiée : `local MaTache = class(Task)`, puis `function MaTache:onRun() … end`.
+---@class Task
+Task = {}
+--- Le travail de la tâche (à redéfinir).
+function Task:onRun() end
+--- Appelée quand la tâche est annulée.
+function Task:onCancel() end
+---@return TaskHandler?
+function Task:getHandler() end
+---@return integer numéro de la tâche, -1 si elle n'est pas planifiée
+function Task:getTaskId() end
+---@return string
+function Task:getName() end
+
+--- Tâche faite d'une fonction, qui reçoit son TaskHandler.
+---@class ClosureTask : Task
+---@overload fun(fonction: fun(handler: TaskHandler)): ClosureTask
+ClosureTask = {}
+
+---@alias Tache Task|fun(handler: TaskHandler)
+
+--- Planificateur, en ticks (20 par seconde), comme dans PocketMine.
+---@class TaskScheduler
+local TaskScheduler = {}
+--- Au tick suivant.
+---@param tache Tache
+---@return TaskHandler
+function TaskScheduler:scheduleTask(tache) end
+--- Une fois, dans `delai` ticks.
+---@param tache Tache
+---@param delai integer
+---@return TaskHandler
+function TaskScheduler:scheduleDelayedTask(tache, delai) end
+--- Tous les `periode` ticks, dès le tick suivant.
+---@param tache Tache
+---@param periode integer
+---@return TaskHandler
+function TaskScheduler:scheduleRepeatingTask(tache, periode) end
+--- Dans `delai` ticks, puis tous les `periode` ticks.
+---@param tache Tache
+---@param delai integer
+---@param periode integer
+---@return TaskHandler
+function TaskScheduler:scheduleDelayedRepeatingTask(tache, delai, periode) end
+--- Annule toutes les tâches du plugin.
+function TaskScheduler:cancelAllTasks() end
+---@param tache Task
+---@return boolean
+function TaskScheduler:isQueued(tache) end
+
+--- Tâche lancée sur un autre fil : `local MaTache = class(AsyncTask)`, dans son propre
+--- fichier de src/ qui la rend (`return MaTache`).
+---@class AsyncTask
+AsyncTask = {}
+--- Sur le fil de travail : ni `server`, ni joueurs, ni monde (à redéfinir).
+function AsyncTask:onRun() end
+--- Sur le fil du plugin, quand onRun est fini (à redéfinir).
+function AsyncTask:onCompletion() end
+--- Sur le fil du plugin, pour chaque publishProgress (à redéfinir).
+---@param progression any
+function AsyncTask:onProgressUpdate(progression) end
+--- Sur le fil du plugin, si onRun a échoué (à redéfinir).
+function AsyncTask:onError() end
+--- Dans onRun : envoie une nouvelle au plugin.
+---@param progression any
+function AsyncTask:publishProgress(progression) end
+---@param valeur any
+function AsyncTask:setResult(valeur) end
+---@return any
+function AsyncTask:getResult() end
+---@return boolean
+function AsyncTask:hasResult() end
+---@return boolean
+function AsyncTask:isFinished() end
+---@return boolean
+function AsyncTask:isCrashed() end
+---@return integer
+function AsyncTask:getTaskId() end
+--- Garde une valeur sur le fil du plugin (joueur, fonction…).
+---@param cle any
+---@param valeur any
+function AsyncTask:storeLocal(cle, valeur) end
+---@param cle any
+---@return any
+function AsyncTask:fetchLocal(cle) end
+
+---@class AsyncPool
+local AsyncPool = {}
+---@param tache AsyncTask
+---@return integer numéro de la tâche
+function AsyncPool:submitTask(tache) end
+---@return integer nombre de fils de travail
+function AsyncPool:getSize() end
+---@return integer tâches du plugin pas encore finies
+function AsyncPool:getTaskCount() end
 
 ---@class Block
 local Block = {}
@@ -24,10 +136,97 @@ function Block:getY() end
 function Block:getZ() end
 ---@return integer x, integer y, integer z
 function Block:getPosition() end
+---@return string nom du monde du bloc ("world", "lobby"…)
+function Block:getWorldName() end
+---@return World monde du bloc
+function Block:getWorld() end
 
 ---@class Item
 ---@field name string nom complet de l'objet
 ---@field count integer quantité
+---@field slot? integer sa case (butin d'un coffre de structure)
+Item = {}
+---@return string
+function Item:getName() end
+---@return integer
+function Item:getCount() end
+---@param n integer
+---@return Item
+function Item:setCount(n) end
+---@return boolean
+function Item:isNull() end
+---@return integer
+function Item:getMeta() end
+---@return Item
+function Item:setMeta(v) end
+---@return integer
+function Item:getDamage() end
+---@return Item
+function Item:setDamage(v) end
+---@return string
+function Item:getCustomName() end
+---@return Item
+function Item:setCustomName(texte) end
+---@return string[]
+function Item:getLore() end
+---@param lignes string[]
+---@return Item
+function Item:setLore(lignes) end
+---@return table<string, integer>
+function Item:getEnchantments() end
+---@param nom string "sharpness", ou un enchantement de plugin
+---@return integer
+function Item:getEnchantmentLevel(nom) end
+---@return Item
+function Item:addEnchantment(nom, niveau) end
+---@return Item
+function Item:removeEnchantment(nom) end
+---@return Item
+function Item:clone() end
+
+--- Un inventaire : celui d'un joueur, son coffre de l'Ender ou un coffre posé. Cases à partir de 0.
+---@class Container
+local Container = {}
+---@return integer
+function Container:getSize() end
+---@return Item
+function Container:getItem(case) end
+---@param objet Item|string
+function Container:setItem(case, objet, quantite) end
+---@return table<integer, Item>
+function Container:getContents() end
+---@param contenu table<integer, Item>
+function Container:setContents(contenu) end
+--- Ajoute des objets ; rend ceux qui n'ont pas trouvé de place.
+---@return Item[]
+function Container:addItem(...) end
+---@return Item[]
+function Container:removeItem(...) end
+---@return boolean
+function Container:contains(objet, quantite) end
+function Container:clearAll() end
+
+---@class PlayerInventory : Container
+local PlayerInventory = {}
+---@return Item
+function PlayerInventory:getItemInHand() end
+---@return integer
+function PlayerInventory:getHeldItemIndex() end
+
+--- Un bloc à données : coffre, four, entonnoir, panneau…
+---@class Tile
+local Tile = {}
+---@return string "Chest", "Furnace", "Sign"…
+function Tile:getType() end
+---@return Container|nil
+function Tile:getInventory() end
+---@return string[] lignes d'un panneau
+function Tile:getText() end
+---@param lignes string[]|string
+function Tile:setText(lignes) end
+---@return table
+function Tile:getData() end
+function Tile:setData(cle, valeur) end
 
 ---@class World
 local World = {}
@@ -46,6 +245,38 @@ function World:setBlock(x, y, z, bloc) end
 --- Pose beaucoup de blocs : { x, y, z, état, x, y, z, état, … }
 ---@param t integer[]
 function World:setBlocks(t) end
+--- Le bloc à données en x, y, z (coffre, four, panneau…), ou nil.
+---@return Tile|nil
+function World:getTile(x, y, z) end
+---@return Tile[]
+function World:getTiles(x1, y1, z1, x2, y2, z2) end
+--- Programme un BlockUpdateEvent (cause "scheduled") sur ce bloc dans `ticks` ticks.
+function World:scheduleBlockUpdate(x, y, z, ticks) end
+--- Le conteneur à cette place tire cette table de butin à sa première ouverture.
+---@param nom string « monplugin:tresor », ou une table du jeu
+function World:setLootTable(x, y, z, nom) end
+---@return integer
+function World:getTime() end
+function World:setTime(ticks) end
+---@return integer 0 lever, 6000 midi, 12000 coucher, 18000 minuit
+function World:getTimeOfDay() end
+function World:stopTime() end
+function World:startTime() end
+---@return boolean
+function World:isTimeStopped() end
+---@return "clear"|"rain"|"thunder"
+function World:getWeather() end
+---@param temps "clear"|"rain"|"thunder"
+---@param secondes? number
+function World:setWeather(temps, secondes) end
+---@return boolean
+function World:isRaining() end
+---@return boolean
+function World:isThundering() end
+---@return table<string, any>
+function World:getGameRules() end
+function World:getGameRule(nom) end
+function World:setGameRule(nom, valeur) end
 
 ---@class Player
 ---@field name string pseudo du compte
@@ -109,6 +340,20 @@ function Player:isOp() end
 ---@param permission string
 ---@return boolean
 function Player:hasPermission(permission) end
+--- Accorde (true), retire (false) ou oublie (nil) une permission à ce joueur.
+---@param permission string
+---@param valeur boolean?
+function Player:setPermission(permission, valeur) end
+--- Groupes de permissions du joueur.
+---@return string[]
+function Player:getGroups() end
+---@param groupe string
+---@return boolean
+function Player:inGroup(groupe) end
+---@param groupe string
+function Player:addGroup(groupe) end
+---@param groupe string
+function Player:removeGroup(groupe) end
 ---@param texte string
 function Player:sendMessage(texte) end
 --- Prend effet quand la fonction en cours se termine.
@@ -124,12 +369,30 @@ function Player:give(objet, quantite) end
 function Player:setItemInHand(objet, quantite) end
 ---@return string nom de l'objet tenu ("" si la main est vide)
 function Player:getItemInHand() end
+--- Tout l'inventaire (barre 0 à 8, sac 9 à 35).
+---@return PlayerInventory
+function Player:getInventory() end
+--- Armure : 0 casque, 1 plastron, 2 jambières, 3 bottes.
+---@return Container
+function Player:getArmorInventory() end
+---@return Container
+function Player:getOffHandInventory() end
+---@return Container
+function Player:getEnderInventory() end
 --- Particule visible de ce joueur seulement ; sans position, à ses pieds.
 ---@param nom string nom de la particule ("minecraft:heart_particle")
 ---@param x? number
 ---@param y? number
 ---@param z? number
-function Player:spawnParticle(nom, x, y, z) end
+---@param options? ParticleOptions variables Molang (color, size…) et `follow`
+function Player:spawnParticle(nom, x, y, z, options) end
+--- Options d'une particule : chaque clé devient `variable.<clé>` (nombre, couleur « #rrggbb »
+--- ou { r, g, b, a }, vecteur { x, y, z }) ; `follow` : joueur ou créature à suivre.
+---@class ParticleOptions
+---@field color? string|{ r: number, g: number, b: number, a?: number }
+---@field size? number
+---@field follow? Player|Creature
+---@field [string] number|string|table
 --- Son entendu de ce joueur seulement.
 ---@param nom string nom du son ("random.orb")
 ---@param volume? number 1 par défaut
@@ -337,6 +600,8 @@ function Form:send(joueur) end
 ---| "ProjectileHitEvent" | "ExplosionEvent"
 ---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
+---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
+---| "CommandBlockExecuteEvent" | "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
 
 ---@class ItemChanges
 ---@field food? number points de faim rendus (0 à 20)
@@ -356,6 +621,14 @@ function Form:send(joueur) end
 ---@field falls? boolean tombe quand rien ne le porte
 ---@field needsFloor? boolean se détache si le bloc du dessous disparaît
 ---@field breakable? boolean peut être cassé en survie
+---@field power? integer puissance de redstone émise (0 à 15)
+---@field randomTick? boolean reçoit les ticks aléatoires (onRandomTick)
+---@field onInteract? fun(joueur: Player, bloc: Block, event: Event): boolean? clic droit ; true annule le clic du jeu
+---@field onBreak? fun(joueur: Player, bloc: Block, event: Event)
+---@field onPlace? fun(joueur: Player, bloc: Block, event: Event)
+---@field onRedstone? fun(bloc: Block, puissance: integer, avant: integer) le courant reçu change
+---@field onRandomTick? fun(bloc: Block)
+---@field onScheduledUpdate? fun(bloc: Block) après monde:scheduleBlockUpdate
 
 ---@class NewItem
 ---@field name? string nom affiché au joueur
@@ -443,6 +716,10 @@ function Creature:isCustom() end
 function Creature:isBaby() end
 ---@return number x, number y, number z
 function Creature:getPosition() end
+---@return string nom du monde de la créature
+function Creature:getWorldName() end
+---@return World monde de la créature
+function Creature:getWorld() end
 ---@return number
 function Creature:getHealth() end
 ---@return number
@@ -459,6 +736,13 @@ function Creature:setNameTag(texte) end
 function Creature:kill() end
 --- Elle disparaît sans rien rendre.
 function Creature:remove() end
+--- IA : marcher jusqu'à ce point.
+function Creature:walkTo(x, z) end
+--- IA : s'en prendre à ce joueur (créature hostile).
+---@param joueur Player|string
+function Creature:attack(joueur) end
+--- IA : oublier sa cible.
+function Creature:calm() end
 
 ---@class NewEntity
 ---@field looks string obligatoire : la créature du jeu dont elle part ("minecraft:cow")
@@ -476,6 +760,99 @@ function Creature:remove() end
 ---@field drops? table butin : { ["minecraft:gold_ingot"] = 2 } ou { ["minecraft:gold_ingot"] = { 1, 3 } }
 ---@field xp? number expérience quand un joueur la tue
 ---@field xpMax? number borne haute de l'expérience
+---@field spawn? SpawnRule elle apparaît d'elle-même autour des joueurs
+---@field onTick? fun(creature: Creature, event: Event) appelée chaque seconde : son IA
+
+---@class SpawnRule
+---@field weight? number chances d'un essai par joueur et par seconde, en millièmes (10 par défaut)
+---@field group? integer|integer[] taille du groupe : n ou { de, à }
+---@field light? "any"|"dark"|"bright"
+---@field biomes? string[] biomes permis ("plains"…) ; tous sinon
+---@field maxNearby? integer au plus autant des siennes près d'un joueur (4)
+---@field dimension? "overworld"|"nether"|"end"|"any"
+
+---@class CraftingManager
+local CraftingManager = {}
+--- Recette d'établi avec forme ; rend son nom.
+---@param forme string[] jusqu'à 3 lignes de 3 lettres ("AAA", " B ")
+---@param cles table<string, string|Item> lettre → objet, ou "#famille"
+---@param resultat Item|string
+---@param nom? string
+---@return string
+function CraftingManager:registerShapedRecipe(forme, cles, resultat, nom) end
+---@param ingredients (string|Item)[]
+---@param resultat Item|string
+---@param nom? string
+---@return string
+function CraftingManager:registerShapelessRecipe(ingredients, resultat, nom) end
+--- Retire la recette de plugin de ce nom, sinon toutes les recettes d'établi de cet objet.
+function CraftingManager:removeRecipe(nom) end
+---@param options? number|{xp?: number, type?: "ore"|"food"}
+function CraftingManager:registerFurnaceRecipe(objet, resultat, options) end
+function CraftingManager:removeFurnaceRecipe(objet) end
+function CraftingManager:registerBrewingRecipe(flacon, ingredient, resultat) end
+function CraftingManager:removeBrewingRecipe(flacon, ingredient) end
+---@return string
+function CraftingManager:registerStonecutterRecipe(bloc, resultat, nom) end
+function CraftingManager:removeStonecutterRecipe(nom) end
+---@return string
+function CraftingManager:registerSmithingRecipe(modele, objet, matiere, resultat, nom) end
+function CraftingManager:removeSmithingRecipe(nom) end
+
+---@class TradeOffer
+---@field buy Item|string
+---@field buy2? Item|string
+---@field sell Item|string
+---@field maxUses? integer
+---@field level? integer 1 à 5
+
+---@class TradeManager
+local TradeManager = {}
+---@param metier string "librarian", "farmer", "wandering_trader"…
+---@param offre TradeOffer
+function TradeManager.add(metier, offre) end
+function TradeManager.remove(metier, objetVendu) end
+function TradeManager.clear(metier) end
+function TradeManager.reset(metier) end
+
+---@class LootEntry
+---@field item string|Item objet (nom ou Item)
+---@field count? integer|integer[] quantité, ou { min, max }
+---@field weight? integer poids (1 par défaut)
+
+---@class LootTableManager
+local LootTableManager = {}
+--- Crée une table (« monplugin:tresor ») ou remplace une table du jeu de même nom.
+---@param nom string
+---@param table {rolls?: integer|integer[], entries: (LootEntry|string)[]}
+---@return string
+function LootTableManager.register(nom, table) end
+function LootTableManager.unregister(nom) end
+---@return boolean
+function LootTableManager.exists(nom) end
+--- Tire une table de ce plugin.
+---@return Item[]
+function LootTableManager.roll(nom) end
+
+---@class TrimManager
+local TrimManager = {}
+--- Ce modèle de forge donne ce motif.
+---@param nom string
+---@param modele string|Item
+function TrimManager.addPattern(nom, modele) end
+--- Cet objet donne cette matière, de cette couleur de texte (« c » pour §c).
+---@param nom string
+---@param objet string|Item
+---@param couleur? string
+function TrimManager.addMaterial(nom, objet, couleur) end
+
+---@class EnchantmentManager
+local EnchantmentManager = {}
+---@param nom string
+---@param reglages? {name?: string, maxLevel?: integer}
+function EnchantmentManager.register(nom, reglages) end
+function EnchantmentManager.disable(nom) end
+function EnchantmentManager.enable(nom) end
 
 ---@class EntityCreator
 local EntityCreator = {}
@@ -511,6 +888,10 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field items ItemModifier
 ---@field entities EntityCreator
 ---@field blocks BlockModifier
+---@field trades TradeManager
+---@field lootTables LootTableManager
+---@field trims TrimManager
+---@field enchantments EnchantmentManager
 ---@field version string version de Basalt
 ---@field game_version string version du jeu annoncée
 ---@field protocol integer protocole annoncé
@@ -568,14 +949,25 @@ function server.blockState(nom) end
 ---@param etat integer
 ---@return string
 function server.blockName(etat) end
----@param secondes number
----@param fonction fun()
----@return Timer
-function server.afterSeconds(secondes, fonction) end
----@param secondes number
----@param fonction fun(minuterie: Timer)
----@return Timer
-function server.everySeconds(secondes, fonction) end
+--- Recettes : ajouter ou retirer (établi, four, alambic).
+---@return CraftingManager
+function server.getCraftingManager() end
+--- Un objet : server.item("minecraft:diamond_sword", 1, { customName = "…", lore = { "…" }, enchantments = { sharpness = 3 }, unbreakable = true })
+---@param nom string
+---@param quantite? integer
+---@param options? { customName?: string, lore?: string[], enchantments?: table<string, integer>, meta?: integer, damage?: integer, unbreakable?: boolean }
+---@return Item
+function server.item(nom, quantite, options) end
+---@return Item
+function server.air() end
+function server.getGameRule(nom) end
+function server.setGameRule(nom, valeur) end
+--- Le planificateur du plugin (le même que self:getScheduler()).
+---@return TaskScheduler
+function server.getScheduler() end
+--- Le groupe de travail des AsyncTask.
+---@return AsyncPool
+function server.getAsyncPool() end
 --- Dossier des données du plugin : `plugin_data/<nom>/` (le seul où il écrit).
 ---@return string
 function server.getDataFolder() end
@@ -704,6 +1096,44 @@ function Database:execute(sql, ...) end
 function Database:transaction(travail) end
 function Database:close() end
 
+---@class HttpResponse
+---@field ok boolean code 200 à 299
+---@field status integer 0 si la requête n'a pas abouti
+---@field body string
+---@field contentType string
+---@field error? string raison d'un échec
+local HttpResponse = {}
+--- La réponse lue en JSON.
+---@return any
+function HttpResponse:json() end
+
+server.http = {}
+--- Requête HTTP : la fonction appelante se met en pause jusqu'à la réponse ; avec `rappel`,
+--- l'appel rend la main tout de suite et `rappel` reçoit la réponse.
+---@param options { url: string, method?: string, headers?: table<string, string>, body?: string|table, timeout?: number }
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.request(options, rappel) end
+---@param url string
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.get(url, entetes, rappel) end
+---@param url string
+---@param corps string|table une table est envoyée en JSON
+---@param entetes? table<string, string>
+---@param rappel? fun(r: HttpResponse)
+---@return HttpResponse
+function server.http.post(url, corps, entetes, rappel) end
+
+server.json = {}
+---@param texte string
+---@return any
+function server.json.decode(texte) end
+---@param valeur any
+---@return string
+function server.json.encode(valeur) end
+
 server.database = {}
 --- Ouvre (ou crée) la base SQLite plugin_data/<plugin>/<nom>.db.
 ---@param nom? string
@@ -779,7 +1209,7 @@ function PluginBase:getDescription() end
 ---@return { info: fun(self, texte: string), notice: fun(self, texte: string), debug: fun(self, texte: string), warning: fun(self, texte: string), error: fun(self, texte: string), critical: fun(self, texte: string) }
 function PluginBase:getLogger() end
 function PluginBase:getServer() end
----@return { scheduleDelayedTask: fun(self, tache: function, ticks: integer), scheduleRepeatingTask: fun(self, tache: function, ticks: integer) }
+---@return TaskScheduler
 function PluginBase:getScheduler() end
 ---@return string
 function PluginBase:getDataFolder() end
@@ -870,3 +1300,385 @@ local ArgType = {}
 function ArgType:setChoices(choix) end
 ---@return string[]|nil
 function ArgType:getChoices() end
+
+-- ── Compléments (objets, inventaires, mondes, difficulté, commandes) ─────────────────────
+
+--- Même objet : nom, variante, et selon les drapeaux l'usure et le reste (nom propre,
+--- description, enchantements). La quantité n'est pas comparée.
+---@param autre Item|string
+---@param verifierUsure? boolean vrai par défaut
+---@param verifierDonnees? boolean vrai par défaut
+---@return boolean
+function Item:equals(autre, verifierUsure, verifierDonnees) end
+--- Même objet et même quantité.
+---@param autre Item|string
+---@return boolean
+function Item:equalsExact(autre) end
+--- Retire `n` objets de la pile (1 par défaut).
+---@param n? integer
+---@return Item
+function Item:pop(n) end
+---@return string
+function Item:getTypeId() end
+---@return string
+function Item:getVanillaName() end
+---@return integer toujours 64
+function Item:getMaxStackSize() end
+---@return boolean
+function Item:hasCustomName() end
+---@return Item
+function Item:clearCustomName() end
+---@return boolean
+function Item:hasEnchantments() end
+---@param nom string nom du jeu : "sharpness", "unbreaking"…
+---@return boolean
+function Item:hasEnchantment(nom) end
+---@return Item
+function Item:removeEnchantments() end
+--- Incassable : l'objet ne s'use plus (outil, arme, armure, élytres, bouclier, trident).
+---@return boolean
+function Item:isUnbreakable() end
+--- Rend l'objet incassable (`false` : de nouveau cassable). Aussi : option `unbreakable = true`
+--- de `server.item`.
+---@param oui? boolean vrai par défaut
+---@return Item
+function Item:setUnbreakable(oui) end
+
+---@param case integer
+---@return boolean
+function Container:isSlotEmpty(case) end
+---@return boolean
+function Container:isEmpty() end
+--- Première case vide, ou -1.
+---@return integer
+function Container:firstEmpty() end
+--- Première case qui porte cet objet, ou -1 (`exact` : même quantité aussi).
+---@param objet Item|string
+---@param exact? boolean
+---@return integer
+function Container:first(objet, exact) end
+--- Les cases qui portent cet objet : { [case] = Item }.
+---@param objet Item|string
+---@return table<integer, Item>
+function Container:all(objet) end
+--- Reste-t-il de la place pour cet objet ?
+---@param objet Item|string
+---@param quantite? integer
+---@return boolean
+function Container:canAddItem(objet, quantite) end
+---@return integer 9
+function PlayerInventory:getHotbarSize() end
+---@param case integer 0 à 8
+---@return Item
+function PlayerInventory:getHotbarSlotItem(case) end
+
+--- Inventaire de menu (`server.inventory`) : un faux coffre montré aux joueurs.
+---@class Inventory
+local Inventory = {}
+--- Met un objet dans une case (quantité 1 par défaut).
+---@param case integer
+---@param objet string|nil nom de l'objet, nil pour vider
+---@param quantite? integer
+---@param options? { name?: string, lore?: string[] }
+---@return Inventory
+function Inventory:setItem(case, objet, quantite, options) end
+---@param case integer
+---@return Inventory
+function Inventory:removeItem(case) end
+---@return Inventory
+function Inventory:clear() end
+--- Appelée à chaque clic sur une case (`objet` vaut nil sur une case vide).
+---@param fonction fun(joueur: Player, case: integer, objet: string?, quantite: integer)
+---@return Inventory
+function Inventory:onClick(fonction) end
+--- Appelée à la fermeture ; `contenu[case]` vaut { name = …, count = … }.
+---@param fonction fun(joueur: Player, contenu: table<integer, { name: string, count: integer }>)
+---@return Inventory
+function Inventory:onClose(fonction) end
+---@return string
+function Inventory:getTitle() end
+---@return integer 27 ou 54
+function Inventory:getSize() end
+--- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord).
+---@param joueur Player|string
+function Inventory:open(joueur) end
+--- L'inventaire ne servira plus : il se ferme partout et est oublié.
+function Inventory:destroy() end
+--- Crée un inventaire de menu. Verrouillé par défaut (votre `onClick` décide) ;
+--- `{ free = true }` : les joueurs y prennent et y posent des objets.
+---@param titre string
+---@param taille? 27|54
+---@param options? { free?: boolean }
+---@return Inventory
+function server.inventory(titre, taille, options) end
+
+--- Ferme l'écran ouvert chez ce joueur.
+function Player:closeInventory() end
+--- Nom propre de l'objet tenu (vide s'il n'en a pas).
+---@return string
+function Player:getItemInHandName() end
+--- Lignes de description de l'objet tenu.
+---@return string[]
+function Player:getItemInHandLore() end
+---@param oui boolean
+function Player:setOp(oui) end
+--- Envoie le joueur dans un autre monde ouvert (à son point d'apparition).
+---@param monde string
+function Player:setWorld(monde) end
+
+---@return Player[]
+function World:getPlayers() end
+--- Secondes de météo restantes.
+---@return number
+function World:getWeatherDuration() end
+---@return "peaceful"|"easy"|"normal"|"hard"
+function World:getDifficulty() end
+---@return integer 0 (paisible) à 3 (difficile)
+function World:getDifficultyLevel() end
+--- Change la difficulté du serveur (une seule pour tous les mondes).
+---@param difficulte "peaceful"|"easy"|"normal"|"hard"|integer
+function World:setDifficulty(difficulte) end
+--- Place une créature ou un PNJ dans ce monde (voir server.entities.spawn).
+---@param nom string
+---@param x number
+---@param y number
+---@param z number
+function World:spawnEntity(nom, x, y, z) end
+---@return "peaceful"|"easy"|"normal"|"hard"
+function server.getDifficulty() end
+---@return integer
+function server.getDifficultyLevel() end
+---@param difficulte "peaceful"|"easy"|"normal"|"hard"|integer
+function server.setDifficulty(difficulte) end
+
+---@return boolean
+function Tile:isValid() end
+--- Les autres données du bloc (texte d'un panneau, temps de cuisson d'un four…).
+---@return table
+function Tile:getAllData() end
+--- Remet un contenu copié avec `tile:save()`.
+---@param copie table
+function Tile:load(copie) end
+
+--- Familier : la créature suit ce joueur (nil : elle reprend sa vie).
+---@param joueur Player?
+function Creature:follow(joueur) end
+--- Met ce joueur en selle (nil : le fait descendre).
+---@param joueur Player?
+function Creature:setRider(joueur) end
+
+--- Description du formulaire au format du jeu.
+---@return string
+function Form:toJson() end
+
+--- Mondes ouverts.
+---@class Worlds
+local Worlds = {}
+--- Noms des mondes ouverts, le principal en premier.
+---@return string[]
+function Worlds.list() end
+---@return string
+function Worlds.default() end
+---@param nom string
+---@return boolean
+function Worlds.isLoaded(nom) end
+--- Ouvre `worlds/<nom>`, créé s'il n'existe pas.
+---@param nom string
+---@param type? "vanilla"|"flat"|"void"|"nether"|"end"|string
+---@param graine? string
+function Worlds.load(nom, type, graine) end
+--- Enregistre et ferme un monde ; ses joueurs passent dans le monde principal.
+---@param nom string
+function Worlds.unload(nom) end
+--- Copie un monde modèle vers un autre, fermé : ce qui s'y trouvait est remplacé (en
+--- arrière-plan ; `server.worlds.load(cible)` attend la fin de la copie).
+---@param source string
+---@param cible string
+function Worlds.copy(source, cible) end
+--- Remet un monde à neuf depuis un modèle : fermé, recopié puis rouvert (arènes).
+---@param nom string
+---@param modele string
+function Worlds.reset(nom, modele) end
+---@type Worlds
+server.worlds = Worlds
+
+--- Bannissements par pseudo et par adresse IP.
+---@class Bans
+local Bans = {}
+--- Bannit un pseudo (durée en secondes ; rien : définitif).
+---@param pseudo string
+---@param raison? string
+---@param secondes? number
+function Bans.add(pseudo, raison, secondes) end
+---@param adresse string adresse IP, ou pseudo d'un joueur en ligne
+---@param raison? string
+---@param secondes? number
+function Bans.addIp(adresse, raison, secondes) end
+---@param pseudo string
+function Bans.remove(pseudo) end
+---@param ip string
+function Bans.removeIp(ip) end
+---@param pseudo string
+---@return { target: string, reason: string, by: string, expires: number }?
+function Bans.get(pseudo) end
+---@param ip string
+---@return { target: string, reason: string, by: string, expires: number }?
+function Bans.getIp(ip) end
+---@param pseudo string
+---@return boolean
+function Bans.isBanned(pseudo) end
+---@param ip string
+---@return boolean
+function Bans.isIpBanned(ip) end
+--- Tous les bannissements en cours.
+---@return { target: string, ip: boolean, reason: string, by: string, expires: number }[]
+function Bans.list() end
+---@type Bans
+server.bans = Bans
+
+--- Un groupe de permissions (`permissions.yml`).
+---@class PermissionGroup
+---@field name string
+---@field permissions table<string, boolean> permission → accordée (true) ou retirée (false)
+---@field inherits string[] groupes dont il hérite
+---@field members string[] pseudos des membres, en minuscules
+---@field default boolean groupe de tous les joueurs
+
+--- Groupes de permissions (modérateur, vip…). Les changements sont enregistrés dans
+--- permissions.yml et visibles au tick suivant.
+---@class Permissions
+local Permissions = {}
+---@return PermissionGroup[]
+function Permissions.groups() end
+---@param nom string
+---@return PermissionGroup?
+function Permissions.getGroup(nom) end
+---@param nom string minuscules, chiffres, _ et -
+function Permissions.createGroup(nom) end
+---@param nom string
+function Permissions.deleteGroup(nom) end
+--- Accorde (true), retire (false) ou oublie (nil) une permission ; « a.b.* » et « * » sont des jokers.
+---@param nom string
+---@param permission string
+---@param valeur boolean?
+function Permissions.setGroupPermission(nom, permission, valeur) end
+---@param nom string
+---@param parent string
+function Permissions.addInherit(nom, parent) end
+---@param nom string
+---@param parent string
+function Permissions.removeInherit(nom, parent) end
+--- Groupe de tous les joueurs (nil : aucun).
+---@param nom string?
+function Permissions.setDefaultGroup(nom) end
+---@param nom string
+---@param joueur Player|string
+function Permissions.addMember(nom, joueur) end
+---@param nom string
+---@param joueur Player|string
+function Permissions.removeMember(nom, joueur) end
+--- Groupes d'un joueur, en jeu ou non (le groupe de tous en premier).
+---@param joueur Player|string
+---@return string[]
+function Permissions.groupsOf(joueur) end
+---@type Permissions
+server.permissions = Permissions
+
+--- Bannit le joueur (durée en secondes ; rien : définitif) ; il est expulsé aussitôt.
+---@param raison? string
+---@param secondes? number
+function Player:ban(raison, secondes) end
+--- Blesse le joueur comme un coup (armure, effets et écouteurs comptent).
+---@param degats number
+function Player:damage(degats) end
+--- Donne un élan au joueur (blocs par tick ; vers le haut : y > 0).
+---@param x number
+---@param y number
+---@param z number
+function Player:setMotion(x, y, z) end
+--- Le pousse dans le sens de son regard (force en blocs par tick, hauteur en plus).
+---@param force number
+---@param hauteur? number
+function Player:launch(force, hauteur) end
+--- Cache cet autre joueur à celui-ci.
+---@param autre Player|string
+function Player:hidePlayer(autre) end
+---@param autre Player|string
+function Player:showPlayer(autre) end
+--- Ce joueur voit-il l'autre ?
+---@param autre Player|string
+---@return boolean
+function Player:canSee(autre) end
+--- Caché à tous les autres joueurs (il voit toujours les autres).
+---@param oui boolean
+function Player:setVanished(oui) end
+---@return boolean
+function Player:isVanished() end
+--- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
+---@param adresse string
+---@param port? integer 19132 par défaut
+function Player:transfer(adresse, port) end
+--- Point d'apparition du monde (le bloc où l'on a les pieds).
+---@return integer x, integer y, integer z
+function World:getSpawn() end
+--- Le fixe (enregistré avec le monde, comme /setworldspawn).
+---@param x integer
+---@param y integer
+---@param z integer
+function World:setSpawn(x, y, z) end
+--- Particule pour tous les joueurs du monde à moins de 64 blocs.
+---@param nom string
+---@param x number
+---@param y number
+---@param z number
+---@param options? ParticleOptions
+function World:spawnParticle(nom, x, y, z, options) end
+
+--- Change le comportement d'un bloc créé par ce plugin (mêmes réglages que dans create).
+---@param nom string
+---@param reglages table
+function BlockModifier.setBehaviour(nom, reglages) end
+--- Lance une commande comme depuis la console : `server.dispatchCommand("give Steve diamond 3")`.
+---@param ligne string
+function server.dispatchCommand(ligne) end
+--- Envoie un message aux autres plugins (événement PluginMessage au tick suivant).
+---@param canal string
+---@param donnees string
+function server.sendPluginMessage(canal, donnees) end
+--- Événement lancé par un plugin (server.callEvent). Ses champs se lisent avec get<Champ>,
+--- is<Champ>, et se changent avec set<Champ> : `event:getPrice()`, `event:setPrice(60)`.
+---@class CustomEvent: Event
+---@field [string] fun(self: CustomEvent, valeur?: any): any
+local CustomEvent = {}
+--- Valeur d'un champ (un joueur revient en objet Player).
+---@param champ string
+---@return any
+function CustomEvent:get(champ) end
+--- Change un champ (interdit à un écouteur MONITOR).
+---@param champ string
+---@param valeur any
+function CustomEvent:set(champ, valeur) end
+--- Nom du plugin qui a lancé l'événement.
+---@return string
+function CustomEvent:getSender() end
+--- Tous les champs.
+---@return table<string, any>
+function CustomEvent:getFields() end
+--- Lance un événement de plugin (nom en « …Event ») : ses écouteurs, dans tous les plugins,
+--- sont appelés tout de suite par priorité. Rend l'événement tel qu'ils l'ont laissé.
+--- `local ev = server.callEvent("ShopBuyEvent", { player = joueur, price = 50 }, true)`
+---@param nom string
+---@param champs? table<string, any>
+---@param annulable? boolean
+---@return CustomEvent
+function server.callEvent(nom, champs, annulable) end
+---@return { getCommand: fun(self, nom: string): Command? }
+function server.getCommandMap() end
+---@return { getPlugin: fun(self, nom: string): table? }
+function server.getPluginManager() end
+---@return string?
+function Command:getPermission() end
+---@param texte string
+function Command:setDescription(texte) end
+---@return boolean toujours vrai
+function PluginBase:isEnabled() end

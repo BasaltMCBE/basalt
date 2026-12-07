@@ -27,7 +27,10 @@ fn keys() -> KeySet {
 fn valid_token_is_accepted() {
     let f = fixtures();
     let id = verify(Some(f["token_valid"]), f["client_valid"], &keys(), NOW).unwrap();
-    assert_eq!((id.name.as_str(), id.xuid.as_str()), ("Alex", "2535412345678901"));
+    assert_eq!(
+        (id.name.as_str(), id.xuid.as_str()),
+        ("Alex", "2535412345678901")
+    );
     assert_eq!(id.cpk.len(), 160, "clé publique du joueur en base64");
 }
 
@@ -64,11 +67,26 @@ fn forged_tokens_are_rejected() {
 fn missing_token_and_unknown_key() {
     let f = fixtures();
     let k = keys();
-    assert_eq!(verify(None, f["client_valid"], &k, NOW), Err(AuthError::NotSignedIn));
-    assert_eq!(verify(Some(""), f["client_valid"], &k, NOW), Err(AuthError::NotSignedIn));
-    assert_eq!(verify(Some(f["token_unknown_kid"]), f["client_valid"], &k, NOW), Err(AuthError::UnknownKey));
-    assert!(matches!(verify(Some("pas.un.jeton"), f["client_valid"], &k, NOW), Err(AuthError::Invalid(_))));
-    assert!(matches!(verify(Some("a.b"), f["client_valid"], &k, NOW), Err(AuthError::Invalid(_))));
+    assert_eq!(
+        verify(None, f["client_valid"], &k, NOW),
+        Err(AuthError::NotSignedIn)
+    );
+    assert_eq!(
+        verify(Some(""), f["client_valid"], &k, NOW),
+        Err(AuthError::NotSignedIn)
+    );
+    assert_eq!(
+        verify(Some(f["token_unknown_kid"]), f["client_valid"], &k, NOW),
+        Err(AuthError::UnknownKey)
+    );
+    assert!(matches!(
+        verify(Some("pas.un.jeton"), f["client_valid"], &k, NOW),
+        Err(AuthError::Invalid(_))
+    ));
+    assert!(matches!(
+        verify(Some("a.b"), f["client_valid"], &k, NOW),
+        Err(AuthError::Invalid(_))
+    ));
 }
 
 #[test]
@@ -76,6 +94,18 @@ fn expiry_uses_the_clock() {
     let f = fixtures();
     let k = keys();
     // Le jeton « expiré » était valide avant son échéance
-    assert!(verify(Some(f["token_expired"]), f["client_valid"], &k, 1_700_000_050).is_ok());
-    assert!(verify(Some(f["token_expired"]), f["client_valid"], &k, 1_700_000_100 + 61).is_err());
+    assert!(verify(
+        Some(f["token_expired"]),
+        f["client_valid"],
+        &k,
+        1_700_000_050
+    )
+    .is_ok());
+    assert!(verify(
+        Some(f["token_expired"]),
+        f["client_valid"],
+        &k,
+        1_700_000_100 + 61
+    )
+    .is_err());
 }
