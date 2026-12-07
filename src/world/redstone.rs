@@ -154,6 +154,8 @@ enum Kind {
     Tripwire,
     /// Bloc de plugin qui veut savoir quand le courant qu'il reçoit change (`onRedstone`)
     Plugin,
+    /// Bloc de commande : le serveur apprend quand il reçoit du courant ou n'en reçoit plus
+    Command,
 }
 
 impl Kind {
@@ -208,6 +210,8 @@ pub enum Action {
     },
     /// Le courant reçu par un bloc de plugin a changé : (position, puissance, avant)
     PluginPower(Pos, u8, u8),
+    /// Un bloc de commande reçoit du courant (vrai) ou n'en reçoit plus
+    CommandPower(Pos, bool),
     /// Un piston va sortir (`extend`) ou rentrer, en déplaçant ces blocs (`moved`, avant le
     /// mouvement) : il attend l'accord des plugins (voir `ask_pistons`)
     PistonAsk {
@@ -1113,6 +1117,12 @@ impl Redstone {
                     self.actions.push(Action::Note(p));
                 }
             }
+            Kind::Command => {
+                let on = self.receives(w, data, p, None);
+                if self.edge(p, on) {
+                    self.actions.push(Action::CommandPower(p, on));
+                }
+            }
             Kind::Rail => {
                 let on = self.receives(w, data, p, None);
                 if let Some(Prop::Int(bit)) = data.prop(s, "rail_data_bit") {
@@ -1677,6 +1687,7 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         "dispenser" => Kind::Dispenser,
         "hopper" => Kind::Hopper,
         "noteblock" | "note_block" => Kind::Note,
+        "command_block" | "chain_command_block" | "repeating_command_block" => Kind::Command,
         "observer" => Kind::Observer,
         "golden_rail" | "powered_rail" | "activator_rail" => Kind::Rail,
         "detector_rail" => Kind::Detector,
@@ -1702,6 +1713,7 @@ fn classify(data: &GameData, state: u32, air: u32) -> Info {
         | Kind::Lamp
         | Kind::Tnt
         | Kind::Note
+        | Kind::Command
         | Kind::Dropper
         | Kind::Dispenser
         | Kind::Crafter => conducts(data, state, n),
@@ -1923,7 +1935,11 @@ pub fn target_signal(hit: (f32, f32, f32), vel: (f32, f32, f32)) -> u8 {
 /// Signal qu'un comparateur lit d'un conteneur : 0 s'il est vide, puis de 1 à 15 selon son
 /// remplissage. None : pas un conteneur.
 pub fn container_signal(w: &World, p: Pos) -> Option<u8> {
-    let inv = w.tiles.get(p)?.inventory()?;
+    let tile = w.tiles.get(p)?;
+    if let Some(level) = tile.comparator_signal() {
+        return Some(level);
+    }
+    let inv = tile.inventory()?;
     let slots = inv.slots();
     if slots.is_empty() {
         return Some(0);

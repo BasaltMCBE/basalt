@@ -726,6 +726,20 @@ pub struct Info {
     pub tile_edits: std::collections::HashMap<(String, (i32, i32, i32)), Option<TileSnap>>,
     /// Bannissements en cours : (cible, adresse IP ?, raison, par, fin en secondes ou -1)
     pub bans: std::sync::Arc<Vec<(String, bool, String, String, i64)>>,
+    /// Groupes de permissions
+    pub groups: std::sync::Arc<Vec<GroupSnap>>,
+}
+
+/// Un groupe de permissions (`permissions.yml`) tel que les plugins le voient.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupSnap {
+    pub name: String,
+    pub permissions: Vec<(String, bool)>,
+    pub inherits: Vec<String>,
+    /// Pseudos des membres, en minuscules
+    pub members: Vec<String>,
+    /// Groupe de tous les joueurs
+    pub default: bool,
 }
 
 /// Un joueur a-t-il cette permission ? Réglage propre au joueur d'abord, puis règle par
@@ -1582,6 +1596,47 @@ unsafe extern "C" fn l_bans(l: L) -> c_int {
                 ("reason", LVal::Str(reason.clone())),
                 ("by", LVal::Str(by.clone())),
                 ("expires", LVal::Int(*until)),
+            ])
+        })
+        .collect();
+    push_val(c, l, &LVal::List(list));
+    1
+}
+
+/// `server._groups()` : les groupes de permissions, { name, permissions = { [n] = bool },
+/// inherits, members, default }.
+unsafe extern "C" fn l_groups(l: L) -> c_int {
+    let c = ctx(l);
+    let list: Vec<LVal> = c
+        .info
+        .groups
+        .iter()
+        .map(|g| {
+            LVal::Map(vec![
+                ("name", LVal::Str(g.name.clone())),
+                (
+                    "permissions",
+                    LVal::List(
+                        g.permissions
+                            .iter()
+                            .map(|(n, v)| {
+                                LVal::Map(vec![
+                                    ("node", LVal::Str(n.clone())),
+                                    ("value", LVal::Bool(*v)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                (
+                    "inherits",
+                    LVal::List(g.inherits.iter().map(|s| LVal::Str(s.clone())).collect()),
+                ),
+                (
+                    "members",
+                    LVal::List(g.members.iter().map(|s| LVal::Str(s.clone())).collect()),
+                ),
+                ("default", LVal::Bool(g.default)),
             ])
         })
         .collect();
@@ -3103,7 +3158,7 @@ impl PluginManager {
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 55] = [
+            let funcs: [(&str, CFn); 56] = [
                 ("_tileinit\0", l_tileinit),
                 ("_inv\0", l_inv),
                 ("_invset\0", l_invset),
@@ -3151,6 +3206,7 @@ impl PluginManager {
                 ("_jsondecode\0", l_json_decode),
                 ("_callevent\0", l_call_event),
                 ("_bans\0", l_bans),
+                ("_groups\0", l_groups),
                 ("_every\0", l_every),
                 ("setMotd\0", l_set_motd),
                 ("getMotd\0", l_motd),

@@ -2,6 +2,7 @@
 //! peut être réglée joueur par joueur, et certains joueurs sont opérateurs.
 
 pub mod bans;
+pub mod groups;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -42,8 +43,8 @@ pub fn check(
     declared: &[(String, PermDefault)],
     node: &str,
 ) -> bool {
-    if let Some((_, granted)) = own.iter().find(|(n, _)| n == node) {
-        return *granted;
+    if let Some(granted) = matching(own, node) {
+        return granted;
     }
     match declared
         .iter()
@@ -56,6 +57,38 @@ pub fn check(
         PermDefault::Everyone => true,
         PermDefault::Nobody => false,
     }
+}
+
+/// La valeur la plus précise que donne cette liste pour une permission : son nom exact,
+/// puis le joker le plus long qui la couvre (`a.b.*` avant `a.*`, puis `*`). None : la
+/// liste n'en dit rien.
+pub fn matching(own: &[(String, bool)], node: &str) -> Option<bool> {
+    let mut best: Option<(usize, bool)> = None;
+    for (n, granted) in own {
+        let rank = if n == node {
+            usize::MAX
+        } else if n == "*" {
+            0
+        } else if let Some(prefix) = n.strip_suffix('*') {
+            if prefix.ends_with('.') && node.starts_with(prefix) {
+                prefix.len()
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        // (à précision égale, la dernière ligne l'emporte)
+        if best.map(|(r, _)| rank >= r).unwrap_or(true) {
+            best = Some((rank, *granted));
+        }
+    }
+    best.map(|(_, g)| g)
+}
+
+/// Permission qui donne droit à une commande du jeu (`minecraft.command.kick`).
+pub fn command_node(command: &str) -> String {
+    format!("minecraft.command.{}", command.to_lowercase())
 }
 
 /// Liste de pseudos enregistrée dans un fichier, un par ligne : les opérateurs (`ops.txt`)
@@ -167,6 +200,17 @@ mod tests {
         );
         let own = vec![("a.op".to_string(), true), ("a.tous".to_string(), false)];
         assert!(check(false, &own, &declared, "a.op") && !check(true, &own, &declared, "a.tous"));
+        // Jokers : le plus précis l'emporte
+        let own = vec![
+            ("*".to_string(), true),
+            ("a.*".to_string(), false),
+            ("a.tous".to_string(), true),
+        ];
+        assert!(check(false, &own, &declared, "z.y"));
+        assert!(!check(true, &own, &declared, "a.op"));
+        assert!(check(false, &own, &declared, "a.tous"));
+        assert_eq!(matching(&own, "ab.c"), Some(true));
+        assert_eq!(command_node("Kick"), "minecraft.command.kick");
 
         let path = std::env::temp_dir()
             .join(format!("basalt-ops-test-{}", std::process::id()))

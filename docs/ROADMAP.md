@@ -219,7 +219,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [ ] `/scoreboard` `/title` `/bossbar`
 - [x] Sélecteurs simples : `@s`, `@p`, `@a`
 - [x] Sélecteurs complets pour les joueurs (`@r`, `@e[type=player]`, arguments `name`, `m`, `r`, `rm`, `x`, `y`, `z`, `c`, `l`, `lm`)
-- [ ] Blocs de commande
+- [x] Blocs de commande (impulsion, chaîne, répétition, conditionnels, redstone, écran d'édition, comparateur)
+- [x] Droits fins : une permission par commande, groupes de `permissions.yml` (modérateurs…), `/perm`, `server.permissions` pour les plugins
 
 ## 10. Plugins (Lua)
 

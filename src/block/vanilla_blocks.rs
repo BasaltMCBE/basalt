@@ -680,6 +680,13 @@ impl VanillaBlocks {
                 item: renamed,
             });
         }
+        if short.ends_with("command_block") {
+            return Box::new(WithTile {
+                base,
+                tile: TileType::CommandBlock,
+                item: renamed,
+            });
+        }
         if short == "beehive" || short == "bee_nest" {
             return Box::new(WithTile {
                 base,

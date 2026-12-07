@@ -179,6 +179,8 @@ pub enum TileType {
     ItemFrame,
     /// Générateur de monstres : la créature qu'il fait naître et ses réglages
     MobSpawner,
+    /// Bloc de commande (impulsion, chaîne, répétition) : sa commande et ses réglages
+    CommandBlock,
     /// Bloc qui a des données propres que le serveur ne gère pas encore en détail
     /// (lit, bannière, tête, pot de fleurs, balise, générateur…)
     Other,

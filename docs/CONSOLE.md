@@ -24,6 +24,7 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `setworldspawn [x y z]` | fixe le point d'apparition du monde, le même pour tous (sans coordonnées : là où l'on se tient). Enregistré avec le monde (`spawn.txt`) ; avec `join-at-spawn: true` (section `players` de basalt.yml), chaque connexion y arrive |
 | `locate structure <nom>`, `locate biome <nom>` | structure ou biome le plus proche |
 | `kick`, `op`, `deop`, `whitelist` | modération |
+| `perm groups`, `perm group <groupe> create\|delete\|info`, `perm group <groupe> set <permission> true\|false\|default`, `perm user <joueur> add\|remove <groupe>`, `perm check <joueur> <permission>`, `perm reload` | groupes de permissions (modérateurs, vip…) rangés dans `permissions.yml` : voir « Groupes de permissions » dans [PLUGINS.md](PLUGINS.md#groupes-de-permissions) |
 | `ban <joueur> [durée] [raison]`, `ban-ip <adresse\|joueur> [durée] [raison]`, `pardon <joueur>`, `pardon-ip <adresse>`, `banlist [players\|ips]` | bannissements : la durée s'écrit `30m`, `2h`, `7d`, `1d12h` (sans durée : définitif) ; le joueur banni est expulsé aussitôt, dans tous les mondes. Listes dans `banned-players.txt` et `banned-ips.txt`, à côté de server.properties |
 | `status` | charge du serveur : ticks par seconde, trafic, logins en attente |
 | `timings on` / `timings off` | rapport détaillé du temps passé par le serveur (dossier `timings/`) |
@@ -33,7 +34,26 @@ Les commandes du jeu se tapent aussi dans la console, sans `/` :
 | `stop` | arrêt propre |
 
 En jeu, les mêmes commandes sont réservées aux opérateurs (`ops.txt`), sauf `help`,
-`list`, `me` et `tell`.
+`list`, `me` et `tell`. Chaque commande a sa permission, `minecraft.command.<nom>` : un groupe
+de `permissions.yml` peut en donner quelques-unes à des modérateurs qui ne sont pas
+opérateurs (`/kick`, `/ban`, `/tp`…), ou en retirer.
+
+## Blocs de commande
+
+Les blocs de commande du jeu marchent : impulsion (orange, une fois par signal), répétition
+(violet, à chaque tick ou tous les N ticks du « délai »), chaîne (vert, juste après le bloc
+qui pointe vers lui), conditionnel (seulement si le bloc derrière a réussi), « toujours
+actif » ou « redstone requise ». Seul un opérateur en créatif les pose, les casse et ouvre
+leur écran (`/give @s command_block`). Un comparateur lit le nombre de réussites.
+
+La commande part du bloc (`~ ~ ~`, `@p` le joueur le plus proche) et est signée de son nom
+(`[!]` sans nom). Un bloc de commande ne lance pas les commandes du propriétaire du serveur :
+`stop`, `op`, `deop`, `perm`, `ban`, `ban-ip`, `pardon`, `pardon-ip`, `banlist`, `allowlist`,
+`whitelist`, `transfer`, `timings`, `world`, `kick`, `status`. Il lance les commandes des
+plugins comme la console. Les règles `commandBlocksEnabled` (`command-blocks` dans
+`basalt.yml`) et `commandBlockOutput` (`command-block-output` : les opérateurs voient ce
+que répondent les blocs) se changent avec `/gamerule`. Les plugins peuvent empêcher une
+exécution (`CommandBlockExecuteEvent`).
 
 ## Chat et couleurs
 

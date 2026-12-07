@@ -329,6 +329,9 @@ impl Server {
             s if s.ends_with("candle_cake") => self.eat_cake(addr, pos, state, &held, survival),
             "campfire" | "soul_campfire" => self.cook_on_campfire(addr, pos, stack, survival),
             "noteblock" => self.tune_note_block(pos),
+            "command_block" | "chain_command_block" | "repeating_command_block" => {
+                self.open_command_block(addr, pos)
+            }
             // Capteur de lumière : un clic l'inverse (de jour à nuit)
             "daylight_detector" | "daylight_detector_inverted" => {
                 let other = if short == "daylight_detector" {

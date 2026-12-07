@@ -70,6 +70,20 @@ pub trait Tile {
         None
     }
 
+    /// Bloc de commande : sa commande et ses réglages.
+    fn as_command(&self) -> Option<&super::CommandTile> {
+        None
+    }
+    fn as_command_mut(&mut self) -> Option<&mut super::CommandTile> {
+        None
+    }
+
+    /// Signal qu'un comparateur lit de ce bloc quand ce n'est pas un conteneur (bloc de
+    /// commande : ses réussites). None : rien de particulier.
+    fn comparator_signal(&self) -> Option<u8> {
+        None
+    }
+
     /// Feu de camp : les aliments qui viennent de finir de cuire (retirés du bloc).
     fn take_cooked(&mut self) -> Vec<crate::item::ItemStack> {
         Vec::new()
@@ -534,6 +548,7 @@ pub fn create(kind: TileType) -> Option<Box<dyn Tile>> {
         | TileType::Lectern
         | TileType::Noteblock
         | TileType::ItemFrame => Box::new(super::holder::HolderTile::new(kind)),
+        TileType::CommandBlock => Box::new(super::command::CommandTile::default()),
         TileType::Other => return None,
     })
 }
@@ -565,13 +580,15 @@ pub(super) fn type_name(kind: TileType) -> &'static str {
         TileType::Noteblock => "Music",
         TileType::ItemFrame => "ItemFrame",
         TileType::MobSpawner => "MobSpawner",
+        TileType::CommandBlock => "CommandBlock",
         TileType::Other => "Other",
     }
 }
 
 /// Sorte de données d'après leur nom dans le jeu (« Chest », « Furnace »…).
 pub(super) fn type_from(name: &str) -> Option<TileType> {
-    const ALL: [TileType; 24] = [
+    const ALL: [TileType; 25] = [
+        TileType::CommandBlock,
         TileType::MobSpawner,
         TileType::Crafter,
         TileType::ItemFrame,

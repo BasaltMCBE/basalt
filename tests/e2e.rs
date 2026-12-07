@@ -9595,3 +9595,100 @@ server.command("lire", "", function(a) server.broadcast("bloc " .. server.getWor
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Modérateurs et blocs de commande : un groupe de permissions donne des commandes précises
+/// à un joueur ordinaire ; un opérateur en créatif règle un bloc de commande, qui parle.
+#[test]
+fn moderators_and_command_blocks() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-cmdblock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(
+        dir.join("permissions.yml"),
+        "groups:\n  modo:\n    permissions:\n      minecraft.command.time: true\n      minecraft.command.list: false\n    members: [Alex]\n",
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    // CommandBlockUpdate pour un bloc
+    let update = |c: &mut Client, pos: (i32, i32, i32), mode: u32, redstone: bool, cmd: &str| {
+        let mut b = vec![1u8];
+        write_varu32(&mut b, ((pos.0 << 1) ^ (pos.0 >> 31)) as u32);
+        write_varu32(&mut b, pos.1 as u32);
+        write_varu32(&mut b, ((pos.2 << 1) ^ (pos.2 >> 31)) as u32);
+        write_varu32(&mut b, mode);
+        b.push(redstone as u8);
+        b.push(0);
+        for s in [cmd, "", "", ""] {
+            write_varu32(&mut b, s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.push(1);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.push(1);
+        c.game(78, &b, Some(0xff));
+    };
+
+    // Alex est modérateur : /time oui, /list non (retirée), /gamemode non (opérateurs)
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut alex, "/time set day");
+    expect_text(&mut alex, "Heure définie");
+    command(&mut alex, "/list");
+    expect_text(&mut alex, "permission");
+    command(&mut alex, "/gamemode creative");
+    expect_text(&mut alex, "permission");
+
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    command(&mut steve, "/gamemode creative");
+    expect_text(&mut steve, "Créatif");
+    command(&mut steve, "/perm user Alex info");
+    expect_text(&mut steve, "groupes [modo]");
+    command(&mut steve, "/perm group vip create");
+    expect_text(&mut steve, "Groupe vip créé");
+    let saved = std::fs::read_to_string(dir.join("permissions.yml")).unwrap();
+    assert!(
+        saved.contains("  vip:") && saved.contains("\"alex\""),
+        "{}",
+        saved
+    );
+
+    // Un bloc de commande « toujours actif » parle une fois, signé « ! »
+    let pos = (2, -55, 2);
+    command(&mut steve, "/setblock 2 -55 2 command_block");
+    expect_text(&mut steve, "Bloc placé");
+    // (un joueur ordinaire ne règle rien)
+    update(&mut alex, pos, 0, false, "say pirate");
+    update(&mut steve, pos, 0, false, "say bonjour du bloc");
+    expect_text(&mut alex, "[!] bonjour du bloc");
+    // Un bloc en chaîne, sous lui (le bloc posé regarde vers le bas), suit
+    command(&mut steve, "/setblock 2 -56 2 chain_command_block");
+    expect_text(&mut steve, "Bloc placé");
+    update(&mut steve, (2, -56, 2), 2, false, "say et la chaine suit");
+    update(&mut steve, pos, 0, true, "say encore");
+    update(&mut steve, pos, 0, false, "say encore");
+    expect_text(&mut alex, "[!] encore");
+    expect_text(&mut alex, "[!] et la chaine suit");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -151,7 +151,7 @@ fn emit(time: &str, label: &str, color: &str, text_color: &str, msg: &str) {
 
 /// Retire d'un message les codes de couleur de Minecraft (« §e », « §6 »…), que la console
 /// ne comprend pas.
-fn strip_game_colors(msg: &str) -> String {
+pub fn strip_game_colors(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut chars = msg.chars();
     while let Some(c) = chars.next() {
