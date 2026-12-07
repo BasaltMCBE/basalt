@@ -9947,3 +9947,72 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Barrières et murets posés par /fill, /setblock et par un plugin se relient à leurs voisins, comme
+/// dans le jeu (avant, ils restaient dans leur état par défaut : poteaux isolés).
+#[test]
+fn filled_fences_and_walls_join_their_neighbours() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-liens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "liens",
+        r#"
+local function est(x, y, z, spec)
+  return server.getWorld():getBlock(x, y, z):getState() == server.blockState(spec)
+end
+server.command("poser", "barrières par plugin", function(args, joueur)
+  local w = server.getWorld()
+  w:setBlock(1, -50, 5, server.blockState("oak_fence"))
+  w:setBlock(2, -50, 5, server.blockState("oak_fence"))
+end)
+server.command("lien", "état des barrières", function(args, joueur)
+  joueur:sendMessage("milieu " .. tostring(est(2, -50, 1, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=1]")))
+  joueur:sendMessage("bout " .. tostring(est(1, -50, 1, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=0]")))
+  joueur:sendMessage("plugin " .. tostring(est(1, -50, 5, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=0]")))
+  joueur:sendMessage("muret " .. tostring(est(1, -50, 8, "cobblestone_wall[wall_connection_type_east=short,wall_connection_type_north=none,wall_connection_type_south=none,wall_connection_type_west=none,wall_post_bit=1]")))
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/fill 1 -50 1 3 -50 1 oak_fence");
+    expect_text(&mut steve, "3 blocs remplis");
+    // Un muret posé seul, puis un bloc plein à côté : le muret s'y appuie
+    command(&mut steve, "/setblock 1 -50 8 cobblestone_wall");
+    expect_text(&mut steve, "Bloc placé");
+    command(&mut steve, "/setblock 2 -50 8 stone");
+    expect_text(&mut steve, "Bloc placé");
+    command(&mut steve, "/poser");
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/lien");
+    expect_text(&mut steve, "milieu true");
+    expect_text(&mut steve, "bout true");
+    expect_text(&mut steve, "plugin true");
+    expect_text(&mut steve, "muret true");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
