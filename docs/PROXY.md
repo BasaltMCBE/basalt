@@ -28,6 +28,8 @@ liaison entre le proxy et les serveurs change.
 - **Anti-flood au proxy** : demandes de connexion par adresse (`protection.joins-per-ip` toutes
   les 10 s), connexions par adresse, places, 20 s pour se connecter, débit par joueur, un même
   compte une seule fois sur le réseau.
+- **Liste blanche du réseau** (`white-list: true`) : un joueur non inscrit est refusé au proxy,
+  avant d'atteindre un serveur. Voir [plus bas](#liste-blanche-du-réseau).
 - **Plugins et limites inchangés.** Le proxy ne décode pas le jeu : tout ce que fait le joueur
   arrive au serveur, qui applique ses plugins (un anti-triche, par exemple), ses limites de
   paquets et ses bans comme sans proxy. Les événements partent du serveur où joue le joueur.
@@ -98,15 +100,43 @@ d'être déconnectés. Une exclusion (`kick`, ban) déconnecte du réseau, avec 
 | `alert <message>` | message à tout le réseau |
 | `addserver <nom> <adresse:port> [alias…]` | ajoute un serveur (ou change son adresse) sans redémarrer |
 | `removeserver <nom>` | retire un serveur : plus personne n'y entre |
+| `whitelist on` \| `off` | active ou coupe la liste blanche du réseau (enregistré dans `proxy.yml`) |
+| `whitelist add <joueur>` \| `remove <joueur>` | inscrit ou retire un joueur (retiré : déconnecté du réseau) |
+| `whitelist list` \| `reload` | affiche ou relit `white-list.txt` |
 | `reload` | relit `proxy.yml` |
 | `stop` | arrête le proxy |
+
+## Liste blanche du réseau
+
+Pour fermer **tout le réseau** aux joueurs non inscrits, activez la liste blanche du proxy :
+
+```yaml
+# proxy.yml
+white-list: true
+```
+
+Les joueurs autorisés sont dans `white-list.txt`, dans le dossier du proxy : un pseudo par
+ligne, majuscules ignorées, `#` pour un commentaire (le même format que le `white-list.txt` d'un
+serveur Basalt, que vous pouvez copier). Le proxy vérifie le compte Xbox puis la liste, et refuse
+le joueur **avant toute liaison vers un serveur** : aucun serveur du réseau ne le voit passer.
+
+- Par la console du proxy : `whitelist on`, `whitelist add Pseudo`, `whitelist remove Pseudo`,
+  `whitelist list`, `whitelist reload`.
+- En modifiant les fichiers : `white-list.txt` est relu tout seul quand il change (toutes les
+  2 s), et `white-list` de `proxy.yml` aussi.
+- Un joueur retiré de la liste, ou absent quand on l'active, est déconnecté du réseau.
+- Gardez `xbox-auth: true` : sans lui, n'importe qui peut prendre le pseudo d'un inscrit.
+
+La liste blanche de chaque serveur (`white-list` dans son `server.properties`) reste utilisable
+en plus, pour réserver un seul serveur du réseau à certains joueurs : le joueur refusé revient
+alors sur le serveur qu'il quittait.
 
 ## Serveurs à chaud
 
 La liste des serveurs se change **sans redémarrer le proxy** ni déconnecter personne :
 
 - **En modifiant `proxy.yml`** : le proxy le relit tout seul (toutes les 2 s, quand sa date
-  change) et applique `servers`, `default`, `fallback`, `motd`, `max-players` et `protection`.
+  change) et applique `servers`, `default`, `fallback`, `motd`, `max-players`, `protection` et `white-list`.
   Un fichier mal écrit est signalé et ne change rien. `network`, `secret-file`, `proxy-id` et
   `xbox-auth` ne changent qu'au redémarrage.
 - **Par la console** : `addserver bedwars-2 127.0.0.1:19162`, `removeserver bedwars-2`. Ces
