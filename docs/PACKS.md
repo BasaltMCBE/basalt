@@ -31,12 +31,16 @@ force_resources: false
 resource_stack:
   - monpack.mcpack
   - sons.zip
+
+# true : Basalt chiffre lui-même les packs avant d'ouvrir le serveur.
+encrypt_packs: false
 ```
 
 | Réglage | Effet |
 |---|---|
 | `force_resources` | `true` : les packs sont obligatoires pour entrer. `false` (par défaut) : le joueur peut les refuser et jouer sans. |
 | `resource_stack` | les fichiers à envoyer. L'ordre compte : si deux packs fournissent la même image, celui qui est le plus haut dans la liste l'emporte. |
+| `encrypt_packs` | `true` : Basalt chiffre lui-même les packs de la liste à chaque démarrage, et vérifie la copie chiffrée (voir [Chiffrement automatique](#chiffrement-automatique)). `false` (par défaut) : les packs partent tels quels. |
 
 À savoir :
 
@@ -72,9 +76,62 @@ Le serveur ne déchiffre rien : il envoie le pack tel quel et donne la clé au j
 joueur, qui s'en sert pour le lire. Sans le fichier `.key`, ou avec une mauvaise clé, le
 jeu ne peut pas lire le pack et ses images n'apparaissent pas.
 
-### Chiffrer un pack
+### Chiffrement automatique
 
-Basalt sait chiffrer un pack. Trois façons, pour le même résultat :
+Le plus simple : laissez Basalt chiffrer les packs à chaque démarrage. Dans
+`resource_packs.yml` (un fichier créé avant cette option ne l'a pas : ajoutez la ligne) :
+
+```yaml
+encrypt_packs: true
+```
+
+Vous déposez et listez les packs **en clair**, comme d'habitude ; c'est vous qui les
+modifiez. Avant d'ouvrir le serveur, Basalt range une copie chiffrée de chacun, avec sa clé,
+dans `resource_packs/chiffres/`, et c'est elle qui part chez les joueurs :
+
+```
+resource_packs/
+  resource_packs.yml
+  monpack.mcpack               l'original, en clair : jamais modifié
+  chiffres/
+    monpack.mcpack             la copie chiffrée envoyée aux joueurs
+    monpack.mcpack.key         sa clé
+    monpack.mcpack.source      l'empreinte du pack dont la copie vient
+```
+
+À chaque démarrage, Basalt vérifie tout :
+
+- **Le pack n'a pas changé** depuis le dernier chiffrement : la copie est relue avec sa clé
+  et comparée, fichier par fichier, au pack en clair. Si elle est identique, elle est
+  reprise telle quelle (rien n'est rechiffré). Si elle est abîmée, effacée ou ne se relit
+  pas avec sa clé, elle est refaite.
+- **Le pack a changé** : il est rechiffré, **avec la même clé**, et la console le dit :
+
+  ```
+  Pack de ressources monpack.mcpack modifié depuis le dernier chiffrement : rechiffré
+  Pack de ressources monpack.mcpack chiffré (12 fichiers chiffrés) : resource_packs/chiffres/monpack.mcpack
+  ```
+
+- Chaque nouvelle copie est relue et comparée au pack avant d'être envoyée : un pack qui ne
+  se chiffre pas correctement est laissé de côté plutôt qu'envoyé en clair.
+
+À savoir :
+
+- **Montez la version** du pack (`version` dans son `manifest.json`) quand vous le
+  modifiez : le jeu garde les packs qu'il a téléchargés et ne reprend pas une version qu'il
+  a déjà. La console prévient si un pack a changé sans changer de version.
+- Si le pack a déjà été distribué en clair, montez aussi sa version en activant l'option,
+  pour que les joueurs reçoivent la version chiffrée.
+- Un pack qui a déjà sa clé à côté de lui (`monpack.mcpack.key`) est envoyé tel quel : il
+  est déjà chiffré. Un pack chiffré **sans** sa clé est refusé.
+- Le dossier `chiffres/` se recrée tout seul : l'effacer fait seulement rechiffrer les
+  packs (avec une nouvelle clé) au démarrage suivant. Gardez la clé pour vous.
+- Le chiffrement prend un peu de temps au démarrage pour un gros pack, seulement quand il
+  a changé ; la vérification relit la copie à chaque démarrage.
+
+### Chiffrer un pack à la main
+
+Basalt sait aussi chiffrer un pack sans l'option. Trois façons, pour le même résultat :
 
 | Où | Commande |
 |---|---|
