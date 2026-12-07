@@ -374,7 +374,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `BlockSpreadEvent` | oui (rien ne se répand) | `getBlock()` (la place gagnée), `getSource()`, `getNewBlock()` (ce qu'elle va devenir : feu, eau, lave) | — |
 | `LootGenerateEvent` | oui (le coffre reste vide) | `getLootTable()` (`"village"`, `"desert_pyramid"`, `"shipwreck_treasure"`…), `getPosition()`, `getWorld()`, `getLoot()` | `setLoot(objets)` |
 | `CreatureTickEvent` | non | `getEntities()` — chaque seconde, les créatures de plugin qui ont un `onTick` | — |
-| `PlayerCheatEvent` | non | `getPlayer()`, `getCheck()` (`reach`, `cps`, `angle`, `multi`), `getValue()`, `getCount()` — l'anti-triche a ignoré un coup suspect (une fois par seconde au plus et par contrôle) : au plugin de décider d'une sanction (`joueur:kick`, `joueur:ban`) | — |
+| `PlayerCheatEvent` | non | `getPlayer()`, `getCheck()` (`reach`, `cps`, `angle`, `multi` au combat ; `speed`, `fly`, `wall` aux déplacements), `getValue()`, `getCount()` — l'anti-triche a ignoré un coup suspect ou replacé le joueur (une fois par seconde au plus et par contrôle ; `fly` et `wall` seulement si `players.fly-check` / `players.wall-check` sont activés) : au plugin de décider d'une sanction (`joueur:kick`, `joueur:ban`) | — |
 | `WorldLoadEvent` | non | `getWorld()`, `getCreated()` — un monde vient d'ouvrir (aussi à la fin d'un `server.worlds.reset`) | — |
 | `WorldUnloadEvent` | non | `getWorld()` — un monde vient de fermer | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
@@ -799,7 +799,8 @@ appelé pour tous les joueurs en mouvement.
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
 | `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
 | `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
-| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur) ; les pieds sur un bloc |
+| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur, ou vol permis) ; les pieds sur un bloc |
+| `joueur:setAllowFlight(true)`, `getAllowFlight()` | vol permis en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, et le contrôle du vol le laisse tranquille. `false` le fait redescendre |
 | `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
 
 Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que

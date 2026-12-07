@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (anti-triche) : `fly-check` et `wall-check` préviennent les plugins (`PlayerCheatEvent` « fly » et « wall »), comme le contrôle de vitesse (« speed »). `fly-check` tient compte du saut amélioré et des rebonds sur le slime ou un lit, qui le faisaient se tromper.
+- **Ajouté** (plugins) : `joueur:setAllowFlight(true)` permet de voler en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, vitesse de vol acceptée, et le contrôle du vol le laisse tranquille ; `getAllowFlight()`.
+
 ## [0.2.0] — 2026-12-08
 
 - **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.

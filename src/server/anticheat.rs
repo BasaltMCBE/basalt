@@ -6,7 +6,7 @@
 use super::*;
 
 /// Contrôles, dans l'ordre des compteurs d'un joueur (`combat_flags`, `cheat_told`).
-const CHECKS: [&str; 6] = ["reach", "cps", "angle", "multi", "speed", "fly"];
+const CHECKS: [&str; 7] = ["reach", "cps", "angle", "multi", "speed", "fly", "wall"];
 
 /// Distance entre un point et une boîte (min, max).
 fn box_distance(p: (f32, f32, f32), lo: (f32, f32, f32), hi: (f32, f32, f32)) -> f32 {
@@ -63,6 +63,35 @@ impl Server {
             );
         }
         if tell && self.plugins.listens("PlayerCheatEvent") {
+            self.fire(
+                "PlayerCheatEvent",
+                vec![
+                    ("player", Json::Str(name)),
+                    ("check", Json::Str(CHECKS[check].to_string())),
+                    ("value", Json::Num(value as f64)),
+                    ("count", Json::Num(count as f64)),
+                ],
+            );
+        }
+    }
+
+    /// Contrôle des déplacements (vitesse 4, vol 5, murs 6) : le joueur a déjà été replacé
+    /// et la console prévenue ; les plugins le sont une fois par seconde au plus et par
+    /// contrôle (`PlayerCheatEvent`).
+    pub(super) fn move_cheat_seen(&mut self, addr: &SocketAddr, check: usize, value: f32, count: u32) {
+        let tick = self.tick;
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        let Some(told) = c.cheat_told.get_mut(check) else {
+            return;
+        };
+        if *told != 0 && *told + 20 > tick {
+            return;
+        }
+        *told = tick.max(1);
+        let name = c.name.clone().unwrap_or_default();
+        if self.plugins.listens("PlayerCheatEvent") {
             self.fire(
                 "PlayerCheatEvent",
                 vec![
