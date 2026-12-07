@@ -306,6 +306,13 @@ pub const FLAG_WASD_CONTROLLED: i64 = 1 << 44;
 pub const FLAG_CAN_POWER_JUMP: i64 = 1 << 45;
 /// Cavalier (le joueur assis sur une monture)
 pub const FLAG_RIDING: i64 = 1 << 2;
+/// Immobile (« no AI ») : le jeu ne la fait pas bouger de lui-même
+pub const FLAG_NO_AI: i64 = 1 << 16;
+/// Subit la gravité (le jeu la fait tomber de son côté)
+pub const FLAG_GRAVITY: i64 = 1 << 49;
+/// Donnée 100 : texte du bouton d'interaction (mobile, manette) ; le jeu envoie alors un
+/// clic droit sur l'entité
+pub const META_INTERACTIVE_TAG: u32 = 100;
 /// Données d'entité du cavalier : position du siège sur la monture
 pub const META_SEAT_POSITION: u32 = 56;
 /// Ouverture de la coquille du shulker (0 fermé à 100 grand ouvert)

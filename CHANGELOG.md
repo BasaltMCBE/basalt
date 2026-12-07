@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : créatures immobiles. `creature:setStatic(true)` retire IA, gravité et recul (le jeu reçoit aussi « sans IA » et « sans gravité ») : la créature reste où on la met, même en l'air, et ne bouge plus que par `teleport`. Enregistré avec elle ; `isStatic()`.
+- **Ajouté** (plugins) : clic droit sur une créature. `CreatureInteractEvent` (annulable : le jeu ne nourrit, ne tond ni ne monte alors pas), avec `getEntity()`, `getPlayer()`, `getItem()` ; `creature:setInteractText("Ouvrir")` montre le bouton d'interaction du jeu sur mobile et manette. Un PNJ ou un coffre en créature s'ouvre enfin au clic droit.
+
 ## [0.2.0] — 2026-12-08
 
 - **Ajouté** : blocs de commande. Impulsion, chaîne, répétition (avec délai), conditionnels, « toujours actif » ou commandés par la redstone ; l'écran du jeu les règle (opérateurs en créatif seulement), un comparateur lit leurs réussites. Règles `commandBlocksEnabled` et `commandBlockOutput`, événement `CommandBlockExecuteEvent` pour les plugins. Voir « Blocs de commande » dans docs/CONSOLE.md.

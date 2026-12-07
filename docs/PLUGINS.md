@@ -380,7 +380,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
-| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent` | voir [Créer des créatures](#réagir-à-ce-qui-arrive-aux-créatures) | `getEntity()` rend une créature | — |
+| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent`, `CreatureInteractEvent` | voir [Créer des créatures](#réagir-à-ce-qui-arrive-aux-créatures) | `getEntity()` rend une créature | — |
 | `ProjectileHitEvent`, `ExplosionEvent` | voir [Tirer un projectile](#tirer-un-projectile-depuis-un-plugin) | | `setPower(n)` |
 
 `getBlock()` renvoie un bloc : `bloc:getName()` (`"minecraft:stone"`), `bloc:getX()`,
@@ -795,6 +795,8 @@ appelé pour tous les joueurs en mouvement.
 | `creature:teleport(x, y, z)` | déplace une créature |
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
+| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()` |
+| `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
 | `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
@@ -2496,14 +2498,30 @@ server.entities.create("monserveur:garde", {
 
 ### Réagir à ce qui arrive aux créatures
 
-Trois événements concernent toutes les créatures, celles du jeu comme celles des plugins :
+Quatre événements concernent toutes les créatures, celles du jeu comme celles des plugins :
 
 | Événement | Annulable | Méthodes | Modifiable |
 |---|---|---|---|
 | `CreatureSpawnEvent` | oui (elle n'apparaît pas) | `getEntity()` | — |
 | `CreatureDamageEvent` | oui (le coup ne porte pas) | `getEntity()`, `getDamage()`, `getCause()`, `getDamager()` | `setDamage(n)` |
 | `CreatureDeathEvent` | non | `getEntity()`, `getKiller()` | — |
+| `CreatureInteractEvent` | oui (le jeu ne fait rien d'autre : ni nourrir, ni tondre, ni monter) | `getEntity()`, `getPlayer()`, `getItem()` (objet en main ou `nil`) | — |
 
+- `CreatureInteractEvent` : clic droit sur une créature, ou bouton d'interaction
+  (`setInteractText`) sur mobile et manette. Pour un PNJ ou un coffre en créature :
+
+  ```lua
+  local pnj = server.entities.spawn("nexus:marchand", x, y, z)
+  pnj:setStatic(true)
+  pnj:setInteractText("Parler")
+
+  function Ecouteur:onCreatureInteract(event)
+    if event:getEntity():getType() == "nexus:marchand" then
+      event:cancel()
+      ouvrirBoutique(event:getPlayer())
+    end
+  end
+  ```
 - `getDamager()` et `getKiller()` rendent le joueur en cause, ou `nil` si ce n'en est pas un
   (un loup, une chute).
 - `getCause()` vaut `"PLAYER_ATTACK"` ou `"CREATURE_ATTACK"`.

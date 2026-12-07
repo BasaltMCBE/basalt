@@ -9692,3 +9692,95 @@ fn moderators_and_command_blocks() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Créature immobile et clic droit : `creature:setStatic(true)` la garde en l'air, sans
+/// tomber ni reculer quand on la frappe ; son bouton d'interaction part au jeu, et un clic
+/// droit déclenche `CreatureInteractEvent`, qui l'annule.
+#[test]
+fn static_creatures_answer_right_clicks() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pnj-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "pnj",
+        r#"
+server.entities.create("e2e:pnj", { looks = "minecraft:cow", name = "Marchand", health = 20 })
+local L = {}
+function L:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  local c = server.entities.spawn("e2e:pnj", x + 2, y + 3, z)
+  c:setStatic(true)
+  c:setInteractText("Parler")
+end
+function L:onCreatureDamage(event)
+  event:setDamage(0)
+end
+function L:onCreatureInteract(event)
+  local c, p = event:getEntity(), event:getPlayer()
+  local x, y, z = c:getPosition()
+  local px, py, pz = p:getPosition()
+  p:sendMessage(string.format("PNJ %s dx=%d dy=%d static=%s texte=%s", c:getType(),
+    math.floor(x - px + 0.5), math.floor(y - py + 0.5), tostring(c:isStatic()), c:getInteractText()))
+  event:cancel()
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let (mut npc, mut button) = (0u32, false);
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
+        if id == 13 && has(b"Marchand") {
+            let mut pos = 0;
+            read_varu32(&body, &mut pos).unwrap();
+            npc = read_varu32(&body, &mut pos).unwrap();
+        }
+        button |= (id == 13 || id == 39) && has(b"Parler");
+        if npc != 0 && button {
+            break;
+        }
+    }
+    assert!(npc != 0, "le PNJ n'est jamais apparu");
+    assert!(button, "le bouton d'interaction n'est pas parti au jeu");
+    // Un coup, puis une seconde d'attente : ni recul, ni chute
+    let mut attack = vec![0x00, 0x03, 0x00];
+    write_varu32(&mut attack, npc);
+    attack.push(0x01);
+    attack.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    c.game(30, &attack, Some(0xff));
+    std::thread::sleep(Duration::from_millis(1000));
+    // Clic droit
+    let mut interact = vec![0x00, 0x03, 0x00];
+    write_varu32(&mut interact, npc);
+    interact.push(0x00);
+    interact.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    c.game(30, &interact, Some(0xff));
+    let mut answered = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let text = String::from_utf8_lossy(&body).to_string();
+            if let Some(at) = text.find("PNJ ") {
+                answered = Some(text[at..].to_string());
+                break;
+            }
+        }
+    }
+    let answered = answered.expect("CreatureInteractEvent n'a pas répondu");
+    assert!(
+        answered.starts_with("PNJ e2e:pnj dx=2 dy=3 static=true texte=Parler"),
+        "{}",
+        answered
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
