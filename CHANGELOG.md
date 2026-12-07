@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (proxy) : après un transfert, le joueur gardait l'armure et la seconde main du serveur précédent (une PvPBox, par exemple). Le serveur d'arrivée renvoie maintenant l'inventaire entier, armure et seconde main comprises même vides, et l'armure vue à la 3e personne ; le serveur de départ vide l'inventaire, l'armure et la seconde main avant de laisser partir le joueur.
 - **Ajouté** (proxy) : liste blanche du réseau au proxy. `white-list: true` dans proxy.yml : seuls les joueurs de `white-list.txt` (dossier du proxy, même format que celui des serveurs) entrent, refusés au proxy avant d'atteindre un serveur. Console du proxy : `whitelist on | off | add <joueur> | remove <joueur> | list | reload` ; le fichier est relu tout seul quand il change ; un joueur retiré (ou absent quand la liste s'active) est déconnecté du réseau.
 - **Corrigé** (joueurs) : les bulles d'air restaient affichées hors de l'eau sur les clients récents (1.26.6x). Basalt envoie maintenant l'air et l'air maximum du joueur (300 ticks) à l'apparition et à la réapparition, au lieu de laisser le jeu deviner.
 - **Modifié** (documentation) : exemples neutres (noms de serveurs et de plugins génériques) dans la doc du proxy et des créatures ; section `proxy` de basalt.yml décrite dans docs/INSTALLER.md ; feuille de route à jour (proxy, fly-check, wall-check).
