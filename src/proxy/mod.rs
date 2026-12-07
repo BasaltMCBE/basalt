@@ -10,7 +10,7 @@
 //! joignables en direct : impossible de contourner le proxy ou de se faire passer pour un autre
 //! joueur sans le secret partagé.
 //!
-//! Le proxy ne décode pas le jeu : il passe les lots tels quels. L'anti-triche, les bans et les
+//! Le proxy ne décode pas le jeu : il passe les lots tels quels. Les plugins, les bans et les
 //! limites de chaque serveur s'appliquent donc comme sans proxy. Le proxy ajoute ses propres
 //! protections en amont : demandes de connexion limitées par adresse, connexions par adresse,
 //! un seul exemplaire de chaque compte, délai pour se connecter, débit par joueur.

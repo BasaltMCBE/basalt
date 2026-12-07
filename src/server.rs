@@ -1,7 +1,6 @@
 //! Boucle principale : relie le réseau, la console et les plugins.
 
 mod actors;
-mod anticheat;
 mod api;
 mod archaeology;
 mod backups;
@@ -394,18 +393,10 @@ const SPAWN_DEADLINE: Duration = Duration::from_secs(90);
 const CHUNKS_PER_TICK: usize = 4;
 /// Chunks d'un joueur confiés aux fils d'encodage et pas encore envoyés, au plus.
 const MAX_CHUNKS_IN_FLIGHT: u64 = 16;
-/// Vitesses horizontales maximales tolérées, en blocs par seconde (marge comprise).
-const SPEED_CREATIVE: f32 = 30.0;
-/// Déplacement maximal accepté en un seul paquet, en blocs.
+/// Déplacement maximal accepté en un seul paquet, en blocs : au-delà, la position annoncée
+/// est invalide (et ferait préparer du terrain au loin à chaque paquet).
 const MAX_STEP: f32 = 5.0;
 const MAX_STEP_VERTICAL: f32 = 8.0;
-/// Contrôle du vol : au-delà de ce total de mouvements en plein air sans tomber, le joueur
-/// est ramené au sol (1 par mouvement, davantage s'il monte ; un saut en compte moins de 10)
-const FLY_LIMIT: f32 = 30.0;
-/// Un mouvement qui descend d'au moins autant est une vraie chute
-const FLY_FALL: f32 = 0.25;
-/// Ticks sans contrôle après une poussée du serveur (coup, trident, charge de vent)
-const FLY_GRACE: u64 = 40;
 /// Octets en attente d'envoi à partir desquels un jeu est jugé très en retard (terrain et
 /// nouveaux objets en pause, positions deux fois par seconde), puis bloqué (une fois par seconde).
 const SLOW_HEAVY: usize = 1024 * 1024;
@@ -842,24 +833,13 @@ struct Client {
     /// Bloc en cours de minage, et tick des derniers éclats montrés
     mining: Option<(i32, i32, i32)>,
     punched_at: u64,
-    /// Dernier bruit de frappe relayé, début du minage en cours, panneau dont l'éditeur est ouvert
+    /// Dernier bruit de frappe relayé, panneau dont l'éditeur est ouvert
     hit_sound_at: u64,
-    mining_since: Option<((i32, i32, i32), Instant)>,
     sign_edit: Option<(i32, i32, i32)>,
     /// Fin du dernier paquet d'animation reçu de ce joueur (voir `wake`)
     animate_tail: Vec<u8>,
-    /// Distance horizontale encore autorisée (se recharge avec le temps)
-    move_budget: f32,
-    move_budget_at: Instant,
+    /// Déplacements invalides refusés (plus de `MAX_STEP` blocs d'un coup)
     corrections: u32,
-    /// Contrôle du vol : mouvements passés en plein air sans tomber, dernier endroit sûr,
-    /// tick jusqu'auquel le joueur est laissé tranquille (poussé par le serveur), alertes
-    fly_score: f32,
-    fly_safe: Option<(f32, f32, f32)>,
-    fly_free_until: u64,
-    fly_flags: u32,
-    /// Contrôle des murs : nombre de fois replacé
-    wall_flags: u32,
     /// Autres joueurs actuellement affichés chez ce client
     visible: HashSet<i64>,
     /// Joueurs inscrits dans sa liste des joueurs : identifiant d'entité → identifiant universel
@@ -878,15 +858,6 @@ struct Client {
     violations_logged: u8,
     /// Morceaux de packs de ressources envoyés à cette connexion
     pack_chunks: u32,
-    /// Anti-triche au combat : coups de la seconde en cours (début, nombre), dernières cibles
-    /// (cible, tick), alertes données par contrôle (portée, clics, angle, cibles), et dernier
-    /// tick où chaque contrôle a prévenu les plugins
-    cps_window: (u64, u32),
-    /// Glisse (glace) ou nage jusqu'à ce tick : vitesse permise doublée
-    slide_until: u64,
-    recent_targets: [(u64, u64); 4],
-    combat_flags: [u32; 4],
-    cheat_told: [u64; 7],
 }
 
 pub struct Server {
@@ -1392,18 +1363,6 @@ fn facing(yaw: f32, to: (f32, f32)) -> bool {
     let (sin, cos) = yaw.to_radians().sin_cos();
     // (regard : x = -sin, z = cos ; un coup venu d'exactement au-dessus ou en dessous passe)
     -sin * to.0 + cos * to.1 > 0.0
-}
-
-/// Le nombre à longueur variable placé au début d'un paquet (identifiant d'entité).
-fn leading_varint(body: &[u8]) -> Option<u64> {
-    let mut value = 0u64;
-    for (i, b) in body.iter().take(10).enumerate() {
-        value |= ((b & 0x7f) as u64) << (7 * i);
-        if b & 0x80 == 0 {
-            return Some(value);
-        }
-    }
-    None
 }
 
 /// Ce qui se trouve sous les pieds d'un joueur.
@@ -2620,9 +2579,6 @@ impl Server {
                 c.pos = pos;
                 // (le prochain PlayerMoveEvent part d'ici, pas d'avant la téléportation)
                 c.event_pos = Some((pos.0, pos.1 - EYE, pos.2));
-                c.move_budget = SPEED_CREATIVE * 2.0;
-                c.fly_score = 0.0;
-                c.fly_safe = None;
                 c.fall_peak = None;
                 // Les autres joueurs le voient à sa nouvelle place, même s'il ne bouge plus
                 c.moved_tick = self.tick + 1;
@@ -2672,17 +2628,9 @@ impl Server {
         coords.into_iter().map(|(_, x, z)| (x, z)).collect()
     }
 
-    /// Vitesse maximale acceptée par le contrôle des déplacements.
-    fn max_speed(&self, creative: bool) -> f32 {
-        if creative {
-            SPEED_CREATIVE
-        } else {
-            self.cfg.max_speed
-        }
-    }
-
-    /// Le joueur annonce une nouvelle position. Un déplacement impossible est
-    /// refusé et le joueur est replacé ; sinon le terrain manquant est préparé.
+    /// Le joueur annonce une nouvelle position. Une position invalide (plus de `MAX_STEP`
+    /// blocs d'un coup) est refusée et le joueur est replacé ; sinon le terrain manquant est
+    /// préparé.
     fn on_move(&mut self, addr: &SocketAddr, input: bedrock::Input) {
         // Mort : il attend sur l'écran de mort, ses mouvements sont ignorés
         if self
@@ -2697,32 +2645,6 @@ impl Server {
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
         let mut landed: Option<(f32, (f32, f32, f32))> = None;
-        // Sur la glace (ou en sortant d'un bain : dauphins), on file bien plus vite qu'en
-        // courant : deux secondes de grâce à vitesse doublée après y avoir touché
-        if footing == Footing::Solid && self.on_ice(input.pos) {
-            let until = self.tick + 40;
-            if let Some(c) = self.clients.get_mut(addr) {
-                c.slide_until = until;
-            }
-        }
-        let sliding = self
-            .clients
-            .get(addr)
-            .map(|c| c.slide_until > self.tick || c.swimming)
-            .unwrap_or(false);
-        // (la rapidité repousse d'autant la vitesse acceptée)
-        let max_speed = if sliding { 2.0 } else { 1.0 }
-            * self.max_speed(
-                self.clients
-                    .get(addr)
-                    .map(|c| c.mode.may_fly() || (c.allow_flight && c.flying))
-                    .unwrap_or(false),
-            )
-            * self
-                .clients
-                .get(addr)
-                .map(|c| Self::speed_factor(c).max(1.0))
-                .unwrap_or(1.0);
         // En élytres : le jeu plane et pique bien plus vite qu'il ne court ; au sol ou dans
         // l'eau, le vol cesse
         let gliding = self.clients.get(addr).map(|c| c.gliding).unwrap_or(false);
@@ -2730,11 +2652,6 @@ impl Server {
             self.stop_gliding(addr);
         }
         let gliding = gliding && !matches!(footing, Footing::Liquid | Footing::Solid);
-        let max_speed = if gliding {
-            max_speed.max(flight::SPEED_GLIDING)
-        } else {
-            max_speed
-        };
         // En selle : la vitesse est celle de la monture, et pas de chute
         let riding = self
             .clients
@@ -2742,41 +2659,6 @@ impl Server {
             .map(|c| c.riding.is_some())
             .unwrap_or(false);
         let check = self.cfg.movement_check && !riding;
-        // Contrôle du vol : en plein air, loin de tout bloc (jamais en selle)
-        let fly_check = self.cfg.fly_check && !riding;
-        let open_air = fly_check && footing == Footing::Air && self.open_air(input.pos);
-        let mut fly_suspect = false;
-        // Saut amélioré : un saut monte plus haut et dure plus longtemps
-        let fly_limit = if fly_check {
-            FLY_LIMIT
-                * (1.0 + 0.6 * self.effect_level(addr, effects::JUMP_BOOST).clamp(0, 10) as f32)
-        } else {
-            FLY_LIMIT
-        };
-        // Bloc de slime ou lit sous les pieds : il rebondit, parfois très haut
-        let bounced = fly_check && footing == Footing::Solid && self.on_bouncy(input.pos);
-        // Ce que les plugins apprennent (PlayerCheatEvent) : contrôle, valeur, nombre de fois
-        let mut cheat: Option<(usize, f32, u32)> = None;
-        // Contrôle des murs : les pieds entrent dans un bloc plein alors qu'ils n'y étaient pas
-        // (déjà dedans — sable tombé dessus, piston — on le laisse en sortir)
-        let walled = self.cfg.wall_check && !riding && {
-            let cell = |p: (f32, f32, f32)| {
-                (
-                    p.0.floor() as i32,
-                    (p.1 - player_eye_height() + 0.2).floor() as i32,
-                    p.2.floor() as i32,
-                )
-            };
-            let inside = |s: &Self, c: (i32, i32, i32)| {
-                s.world
-                    .get_loaded(c.0, c.1, c.2)
-                    .map(|state| s.suffocates(state))
-                    .unwrap_or(false)
-            };
-            let (to, from) = (cell(input.pos), self.clients.get(addr).map(|c| cell(c.pos)));
-            from.map(|f| f != to && inside(self, to) && !inside(self, f))
-                .unwrap_or(false)
-        };
         // Le déplacement sera diffusé au prochain tick
         let tick = self.tick + 1;
         let mut correction = None;
@@ -2802,58 +2684,20 @@ impl Server {
                 if gliding {
                     c.fall_peak = None;
                 }
-                if check && c.chunks_sent {
-                    // La distance autorisée se recharge à la vitesse maximale, jusqu'à 2 secondes
-                    // d'avance, au rythme des mouvements du jeu (un par tick, 1/20 s) et non de
-                    // l'horloge : après un à-coup du serveur, les mouvements en attente arrivent
-                    // d'un bloc, et l'horloge ne voyait passer qu'un instant — le joueur, qui
-                    // courait simplement, était replacé
-                    let now = Instant::now();
-                    let cap = max_speed * 2.0;
-                    // (un mouvement vaut 1/20 s ; un peu plus, pour un tick du jeu un peu long)
-                    // (un élan donné par le serveur, recul ou tremplin, peut dépasser la réserve
-                    // ordinaire : il se consomme sans être rogné)
-                    if c.move_budget < cap {
-                        c.move_budget = (c.move_budget + max_speed * 0.06).min(cap);
-                    }
-                    c.move_budget_at = now;
-                    if horizontal > MAX_STEP
-                        || dy.abs() > MAX_STEP_VERTICAL
-                        || horizontal > c.move_budget
-                    {
-                        c.corrections += 1;
-                        if c.corrections == 1 || c.corrections % 200 == 0 {
-                            warn!(
-                                "{} : déplacement anormal ({:.1} blocs d'un coup, {} fois) — joueur replacé",
-                                c.name.as_deref().unwrap_or("?"),
-                                horizontal.max(dy.abs()),
-                                c.corrections,
-                            );
-                        }
-                        correction = Some(bedrock::teleport_player(
-                            c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
-                        ));
-                        cheat = Some((4, horizontal.max(dy.abs()), c.corrections));
-                    } else {
-                        c.move_budget -= horizontal;
-                    }
-                }
-                if correction.is_none() && walled && c.chunks_sent && !c.mode.is_spectator() {
-                    c.wall_flags += 1;
-                    if c.wall_flags == 1 || c.wall_flags % 50 == 0 {
+                if check && c.chunks_sent && (horizontal > MAX_STEP || dy.abs() > MAX_STEP_VERTICAL)
+                {
+                    c.corrections += 1;
+                    if c.corrections == 1 || c.corrections % 200 == 0 {
                         warn!(
-                            "{} : entre dans un bloc plein en {:.1} {:.1} {:.1} ({} fois) — joueur replacé",
+                            "{} : déplacement invalide ({:.1} blocs d'un coup, {} fois) — joueur replacé",
                             c.name.as_deref().unwrap_or("?"),
-                            pos.0,
-                            pos.1 - player_eye_height(),
-                            pos.2,
-                            c.wall_flags,
+                            horizontal.max(dy.abs()),
+                            c.corrections,
                         );
                     }
                     correction = Some(bedrock::teleport_player(
                         c.protocol, c.id, c.pos, c.pitch, c.yaw, c.head_yaw,
                     ));
-                    cheat = Some((6, pos.1 - player_eye_height(), c.wall_flags));
                 }
                 if correction.is_none() {
                     if horizontal > 0.0 || dy != 0.0 {
@@ -2903,35 +2747,6 @@ impl Server {
                     c.grounded = footing != Footing::Air;
                     c.falling = footing == Footing::Air
                         && (dy < 0.0 || c.fall_peak.map(|p| feet < p - 0.001).unwrap_or(false));
-                    if bounced {
-                        c.fly_free_until = c.fly_free_until.max(tick + FLY_GRACE * 2);
-                    }
-                    if fly_check {
-                        if !c.mode.takes_damage()
-                            || c.mode.may_fly()
-                            || c.allow_flight
-                            || c.sleeping.is_some()
-                            || gliding
-                            || tick <= c.fly_free_until
-                            || !c.chunks_sent
-                        {
-                            c.fly_score = 0.0;
-                        } else if open_air {
-                            // Une vraie chute efface peu à peu les soupçons ; rester à la même
-                            // hauteur les fait monter, s'élever encore plus vite
-                            if dy <= -FLY_FALL {
-                                c.fly_score = (c.fly_score - 1.0).max(0.0);
-                            } else {
-                                c.fly_score += 1.0 + dy.max(0.0) * 3.0;
-                            }
-                            fly_suspect = c.fly_score >= fly_limit;
-                        } else if footing != Footing::Unknown {
-                            c.fly_score = 0.0;
-                            if footing != Footing::Air {
-                                c.fly_safe = Some(pos);
-                            }
-                        }
-                    }
                     Self::recenter_chunks(c, pos);
                 }
             }
@@ -2940,14 +2755,8 @@ impl Server {
         if let Some(packet) = correction {
             self.send(addr, bedrock::ID_MOVE_PLAYER, &packet);
         }
-        if let Some((check, value, count)) = cheat {
-            self.move_cheat_seen(addr, check, value, count);
-        }
         if riding {
             self.follow_rider(addr);
-        }
-        if fly_suspect {
-            self.fly_caught(addr);
         }
         // Sur la pointe d'une stalagmite : deux fois plus mal, et dès la moindre chute
         if let Some((distance, feet)) = landed {
@@ -5167,7 +4976,6 @@ impl Server {
     /// `joueur:setAllowFlight` : vol permis (ou retiré) en survie et en aventure. Retiré en
     /// plein vol, le joueur tombe : sa chute compte à partir de là.
     fn set_allow_flight(&mut self, addr: &SocketAddr, allow: bool) {
-        let tick = self.tick;
         let Some(c) = self.clients.get_mut(addr) else {
             return;
         };
@@ -5179,8 +4987,6 @@ impl Server {
             if c.flying && !c.mode.may_fly() {
                 c.flying = false;
                 c.fall_peak = None;
-                // (le temps de retomber : le contrôle du vol ne le prend pas pour un tricheur)
-                c.fly_free_until = tick + FLY_GRACE * 3;
             }
         }
         self.send_abilities(addr);
@@ -7160,41 +6966,10 @@ impl Server {
             .client_anywhere(addr)
             .map(|c| c.compression)
             .unwrap_or(false);
-        // Une poussée donnée au joueur lui-même (coup, trident, charge de vent) : le contrôle
-        // du vol le laisse tranquille le temps qu'elle retombe
         if id == bedrock::ID_CONTAINER_OPEN {
             let tick = self.tick;
             if let Some(c) = self.clients.get_mut(addr) {
                 c.screen_tick = tick;
-            }
-        }
-        if id == bedrock::ID_SET_ACTOR_MOTION {
-            let until = self.tick + FLY_GRACE;
-            let fly_check = self.cfg.fly_check;
-            if let Some(c) = self.clients.get_mut(addr) {
-                if leading_varint(body) == Some(c.id as u64) {
-                    if fly_check {
-                        c.fly_free_until = until;
-                        c.fly_score = 0.0;
-                    }
-                    // Poussé par le serveur (recul, tremplin d'un plugin) : le contrôle de
-                    // vitesse lui accorde la distance de l'élan
-                    let skip = body
-                        .iter()
-                        .take(10)
-                        .position(|b| b & 0x80 == 0)
-                        .map(|i| i + 1);
-                    if let Some(at) = skip {
-                        let f = |o: usize| {
-                            body.get(at + o..at + o + 4)
-                                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                                .unwrap_or(0.0)
-                        };
-                        let (mx, mz) = (f(0), f(8));
-                        let push = (mx * mx + mz * mz).sqrt().min(20.0);
-                        c.move_budget += 2.0 + push * 25.0;
-                    }
-                }
             }
         }
         if self.cfg.debug {
@@ -7576,106 +7351,6 @@ impl Server {
         );
     }
 
-    /// Le joueur est-il en plein air : aucun bloc à moins d'un bloc de lui, de deux blocs sous
-    /// ses pieds jusqu'au-dessus de sa tête. Un bord de bloc, une échelle, une liane, une toile
-    /// ou de l'eau à côté de lui suffisent à répondre non. Terrain inconnu : non.
-    fn open_air(&self, eye: (f32, f32, f32)) -> bool {
-        let feet = eye.1 - player_eye_height();
-        let air = self.world.air;
-        let (x, z) = (eye.0.floor() as i32, eye.2.floor() as i32);
-        let (low, high) = ((feet - 2.0).floor() as i32, (feet + 2.0).floor() as i32);
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                for y in low..=high {
-                    if self.world.get_loaded(x + dx, y, z + dz) != Some(air) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    }
-
-    /// Un joueur en survie tient en l'air sans raison connue : il est ramené au dernier
-    /// endroit où il avait pied. Lévitation, chute lente et élytres l'expliquent : rien alors.
-    fn fly_caught(&mut self, addr: &SocketAddr) {
-        let tick = self.tick;
-        let floating = self.effect_level(addr, effects::LEVITATION) > 0
-            || self.effect_level(addr, effects::SLOW_FALLING) > 0;
-        let wings = {
-            let data = self.data.as_ref();
-            self.clients
-                .get(addr)
-                .map(|c| {
-                    c.inv.armor.slots.iter().any(|s| {
-                        !s.is_empty()
-                            && data
-                                .and_then(|d| d.item_by_id(s.id))
-                                .map(|i| i.name.contains("elytra"))
-                                .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false)
-        };
-        let Some(c) = self.clients.get_mut(addr) else {
-            return;
-        };
-        c.fly_score = 0.0;
-        if floating || wings {
-            c.fly_free_until = tick + 100;
-            return;
-        }
-        c.fly_flags += 1;
-        let flags = c.fly_flags;
-        let feet = c.pos.1 - player_eye_height();
-        // (ramené seulement à un endroit proche : après un long voyage, le dernier sol connu
-        // n'a plus de sens)
-        let back = c
-            .fly_safe
-            .filter(|s| (s.0 - c.pos.0).abs() < 64.0 && (s.2 - c.pos.2).abs() < 64.0);
-        if c.fly_flags == 1 || c.fly_flags % 20 == 0 {
-            warn!(
-                "{} : tient en l'air sans raison (pieds à la hauteur {:.1}, {} fois) — {}",
-                c.name.as_deref().unwrap_or("?"),
-                feet,
-                c.fly_flags,
-                if back.is_some() {
-                    "ramené au sol"
-                } else {
-                    "pas de sol connu à proximité, laissé en place"
-                },
-            );
-        }
-        if let Some(pos) = back {
-            self.teleport(addr, pos);
-            if let Some(c) = self.clients.get_mut(addr) {
-                c.fly_safe = Some(pos);
-            }
-        }
-        self.move_cheat_seen(addr, 5, feet, flags);
-    }
-
-    /// Bloc qui fait rebondir (slime, lit) sous les pieds.
-    fn on_bouncy(&self, eye: (f32, f32, f32)) -> bool {
-        let feet = eye.1 - player_eye_height();
-        let (x, y, z) = (
-            eye.0.floor() as i32,
-            (feet - 0.2).floor() as i32,
-            eye.2.floor() as i32,
-        );
-        let Some(data) = self.data.as_ref() else {
-            return false;
-        };
-        // (le lit est moins haut qu'un bloc : la case des pieds, puis celle du dessous)
-        [y + 1, y].iter().any(|&y| {
-            self.world
-                .get_loaded(x, y, z)
-                .and_then(|state| data.block_name(state))
-                .map(|n| n.contains("slime") || n.ends_with("_bed") || n == "minecraft:bed")
-                .unwrap_or(false)
-        })
-    }
-
     /// Végétation qu'on traverse sans s'y appuyer : herbes, fougères, fleurs, pousses.
     fn is_plant(&self, state: u32) -> bool {
         let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else {
@@ -7723,23 +7398,6 @@ impl Server {
     }
 
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
-    /// Le joueur se tient-il sur de la glace (glace, glace compacte, glace bleue, givre) ?
-    fn on_ice(&self, eye: (f32, f32, f32)) -> bool {
-        let feet = eye.1 - player_eye_height();
-        let (x, y, z) = (
-            eye.0.floor() as i32,
-            (feet - 0.05).floor() as i32,
-            eye.2.floor() as i32,
-        );
-        let Some(state) = self.world.get_loaded(x, y, z) else {
-            return false;
-        };
-        self.data
-            .as_ref()
-            .and_then(|d| d.block_name(state))
-            .is_some_and(|n| n.ends_with("ice") || n.contains("_ice"))
-    }
-
     fn footing(&self, eye: (f32, f32, f32)) -> Footing {
         let feet = eye.1 - player_eye_height();
         let air = self.world.air;
@@ -9114,10 +8772,6 @@ impl Server {
                 .map(|c| (c.name.clone().unwrap_or_default(), c.mode.label(), c.pos));
             debug!("[combat] {} frappe l'entité {} : {:?}", addr, target, found);
         }
-        // Anti-triche : clics par seconde (un coup au-delà de la limite ne compte pas)
-        if !self.cps_check(addr) {
-            return;
-        }
         // Une boule de feu frappée repart dans l'autre sens
         if self.deflect(addr, target as i64) {
             return;
@@ -9248,12 +8902,9 @@ impl Server {
             Some(v) => v,
             None => return,
         };
-        let (dx, _, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
-        if creative {
-            return;
-        }
-        // Anti-triche : portée, angle du regard, cibles multiples (voir `combat_check`)
-        if !self.combat_check(addr, target, pos) {
+        let (dx, dy, dz) = (pos.0 - eye.0, pos.1 - eye.1, pos.2 - eye.2);
+        // (une cible à plus de 8 blocs : donnée invalide, comme un bloc touché de trop loin)
+        if creative || dx * dx + dy * dy + dz * dz > 8.0 * 8.0 {
             return;
         }
         self.pvp_knock = None;
@@ -10187,53 +9838,6 @@ impl Server {
     }
 
     /// Un joueur casse (ou tente de poser) un bloc.
-    /// Ce joueur a-t-il miné ce bloc assez longtemps pour le casser ? Seuls les blocs du jeu
-    /// qui demandent nettement plus d'un instant sont vérifiés ; la durée exigée est la moitié
-    /// de celle que donne l'outil tenu, encore réduite par l'efficacité et la célérité.
-    fn mined_long_enough(&self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32) -> bool {
-        let Some(c) = self.clients.get(addr) else {
-            return false;
-        };
-        if !self
-            .data
-            .as_ref()
-            .and_then(|d| d.block_name(state))
-            .map(|n| n.starts_with("minecraft:"))
-            .unwrap_or(false)
-        {
-            return true; // bloc d'un plugin : le jeu en calcule la durée avec ses propres fiches
-        }
-        let held = Some(c.inv.held()).filter(|h| !h.is_empty());
-        let tool = match held.and_then(|h| self.data.as_ref().and_then(|d| d.item_by_id(h.id))) {
-            Some(def) => VanillaItems::get(&def.name),
-            None => VanillaItems::hand(),
-        };
-        let seconds = self
-            .block_at_state(state)
-            .map(|b| b.break_time(tool.as_ref()))
-            .unwrap_or(0.0);
-        if !seconds.is_finite() {
-            return true; // incassable : refusé plus bas, avec son propre message
-        }
-        let efficiency = held
-            .map(|h| crate::item::banner::enchants_of(&h).level(15) as f32)
-            .unwrap_or(0.0);
-        let haste = self.effect_level(addr, 3).max(0) as f32;
-        let needed = seconds
-            / (1.0 + (efficiency * efficiency + 1.0) / 2.0 * (efficiency > 0.0) as i32 as f32)
-            / (1.0 + 0.2 * haste)
-            * 0.5
-            - 0.15;
-        if needed <= 0.3 {
-            return true;
-        }
-        // (le bloc dont le minage a commencé, même si le jeu a déjà annoncé qu'il s'arrêtait :
-        // l'arrêt peut arriver juste avant la casse)
-        c.mining_since
-            .map(|(at, t)| at == pos && t.elapsed().as_secs_f32() >= needed)
-            .unwrap_or(false)
-    }
-
     fn on_block_use(&mut self, addr: &SocketAddr, block_use: bedrock::BlockUse) {
         let (x, y, z) = block_use.pos;
         let near = match self.clients.get(addr) {
@@ -10286,23 +9890,6 @@ impl Server {
             .is_some_and(|n| n.ends_with("command_block"))
             && !self.may_edit_command_blocks(addr)
         {
-            self.send(
-                addr,
-                bedrock::ID_UPDATE_BLOCK,
-                &bedrock::update_block(x, y, z, old),
-            );
-            return;
-        }
-        // Hors créatif, un bloc dur ne se casse pas d'un coup : le joueur doit l'avoir miné le
-        // temps qu'il faut (large marge : outil enchanté, célérité, décalage du réseau). Un jeu
-        // modifié qui « casse tout autour de lui » est ainsi refusé, et retrouve le bloc.
-        if !creative && self.cfg.break_check && !self.mined_long_enough(addr, (x, y, z), old) {
-            if self.cfg.debug {
-                debug!(
-                    "{} : bloc cassé trop vite en {} {} {} — refusé",
-                    addr, x, y, z
-                );
-            }
             self.send(
                 addr,
                 bedrock::ID_UPDATE_BLOCK,
@@ -10629,7 +10216,6 @@ impl Server {
         );
         if let Some(c) = self.clients.get_mut(addr) {
             c.mining = None;
-            c.mining_since = None;
         }
         let corner = (x as f32, y as f32, z as f32);
         self.send_near(
@@ -15660,8 +15246,6 @@ impl Server {
                         if let Some(c) = self.clients.get_mut(&addr) {
                             c.radius = radius;
                             c.center = center;
-                            c.move_budget = SPEED_CREATIVE * 2.0;
-                            c.move_budget_at = Instant::now();
                             c.loaded.clear();
                             c.delivered.clear();
                             c.queue = coords.into_iter().collect();
@@ -16548,19 +16132,11 @@ impl Server {
                         mining: None,
                         punched_at: 0,
                         hit_sound_at: 0,
-                        mining_since: None,
                         sign_edit: None,
                         animate_tail: Vec::new(),
                         trace_left: 400,
                         trace_flags: Vec::new(),
-                        move_budget: 0.0,
-                        move_budget_at: Instant::now(),
                         corrections: 0,
-                        fly_score: 0.0,
-                        fly_safe: None,
-                        fly_free_until: 0,
-                        fly_flags: 0,
-                        wall_flags: 0,
                         visible: HashSet::new(),
                         listed: HashMap::new(),
                         items_seen: HashSet::new(),
@@ -16571,11 +16147,6 @@ impl Server {
                         reported_error: false,
                         violations_logged: 0,
                         pack_chunks: 0,
-                        cps_window: (0, 0),
-                        slide_until: 0,
-                        recent_targets: [(u64::MAX, 0); 4],
-                        combat_flags: [0; 4],
-                        cheat_told: [0; 7],
                     },
                 );
                 self.next_id += 1;
@@ -18709,14 +18280,6 @@ mod tests {
             "la fenêtre passée, l'adresse revient"
         );
         assert_eq!(recent.len(), 1);
-    }
-
-    #[test]
-    fn entity_id_is_read_at_the_head_of_a_packet() {
-        let packet = crate::network::protocol::bedrock::set_actor_motion(300, (0.0, 0.4, 0.0));
-        assert_eq!(super::leading_varint(&packet), Some(300));
-        assert_eq!(super::leading_varint(&[0x80]), None);
-        assert_eq!(super::leading_varint(&[]), None);
     }
 
     use super::*;

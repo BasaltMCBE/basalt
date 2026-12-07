@@ -14,7 +14,7 @@
 //!    monde (téléportation, état du joueur, terrain), le même numéro d'entité étant gardé.
 //!    Si la dimension diffère, le jeu affiche son court écran de dimension, sinon rien.
 //!
-//! L'anti-triche, les bans et la modération restent ceux de chaque serveur : tout ce que fait
+//! Les plugins, les bans et la modération restent ceux de chaque serveur : tout ce que fait
 //! le joueur passe par eux comme s'il était connecté en direct.
 
 use std::net::{IpAddr, SocketAddr};

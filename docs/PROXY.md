@@ -28,9 +28,9 @@ liaison entre le proxy et les serveurs change.
 - **Anti-flood au proxy** : demandes de connexion par adresse (`protection.joins-per-ip` toutes
   les 10 s), connexions par adresse, places, 20 s pour se connecter, débit par joueur, un même
   compte une seule fois sur le réseau.
-- **Anti-triche inchangé.** Le proxy ne décode pas le jeu : tout ce que fait le joueur arrive au
-  serveur, qui applique son anti-triche (portée, CPS, angle, vol…), ses limites de paquets et
-  ses bans comme sans proxy. `PlayerCheatEvent` part du serveur où joue le joueur.
+- **Plugins et limites inchangés.** Le proxy ne décode pas le jeu : tout ce que fait le joueur
+  arrive au serveur, qui applique ses plugins (un anti-triche, par exemple), ses limites de
+  paquets et ses bans comme sans proxy. Les événements partent du serveur où joue le joueur.
 
 ## Installation
 

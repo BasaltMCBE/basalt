@@ -361,15 +361,9 @@ décalés de deux espaces. Les plus utiles :
 | `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `auto` |
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
-| `players` | `movement-check` | refuse les déplacements impossibles | `true` |
-| `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison ; tient compte de la lévitation, de la chute lente, des élytres, du saut amélioré, des rebonds (slime, lit), des poussées du serveur et du vol permis par un plugin. Les plugins le savent par `PlayerCheatEvent` (`fly`) | `false` |
-| `players` | `wall-check` | replace un joueur qui entre dans un bloc plein ; les plugins le savent par `PlayerCheatEvent` (`wall`) | `false` |
+| `players` | `movement-check` | refuse une position invalide (plus de 5 blocs d'un coup) et replace le joueur. Pas d'anti-triche intégré : c'est le rôle d'un plugin | `true` |
 | `players` | `join-at-spawn` | chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu de l'endroit où le joueur s'était arrêté ; le point se règle avec `/setworldspawn` | `false` |
-| `players` | `max-speed` | vitesse au sol acceptée en survie, en blocs par seconde (rapidité, glace, nage et élans donnés par le serveur comptés en plus) | `10` |
 | `players` | `knockback`, `knockback-vertical`, `hit-delay` | recul d'un coup entre joueurs (poussée et hauteur) et ticks d'invulnérabilité après un coup (moins pour un PvP en combo) | `0.4`, `0.4`, `10` |
-| `players` | `combat-reach` | portée d'un coup entre joueurs, des yeux à la cible, en blocs (le jeu : 3) ; `0` : pas de contrôle | `3.6` |
-| `players` | `max-cps` | coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas ; `0` : pas de limite | `20` |
-| `players` | `combat-angle` | écart au plus entre le regard et la cible, en degrés (killaura) ; `0` : pas de contrôle | `90` |
 | | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
 | | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
 | | `bot-key` | clé qui admet des joueurs simulés venus d'une autre machine (vide : personne) | vide |

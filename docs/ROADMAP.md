@@ -257,11 +257,9 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Liaison chiffrée et identité vérifiée
 - [x] Limites de débit et de taille par joueur
 - [x] Paquets malformés, bombes de décompression, inondations
-- [x] Contrôle des déplacements, fabrication et échanges vérifiés
+- [x] Positions invalides refusées, fabrication et échanges vérifiés
 - [x] Tests de sécurité : paquets absurdes, menus verrouillés, évasion du bac à sable des plugins, quota disque des plugins
-- [x] Anti-triche : vitesse de minage (`break-check`), vol en survie à l'essai (`fly-check`)
-- [x] Anti-triche : portée des coups (3,6 blocs jusqu'à la cible, `combat-reach`), clics par seconde (`max-cps`), regard et cibles multiples (killaura, `combat-angle`), vitesse resserrée (`max-speed`), événement `PlayerCheatEvent` pour les plugins
-- [x] Anti-triche : traversée des murs à l'essai (`wall-check`)
+- [ ] Anti-triche : retiré du serveur, à faire en plugin à part
 
 ## 13. Qualité et versions
 

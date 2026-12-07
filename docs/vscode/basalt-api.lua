@@ -1076,7 +1076,7 @@ function Creature:setPersistent(garder) end
 function Player:isRiding() end
 
 --- Vol permis en survie ou en aventure : double saut pour s'envoler, pas de dégâts de chute
---- en vol, et le contrôle du vol (`players.fly-check`) le laisse tranquille.
+--- en vol.
 ---@param permis boolean
 function Player:setAllowFlight(permis) end
 

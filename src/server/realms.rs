@@ -779,8 +779,6 @@ impl Server {
         c.fall_peak = None;
         c.burn_until = 0;
         c.moved_tick = self.tick + 1;
-        c.move_budget = SPEED_CREATIVE * 2.0;
-        c.move_budget_at = Instant::now();
         for set in [&mut c.visible, &mut c.items_seen, &mut c.mobs_seen] {
             set.clear();
         }
