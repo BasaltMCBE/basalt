@@ -64,15 +64,8 @@ pub struct Config {
     pub public_ip: String,
     pub identity_domain: String,
     pub identity_cpk_jwk: bool,
+    /// Refuser une position invalide (plus de 5 blocs d'un coup) (`players.movement-check`)
     pub movement_check: bool,
-    /// Refuser un bloc dur cassé sans avoir été miné le temps qu'il faut (`players.break-check`)
-    pub break_check: bool,
-    /// Ramener au sol un joueur en survie qui tient en l'air sans raison (`players.fly-check`)
-    pub fly_check: bool,
-    /// Replacer un joueur qui entre dans un bloc plein (`players.wall-check`)
-    pub wall_check: bool,
-    /// Vitesse au sol acceptée en survie, en blocs par seconde (`players.max-speed`)
-    pub max_speed: f32,
     /// Chaque connexion arrive au point d'apparition du monde principal (`players.join-at-spawn`)
     pub join_at_spawn: bool,
     /// Recul d'un coup entre joueurs : poussée horizontale et vers le haut
@@ -81,14 +74,6 @@ pub struct Config {
     pub knockback_vertical: f32,
     /// Ticks d'invulnérabilité après un coup entre joueurs (`players.hit-delay`, le jeu : 10)
     pub hit_delay: u64,
-    /// Portée d'un coup entre joueurs, des yeux à la boîte de la cible (`players.combat-reach`,
-    /// 0 : pas de contrôle)
-    pub combat_reach: f32,
-    /// Coups par seconde au plus (`players.max-cps`, 0 : pas de limite)
-    pub max_cps: u32,
-    /// Écart au plus entre le regard et la cible, en degrés (`players.combat-angle`, 0 : pas
-    /// de contrôle)
-    pub combat_angle: f32,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
@@ -215,17 +200,10 @@ impl Default for Config {
             identity_domain: "basalt.local".into(),
             identity_cpk_jwk: true,
             movement_check: true,
-            break_check: true,
-            fly_check: false,
-            wall_check: false,
-            max_speed: 10.0,
             join_at_spawn: false,
             knockback: 0.4,
             knockback_vertical: 0.4,
             hit_delay: 10,
-            combat_reach: 3.6,
-            max_cps: 20,
-            combat_angle: 90.0,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
             spawn_animals: true,
@@ -367,16 +345,10 @@ const LEGACY: &[(&str, &str)] = &[
     ("local-bots", "players.local-bots"),
     ("bot-key", "players.bot-key"),
     ("movement-check", "players.movement-check"),
-    ("fly-check", "players.fly-check"),
-    ("wall-check", "players.wall-check"),
-    ("max-speed", "players.max-speed"),
     ("join-at-spawn", "players.join-at-spawn"),
     ("knockback", "players.knockback"),
     ("knockback-vertical", "players.knockback-vertical"),
     ("hit-delay", "players.hit-delay"),
-    ("combat-reach", "players.combat-reach"),
-    ("max-cps", "players.max-cps"),
-    ("combat-angle", "players.combat-angle"),
     ("show-players", "players.show-players"),
     ("player-view-distance", "players.view-distance"),
     ("max-visible-players", "players.max-visible"),
@@ -497,32 +469,18 @@ players:
   # Clé (16 caractères au moins, lettres et chiffres) qui laisse entrer des joueurs simulés
   # depuis une autre machine, sans compte Xbox. Vide : personne. À vider après un test de charge
   bot-key: \"\"
-  # true : les déplacements impossibles (vitesse, téléportation) sont refusés
+  # true : une position invalide (plus de 5 blocs d'un coup) est refusée et le joueur replacé.
+  # Pas d'anti-triche intégré : c'est l'affaire d'un plugin
   movement-check: true
-  # true : un joueur en survie qui tient en l'air sans raison est ramené au sol.
-  # À l'essai : coupé par défaut, à activer d'abord sur un serveur de test
-  fly-check: false
-  # true : un joueur qui entre dans un bloc plein (traversée des murs) est replacé. À l'essai
-  wall-check: false
   # true : chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu
   # de l'endroit où le joueur s'était arrêté. Le point se règle avec /setworldspawn
   join-at-spawn: false
-  # Vitesse au sol acceptée en survie (blocs par seconde ; courir en sautant : environ 7).
-  # Rapidité, glace et élans donnés par le serveur (recul, tremplins) sont comptés en plus
-  max-speed: 10
   # Recul d'un coup entre joueurs : poussée horizontale et vers le haut (le jeu : 0.4 et 0.4)
   knockback: 0.4
   knockback-vertical: 0.4
   # Ticks d'invulnérabilité après un coup entre joueurs (le jeu : 10, une demi-seconde ;
   # moins pour un PvP en combo)
   hit-delay: 10
-  # Anti-triche au combat entre joueurs. Portée d'un coup, des yeux à la cible (le jeu : 3) ;
-  # 0 : pas de contrôle
-  combat-reach: 3.6
-  # Coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas. 0 : pas de limite
-  max-cps: 20
-  # Écart au plus entre le regard et la cible, en degrés (killaura) ; 0 : pas de contrôle
-  combat-angle: 90
   # true : les joueurs se voient entre eux
   show-players: true
   # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
@@ -1102,9 +1060,6 @@ impl Config {
         c.gamemode = text_of("server.gamemode", &c.gamemode);
         c.world_name = text_of("world.display-name", &c.world_name);
         c.movement_check = on("players.movement-check", true);
-        c.break_check = on("players.break-check", true);
-        c.fly_check = on("players.fly-check", false);
-        c.wall_check = on("players.wall-check", false);
         c.join_at_spawn = on("players.join-at-spawn", false);
         c.show_players = on("players.show-players", true);
         c.spawn_animals = on("gameplay.spawn-animals", true);
@@ -1288,17 +1243,12 @@ impl Config {
             c.max_protocol = c.min_protocol;
         }
         num!("network.timeout", timeout_secs);
-        num!("players.max-speed", max_speed);
-        num!("players.combat-reach", combat_reach);
-        num!("players.max-cps", max_cps);
-        num!("players.combat-angle", combat_angle);
         num!("players.knockback", knockback);
         num!("players.knockback-vertical", knockback_vertical);
         num!("players.hit-delay", hit_delay);
         c.knockback = c.knockback.clamp(-5.0, 5.0);
         c.knockback_vertical = c.knockback_vertical.clamp(-5.0, 5.0);
         c.hit_delay = c.hit_delay.min(100);
-        c.max_speed = c.max_speed.clamp(5.0, 100.0);
         num!("world.view-distance", view_distance);
         num!("world.tick-distance", tick_distance);
         num!("network.max-connections-per-ip", max_per_ip);

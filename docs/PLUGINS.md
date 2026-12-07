@@ -374,7 +374,6 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `BlockSpreadEvent` | oui (rien ne se répand) | `getBlock()` (la place gagnée), `getSource()`, `getNewBlock()` (ce qu'elle va devenir : feu, eau, lave) | — |
 | `LootGenerateEvent` | oui (le coffre reste vide) | `getLootTable()` (`"village"`, `"desert_pyramid"`, `"shipwreck_treasure"`…), `getPosition()`, `getWorld()`, `getLoot()` | `setLoot(objets)` |
 | `CreatureTickEvent` | non | `getEntities()` — chaque seconde, les créatures de plugin qui ont un `onTick` | — |
-| `PlayerCheatEvent` | non | `getPlayer()`, `getCheck()` (`reach`, `cps`, `angle`, `multi` au combat ; `speed`, `fly`, `wall` aux déplacements), `getValue()`, `getCount()` — l'anti-triche a ignoré un coup suspect ou replacé le joueur (une fois par seconde au plus et par contrôle ; `fly` et `wall` seulement si `players.fly-check` / `players.wall-check` sont activés) : au plugin de décider d'une sanction (`joueur:kick`, `joueur:ban`) | — |
 | `WorldLoadEvent` | non | `getWorld()`, `getCreated()` — un monde vient d'ouvrir (aussi à la fin d'un `server.worlds.reset`) | — |
 | `WorldUnloadEvent` | non | `getWorld()` — un monde vient de fermer | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
@@ -499,8 +498,7 @@ joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
 ```
 
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
-et le fait d'être caché, cessent à sa déconnexion. L'anti-triche compte l'élan donné par le
-serveur : un joueur lancé n'est pas pris pour un tricheur.
+et le fait d'être caché, cessent à sa déconnexion.
 
 Le recul des coups entre joueurs se règle pour tout le serveur (`knockback`,
 `knockback-vertical` et `hit-delay`, section `players` de `basalt.yml`) ou coup par coup dans
@@ -2648,8 +2646,10 @@ Précisions :
 - `joueur:kick`, `server.setMotd` et `server.stop` prennent effet **quand votre
   fonction se termine**, pas au milieu de son exécution.
 - `joueur:getPosition()` renvoie la dernière position acceptée par le serveur, mise à
-  jour à chaque tick. Avec `movement-check: true` (par défaut, section `players` de `basalt.yml`), les déplacements
-  impossibles sont refusés et n'apparaissent donc pas ici.
+  jour à chaque tick. Avec `movement-check: true` (par défaut, section `players` de `basalt.yml`), une position
+  invalide (plus de 5 blocs d'un coup) est refusée et n'apparaît donc pas ici. Basalt n'a pas
+  d'anti-triche intégré : un plugin peut en faire un avec `PlayerMoveEvent`,
+  `EntityDamageByEntityEvent`, `BlockBreakEvent` et `PlayerInteractEvent`, tous annulables.
 
 ### Constantes
 

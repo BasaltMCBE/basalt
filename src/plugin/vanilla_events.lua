@@ -30,7 +30,3 @@ EVENTS.CreatureTickEvent = { fields = { { "world", "string" } } }
 EVENTS.WorldLoadEvent = { fields = { { "world", "string" }, { "created", "boolean" } } }
 -- Un monde vient de fermer (server.worlds.unload, ou au début d'un server.worlds.reset)
 EVENTS.WorldUnloadEvent = { fields = { { "world", "string" } } }
--- L'anti-triche a ignoré un coup ou un déplacement suspect : getCheck() (« reach », « cps »,
--- « angle », « multi »), getValue() (distance, coups par seconde, degrés, cibles), getCount()
--- (nombre de fois pour ce joueur). Une fois par seconde au plus par contrôle.
-EVENTS.PlayerCheatEvent = { fields = { { "player", "player" }, { "check", "string" }, { "value", "number" }, { "count", "number" } } }

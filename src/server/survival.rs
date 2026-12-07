@@ -811,16 +811,6 @@ impl Server {
                     }
                     let ticks = (seconds * 20.0).ceil().clamp(1.0, 6000.0);
                     // Un autre bloc était en cours : ses fissures s'effacent
-                    if let Some(c) = self.clients.get_mut(addr) {
-                        // (un nouveau bloc : l'horloge de minage repart)
-                        if c.mining != Some((x, y, z))
-                            || c.mining_since
-                                .map(|(at, _)| at != (x, y, z))
-                                .unwrap_or(true)
-                        {
-                            c.mining_since = Some(((x, y, z), Instant::now()));
-                        }
-                    }
                     let before = self
                         .clients
                         .get_mut(addr)
@@ -841,14 +831,13 @@ impl Server {
                 }
                 18 => {
                     // (éclats sur un bloc dont le début n'a pas été annoncé : le minage est
-                    // compté à partir de maintenant, pour ne pas refuser un joueur honnête)
+                    // compté à partir de maintenant)
                     if let Some(c) = self.clients.get_mut(addr) {
                         let close = (x as f32 - me.0).abs() <= 8.0
                             && (y as f32 - me.1).abs() <= 8.0
                             && (z as f32 - me.2).abs() <= 8.0;
                         if survival && close && c.mining != Some((x, y, z)) {
                             c.mining = Some((x, y, z));
-                            c.mining_since = Some(((x, y, z), Instant::now()));
                         }
                     }
                     // Éclats : quatre fois par seconde au plus
