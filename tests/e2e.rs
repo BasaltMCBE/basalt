@@ -9730,3 +9730,62 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `joueur:setNameTag` : le texte au-dessus de la tête (sur deux lignes) est montré aux autres
+/// à l'apparition du joueur, puis changé chez eux sans le faire réapparaître.
+#[test]
+fn a_plugin_changes_the_name_tag_seen_by_others() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-nametag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Etiquette = {}
+function Etiquette:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:setNameTag("§6Chef\n§f" .. joueur:getName())
+end
+function Etiquette:onPlayerChat(event)
+  event:getPlayer():setNameTag("§aNouveau " .. event:getPlayer():getName())
+end
+server.registerEvents(Etiquette)
+"#;
+    write_plugin(&dir, "etiquette", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (donnée 4, texte : le nom affiché)
+    let shown = |body: &[u8], text: &str| {
+        let mut want = vec![4u8, 4, 4, text.len() as u8];
+        want.extend_from_slice(text.as_bytes());
+        has(body, &want)
+    };
+    let mut first = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !first {
+        let (id, body) = steve.recv_game(true);
+        first |= id == 39 && shown(&body, "§6Chef\n§fAlex");
+        alex.recv_game(true);
+    }
+    assert!(first, "Steve ne voit pas l'étiquette d'Alex à son apparition");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let mut changed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !changed {
+        let (id, body) = steve.recv_game(true);
+        changed |= id == 39 && shown(&body, "§aNouveau Alex");
+        alex.recv_game(true);
+    }
+    assert!(changed, "le changement d'étiquette n'arrive pas chez Steve");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
