@@ -17,7 +17,11 @@
 //!
 //! Réglages : `proxy.yml` (créé au premier démarrage). Commandes de la console : `list`,
 //! `servers`, `send <joueur> <serveur>`, `kick <joueur> [motif]`, `alert <message>`,
-//! `addserver <nom> <adresse> [alias…]`, `removeserver <nom>`, `reload`, `stop`.
+//! `addserver <nom> <adresse> [alias…]`, `removeserver <nom>`, `whitelist …`, `reload`, `stop`.
+//!
+//! Liste blanche du réseau : avec `white-list: true`, seuls les comptes inscrits dans
+//! `white-list.txt` (même format que celui des serveurs) entrent, refusés au proxy avant toute
+//! liaison vers un serveur. Le fichier est relu tout seul quand il change.
 //!
 //! Serveurs à chaud : la liste des serveurs (et `default`, `fallback`, `motd`, `max-players`,
 //! `protection`) se change sans redémarrer, par la console ou en modifiant `proxy.yml`, relu
@@ -37,6 +41,7 @@ use crate::bedrock;
 use crate::json::Value;
 use crate::network::nethernet::NetherNet;
 use crate::network::nethernet_thread::NetherNetHandle;
+use crate::permission::NameList;
 use crate::proxy_link::{Control, Hello, LinkClient, LinkEvent};
 use crate::signaling::{
     json_string, sdp_fingerprints, sdp_identity, sdp_without_identity, Request, Signaling,
@@ -94,9 +99,13 @@ pub struct ProxyConfig {
     pub default: String,
     /// Serveur de repli quand un serveur s'arrête ou refuse un transfert
     pub fallback: String,
+    /// Liste blanche du réseau : seuls les joueurs de `white_list_file` entrent
+    pub white_list: bool,
+    /// Fichier de la liste blanche (un pseudo par ligne, comme white-list.txt des serveurs)
+    pub white_list_file: String,
 }
 
-const TEMPLATE: &str = "# Proxy Basalt : l'adresse unique du réseau. Les joueurs s'y connectent, et le proxy les\n# amène sur les serveurs ci-dessous, qu'ils peuvent ensuite changer sans écran de chargement.\n# Après une modification, redémarrez le proxy.\n\nnetwork:\n  # Adresse et port de connexion (TCP, signalisation NetherNet) : à ouvrir au public\n  ip: \"0.0.0.0\"\n  port: 19132\n  # Port UDP de la liaison NetherNet : à ouvrir au public aussi\n  udp-port: 19140\n  # Adresse publique de la machine (derrière une box : celle de la box)\n  public-ip: \"\"\n  # Fils NetherNet (0 : selon le nombre de places et de cœurs)\n  threads: 0\n\n# Nom affiché dans la liste des serveurs du jeu\nmotd: \"Serveur Basalt\"\nmax-players: 200\n# true : seuls les comptes Xbox vérifiés entrent (à garder en production)\nxbox-auth: true\n# Secret partagé avec les serveurs (le même fichier sur chacun, proxy.secret-file dans\n# leur basalt.yml). Créé au premier démarrage : copiez-le, ne le publiez jamais\nsecret-file: \"proxy-secret.key\"\n# Numéro de ce proxy (0 à 255), différent pour chaque proxy si vous en avez plusieurs\nproxy-id: 0\n\nprotection:\n  # Joueurs connectés en même temps depuis une même adresse\n  max-connections-per-ip: 4\n  # Demandes de connexion par adresse toutes les 10 secondes\n  joins-per-ip: 8\n\n# Serveurs Basalt derrière le proxy : nom, adresse de leur liaison (section proxy de leur\n# basalt.yml) et, si besoin, les autres adresses sous lesquelles les plugins les désignent\nservers:\n  lobby:\n    address: \"127.0.0.1:19150\"\n    aliases: []\n\n# Serveur où arrivent les joueurs\ndefault: lobby\n# Serveur où ils reviennent si le leur s'arrête ou refuse un transfert\nfallback: lobby\n";
+const TEMPLATE: &str = "# Proxy Basalt : l'adresse unique du réseau. Les joueurs s'y connectent, et le proxy les\n# amène sur les serveurs ci-dessous, qu'ils peuvent ensuite changer sans écran de chargement.\n# Après une modification, redémarrez le proxy.\n\nnetwork:\n  # Adresse et port de connexion (TCP, signalisation NetherNet) : à ouvrir au public\n  ip: \"0.0.0.0\"\n  port: 19132\n  # Port UDP de la liaison NetherNet : à ouvrir au public aussi\n  udp-port: 19140\n  # Adresse publique de la machine (derrière une box : celle de la box)\n  public-ip: \"\"\n  # Fils NetherNet (0 : selon le nombre de places et de cœurs)\n  threads: 0\n\n# Nom affiché dans la liste des serveurs du jeu\nmotd: \"Serveur Basalt\"\nmax-players: 200\n# true : seuls les comptes Xbox vérifiés entrent (à garder en production)\nxbox-auth: true\n# Secret partagé avec les serveurs (le même fichier sur chacun, proxy.secret-file dans\n# leur basalt.yml). Créé au premier démarrage : copiez-le, ne le publiez jamais\nsecret-file: \"proxy-secret.key\"\n# Numéro de ce proxy (0 à 255), différent pour chaque proxy si vous en avez plusieurs\nproxy-id: 0\n\n# Liste blanche du réseau : true, seuls les joueurs de white-list.txt (un pseudo par ligne)\n# entrent, refusés ici avant d'atteindre un serveur. Console : whitelist on | off | add | remove\nwhite-list: false\n\nprotection:\n  # Joueurs connectés en même temps depuis une même adresse\n  max-connections-per-ip: 4\n  # Demandes de connexion par adresse toutes les 10 secondes\n  joins-per-ip: 8\n\n# Serveurs Basalt derrière le proxy : nom, adresse de leur liaison (section proxy de leur\n# basalt.yml) et, si besoin, les autres adresses sous lesquelles les plugins les désignent\nservers:\n  lobby:\n    address: \"127.0.0.1:19150\"\n    aliases: []\n\n# Serveur où arrivent les joueurs\ndefault: lobby\n# Serveur où ils reviennent si le leur s'arrête ou refuse un transfert\nfallback: lobby\n";
 
 impl ProxyConfig {
     /// Lit proxy.yml (créé avec les valeurs par défaut s'il n'existe pas).
@@ -195,6 +204,8 @@ impl ProxyConfig {
             servers,
             default,
             fallback,
+            white_list: flag("white-list", false),
+            white_list_file: text_of("white-list-file", "white-list.txt"),
         })
     }
 
@@ -351,6 +362,9 @@ pub struct Proxy {
     config_path: Option<PathBuf>,
     config_stamp: Option<std::time::SystemTime>,
     config_checked: Instant,
+    /// Liste blanche du réseau, relue quand son fichier change
+    whitelist: NameList,
+    whitelist_stamp: Option<std::time::SystemTime>,
 }
 
 /// Lance le proxy et tourne jusqu'à `stop` (ou la commande `stop`).
@@ -412,7 +426,10 @@ impl Proxy {
             config_path: None,
             config_stamp: None,
             config_checked: Instant::now(),
+            whitelist: NameList::default(),
+            whitelist_stamp: None,
         };
+        proxy.load_whitelist();
         if proxy.cfg.xbox_auth {
             let cache = Path::new("auth-keys.json");
             if let Ok(k) = KeySet::load(cache) {
@@ -447,6 +464,12 @@ impl Proxy {
             return;
         }
         self.config_checked = Instant::now();
+        let stamp = file_stamp(Path::new(&self.cfg.white_list_file));
+        if stamp != self.whitelist_stamp {
+            info!("{} a changé : relecture", self.cfg.white_list_file);
+            self.load_whitelist();
+            self.enforce_whitelist("Vous avez été retiré de la liste blanche du réseau.");
+        }
         let Some(path) = self.config_path.clone() else {
             return;
         };
@@ -516,6 +539,18 @@ impl Proxy {
             warn!("proxy.yml : network, secret-file, proxy-id et xbox-auth ne changent qu'au redémarrage du proxy");
         }
         let keep = self.cfg.clone();
+        let list_moved = new.white_list_file != keep.white_list_file;
+        let turned_on = new.white_list && !keep.white_list;
+        if new.white_list != keep.white_list {
+            info!(
+                "Liste blanche du réseau {}",
+                if new.white_list {
+                    "activée"
+                } else {
+                    "désactivée"
+                }
+            );
+        }
         self.cfg = ProxyConfig {
             ip: keep.ip,
             port: keep.port,
@@ -527,6 +562,162 @@ impl Proxy {
             proxy_id: keep.proxy_id,
             ..new
         };
+        if list_moved {
+            self.load_whitelist();
+        }
+        if turned_on || list_moved {
+            self.enforce_whitelist("Le réseau vient de passer en liste blanche.");
+        }
+    }
+
+    // --- Liste blanche -------------------------------------------------------------------
+
+    /// (Re)lit le fichier de la liste blanche.
+    fn load_whitelist(&mut self) {
+        let path = PathBuf::from(&self.cfg.white_list_file);
+        self.whitelist_stamp = file_stamp(&path);
+        self.whitelist = NameList::load(&path);
+        if self.cfg.white_list {
+            info!(
+                "Liste blanche du réseau active : {} joueur(s) inscrit(s)",
+                self.whitelist.len()
+            );
+            if !self.cfg.xbox_auth {
+                warn!("Liste blanche sans authentification Xbox (xbox-auth: false) : les pseudos ne sont pas vérifiés, n'importe qui peut prendre celui d'un joueur inscrit");
+            }
+        }
+    }
+
+    /// Ce joueur peut-il entrer sur le réseau ? Toujours si la liste blanche est éteinte.
+    pub fn is_whitelisted(&self, name: &str) -> bool {
+        !self.cfg.white_list || self.whitelist.contains(name)
+    }
+
+    /// Déconnecte les joueurs du réseau qui ne sont pas (ou plus) sur la liste blanche.
+    fn enforce_whitelist(&mut self, message: &str) {
+        if !self.cfg.white_list {
+            return;
+        }
+        let out: Vec<(SocketAddr, String)> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.stage == Stage::Linked && !s.closing)
+            .filter(|(_, s)| !self.is_whitelisted(&s.name))
+            .map(|(k, s)| (*k, s.name.clone()))
+            .collect();
+        for (key, name) in out {
+            info!(
+                "{} n'est pas sur la liste blanche du réseau : déconnecté",
+                name
+            );
+            self.disconnect(&key, message);
+        }
+    }
+
+    /// Enregistre `white-list: true|false` dans proxy.yml sans relire le reste du fichier
+    /// (les serveurs ajoutés par la console sont gardés).
+    fn store_white_list_flag(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let value = if self.cfg.white_list { "true" } else { "false" };
+        let mut found = false;
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let is_key = line
+                    .split_once(':')
+                    .map(|(k, _)| k == "white-list")
+                    .unwrap_or(false);
+                if is_key && !found {
+                    found = true;
+                    format!("white-list: {}", value)
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        if !found {
+            lines.push(format!("white-list: {}", value));
+        }
+        match std::fs::write(&path, lines.join("\n") + "\n") {
+            Ok(()) => self.config_stamp = file_stamp(&path),
+            Err(e) => warn!("Réglage non enregistré dans {} : {}", path.display(), e),
+        }
+    }
+
+    /// Commande `whitelist` de la console du proxy.
+    fn whitelist_command(&mut self, args: &[&str]) {
+        match (args.first().copied().unwrap_or(""), args.get(1)) {
+            (state @ ("on" | "off"), _) => {
+                self.cfg.white_list = state == "on";
+                self.store_white_list_flag();
+                info!(
+                    "Liste blanche du réseau {}",
+                    if self.cfg.white_list {
+                        "activée : seuls les joueurs inscrits peuvent entrer"
+                    } else {
+                        "désactivée : tout le monde peut entrer"
+                    }
+                );
+                if self.cfg.white_list {
+                    if !self.cfg.xbox_auth {
+                        warn!("xbox-auth: false : les pseudos ne sont pas vérifiés, la liste blanche peut être contournée");
+                    }
+                    self.enforce_whitelist("Le réseau vient de passer en liste blanche.");
+                }
+            }
+            (verb @ ("add" | "remove"), Some(name)) => {
+                let add = verb == "add";
+                match self.whitelist.set(name, add) {
+                    Ok(true) => {
+                        self.whitelist_stamp = file_stamp(Path::new(&self.cfg.white_list_file));
+                        info!(
+                            "{} {} la liste blanche du réseau",
+                            name,
+                            if add { "ajouté à" } else { "retiré de" }
+                        );
+                        if !add {
+                            self.enforce_whitelist(
+                                "Vous avez été retiré de la liste blanche du réseau.",
+                            );
+                        }
+                    }
+                    Ok(false) => info!(
+                        "{} {} la liste blanche du réseau",
+                        name,
+                        if add {
+                            "est déjà dans"
+                        } else {
+                            "n'est pas dans"
+                        }
+                    ),
+                    Err(e) => warn!("Liste blanche non enregistrée : {}", e),
+                }
+            }
+            ("list", _) => {
+                let list = self.whitelist.list();
+                info!(
+                    "Liste blanche du réseau {} — {} joueur(s) : {}",
+                    if self.cfg.white_list {
+                        "active"
+                    } else {
+                        "éteinte"
+                    },
+                    list.len(),
+                    list.join(", ")
+                );
+            }
+            ("reload", _) => {
+                self.load_whitelist();
+                info!("Liste blanche relue : {} joueur(s)", self.whitelist.len());
+                self.enforce_whitelist("Vous avez été retiré de la liste blanche du réseau.");
+            }
+            _ => {
+                info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload")
+            }
+        }
     }
 
     fn players_on(&self, server: &str) -> usize {
@@ -961,6 +1152,18 @@ impl Proxy {
         } else {
             (login.name.clone(), login.xuid.clone(), false)
         };
+        // Liste blanche du réseau : refusé ici, avant toute liaison vers un serveur
+        if !self.is_whitelisted(&name) {
+            self.log_limited(format!(
+                "{} ({}) : pas sur la liste blanche du réseau, refusé",
+                crate::log::clean(&name, 32),
+                key.ip()
+            ));
+            return self.disconnect(
+                &key,
+                &crate::lang::tr(&login.language, "login.whitelist", &[]),
+            );
+        }
         // Un même compte une seule fois sur le réseau
         let twice = self.sessions.iter().any(|(k, s)| {
             *k != key
@@ -1383,6 +1586,10 @@ impl Proxy {
                 }
             }
             "reload" => self.reload(),
+            "whitelist" | "allowlist" => {
+                let args: Vec<&str> = words.collect();
+                self.whitelist_command(&args);
+            }
             "servers" => {
                 for b in &self.cfg.servers {
                     let n = self
@@ -1444,7 +1651,7 @@ impl Proxy {
                 }
             }
             other => info!(
-                "Commande inconnue : {} (list, servers, send, kick, alert, addserver, removeserver, reload, stop)",
+                "Commande inconnue : {} (list, servers, send, kick, alert, addserver, removeserver, whitelist, reload, stop)",
                 crate::log::clean(other, 32)
             ),
         }
@@ -1474,6 +1681,11 @@ fn read_disconnect(body: &[u8]) -> String {
         .unwrap_or_else(|| "Ce serveur a refusé votre arrivée.".into())
 }
 
+/// Date de modification d'un fichier (None s'il n'existe pas).
+fn file_stamp(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1492,6 +1704,11 @@ mod tests {
         assert_eq!(c.servers.len(), 1);
         assert_eq!(c.default, "lobby");
         assert!(c.xbox_auth);
+        assert!(!c.white_list);
+        assert_eq!(c.white_list_file, "white-list.txt");
+        let on =
+            ProxyConfig::parse(&TEMPLATE.replace("white-list: false", "white-list: true")).unwrap();
+        assert!(on.white_list);
     }
 
     #[test]
