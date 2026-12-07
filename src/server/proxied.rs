@@ -218,6 +218,17 @@ impl Server {
         let batch =
             bedrock::encode_packet(bedrock::ID_SET_LOCAL_PLAYER_INITIALIZED, &body, compression);
         self.on_packet(*addr, batch);
+        // Le jeu garde l'inventaire du serveur précédent : tout est renvoyé, même vide
+        // (armure et seconde main comprises), et l'armure dessinée en vue à la 3e personne
+        self.send_inventory_with(addr, true);
+        if let Some(c) = self.clients.get(addr) {
+            let (id, armor) = (c.id, Self::worn(c));
+            self.send(
+                addr,
+                bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                &bedrock::player_armor(id, armor),
+            );
+        }
     }
 
     /// Transfert par le proxy : l'écran du joueur est vidé, puis le proxy l'emmène.
@@ -317,6 +328,20 @@ impl Server {
             bedrock::ID_SET_TITLE,
             &bedrock::set_title(0, "", 0, 0, 0),
         );
+        // Inventaire, armure et seconde main vidés : le serveur suivant n'envoie que ce qu'il a
+        if let Some(protocol) = self.clients.get(addr).map(|c| c.protocol) {
+            if protocol >= 2225 {
+                for window in [0u32, 119, 120] {
+                    let pk = bedrock::container_items(
+                        window,
+                        &[],
+                        self.item_net_ids,
+                        crate::versions::features(protocol),
+                    );
+                    self.send(addr, bedrock::ID_INVENTORY_CONTENT, &pk);
+                }
+            }
+        }
         for packet in weather::packets(self.weather.sky, weather::Sky::Clear) {
             self.send(addr, bedrock::ID_LEVEL_EVENT, &packet);
         }
