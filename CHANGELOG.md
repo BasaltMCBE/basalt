@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (packs) : `encrypt_packs: true` dans `resource_packs.yml` fait chiffrer les packs par Basalt avant d'ouvrir le serveur. Les originaux restent en clair ; la copie chiffrée et sa clé vont dans `resource_packs/chiffres/`. À chaque démarrage la copie est relue et comparée au pack : reprise si rien n'a changé, rechiffrée (même clé) si le pack a changé, refaite si elle est abîmée.
 - **Modifié** (anti-triche) : `fly-check` et `wall-check` préviennent les plugins (`PlayerCheatEvent` « fly » et « wall »), comme le contrôle de vitesse (« speed »). `fly-check` tient compte du saut amélioré et des rebonds sur le slime ou un lit, qui le faisaient se tromper.
 - **Ajouté** (plugins) : `joueur:setAllowFlight(true)` permet de voler en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, vitesse de vol acceptée, et le contrôle du vol le laisse tranquille ; `getAllowFlight()`.
 - **Ajouté** (plugins) : créatures immobiles. `creature:setStatic(true)` retire IA, gravité et recul (le jeu reçoit aussi « sans IA » et « sans gravité ») : la créature reste où on la met, même en l'air, et ne bouge plus que par `teleport`. Enregistré avec elle ; `isStatic()`.

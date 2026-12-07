@@ -279,12 +279,33 @@ force_resources: false
 # « .key », à côté du pack — monpack.mcpack et monpack.mcpack.key.
 resource_stack:
   # - monpack.mcpack
+
+# true : Basalt chiffre lui-même les packs de la liste avant d'ouvrir le serveur.
+# Les packs restent en clair ici ; leur copie chiffrée et sa clé vont dans le dossier
+# « chiffres/ ». À chaque démarrage, Basalt vérifie la copie : un pack modifié depuis est
+# rechiffré (avec la même clé), une copie abîmée est refaite.
+encrypt_packs: false
 "#;
 
-/// Lit `resource_packs.yml` : (packs obligatoires, fichiers à charger dans l'ordre).
-pub fn read_settings(text: &str) -> Result<(bool, Vec<String>), String> {
+/// Dossier (dans celui des packs) des copies chiffrées par Basalt (`encrypt_packs`).
+pub const SEALED_DIR: &str = "chiffres";
+
+/// Réglages de `resource_packs.yml`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Settings {
+    /// Packs obligatoires pour entrer
+    pub force: bool,
+    /// Fichiers à charger, dans l'ordre
+    pub files: Vec<String>,
+    /// Basalt chiffre lui-même les packs au démarrage
+    pub encrypt: bool,
+}
+
+/// Lit `resource_packs.yml`.
+pub fn read_settings(text: &str) -> Result<Settings, String> {
     let doc = crate::yaml::parse(text)?;
     let force = matches!(doc.get("force_resources"), Some(Value::Bool(true)));
+    let encrypt = matches!(doc.get("encrypt_packs"), Some(Value::Bool(true)));
     let files = match doc.get("resource_stack") {
         Some(Value::Arr(items)) => items
             .iter()
@@ -294,11 +315,123 @@ pub fn read_settings(text: &str) -> Result<(bool, Vec<String>), String> {
             .collect(),
         _ => Vec::new(),
     };
-    Ok((force, files))
+    Ok(Settings {
+        force,
+        files,
+        encrypt,
+    })
 }
 
-/// Charge un pack d'après son nom de fichier dans le dossier.
-fn load_file(dir: &Path, file: &str) -> Result<ResourcePack, String> {
+/// Écrit un fichier d'un coup : d'abord à côté, puis renommé (pas de fichier à moitié écrit
+/// si le serveur s'arrête pendant l'écriture).
+fn write_whole(path: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("pack")
+    ));
+    std::fs::write(&tmp, data)
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{} : {}", path.display(), e)
+        })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// `encrypt_packs` : la copie chiffrée d'un pack en clair, rangée dans `chiffres/` avec sa
+/// clé (`<pack>.key`) et l'empreinte du pack dont elle vient (`<pack>.source`).
+///
+/// À chaque démarrage : si le pack n'a pas changé depuis le dernier chiffrement et que la
+/// copie se relit à l'identique avec sa clé, elle est reprise ; sinon le pack est rechiffré,
+/// avec la même clé quand il y en a déjà une, et la nouvelle copie est relue avant d'être
+/// gardée. Le pack d'origine n'est jamais modifié. Renvoie (copie chiffrée, clé).
+pub fn sealed_copy(dir: &Path, file: &str, source: &[u8]) -> Result<(Vec<u8>, String), String> {
+    use crate::utils::pack_crypt::{encrypt_pack_with, is_sealed, verify_sealed};
+    if is_sealed(source) {
+        return Err(format!(
+            "ce pack est déjà chiffré : mettez sa clé dans {}.key, ou déposez la version en clair",
+            file
+        ));
+    }
+    let folder = dir.join(SEALED_DIR);
+    let (out, key_file, stamp_file) = (
+        folder.join(file),
+        folder.join(format!("{}.key", file)),
+        folder.join(format!("{}.source", file)),
+    );
+    let stamp = hex(&crate::security::crypto::sha256(source));
+    let old_key = std::fs::read_to_string(&key_file)
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_graphic()));
+    let old_stamp = std::fs::read_to_string(&stamp_file).ok();
+    let old_copy = std::fs::read(&out).ok();
+    if let (Some(key), Some(copy)) = (&old_key, &old_copy) {
+        if old_stamp.as_deref().map(str::trim) == Some(stamp.as_str()) {
+            match verify_sealed(copy, key, source) {
+                Ok(()) => return Ok((copy.clone(), key.clone())),
+                Err(why) => warn!(
+                    "Pack de ressources {} : la copie chiffrée ne correspond plus ({}) ; elle est refaite",
+                    file, why
+                ),
+            }
+        } else {
+            // Même version qu'avant : les joueurs qui ont déjà le pack garderaient l'ancien
+            let version_of = |zip: &[u8]| {
+                zip_read(zip, "manifest.json", 1 << 20)
+                    .ok()
+                    .and_then(|m| read_manifest(&String::from_utf8_lossy(&m)).ok())
+                    .map(|(_, v, _)| v)
+            };
+            match (version_of(copy), version_of(source)) {
+                (Some(before), Some(now)) if before == now => warn!(
+                    "Pack de ressources {} modifié sans changer de version ({}) : les joueurs qui l'ont déjà garderont l'ancien ; montez « version » dans son manifest.json",
+                    file, now
+                ),
+                _ => info!("Pack de ressources {} modifié depuis le dernier chiffrement : rechiffré", file),
+            }
+        }
+    }
+    let (sealed, key, count) = encrypt_pack_with(source, old_key.as_deref())?;
+    verify_sealed(&sealed, &key, source)
+        .map_err(|why| format!("le pack chiffré ne se relit pas correctement ({})", why))?;
+    info!(
+        "Pack de ressources {} chiffré ({} fichiers chiffrés) : {}",
+        file,
+        count,
+        out.display()
+    );
+    // (si l'écriture échoue, la copie en mémoire est envoyée quand même ; elle sera refaite
+    // au prochain démarrage)
+    let saved = std::fs::create_dir_all(&folder)
+        .map_err(|e| format!("{} : {}", folder.display(), e))
+        .and_then(|_| {
+            // L'empreinte en dernier : une copie à moitié écrite ne passe pas pour bonne
+            let _ = std::fs::remove_file(&stamp_file);
+            write_whole(&key_file, key.as_bytes())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600));
+            }
+            write_whole(&out, &sealed)?;
+            write_whole(&stamp_file, stamp.as_bytes())
+        });
+    if let Err(why) = saved {
+        warn!(
+            "Pack de ressources {} : copie chiffrée non enregistrée ({}) ; elle sera refaite au prochain démarrage",
+            file, why
+        );
+    }
+    Ok((sealed, key))
+}
+
+/// Charge un pack d'après son nom de fichier dans le dossier ; `encrypt` : chiffré par
+/// Basalt s'il n'a pas déjà sa clé.
+fn load_file(dir: &Path, file: &str, encrypt: bool) -> Result<ResourcePack, String> {
     if file.contains("..") || file.contains('/') || file.contains('\\') {
         return Err("le pack doit se trouver dans le dossier des packs".into());
     }
@@ -322,6 +455,12 @@ fn load_file(dir: &Path, file: &str) -> Result<ResourcePack, String> {
         .iter()
         .find_map(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
+    if encrypt && key.trim().is_empty() {
+        // (le manifeste est lu d'abord : un fichier qui n'est pas un pack le dit clairement)
+        zip_read(&data, "manifest.json", 1 << 20)?;
+        let (sealed, key) = sealed_copy(dir, file, &data)?;
+        return from_bytes(sealed, &key, file);
+    }
     from_bytes(data, &key, file)
 }
 
@@ -341,7 +480,11 @@ pub fn load_dir(dir: &Path) -> (Vec<ResourcePack>, bool) {
         }
         return (Vec::new(), false);
     }
-    let (force, files) = match std::fs::read_to_string(&settings)
+    let Settings {
+        force,
+        files,
+        encrypt,
+    } = match std::fs::read_to_string(&settings)
         .map_err(|e| e.to_string())
         .and_then(|t| read_settings(&t))
     {
@@ -357,7 +500,7 @@ pub fn load_dir(dir: &Path) -> (Vec<ResourcePack>, bool) {
     };
     let mut packs: Vec<ResourcePack> = Vec::new();
     for file in &files {
-        match load_file(dir, file) {
+        match load_file(dir, file, encrypt) {
             Ok(pack) if packs.iter().any(|p| p.uuid == pack.uuid) => warn!(
                 "Pack de ressources {} : même identifiant qu'un pack déjà chargé, ignoré",
                 file
@@ -505,14 +648,15 @@ mod tests {
     #[test]
     fn the_settings_file_lists_the_packs_to_send() {
         // Le fichier créé par défaut : rien d'obligatoire, aucun pack
-        assert_eq!(read_settings(DEFAULT_SETTINGS), Ok((false, vec![])));
-        let text = "force_resources: true\nresource_stack:\n  - premier.mcpack\n  - second.zip\n";
+        assert_eq!(read_settings(DEFAULT_SETTINGS), Ok(Settings::default()));
+        let text = "force_resources: true\nresource_stack:\n  - premier.mcpack\n  - second.zip\nencrypt_packs: true\n";
         assert_eq!(
             read_settings(text),
-            Ok((
-                true,
-                vec!["premier.mcpack".to_string(), "second.zip".to_string()]
-            ))
+            Ok(Settings {
+                force: true,
+                files: vec!["premier.mcpack".to_string(), "second.zip".to_string()],
+                encrypt: true,
+            })
         );
         // Un dossier complet : créé au premier passage, puis lu dans l'ordre de la liste
         let dir = std::env::temp_dir().join(format!("basalt-packs-{}", std::process::id()));
@@ -552,6 +696,91 @@ mod tests {
             .map(|p| (&p.uuid[..8], !p.key.is_empty()))
             .collect();
         assert_eq!(seen, vec![("99999999", true), ("11111111", false)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packs_are_encrypted_at_startup_and_checked_each_time() {
+        use crate::utils::pack_crypt::{decrypt_pack, zip_entries};
+        let dir =
+            std::env::temp_dir().join(format!("basalt-packs-chiffres-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = |version: u32| {
+            format!(
+                r#"{{"header":{{"name":"P","uuid":"11111111-2222-4333-8444-555555555555","version":[1,0,{}]}}}}"#,
+                version
+            )
+        };
+        let source = |version: u32, texture: &[u8]| {
+            zip_store(&[
+                ("manifest.json", manifest(version).as_bytes()),
+                ("textures/a.png", texture),
+            ])
+        };
+        let first = source(0, b"rouge");
+        std::fs::write(dir.join("p.mcpack"), &first).unwrap();
+        std::fs::write(
+            dir.join(SETTINGS),
+            "resource_stack:\n  - p.mcpack\nencrypt_packs: true\n",
+        )
+        .unwrap();
+        let sealed = dir.join(SEALED_DIR).join("p.mcpack");
+        // Premier démarrage : chiffré, copie et clé rangées à part, l'original intact
+        let (packs, _) = load_dir(&dir);
+        assert_eq!(packs.len(), 1);
+        let key = packs[0].key.clone();
+        assert_eq!(key.len(), 32);
+        assert_eq!(std::fs::read(dir.join("p.mcpack")).unwrap(), first);
+        assert_eq!(std::fs::read(&sealed).unwrap(), *packs[0].data);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(SEALED_DIR).join("p.mcpack.key")).unwrap(),
+            key
+        );
+        let texture = |data: &[u8], key: &str| {
+            decrypt_pack(data, key)
+                .unwrap()
+                .into_iter()
+                .find(|(n, _)| n == "textures/a.png")
+                .unwrap()
+                .1
+        };
+        assert_eq!(texture(&packs[0].data, &key), b"rouge");
+        assert!(zip_entries(&packs[0].data)
+            .unwrap()
+            .iter()
+            .all(|(_, d)| d != b"rouge"));
+        // Deuxième démarrage sans changement : la même copie est reprise
+        let (again, _) = load_dir(&dir);
+        assert_eq!(
+            (again[0].data.clone(), again[0].key.clone()),
+            (packs[0].data.clone(), key.clone())
+        );
+        // Copie abîmée ou d'une autre clé : refaite
+        let (other, _, _) = crate::utils::pack_crypt::encrypt_pack(&first).unwrap();
+        std::fs::write(&sealed, &other).unwrap();
+        let (fixed, _) = load_dir(&dir);
+        assert_eq!(fixed.len(), 1);
+        assert_eq!(texture(&fixed[0].data, &fixed[0].key), b"rouge");
+        assert_eq!(std::fs::read(&sealed).unwrap(), *fixed[0].data);
+        std::fs::write(&sealed, b"plus un zip").unwrap();
+        assert_eq!(texture(&load_dir(&dir).0[0].data, &key), b"rouge");
+        // Pack modifié : rechiffré, avec la même clé
+        std::fs::write(dir.join("p.mcpack"), source(1, b"bleu")).unwrap();
+        let (changed, _) = load_dir(&dir);
+        assert_eq!(
+            (changed[0].version.as_str(), changed[0].key.as_str()),
+            ("1.0.1", key.as_str())
+        );
+        assert_eq!(texture(&changed[0].data, &key), b"bleu");
+        // Un pack qui a déjà sa clé est envoyé tel quel
+        std::fs::write(dir.join("p.mcpack"), &*changed[0].data).unwrap();
+        std::fs::write(dir.join("p.mcpack.key"), &key).unwrap();
+        let (as_is, _) = load_dir(&dir);
+        assert_eq!(as_is[0].data, changed[0].data);
+        // Un pack chiffré sans sa clé est refusé
+        std::fs::remove_file(dir.join("p.mcpack.key")).unwrap();
+        assert!(load_dir(&dir).0.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

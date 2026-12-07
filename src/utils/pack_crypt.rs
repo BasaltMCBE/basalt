@@ -167,6 +167,15 @@ fn pack_files(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 
 /// Chiffre un pack. Renvoie l'archive chiffrée, la clé du pack, et le nombre de fichiers chiffrés.
 pub fn encrypt_pack(zip: &[u8]) -> Result<(Vec<u8>, String, usize), String> {
+    encrypt_pack_with(zip, None)
+}
+
+/// Chiffre un pack avec une clé donnée (`None` : une clé neuve, tirée au hasard). Garder la
+/// clé d'un pack d'un chiffrement à l'autre laisse lisible la copie que les joueurs ont déjà.
+pub fn encrypt_pack_with(
+    zip: &[u8],
+    master: Option<&str>,
+) -> Result<(Vec<u8>, String, usize), String> {
     let mut files = pack_files(zip)?;
     let manifest = files
         .iter()
@@ -190,7 +199,13 @@ pub fn encrypt_pack(zip: &[u8]) -> Result<(Vec<u8>, String, usize), String> {
     files.retain(|(n, _)| n != "contents.json");
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let no_random = || "pas de source de hasard pour créer les clés".to_string();
-    let master = random_key().ok_or_else(no_random)?;
+    let master = match master {
+        Some(key) => {
+            key_bytes(key)?;
+            key.to_string()
+        }
+        None => random_key().ok_or_else(no_random)?,
+    };
     let mut listing = String::from("{\"version\":1,\"content\":[");
     let mut sealed = 0;
     for (i, (name, data)) in files.iter_mut().enumerate() {
@@ -256,6 +271,50 @@ pub fn decrypt_pack(zip: &[u8], key: &str) -> Result<Vec<(String, Vec<u8>)>, Str
         }
     }
     Ok(files)
+}
+
+/// Vérifie qu'un pack chiffré se relit avec sa clé et redonne exactement les fichiers du
+/// pack en clair `source` (hors `contents.json`), et que son en-tête porte le bon identifiant.
+pub fn verify_sealed(sealed: &[u8], key: &str, source: &[u8]) -> Result<(), String> {
+    let mut expected = pack_files(source)?;
+    expected.retain(|(n, _)| n != "contents.json");
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut found = decrypt_pack(sealed, key)?;
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    if found.len() != expected.len() {
+        return Err("la copie chiffrée n'a pas les mêmes fichiers que le pack".into());
+    }
+    for ((name, data), (want_name, want)) in found.iter().zip(&expected) {
+        if name != want_name || data != want {
+            return Err(format!(
+                "{} ne se relit pas à l'identique dans la copie chiffrée",
+                want_name
+            ));
+        }
+    }
+    let manifest = expected
+        .iter()
+        .find(|(n, _)| n == "manifest.json")
+        .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+        .ok_or("manifest.json introuvable")?;
+    let (uuid, _, _) = read_manifest(&manifest)?;
+    let contents = pack_files(sealed)?
+        .into_iter()
+        .find(|(n, _)| n == "contents.json")
+        .map(|(_, d)| d)
+        .ok_or("contents.json introuvable dans la copie chiffrée")?;
+    let len = *contents.get(16).ok_or("contents.json tronqué")? as usize;
+    if contents.get(17..17 + len) != Some(uuid.as_bytes()) {
+        return Err("l'en-tête de contents.json ne porte pas l'identifiant du pack".into());
+    }
+    Ok(())
+}
+
+/// Vrai si l'archive est un pack déjà chiffré (son `contents.json` en porte la marque).
+pub fn is_sealed(zip: &[u8]) -> bool {
+    crate::utils::packs::zip_read(zip, "contents.json", 1 << 20)
+        .map(|c| c.get(4..8) == Some(&MAGIC[..]))
+        .unwrap_or(false)
 }
 
 /// Chiffre le pack d'un fichier et écrit, à côté de lui, `<nom>-chiffre.mcpack` et sa clé
