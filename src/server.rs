@@ -4570,6 +4570,7 @@ impl Server {
     fn set_blocks_from_plugin(&mut self, list: Vec<(i32, i32, i32, u32)>) {
         let mut outcome = Outcome::default();
         let mut linked: Vec<(i32, i32, i32)> = Vec::new();
+        let mut placed: Vec<(i32, i32, i32)> = Vec::new();
         let mut chunks: HashSet<(i32, i32)> = HashSet::new();
         for (x, y, z, state) in list {
             let known = self
@@ -4585,6 +4586,7 @@ impl Server {
                 self.fires.insert((x, y, z));
             }
             outcome.changed += 1;
+            placed.push((x, y, z));
             if outcome.changed <= 4096 {
                 linked.push((x, y, z));
             }
@@ -4596,13 +4598,17 @@ impl Server {
         if outcome.changed == 0 {
             return;
         }
-        if outcome.changed > 512 {
+        // (barrières, murets, vitres et escaliers posés ou voisins se relient)
+        for (p, state) in self.settle_area(&placed) {
+            chunks.insert((p.0 >> 4, p.2 >> 4));
+            outcome.blocks.push((p, state));
+        }
+        if outcome.changed > 512 || outcome.blocks.len() > 512 {
             outcome.blocks.clear();
         }
         outcome.chunks = chunks.into_iter().collect();
         self.refresh_after_edit(&outcome);
         for p in linked {
-            self.settle_links(p);
             // (de l'eau ou de la lave posée par un plugin coule, comme avec /setblock)
             self.liquid_neighbours(p);
         }
@@ -5582,9 +5588,22 @@ impl Server {
                     }
                 }
                 let count = changed.len();
+                // Comme dans le jeu, barrières, murets, vitres et escaliers posés (et leurs
+                // voisins) se relient
+                let cells: Vec<(i32, i32, i32)> = changed.iter().map(|(p, _)| *p).collect();
+                for (p, state) in self.settle_area(&cells) {
+                    if !chunks.contains(&(p.0 >> 4, p.2 >> 4)) {
+                        chunks.push((p.0 >> 4, p.2 >> 4));
+                    }
+                    changed.push((p, state));
+                }
                 let outcome = Outcome {
                     changed: count,
-                    blocks: if count <= 512 { changed } else { Vec::new() },
+                    blocks: if changed.len() <= 512 {
+                        changed
+                    } else {
+                        Vec::new()
+                    },
                     chunks,
                 };
                 if count > 0 {
@@ -13698,6 +13717,56 @@ impl Server {
         for (p, state) in changes {
             self.change_block(p, state);
         }
+    }
+
+    /// Après une édition en volume (`/fill`, plugin) : les barrières, murets, vitres, barreaux
+    /// et escaliers des cases changées et de leurs voisines prennent la forme que leur donne
+    /// leur entourage. Les états sont posés sans être envoyés ; rend ce qui a changé.
+    fn settle_area(&mut self, cells: &[(i32, i32, i32)]) -> Vec<((i32, i32, i32), u32)> {
+        let Some(d) = self.data.clone() else {
+            return Vec::new();
+        };
+        // (chaque état n'est examiné qu'une fois : la plupart des blocs ne se relient pas)
+        let mut shaped: HashMap<u32, bool> = HashMap::new();
+        let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut changes: Vec<((i32, i32, i32), u32)> = Vec::new();
+        for &(x, y, z) in cells {
+            for (dx, dy, dz) in [
+                (0, 0, 0),
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+                (0, -1, 0),
+            ] {
+                let p = (x + dx, y + dy, z + dz);
+                if !seen.insert(p) {
+                    continue;
+                }
+                let here = self.world.get(p.0, p.1, p.2);
+                let wanted = *shaped.entry(here).or_insert_with(|| {
+                    placement::link_of(&d, here).is_some()
+                        || placement::stair_of(&d, here).is_some()
+                });
+                if !wanted {
+                    continue;
+                }
+                let at = |ax: i32, ay: i32, az: i32| self.world.get(p.0 + ax, p.1 + ay, p.2 + az);
+                let new = if placement::stair_of(&d, here).is_some() {
+                    let near = |ax: i32, az: i32| {
+                        placement::stair_of(&d, at(ax, 0, az)).map(|(f, top, _)| (f, top))
+                    };
+                    placement::settled_stair(&d, here, &near)
+                } else {
+                    placement::linked_state(&d, here, &at)
+                };
+                if let Some(new) = new {
+                    changes.push((p, new));
+                }
+            }
+        }
+        changes.retain(|(p, state)| self.world.set(p.0, p.1, p.2, *state));
+        changes
     }
 
     /// Barrières, murets, vitres et barreaux autour d'un bloc changé : chacun se relie (ou se
