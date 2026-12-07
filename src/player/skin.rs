@@ -757,13 +757,21 @@ mod tests {
         );
         assert_eq!(hat.data.len(), 128 * 128 * 4);
         assert_eq!(hat.data[..64 * 4], roi.data[..64 * 4]);
-        assert_eq!(hat.data[64 * 4], 0x44, "la première pièce est à droite du skin");
+        assert_eq!(
+            hat.data[64 * 4],
+            0x44,
+            "la première pièce est à droite du skin"
+        );
         assert_eq!(
             hat.data[(15 * 128 + 96 + 31) * 4 + 3],
             0x44,
             "la seconde pièce est rangée à côté de la première"
         );
-        assert_eq!(hat.data[(16 * 128 + 64) * 4 + 3], 0, "le reste est transparent");
+        assert_eq!(
+            hat.data[(16 * 128 + 64) * 4 + 3],
+            0,
+            "le reste est transparent"
+        );
         // Skin HD (128 × 128) : même rangement, image tracée deux fois plus fine
         let hd = Skin {
             width: 128,
@@ -774,8 +782,16 @@ mod tests {
         assert!(hd.takes_parts());
         let hd_hat = hd.with_parts(&[at("chapeau")]).unwrap();
         assert_eq!((hd_hat.width, hd_hat.height), (256, 256));
-        assert_eq!(hd_hat.data[(127 * 256 + 127) * 4], 0x22, "le skin HD est gardé tel quel");
-        assert_eq!(hd_hat.data[(31 * 256 + 128 + 63) * 4], 0x44, "la pièce est agrandie");
+        assert_eq!(
+            hd_hat.data[(127 * 256 + 127) * 4],
+            0x22,
+            "le skin HD est gardé tel quel"
+        );
+        assert_eq!(
+            hd_hat.data[(31 * 256 + 128 + 63) * 4],
+            0x44,
+            "la pièce est agrandie"
+        );
         // Pièces HD (128 × 128) : trois tiennent dans 256 × 256
         std::fs::write(at("grande.png"), png(128, 128, 0x55)).unwrap();
         std::fs::write(
@@ -787,10 +803,14 @@ mod tests {
             .with_parts(&[at("grande"), at("grande"), at("grande")])
             .unwrap();
         assert_eq!((big.width, big.height), (256, 256));
-        assert!(Skin { width: 64, height: 32, ..roi.clone() }
-            .parts_refusal()
-            .unwrap()
-            .contains("64 × 32"));
+        assert!(Skin {
+            width: 64,
+            height: 32,
+            ..roi.clone()
+        }
+        .parts_refusal()
+        .unwrap()
+        .contains("64 × 32"));
         let shape = json::parse(std::str::from_utf8(&hat.geometry).unwrap()).unwrap();
         let bones = shape.get("minecraft:geometry").unwrap().as_arr().unwrap()[0]
             .get("bones")

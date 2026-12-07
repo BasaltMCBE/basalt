@@ -2383,7 +2383,13 @@ end)
     let said: Vec<String> = m
         .take_actions()
         .into_iter()
-        .filter_map(|a| if let Action::SetMotd(s) = a { Some(s) } else { None })
+        .filter_map(|a| {
+            if let Action::SetMotd(s) = a {
+                Some(s)
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(said.len(), 1, "{:?}", said);
     assert!(said[0].starts_with("true|"), "{:?}", said);
