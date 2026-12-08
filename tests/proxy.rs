@@ -337,6 +337,20 @@ fn a_player_moves_between_servers_through_the_proxy() {
 
     // 2. Deux secondes plus tard, « a » l'envoie sur « b » : pas de nouveau StartGame, pas de
     // packs, mais un déplacement, le terrain et le signal d'apparition
+    // Même dimension des deux côtés : le jeu passe d'abord par une dimension vide (le Nether),
+    // qui lui fait jeter les chunks de « a », puis revient à la surface une fois qu'il le
+    // confirme (PlayerAction 14). Sans ce détour, il les gardait à l'écran.
+    let (fake, _) = p.wait_for(61, "faux changement de dimension");
+    assert_eq!(
+        fake[0], 2,
+        "faux passage vers le Nether attendu : {:?}",
+        fake
+    );
+    let (empty, _) = p.wait_for(58, "chunk vide du faux passage");
+    assert_eq!(empty[2], 2, "chunk vide hors du Nether : {:?}", &empty[..4]);
+    p.send(36, &[1, 28, 0, 0, 0, 0, 0, 0, 0]);
+    let (back, _) = p.wait_for(61, "retour dans la vraie dimension");
+    assert_eq!(back[0], 0, "retour vers la surface attendu : {:?}", back);
     let before = p.wait_text("Bienvenue sur B, Voyageur");
     let ids: Vec<u32> = before.iter().map(|x| x.0).collect();
     assert!(

@@ -807,6 +807,10 @@ struct Client {
     /// Changement de dimension : le signal « apparu » part dès ce numéro de chunk envoyé (les
     /// neuf autour du joueur), sans attendre tout le terrain. 0 : pas de raccourci.
     spawn_quick: u64,
+    /// Arrivée par transfert dans la même dimension : faux passage par une autre dimension
+    /// en cours (le jeu y jette tous les chunks du serveur précédent). Tick limite, puis
+    /// place, lacet et tangage d'arrivée ; la suite part quand le jeu confirme ce passage.
+    transfer_wait: Option<(u64, (f32, f32, f32), f32, f32)>,
     /// Ticks passés dans un portail (65535 : déjà franchi, tant qu'il n'en sort pas)
     in_portal: u16,
     /// Chunks confiés aux fils d'encodage : numéro du prochain, du prochain à envoyer, et
@@ -14874,6 +14878,30 @@ impl Server {
                     debug!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
                 }
             }
+            // Faux passage d'un transfert : le jeu confirme qu'il est dans l'autre dimension
+            // (PlayerAction « changement terminé », ou fin de l'écran de chargement)
+            if (id == bedrock::ID_PLAYER_ACTION || id == bedrock::ID_SERVERBOUND_LOADING_SCREEN)
+                && self
+                    .clients
+                    .get(&addr)
+                    .map(|c| c.transfer_wait.is_some())
+                    .unwrap_or(false)
+            {
+                let done = if id == bedrock::ID_PLAYER_ACTION {
+                    matches!(
+                        bedrock::read_player_action(&body),
+                        Some((_, bedrock::ACTION_DIMENSION_CHANGE_DONE))
+                    )
+                } else {
+                    // (type 2 : fin de l'écran)
+                    let mut pos = 0;
+                    bedrock::read_vari32(&body, &mut pos) == Some(2)
+                };
+                if done {
+                    self.transfer_settle(&addr);
+                }
+                continue;
+            }
             if id == 156 {
                 // PacketViolationWarning : le jeu signale qu'il n'a pas pu lire un de nos paquets.
                 // C'est l'information la plus utile pour corriger le protocole : toujours journalisée.
@@ -16341,6 +16369,7 @@ impl Server {
                         last_input: Instant::now(),
                         spawn_pending: false,
                         spawn_quick: 0,
+                        transfer_wait: None,
                         in_portal: 0,
                         chunk_next: 0,
                         chunk_sent: 0,
@@ -18046,6 +18075,7 @@ impl Server {
         }
         {
             let _t = timings::scope("Tick — envoi du terrain (chunks)");
+            self.transfer_timeouts();
             self.send_queued_chunks();
         }
         {
