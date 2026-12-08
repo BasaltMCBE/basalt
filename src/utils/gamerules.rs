@@ -200,10 +200,10 @@ impl GameRules {
     }
 }
 
-/// GameRulesChanged et la liste des règles de StartGame : (nom, valeur) à la suite. Les
-/// nombres sont en varint non signé dans StartGame, sur 4 octets ailleurs (comme le serveur
-/// officiel, voir pmmp/BedrockProtocol).
-pub fn encode(rules: &[(&str, RuleValue)], start_game: bool) -> Vec<u8> {
+/// GameRulesChanged et la liste des règles de StartGame : (nom en minuscules, valeur) à la
+/// suite. Les nombres sont sur 4 octets dans les deux paquets (jeu 1.26 ; voir le lecteur de
+/// Sandertv/gophertunnel). `_start_game` ne change plus rien.
+pub fn encode(rules: &[(&str, RuleValue)], _start_game: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let varu = |out: &mut Vec<u8>, mut v: u32| loop {
         let byte = (v & 0x7f) as u8;
@@ -216,6 +216,8 @@ pub fn encode(rules: &[(&str, RuleValue)], start_game: bool) -> Vec<u8> {
     };
     varu(&mut out, rules.len() as u32);
     for (name, value) in rules {
+        // Le jeu nomme ses règles en minuscules (« showcoordinates »)
+        let name = name.to_ascii_lowercase();
         varu(&mut out, name.len() as u32);
         out.extend_from_slice(name.as_bytes());
         out.push(0); // modifiable par le joueur : non
@@ -225,12 +227,10 @@ pub fn encode(rules: &[(&str, RuleValue)], start_game: bool) -> Vec<u8> {
                 out.push(*b as u8);
             }
             Int(n) => {
+                // Sur 4 octets, StartGame compris : un varint y décale tout ce qui suit et le
+                // jeu refuse le paquet (« Invalid element index », déconnexion au chargement)
                 varu(&mut out, 2);
-                if start_game {
-                    varu(&mut out, *n as u32);
-                } else {
-                    out.extend_from_slice(&(*n as u32).to_le_bytes());
-                }
+                out.extend_from_slice(&(*n as u32).to_le_bytes());
             }
         }
     }
@@ -285,12 +285,11 @@ mod tests {
         let mut want = vec![2, 3];
         want.extend_from_slice(b"pvp");
         want.extend_from_slice(&[0, 1, 0, 11]);
-        want.extend_from_slice(b"spawnRadius");
+        want.extend_from_slice(b"spawnradius");
         want.extend_from_slice(&[0, 2]);
-        let mut start = want.clone();
-        start.extend_from_slice(&[0xac, 0x02]);
         want.extend_from_slice(&300u32.to_le_bytes());
         assert_eq!(encode(&rules, false), want);
-        assert_eq!(encode(&rules, true), start);
+        // StartGame : même chose (un varint y faisait refuser le paquet par le jeu)
+        assert_eq!(encode(&rules, true), want);
     }
 }
