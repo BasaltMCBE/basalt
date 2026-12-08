@@ -90,6 +90,8 @@ fn start_backend(
         cfg.proxy_only = true;
         cfg.proxy_allowed = vec!["127.0.0.1".into()];
         cfg.proxy_secret_file = dir.join("proxy-secret.key").to_string_lossy().into_owned();
+        cfg.rules
+            .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
         let mut server = Server::new(cfg).unwrap();
         tx.send(server.link_addr().expect("liaison proxy fermée"))
             .unwrap();

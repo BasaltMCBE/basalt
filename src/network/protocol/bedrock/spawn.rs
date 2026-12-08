@@ -169,6 +169,8 @@ pub struct StartGame<'a> {
     pub experiments: &'a [String],
     /// Difficulté (0 paisible à 3 difficile)
     pub difficulty: i32,
+    /// Règles du jeu, déjà encodées (nombre, puis chacune ; voir `gamerules::encode`)
+    pub game_rules: &'a [u8],
 }
 
 /// Liste des expériences activées : leur nombre, puis nom et « activée » pour chacune, et
@@ -228,7 +230,11 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.vari32(4); // diffusion plateforme : public
     w.bool(true); // commandes activées
     w.bool(false); // packs de textures obligatoires
-    w.varu32(0); // règles du jeu
+    if s.game_rules.is_empty() {
+        w.varu32(0); // règles du jeu : aucune
+    } else {
+        w.0.extend_from_slice(s.game_rules);
+    }
     write_experiments(&mut w, s.experiments);
     w.bool(false); // coffre bonus
     w.bool(false); // carte de départ

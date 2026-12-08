@@ -6,6 +6,9 @@
 //! - **Buisson de baies** : un demi-cœur à qui s'y déplace (pas à qui s'y tient immobile),
 //!   dès que le buisson a dépassé sa première pousse.
 //! - **Étouffement** : un demi-cœur à qui a la tête dans un bloc plein.
+//! - **Gel** : dans la neige poudreuse, un joueur sans pièce d'armure en cuir gèle peu à peu
+//!   (7 secondes) ; gelé, il perd un demi-cœur toutes les 2 secondes (règle freezeDamage).
+//!   Hors de la neige, il dégèle deux fois plus vite.
 //!
 //! Comme dans le jeu, ces dégâts reviennent toutes les demi-secondes tant que dure le contact
 //! (le serveur fait le tour des joueurs tous les 10 ticks). Seuls les joueurs qui prennent des
@@ -33,6 +36,8 @@ const BERRY_MOVE: f32 = 0.05;
 /// Tours de suite la tête dans un bloc avant d'étouffer : la position que le serveur connaît a
 /// un léger retard sur le jeu, et un joueur qui passe juste sous un plafond n'est pas puni
 const WALL_CHECKS: u8 = 2;
+/// Ticks passés dans la neige poudreuse avant d'être gelé
+const FROZEN: u16 = 140;
 
 /// Ce qui fait mal au contact (voir le module)
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +50,8 @@ pub(super) enum Hazard {
     Stalactite,
     /// La pointe d'une stalagmite, à l'arrivée d'une chute
     Stalagmite,
+    /// Gelé dans la neige poudreuse (règle freezeDamage)
+    Freeze,
 }
 
 /// Boîte d'un joueur : (min, max), d'après la position de ses yeux telle que le jeu l'envoie
@@ -321,6 +328,50 @@ impl Server {
                     .get_loaded(head.0, head.1, head.2)
                     .map(|s| self.suffocates(s))
                     .unwrap_or(false);
+            // Dans la neige poudreuse : il gèle (sauf en cuir ou en feu), sinon il dégèle
+            let mut snowed = false;
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    for z in z0..=z1 {
+                        let inside = b.0 .0 < x as f32 + 1.0
+                            && b.1 .0 > x as f32
+                            && b.0 .2 < z as f32 + 1.0
+                            && b.1 .2 > z as f32;
+                        snowed |= inside && self.block_here((x, y, z), "powder_snow").is_some();
+                    }
+                }
+            }
+            let leather = self
+                .clients
+                .get(&addr)
+                .map(|c| {
+                    c.inv.armor.slots.iter().any(|s| {
+                        !s.is_empty()
+                            && self
+                                .data
+                                .as_ref()
+                                .and_then(|d| d.item_by_id(s.id))
+                                .map(|i| i.name.starts_with("minecraft:leather_"))
+                                .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            let burning = self
+                .clients
+                .get(&addr)
+                .map(|c| c.burn_until > self.tick)
+                .unwrap_or(false);
+            let tick = self.tick;
+            if let Some(c) = self.clients.get_mut(&addr) {
+                c.frozen = if snowed && !leather && !burning {
+                    (c.frozen + 10).min(FROZEN)
+                } else {
+                    c.frozen.saturating_sub(20)
+                };
+                if hazard.is_none() && c.frozen >= FROZEN && tick % 40 < 10 {
+                    hazard = Some(Hazard::Freeze);
+                }
+            }
             if let Some(c) = self.clients.get_mut(&addr) {
                 c.contact_at = Some(pos);
                 c.in_wall = if walled {

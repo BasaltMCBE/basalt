@@ -382,6 +382,12 @@ fn start_opts(
         cfg.test_transport = true;
         cfg.http_signaling = false;
         cfg.gamemode = "Creative".into();
+        // Les joueurs arrivent au point d'apparition même (règle spawnRadius à 0), sauf fichier
+        // témoin « rayon-apparition » (le rayon du jeu, 10 blocs)
+        if !dir.join("rayon-apparition").exists() {
+            cfg.rules
+                .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
+        }
         // Terrain plat : les tests marchent sur le sol à y = -60 (sauf fichier témoin)
         cfg.level_type = if let Ok(kind) = std::fs::read_to_string(dir.join("terrain-type")) {
             kind.trim().to_string()
@@ -10046,6 +10052,106 @@ end)
             seen
         );
     }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Règles du jeu : toutes celles de Bedrock dans `/gamerule` (nombres compris), envoyées au jeu
+/// à chaque changement (GameRulesChanged), et leur effet : réponses des commandes,
+/// `/function` et sa limite, réapparition immédiate.
+#[test]
+fn game_rules_are_sent_to_the_game_and_take_effect() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-gamerules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("functions")).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(
+        dir.join("functions").join("essai.mcfunction"),
+        "# une fonction d'essai\ntime set 1000\n\nfunction suite\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("functions").join("suite.mcfunction"),
+        "time set 2000\n",
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Les messages reçus jusqu'à celui qui contient `needle` (compris)
+    let texts_until = |c: &mut Client, needle: &str| -> Vec<String> {
+        let mut seen = Vec::new();
+        for _ in 0..20 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            seen.push(text.clone());
+            if text.contains(needle) {
+                return seen;
+            }
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    // Une règle telle que GameRulesChanged la porte : nom, non modifiable, sorte, valeur
+    let rule = |name: &str, kind: u8, value: &[u8]| {
+        let mut b = vec![1, name.len() as u8];
+        b.extend_from_slice(name.as_bytes());
+        b.extend_from_slice(&[0, kind]);
+        b.extend_from_slice(value);
+        b
+    };
+
+    let mut steve = Client::join(addr, "Steve");
+    // Une règle vrai/faux, puis une règle à nombre (sur 4 octets hors de StartGame)
+    command(&mut steve, "/gamerule showCoordinates true");
+    assert_eq!(steve.wait_for(72), rule("showCoordinates", 1, &[1]));
+    texts_until(&mut steve, "showCoordinates mise à jour : true");
+    command(&mut steve, "/gamerule randomtickspeed 3");
+    assert_eq!(
+        steve.wait_for(72),
+        rule("randomTickSpeed", 2, &3u32.to_le_bytes())
+    );
+    command(&mut steve, "/gamerule randomTickSpeed vite");
+    texts_until(&mut steve, "nombre entier");
+    command(&mut steve, "/gamerule spawnRadius");
+    texts_until(&mut steve, "spawnRadius = 0");
+    // sendCommandFeedback coupée : plus de réponse, sauf les erreurs
+    command(&mut steve, "/gamerule sendCommandFeedback false");
+    steve.wait_for(72);
+    command(&mut steve, "/time set day");
+    command(&mut steve, "/setblock ~ ~ ~ pas_un_bloc");
+    let seen = texts_until(&mut steve, "pas_un_bloc");
+    assert!(
+        !seen.iter().any(|t| t.contains("Heure définie")),
+        "réponse envoyée malgré sendCommandFeedback : {:?}",
+        seen
+    );
+    // (au plus 8 commandes en 5 secondes par joueur)
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/gamerule sendCommandFeedback true");
+    steve.wait_for(72);
+    // /function : trois commandes en tout (dont une fonction imbriquée), deux pour la première
+    command(&mut steve, "/function essai");
+    texts_until(&mut steve, "2 commande(s) de la fonction essai");
+    command(&mut steve, "/gamerule functionCommandLimit 1");
+    steve.wait_for(72);
+    command(&mut steve, "/function essai");
+    texts_until(&mut steve, "1 commande(s) de la fonction essai");
+    command(&mut steve, "/function ../ops");
+    texts_until(&mut steve, "invalide");
+    // doImmediateRespawn : de retour sans passer par l'écran de mort (aucune réponse du jeu)
+    command(&mut steve, "/gamerule doImmediateRespawn true");
+    steve.wait_for(72);
+    command(&mut steve, "/gamemode survival");
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/kill");
+    assert_eq!(steve.wait_for(45)[12], 0, "écran de mort annoncé");
+    assert_eq!(steve.wait_for(45)[12], 1, "réapparu sans le demander");
+
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

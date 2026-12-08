@@ -1364,8 +1364,13 @@ monde:setTime(6000)                 -- midi
 monde:stopTime()                     -- l'heure ne bouge plus (startTime() la relance)
 monde:setWeather("thunder", 120)     -- "clear", "rain" ou "thunder", pendant 120 secondes
 monde:setGameRule("keepInventory", true)
+monde:setGameRule("randomTickSpeed", 3)   -- les règles à nombre prennent un nombre
 if monde:getGameRule("doDaylightCycle") then … end
 ```
+
+Les 38 règles de Minecraft Bedrock sont là, sous leur nom du jeu (voir `docs/CONSOLE.md`),
+ainsi que les mécaniques de la section `gameplay` de basalt.yml (« hunger »…). Un changement
+est envoyé tout de suite au jeu des joueurs.
 
 | Fonction | Effet |
 |---|---|

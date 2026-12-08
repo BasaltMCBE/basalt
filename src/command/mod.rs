@@ -37,7 +37,7 @@ pub struct VanillaCommands;
 impl VanillaCommands {
     /// Commandes intégrées, telles qu'annoncées au jeu (description traduite par le client).
     pub fn all() -> &'static [CommandDef] {
-        static ALL: [CommandDef; 45] = [
+        static ALL: [CommandDef; 46] = [
             def("help", "commands.help.description", "/help", false),
             def("list", "commands.list.description", "/list", false),
             def("me", "commands.me.description", "/me <message:text>", false),
@@ -54,7 +54,8 @@ impl VanillaCommands {
             def("setblock", "commands.setblock.description", "/setblock <position:pos> <tileName:block>", true),
             def("fill", "commands.fill.description", "/fill <from:pos> <to:pos> <tileName:block>", true),
             def("world", "Mondes : liste, ouverture, fermeture, téléportation, copie, remise à neuf", "/world <action:list> | /world <action:load|unload|delete> <name:text> | /world <action:tp> <name:text> [player:player] | /world <action:copy|reset> <name:text> <template:text>", true),
-            def("gamerule", "commands.gamerule.description", "/gamerule | /gamerule <rule:dodaylightcycle|doweathercycle> [value:true|false]", true),
+            def("gamerule", "commands.gamerule.description", "/gamerule | /gamerule <rule:commandblockoutput|commandblocksenabled|dodaylightcycle|doentitydrops|dofiretick|doimmediaterespawn|doinsomnia|dolimitedcrafting|domobloot|domobspawning|dotiledrops|doweathercycle|drowningdamage|falldamage|firedamage|freezedamage|keepinventory|locatorbar|mobgriefing|naturalregeneration|projectilescanbreakblocks|pvp|recipesunlock|respawnblocksexplode|sendcommandfeedback|showbordereffect|showcoordinates|showdaysplayed|showdeathmessages|showrecipemessages|showtags|tntexplodes|tntexplosiondropdecay> [value:true|false] | /gamerule <rule:functioncommandlimit|maxcommandchainlength|playerssleepingpercentage|randomtickspeed|spawnradius> [value:int]", true),
+            def("function", "commands.function.description", "/function <name:text>", true),
             def("difficulty", "commands.difficulty.description", "/difficulty <difficulty:peaceful|easy|normal|hard|p|e|n|h|0|1|2|3> | /difficulty", true),
             def("weather", "commands.weather.description", "/weather <type:clear|rain|thunder> [duration:int] | /weather <type:query>", true),
             def("time", "commands.time.description", "/time <mode:set> <time:day|night|noon|midnight|sunrise|sunset> | /time <mode:set> <amount:int> | /time <mode:add> <amount:int> | /time <mode:query>", true),

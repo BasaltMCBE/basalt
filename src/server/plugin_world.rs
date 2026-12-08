@@ -14,50 +14,6 @@ use crate::tile::Tile;
 
 type Pos = (i32, i32, i32);
 
-/// Règles du jeu sous leur nom vanilla (`/gamerule`) et le réglage de basalt.yml qu'elles
-/// changent. doDaylightCycle, doWeatherCycle, keepInventory, mobGriefing, doFireTick et
-/// doMobSpawning sont traitées à part.
-pub(super) const RULES: [(&str, &str); 13] = [
-    ("naturalRegeneration", "natural-regeneration"),
-    ("fallDamage", "fall-damage"),
-    ("fireDamage", "fire-damage"),
-    ("drowningDamage", "drowning"),
-    ("pvp", "pvp"),
-    ("doTileDrops", "block-drops"),
-    ("doMobLoot", "mob-drops"),
-    ("tntExplodes", "tnt"),
-    ("doInsomnia", "patrols"),
-    ("doLimitedCrafting", "enchant-rules"),
-    ("doEntityDrops", "mob-drops"),
-    ("commandBlocksEnabled", "command-blocks"),
-    ("commandBlockOutput", "command-block-output"),
-];
-
-/// Les règles traitées à part, sous leur nom vanilla.
-const OWN_RULES: [&str; 6] = [
-    "keepInventory",
-    "mobGriefing",
-    "doFireTick",
-    "doMobSpawning",
-    "doDaylightCycle",
-    "doWeatherCycle",
-];
-
-/// Le nom d'une règle tel qu'il est rangé (« keepinventory » et « keepInventory » se valent).
-pub(super) fn rule_name(name: &str) -> Option<String> {
-    let lower = name.to_ascii_lowercase();
-    if let Some(own) = OWN_RULES.iter().find(|r| r.to_ascii_lowercase() == lower) {
-        return Some(own.to_string());
-    }
-    if let Some((vanilla, _)) = RULES.iter().find(|(r, _)| r.to_ascii_lowercase() == lower) {
-        return Some(vanilla.to_string());
-    }
-    crate::utils::vanilla::Vanilla::KEYS
-        .iter()
-        .find(|(k, _)| *k == lower)
-        .map(|(k, _)| k.to_string())
-}
-
 /// Une valeur NBT telle qu'un plugin la lit (texte, nombre), ou None.
 fn tag_value(tag: &crate::nbt::Tag) -> Option<LVal> {
     use crate::nbt::Tag;
@@ -268,21 +224,17 @@ impl Server {
 
     /// Heure, météo et règles de chaque monde ouvert.
     pub(super) fn plugin_games(&self) -> Arc<Vec<(String, GameSnap)>> {
-        let mut rules: Vec<(String, LVal)> = vec![
-            ("keepInventory".into(), LVal::Bool(self.cfg.keep_inventory)),
-            ("mobGriefing".into(), LVal::Bool(self.cfg.mob_griefing)),
-            ("doFireTick".into(), LVal::Bool(self.cfg.fire_spreads)),
-            (
-                "doMobSpawning".into(),
-                LVal::Bool(self.cfg.spawn_animals || self.cfg.spawn_monsters),
-            ),
-        ];
-        for (vanilla, key) in RULES {
-            rules.push((
-                vanilla.to_string(),
-                LVal::Bool(self.cfg.vanilla.get(key).unwrap_or(true)),
-            ));
-        }
+        // (les règles vanilla de ce monde ; l'heure et la météo, chaque monde la sienne)
+        let lval = |v: crate::utils::gamerules::RuleValue| match v {
+            crate::utils::gamerules::RuleValue::Bool(b) => LVal::Bool(b),
+            crate::utils::gamerules::RuleValue::Int(n) => LVal::Int(n as i64),
+        };
+        let mut rules: Vec<(String, LVal)> = self
+            .game_rules()
+            .into_iter()
+            .filter(|(k, _)| !matches!(*k, "doDaylightCycle" | "doWeatherCycle"))
+            .map(|(k, v)| (k.to_string(), lval(v)))
+            .collect();
         for (key, _) in crate::utils::vanilla::Vanilla::KEYS {
             rules.push((
                 key.to_string(),
@@ -441,10 +393,11 @@ impl Server {
                 }
             };
             // « slot:0@3 » : case 0, et pour un cadre, l'objet tourné de 3 huitièmes de tour
-            let (slot_text, rotation) = match key.strip_prefix("slot:").unwrap_or("0").split_once('@') {
-                Some((n, r)) => (n, r.parse::<i32>().ok().map(|r| r.rem_euclid(8))),
-                None => (key.strip_prefix("slot:").unwrap_or("0"), None),
-            };
+            let (slot_text, rotation) =
+                match key.strip_prefix("slot:").unwrap_or("0").split_once('@') {
+                    Some((n, r)) => (n, r.parse::<i32>().ok().map(|r| r.rem_euclid(8))),
+                    None => (key.strip_prefix("slot:").unwrap_or("0"), None),
+                };
             let slot: usize = slot_text.parse().unwrap_or(0);
             let net = if stack.map(|s| s.is_empty()).unwrap_or(true) {
                 0
@@ -474,10 +427,21 @@ impl Server {
                 }
             }
             // Un cadre montre ce qu'il porte : le jeu reçoit l'objet (« Item »)
-            if self.world.tiles.get(pos).map(|t| t.tile_type()) == Some(crate::block::TileType::ItemFrame) {
-                let tag = stack.filter(|s| !s.is_empty()).and_then(|s| self.item_tag(&s));
-                if let Some(h) = self.world.tiles.get_mut(pos).and_then(|t| t.as_holder_mut()) {
-                    h.shown = tag.map(|t| vec![("Item".to_string(), t)]).unwrap_or_default();
+            if self.world.tiles.get(pos).map(|t| t.tile_type())
+                == Some(crate::block::TileType::ItemFrame)
+            {
+                let tag = stack
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| self.item_tag(&s));
+                if let Some(h) = self
+                    .world
+                    .tiles
+                    .get_mut(pos)
+                    .and_then(|t| t.as_holder_mut())
+                {
+                    h.shown = tag
+                        .map(|t| vec![("Item".to_string(), t)])
+                        .unwrap_or_default();
                     if let Some(r) = rotation {
                         h.number = r;
                     }
@@ -558,8 +522,7 @@ impl Server {
                 self.broadcast(bedrock::ID_SET_TIME, &bedrock::set_time(time as i32), None);
             }
             "daycycle" => {
-                self.set_daylight_cycle(value == "true");
-                self.world.dirty = true;
+                let _ = self.set_game_rule("doDaylightCycle", value);
             }
             "spawn" => {
                 let v: Vec<i32> = value
@@ -593,39 +556,16 @@ impl Server {
                 self.set_weather(sky, span);
             }
             k => {
-                let Some(rule) = k.strip_prefix("rule:").and_then(rule_name) else {
-                    warn!(
-                        "[{}] setGameRule : règle inconnue « {} »",
-                        plugin,
-                        crate::log::clean(k.trim_start_matches("rule:"), 48)
-                    );
+                let Some(rule) = k.strip_prefix("rule:") else {
                     return;
                 };
-                let on = value == "true";
-                match rule.as_str() {
-                    "keepInventory" => self.cfg.keep_inventory = on,
-                    "mobGriefing" => self.cfg.mob_griefing = on,
-                    "doFireTick" => self.cfg.fire_spreads = on,
-                    "doMobSpawning" => {
-                        self.cfg.spawn_animals = on;
-                        self.cfg.spawn_monsters = on;
-                    }
-                    "doDaylightCycle" => {
-                        self.set_daylight_cycle(on);
-                        self.world.dirty = true;
-                    }
-                    "doWeatherCycle" => {
-                        self.do_weather = on;
-                        self.world.dirty = true;
-                    }
-                    other => {
-                        let key = RULES
-                            .iter()
-                            .find(|(v, _)| *v == other)
-                            .map(|(_, k)| *k)
-                            .unwrap_or(other);
-                        self.cfg.vanilla.set(key, on);
-                    }
+                if let Err(e) = self.set_game_rule(rule, value) {
+                    warn!(
+                        "[{}] setGameRule « {} » : {}",
+                        plugin,
+                        crate::log::clean(rule, 48),
+                        crate::log::strip_game_colors(&e)
+                    );
                 }
             }
         }

@@ -15,7 +15,8 @@ pub(super) const ID_COMMAND_BLOCK_UPDATE: u32 = 0x4e;
 const SCREEN: u8 = 16;
 /// Numéro de fenêtre donné à l'écran (le même que celui des coffres : un écran à la fois).
 const WINDOW: u8 = 2;
-/// Plus longue chaîne suivie en un tick (`maxCommandChainLength` du jeu : 65 536).
+/// Plus longue chaîne suivie en un tick, quelle que soit la règle `maxCommandChainLength`
+/// (65 536 par défaut dans le jeu).
 const MAX_CHAIN: usize = 65_536;
 /// Commandes qu'un bloc de commande ne lance pas : celles du propriétaire du serveur (dans
 /// le jeu, un bloc de commande a le niveau 1 et ne peut ni arrêter le serveur, ni nommer
@@ -376,7 +377,9 @@ impl Server {
         let realm = self.realm.clone();
         let now = self.tick as i64;
         let mut pos = start;
-        for depth in 0..MAX_CHAIN {
+        // (règle maxCommandChainLength : blocs exécutés d'affilée au plus)
+        let longest = (self.rule_number("maxCommandChainLength").max(0) as usize).min(MAX_CHAIN);
+        for depth in 0..longest {
             if self.realm != realm {
                 self.enter(&realm);
             }

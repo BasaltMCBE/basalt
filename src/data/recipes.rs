@@ -87,6 +87,41 @@ pub(crate) enum Shape {
 pub(crate) struct Recipe {
     pub(crate) shape: Shape,
     pub(crate) count: u16,
+    /// Nom de la recette dans les données du jeu (vide pour celles des plugins)
+    pub(crate) id: String,
+}
+
+/// Ce qui débloque une recette dans le livre de recettes (règle recipesUnlock), d'après les
+/// données du jeu (`unlockingRequirements`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Unlock {
+    /// Débloquée d'emblée (établi, four)
+    Always,
+    /// Quand le joueur est dans l'eau (bateaux)
+    InWater,
+    /// Quand le joueur a beaucoup d'objets (coffre)
+    ManyItems,
+    /// Quand le joueur obtient l'un de ces objets
+    Items(Vec<Ingredient>),
+}
+
+impl Unlock {
+    fn read(v: &Value) -> Option<Unlock> {
+        match v.get("context").and_then(|c| c.as_f64())? as i64 {
+            1 => Some(Unlock::Always),
+            2 => Some(Unlock::InWater),
+            3 => Some(Unlock::ManyItems),
+            _ => {
+                let items: Vec<Ingredient> = v
+                    .get("items")?
+                    .as_arr()?
+                    .iter()
+                    .filter_map(Ingredient::read)
+                    .collect();
+                (!items.is_empty()).then_some(Unlock::Items(items))
+            }
+        }
+    }
 }
 
 /// Ce qu'une fabrication validée retire de la grille.
@@ -130,6 +165,8 @@ pub struct Recipes {
     potion_mixes: HashMap<(String, u16, String), (String, u16)>,
     /// Alambic : (flacon, ingrédient) → flacon, la variante gardée (potion jetable, persistante)
     container_mixes: Vec<(String, String, String)>,
+    /// Recettes à débloquer : (nom, ce qui la débloque)
+    pub(crate) unlocks: Vec<(String, Unlock)>,
 }
 
 impl Recipes {
@@ -137,7 +174,18 @@ impl Recipes {
     pub fn parse(doc: &Value) -> Recipes {
         let mut by_output: HashMap<String, Vec<Recipe>> = HashMap::new();
         let (mut cuts, mut smiths) = (Vec::new(), Vec::new());
+        let mut unlocks = Vec::new();
         for r in doc.get("recipes").and_then(|v| v.as_arr()).unwrap_or(&[]) {
+            let id = r
+                .get("id")
+                .and_then(|i| i.as_str())
+                .unwrap_or("")
+                .to_string();
+            if let Some(u) = r.get("unlockingRequirements").and_then(Unlock::read) {
+                if !id.is_empty() {
+                    unlocks.push((id.clone(), u));
+                }
+            }
             let block = r.get("block").and_then(|b| b.as_str()).unwrap_or("");
             if block == "stonecutter" {
                 if let Some(cut) = Cut::read(r) {
@@ -221,7 +269,7 @@ impl Recipes {
             by_output
                 .entry(name)
                 .or_default()
-                .push(Recipe { shape, count });
+                .push(Recipe { shape, count, id });
         }
         let text =
             |v: &Value, key: &str| v.get(key).and_then(|x| x.as_str()).map(|x| x.to_string());
@@ -268,6 +316,7 @@ impl Recipes {
             smiths,
             potion_mixes,
             container_mixes,
+            unlocks,
         }
     }
 
@@ -440,6 +489,33 @@ impl Recipes {
             .map(|(_, _, o)| (o.clone(), meta))
     }
 
+    /// Les recettes que débloque ce que le joueur a (règle recipesUnlock) : les objets de son
+    /// inventaire (noms complets), s'il est dans l'eau, s'il a beaucoup d'objets. `known` :
+    /// celles qu'il a déjà (triées), laissées de côté.
+    pub fn unlocked_by(
+        &self,
+        items: &[&str],
+        in_water: bool,
+        many: bool,
+        known: &[String],
+    ) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .unlocks
+            .iter()
+            .filter(|(id, _)| known.binary_search_by(|k| k.as_str().cmp(id)).is_err())
+            .filter(|(_, u)| match u {
+                Unlock::Always => true,
+                Unlock::InWater => in_water,
+                Unlock::ManyItems => many,
+                Unlock::Items(list) => list.iter().any(|i| items.iter().any(|n| i.accepts(n))),
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Nombre de recettes du tailleur de pierre, de la table de forgeron et de l'alambic.
     pub fn station_counts(&self) -> (usize, usize, usize) {
         (
@@ -508,6 +584,18 @@ impl Recipes {
         output: &str,
         count: u16,
     ) -> Option<Craft> {
+        self.check_allowed(grid, output, count, &|_| true)
+    }
+
+    /// `check`, parmi les recettes du jeu que `allowed` accepte (par leur nom) seulement :
+    /// règle doLimitedCrafting. Celles des plugins sont toujours permises.
+    pub fn check_allowed(
+        &self,
+        grid: &[Option<(String, u8)>; 13],
+        output: &str,
+        count: u16,
+        allowed: &dyn Fn(&str) -> bool,
+    ) -> Option<Craft> {
         let full = if output.contains(':') {
             output.to_string()
         } else {
@@ -516,10 +604,11 @@ impl Recipes {
         let vanilla = if super::plugin_recipes::removed(&full) {
             None
         } else {
-            self.check_own(grid, output, count)
+            self.check_own(grid, output, count, allowed)
         };
-        vanilla
-            .or_else(|| super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count)))
+        vanilla.or_else(|| {
+            super::plugin_recipes::with(|r| r.compiled.check_own(grid, output, count, &|_| true))
+        })
     }
 
     /// `check`, sur ces recettes seulement.
@@ -528,6 +617,7 @@ impl Recipes {
         grid: &[Option<(String, u8)>; 13],
         output: &str,
         count: u16,
+        allowed: &dyn Fn(&str) -> bool,
     ) -> Option<Craft> {
         let output = if output.contains(':') {
             output.to_string()
@@ -546,6 +636,9 @@ impl Recipes {
             return None;
         }
         for recipe in recipes {
+            if !recipe.id.is_empty() && !allowed(&recipe.id) {
+                continue;
+            }
             if count == 0 || !count.is_multiple_of(recipe.count) {
                 continue;
             }
@@ -723,6 +816,43 @@ mod tests {
             g[slot - 28] = Some((format!("minecraft:{}", name), *n));
         }
         g
+    }
+
+    #[test]
+    fn recipes_are_unlocked_by_what_the_player_has_and_limit_crafting() {
+        let text = r#"{"recipes":[
+          {"id":"minecraft:stick","type":0,"block":"crafting_table","shape":["A","A"],"input":{"A":{"type":"item_tag","count":1,"itemTag":"minecraft:planks"}},"output":[{"id":"minecraft:stick","count":4}],"unlockingRequirements":{"context":0,"items":[{"type":"item_tag","count":1,"itemTag":"minecraft:planks"}]}},
+          {"id":"minecraft:crafting_table","type":0,"block":"crafting_table","shape":["AA","AA"],"input":{"A":{"type":"item_tag","count":1,"itemTag":"minecraft:planks"}},"output":[{"id":"minecraft:crafting_table","count":1}],"unlockingRequirements":{"context":1,"items":[]}},
+          {"id":"minecraft:oak_boat","type":0,"block":"crafting_table","shape":["A A","AAA"],"input":{"A":{"type":"name","count":1,"itemId":"minecraft:oak_planks"}},"output":[{"id":"minecraft:oak_boat","count":1}],"unlockingRequirements":{"context":2,"items":[]}},
+          {"id":"minecraft:chest","type":0,"block":"crafting_table","shape":["AAA","A A","AAA"],"input":{"A":{"type":"item_tag","count":1,"itemTag":"minecraft:planks"}},"output":[{"id":"minecraft:chest","count":1}],"unlockingRequirements":{"context":3,"items":[]}},
+          {"id":"minecraft:smelt","type":1,"block":"furnace","input":[{"type":"name","count":1,"itemId":"minecraft:cobblestone"}],"output":[{"id":"minecraft:stone","count":1}]}
+        ]}"#;
+        let r = Recipes::parse(&crate::json::parse(text).unwrap());
+        assert_eq!(r.unlocks.len(), 4, "le four n'a rien à débloquer");
+        // Rien en poche : seul l'établi
+        assert_eq!(
+            r.unlocked_by(&[], false, false, &[]),
+            vec!["minecraft:crafting_table"]
+        );
+        // Des planches, dans l'eau, beaucoup d'objets : tout ; déjà connues : laissées de côté
+        assert_eq!(
+            r.unlocked_by(
+                &["minecraft:birch_planks"],
+                true,
+                true,
+                &["minecraft:crafting_table".to_string()]
+            ),
+            vec!["minecraft:chest", "minecraft:oak_boat", "minecraft:stick"]
+        );
+        // doLimitedCrafting : une recette verrouillée ne se fabrique pas
+        let g = grid(&[(28, "oak_planks", 1), (30, "oak_planks", 1)]);
+        assert!(r.check(&g, "minecraft:stick", 4).is_some());
+        assert!(r
+            .check_allowed(&g, "minecraft:stick", 4, &|id| id != "minecraft:stick")
+            .is_none());
+        assert!(r
+            .check_allowed(&g, "minecraft:stick", 4, &|_| true)
+            .is_some());
     }
 
     fn recipes() -> Recipes {

@@ -60,7 +60,7 @@ pub(super) fn copy_dir(
 /// Ce qui appartient à un monde (voir les champs du même nom dans `Server`).
 pub(super) struct Realm {
     dir: String,
-    clients: HashMap<SocketAddr, Client>,
+    pub(super) clients: HashMap<SocketAddr, Client>,
     npcs: HashMap<String, Npc>,
     mobs: HashMap<i64, mobs::Mob>,
     mob_store: mob_store::MobStore,

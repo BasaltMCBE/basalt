@@ -7544,8 +7544,9 @@ impl Server {
         }
         // Phantoms : la nuit, ils viennent chercher les joueurs restés trois jours sans dormir
         // (les phantoms : à la surface seulement)
+        // (règle doInsomnia : sans elle, les nuits blanches ne coûtent rien)
         let surface = !self.other_dimension();
-        if night && self.monsters_spawn() && surface {
+        if night && self.monsters_spawn() && surface && self.rule_on("doInsomnia") {
             let now = self.world_time();
             let sleepless: Vec<(f32, f32, f32)> = self
                 .clients
@@ -11039,8 +11040,8 @@ impl Server {
             {
                 self.mob_loot(id);
             }
-            // Tuée par un joueur : un peu d'expérience (rien pour un petit)
-            if let Attacker::Player(a) = by {
+            // Tuée par un joueur : un peu d'expérience (rien pour un petit ; règle doMobLoot)
+            if let (Attacker::Player(a), true) = (by, self.cfg.vanilla.mob_drops) {
                 if !self.mobs.get(&id).map(|m| m.baby()).unwrap_or(true) {
                     // (celle de sa fiche pour une créature créée par un plugin)
                     let (lo, hi) = self

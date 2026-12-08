@@ -1716,6 +1716,11 @@ impl Server {
             );
             let long = kind.contains("arrow") || kind.contains("trident");
             self.hit_target(cell, at, vel, long);
+            // Règle projectilesCanBreakBlocks : flèches et tridents cassent les pots décorés et
+            // les fleurs de chorus ; le trident, aussi les pointes de spéléothème
+            if long && self.rule_on("projectilesCanBreakBlocks") {
+                self.shot_breaks(cell, kind.contains("trident"));
+            }
         }
         if kind.contains("thrown_trident") {
             self.trident_lands(at, trident, archer, !matches!(target, Touched::Block));
@@ -1813,6 +1818,58 @@ impl Server {
             }
             _ => {}
         }
+    }
+
+    /// Un projectile casse le bloc touché, s'il est de ceux qui cèdent (voir
+    /// `projectilesCanBreakBlocks`) : il laisse son butin et ce qu'il contenait.
+    fn shot_breaks(&mut self, cell: (i32, i32, i32), trident: bool) {
+        if !crate::world::World::in_bounds(cell.1) {
+            return;
+        }
+        let state = self.world.get(cell.0, cell.1, cell.2);
+        let Some(name) = self.data.as_ref().and_then(|d| d.block_name(state)) else {
+            return;
+        };
+        let fragile = match name.trim_start_matches("minecraft:") {
+            "decorated_pot" | "chorus_flower" => true,
+            "pointed_dripstone" => trident,
+            _ => false,
+        };
+        if !fragile {
+            return;
+        }
+        let centre = (
+            cell.0 as f32 + 0.5,
+            cell.1 as f32 + 0.5,
+            cell.2 as f32 + 0.5,
+        );
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32),
+        );
+        for (item, count) in self.natural_drops(state) {
+            self.drop_item(centre, (0.0, 0.1, 0.0), item, count, 10);
+        }
+        if let Some(tile) = self.world.tiles.remove(cell) {
+            for (n, (_, item)) in tile
+                .inventory()
+                .map(|inv| inv.contents())
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
+                let vel = self.scatter(n as u64, 0.1);
+                self.drop_stack(
+                    centre,
+                    vel,
+                    crate::inventory::ItemStack { net_id: 0, ..item },
+                    10,
+                );
+            }
+        }
+        let air = self.world.air;
+        self.change_block(cell, air);
     }
 
     /// La perle de l'Ender retombe : son lanceur, s'il est toujours en jeu et en vie, arrive
@@ -1923,15 +1980,17 @@ impl Server {
         self.explode_with(at, power, owner, cause, false);
     }
 
-    /// `every_drop` : chaque bloc soufflé laisse son butin (la TNT), au lieu d'une partie.
+    /// `tnt` : l'explosion d'une TNT. Elle creuse même avec mobGriefing coupée, et chaque bloc
+    /// soufflé laisse son butin, au lieu d'une partie (sauf règle tntExplosionDropDecay).
     pub(super) fn explode_with(
         &mut self,
         at: (f32, f32, f32),
         power: f32,
         owner: Option<i64>,
         cause: &'static str,
-        every_drop: bool,
+        tnt: bool,
     ) {
+        let every_drop = tnt && !self.rule_on("tntExplosionDropDecay");
         let mut power = power.clamp(0.1, 16.0);
         if self.plugins.listens("ExplosionEvent") {
             let out = self.fire(
@@ -1965,8 +2024,8 @@ impl Server {
             bedrock::ID_LEVEL_EVENT,
             &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_EXPLOSION, at, 0),
         );
-        // Les blocs
-        if self.cfg.mob_griefing {
+        // Les blocs (mobGriefing ne concerne que les créatures : la TNT creuse toujours)
+        if self.cfg.mob_griefing || tnt {
             let Some(d) = self.data.clone() else { return };
             let air = self.world.air;
             // Comme dans le jeu : 1352 rayons partent du centre vers la surface d'un cube. Chacun
@@ -2091,7 +2150,7 @@ impl Server {
             let mut loot: HashMap<i16, (u32, (i32, i32, i32))> = HashMap::new();
             for (p, state) in broken {
                 // Comme dans le jeu, une partie seulement des blocs soufflés laisse son butin
-                // (une TNT laisse tout tomber, comme le veut la règle par défaut du jeu)
+                // (une TNT laisse tout tomber, sauf règle tntExplosionDropDecay)
                 if every_drop || self.mob_rng.unit() as f32 * power < 1.0 {
                     for (item, count) in self.natural_drops(state) {
                         let pile = loot.entry(item).or_insert((0, p));
