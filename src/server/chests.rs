@@ -571,7 +571,7 @@ impl Server {
             .or_else(|| tag.str_of("Text"))
             .unwrap_or("")
             .to_string();
-        let op = self.ops.is_op(&name);
+        let op = self.is_op(&name);
         let kept: String = raw
             .chars()
             .filter(|c| (*c == '\n' || !c.is_control()) && (op || *c != '§'))
