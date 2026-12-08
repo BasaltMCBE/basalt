@@ -700,6 +700,8 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
+    score_tag: String,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -1972,6 +1974,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
@@ -2978,6 +2981,8 @@ impl Server {
             name: String,
             /// Texte au-dessus de la tête (`joueur:setNameTag`) ; le pseudo par défaut
             tag: String,
+            /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
+            score: String,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3027,6 +3032,7 @@ impl Server {
                         .map(|d| d.name_tag.clone())
                         .filter(|t| !t.is_empty())
                         .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
+                    score: c.score_tag.clone(),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3110,6 +3116,7 @@ impl Server {
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
                 tag: n.name.clone(),
+                score: String::new(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3334,6 +3341,16 @@ impl Server {
                                             bedrock::set_actor_data(
                                                 o.id,
                                                 &[(4u32, bedrock::Meta::Text(o.tag.clone()))],
+                                            ),
+                                        ));
+                                    }
+                                    // (la ligne sous son pseudo, si un plugin en a mis une)
+                                    if !o.score.is_empty() {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[(84u32, bedrock::Meta::Text(o.score.clone()))],
                                             ),
                                         ));
                                     }
@@ -10736,6 +10753,29 @@ impl Server {
                     self.show_using(addr);
                 }
             }
+            // Ligne sous le pseudo (donnée 84, SCORE_TAG), vue par les autres : envoyée à ceux
+            // qui le voient déjà ; les autres la reçoivent à son apparition
+            "scoretag" => {
+                let text = crate::entity::clean_tag(text, crate::entity::NAME_TAG_MAX);
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.score_tag == text {
+                    return;
+                }
+                c.score_tag = text.clone();
+                let id = c.id;
+                let packet = bedrock::set_actor_data(id, &[(84u32, bedrock::Meta::Text(text))]);
+                let viewers: Vec<SocketAddr> = self
+                    .clients
+                    .iter()
+                    .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+                    .map(|(a, _)| *a)
+                    .collect();
+                for v in viewers {
+                    self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+                }
+            }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {
@@ -16256,6 +16296,7 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        score_tag: String::new(),
                         contact_at: None,
                         in_wall: 0,
                         skin: None,
