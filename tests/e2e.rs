@@ -382,12 +382,6 @@ fn start_opts(
         cfg.test_transport = true;
         cfg.http_signaling = false;
         cfg.gamemode = "Creative".into();
-        // Les joueurs arrivent au point d'apparition même (règle spawnRadius à 0), sauf fichier
-        // témoin « rayon-apparition » (le rayon du jeu, 10 blocs)
-        if !dir.join("rayon-apparition").exists() {
-            cfg.rules
-                .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
-        }
         // Terrain plat : les tests marchent sur le sol à y = -60 (sauf fichier témoin)
         cfg.level_type = if let Ok(kind) = std::fs::read_to_string(dir.join("terrain-type")) {
             kind.trim().to_string()
@@ -10052,6 +10046,357 @@ end)
             seen
         );
     }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin remplace l'écran d'un coffre par son propre menu : le vrai coffre s'ouvre quand
+/// même chez tous ceux qui le voient (BlockEvent), et se referme avec l'écran. Un menu peut
+/// aussi désigner lui-même le coffre à animer.
+#[test]
+fn a_plugin_menu_opened_from_a_chest_animates_its_lid() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-menu-couvercle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "kits",
+        r#"
+local menu = server.inventory("Kits", 27)
+menu:setItem(1, "minecraft:diamond", 1)
+local Kits = {}
+function Kits:onInventoryOpen(event)
+  event:cancel()
+  menu:open(event:getPlayer())
+end
+server.registerEvents(Kits)
+server.command("kit", "ouvre", function(args, joueur)
+  menu:open(joueur, { 3, -59, 1 })
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le coffre en 1 -59 1 (relevé avec le vrai jeu, voir plus haut)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/setblock 3 -59 1 trapped_chest");
+    steve.wait_for(21);
+
+    // Steve clique le coffre : le menu du plugin s'ouvre, et Alex voit le couvercle s'ouvrir
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0], "le menu s'ouvre");
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 2],
+        "couvercle ouvert"
+    );
+    // Il ferme l'écran : le couvercle se referme
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 0],
+        "couvercle refermé"
+    );
+
+    // Menu ouvert par une commande, sur le coffre piégé désigné par le plugin
+    command(&mut steve, "/kit");
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0]);
+    assert_eq!(
+        alex.wait_for(26),
+        vec![6, 0x75, 2, 2, 2],
+        "coffre désigné ouvert"
+    );
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(alex.wait_for(26), vec![6, 0x75, 2, 2, 0]);
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le jeu n'annonce être prêt (SetLocalPlayerInitialized) qu'après son écran de chargement,
+/// parfois plusieurs secondes après le signal « apparu » : les PNJ et les créatures autour de
+/// lui partent dès ce signal, sans attendre cette annonce.
+#[test]
+fn npcs_and_creatures_show_before_the_game_says_it_is_ready() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-avant-pret-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "decor",
+        r#"
+server.entities.create("e2e:statue", { looks = "minecraft:cow", name = "Statue", health = 20 })
+server.getScheduler():scheduleDelayedTask(function()
+  local w = server.getWorld(server.worlds.default())
+  local x, y, z = w:getSpawn()
+  local c = server.entities.spawn("e2e:statue", x + 4, y + 1, z + 4)
+  c:setStatic(true)
+  w:spawnNpc("Guide", x - 4, y + 1, z - 4)
+end, 5)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(800));
+    // Connexion jusqu'au signal « apparu », sans jamais dire « prêt » (paquet 113)
+    let mut c = Client::new(addr);
+    c.handshake();
+    c.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(c.recv_game(false).0, 0x8f);
+    c.login(2225, "Lent", false);
+    c.wait_for(6);
+    c.game(8, &[3, 0, 0], Some(0xff));
+    c.wait_for(7);
+    c.game(8, &[4, 0, 0], Some(0xff));
+    c.wait_for(11);
+    c.game(69, &[8, 16], Some(0xff));
+    loop {
+        if c.wait_for(2) == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    let (mut creature, mut npc) = (false, false);
+    let started = std::time::Instant::now();
+    while !(creature && npc) && started.elapsed() < Duration::from_secs(5) {
+        if let Some((id, body)) = c.poll_game(Duration::from_millis(100)) {
+            let t = String::from_utf8_lossy(&body);
+            creature |= id == 13 && t.contains("Statue");
+            npc |= id == 12 && t.contains("Guide");
+        }
+    }
+    assert!(
+        creature,
+        "la créature doit apparaître avant que le jeu se dise prêt"
+    );
+    assert!(npc, "le PNJ doit apparaître avant que le jeu se dise prêt");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `server.blockState` : les propriétés oui/non s'écrivent `true`/`false` ou `1`/`0`.
+#[test]
+fn block_state_accepts_true_and_false() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "etats",
+        r#"
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
+local L = {}
+function L:onPlayerJoin(event)
+  local a = server.blockState("minecraft:lantern[hanging=true]")
+  local b = server.blockState("minecraft:lantern[hanging=1]")
+  local c = server.blockState("minecraft:lantern[hanging=false]")
+  local d = server.blockState("minecraft:lantern")
+  local e = server.blockState("e2e:four[basalt:facing=2]")
+  local f = server.blockState("e2e:four")
+  event:getPlayer():sendMessage(string.format("ETATS %s %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d),
+    tostring(e ~= nil and f ~= nil and e ~= f)))
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut seen = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let t = String::from_utf8_lossy(&body).to_string();
+            if let Some(i) = t.find("ETATS ") {
+                seen = Some(t[i..].trim_end_matches('\0').to_string());
+                break;
+            }
+        }
+    }
+    let seen = seen.expect("réponse du plugin");
+    assert!(seen.starts_with("ETATS true true true"), "{}", seen);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un siège : créature immobile et invisible, joueur mis en selle. Le jeu du joueur a beau
+/// la déplacer, elle reste en place ; et `joueur:teleport(x, y, z, lacet, tangage)` tourne
+/// aussi son regard.
+#[test]
+fn a_static_invisible_creature_is_a_seat_and_teleport_turns_the_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-siege-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Siege = {}
+local attendue = false
+function Siege:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  local m = event:getMessage()
+  if m == "assis" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif m == "ou" then
+    for _, c in ipairs(server.getWorld():getEntities("minecraft:pig")) do
+      local cx, cy, cz = c:getPosition()
+      server.broadcast(string.format("cochon %.2f", cx))
+    end
+  elseif m == "tourne" then
+    j:teleport(x, y, z, 180, 10)
+  end
+end
+function Siege:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    c:setInvisible(true)
+    c:setRider("Steve")
+    local x = c:getPosition()
+    server.broadcast(string.format("siege %d %.2f", c:getId(), x))
+  end
+end
+server.registerEvents(Siege)
+"#;
+    write_plugin(&dir, "siege", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let find = |body: &[u8], text: &[u8]| {
+        body.windows(text.len())
+            .position(|w| w == text)
+            .map(|i| String::from_utf8_lossy(&body[i..]).to_string())
+    };
+    say(&mut c, "assis");
+    let mut seat: Option<(u64, f32)> = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && seat.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            if let Some(t) = find(&body, b"siege ") {
+                let mut it = t[6..].split_whitespace();
+                let rid: u64 = it.next().unwrap().parse().unwrap();
+                let x: f32 = it
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+                    .parse()
+                    .unwrap();
+                seat = Some((rid, x));
+            }
+        }
+    }
+    let (rid, x0) = seat.expect("le siège n'est pas posé");
+    std::thread::sleep(Duration::from_millis(500));
+    // Le jeu du cavalier essaie de déplacer sa monture de 3 blocs
+    for _ in 0..5 {
+        let mut body = Vec::new();
+        let mut v = rid;
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                body.push(b);
+                break;
+            }
+            body.push(b | 0x80);
+        }
+        body.push(1);
+        for f in [x0 + 3.0, 70.0f32, 0.5] {
+            body.extend_from_slice(&f.to_le_bytes());
+        }
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(18, &body, Some(0xff));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(5200));
+    say(&mut c, "ou");
+    let mut seen = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && seen.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            seen = find(&body, b"cochon ");
+        }
+    }
+    let seen = seen.expect("le plugin ne voit plus le siège");
+    let mut it = seen[7..].split_whitespace();
+    let x: f32 = it
+        .next()
+        .unwrap()
+        .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+        .parse()
+        .unwrap();
+    assert!(
+        (x - x0).abs() < 0.1,
+        "le cavalier a déplacé le siège : {x0} -> {x}"
+    );
+    say(&mut c, "tourne");
+    let mut yaw = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && yaw.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 19 {
+            let mut p = 0;
+            while body[p] & 0x80 != 0 {
+                p += 1;
+            }
+            p += 1 + 12;
+            let f = |at: usize| {
+                f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
+            };
+            yaw = Some((f(p), f(p + 4)));
+        }
+    }
+    let (pitch, yaw) = yaw.expect("pas de MovePlayer après teleport");
+    assert!(
+        (yaw - 180.0).abs() < 0.5 && (pitch - 10.0).abs() < 0.5,
+        "regard {yaw} {pitch}"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

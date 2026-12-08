@@ -39,7 +39,12 @@ fn map_data(id: i64, centre: (i32, i32), scale: u8, pixels: &[u32]) -> Vec<u8> {
     w.vari32(centre.0);
     w.vari32(64);
     w.vari32(centre.1);
-    w.bool(false); // cartes qui la contiennent : aucune
+    // Cartes qui la contiennent : au moins elle-même. Sans cette liste, le jeu ne crée pas la
+    // carte de son côté et ignore le dessin (carte vide en main et dans les cadres) ; c'est
+    // l'ancien drapeau « création » du format d'avant 1.26.40.
+    w.bool(true);
+    w.varu32(1);
+    w.vari64(id);
     w.bool(true);
     w.u8(scale);
     w.bool(false); // objets suivis : aucun
@@ -353,9 +358,14 @@ mod tests {
         // Le paquet (protocole 2225) : identifiant, dimension, verrou, position, puis les
         // parties facultatives ; 128 × 128 pixels de 4 octets à la fin
         let body = map_data(1, (0, 0), 0, &vec![0xff00_00ff; 128 * 128]);
-        assert_eq!(&body[..8], &[2, 0, 0, 0, 128, 1, 0, 0]);
-        assert_eq!(&body[8..11], &[1, 0, 0]); // échelle, puis ni objets ni décorations
-        assert_eq!(body.len(), 8 + 4 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128);
+        assert_eq!(&body[..7], &[2, 0, 0, 0, 128, 1, 0]);
+        // cartes qui la contiennent : elle-même (sans quoi le jeu ignore le dessin)
+        assert_eq!(&body[7..10], &[1, 1, 2]);
+        assert_eq!(&body[10..14], &[1, 0, 0, 0]); // échelle, puis ni objets ni décorations
+        assert_eq!(
+            body.len(),
+            7 + 3 + 2 + 2 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128
+        );
         assert_eq!(&body[body.len() - 4..], &[0, 0, 0xff, 0xff]); // rouge opaque : B, V, R, A
                                                                   // Image de plugin : rouge opaque, puis un pixel transparent
         let mut text = "ff0000".repeat(128 * 128);

@@ -619,6 +619,18 @@ enum Stage {
     Done,
 }
 
+impl Client {
+    /// Le jeu affiche le monde : il reçoit les autres joueurs, les PNJ et les créatures. Dès
+    /// le signal « apparu » (le terrain autour de lui est parti), sans attendre qu'il annonce
+    /// être prêt (SetLocalPlayerInitialized) : le vrai jeu ne l'annonce qu'après son écran
+    /// de chargement, parfois plusieurs secondes plus tard, et tout ce qui l'entoure
+    /// n'apparaissait qu'à ce moment-là.
+    fn sees_world(&self) -> bool {
+        (self.joined && self.stage == Stage::InGame)
+            || (self.stage == Stage::Spawning && self.chunks_sent && !self.spawn_pending)
+    }
+}
+
 struct Client {
     /// Photo de ses inventaires donnée aux plugins, et ce dont elle a été tirée (elle n'est
     /// refaite que s'ils ont changé)
@@ -689,6 +701,9 @@ struct Client {
     last_toggle: u64,
     /// Tick de la dernière interaction avec un bloc (porte, coffre…)
     last_interact: u64,
+    /// Le dernier bloc cliqué (clic droit) et son tick : un inventaire de plugin ouvert juste
+    /// après anime le couvercle de ce coffre
+    last_click: Option<((i32, i32, i32), u64)>,
     /// Accroupi / en course, d'après les mouvements envoyés par le jeu
     sneaking: bool,
     sprinting: bool,
@@ -3244,7 +3259,7 @@ impl Server {
                     .is_some_and(|set| set.contains(&key))
         };
         for (addr, c) in self.clients.iter_mut() {
-            if !(c.joined && c.stage == Stage::InGame) {
+            if !c.sees_world() {
                 continue;
             }
             let mut packets: Vec<(u32, Vec<u8>)> = Vec::new();
@@ -4003,7 +4018,7 @@ impl Server {
                 Action::Kick(n, _)
                 | Action::PlayerSet(n, _, _)
                 | Action::PlayerMessage(n, _)
-                | Action::PlayerTeleport(n, _, _, _)
+                | Action::PlayerTeleport(n, ..)
                 | Action::PlayerSave(n)
                 | Action::PlayerGive(n, _, _)
                 | Action::PlayerHand(n, _, _)
@@ -4630,8 +4645,13 @@ impl Server {
                         self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
                     }
                 }
-                Action::PlayerTeleport(name, x, y, z) => {
+                Action::PlayerTeleport(name, x, y, z, look) => {
                     if let Some(addr) = self.addr_of(&name) {
+                        if let (Some((yaw, pitch)), Some(c)) = (look, self.clients.get_mut(&addr)) {
+                            c.yaw = yaw;
+                            c.head_yaw = yaw;
+                            c.pitch = pitch;
+                        }
                         self.teleport(&addr, (x, y, z));
                     }
                 }
@@ -16162,6 +16182,10 @@ impl Server {
                             } else {
                                 bedrock::place_target(u.pos, u.face)
                             };
+                            let now = self.tick;
+                            if let Some(c) = self.clients.get_mut(&addr) {
+                                c.last_click = Some((u.pos, now));
+                            }
                             if !self.block_event("block_click", &addr, u.pos)
                                 || self.interact_cancelled(&addr, u.pos)
                             {
@@ -16410,6 +16434,7 @@ impl Server {
                         fall_peak: None,
                         last_toggle: 0,
                         last_interact: 0,
+                        last_click: None,
                         sneaking: false,
                         sprinting: false,
                         swimming: false,

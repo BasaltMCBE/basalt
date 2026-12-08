@@ -443,7 +443,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getFood()` | `joueur:setFood(n)` | faim, de 0 à 20 |
 | `joueur:getXpLevel()` | `joueur:setXpLevel(n)` | niveau d'expérience |
 | `joueur:getXpProgress()` | `joueur:setXpProgress(n)` | progression vers le niveau suivant, de 0 à 1 |
-| `joueur:getPosition()` → `x, y, z` | `joueur:teleport(x, y, z)` | position **des pieds** (`teleport(joueur:getPosition())` ne déplace pas) |
+| `joueur:getPosition()` → `x, y, z` | `joueur:teleport(x, y, z)`, `joueur:teleport(x, y, z, lacet, tangage)` | position **des pieds** (`teleport(joueur:getPosition())` ne déplace pas). Avec le lacet (0 sud, 90 ouest, 180 nord, -90 est) et le tangage (-90 en haut, 90 en bas, 0 par défaut), le joueur regarde aussi dans cette direction (point d'apparition tourné vers quelque chose) |
 | `joueur:getFirstPlayed()` | — | première visite (secondes, comme `server.time()`) |
 | `joueur:isOnline()` | — | `true` tant que le joueur est en jeu |
 
@@ -800,7 +800,8 @@ appelé pour tous les joueurs en mouvement.
 | `creature:teleport(x, y, z)` | déplace une créature |
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
-| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()` |
+| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis |
+| `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
@@ -812,6 +813,29 @@ appelé pour tous les joueurs en mouvement.
 
 Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que
 vous venez de faire apparaître pour lui donner des ordres ensuite.
+
+Un siège (banc, chaise) : une créature invisible et immobile sous le joueur, retirée quand il
+se lève (`PlayerDismountEvent`, bouton du jeu ou accroupi).
+
+```lua
+local Siege = {}
+function Siege:onPlayerInteract(event)
+  local b = event:getBlock()
+  if event:getAction() ~= PlayerInteractEvent.RIGHT_CLICK_BLOCK or not b:getName():find("stairs") then return end
+  local j = event:getPlayer()
+  if j:isRiding() then return end
+  -- le cochon porte son cavalier à 0,63 bloc : la place assise est à mi-hauteur de la marche
+  local c = b:getWorld():spawnEntity("minecraft:pig", b:getX() + 0.5, b:getY() - 0.1, b:getZ() + 0.5)
+  c:setStatic(true); c:setInvisible(true); c:setPersistent(false)
+  c:setRider(j)
+  event:cancel()
+end
+function Siege:onPlayerDismount(event)
+  local c = event:getEntity()
+  if c and c:isInvisible() and c:isStatic() then c:remove() end
+end
+server.registerEvents(Siege)
+```
 
 ### Parler aux autres plugins, lancer une commande
 
@@ -913,7 +937,7 @@ world:setBlocks({ x, y, z, etat, x, y, z, etat })  -- beaucoup de blocs en une f
 | `world:getBlocks(x1, y1, z1, x2, y2, z2)` | états de tout un volume (1 000 000 de blocs au plus), dans une table plate rangée par y, puis x, puis z |
 | `world:setBlock(x, y, z, bloc)` | pose un bloc |
 | `world:setBlocks(t)` | pose beaucoup de blocs : `t` = `{ x, y, z, état, x, y, z, état, … }` (1 000 000 au plus) |
-| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`) ; nil s'il n'existe pas |
+| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`, `"minecraft:lantern[hanging=true]"` : `true`/`false` valent `1`/`0` ; un bloc créé à états : `"monserveur:fourneau[basalt:facing=2]"`) ; nil s'il n'existe pas |
 | `server.blockName(état)` | nom du bloc d'un état |
 
 Un **état** est un entier qui désigne un bloc avec toutes ses propriétés (orientation d'un
@@ -1234,7 +1258,7 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
 | `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
-| `inv:open(joueur)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord |
+| `inv:open(joueur, bloc)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord. Ouvert juste après un clic du joueur sur un coffre (coffre piégé, de l'Ender, boîte de shulker, tonneau), ce coffre s'anime chez tous les joueurs proches jusqu'à la fermeture, comme s'il était vraiment ouvert. `bloc` (facultatif) désigne lui-même le coffre à animer (un bloc, ou `{ x, y, z }`) ; `false` : aucun |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |
 | `inv:onClick(function(joueur, case, objet, quantité) … end)` | appelée à chaque clic sur une case (`objet` vaut `nil` sur une case vide) |
 | `inv:onClose(function(joueur, contenu) … end)` | appelée à la fermeture ; `contenu[case]` vaut `{ name = …, count = … }` pour chaque case occupée |

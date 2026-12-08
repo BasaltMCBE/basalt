@@ -400,7 +400,8 @@ pub enum Action {
     /// Modifie une donnée d'un joueur : (pseudo, donnée, valeur)
     PlayerSet(String, String, LVal),
     PlayerMessage(String, String),
-    PlayerTeleport(String, f32, f32, f32),
+    /// Joueur, position des yeux, et regard (lacet, tangage) s'il est donné
+    PlayerTeleport(String, f32, f32, f32, Option<(f32, f32)>),
     PlayerSave(String),
     /// Effet chez un joueur : (pseudo, genre, texte, nombres). Genres : `particle` (nom ; x, y,
     /// z), `sound` (nom ; volume, hauteur, puis x, y, z s'ils sont donnés), `title` (titre et
@@ -2020,11 +2021,24 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
     } else {
         format!("minecraft:{}", name)
     };
+    // (un bloc créé par un plugin : son état d'après sa propriété, « nexus:banc[basalt:facing=2] »)
+    let custom = || {
+        let (bare, props) = full.split_once('[')?;
+        let def = crate::block::custom::find(bare)?;
+        let property = def.variants.property()?;
+        let (key, value) = props.trim_end_matches(']').split_once('=')?;
+        if key.trim() != property {
+            return None;
+        }
+        let variant: usize = value.trim().parse().ok()?;
+        (variant < def.variants.count()).then(|| def.state(variant))
+    };
     match c
         .info
         .blocks
         .as_ref()
         .and_then(|b| b.state_from_spec(&full))
+        .or_else(custom)
     {
         Some(s) => {
             (c.api.pushinteger)(l, s as i64);
@@ -2483,10 +2497,16 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
                 {
                     p.pos = (x as f32, eye, z as f32);
                 }
+                // Regard facultatif : lacet (0 sud, 90 ouest, 180 nord, -90 est) et tangage
+                let look = arg_num(c, l, 6).map(|yaw| {
+                    let pitch = arg_num(c, l, 7).unwrap_or(0.0).clamp(-90.0, 90.0);
+                    (yaw as f32, pitch as f32)
+                });
+                let look = look.filter(|(y, p)| y.is_finite() && p.is_finite());
                 c.actions
-                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
+                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32, look))
             }
-            _ => return bad_call(c, "joueur:teleport(x, y, z)"),
+            _ => return bad_call(c, "joueur:teleport(x, y, z[, lacet, tangage])"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
         "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"

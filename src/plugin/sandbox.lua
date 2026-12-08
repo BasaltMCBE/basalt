@@ -575,7 +575,8 @@ function Player:getXpProgress() return pget(self.name, "xp_progress") end
 function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
-function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- joueur:teleport(x, y, z) ; avec lacet et tangage, il regarde aussi dans cette direction
+function Player:teleport(x, y, z, yaw, pitch) pdo(self.name, "teleport", x, y, z, yaw, pitch) end
 -- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
 -- boules de feu de BedWars, recul sur mesure
 function Player:setMotion(x, y, z)
@@ -1909,10 +1910,25 @@ function Inventory:onClick(fn) self.click = fn return self end
 function Inventory:onClose(fn) self.close = fn return self end
 function Inventory:getTitle() return self.title end
 function Inventory:getSize() return self.size end
-function Inventory:open(player)
+-- `bloc` (facultatif) : le coffre dont le couvercle s'ouvre pendant que l'écran est ouvert
+-- (un bloc, ou { x, y, z }) ; `false` : aucun. Sans lui, le coffre que le joueur vient de
+-- cliquer s'anime.
+function Inventory:open(player, block)
   local name = type(player) == "table" and player.name or player
   if type(name) ~= "string" then error("inventaire:open(joueur) : joueur attendu", 2) end
-  pset(name, "menu", self.id)
+  local at = ""
+  if block == false then
+    at = "\tnone"
+  elseif block ~= nil then
+    local x = type(block) == "table" and (block.x or block[1])
+    local y = type(block) == "table" and (block.y or block[2])
+    local z = type(block) == "table" and (block.z or block[3])
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+      error("inventaire:open(joueur, bloc) : le bloc est un bloc ou { x, y, z }", 2)
+    end
+    at = "\t" .. math.floor(x) .. "\t" .. math.floor(y) .. "\t" .. math.floor(z)
+  end
+  pset(name, "menu", self.id .. at)
 end
 -- L'inventaire ne servira plus : il se ferme chez ceux qui le regardent et est oublié.
 function Inventory:destroy()
@@ -2268,6 +2284,12 @@ function Creature:setStatic(fixed)
   modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
 end
 function Creature:isStatic() return self.static == true end
+-- Créature invisible : creature:setInvisible(true). Avec setStatic(true) et setRider(joueur),
+-- elle fait un siège (le joueur s'assoit, rien ne se voit sous lui).
+function Creature:setInvisible(hidden)
+  modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
+end
+function Creature:isInvisible() return self.invisible == true end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.
