@@ -797,10 +797,10 @@ appelé pour tous les joueurs en mouvement.
 |---|---|
 | `server.lookNpc(nom, direction, inclinaison)` | tourne le regard d'un PNJ, en degrés |
 | `NpcInteractEvent` (`onNpcInteract`) | un joueur clique ou frappe un PNJ : `getPlayer()`, `getNpc()` (son nom), `getAction()` (`"interact"` ou `"attack"`) |
-| `creature:teleport(x, y, z)` | déplace une créature |
+| `creature:teleport(x, y, z, direction)` | déplace une créature ; la `direction` (lacet en degrés : 0 sud, 90 ouest, 180 nord, 270 est) est facultative et la tourne |
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
-| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis |
+| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
@@ -815,7 +815,8 @@ Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : ga
 vous venez de faire apparaître pour lui donner des ordres ensuite.
 
 Un siège (banc, chaise) : une créature invisible et immobile sous le joueur, retirée quand il
-se lève (`PlayerDismountEvent`, bouton du jeu ou accroupi).
+se lève (`PlayerDismountEvent`, bouton du jeu ou accroupi). Le joueur assis garde le corps
+tourné dans le sens de la créature : tournez-la avec `teleport` vers l'avant du siège.
 
 ```lua
 local Siege = {}
@@ -827,6 +828,7 @@ function Siege:onPlayerInteract(event)
   -- le cochon porte son cavalier à 0,63 bloc : la place assise est à mi-hauteur de la marche
   local c = b:getWorld():spawnEntity("minecraft:pig", b:getX() + 0.5, b:getY() - 0.1, b:getZ() + 0.5)
   c:setStatic(true); c:setInvisible(true); c:setPersistent(false)
+  c:teleport(b:getX() + 0.5, b:getY() - 0.1, b:getZ() + 0.5, 180) -- assis face au nord
   c:setRider(j)
   event:cancel()
 end
