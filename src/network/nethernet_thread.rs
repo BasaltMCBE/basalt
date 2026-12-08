@@ -45,8 +45,21 @@ enum Command {
     Shutdown,
 }
 
-/// Sessions en retard d'un fil : octets en attente d'envoi de celles dont le jeu ne suit plus.
-type Slow = Arc<Mutex<HashMap<SocketAddr, usize>>>;
+/// Relevé d'un fil, refait souvent : pour chaque session, ce qu'il a reçu à envoyer depuis
+/// le début et ce qui attend encore de partir vers le jeu.
+type Slow = Arc<Mutex<HashMap<SocketAddr, Queue>>>;
+
+/// File d'envoi d'une session, vue par son fil.
+#[derive(Clone, Copy, Default)]
+struct Queue {
+    /// Octets reçus à envoyer depuis le début (taille des ordres, avant compression)
+    received: u64,
+    /// Octets en attente d'envoi vers le jeu
+    outbound: usize,
+}
+
+/// Fréquence du relevé des files d'envoi.
+const QUEUES_EVERY: Duration = Duration::from_millis(50);
 
 /// File d'envoi à partir de laquelle une session est signalée en retard à la boucle du jeu.
 const SLOW_FLOOR: usize = 256 * 1024;
@@ -75,8 +88,10 @@ pub struct NetherNetHandle {
     shard_of: HashMap<SocketAddr, usize>,
     prepared: Vec<(SocketAddr, Result<String, (u16, &'static str)>)>,
     fingerprint: String,
-    /// Sessions en retard, tenues à jour par chaque fil (un tableau par fil)
+    /// Files d'envoi des sessions, relevées par chaque fil (un tableau par fil)
     slow: Vec<Slow>,
+    /// Octets confiés à chaque session depuis le début (voir `backlog`)
+    handed: HashMap<SocketAddr, u64>,
 }
 
 impl NetherNetHandle {
@@ -155,6 +170,7 @@ impl NetherNetHandle {
             prepared: Vec::new(),
             fingerprint,
             slow,
+            handed: HashMap::new(),
         }
     }
 
@@ -243,6 +259,7 @@ impl NetherNetHandle {
                 Output::Removed(key) => {
                     self.peers.remove(&key);
                     self.shard_of.remove(&key);
+                    self.handed.remove(&key);
                 }
             }
         }
@@ -259,9 +276,32 @@ impl NetherNetHandle {
         let mut all = HashMap::new();
         for late in &self.slow {
             let late = late.lock().unwrap_or_else(|e| e.into_inner());
-            all.extend(late.iter().map(|(k, v)| (*k, *v)));
+            all.extend(
+                late.iter()
+                    .filter(|(_, q)| q.outbound > SLOW_FLOOR)
+                    .map(|(k, q)| (*k, q.outbound)),
+            );
         }
         all
+    }
+
+    /// Octets qui attendent encore de partir vers ce jeu, à jour : la file de sa session au
+    /// dernier relevé de son fil (toutes les 50 ms), plus ce qui lui a été confié depuis. Le
+    /// compte ne peut qu'exagérer (ce qui est parti depuis le relevé y est encore) : de quoi
+    /// freiner un envoi avant que la file ne déborde.
+    pub fn backlog(&self, key: &SocketAddr) -> usize {
+        let Some(shard) = self.shard_of.get(key).and_then(|i| self.slow.get(*i)) else {
+            return 0;
+        };
+        let q = shard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .copied()
+            .unwrap_or_default();
+        let handed = self.handed.get(key).copied().unwrap_or(0);
+        q.outbound
+            .saturating_add(handed.saturating_sub(q.received) as usize)
     }
 
     /// Cette adresse est-elle une connexion NetherNet ?
@@ -283,13 +323,16 @@ impl NetherNetHandle {
     pub fn send(&mut self, key: &SocketAddr, message: &[u8]) {
         if let Some(c) = self.channel(key) {
             let _ = c.send(Command::Send(*key, message.to_vec()));
+            *self.handed.entry(*key).or_default() += message.len() as u64;
         }
     }
 
     /// Envoie des paquets mis en forme (`frame_packet`) en un lot, compressé ici si demandé.
     pub fn send_framed(&mut self, key: &SocketAddr, framed: Vec<u8>, compression: bool) {
         if let Some(c) = self.channel(key) {
+            let size = framed.len() as u64;
             let _ = c.send(Command::SendFramed(*key, framed, compression));
+            *self.handed.entry(*key).or_default() += size;
         }
     }
 
@@ -374,6 +417,8 @@ fn run(
 ) {
     let mut known: HashMap<SocketAddr, Option<String>> = HashMap::new();
     let mut slow_at = Instant::now();
+    // Octets reçus à envoyer par session, depuis le début (voir NetherNetHandle::backlog)
+    let mut received: HashMap<SocketAddr, u64> = HashMap::new();
     // Le tour précédent a laissé des ordres en attente
     let mut behind = false;
     let mut events = Vec::new();
@@ -397,6 +442,7 @@ fn run(
                 Ok(cmd) => {
                     busy = true;
                     taken += 1;
+                    count_sent(&mut received, &cmd);
                     if !apply(net, cmd, &outbox, &mut events, index, routes.as_ref()) {
                         return;
                     }
@@ -442,13 +488,29 @@ fn run(
             full_turns += 1;
         }
         worst_turn = worst_turn.max(turn_start.elapsed());
-        // Cinq fois par seconde : les sessions en retard, pour la boucle du jeu
-        if slow_at.elapsed() >= Duration::from_millis(200) {
+        // Vingt fois par seconde : la file d'envoi de chaque session, pour la boucle du jeu
+        // (sessions en retard) et pour freiner les gros envois (NetherNetHandle::backlog)
+        if slow_at.elapsed() >= QUEUES_EVERY {
             slow_at = Instant::now();
-            let late: HashMap<SocketAddr, usize> = net.backlogs(SLOW_FLOOR).into_iter().collect();
+            received.retain(|k, _| known.contains_key(k));
+            let mut queues: HashMap<SocketAddr, Queue> = received
+                .iter()
+                .map(|(k, r)| {
+                    (
+                        *k,
+                        Queue {
+                            received: *r,
+                            outbound: 0,
+                        },
+                    )
+                })
+                .collect();
+            for (key, outbound) in net.backlogs(0) {
+                queues.entry(key).or_default().outbound = outbound;
+            }
             let mut shared = slow.lock().unwrap_or_else(|e| e.into_inner());
-            if !(late.is_empty() && shared.is_empty()) {
-                *shared = late;
+            if !(queues.is_empty() && shared.is_empty()) {
+                *shared = queues;
             }
         }
         if report_at.elapsed() >= Duration::from_secs(5) {
@@ -476,6 +538,7 @@ fn run(
             // Rien à faire : on attend un ordre de la boucle du jeu, une milliseconde au plus
             match inbox.recv_timeout(Duration::from_millis(1)) {
                 Ok(cmd) => {
+                    count_sent(&mut received, &cmd);
                     if !apply(net, cmd, &outbox, &mut events, index, routes.as_ref()) {
                         return;
                     }
@@ -491,6 +554,17 @@ fn run(
 }
 
 /// Exécute un ordre. Faux : il faut s'arrêter.
+/// Compte un ordre d'envoi dans ce que la session a reçu (voir NetherNetHandle::backlog).
+fn count_sent(received: &mut HashMap<SocketAddr, u64>, cmd: &Command) {
+    match cmd {
+        Command::Send(key, message) => *received.entry(*key).or_default() += message.len() as u64,
+        Command::SendFramed(key, framed, _) => {
+            *received.entry(*key).or_default() += framed.len() as u64
+        }
+        _ => {}
+    }
+}
+
 fn apply(
     net: &mut NetherNet,
     cmd: Command,

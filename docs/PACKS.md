@@ -279,6 +279,9 @@ dossier `RubisPack` dans `plugins/`, et redémarrez.
 ## Limites
 
 - 256 Mo par pack.
+- Les morceaux (128 Ko) partent au rythme du joueur : au plus 4 par tick, et seulement quand
+  moins d'1 Mo attend encore de partir vers lui. Un jeu lent (téléphone, connexion faible) qui
+  demande tout le pack d'un coup le reçoit donc peu à peu, au lieu d'être déconnecté.
 - Les packs sont lus au démarrage : un pack ajouté ou changé demande de redémarrer.
 - Les packs de comportement (scripts, entités) ne sont pas gérés : la logique se fait dans
   les plugins.

@@ -373,7 +373,10 @@ fn a_player_moves_between_servers_through_the_proxy() {
             break;
         }
     }
-    assert!(armor_window, "pas de fenêtre d'armure (120) à l'arrivée sur b");
+    assert!(
+        armor_window,
+        "pas de fenêtre d'armure (120) à l'arrivée sur b"
+    );
     // L'adresse vue par « b » est celle du joueur, pas celle du proxy
     // (ici les deux sont 127.0.0.1 ; le message est vérifié pour son contenu complet)
 
@@ -490,5 +493,157 @@ fn the_proxy_whitelist_refuses_before_any_server() {
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Un gros pack de ressources, demandé d'un bloc par un jeu qui lit lentement : le proxy
+/// le relayait aussi vite que le serveur l'envoyait, sa file NetherNet dépassait 6 Mo et le
+/// joueur était coupé (« le joueur ne lit plus les données envoyées »). Le serveur envoie
+/// maintenant les morceaux au rythme du joueur, et le proxy ne lit plus la liaison d'un
+/// joueur en retard.
+#[test]
+fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-packs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("a");
+    std::fs::create_dir_all(dir.join("resource_packs")).unwrap();
+    std::fs::write(dir.join("proxy-secret.key"), SECRET).unwrap();
+    // 12 Mo qui ne se compressent pas : près de 100 morceaux de 128 Ko
+    let mut noise = vec![0u8; 12 * 1024 * 1024];
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    for b in noise.iter_mut() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *b = x as u8;
+    }
+    let manifest = r#"{"header":{"name":"Gros","uuid":"12345678-2222-4333-8444-555555555555","version":[1,0,0]}}"#;
+    std::fs::write(
+        dir.join("resource_packs").join("gros.mcpack"),
+        basalt::utils::packs::zip_store(&[
+            ("manifest.json", manifest.as_bytes()),
+            ("textures/bruit.bin", &noise),
+        ]),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("resource_packs").join("resource_packs.yml"),
+        "force_resources: true\nresource_stack:\n  - gros.mcpack\n",
+    )
+    .unwrap();
+    let stop_a = Arc::new(AtomicBool::new(false));
+    let (link_a, handle_a) = start_backend(&dir, stop_a.clone());
+
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![Backend {
+            name: "a".into(),
+            address: link_a.to_string(),
+            aliases: vec![],
+        }],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+    };
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (_console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    // (le serveur charge ses données et prépare les morceaux du pack)
+    std::thread::sleep(Duration::from_millis(3000));
+
+    let mut p = Player {
+        link: NetherLink::connect(signal, 4343).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body("Lent"));
+    let (status, _) = p.wait_for(2, "login accepté");
+    assert_eq!(status, vec![0, 0, 0, 0]);
+    p.wait_for(6, "packs");
+    // « downloading », sans liste : tous les packs
+    let mut want = vec![1u8];
+    write_varu32(&mut want, 11);
+    want.extend_from_slice(b"downloading");
+    want.push(0);
+    p.send(8, &want);
+    let (info, _) = p.wait_for(82, "annonce du pack");
+    let mut pos = 0;
+    let len = read_varu32(&info, &mut pos).unwrap() as usize;
+    let id = info[pos..pos + len].to_vec();
+    pos += len + 4;
+    let count = u32::from_le_bytes(info[pos..pos + 4].try_into().unwrap());
+    assert!(count > 90, "{} morceaux", count);
+
+    // Le jeu demande tous les morceaux d'un coup, puis traîne avant de lire
+    for index in 0..count {
+        let mut req = Vec::new();
+        write_varu32(&mut req, id.len() as u32);
+        req.extend_from_slice(&id);
+        req.extend_from_slice(&index.to_le_bytes());
+        p.send(84, &req);
+    }
+    let pause = Instant::now() + Duration::from_millis(2500);
+    while Instant::now() < pause {
+        // (la liaison reste en vie, mais le jeu lit peu)
+        std::thread::sleep(Duration::from_millis(250));
+        p.pump();
+    }
+    let mut received = vec![false; count as usize];
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while received.iter().any(|r| !r) {
+        assert!(Instant::now() < deadline, "pack incomplet");
+        let (body, seen) = p.wait_for(83, "morceau du pack");
+        assert!(
+            !seen.iter().any(|x| x.0 == 5),
+            "joueur déconnecté pendant le téléchargement"
+        );
+        let mut pos = 0;
+        let len = read_varu32(&body, &mut pos).unwrap() as usize;
+        pos += len;
+        let index = u32::from_le_bytes(body[pos..pos + 4].try_into().unwrap());
+        received[index as usize] = true;
+    }
+    assert!(
+        !p.link.is_closed(),
+        "liaison coupée pendant le téléchargement"
+    );
+
+    // Téléchargement fini : le joueur entre
+    let mut done = vec![2u8];
+    write_varu32(&mut done, 19);
+    done.extend_from_slice(b"downloadingfinished");
+    p.send(8, &done);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(11, "StartGame");
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    stop_a.store(true, Ordering::Relaxed);
+    handle_a.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
