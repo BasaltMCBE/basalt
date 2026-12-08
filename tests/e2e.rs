@@ -10282,8 +10282,9 @@ function Siege:onCreatureSpawn(event)
     attendue = false
     c:setStatic(true)
     c:setInvisible(true)
+    local x, y, z = c:getPosition()
+    c:teleport(x, y, z, 90)
     c:setRider("Steve")
-    local x = c:getPosition()
     server.broadcast(string.format("siege %d %.2f", c:getId(), x))
   end
 end
@@ -10312,9 +10313,25 @@ server.registerEvents(Siege)
     };
     say(&mut c, "assis");
     let mut seat: Option<(u64, f32)> = None;
+    // Assis sur une créature immobile : corps verrouillé dans son sens (un quart de tour de
+    // chaque côté, sans décalage), et la créature tournée vers l'ouest par teleport
+    let lock: &[u8] = &[
+        57, 0, 0, 1, 58, 3, 3, 0, 0, 0xb4, 0x42, 59, 0, 0, 1, 60, 3, 3, 0, 0, 0, 0,
+    ];
+    let (mut locked, mut turned) = (false, false);
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < until && seat.is_none() {
+    while std::time::Instant::now() < until && !(seat.is_some() && locked && turned) {
         let (id, body) = c.recv_game(true);
+        if id == 39 && body.windows(lock.len()).any(|w| w == lock) {
+            locked = true;
+        }
+        // (vu tourné dès son apparition, ou par un mouvement : 90° = 64 sur 256)
+        let west = 90f32.to_le_bytes();
+        if (id == 13 && body.windows(8).any(|w| w[..4] == west && w[4..] == west))
+            || (id == 18 && body.len() >= 3 && body[body.len() - 2..] == [64, 64])
+        {
+            turned = true;
+        }
         if id == 9 {
             if let Some(t) = find(&body, b"siege ") {
                 let mut it = t[6..].split_whitespace();
@@ -10330,6 +10347,8 @@ server.registerEvents(Siege)
         }
     }
     let (rid, x0) = seat.expect("le siège n'est pas posé");
+    assert!(locked, "le corps du joueur assis n'est pas verrouillé");
+    assert!(turned, "teleport n'a pas tourné le siège");
     std::thread::sleep(Duration::from_millis(500));
     // Le jeu du cavalier essaie de déplacer sa monture de 3 blocs
     for _ in 0..5 {

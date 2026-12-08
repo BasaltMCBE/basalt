@@ -10446,11 +10446,17 @@ impl Server {
                     .filter_map(|v| v.parse::<f32>().ok())
                     .filter(|v| v.is_finite())
                     .collect();
-                let [x, y, z] = v[..] else {
-                    return Err("teleport attend x, y, z".into());
+                let (x, y, z, yaw) = match v[..] {
+                    [x, y, z] => (x, y, z, None),
+                    [x, y, z, yaw] => (x, y, z, Some(yaw.rem_euclid(360.0))),
+                    _ => return Err("teleport attend x, y, z (et la direction)".into()),
                 };
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.pos = (x, y, z);
+                    if let Some(yaw) = yaw {
+                        m.yaw = yaw;
+                        m.sent_yaw = f32::MAX;
+                    }
                     m.vel = (0.0, 0.0, 0.0);
                     m.target = None;
                     m.path.clear();
@@ -13715,14 +13721,23 @@ impl Server {
             && c.riding
                 .map(|r| self.boats.contains_key(&r))
                 .unwrap_or(false);
+        // Sur une créature immobile (un siège posé par un plugin), même verrou mais face à
+        // la créature : le corps et les jambes du cavalier restent dans son sens, seule la
+        // tête tourne d'un quart de tour de chaque côté.
+        let seated = seat.is_some()
+            && c.riding
+                .and_then(|r| self.mobs.get(&r))
+                .map(|m| m.fixed)
+                .unwrap_or(false);
         let mut extra: Vec<(u32, bedrock::Meta)> = Vec::new();
-        if aboard || seat.is_none() {
-            let on = aboard as u8;
+        if aboard || seated || seat.is_none() {
+            let on = (aboard || seated) as u8;
+            let offset = if aboard { -90.0 } else { 0.0 };
             extra = vec![
                 (57, bedrock::Meta::Byte(on)),
                 (58, bedrock::Meta::Float(90.0 * on as f32)),
                 (59, bedrock::Meta::Byte(on)),
-                (60, bedrock::Meta::Float(-90.0 * on as f32)),
+                (60, bedrock::Meta::Float(offset * on as f32)),
             ];
         }
         let seat = seat.unwrap_or((0.0, 0.0, 0.0));
