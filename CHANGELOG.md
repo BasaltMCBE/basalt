@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs) : tomber dans l'eau pouvait faire prendre des dégâts de chute. La chute n'était arrêtée que par de l'eau pile au niveau des pieds : des laminaires, des herbes marines, une colonne de bulles ou un bloc gorgé d'eau comptaient comme un sol. Comme dans le jeu, toute eau touchée par le corps du joueur (ou traversée depuis son mouvement précédent) arrête maintenant la chute.
 - **Corrigé** (packs, proxy) : un gros pack de ressources coupait le joueur pendant le téléchargement (« le joueur ne lit plus les données envoyées »), surtout derrière le proxy ou sur un jeu lent. Le jeu demande tous les morceaux d'un coup ; le serveur les envoyait tous aussitôt et la file d'envoi dépassait 6 Mo. Les morceaux partent maintenant au rythme du joueur (4 par tick au plus, seulement sous 1 Mo en attente vers lui), et le proxy cesse de lire la liaison d'un joueur dont la file dépasse 2 Mo, ce qui freine le serveur par TCP. La limite de 6 Mo reste comme garde-fou.
 - **Corrigé** (packs) : le dossier `resource_packs/` est cherché dans le dossier du serveur (comme `ops.txt` ou `white-list.txt`) et non dans le dossier d'où il est lancé.
 - **Ajouté** (plugins) : `joueur:stopSound(nom)` coupe un son chez un joueur (la musique d'un lobby avant un transfert, par exemple) ; sans nom, tous ses sons et sa musique.
