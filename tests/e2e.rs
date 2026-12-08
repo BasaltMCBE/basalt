@@ -10105,13 +10105,15 @@ end, 5)
             npc |= id == 12 && t.contains("Guide");
         }
     }
-    assert!(creature, "la créature doit apparaître avant que le jeu se dise prêt");
+    assert!(
+        creature,
+        "la créature doit apparaître avant que le jeu se dise prêt"
+    );
     assert!(npc, "le PNJ doit apparaître avant que le jeu se dise prêt");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 
 /// `server.blockState` : les propriétés oui/non s'écrivent `true`/`false` ou `1`/`0`.
 #[test]
