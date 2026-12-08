@@ -28,6 +28,11 @@ liaison entre le proxy et les serveurs change.
 - **Anti-flood au proxy** : demandes de connexion par adresse (`protection.joins-per-ip` toutes
   les 10 s), connexions par adresse, places, 20 s pour se connecter, débit par joueur, un même
   compte une seule fois sur le réseau.
+- **Reconnexion depuis un autre appareil.** Avec `xbox-auth`, un compte Xbox vérifié qui se
+  reconnecte (même XUID) remplace son ancienne session : l'ancien appareil reçoit « Connecté
+  depuis un autre appareil. » et le joueur arrive normalement, sans attendre que l'ancienne
+  liaison tombe. Sans `xbox-auth`, la seconde connexion est refusée (« Vous êtes déjà connecté
+  au réseau. ») : sinon n'importe qui pourrait expulser un joueur en prenant son pseudo.
 - **Liste blanche du réseau** (`white-list: true`) : un joueur non inscrit est refusé au proxy,
   avant d'atteindre un serveur. Voir [plus bas](#liste-blanche-du-réseau).
 - **Plugins et limites inchangés.** Le proxy ne décode pas le jeu : tout ce que fait le joueur

@@ -334,7 +334,18 @@ pub fn build_server_assertion(
     let claims = format!("{{\"cpk\":{},\"exp\":{},\"iat\":{}}}", cpk, now + 3600, now);
     let signing = format!("{}.{}", header, b(claims.as_bytes()));
     let token = format!("{}.{}", signing, b(&sign(signing.as_bytes())));
+    build_assertion(sign, &token, domain, fingerprints)
+}
 
+/// Valeur de `a=identity` autour d'un jeton donné : signature ES384 des empreintes DTLS
+/// par `sign` (la clé inscrite dans le jeton), puis l'enveloppe.
+pub fn build_assertion(
+    sign: &dyn Fn(&[u8]) -> Vec<u8>,
+    token: &str,
+    domain: &str,
+    fingerprints: &[(String, String)],
+) -> String {
+    let b = |d: &[u8]| json::base64_encode(d, true, false);
     let jws_header = b(br#"{"alg":"ES384"}"#);
     let payload = b(canonical_fingerprints(fingerprints).as_bytes());
     let jws = format!(

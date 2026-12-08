@@ -647,3 +647,258 @@ fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
     handle_a.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// --- Reconnexion d'un compte Xbox vérifié ------------------------------------------------
+
+/// Clé RSA d'essai (module, base64url) : le « service d'autorisation » de ce test.
+const TEST_RSA_N: &str = "lVhXTnlq5b31ibrezKW0j7sSs3YZgEmfCwHAHiIAE9sH4khaxA-PLUYd2N6sy3EbIU-KKley1DskE67NeBHfZF94Rkv2HdF6xNQW-4q_XMOhMhHJh2enbuNbwNhx_6-IRs7ih7L25d3vn__Ue6KyTzTrmXQBC4GpRM9Y1Fp0wMRAPUFOUizNR7BXCpYwJvCsAdIbUo8sVs-2FU3BTF0zEYPx22o-7eeLIgS8b2UBKalf9SYcwwJMfWF3usNuTStEpBlueH_VHtS8Fpmrqa9B7Uk4-lYlT0yQWzUh9TcCin4xZXpb6W2byWddsBZXsGLl3jcSDExXvhvkXmq_q17qMw";
+
+/// Deux appareils du même compte (XUID 2535400000000042, « Nomade ») : la clé P-384 de
+/// chacun, et son jeton signé en RS256 par la clé d'essai (valable jusqu'en 2100).
+const DEVICES: [(&str, &str); 2] = [
+    (
+        "224c00438fa112dcd822febb181d8f583ca421c43581216c7bf8c65e12434fa248374c0140c17f072a8a8972d18a5a59",
+        "eyJhbGciOiJSUzI1NiIsImtpZCI6ImVzc2FpIn0.eyJpc3MiOiJodHRwczovL2Vzc2FpLmJhc2FsdCIsImF1ZCI6ImFwaTovL2F1dGgtbWluZWNyYWZ0LXNlcnZpY2VzL211bHRpcGxheWVyIiwiZXhwIjo0MTAyNDQ0ODAwLCJ4aWQiOiIyNTM1NDAwMDAwMDAwMDQyIiwieG5hbWUiOiJOb21hZGUiLCJjcGsiOiJNSFl3RUFZSEtvWkl6ajBDQVFZRks0RUVBQ0lEWWdBRWwxU0paRzVkNzRTajBvSmtzRUxGZ1hoT1k1c2svQy9YN2dUUVlXYnRPYTlMRUJnSTZNWitwbUFRdG9BUGs3em5LczFodmxRZzFDazd2NGQyNEtKcXlJUE1PYTI1SXQ5WGtDTnNETDIyTVBYS2g4enoxZDRUZjlmQmNGL2N3Z1BrIn0.NJJafxYHNnuK2SmuormT1HcdGjM3MUKLo68WpiS8KuZLIWJosGb6014INBmq4G79lvMNvwqbKGhprE8KpJQuyt0xqZQWnHb2HJPI2V-b6xFsb-LByd_7EveLWD8qPiwge7h988BAy21qjhkPNjKjoLGOf4v5WDVDRU9uhj7pweQUUgrHFSQOBVu28ccJE1hxy0w5_VVlkqJHNxvZfv47K7I6M0x2FqMI89viqO2RNUIi3gHSz9-EjdGg_kXDKCwXhPY4805NoWh85ASVKqQK6AY2gwlMJZwS09qBFO8JcL7-LHc96Z1BCgJWUIkfy1IBetBWKuq9_sHdKEFkQAtrjA",
+    ),
+    (
+        "01d326dddff78e0bc819a9eb2166e3c5f9bf6e65b13bff069d81517525733aa67ba36de9e4adfee738a1ba3e8b1e1177",
+        "eyJhbGciOiJSUzI1NiIsImtpZCI6ImVzc2FpIn0.eyJpc3MiOiJodHRwczovL2Vzc2FpLmJhc2FsdCIsImF1ZCI6ImFwaTovL2F1dGgtbWluZWNyYWZ0LXNlcnZpY2VzL211bHRpcGxheWVyIiwiZXhwIjo0MTAyNDQ0ODAwLCJ4aWQiOiIyNTM1NDAwMDAwMDAwMDQyIiwieG5hbWUiOiJOb21hZGUiLCJjcGsiOiJNSFl3RUFZSEtvWkl6ajBDQVFZRks0RUVBQ0lEWWdBRWxqUlE5Yjc1aTkxYTRuMnpYcWZicVNtUkYyVm8zdWZoSEZlNERnYkwrVmFSQS9DV3JRNzc1eGp3M3BNVlF1ME5rV2dORXYzMFNpVHNqdVduU25QeDlFVi9ocFg5Z3JpbVRIVXR6cldHU3NlMEVYYkF6U0FGSE12WnhSczBESEVVIn0.DFrK3QSI40UIMr8dfAK9yKMlMamCTMMYoVSnHJ7-BW-jAXiwcnrmqgflY4dDwp1_ecAX7QU677S1pa4qGdXZeFj4Kqvh6qf8Ui2hPnydf7HRGeRKk-GUhMl5aWdwALFb4jMJh3w0vGnNB1myhB3bGNvOL6U7EnPyAiMsloQiL7Vi2UOyuDpwUNPAyvyIbdAtdLTPmN-iwlYXj_YaLmBBzfb9yNEe4T6I1yZ5KqdcHGefTU_xbLUd3_iM53gcoQkdm8i5h-DdGOSm72ghodhl2lW0KbcENTX3k3QvTZYYk6CF49NijuGB4my7sTUpbzU3sQezssk12-qaNK6NhACgjQ",
+    ),
+];
+
+/// Plugin du lobby : annonce combien de joueurs sont en jeu à chaque arrivée.
+const PLUGIN_COUNT: &str = r#"
+local C = {}
+function C:onPlayerJoin(event)
+  event:getPlayer():sendMessage("En jeu : " .. #server.getOnlinePlayers())
+end
+server.registerEvents(C)
+"#;
+
+fn es384(key: &p384::ecdsa::SigningKey, data: &[u8]) -> Vec<u8> {
+    use p384::ecdsa::signature::Signer;
+    let sig: p384::ecdsa::Signature = key.sign(data);
+    sig.to_bytes().to_vec()
+}
+
+/// Login signé comme le vrai jeu : jeton Xbox, puis données du client signées par la clé
+/// du jeton.
+fn signed_login_body(key: &p384::ecdsa::SigningKey, token: &str) -> Vec<u8> {
+    let chain = format!(
+        r#"{{"AuthenticationType":0,"Certificate":"","Token":"{}"}}"#,
+        token
+    );
+    let header = b64(br#"{"alg":"ES384"}"#);
+    let payload = b64(r#"{"GameVersion":"1.26.60","LanguageCode":"fr_FR"}"#.as_bytes());
+    let signed = format!("{}.{}", header, payload);
+    let client = format!("{}.{}", signed, b64(&es384(key, signed.as_bytes())));
+    let mut data = Vec::new();
+    data.extend_from_slice(&(chain.len() as u32).to_le_bytes());
+    data.extend_from_slice(chain.as_bytes());
+    data.extend_from_slice(&(client.len() as u32).to_le_bytes());
+    data.extend_from_slice(client.as_bytes());
+    let mut body = 2225i32.to_be_bytes().to_vec();
+    write_varu32(&mut body, data.len() as u32);
+    body.extend_from_slice(&data);
+    body
+}
+
+/// Un appareil du compte d'essai entre par le proxy jusqu'à l'apparition sur le lobby.
+fn join_signed(signal: SocketAddr, id: u64, device: usize) -> Player {
+    let (d, token) = DEVICES[device];
+    let bytes: Vec<u8> = (0..d.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&d[i..i + 2], 16).unwrap())
+        .collect();
+    let key = p384::ecdsa::SigningKey::from_slice(&bytes).unwrap();
+    let sign = |m: &[u8]| es384(&key, m);
+    let mut p = Player {
+        link: NetherLink::connect_with_token(signal, id, &sign, token).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &signed_login_body(&key, token));
+    let (status, _) = p.wait_for(2, "login accepté");
+    assert_eq!(status, vec![0, 0, 0, 0]);
+    p.wait_for(6, "packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[4, 0, 0]);
+    p.wait_for(11, "StartGame");
+    p.send(69, &[6, 16]);
+    p.wait_spawn("apparition sur le lobby");
+    p.send(113, &[2]);
+    p
+}
+
+#[test]
+fn a_verified_player_reconnecting_replaces_the_old_session() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-re-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lobby = root.join("lobby");
+    std::fs::create_dir_all(&lobby).unwrap();
+    std::fs::write(lobby.join("proxy-secret.key"), SECRET).unwrap();
+    write_plugin(&lobby, "compte", PLUGIN_COUNT);
+    let stop_l = Arc::new(AtomicBool::new(false));
+    let (link_l, handle_l) = start_backend(&lobby, stop_l.clone());
+
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: true,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![Backend {
+            name: "lobby".into(),
+            address: link_l.to_string(),
+            aliases: vec![],
+        }],
+        default: "lobby".into(),
+        fallback: "lobby".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+    };
+    let jwks = basalt::json::parse(&format!(
+        r#"{{"keys":[{{"kty":"RSA","kid":"essai","n":"{}","e":"AQAB"}}]}}"#,
+        TEST_RSA_N
+    ))
+    .unwrap();
+    let keys = basalt::auth::KeySet::from_jwks("https://essai.basalt", &jwks).unwrap();
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (_console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start_with_keys(cfg, Some(keys)).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+
+    // Premier appareil : en jeu sur le lobby
+    let mut first = join_signed(signal, 7001, 0);
+    first.wait_text("En jeu : 1");
+
+    // Second appareil, même XUID, sans fermer le premier : il arrive sur le lobby, seul
+    let mut second = join_signed(signal, 7002, 1);
+    second.wait_text("En jeu : 1");
+
+    // Le premier a été renvoyé, avec le message du proxy
+    let (body, _) = first.wait_for(5, "déconnexion du premier appareil");
+    let text = disconnect_text(&body);
+    assert!(text.contains("autre appareil"), "{}", text);
+
+    // Côté serveur : le proxy a déjà remplacé la session, mais le lobby n'a pas encore vu
+    // l'ancienne liaison se fermer. Les deux liaisons arrivent par le proxy : l'ancienne
+    // part, la nouvelle est acceptée (et non « Un joueur porte déjà ce pseudo »).
+    let secret = basalt::proxy_link::load_or_create_secret(&secret_file).unwrap();
+    let mut old = link_login(link_l, &secret, "Double", 7101);
+    let (ids, texts) = link_wait(&mut old, 2);
+    assert!(
+        ids.contains(&2),
+        "premier login refusé : {:?} {:?}",
+        ids,
+        texts
+    );
+    let mut new = link_login(link_l, &secret, "Double", 7102);
+    let (ids, texts) = link_wait(&mut new, 2);
+    assert!(
+        ids.contains(&2) && !ids.contains(&5),
+        "second login refusé : {:?} {:?}",
+        ids,
+        texts
+    );
+    let (_, closed) = link_wait(&mut old, u32::MAX);
+    assert!(
+        closed.iter().any(|t| t == "fermée"),
+        "l'ancienne liaison reste ouverte"
+    );
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    stop_l.store(true, Ordering::Relaxed);
+    handle_l.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Liaison directe au serveur, comme le proxy : présentation, puis le lot du login.
+fn link_login(server: SocketAddr, secret: &[u8], name: &str, port: u16) -> LinkClient {
+    let hello = Hello {
+        name: name.into(),
+        xuid: "77".into(),
+        address: SocketAddr::from(([198, 51, 100, 7], port)),
+        protocol: 2225,
+        entity: (1 << 40) + port as i64,
+        transfer: false,
+        dimension: 0,
+        authenticated: true,
+    };
+    let mut link = LinkClient::connect(server, secret, &hello, Duration::from_secs(2)).unwrap();
+    let mut inner = Vec::new();
+    write_varu32(&mut inner, 1);
+    inner.extend_from_slice(&login_body(name));
+    let mut batch = vec![0xfe, 0xff];
+    write_varu32(&mut batch, inner.len() as u32);
+    batch.extend_from_slice(&inner);
+    link.send(&batch);
+    link.flush();
+    link
+}
+
+/// Lit la liaison jusqu'au paquet `id` (ou sa fermeture) ; rend les paquets vus, et les
+/// textes de déconnexion (« fermée » si la liaison s'est fermée).
+fn link_wait(link: &mut LinkClient, id: u32) -> (Vec<u32>, Vec<String>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut ids, mut texts) = (Vec::new(), Vec::new());
+    while Instant::now() < deadline {
+        let mut ev = Vec::new();
+        link.poll(&mut ev);
+        link.flush();
+        for e in ev {
+            match e {
+                LinkEvent::Batch(b) => {
+                    let b = b.strip_prefix(&[0xfe]).unwrap_or(&b);
+                    let data = match b.first() {
+                        Some(0x00) => basalt::inflate::inflate(&b[1..], 64 << 20).unwrap(),
+                        Some(0xff) => b[1..].to_vec(),
+                        _ => b.to_vec(),
+                    };
+                    let mut pos = 0;
+                    while pos < data.len() {
+                        let len = read_varu32(&data, &mut pos).unwrap() as usize;
+                        let end = pos + len;
+                        let got = read_varu32(&data, &mut pos).unwrap() & 0x3ff;
+                        if got == 5 {
+                            texts.push(disconnect_text(&data[pos..end]));
+                        }
+                        ids.push(got);
+                        pos = end;
+                    }
+                }
+                LinkEvent::Closed(_) => {
+                    texts.push("fermée".into());
+                    return (ids, texts);
+                }
+                LinkEvent::Control(_) => {}
+            }
+        }
+        if ids.contains(&id) {
+            return (ids, texts);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (ids, texts)
+}
