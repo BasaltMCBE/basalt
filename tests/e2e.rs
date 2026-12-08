@@ -9793,6 +9793,68 @@ server.registerEvents(Etiquette)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `joueur:setScoreTag` : la ligne sous le pseudo (donnée 84) est montrée aux autres à
+/// l'apparition du joueur, puis changée chez eux ; `getScoreTag` la relit dans le même appel.
+#[test]
+fn a_plugin_changes_the_score_tag_seen_by_others() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-scoretag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Score = {}
+function Score:onPlayerJoin(event)
+  event:getPlayer():setScoreTag("§c20 ♥")
+end
+function Score:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  joueur:setScoreTag("§e3 kills")
+  joueur:sendMessage("score=" .. joueur:getScoreTag())
+end
+server.registerEvents(Score)
+"#;
+    write_plugin(&dir, "score", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (donnée 84, texte : la ligne sous le pseudo)
+    let shown = |body: &[u8], text: &str| {
+        let mut want = vec![84u8, 4, 4, text.len() as u8];
+        want.extend_from_slice(text.as_bytes());
+        has(body, &want)
+    };
+    let mut first = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !first {
+        let (id, body) = steve.recv_game(true);
+        first |= id == 39 && shown(&body, "§c20 ♥");
+        alex.recv_game(true);
+    }
+    assert!(first, "Steve ne voit pas la ligne sous le pseudo d'Alex");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let (mut changed, mut read) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(changed && read) {
+        let (id, body) = steve.recv_game(true);
+        changed |= id == 39 && shown(&body, "§e3 kills");
+        let (id, body) = alex.recv_game(true);
+        read |= id == 9 && has(&body, "score=§e3 kills".as_bytes());
+    }
+    assert!(changed, "le changement de ligne n'arrive pas chez Steve");
+    assert!(read, "joueur:getScoreTag ne relit pas la nouvelle ligne");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un lobby : le plugin coupe la musique d'un joueur (un son nommé, puis tout) et le fige sur
 /// place sans effet, puis le libère.
 #[test]
