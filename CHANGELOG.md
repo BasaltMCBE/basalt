@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `creature:setInvisible(true)` (et `isInvisible()`) : le jeu ne dessine plus la créature, son cavalier reste visible.
+- **Modifié** (plugins) : un joueur mis en selle par `setRider` sur une créature immobile (`setStatic(true)`) ne la dirige plus : il y reste assis. Avec `setInvisible(true)`, cela fait un siège (banc, chaise ; exemple dans docs/PLUGINS.md).
+- **Ajouté** (plugins) : `joueur:teleport(x, y, z, lacet, tangage)` tourne aussi le regard du joueur (point d'apparition face à quelque chose).
 - **Corrigé** (plugins) : un coffre dont l'écran est remplacé par un menu de plugin (`server.inventory`) ne s'animait pas. Un menu ouvert juste après un clic sur un coffre (piégé, de l'Ender, boîte de shulker, tonneau) ouvre maintenant ce coffre chez tous les joueurs proches, avec son bruit, et le referme avec l'écran. `inv:open(joueur, bloc)` peut désigner le coffre à animer (`false` : aucun).
 - **Corrigé** (plugins) : la cape posée par `joueur:setCape` ne se voyait pas sur un skin classique. Elle est maintenant annoncée « cape sur skin classique », comme le fait le jeu.
 - **Corrigé** (plugins) : `server.blockState("minecraft:lantern[hanging=true]")` rendait nil : les propriétés oui/non du jeu sont des octets, et seul `hanging=1` était reconnu. `true` et `false` valent maintenant `1` et `0`. Il donne aussi les états d'un bloc créé par un plugin : `monserveur:fourneau[basalt:facing=2]` (0 nord, 1 est, 2 sud, 3 ouest), `[basalt:axis=…]`, `[basalt:stage=…]`.

@@ -575,7 +575,8 @@ function Player:getXpProgress() return pget(self.name, "xp_progress") end
 function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
-function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- joueur:teleport(x, y, z) ; avec lacet et tangage, il regarde aussi dans cette direction
+function Player:teleport(x, y, z, yaw, pitch) pdo(self.name, "teleport", x, y, z, yaw, pitch) end
 -- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
 -- boules de feu de BedWars, recul sur mesure
 function Player:setMotion(x, y, z)
@@ -2283,6 +2284,12 @@ function Creature:setStatic(fixed)
   modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
 end
 function Creature:isStatic() return self.static == true end
+-- Créature invisible : creature:setInvisible(true). Avec setStatic(true) et setRider(joueur),
+-- elle fait un siège (le joueur s'assoit, rien ne se voit sous lui).
+function Creature:setInvisible(hidden)
+  modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
+end
+function Creature:isInvisible() return self.invisible == true end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.
