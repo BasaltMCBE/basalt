@@ -115,7 +115,7 @@ impl Server {
         self.clients
             .get(addr)
             .and_then(|c| c.name.as_deref().map(|n| (n, c.mode)))
-            .map(|(n, mode)| mode == GameMode::Creative && self.ops.is_op(n))
+            .map(|(n, mode)| mode == GameMode::Creative && self.is_op(n))
             .unwrap_or(false)
     }
 
@@ -521,7 +521,7 @@ impl Server {
             let ops: Vec<SocketAddr> = self
                 .clients
                 .iter()
-                .filter(|(_, c)| c.joined && c.name.as_deref().is_some_and(|n| self.ops.is_op(n)))
+                .filter(|(_, c)| c.joined && c.name.as_deref().is_some_and(|n| self.is_op(n)))
                 .map(|(a, _)| *a)
                 .collect();
             for a in ops {
