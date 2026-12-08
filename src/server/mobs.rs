@@ -10440,6 +10440,34 @@ impl Server {
                     );
                 }
             }
+            // Animation du pack de ressources jouée par le jeu de ceux qui la voient :
+            // « animation \t état suivant \t arrêt \t contrôleur \t fondu »
+            "animate" => {
+                let mut parts = value.split('\t');
+                let animation = parts.next().unwrap_or("").trim();
+                if animation.is_empty() {
+                    return Err("playAnimation attend le nom d'une animation".into());
+                }
+                let next_state = parts.next().unwrap_or("");
+                let stop = parts.next().unwrap_or("");
+                let controller = parts.next().unwrap_or("");
+                let blend = parts
+                    .next()
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(0.0);
+                if self.mobs.contains_key(&id) {
+                    let packet = bedrock::animate_entity(
+                        &[id],
+                        animation,
+                        next_state,
+                        stop,
+                        controller,
+                        blend,
+                    );
+                    self.send_to_viewers(id, bedrock::ID_ANIMATE_ENTITY, &packet);
+                }
+            }
             // Orientation (degrés, 0 = sud, 90 = ouest, comme les joueurs) : décor, PNJ, coffre
             "yaw" => {
                 let Some(yaw) = value.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else {

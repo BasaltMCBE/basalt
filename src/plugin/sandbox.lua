@@ -2252,6 +2252,25 @@ function Creature:setYaw(yaw)
   if type(yaw) ~= "number" then error("creature:setYaw(degrés)", 2) end
   modify("mob-act", string.format("%d", self.id), "yaw", string.format("%.3f", yaw))
 end
+-- Animation : creature:playAnimation("animation.monserveur.gardien.frappe") fait jouer par le jeu de
+-- ceux qui la voient une animation de son pack de ressources (créature à apparence propre,
+-- ownModel, ou créature du jeu). Options :
+--   nextState  état du contrôleur d'animation où aller ensuite (par défaut : rien)
+--   stopWhen   expression molang qui arrête l'animation (par défaut : à sa fin)
+--   controller contrôleur qui la joue (par défaut : celui que le jeu réserve à ces animations)
+--   blendOut   fondu de sortie, en secondes (0 par défaut)
+-- Rien n'est enregistré : un joueur qui arrive ensuite ne voit pas l'animation en cours.
+function Creature:playAnimation(animation, options)
+  if type(animation) ~= "string" or animation == "" or (options ~= nil and type(options) ~= "table") then
+    error("creature:playAnimation(animation, { nextState, stopWhen, controller, blendOut })", 2)
+  end
+  options = options or {}
+  local function txt(v) return (tostring(v or ""):gsub("[%c]", " ")) end
+  modify("mob-act", string.format("%d", self.id), "animate", table.concat({
+    txt(animation), txt(options.nextState), txt(options.stopWhen), txt(options.controller),
+    string.format("%.3f", tonumber(options.blendOut) or 0),
+  }, "\t"))
+end
 -- Familier : la créature suit ce joueur (creature:follow(joueur)) et réapparaît près de lui si
 -- elle est distancée ; sans joueur, elle reprend sa vie. Enregistré avec la créature.
 function Creature:follow(player)

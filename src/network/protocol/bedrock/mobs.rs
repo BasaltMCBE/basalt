@@ -983,3 +983,33 @@ mod boat_tests {
         assert_eq!(w.0.len(), 700 - 63 - 4);
     }
 }
+
+/// AnimateEntity : le jeu joue sur ces entités une animation de son pack de ressources
+/// (`animation.<…>`), puis passe à l'état `next_state` ; `stop` est une expression molang qui
+/// l'arrête (vide : à la fin de l'animation). Disposition d'après la documentation du
+/// protocole et les serveurs existants (PocketMine-MP, gophertunnel), pas relevée auprès du
+/// serveur officiel.
+pub const ID_ANIMATE_ENTITY: u32 = 158;
+
+pub fn animate_entity(
+    runtime_ids: &[i64],
+    animation: &str,
+    next_state: &str,
+    stop: &str,
+    controller: &str,
+    blend_out: f32,
+) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(animation);
+    w.string(next_state);
+    w.string(stop);
+    // version de l'expression d'arrêt (MolangVersion ; 0 : la plus ancienne, comprise partout)
+    w.i32(0);
+    w.string(controller);
+    w.f32(blend_out);
+    w.varu32(runtime_ids.len() as u32);
+    for id in runtime_ids {
+        w.varu64(*id as u64);
+    }
+    w.0
+}

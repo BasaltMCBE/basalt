@@ -802,6 +802,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
 | `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
+| `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
@@ -2488,6 +2489,11 @@ l'exporte Blockbench en « Bedrock Entity » ;
   se déclarent dans le même fichier `.entity.json`, comme pour n'importe quel pack.
 - Un joueur qui a refusé le pack voit la créature invisible : rendez le pack obligatoire
   (`force_resources`, voir [PACKS.md](PACKS.md)) si elle compte pour le jeu.
+- Une animation du pack peut aussi être jouée à la demande, depuis le plugin :
+  `creature:playAnimation("animation.monserveur.gardien.frappe")`. Déclarez-la dans le
+  `.entity.json` (`"animations": { "frappe": "animation.monserveur.gardien.frappe" }`) ; le
+  jeu la joue une fois, par-dessus les animations habituelles de la créature, puis la quitte.
+  Pratique pour un boss : l'élan avant un coup, un cri au changement de phase.
 - `docs/exemples/pack-exemple.mcpack` contient un exemple complet (le « Gardien de rubis »
   du plugin `docs/exemples/RubisPack`).
 

@@ -1066,6 +1066,13 @@ function Creature:rideOn(joueur, place) end
 ---@param yaw number
 function Creature:setYaw(yaw) end
 
+--- Fait jouer par le jeu de ceux qui voient la créature une animation de son pack de ressources
+--- (`animation.<…>`, déclarée dans le `.entity.json` de la créature ou du jeu). Rien n'est
+--- enregistré : un joueur qui arrive ensuite ne voit pas l'animation en cours.
+---@param animation string nom complet, par exemple `"animation.monserveur.gardien.frappe"`
+---@param options? { nextState?: string, stopWhen?: string, controller?: string, blendOut?: number }
+function Creature:playAnimation(animation, options) end
+
 --- `true` : créature immobile, sans IA, gravité ni recul (PNJ, coffre, décor). Elle ne bouge
 --- plus que par `teleport`. `false` lui rend sa vie.
 ---@param immobile boolean
