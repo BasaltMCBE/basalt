@@ -28,22 +28,32 @@ pub(super) fn map_centre(x: i32, z: i32, scale: u8) -> (i32, i32) {
 
 /// ClientboundMapItemData : tout le dessin d'une carte. `pixels` : RGBA ligne par ligne.
 fn map_data(id: i64, centre: (i32, i32), scale: u8, pixels: &[u32]) -> Vec<u8> {
+    // Format du protocole 2225 (1.26.60) : plus de champ de drapeaux, chaque partie
+    // facultative est précédée d'un booléen ; position en trois entiers signés ; couleurs en
+    // entiers de 4 octets gros-boutistes (B, V, R, alpha). L'ancien format faisait quitter le jeu
+    // (« invalid enum value … packetId: 67 »).
     let mut w = bedrock::W::default();
     w.vari64(id);
-    w.varu32(0x02); // le dessin
     w.u8(0); // dimension
     w.bool(false); // pas verrouillée
     w.vari32(centre.0);
-    w.varu32(64);
+    w.vari32(64);
     w.vari32(centre.1);
+    w.bool(false); // cartes qui la contiennent : aucune
+    w.bool(true);
     w.u8(scale);
-    w.vari32(SIDE);
-    w.vari32(SIDE);
-    w.vari32(0);
-    w.vari32(0);
+    w.bool(false); // objets suivis : aucun
+    w.bool(false); // décorations : aucune
+    for v in [SIDE, SIDE, 0, 0] {
+        // largeur, hauteur, décalages x et y
+        w.bool(true);
+        w.vari32(v);
+    }
+    w.bool(true);
     w.varu32(pixels.len() as u32);
     for p in pixels {
-        w.varu32(*p);
+        let (r, g, b, a) = (p & 0xff, (p >> 8) & 0xff, (p >> 16) & 0xff, (p >> 24) & 0xff);
+        w.0.extend_from_slice(&[b as u8, g as u8, r as u8, a as u8]);
     }
     w.0
 }
@@ -335,9 +345,13 @@ mod tests {
         assert_eq!(map_centre(0, 0, 1), (64, 64));
         let id = crate::item::label::with_map(0, 42);
         assert_eq!(crate::item::label::map(id), Some(42));
-        // Le paquet : identifiant, drapeau du dessin, puis 128 × 128 pixels à la fin
-        let body = map_data(1, (0, 0), 0, &vec![0; 128 * 128]);
-        assert_eq!(&body[..2], &[2, 2]);
+        // Le paquet (protocole 2225) : identifiant, dimension, verrou, position, puis les
+        // parties facultatives ; 128 × 128 pixels de 4 octets à la fin
+        let body = map_data(1, (0, 0), 0, &vec![0xff00_00ff; 128 * 128]);
+        assert_eq!(&body[..8], &[2, 0, 0, 0, 128, 1, 0, 0]);
+        assert_eq!(&body[8..11], &[1, 0, 0]); // échelle, puis ni objets ni décorations
+        assert_eq!(body.len(), 8 + 4 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128);
+        assert_eq!(&body[body.len() - 4..], &[0, 0, 0xff, 0xff]); // rouge opaque : B, V, R, A
         // Image de plugin : rouge opaque, puis un pixel transparent
         let mut text = "ff0000".repeat(128 * 128);
         text.replace_range(6..12, "------");
