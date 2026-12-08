@@ -267,7 +267,7 @@ server.registerEvents(Accueil)
                 LVal::Str("[Admin] Enzo".into())
             ),
             Action::PlayerMessage("Enzo".into(), "salut".into()),
-            Action::PlayerTeleport("Enzo".into(), 1.0, 2.0 + 1.62, 3.0),
+            Action::PlayerTeleport("Enzo".into(), 1.0, 2.0 + 1.62, 3.0, None),
             Action::PlayerSave("Enzo".into()),
             Action::Kick("Enzo".into(), "au revoir".into()),
         ]
@@ -986,7 +986,7 @@ fn beginner_examples_work() {
         a
     );
     assert!(
-        a.contains(&Action::PlayerTeleport("Lea".into(), 100.5, 65.62, 200.5)),
+        a.contains(&Action::PlayerTeleport("Lea".into(), 100.5, 65.62, 200.5, None)),
         "{:?}",
         a
     );
