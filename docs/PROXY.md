@@ -4,6 +4,10 @@
 proxy les amène sur les serveurs Basalt du réseau (lobby, mini-jeux…). Ils passent ensuite d'un
 serveur à l'autre **sans écran de chargement** : leur jeu reste connecté au proxy, seule la
 liaison entre le proxy et les serveurs change.
+Le jeu ne se reconnecte pas (ni packs ni chargement du monde) ; il montre seulement un court
+écran de dimension, refermé dès que le terrain autour du joueur est arrivé. C'est le seul moyen
+de lui faire oublier les chunks du serveur précédent : entre deux serveurs de même dimension,
+il passe un instant par une autre, vide.
 
 ```
              Internet                         réseau privé / cette machine
