@@ -1200,6 +1200,10 @@ impl Server {
             return false;
         }
         if self.world.generator().kind != crate::world::generator::Kind::Nether {
+            // (règle respawnBlocksExplode coupée : elle ne fait rien hors du Nether)
+            if !self.rule_on("respawnBlocksExplode") {
+                return false;
+            }
             let air = self.world.air;
             self.change_block(pos, air);
             self.explode(

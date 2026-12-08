@@ -539,6 +539,10 @@ impl Server {
 
     /// Ce que rend un bloc qui se casse tout seul (comme cassé à la main).
     pub(super) fn natural_drops(&self, state: u32) -> Vec<(i16, u8)> {
+        // (règle doTileDrops : aucun bloc ne laisse rien, quelle que soit la façon de le casser)
+        if !self.cfg.vanilla.block_drops {
+            return Vec::new();
+        }
         if let (Some(d), Some(blocks), 2) = (&self.data, &self.blocks, self.items_level) {
             if let Some((name, block)) = d
                 .block_name(state)
@@ -685,12 +689,18 @@ impl Server {
                 }
             }
         }
+        // Règle randomTickSpeed : 1 dans le jeu (la cadence habituelle), 0 les arrête (au-delà
+        // de 64 fois, la cadence ne monte plus : le serveur ne suivrait pas)
+        let ticks = RANDOM_TICKS * self.rule_number("randomTickSpeed").clamp(0, 64) as u32;
+        if ticks == 0 {
+            return;
+        }
         for ((cx, cz), py) in chunks {
             // (chunk pas encore là : rien n'y pousse, plutôt que de le générer sur place)
             if !self.world.is_ready(cx, cz) {
                 continue;
             }
-            for _ in 0..RANDOM_TICKS {
+            for _ in 0..ticks {
                 let x = cx * 16 + self.mob_rng.below(16) as i32;
                 let z = cz * 16 + self.mob_rng.below(16) as i32;
                 let y = py - 24 + self.mob_rng.below(48) as i32;

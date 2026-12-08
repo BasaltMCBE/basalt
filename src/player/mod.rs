@@ -53,6 +53,8 @@ pub struct Player {
     pub effects: Vec<i32>,
     /// Case de la barre d'objets qu'il avait en main (0 à 8)
     pub selected: u8,
+    /// Recettes débloquées dans son livre de recettes (règle recipesUnlock), triées
+    pub recipes: Vec<String>,
 }
 extends!(Player, human, Human);
 
@@ -106,6 +108,7 @@ impl Player {
             labels: Vec::new(),
             effects: Vec::new(),
             selected: 0,
+            recipes: Vec::new(),
         }
     }
 
@@ -176,6 +179,17 @@ impl Player {
         p.selected = int(&["SelectedInventorySlot"]).unwrap_or(0).clamp(0, 8) as u8;
         if let Some(Tag::IntArray(list)) = doc.get("BasaltEffects") {
             p.effects = list.iter().copied().take(96).collect();
+        }
+        if let Some(list) = doc.get("BasaltRecipes").and_then(|t| t.as_list()) {
+            p.recipes = list
+                .iter()
+                .filter_map(|t| t.as_str())
+                .filter(|r| r.len() <= 128)
+                .take(20_000)
+                .map(|r| r.to_string())
+                .collect();
+            p.recipes.sort();
+            p.recipes.dedup();
         }
         // PocketMine note les dates en millisecondes
         let date = |ms: &str, secs: &str| {
@@ -477,6 +491,10 @@ impl Player {
             ("XpTotal", Tag::Int(0)),
             ("XpSeed", Tag::Int(0)),
             ("BasaltEffects", Tag::IntArray(self.effects.clone())),
+            (
+                "BasaltRecipes",
+                Tag::List(8, self.recipes.iter().map(|r| Tag::string(r)).collect()),
+            ),
             ("SelectedInventorySlot", Tag::Int(self.selected as i32)),
             ("firstPlayed", Tag::Long(self.first_played as i64 * 1000)),
             ("lastPlayed", Tag::Long(self.last_played as i64 * 1000)),
@@ -618,6 +636,8 @@ mod tests {
             "§bLame".into(),
             vec!["Forgée à l'enclume".into(), "ligne 2".into()],
         ));
+        // Son livre de recettes
+        p.recipes = vec!["minecraft:barrel".into(), "minecraft:oak_planks".into()];
         p.save(&dir).unwrap();
         assert_eq!(PlayerData::load(&dir, "Enzo").unwrap(), Some(p.clone()));
         // Le pseudo ne permet pas de sortir du dossier

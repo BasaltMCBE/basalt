@@ -86,7 +86,7 @@ pub const MOVED: [(&str, &str); 6] = [
     ),
     (
         "mob-griefing",
-        "Les créatures et les explosions abîment le monde.",
+        "Les créatures (creepers, endermen…) abîment le monde ; la TNT creuse toujours (règle tntExplodes).",
     ),
     (
         "fire-spreads",

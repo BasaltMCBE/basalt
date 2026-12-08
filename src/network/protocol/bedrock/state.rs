@@ -330,11 +330,26 @@ pub const EXTRA_IDS: [u32; 28] = [
     ID_UPDATE_ADVENTURE_SETTINGS,
 ];
 
-/// Réglages d'aventure (combat entre joueurs, monde modifiable).
-pub fn update_adventure_settings() -> Vec<u8> {
-    // pas de dégâts joueur contre joueur désactivés, créatures et joueurs peuvent se battre,
-    // monde modifiable, noms affichés, compétences automatiques
-    vec![0, 0, 0, 1, 1]
+/// Réglages d'aventure : créatures attaquables, joueurs attaquables (règle pvp), monde
+/// modifiable, noms affichés, saut automatique.
+pub fn update_adventure_settings(pvp: bool) -> Vec<u8> {
+    vec![0, !pvp as u8, 0, 1, 1]
+}
+
+/// UnlockedRecipes : recettes débloquées au départ (1), nouvellement (2, avec la notification
+/// du jeu), retirées (3).
+pub const ID_UNLOCKED_RECIPES: u32 = 199;
+pub const RECIPES_INITIALLY_UNLOCKED: u32 = 1;
+pub const RECIPES_NEWLY_UNLOCKED: u32 = 2;
+
+pub fn unlocked_recipes(kind: u32, recipes: &[String]) -> Vec<u8> {
+    let mut w = W::default();
+    w.u32(kind);
+    w.varu32(recipes.len() as u32);
+    for r in recipes {
+        w.string(r);
+    }
+    w.0
 }
 
 /// Liste de biomes réduite au seul biome utilisé par le terrain plat : les plaines (n° 1).

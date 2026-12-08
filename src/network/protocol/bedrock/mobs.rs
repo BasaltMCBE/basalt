@@ -308,6 +308,8 @@ pub const FLAG_CAN_POWER_JUMP: i64 = 1 << 45;
 pub const FLAG_RIDING: i64 = 1 << 2;
 /// Immobile (« no AI ») : le jeu ne la fait pas bouger de lui-même
 pub const FLAG_NO_AI: i64 = 1 << 16;
+/// Invisible (le jeu ne dessine pas la créature ; son cavalier reste visible)
+pub const FLAG_INVISIBLE: i64 = 1 << 5;
 /// Subit la gravité (le jeu la fait tomber de son côté)
 pub const FLAG_GRAVITY: i64 = 1 << 49;
 /// Donnée 100 : texte du bouton d'interaction (mobile, manette) ; le jeu envoie alors un

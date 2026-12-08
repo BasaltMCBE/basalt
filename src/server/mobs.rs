@@ -2604,8 +2604,11 @@ pub(super) struct Mob {
     /// Joueur qu'un plugin lui fait suivre (familier)
     leader: Option<String>,
     /// Créature immobile d'un plugin (`creature:setStatic(true)`) : ni IA, ni gravité, ni
-    /// recul ; elle reste où le plugin la met (PNJ, coffre, décor)
+    /// recul ; elle reste où le plugin la met (PNJ, coffre, décor). Montée, elle ne suit pas
+    /// son cavalier : il y est assis (siège)
     fixed: bool,
+    /// Invisible pour les joueurs (`creature:setInvisible(true)`) : son cavalier, lui, se voit
+    hidden: bool,
     /// Texte du bouton d'interaction montré par le jeu quand on la vise (mobile, manette) ;
     /// vide : pas de bouton
     interact: String,
@@ -2751,8 +2754,12 @@ impl Mob {
         if self.fixed {
             f = (f | bedrock::FLAG_NO_AI) & !bedrock::FLAG_GRAVITY;
         }
-        // Montée par la volonté d'un plugin : dirigée par son cavalier, sellée ou non
-        if self.plugin_ridden {
+        if self.hidden {
+            f |= bedrock::FLAG_INVISIBLE;
+        }
+        // Montée par la volonté d'un plugin : dirigée par son cavalier, sellée ou non (immobile,
+        // c'est un siège : le cavalier ne la dirige pas)
+        if self.plugin_ridden && !self.fixed {
             f |= bedrock::FLAG_WASD_CONTROLLED;
         }
         if self.saddled {
@@ -2818,6 +2825,7 @@ impl Mob {
     /// Dirigée par son cavalier (le jeu de celui-ci la déplace)
     fn driven_by_rider(&self) -> bool {
         self.rider.is_some()
+            && !self.fixed
             && (self.plugin_ridden || (self.tamed && self.saddled && self.species.steerable()))
     }
     /// Slime : sa taille (1, 2 ou 4).
@@ -3039,6 +3047,7 @@ pub(super) struct MobRecord {
     pub leader: Option<String>,
     /// Immobile (voir `Mob::fixed`) et texte de son bouton d'interaction
     pub fixed: bool,
+    pub hidden: bool,
     pub interact: String,
     pub sitting: bool,
     /// Villageois : là où il vit
@@ -3113,6 +3122,7 @@ impl MobRecord {
             ),
             ("sitting".into(), Json::Bool(self.sitting)),
             ("static".into(), Json::Bool(self.fixed)),
+            ("invisible".into(), Json::Bool(self.hidden)),
             ("interact".into(), Json::Str(self.interact.clone())),
             (
                 "home".into(),
@@ -3241,6 +3251,10 @@ impl MobRecord {
                 .filter(|o| !o.is_empty() && o.len() <= 32)
                 .map(|o| o.to_string()),
             fixed: v.get("static").and_then(|s| s.as_bool()).unwrap_or(false),
+            hidden: v
+                .get("invisible")
+                .and_then(|s| s.as_bool())
+                .unwrap_or(false),
             interact: v
                 .get("interact")
                 .and_then(|o| o.as_str())
@@ -3353,6 +3367,7 @@ impl Mob {
             owner: self.owner.clone(),
             leader: self.leader.clone(),
             fixed: self.fixed,
+            hidden: self.hidden,
             interact: self.interact.clone(),
             sitting: self.sitting,
             home: self.home,
@@ -5162,6 +5177,7 @@ impl Server {
             following: false,
             leader: None,
             fixed: false,
+            hidden: false,
             interact: String::new(),
             plugin_ridden: false,
             perched: None,
@@ -7544,8 +7560,9 @@ impl Server {
         }
         // Phantoms : la nuit, ils viennent chercher les joueurs restés trois jours sans dormir
         // (les phantoms : à la surface seulement)
+        // (règle doInsomnia : sans elle, les nuits blanches ne coûtent rien)
         let surface = !self.other_dimension();
-        if night && self.monsters_spawn() && surface {
+        if night && self.monsters_spawn() && surface && self.rule_on("doInsomnia") {
             let now = self.world_time();
             let sleepless: Vec<(f32, f32, f32)> = self
                 .clients
@@ -10161,6 +10178,7 @@ impl Server {
             ("maxHealth".into(), n(m.max_health)),
             ("name".into(), Json::Str(m.label.clone())),
             ("static".into(), Json::Bool(m.fixed)),
+            ("invisible".into(), Json::Bool(m.hidden)),
             ("interact".into(), Json::Str(m.interact.clone())),
             ("baby".into(), Json::Bool(m.baby())),
             ("world".into(), Json::Str(self.realm.clone())),
@@ -10548,6 +10566,18 @@ impl Server {
                     m.attack = None;
                     m.path.clear();
                     m.on_ground = !fixed && m.on_ground;
+                }
+                self.mob_changed(id);
+                self.mobs_dirty = true;
+            }
+            // Invisible (« 1 ») ou visible (« 0 »)
+            "invisible" => {
+                let hidden = value == "1";
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.hidden == hidden {
+                        return Ok(());
+                    }
+                    m.hidden = hidden;
                 }
                 self.mob_changed(id);
                 self.mobs_dirty = true;
@@ -11050,8 +11080,8 @@ impl Server {
             {
                 self.mob_loot(id);
             }
-            // Tuée par un joueur : un peu d'expérience (rien pour un petit)
-            if let Attacker::Player(a) = by {
+            // Tuée par un joueur : un peu d'expérience (rien pour un petit ; règle doMobLoot)
+            if let (Attacker::Player(a), true) = (by, self.cfg.vanilla.mob_drops) {
                 if !self.mobs.get(&id).map(|m| m.baby()).unwrap_or(true) {
                     // (celle de sa fiche pour une créature créée par un plugin)
                     let (lo, hi) = self
@@ -14503,6 +14533,7 @@ impl Server {
             m.owner = r.owner;
             m.leader = r.leader;
             m.fixed = r.fixed;
+            m.hidden = r.hidden;
             m.interact = r.interact;
             m.sitting = r.sitting;
             if r.home.is_some() {
@@ -15437,6 +15468,7 @@ mod tests {
             owner: None,
             leader: Some("Alex".into()),
             fixed: true,
+            hidden: true,
             interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),

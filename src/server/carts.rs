@@ -639,7 +639,8 @@ impl Server {
         for s in k.items.iter().filter(|s| !s.is_empty()) {
             self.drop_stack(at, (0.0, 0.2, 0.0), *s, 10);
         }
-        if drop {
+        // (règle doEntityDrops : l'objet lui-même)
+        if drop && self.rule_on("doEntityDrops") {
             if let Some(item) = self.item_id(k.kind.item()) {
                 self.drop_stack(
                     at,
