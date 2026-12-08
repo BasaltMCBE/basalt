@@ -9793,6 +9793,68 @@ server.registerEvents(Etiquette)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `joueur:setScoreTag` : la ligne sous le pseudo (donnée 84) est montrée aux autres à
+/// l'apparition du joueur, puis changée chez eux ; `getScoreTag` la relit dans le même appel.
+#[test]
+fn a_plugin_changes_the_score_tag_seen_by_others() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-scoretag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Score = {}
+function Score:onPlayerJoin(event)
+  event:getPlayer():setScoreTag("§c20 ♥")
+end
+function Score:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  joueur:setScoreTag("§e3 kills")
+  joueur:sendMessage("score=" .. joueur:getScoreTag())
+end
+server.registerEvents(Score)
+"#;
+    write_plugin(&dir, "score", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (donnée 84, texte : la ligne sous le pseudo)
+    let shown = |body: &[u8], text: &str| {
+        let mut want = vec![84u8, 4, 4, text.len() as u8];
+        want.extend_from_slice(text.as_bytes());
+        has(body, &want)
+    };
+    let mut first = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !first {
+        let (id, body) = steve.recv_game(true);
+        first |= id == 39 && shown(&body, "§c20 ♥");
+        alex.recv_game(true);
+    }
+    assert!(first, "Steve ne voit pas la ligne sous le pseudo d'Alex");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let (mut changed, mut read) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(changed && read) {
+        let (id, body) = steve.recv_game(true);
+        changed |= id == 39 && shown(&body, "§e3 kills");
+        let (id, body) = alex.recv_game(true);
+        read |= id == 9 && has(&body, "score=§e3 kills".as_bytes());
+    }
+    assert!(changed, "le changement de ligne n'arrive pas chez Steve");
+    assert!(read, "joueur:getScoreTag ne relit pas la nouvelle ligne");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un lobby : le plugin coupe la musique d'un joueur (un son nommé, puis tout) et le fige sur
 /// place sans effet, puis le libère.
 #[test]
@@ -9871,6 +9933,119 @@ end)
     }
     assert!(said, "isImmobile ne voit pas l'immobilisation");
     assert!(freed, "le joueur n'est pas libéré");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tomber dans l'eau (ou des plantes aquatiques, une colonne de bulles) ne fait pas mal, même
+/// de haut ; la même chute sur la pierre, si.
+#[test]
+fn falling_into_water_does_not_hurt() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-plouf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "plouf",
+        r#"
+local Plouf = {}
+function Plouf:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Plouf)
+local ox, oy, oz
+server.command("saut", "prépare une chute", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  if not ox then
+    local x, y, z = joueur:getPosition()
+    ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  end
+  local fill = "minecraft:" .. args[1]
+  for x = ox - 1, ox + 1 do
+    for z = oz - 1, oz + 1 do
+      for y = oy - 3, oy - 1 do w:setBlock(x, y, z, fill) end
+    end
+  end
+  joueur:teleport(ox + 0.5, oy + 20, oz + 0.5)
+  joueur:sendMessage("pret " .. args[1] .. " " .. ox .. " " .. oy .. " " .. oz)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    // L'eau, les laminaires et herbes marines (dans l'eau), une colonne de bulles : rien ;
+    // la pierre : des dégâts
+    for (fill, hurts) in [
+        ("water", false),
+        ("kelp", false),
+        ("seagrass", false),
+        ("bubble_column", false),
+        ("stone", true),
+    ] {
+        command(&mut steve, &format!("/saut {}", fill));
+        let seen = listen(&mut steve, Duration::from_millis(1500));
+        let line = seen
+            .lines()
+            .find_map(|l| l.find("pret ").map(|i| l[i..].to_string()))
+            .unwrap_or_else(|| panic!("{}", seen));
+        let n: Vec<f32> = line
+            .split_whitespace()
+            .skip(2)
+            .map(|v| {
+                v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        let (x, top, z) = (n[0] + 0.5, n[1], n[2] + 0.5);
+        // Chute libre comme dans le jeu (pieds), freinée dans l'eau, jusqu'au fond ou au sol
+        let floor = if hurts { top } else { top - 3.0 };
+        let (mut feet, mut v) = (top + 20.0, 0.0f32);
+        while feet > floor {
+            v = if feet < top {
+                v * 0.8 - 0.02
+            } else {
+                (v - 0.08) * 0.98
+            };
+            feet = (feet + v).max(floor);
+            steve.move_to(x, feet + 1.62, z);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = listen(&mut steve, Duration::from_millis(1000));
+        assert_eq!(
+            seen.contains("degat FALL"),
+            hurts,
+            "chute dans {} : {}",
+            fill,
+            seen
+        );
+    }
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

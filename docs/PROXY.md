@@ -28,6 +28,11 @@ liaison entre le proxy et les serveurs change.
 - **Anti-flood au proxy** : demandes de connexion par adresse (`protection.joins-per-ip` toutes
   les 10 s), connexions par adresse, places, 20 s pour se connecter, débit par joueur, un même
   compte une seule fois sur le réseau.
+- **Reconnexion depuis un autre appareil.** Avec `xbox-auth`, un compte Xbox vérifié qui se
+  reconnecte (même XUID) remplace son ancienne session : l'ancien appareil reçoit « Connecté
+  depuis un autre appareil. » et le joueur arrive normalement, sans attendre que l'ancienne
+  liaison tombe. Sans `xbox-auth`, la seconde connexion est refusée (« Vous êtes déjà connecté
+  au réseau. ») : sinon n'importe qui pourrait expulser un joueur en prenant son pseudo.
 - **Liste blanche du réseau** (`white-list: true`) : un joueur non inscrit est refusé au proxy,
   avant d'atteindre un serveur. Voir [plus bas](#liste-blanche-du-réseau).
 - **Plugins et limites inchangés.** Le proxy ne décode pas le jeu : tout ce que fait le joueur
@@ -106,6 +111,8 @@ d'être déconnectés. Une exclusion (`kick`, ban) déconnecte du réseau, avec 
 | `whitelist on` \| `off` | active ou coupe la liste blanche du réseau (enregistré dans `proxy.yml`) |
 | `whitelist add <joueur>` \| `remove <joueur>` | inscrit ou retire un joueur (retiré : déconnecté du réseau) |
 | `whitelist list` \| `reload` | affiche ou relit `white-list.txt` |
+| `op <joueur>` \| `deop <joueur>` | rend un joueur opérateur sur tout le réseau, ou le lui retire |
+| `ops` \| `ops reload` | affiche ou relit `ops.txt` du proxy |
 | `reload` | relit `proxy.yml` |
 | `stop` | arrête le proxy |
 
@@ -133,6 +140,36 @@ le joueur **avant toute liaison vers un serveur** : aucun serveur du réseau ne 
 La liste blanche de chaque serveur (`white-list` dans son `server.properties`) reste utilisable
 en plus, pour réserver un seul serveur du réseau à certains joueurs : le joueur refusé revient
 alors sur le serveur qu'il quittait.
+
+## Opérateurs du réseau
+
+Pour rendre un joueur **opérateur sur tous les serveurs** du réseau d'un coup, utilisez la
+console du proxy :
+
+```
+op Pseudo
+deop Pseudo
+ops
+```
+
+La liste est enregistrée dans `ops.txt`, dans le dossier du proxy (un pseudo par ligne,
+majuscules ignorées, `#` pour un commentaire : le même format que l'`ops.txt` d'un serveur).
+Elle est relue toute seule quand le fichier change (toutes les 2 s) ; `ops reload` la relit
+aussitôt. Un autre nom de fichier se règle par `ops-file` dans `proxy.yml`.
+
+- Le proxy dit au serveur que le joueur est opérateur dans la **présentation signée** de sa
+  liaison : un serveur ne croit que son proxy, qui connaît le secret.
+- Un `op`/`deop` s'applique **tout de suite** au serveur où joue le joueur : le jeu reçoit ses
+  nouvelles capacités et la liste des commandes, et le joueur est prévenu dans le tchat. Il
+  suit le joueur quand il change de serveur.
+- Le `ops.txt` de chaque serveur **reste en place** et n'est pas modifié : un joueur est
+  opérateur sur un serveur s'il est dans l'`ops.txt` de ce serveur **ou** opérateur du réseau.
+  Un `/deop` sur un serveur ne retire donc pas le rang du réseau : passez par la console du
+  proxy. Un `/op` en jeu reste propre au serveur où il est tapé.
+- Pour les plugins, c'est un opérateur ordinaire (`joueur:isOp()`, permissions réservées aux
+  opérateurs).
+- Comme sur un serveur, un opérateur du réseau passe la liste blanche du réseau.
+- Gardez `xbox-auth: true` : sans lui, n'importe qui peut prendre le pseudo d'un opérateur.
 
 ## Serveurs à chaud
 

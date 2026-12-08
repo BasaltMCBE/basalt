@@ -543,6 +543,9 @@ function Player:getDisplayName() return pget(self.name, "display") or self.name 
 function Player:setDisplayName(text) pset(self.name, "display", tostring(text)) end
 function Player:getNameTag() return pget(self.name, "tag") or self.name end
 function Player:setNameTag(text) pset(self.name, "tag", tostring(text)) end
+-- Ligne sous le pseudo, vue par les autres (score, grade…) ; "" la retire
+function Player:getScoreTag() return pget(self.name, "score_tag") or "" end
+function Player:setScoreTag(text) pdo(self.name, "scoretag", tostring(text)) end
 function Player:getHealth() return pget(self.name, "health") end
 -- Effets : speed, slowness, haste, strength, regeneration, poison, night_vision…
 function Player:addEffect(effect, seconds, level)

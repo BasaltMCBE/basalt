@@ -80,7 +80,7 @@ impl Server {
     /// Ce joueur a-t-il cette permission ?
     pub(super) fn has_permission(&self, name: &str, node: &str) -> bool {
         permission::check(
-            self.ops.is_op(name),
+            self.is_op(name),
             &self.effective_permissions(name),
             &self.declared_permissions(),
             node,
@@ -95,7 +95,7 @@ impl Server {
         let node = command_node(def.name);
         match permission::matching(&own, &node) {
             Some(granted) => granted,
-            None => !def.op || self.ops.is_op(name),
+            None => !def.op || self.is_op(name),
         }
     }
 
@@ -285,7 +285,7 @@ impl Server {
                         format!(
                             "§2{}§f : opérateur {} ; groupes [{}] ; permissions propres [{}]",
                             who,
-                            if self.ops.is_op(&who) { "oui" } else { "non" },
+                            if self.is_op(&who) { "oui" } else { "non" },
                             groups.join(", "),
                             own.join(", ")
                         )

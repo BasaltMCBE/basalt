@@ -700,6 +700,8 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
+    score_tag: String,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -1972,6 +1974,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
@@ -1983,7 +1986,7 @@ impl Server {
                         .or(c.own_skin.as_ref())
                         .map(|s| s.takes_parts())
                         .unwrap_or(true),
-                    op: self.ops.is_op(&d.name),
+                    op: self.is_op(&d.name),
                     gamemode: c.mode.save_id(),
                     perms: self.groups.effective(&d.name, &d.permissions),
                     world: world.to_string(),
@@ -2060,7 +2063,7 @@ impl Server {
     /// Ce pseudo peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
     /// y être inscrit ou être opérateur.
     fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name) || self.ops.is_op(name)
+        !self.cfg.white_list || self.whitelist.contains(name) || self.is_op(name)
     }
 
     /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
@@ -2158,6 +2161,37 @@ impl Server {
             }
             _ => {
                 info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload")
+            }
+        }
+    }
+
+    /// Opérateur ici : inscrit dans ops.txt, ou opérateur du réseau (ops.txt du proxy, pour
+    /// un joueur arrivé par le proxy).
+    pub(crate) fn is_op(&self, name: &str) -> bool {
+        self.ops.is_op(name) || self.link.is_network_op(name)
+    }
+
+    /// Le proxy a changé le rang d'opérateur du réseau d'un joueur : ses capacités et ses
+    /// commandes suivent tout de suite, et il est prévenu.
+    fn apply_network_ops(&mut self) {
+        for (addr, op) in self.link.take_op_changes() {
+            let Some(name) = self.clients.get(&addr).and_then(|c| c.name.clone()) else {
+                continue;
+            };
+            if op {
+                info!("{} est maintenant opérateur du réseau (proxy)", name);
+            } else {
+                info!("{} n'est plus opérateur du réseau (proxy)", name);
+            }
+            if !self.clients.get(&addr).is_some_and(|c| c.joined) {
+                continue;
+            }
+            self.send_abilities(&addr);
+            self.send_commands(&addr);
+            // (rien à dire s'il reste opérateur par l'ops.txt de ce serveur)
+            if !self.ops.is_op(&name) {
+                let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
+                self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             }
         }
     }
@@ -2654,6 +2688,14 @@ impl Server {
             return;
         }
         let footing = self.footing(input.pos);
+        // Une chute qui traverse de l'eau s'arrête là, même si l'eau est restée entre deux
+        // mouvements ou n'était qu'au niveau du corps (voir `fall_meets_water`)
+        let wet = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.fall_peak.map(|_| c.pos.1))
+            .map(|from| self.fall_meets_water(from, input.pos))
+            .unwrap_or(false);
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
         let mut landed: Option<(f32, (f32, f32, f32))> = None;
@@ -2723,6 +2765,7 @@ impl Server {
                         // (terrain pas encore là : la chute en cours reste en suspens)
                     } else if !c.mode.takes_damage()
                         || footing == Footing::Liquid
+                        || wet
                         || riding
                         || gliding
                         || (c.allow_flight && c.flying)
@@ -2978,6 +3021,8 @@ impl Server {
             name: String,
             /// Texte au-dessus de la tête (`joueur:setNameTag`) ; le pseudo par défaut
             tag: String,
+            /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
+            score: String,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3027,6 +3072,7 @@ impl Server {
                         .map(|d| d.name_tag.clone())
                         .filter(|t| !t.is_empty())
                         .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
+                    score: c.score_tag.clone(),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3110,6 +3156,7 @@ impl Server {
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
                 tag: n.name.clone(),
+                score: String::new(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3334,6 +3381,16 @@ impl Server {
                                             bedrock::set_actor_data(
                                                 o.id,
                                                 &[(4u32, bedrock::Meta::Text(o.tag.clone()))],
+                                            ),
+                                        ));
+                                    }
+                                    // (la ligne sous son pseudo, si un plugin en a mis une)
+                                    if !o.score.is_empty() {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[(84u32, bedrock::Meta::Text(o.score.clone()))],
                                             ),
                                         ));
                                     }
@@ -5011,7 +5068,7 @@ impl Server {
         else {
             return;
         };
-        let op = self.ops.is_op(&self.name_at(addr));
+        let op = self.is_op(&self.name_at(addr));
         self.send(
             addr,
             bedrock::ID_UPDATE_ABILITIES,
@@ -6614,7 +6671,7 @@ impl Server {
             }
             _ => return,
         };
-        let op = self.ops.is_op(&name);
+        let op = self.is_op(&name);
         // Les commandes du jeu d'abord, puis celles des plugins (qui ne les remplacent pas)
         let mut list: Vec<(String, String, Option<Vec<bedrock::Overload>>)> =
             VanillaCommands::all()
@@ -7358,7 +7415,7 @@ impl Server {
         };
         // Pas de caractères de contrôle. Les couleurs (§a, ou &a plus facile à taper) sont
         // réservées aux opérateurs ; chez les autres, les § sont retirés.
-        let op = self.ops.is_op(&name);
+        let op = self.is_op(&name);
         let clean: String = message
             .chars()
             .filter(|c| !c.is_control() && (op || *c != '§'))
@@ -7454,6 +7511,46 @@ impl Server {
                     | "red_mushroom"
                     | "leaf_litter"
             )
+    }
+
+    /// L'eau arrête une chute : vrai si le corps du joueur (position à hauteur des yeux)
+    /// touche de l'eau, ou en a traversé depuis sa position précédente (`from`, yeux) : eau
+    /// immobile ou courante, colonne de bulles, plantes aquatiques et blocs gorgés d'eau.
+    /// Comme dans le jeu, plonger de n'importe quelle hauteur ne fait pas mal.
+    fn fall_meets_water(&self, from: f32, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let low = (feet + 0.01).floor() as i32;
+        // (du bas des pieds au haut de la tête, et jusqu'où il était avant ce mouvement)
+        let high = (from.max(eye.1) - player_eye_height() + 1.79).floor() as i32;
+        let high = high.min(low + 12);
+        let p = &self.world.generator().blocks;
+        for (dx, dz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+            let (x, z) = ((eye.0 + dx).floor() as i32, (eye.2 + dz).floor() as i32);
+            for y in low..=high {
+                let Some(state) = self.world.get_loaded(x, y, z) else {
+                    continue;
+                };
+                if state == self.world.air {
+                    continue;
+                }
+                if state == p.water || p.aquatic.contains(&state) || self.world.is_wet(x, y, z) {
+                    return true;
+                }
+                let water = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(state))
+                    .map(|n| {
+                        let n = n.strip_prefix("minecraft:").unwrap_or(n);
+                        matches!(n, "water" | "flowing_water" | "bubble_column")
+                    })
+                    .unwrap_or(false);
+                if water {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
@@ -10734,6 +10831,29 @@ impl Server {
                 if c.immobile != on {
                     c.immobile = on;
                     self.show_using(addr);
+                }
+            }
+            // Ligne sous le pseudo (donnée 84, SCORE_TAG), vue par les autres : envoyée à ceux
+            // qui le voient déjà ; les autres la reçoivent à son apparition
+            "scoretag" => {
+                let text = crate::entity::clean_tag(text, crate::entity::NAME_TAG_MAX);
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.score_tag == text {
+                    return;
+                }
+                c.score_tag = text.clone();
+                let id = c.id;
+                let packet = bedrock::set_actor_data(id, &[(84u32, bedrock::Meta::Text(text))]);
+                let viewers: Vec<SocketAddr> = self
+                    .clients
+                    .iter()
+                    .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+                    .map(|(a, _)| *a)
+                    .collect();
+                for v in viewers {
+                    self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
                 }
             }
             "title" | "actionbar" | "cleartitle"
@@ -14622,6 +14742,30 @@ impl Server {
                 refusal = Some(text_of(&out, "kickMessage", 256).unwrap_or(refused));
             }
         }
+        // Même pseudo déjà en jeu, et les deux arrivent par le proxy : le proxy a déjà
+        // remplacé l'ancienne session (compte Xbox vérifié identique), seule la fermeture
+        // de l'ancienne liaison n'est pas encore arrivée ici. L'ancien joueur part.
+        if refusal.is_none() && self.link.has(&addr) {
+            let old = self
+                .clients
+                .iter()
+                .find(|(a, c)| {
+                    **a != addr
+                        && c.name
+                            .as_deref()
+                            .map(|n| n.eq_ignore_ascii_case(&login.name))
+                            .unwrap_or(false)
+                })
+                .map(|(a, _)| *a);
+            if let Some(old) = old.filter(|o| self.link.has(o)) {
+                info!(
+                    "{} : remplacé par sa nouvelle connexion au proxy",
+                    login.name
+                );
+                self.net_abort(&old, "remplacé par une nouvelle connexion du joueur");
+                self.client_gone(old, None);
+            }
+        }
         let names = self.players();
         if refusal.is_none() && names.len() >= self.cfg.max_players as usize {
             refusal = Some(crate::lang::tr(&lang, "login.full", &[]));
@@ -14892,7 +15036,7 @@ impl Server {
                 };
                 let confirmed = reporters >= 2
                     || self.cfg.debug
-                    || (self.cfg.xbox_auth && self.ops.is_op(&self.name_at(&addr)));
+                    || (self.cfg.xbox_auth && self.is_op(&self.name_at(&addr)));
                 if !confirmed {
                     if log {
                         warn!("{} : signalement noté ; le repli pour le paquet {} attend qu'un autre joueur le confirme.", addr, packet);
@@ -15267,7 +15411,7 @@ impl Server {
                         spawn: self.spawn,
                         features,
                         custom_blocks: &self.custom_blocks.clone(),
-                        op: self.ops.is_op(&self.name_at(&addr)),
+                        op: self.is_op(&self.name_at(&addr)),
                         experiments: &self.cfg.experiments.clone(),
                     });
                     if features.jigsaw_before_start {
@@ -16256,6 +16400,7 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        score_tag: String::new(),
                         contact_at: None,
                         in_wall: 0,
                         skin: None,
@@ -16350,114 +16495,115 @@ impl Server {
                 self.emit("connect", &[LVal::Str(addr.ip().to_string())]);
             }
             NetEvent::Packet(addr, data) => self.on_packet(addr, data),
-            NetEvent::Disconnected(addr, fault) => {
-                let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
-                self.arriving.remove(&addr);
-                self.homes.remove(&addr);
-                self.forget_forms(&addr);
-                if let Some(c) = self.clients.remove(&addr) {
-                    if c.joined {
-                        *self
-                            .leaves
-                            .entry(
-                                fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)"),
-                            )
-                            .or_insert(0) += 1;
-                    }
-                    // En selle : la monture est libérée
-                    if let Some(mob) = c.riding {
-                        self.release_mount(mob, c.id);
-                    }
-                    // Mise au point : le jeu est parti de lui-même juste après l'apparition
-                    // (écran d'erreur « Block ») : on passe à l'expérience suivante.
-                    if self.cfg.debug
-                        && !self.experiment_locked
-                        && fault.is_none()
-                        && c.protocol >= 2225
-                        && c.inputs > 0
-                        && c.inputs < 400
-                        && (c.stage == Stage::Spawning || c.stage == Stage::InGame)
-                    {
-                        warn!(
-                            "{} : le jeu s'est déconnecté après {} mouvements — expérience {} ({})",
-                            addr,
-                            c.inputs,
-                            self.experiment,
-                            experiment_name(self.experiment)
-                        );
-                        self.experiment = (self.experiment + 1) % EXPERIMENTS;
-                        warn!(
-                            "Prochaine connexion : expérience {} ({}).",
-                            self.experiment,
-                            experiment_name(self.experiment)
-                        );
-                    }
-                    // Sur un serveur public, des inconnus sondent le port sans arrêt : seuls les
-                    // joueurs identifiés sont signalés hors mise au point
-                    if !c.joined && fault.is_none() && (self.cfg.debug || c.name.is_some()) {
-                        let step = match c.stage {
-                            Stage::Handshake => "avant l'annonce de sa version",
-                            Stage::Login => "après les réglages réseau, avant le login",
-                            Stage::Authenticating => "pendant la vérification du login",
-                            Stage::Packs => "pendant l'échange des packs de ressources",
-                            Stage::Spawning => "pendant le chargement du monde",
-                            Stage::InGame => "en jeu",
-                            Stage::Done => "après un refus du serveur",
-                        };
-                        debug!(
-                            "{} ({}) : connexion terminée {}",
-                            c.name.as_deref().unwrap_or("client non identifié"),
-                            addr,
-                            step
-                        );
-                    }
-                    if let Some(reason) = fault {
-                        warn!(
-                            "{} ({}) déconnecté par sécurité : {}",
-                            c.name.as_deref().unwrap_or("client non identifié"),
-                            addr,
-                            reason
-                        );
-                    }
-                    if let (true, Some(n)) = (c.joined, &c.name) {
-                        self.store_player(&c);
-                        let shown = c
-                            .data
-                            .as_ref()
-                            .map(|d| d.display_name.clone())
-                            .unwrap_or_else(|| n.clone());
-                        info!("{} a quitté la partie", n);
-                        // (ce qu'il cachait, et le fait d'être caché, ne survivent pas à son départ)
-                        let key = n.to_lowercase();
-                        self.hidden_from.remove(&key);
-                        self.vanished.remove(&key);
-                        let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
-                        let mut message = default.clone();
-                        let reason = fault
-                            .map(|f| f.to_string())
-                            .unwrap_or_else(|| "Déconnexion".into());
-                        let out = self.fire(
-                            "PlayerQuitEvent",
-                            vec![
-                                ("player", Json::Str(n.clone())),
-                                ("quitMessage", Json::Str(message.clone())),
-                                ("quitReason", Json::Str(reason)),
-                            ],
-                        );
-                        if let Some(m) = text_of(&out, "quitMessage", 512) {
-                            message = m;
-                        }
-                        if message == default {
-                            self.broadcast_tr("player.left", std::slice::from_ref(&shown));
-                        } else if !message.is_empty() {
-                            self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
-                        }
-                    }
-                    let name = c.name.map(LVal::Str).unwrap_or(LVal::Nil);
-                    self.update_pong();
-                    self.emit("disconnect", &[LVal::Str(addr.ip().to_string()), name]);
+            NetEvent::Disconnected(addr, fault) => self.client_gone(addr, fault),
+        }
+    }
+
+    /// Départ d'un client : sauvegarde du joueur, annonce, événements des plugins.
+    fn client_gone(&mut self, addr: SocketAddr, fault: Option<&'static str>) {
+        let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
+        self.arriving.remove(&addr);
+        self.homes.remove(&addr);
+        self.forget_forms(&addr);
+        if let Some(c) = self.clients.remove(&addr) {
+            if c.joined {
+                *self
+                    .leaves
+                    .entry(fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)"))
+                    .or_insert(0) += 1;
+            }
+            // En selle : la monture est libérée
+            if let Some(mob) = c.riding {
+                self.release_mount(mob, c.id);
+            }
+            // Mise au point : le jeu est parti de lui-même juste après l'apparition
+            // (écran d'erreur « Block ») : on passe à l'expérience suivante.
+            if self.cfg.debug
+                && !self.experiment_locked
+                && fault.is_none()
+                && c.protocol >= 2225
+                && c.inputs > 0
+                && c.inputs < 400
+                && (c.stage == Stage::Spawning || c.stage == Stage::InGame)
+            {
+                warn!(
+                    "{} : le jeu s'est déconnecté après {} mouvements — expérience {} ({})",
+                    addr,
+                    c.inputs,
+                    self.experiment,
+                    experiment_name(self.experiment)
+                );
+                self.experiment = (self.experiment + 1) % EXPERIMENTS;
+                warn!(
+                    "Prochaine connexion : expérience {} ({}).",
+                    self.experiment,
+                    experiment_name(self.experiment)
+                );
+            }
+            // Sur un serveur public, des inconnus sondent le port sans arrêt : seuls les
+            // joueurs identifiés sont signalés hors mise au point
+            if !c.joined && fault.is_none() && (self.cfg.debug || c.name.is_some()) {
+                let step = match c.stage {
+                    Stage::Handshake => "avant l'annonce de sa version",
+                    Stage::Login => "après les réglages réseau, avant le login",
+                    Stage::Authenticating => "pendant la vérification du login",
+                    Stage::Packs => "pendant l'échange des packs de ressources",
+                    Stage::Spawning => "pendant le chargement du monde",
+                    Stage::InGame => "en jeu",
+                    Stage::Done => "après un refus du serveur",
+                };
+                debug!(
+                    "{} ({}) : connexion terminée {}",
+                    c.name.as_deref().unwrap_or("client non identifié"),
+                    addr,
+                    step
+                );
+            }
+            if let Some(reason) = fault {
+                warn!(
+                    "{} ({}) déconnecté par sécurité : {}",
+                    c.name.as_deref().unwrap_or("client non identifié"),
+                    addr,
+                    reason
+                );
+            }
+            if let (true, Some(n)) = (c.joined, &c.name) {
+                self.store_player(&c);
+                let shown = c
+                    .data
+                    .as_ref()
+                    .map(|d| d.display_name.clone())
+                    .unwrap_or_else(|| n.clone());
+                info!("{} a quitté la partie", n);
+                // (ce qu'il cachait, et le fait d'être caché, ne survivent pas à son départ)
+                let key = n.to_lowercase();
+                self.hidden_from.remove(&key);
+                self.vanished.remove(&key);
+                let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
+                let mut message = default.clone();
+                let reason = fault
+                    .map(|f| f.to_string())
+                    .unwrap_or_else(|| "Déconnexion".into());
+                let out = self.fire(
+                    "PlayerQuitEvent",
+                    vec![
+                        ("player", Json::Str(n.clone())),
+                        ("quitMessage", Json::Str(message.clone())),
+                        ("quitReason", Json::Str(reason)),
+                    ],
+                );
+                if let Some(m) = text_of(&out, "quitMessage", 512) {
+                    message = m;
+                }
+                if message == default {
+                    self.broadcast_tr("player.left", std::slice::from_ref(&shown));
+                } else if !message.is_empty() {
+                    self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                 }
             }
+            let name = c.name.map(LVal::Str).unwrap_or(LVal::Nil);
+            self.update_pong();
+            self.emit("disconnect", &[LVal::Str(addr.ip().to_string()), name]);
         }
     }
 
@@ -16913,7 +17059,7 @@ impl Server {
             .get(addr)
             .map(|c| c.mode)
             .unwrap_or(GameMode::Survival);
-        let op = self.ops.is_op(&self.name_at(addr));
+        let op = self.is_op(&self.name_at(addr));
         // `None` : paquet relevé auprès du serveur officiel, envoyé déjà compressé
         let list: Vec<(u32, Option<Vec<u8>>)> = vec![
             (
@@ -18247,6 +18393,7 @@ impl Server {
                         clients.contains_key(a)
                             || nether.as_ref().map(|n| n.in_use(a)).unwrap_or(false)
                     });
+                    self.apply_network_ops();
                 }
                 read
             };
