@@ -2020,11 +2020,24 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
     } else {
         format!("minecraft:{}", name)
     };
+    // (un bloc créé par un plugin : son état d'après sa propriété, « nexus:banc[basalt:facing=2] »)
+    let custom = || {
+        let (bare, props) = full.split_once('[')?;
+        let def = crate::block::custom::find(bare)?;
+        let property = def.variants.property()?;
+        let (key, value) = props.trim_end_matches(']').split_once('=')?;
+        if key.trim() != property {
+            return None;
+        }
+        let variant: usize = value.trim().parse().ok()?;
+        (variant < def.variants.count()).then(|| def.state(variant))
+    };
     match c
         .info
         .blocks
         .as_ref()
         .and_then(|b| b.state_from_spec(&full))
+        .or_else(custom)
     {
         Some(s) => {
             (c.api.pushinteger)(l, s as i64);

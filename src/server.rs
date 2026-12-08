@@ -618,6 +618,18 @@ enum Stage {
     Done,
 }
 
+impl Client {
+    /// Le jeu affiche le monde : il reçoit les autres joueurs, les PNJ et les créatures. Dès
+    /// le signal « apparu » (le terrain autour de lui est parti), sans attendre qu'il annonce
+    /// être prêt (SetLocalPlayerInitialized) : le vrai jeu ne l'annonce qu'après son écran
+    /// de chargement, parfois plusieurs secondes plus tard, et tout ce qui l'entoure
+    /// n'apparaissait qu'à ce moment-là.
+    fn sees_world(&self) -> bool {
+        (self.joined && self.stage == Stage::InGame)
+            || (self.stage == Stage::Spawning && self.chunks_sent && !self.spawn_pending)
+    }
+}
+
 struct Client {
     /// Photo de ses inventaires donnée aux plugins, et ce dont elle a été tirée (elle n'est
     /// refaite que s'ils ont changé)
@@ -3216,7 +3228,7 @@ impl Server {
                     .is_some_and(|set| set.contains(&key))
         };
         for (addr, c) in self.clients.iter_mut() {
-            if !(c.joined && c.stage == Stage::InGame) {
+            if !c.sees_world() {
                 continue;
             }
             let mut packets: Vec<(u32, Vec<u8>)> = Vec::new();
