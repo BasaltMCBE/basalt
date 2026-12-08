@@ -15456,6 +15456,7 @@ mod tests {
             owner: None,
             leader: Some("Alex".into()),
             fixed: true,
+            hidden: true,
             interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
