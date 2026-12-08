@@ -2657,6 +2657,14 @@ impl Server {
             return;
         }
         let footing = self.footing(input.pos);
+        // Une chute qui traverse de l'eau s'arrête là, même si l'eau est restée entre deux
+        // mouvements ou n'était qu'au niveau du corps (voir `fall_meets_water`)
+        let wet = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.fall_peak.map(|_| c.pos.1))
+            .map(|from| self.fall_meets_water(from, input.pos))
+            .unwrap_or(false);
         let mut fall: Option<Cause> = None;
         let mut fall_amount = 0.0;
         let mut landed: Option<(f32, (f32, f32, f32))> = None;
@@ -2726,6 +2734,7 @@ impl Server {
                         // (terrain pas encore là : la chute en cours reste en suspens)
                     } else if !c.mode.takes_damage()
                         || footing == Footing::Liquid
+                        || wet
                         || riding
                         || gliding
                         || (c.allow_flight && c.flying)
@@ -7471,6 +7480,46 @@ impl Server {
                     | "red_mushroom"
                     | "leaf_litter"
             )
+    }
+
+    /// L'eau arrête une chute : vrai si le corps du joueur (position à hauteur des yeux)
+    /// touche de l'eau, ou en a traversé depuis sa position précédente (`from`, yeux) : eau
+    /// immobile ou courante, colonne de bulles, plantes aquatiques et blocs gorgés d'eau.
+    /// Comme dans le jeu, plonger de n'importe quelle hauteur ne fait pas mal.
+    fn fall_meets_water(&self, from: f32, eye: (f32, f32, f32)) -> bool {
+        let feet = eye.1 - player_eye_height();
+        let low = (feet + 0.01).floor() as i32;
+        // (du bas des pieds au haut de la tête, et jusqu'où il était avant ce mouvement)
+        let high = (from.max(eye.1) - player_eye_height() + 1.79).floor() as i32;
+        let high = high.min(low + 12);
+        let p = &self.world.generator().blocks;
+        for (dx, dz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+            let (x, z) = ((eye.0 + dx).floor() as i32, (eye.2 + dz).floor() as i32);
+            for y in low..=high {
+                let Some(state) = self.world.get_loaded(x, y, z) else {
+                    continue;
+                };
+                if state == self.world.air {
+                    continue;
+                }
+                if state == p.water || p.aquatic.contains(&state) || self.world.is_wet(x, y, z) {
+                    return true;
+                }
+                let water = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.block_name(state))
+                    .map(|n| {
+                        let n = n.strip_prefix("minecraft:").unwrap_or(n);
+                        matches!(n, "water" | "flowing_water" | "bubble_column")
+                    })
+                    .unwrap_or(false);
+                if water {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Sous les pieds d'un joueur (position à hauteur des yeux) : sol, liquide ou vide.
