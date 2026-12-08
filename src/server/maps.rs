@@ -52,7 +52,12 @@ fn map_data(id: i64, centre: (i32, i32), scale: u8, pixels: &[u32]) -> Vec<u8> {
     w.bool(true);
     w.varu32(pixels.len() as u32);
     for p in pixels {
-        let (r, g, b, a) = (p & 0xff, (p >> 8) & 0xff, (p >> 16) & 0xff, (p >> 24) & 0xff);
+        let (r, g, b, a) = (
+            p & 0xff,
+            (p >> 8) & 0xff,
+            (p >> 16) & 0xff,
+            (p >> 24) & 0xff,
+        );
         w.0.extend_from_slice(&[b as u8, g as u8, r as u8, a as u8]);
     }
     w.0
@@ -352,7 +357,7 @@ mod tests {
         assert_eq!(&body[8..11], &[1, 0, 0]); // échelle, puis ni objets ni décorations
         assert_eq!(body.len(), 8 + 4 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128);
         assert_eq!(&body[body.len() - 4..], &[0, 0, 0xff, 0xff]); // rouge opaque : B, V, R, A
-        // Image de plugin : rouge opaque, puis un pixel transparent
+                                                                  // Image de plugin : rouge opaque, puis un pixel transparent
         let mut text = "ff0000".repeat(128 * 128);
         text.replace_range(6..12, "------");
         let px = parse_image(&text).unwrap();
