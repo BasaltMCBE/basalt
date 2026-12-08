@@ -34,3 +34,6 @@ pub const STATUS_CLIENT_OUTDATED: i32 = 1;
 pub const STATUS_SERVER_OUTDATED: i32 = 2;
 pub const STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const STATUS_PLAYER_SPAWN: i32 = 3;
+/// ServerboundLoadingScreen (0x138) : le jeu annonce le début (1) ou la fin (2) d'un écran de
+/// chargement (ServerboundLoadingScreenPacket de pmmp/BedrockProtocol).
+pub const ID_SERVERBOUND_LOADING_SCREEN: u32 = 0x138;
