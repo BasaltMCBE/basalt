@@ -397,6 +397,13 @@ pub fn run(stop: &AtomicBool, commands: &Receiver<String>) -> Result<(), String>
 
 impl Proxy {
     pub fn start(cfg: ProxyConfig) -> Result<Proxy, String> {
+        Proxy::start_with_keys(cfg, None)
+    }
+
+    /// Comme `start`, avec des clés d'authentification fournies (essais) : elles remplacent le
+    /// cache et le téléchargement des clés officielles quand `xbox-auth` est actif.
+    #[doc(hidden)]
+    pub fn start_with_keys(cfg: ProxyConfig, keys: Option<KeySet>) -> Result<Proxy, String> {
         let secret = crate::proxy_link::load_or_create_secret(Path::new(&cfg.secret_file))?;
         let signaling = Signaling::bind(&cfg.ip, cfg.port)
             .map_err(|e| format!("signalisation sur le port TCP {} : {}", cfg.port, e))?;
@@ -451,7 +458,9 @@ impl Proxy {
         };
         proxy.load_whitelist();
         proxy.load_ops();
-        if proxy.cfg.xbox_auth {
+        if let (true, Some(k)) = (proxy.cfg.xbox_auth, keys) {
+            proxy.keys = Some(Arc::new(k));
+        } else if proxy.cfg.xbox_auth {
             let cache = Path::new("auth-keys.json");
             if let Ok(k) = KeySet::load(cache) {
                 proxy.keys = Some(Arc::new(k));
@@ -1275,15 +1284,40 @@ impl Proxy {
                 &crate::lang::tr(&login.language, "login.whitelist", &[]),
             );
         }
-        // Un même compte une seule fois sur le réseau
-        let twice = self.sessions.iter().any(|(k, s)| {
-            *k != key
-                && s.stage == Stage::Linked
-                && (s.name.eq_ignore_ascii_case(&name) || (!xuid.is_empty() && s.xuid == xuid))
-        });
+        // Un même compte une seule fois sur le réseau. Compte Xbox vérifié déjà connecté (même
+        // XUID) : c'est le joueur qui revient depuis un autre appareil, ou dont l'ancienne
+        // liaison n'est pas encore tombée ; la nouvelle session remplace l'ancienne. Sans
+        // vérification (xbox-auth coupé), on refuse : sinon n'importe qui expulserait un
+        // joueur en prenant son pseudo.
+        let mut replaced = None;
+        let mut twice = false;
+        for (k, s) in &self.sessions {
+            if *k == key || s.stage != Stage::Linked || s.closing {
+                continue;
+            }
+            if authenticated && s.authenticated && !xuid.is_empty() && s.xuid == xuid {
+                replaced = Some(*k);
+            } else if s.name.eq_ignore_ascii_case(&name) || (!xuid.is_empty() && s.xuid == xuid) {
+                twice = true;
+            }
+        }
         if twice {
             info!("{} : déjà connecté au réseau, refusé", name);
             return self.disconnect(&key, "Vous êtes déjà connecté au réseau.");
+        }
+        if let Some(old) = replaced {
+            info!(
+                "{} : reconnecté depuis {}, l'ancienne session ({}) est fermée",
+                name,
+                key.ip(),
+                old.ip()
+            );
+            self.disconnect(&old, "Connecté depuis un autre appareil.");
+            if let Some(s) = self.sessions.remove(&old) {
+                if let Some(link) = s.link {
+                    link.close();
+                }
+            }
         }
         let entity = ((self.cfg.proxy_id as i64 + 1) << 40) + self.next_entity;
         self.next_entity += 1;

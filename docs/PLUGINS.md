@@ -435,6 +435,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getName()` ou `joueur.name` | — | pseudo du compte |
 | `joueur:getDisplayName()` | `joueur:setDisplayName(texte)` | nom montré dans le chat et les messages |
 | `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête, vu par les autres joueurs (pseudo par défaut). Couleurs `§` et icônes du pack permises, `\n` pour une 2e ou 3e ligne (128 caractères au plus) ; changé chez eux aussitôt |
+| `joueur:getScoreTag()` | `joueur:setScoreTag(texte)` | ligne sous le pseudo (score, vie, grade…), vue par les autres joueurs ; vide par défaut, `""` la retire. Couleurs `§` permises (128 caractères au plus) ; changée chez eux aussitôt. Non sauvegardée : à remettre à chaque connexion |
 | `joueur:getGamemode()` | `joueur:setGamemode(n)` | mode de jeu : `GameMode.SURVIVAL` (0), `CREATIVE` (1), `ADVENTURE` (2), `SPECTATOR` (3) |
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
 | | `joueur:damage(n)` | blesse le joueur comme un coup : son armure, ses effets et les écouteurs de dégâts comptent |

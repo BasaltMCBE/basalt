@@ -700,6 +700,8 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
+    score_tag: String,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -1972,6 +1974,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
@@ -3009,6 +3012,8 @@ impl Server {
             name: String,
             /// Texte au-dessus de la tête (`joueur:setNameTag`) ; le pseudo par défaut
             tag: String,
+            /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
+            score: String,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3058,6 +3063,7 @@ impl Server {
                         .map(|d| d.name_tag.clone())
                         .filter(|t| !t.is_empty())
                         .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
+                    score: c.score_tag.clone(),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3141,6 +3147,7 @@ impl Server {
                 armor: [(0, 0, 0); 4],
                 name: n.name.clone(),
                 tag: n.name.clone(),
+                score: String::new(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3365,6 +3372,16 @@ impl Server {
                                             bedrock::set_actor_data(
                                                 o.id,
                                                 &[(4u32, bedrock::Meta::Text(o.tag.clone()))],
+                                            ),
+                                        ));
+                                    }
+                                    // (la ligne sous son pseudo, si un plugin en a mis une)
+                                    if !o.score.is_empty() {
+                                        packets.push((
+                                            bedrock::ID_SET_ACTOR_DATA,
+                                            bedrock::set_actor_data(
+                                                o.id,
+                                                &[(84u32, bedrock::Meta::Text(o.score.clone()))],
                                             ),
                                         ));
                                     }
@@ -10767,6 +10784,29 @@ impl Server {
                     self.show_using(addr);
                 }
             }
+            // Ligne sous le pseudo (donnée 84, SCORE_TAG), vue par les autres : envoyée à ceux
+            // qui le voient déjà ; les autres la reçoivent à son apparition
+            "scoretag" => {
+                let text = crate::entity::clean_tag(text, crate::entity::NAME_TAG_MAX);
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.score_tag == text {
+                    return;
+                }
+                c.score_tag = text.clone();
+                let id = c.id;
+                let packet = bedrock::set_actor_data(id, &[(84u32, bedrock::Meta::Text(text))]);
+                let viewers: Vec<SocketAddr> = self
+                    .clients
+                    .iter()
+                    .filter(|(a, c)| *a != addr && c.visible.contains(&id))
+                    .map(|(a, _)| *a)
+                    .collect();
+                for v in viewers {
+                    self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+                }
+            }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {
@@ -14653,6 +14693,30 @@ impl Server {
                 refusal = Some(text_of(&out, "kickMessage", 256).unwrap_or(refused));
             }
         }
+        // Même pseudo déjà en jeu, et les deux arrivent par le proxy : le proxy a déjà
+        // remplacé l'ancienne session (compte Xbox vérifié identique), seule la fermeture
+        // de l'ancienne liaison n'est pas encore arrivée ici. L'ancien joueur part.
+        if refusal.is_none() && self.link.has(&addr) {
+            let old = self
+                .clients
+                .iter()
+                .find(|(a, c)| {
+                    **a != addr
+                        && c.name
+                            .as_deref()
+                            .map(|n| n.eq_ignore_ascii_case(&login.name))
+                            .unwrap_or(false)
+                })
+                .map(|(a, _)| *a);
+            if let Some(old) = old.filter(|o| self.link.has(o)) {
+                info!(
+                    "{} : remplacé par sa nouvelle connexion au proxy",
+                    login.name
+                );
+                self.net_abort(&old, "remplacé par une nouvelle connexion du joueur");
+                self.client_gone(old, None);
+            }
+        }
         let names = self.players();
         if refusal.is_none() && names.len() >= self.cfg.max_players as usize {
             refusal = Some(crate::lang::tr(&lang, "login.full", &[]));
@@ -16287,6 +16351,7 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        score_tag: String::new(),
                         contact_at: None,
                         in_wall: 0,
                         skin: None,
@@ -16381,114 +16446,115 @@ impl Server {
                 self.emit("connect", &[LVal::Str(addr.ip().to_string())]);
             }
             NetEvent::Packet(addr, data) => self.on_packet(addr, data),
-            NetEvent::Disconnected(addr, fault) => {
-                let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
-                self.arriving.remove(&addr);
-                self.homes.remove(&addr);
-                self.forget_forms(&addr);
-                if let Some(c) = self.clients.remove(&addr) {
-                    if c.joined {
-                        *self
-                            .leaves
-                            .entry(
-                                fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)"),
-                            )
-                            .or_insert(0) += 1;
-                    }
-                    // En selle : la monture est libérée
-                    if let Some(mob) = c.riding {
-                        self.release_mount(mob, c.id);
-                    }
-                    // Mise au point : le jeu est parti de lui-même juste après l'apparition
-                    // (écran d'erreur « Block ») : on passe à l'expérience suivante.
-                    if self.cfg.debug
-                        && !self.experiment_locked
-                        && fault.is_none()
-                        && c.protocol >= 2225
-                        && c.inputs > 0
-                        && c.inputs < 400
-                        && (c.stage == Stage::Spawning || c.stage == Stage::InGame)
-                    {
-                        warn!(
-                            "{} : le jeu s'est déconnecté après {} mouvements — expérience {} ({})",
-                            addr,
-                            c.inputs,
-                            self.experiment,
-                            experiment_name(self.experiment)
-                        );
-                        self.experiment = (self.experiment + 1) % EXPERIMENTS;
-                        warn!(
-                            "Prochaine connexion : expérience {} ({}).",
-                            self.experiment,
-                            experiment_name(self.experiment)
-                        );
-                    }
-                    // Sur un serveur public, des inconnus sondent le port sans arrêt : seuls les
-                    // joueurs identifiés sont signalés hors mise au point
-                    if !c.joined && fault.is_none() && (self.cfg.debug || c.name.is_some()) {
-                        let step = match c.stage {
-                            Stage::Handshake => "avant l'annonce de sa version",
-                            Stage::Login => "après les réglages réseau, avant le login",
-                            Stage::Authenticating => "pendant la vérification du login",
-                            Stage::Packs => "pendant l'échange des packs de ressources",
-                            Stage::Spawning => "pendant le chargement du monde",
-                            Stage::InGame => "en jeu",
-                            Stage::Done => "après un refus du serveur",
-                        };
-                        debug!(
-                            "{} ({}) : connexion terminée {}",
-                            c.name.as_deref().unwrap_or("client non identifié"),
-                            addr,
-                            step
-                        );
-                    }
-                    if let Some(reason) = fault {
-                        warn!(
-                            "{} ({}) déconnecté par sécurité : {}",
-                            c.name.as_deref().unwrap_or("client non identifié"),
-                            addr,
-                            reason
-                        );
-                    }
-                    if let (true, Some(n)) = (c.joined, &c.name) {
-                        self.store_player(&c);
-                        let shown = c
-                            .data
-                            .as_ref()
-                            .map(|d| d.display_name.clone())
-                            .unwrap_or_else(|| n.clone());
-                        info!("{} a quitté la partie", n);
-                        // (ce qu'il cachait, et le fait d'être caché, ne survivent pas à son départ)
-                        let key = n.to_lowercase();
-                        self.hidden_from.remove(&key);
-                        self.vanished.remove(&key);
-                        let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
-                        let mut message = default.clone();
-                        let reason = fault
-                            .map(|f| f.to_string())
-                            .unwrap_or_else(|| "Déconnexion".into());
-                        let out = self.fire(
-                            "PlayerQuitEvent",
-                            vec![
-                                ("player", Json::Str(n.clone())),
-                                ("quitMessage", Json::Str(message.clone())),
-                                ("quitReason", Json::Str(reason)),
-                            ],
-                        );
-                        if let Some(m) = text_of(&out, "quitMessage", 512) {
-                            message = m;
-                        }
-                        if message == default {
-                            self.broadcast_tr("player.left", std::slice::from_ref(&shown));
-                        } else if !message.is_empty() {
-                            self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
-                        }
-                    }
-                    let name = c.name.map(LVal::Str).unwrap_or(LVal::Nil);
-                    self.update_pong();
-                    self.emit("disconnect", &[LVal::Str(addr.ip().to_string()), name]);
+            NetEvent::Disconnected(addr, fault) => self.client_gone(addr, fault),
+        }
+    }
+
+    /// Départ d'un client : sauvegarde du joueur, annonce, événements des plugins.
+    fn client_gone(&mut self, addr: SocketAddr, fault: Option<&'static str>) {
+        let _t = timings::scope("Départ d'un joueur (sauvegarde, annonce)");
+        self.arriving.remove(&addr);
+        self.homes.remove(&addr);
+        self.forget_forms(&addr);
+        if let Some(c) = self.clients.remove(&addr) {
+            if c.joined {
+                *self
+                    .leaves
+                    .entry(fault.unwrap_or("parti de lui-même (liaison fermée par le joueur)"))
+                    .or_insert(0) += 1;
+            }
+            // En selle : la monture est libérée
+            if let Some(mob) = c.riding {
+                self.release_mount(mob, c.id);
+            }
+            // Mise au point : le jeu est parti de lui-même juste après l'apparition
+            // (écran d'erreur « Block ») : on passe à l'expérience suivante.
+            if self.cfg.debug
+                && !self.experiment_locked
+                && fault.is_none()
+                && c.protocol >= 2225
+                && c.inputs > 0
+                && c.inputs < 400
+                && (c.stage == Stage::Spawning || c.stage == Stage::InGame)
+            {
+                warn!(
+                    "{} : le jeu s'est déconnecté après {} mouvements — expérience {} ({})",
+                    addr,
+                    c.inputs,
+                    self.experiment,
+                    experiment_name(self.experiment)
+                );
+                self.experiment = (self.experiment + 1) % EXPERIMENTS;
+                warn!(
+                    "Prochaine connexion : expérience {} ({}).",
+                    self.experiment,
+                    experiment_name(self.experiment)
+                );
+            }
+            // Sur un serveur public, des inconnus sondent le port sans arrêt : seuls les
+            // joueurs identifiés sont signalés hors mise au point
+            if !c.joined && fault.is_none() && (self.cfg.debug || c.name.is_some()) {
+                let step = match c.stage {
+                    Stage::Handshake => "avant l'annonce de sa version",
+                    Stage::Login => "après les réglages réseau, avant le login",
+                    Stage::Authenticating => "pendant la vérification du login",
+                    Stage::Packs => "pendant l'échange des packs de ressources",
+                    Stage::Spawning => "pendant le chargement du monde",
+                    Stage::InGame => "en jeu",
+                    Stage::Done => "après un refus du serveur",
+                };
+                debug!(
+                    "{} ({}) : connexion terminée {}",
+                    c.name.as_deref().unwrap_or("client non identifié"),
+                    addr,
+                    step
+                );
+            }
+            if let Some(reason) = fault {
+                warn!(
+                    "{} ({}) déconnecté par sécurité : {}",
+                    c.name.as_deref().unwrap_or("client non identifié"),
+                    addr,
+                    reason
+                );
+            }
+            if let (true, Some(n)) = (c.joined, &c.name) {
+                self.store_player(&c);
+                let shown = c
+                    .data
+                    .as_ref()
+                    .map(|d| d.display_name.clone())
+                    .unwrap_or_else(|| n.clone());
+                info!("{} a quitté la partie", n);
+                // (ce qu'il cachait, et le fait d'être caché, ne survivent pas à son départ)
+                let key = n.to_lowercase();
+                self.hidden_from.remove(&key);
+                self.vanished.remove(&key);
+                let default = crate::lang::tr("", "player.left", &[shown.as_str()]);
+                let mut message = default.clone();
+                let reason = fault
+                    .map(|f| f.to_string())
+                    .unwrap_or_else(|| "Déconnexion".into());
+                let out = self.fire(
+                    "PlayerQuitEvent",
+                    vec![
+                        ("player", Json::Str(n.clone())),
+                        ("quitMessage", Json::Str(message.clone())),
+                        ("quitReason", Json::Str(reason)),
+                    ],
+                );
+                if let Some(m) = text_of(&out, "quitMessage", 512) {
+                    message = m;
+                }
+                if message == default {
+                    self.broadcast_tr("player.left", std::slice::from_ref(&shown));
+                } else if !message.is_empty() {
+                    self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                 }
             }
+            let name = c.name.map(LVal::Str).unwrap_or(LVal::Nil);
+            self.update_pong();
+            self.emit("disconnect", &[LVal::Str(addr.ip().to_string()), name]);
         }
     }
 

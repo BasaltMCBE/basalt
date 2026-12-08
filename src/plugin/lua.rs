@@ -468,6 +468,8 @@ pub struct PlayerSnap {
     pub vanished: bool,
     /// Immobilisé par un plugin (`joueur:setImmobile`)
     pub immobile: bool,
+    /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
+    pub score_tag: String,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
@@ -1760,6 +1762,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "display" => text(&p.display_name),
         "world" => text(&p.world),
         "tag" => text(&p.name_tag),
+        "score_tag" => text(&p.score_tag),
         "health" => num(p.health as f64),
         "max_health" => num(p.max_health as f64),
         "food" => num(p.food as f64),
@@ -2489,7 +2492,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" => {
+        | "transfer" | "stopsound" | "immobile" | "scoretag" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()
@@ -2497,6 +2500,15 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
                 // (une particule porte aussi ses variables Molang)
                 .take(if verb == "particle" { 4096 } else { 1024 })
                 .collect();
+            // (lu tout de suite par joueur:getScoreTag dans le même appel)
+            if verb == "scoretag" {
+                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+                    .iter_mut()
+                    .find(|p| p.name == name)
+                {
+                    p.score_tag = crate::entity::clean_tag(&text, crate::entity::NAME_TAG_MAX);
+                }
+            }
             let numbers: Vec<f64> = (4..=8)
                 .map_while(|i| arg_num(c, l, i))
                 .filter(|n| n.is_finite())
