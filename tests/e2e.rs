@@ -10051,6 +10051,90 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un plugin remplace l'écran d'un coffre par son propre menu : le vrai coffre s'ouvre quand
+/// même chez tous ceux qui le voient (BlockEvent), et se referme avec l'écran. Un menu peut
+/// aussi désigner lui-même le coffre à animer.
+#[test]
+fn a_plugin_menu_opened_from_a_chest_animates_its_lid() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-menu-couvercle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "kits",
+        r#"
+local menu = server.inventory("Kits", 27)
+menu:setItem(1, "minecraft:diamond", 1)
+local Kits = {}
+function Kits:onInventoryOpen(event)
+  event:cancel()
+  menu:open(event:getPlayer())
+end
+server.registerEvents(Kits)
+server.command("kit", "ouvre", function(args, joueur)
+  menu:open(joueur, { 3, -59, 1 })
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le coffre en 1 -59 1 (relevé avec le vrai jeu, voir plus haut)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/setblock 3 -59 1 trapped_chest");
+    steve.wait_for(21);
+
+    // Steve clique le coffre : le menu du plugin s'ouvre, et Alex voit le couvercle s'ouvrir
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0], "le menu s'ouvre");
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 2],
+        "couvercle ouvert"
+    );
+    // Il ferme l'écran : le couvercle se referme
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 0],
+        "couvercle refermé"
+    );
+
+    // Menu ouvert par une commande, sur le coffre piégé désigné par le plugin
+    command(&mut steve, "/kit");
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0]);
+    assert_eq!(
+        alex.wait_for(26),
+        vec![6, 0x75, 2, 2, 2],
+        "coffre désigné ouvert"
+    );
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(alex.wait_for(26), vec![6, 0x75, 2, 2, 0]);
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Le jeu n'annonce être prêt (SetLocalPlayerInitialized) qu'après son écran de chargement,
 /// parfois plusieurs secondes après le signal « apparu » : les PNJ et les créatures autour de
 /// lui partent dès ce signal, sans attendre cette annonce.

@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : un coffre dont l'écran est remplacé par un menu de plugin (`server.inventory`) ne s'animait pas. Un menu ouvert juste après un clic sur un coffre (piégé, de l'Ender, boîte de shulker, tonneau) ouvre maintenant ce coffre chez tous les joueurs proches, avec son bruit, et le referme avec l'écran. `inv:open(joueur, bloc)` peut désigner le coffre à animer (`false` : aucun).
 - **Corrigé** (plugins) : la cape posée par `joueur:setCape` ne se voyait pas sur un skin classique. Elle est maintenant annoncée « cape sur skin classique », comme le fait le jeu.
 - **Corrigé** (plugins) : `server.blockState("minecraft:lantern[hanging=true]")` rendait nil : les propriétés oui/non du jeu sont des octets, et seul `hanging=1` était reconnu. `true` et `false` valent maintenant `1` et `0`. Il donne aussi les états d'un bloc créé par un plugin : `monserveur:fourneau[basalt:facing=2]` (0 nord, 1 est, 2 sud, 3 ouest), `[basalt:axis=…]`, `[basalt:stage=…]`.
 - **Corrigé** : les créatures (celles des plugins comprises) et les PNJ autour d'un joueur qui arrive n'apparaissaient qu'une fois son jeu « prêt », après son écran de chargement, soit plusieurs secondes après le terrain. Ils partent maintenant dès le signal d'apparition.
