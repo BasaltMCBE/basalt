@@ -65,7 +65,10 @@ liaison entre le proxy et les serveurs change.
 
 Le monde, les packs de ressources et les créatures ou objets des plugins doivent être connus
 du jeu dès son arrivée : mettez **les mêmes packs** et la **même version de Basalt** sur tous
-les serveurs (le jeu ne recharge pas ses packs en changeant de serveur).
+les serveurs (le jeu ne recharge pas ses packs en changeant de serveur). Les packs étant chiffrés
+par défaut, donnez aussi à tous les serveurs le même secret (`encrypt_secret`, voir
+[Packs de ressources](PACKS.md#plusieurs-serveurs-un-secret-partagé)) pour qu'un pack ait la
+même clé partout.
 
 ## Transferts
 
