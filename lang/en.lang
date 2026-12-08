@@ -350,6 +350,10 @@ log.Pack de ressources {} : la copie chiffrée ne correspond plus ({}) ; elle es
 log.Pack de ressources {} chiffré ({} fichiers chiffrés) : {}=Resource pack {0} encrypted ({1} files encrypted): {2}
 log.Pack de ressources {} ignoré : {}=Resource pack {0} ignored: {1}
 log.Pack de ressources {} modifié depuis le dernier chiffrement : rechiffré=Resource pack {0} changed since it was last encrypted: encrypted again
+log.Pack de ressources {} : premier chiffrement ; si des joueurs l'ont déjà reçu en clair, montez « version » dans son manifest.json=Resource pack {0}: first encryption; if players already received it unencrypted, raise "version" in its manifest.json
+log.Pack de ressources {} : nouvelle clé (secret partagé) ; montez « version » dans son manifest.json si des joueurs l'ont déjà reçu=Resource pack {0}: new key (shared secret); raise "version" in its manifest.json if players already received it
+log.Packs de ressources : secret partagé (encrypt_secret) illisible ({}) ; aucun pack n'est envoyé=Resource packs: shared secret (encrypt_secret) unreadable ({0}); no pack is sent
+log.Packs de ressources : secret partagé créé dans {} ; copiez ce fichier sur les autres serveurs qui doivent avoir les mêmes clés=Resource packs: shared secret created in {0}; copy this file to the other servers that must use the same keys
 log.Pack de ressources {} modifié sans changer de version ({}) : les joueurs qui l'ont déjà garderont l'ancien ; montez « version » dans son manifest.json=Resource pack {0} changed without a new version ({1}): players who already have it will keep the old one; raise "version" in its manifest.json
 log.Pack de ressources {} présent mais pas envoyé : ajoutez-le à « resource_stack » dans {}=Resource pack {0} present but not sent: add it to "resource_stack" in {1}
 log.Packs de ressources : {} illisible ({}) ; aucun pack n'est envoyé=Resource packs: {0} unreadable ({1}); no pack is sent

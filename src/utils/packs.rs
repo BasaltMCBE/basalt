@@ -280,18 +280,24 @@ force_resources: false
 resource_stack:
   # - monpack.mcpack
 
-# true : Basalt chiffre lui-même les packs de la liste avant d'ouvrir le serveur.
-# Les packs restent en clair ici ; leur copie chiffrée et sa clé vont dans le dossier
-# « chiffres/ ». À chaque démarrage, Basalt vérifie la copie : un pack modifié depuis est
-# rechiffré (avec la même clé), une copie abîmée est refaite.
-encrypt_packs: false
+# true (par défaut) : Basalt chiffre lui-même les packs de la liste avant d'ouvrir le
+# serveur, pour qu'ils ne se copient pas tels quels. Les packs restent en clair ici ; leur
+# copie chiffrée et sa clé vont dans le dossier « chiffres/ ». À chaque démarrage, Basalt
+# vérifie la copie : un pack modifié depuis est rechiffré (avec la même clé), une copie
+# abîmée est refaite. false : les packs partent tels quels.
+encrypt_packs: true
+
+# Plusieurs serveurs derrière un même proxy : donnez-leur le même fichier de secret pour
+# que chaque pack ait la même clé partout (chemin depuis ce dossier, ou absolu). Le fichier
+# est créé s'il manque. Gardez-le hors de tout dépôt.
+# encrypt_secret: ../../secret-packs.key
 "#;
 
 /// Dossier (dans celui des packs) des copies chiffrées par Basalt (`encrypt_packs`).
 pub const SEALED_DIR: &str = "chiffres";
 
 /// Réglages de `resource_packs.yml`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Packs obligatoires pour entrer
     pub force: bool,
@@ -299,13 +305,32 @@ pub struct Settings {
     pub files: Vec<String>,
     /// Basalt chiffre lui-même les packs au démarrage
     pub encrypt: bool,
+    /// Fichier de secret partagé : la clé de chaque pack en est tirée (`encrypt_secret`)
+    pub secret: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            force: false,
+            files: Vec::new(),
+            encrypt: true,
+            secret: None,
+        }
+    }
 }
 
 /// Lit `resource_packs.yml`.
 pub fn read_settings(text: &str) -> Result<Settings, String> {
     let doc = crate::yaml::parse(text)?;
     let force = matches!(doc.get("force_resources"), Some(Value::Bool(true)));
-    let encrypt = matches!(doc.get("encrypt_packs"), Some(Value::Bool(true)));
+    // (chiffré sauf « encrypt_packs: false » écrit en toutes lettres)
+    let encrypt = !matches!(doc.get("encrypt_packs"), Some(Value::Bool(false)));
+    let secret = doc
+        .get("encrypt_secret")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let files = match doc.get("resource_stack") {
         Some(Value::Arr(items)) => items
             .iter()
@@ -319,6 +344,7 @@ pub fn read_settings(text: &str) -> Result<Settings, String> {
         force,
         files,
         encrypt,
+        secret,
     })
 }
 
@@ -348,7 +374,15 @@ fn hex(bytes: &[u8]) -> String {
 /// copie se relit à l'identique avec sa clé, elle est reprise ; sinon le pack est rechiffré,
 /// avec la même clé quand il y en a déjà une, et la nouvelle copie est relue avant d'être
 /// gardée. Le pack d'origine n'est jamais modifié. Renvoie (copie chiffrée, clé).
-pub fn sealed_copy(dir: &Path, file: &str, source: &[u8]) -> Result<(Vec<u8>, String), String> {
+///
+/// `wanted` : la clé imposée (tirée d'un secret partagé, voir [`shared_key`]) ; une copie
+/// faite avec une autre clé est alors refaite avec celle-ci.
+pub fn sealed_copy(
+    dir: &Path,
+    file: &str,
+    source: &[u8],
+    wanted: Option<&str>,
+) -> Result<(Vec<u8>, String), String> {
     use crate::utils::pack_crypt::{encrypt_pack_with, is_sealed, verify_sealed};
     if is_sealed(source) {
         return Err(format!(
@@ -367,10 +401,20 @@ pub fn sealed_copy(dir: &Path, file: &str, source: &[u8]) -> Result<(Vec<u8>, St
         .ok()
         .map(|k| k.trim().to_string())
         .filter(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_graphic()));
+    let key_changed = matches!((&old_key, wanted), (Some(old), Some(new)) if old != new);
+    if key_changed {
+        warn!(
+            "Pack de ressources {} : nouvelle clé (secret partagé) ; montez « version » dans son manifest.json si des joueurs l'ont déjà reçu",
+            file
+        );
+    }
+    let old_key = wanted.map(str::to_string).or(old_key);
     let old_stamp = std::fs::read_to_string(&stamp_file).ok();
     let old_copy = std::fs::read(&out).ok();
     if let (Some(key), Some(copy)) = (&old_key, &old_copy) {
-        if old_stamp.as_deref().map(str::trim) == Some(stamp.as_str()) {
+        if key_changed {
+            // (rechiffré plus bas avec la clé voulue)
+        } else if old_stamp.as_deref().map(str::trim) == Some(stamp.as_str()) {
             match verify_sealed(copy, key, source) {
                 Ok(()) => return Ok((copy.clone(), key.clone())),
                 Err(why) => warn!(
@@ -394,6 +438,12 @@ pub fn sealed_copy(dir: &Path, file: &str, source: &[u8]) -> Result<(Vec<u8>, St
                 _ => info!("Pack de ressources {} modifié depuis le dernier chiffrement : rechiffré", file),
             }
         }
+    }
+    if old_copy.is_none() {
+        info!(
+            "Pack de ressources {} : premier chiffrement ; si des joueurs l'ont déjà reçu en clair, montez « version » dans son manifest.json",
+            file
+        );
     }
     let (sealed, key, count) = encrypt_pack_with(source, old_key.as_deref())?;
     verify_sealed(&sealed, &key, source)
@@ -429,9 +479,78 @@ pub fn sealed_copy(dir: &Path, file: &str, source: &[u8]) -> Result<(Vec<u8>, St
     Ok((sealed, key))
 }
 
+/// Plus petit secret partagé accepté (`encrypt_secret`), en caractères.
+pub const MIN_SECRET: usize = 16;
+
+/// Lit le secret partagé (`encrypt_secret`), ou le crée (32 caractères tirés au hasard,
+/// lisible par son seul propriétaire) s'il n'existe pas. Le chemin part du dossier des packs.
+pub fn read_secret(dir: &Path, path: &str) -> Result<String, String> {
+    let file = dir.join(path);
+    let read = |file: &Path| -> Result<String, String> {
+        let text =
+            std::fs::read_to_string(file).map_err(|e| format!("{} : {}", file.display(), e))?;
+        let secret = text.trim().to_string();
+        if secret.chars().count() < MIN_SECRET {
+            return Err(format!(
+                "{} : le secret doit faire au moins {} caractères",
+                file.display(),
+                MIN_SECRET
+            ));
+        }
+        Ok(secret)
+    };
+    if file.exists() {
+        return read(&file);
+    }
+    let secret = crate::utils::pack_crypt::random_key()
+        .ok_or("pas de source de hasard pour créer le secret")?;
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&file) {
+        Ok(mut out) => {
+            use std::io::Write;
+            out.write_all(secret.as_bytes())
+                .map_err(|e| format!("{} : {}", file.display(), e))?;
+            info!(
+                "Packs de ressources : secret partagé créé dans {} ; copiez ce fichier sur les autres serveurs qui doivent avoir les mêmes clés",
+                file.display()
+            );
+            Ok(secret)
+        }
+        // (un autre serveur l'a créé au même moment : on prend le sien)
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read(&file),
+        Err(e) => Err(format!("{} : {}", file.display(), e)),
+    }
+}
+
+/// La clé d'un pack tirée du secret partagé : la même pour un même pack (identifiant) sur
+/// tous les serveurs qui ont ce secret, et une clé différente pour chaque pack.
+pub fn shared_key(secret: &str, uuid: &str) -> String {
+    const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let sha = |d: &[u8]| crate::security::crypto::sha256(d).to_vec();
+    let message = format!("basalt-resource-pack-key:{}", uuid.to_ascii_lowercase());
+    crate::security::crypto::hmac(&sha, secret.as_bytes(), message.as_bytes())
+        .iter()
+        .map(|b| ALPHABET[*b as usize % 62] as char)
+        .collect()
+}
+
 /// Charge un pack d'après son nom de fichier dans le dossier ; `encrypt` : chiffré par
-/// Basalt s'il n'a pas déjà sa clé.
-fn load_file(dir: &Path, file: &str, encrypt: bool) -> Result<ResourcePack, String> {
+/// Basalt s'il n'a pas déjà sa clé ; `secret` : secret partagé d'où tirer sa clé.
+fn load_file(
+    dir: &Path,
+    file: &str,
+    encrypt: bool,
+    secret: Option<&str>,
+) -> Result<ResourcePack, String> {
     if file.contains("..") || file.contains('/') || file.contains('\\') {
         return Err("le pack doit se trouver dans le dossier des packs".into());
     }
@@ -457,8 +576,15 @@ fn load_file(dir: &Path, file: &str, encrypt: bool) -> Result<ResourcePack, Stri
         .unwrap_or_default();
     if encrypt && key.trim().is_empty() {
         // (le manifeste est lu d'abord : un fichier qui n'est pas un pack le dit clairement)
-        zip_read(&data, "manifest.json", 1 << 20)?;
-        let (sealed, key) = sealed_copy(dir, file, &data)?;
+        let manifest = zip_read(&data, "manifest.json", 1 << 20)?;
+        let wanted = match secret {
+            Some(secret) => {
+                let (uuid, _, _) = read_manifest(&String::from_utf8_lossy(&manifest))?;
+                Some(shared_key(secret, &uuid))
+            }
+            None => None,
+        };
+        let (sealed, key) = sealed_copy(dir, file, &data, wanted.as_deref())?;
         return from_bytes(sealed, &key, file);
     }
     from_bytes(data, &key, file)
@@ -484,6 +610,7 @@ pub fn load_dir(dir: &Path) -> (Vec<ResourcePack>, bool) {
         force,
         files,
         encrypt,
+        secret,
     } = match std::fs::read_to_string(&settings)
         .map_err(|e| e.to_string())
         .and_then(|t| read_settings(&t))
@@ -498,9 +625,23 @@ pub fn load_dir(dir: &Path) -> (Vec<ResourcePack>, bool) {
             return (Vec::new(), false);
         }
     };
+    // Un secret partagé illisible : aucun pack plutôt que des clés différentes d'un serveur à l'autre
+    let secret = match (encrypt, &secret) {
+        (true, Some(path)) => match read_secret(dir, path) {
+            Ok(secret) => Some(secret),
+            Err(why) => {
+                warn!(
+                    "Packs de ressources : secret partagé (encrypt_secret) illisible ({}) ; aucun pack n'est envoyé",
+                    why
+                );
+                return (Vec::new(), false);
+            }
+        },
+        _ => None,
+    };
     let mut packs: Vec<ResourcePack> = Vec::new();
     for file in &files {
-        match load_file(dir, file, encrypt) {
+        match load_file(dir, file, encrypt, secret.as_deref()) {
             Ok(pack) if packs.iter().any(|p| p.uuid == pack.uuid) => warn!(
                 "Pack de ressources {} : même identifiant qu'un pack déjà chargé, ignoré",
                 file
@@ -647,16 +788,24 @@ mod tests {
 
     #[test]
     fn the_settings_file_lists_the_packs_to_send() {
-        // Le fichier créé par défaut : rien d'obligatoire, aucun pack
+        // Le fichier créé par défaut : rien d'obligatoire, aucun pack, chiffrement actif
         assert_eq!(read_settings(DEFAULT_SETTINGS), Ok(Settings::default()));
-        let text = "force_resources: true\nresource_stack:\n  - premier.mcpack\n  - second.zip\nencrypt_packs: true\n";
+        assert!(Settings::default().encrypt);
+        let text = "force_resources: true\nresource_stack:\n  - premier.mcpack\n  - second.zip\nencrypt_packs: false\nencrypt_secret: ../secret.key\n";
         assert_eq!(
             read_settings(text),
             Ok(Settings {
                 force: true,
                 files: vec!["premier.mcpack".to_string(), "second.zip".to_string()],
-                encrypt: true,
+                encrypt: false,
+                secret: Some("../secret.key".to_string()),
             })
+        );
+        // Sans la ligne encrypt_packs (fichier d'une ancienne version) : chiffré
+        assert!(
+            read_settings("resource_stack:\n  - a.zip\n")
+                .unwrap()
+                .encrypt
         );
         // Un dossier complet : créé au premier passage, puis lu dans l'ordre de la liste
         let dir = std::env::temp_dir().join(format!("basalt-packs-{}", std::process::id()));
@@ -688,7 +837,7 @@ mod tests {
             zip_store(&[("manifest.json", a.as_bytes())]),
         )
         .unwrap();
-        std::fs::write(dir.join(SETTINGS), "force_resources: true\nresource_stack:\n  - b.zip\n  - a.mcpack\n  - absent.zip\n  - ../ailleurs.zip\n").unwrap();
+        std::fs::write(dir.join(SETTINGS), "force_resources: true\nresource_stack:\n  - b.zip\n  - a.mcpack\n  - absent.zip\n  - ../ailleurs.zip\nencrypt_packs: false\n").unwrap();
         let (packs, force) = load_dir(&dir);
         assert!(force);
         let seen: Vec<(&str, bool)> = packs
@@ -782,6 +931,72 @@ mod tests {
         std::fs::remove_file(dir.join("p.mcpack.key")).unwrap();
         assert!(load_dir(&dir).0.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shared_secret_gives_each_pack_the_same_key_on_every_server() {
+        use crate::utils::pack_crypt::decrypt_pack;
+        let root = std::env::temp_dir().join(format!("basalt-packs-secret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let manifest = |uuid: &str| {
+            format!(
+                r#"{{"header":{{"name":"P","uuid":"{}","version":[1,0,0]}}}}"#,
+                uuid
+            )
+        };
+        let pack = |uuid: &str| {
+            zip_store(&[
+                ("manifest.json", manifest(uuid).as_bytes()),
+                ("textures/a.png", b"vert"),
+            ])
+        };
+        let (u1, u2) = (
+            "11111111-2222-4333-8444-555555555555",
+            "99999999-2222-4333-8444-555555555555",
+        );
+        // Deux serveurs, le même secret (créé par le premier qui démarre)
+        let settings =
+            "resource_stack:\n  - p.mcpack\n  - q.zip\nencrypt_secret: ../../secret.key\n";
+        for server in ["a", "b"] {
+            let dir = root.join(server).join("resource_packs");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("p.mcpack"), pack(u1)).unwrap();
+            std::fs::write(dir.join("q.zip"), pack(u2)).unwrap();
+            std::fs::write(dir.join(SETTINGS), settings).unwrap();
+        }
+        let (a, _) = load_dir(&root.join("a").join("resource_packs"));
+        let secret = std::fs::read_to_string(root.join("secret.key")).unwrap();
+        assert_eq!(secret.len(), 32);
+        let (b, _) = load_dir(&root.join("b").join("resource_packs"));
+        assert_eq!((a.len(), b.len()), (2, 2));
+        // Même clé pour un même pack partout, une clé par pack, tirée du secret
+        assert_eq!(a[0].key, b[0].key);
+        assert_eq!(a[1].key, b[1].key);
+        assert_ne!(a[0].key, a[1].key);
+        assert_eq!(a[0].key, shared_key(&secret, u1));
+        assert_eq!(
+            shared_key(&secret, u1),
+            shared_key(&secret, &u1.to_uppercase())
+        );
+        assert!(decrypt_pack(&b[0].data, &a[0].key).is_ok());
+        // Une copie faite avant le secret (clé au hasard) est refaite avec la clé du secret
+        let dir = root.join("c").join("resource_packs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.mcpack"), pack(u1)).unwrap();
+        std::fs::write(dir.join(SETTINGS), "resource_stack:\n  - p.mcpack\n").unwrap();
+        let (alone, _) = load_dir(&dir);
+        assert_ne!(alone[0].key, a[0].key);
+        std::fs::write(dir.join(SETTINGS), settings).unwrap();
+        let (joined, _) = load_dir(&dir);
+        assert_eq!(joined[0].key, a[0].key);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(SEALED_DIR).join("p.mcpack.key")).unwrap(),
+            a[0].key
+        );
+        // Un secret trop court : aucun pack plutôt que des clés qui diffèrent
+        std::fs::write(root.join("secret.key"), "court").unwrap();
+        assert!(load_dir(&dir).0.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
