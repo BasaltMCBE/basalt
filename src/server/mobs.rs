@@ -5455,7 +5455,7 @@ impl Server {
             None => -1,
         };
         for (addr, c) in self.clients.iter_mut() {
-            if !c.joined || c.stage != Stage::InGame {
+            if !c.sees_world() {
                 continue;
             }
             // Nœuds de laisse aux barrières (avant les animaux qui y sont attachés)
@@ -14394,10 +14394,11 @@ impl Server {
     pub(super) fn stream_mobs(&mut self) {
         self.mob_store.receive();
         self.check_leashes();
+        // (dès le signal « apparu » : ce qui entoure un joueur qui arrive est prêt pour lui)
         let centers: Vec<(i32, i32)> = self
             .clients
             .values()
-            .filter(|c| c.joined && c.stage == Stage::InGame)
+            .filter(|c| c.sees_world())
             .map(|c| mob_store::chunk_of(c.pos.0, c.pos.2))
             .collect();
         let load = self.mob_load_radius();

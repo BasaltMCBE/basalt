@@ -216,6 +216,10 @@ impl Server {
         if id.is_empty() {
             return;
         }
+        // « identifiant[<TAB>none | <TAB>x<TAB>y<TAB>z] » : le coffre à animer, s'il est donné
+        let mut parts = id.split('\t');
+        let id = parts.next().unwrap_or("");
+        let lid = self.menu_lid_target(addr, parts.collect());
         // (l'identifiant vient du plugin sans son nom : on retrouve l'inventaire qui le porte)
         let Some(key) = self
             .menus
@@ -292,7 +296,40 @@ impl Server {
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.menu_blocks = blocks;
             c.inv.menu_due = Some((key, due));
+            c.inv.menu_lid = lid;
         }
+    }
+
+    /// Le vrai coffre qui s'ouvre avec un inventaire de plugin : celui que le plugin désigne,
+    /// sinon celui que le joueur vient de cliquer (un plugin qui remplace l'écran d'un coffre
+    /// par son menu), s'il a un couvercle ou s'ouvre (coffres, coffre de l'Ender, boîtes de
+    /// shulker, tonneau).
+    fn menu_lid_target(&self, addr: &SocketAddr, given: Vec<&str>) -> Option<Pos> {
+        /// Ticks pendant lesquels un clic sur un coffre vaut pour le menu qui s'ouvre ensuite
+        const CLICK_WINDOW: u64 = 40;
+        let pos = match given.as_slice() {
+            [] => {
+                let (p, at) = self.clients.get(addr)?.last_click?;
+                if self.tick.saturating_sub(at) > CLICK_WINDOW {
+                    return None;
+                }
+                p
+            }
+            [x, y, z] => (x.parse().ok()?, y.parse().ok()?, z.parse().ok()?),
+            _ => return None,
+        };
+        if !crate::world::World::in_bounds(pos.1) {
+            return None;
+        }
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let short = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .unwrap_or("")
+            .trim_start_matches("minecraft:");
+        super::chests::lid_sound(short, true)?;
+        Some(pos)
     }
 
     /// Ouvre les écrans dont le faux coffre a eu le temps d'apparaître.
@@ -321,6 +358,9 @@ impl Server {
                 .unwrap_or(false);
             let (Some(slots), true) = (slots, ready) else {
                 self.hide_menu_blocks(&addr);
+                if let Some(c) = self.clients.get_mut(&addr) {
+                    c.inv.menu_lid = None;
+                }
                 continue;
             };
             const WINDOW: u8 = 2;
@@ -339,6 +379,18 @@ impl Server {
                 &bedrock::container_open_block(WINDOW, 0, at),
             );
             self.send_block_content(&addr, &slots);
+            // Le vrai coffre cliqué s'ouvre chez tous ceux qui le voient, comme si le joueur
+            // l'avait ouvert ; il se referme avec l'écran (voir `lids_tick`)
+            let lid = self.clients.get(&addr).and_then(|c| c.inv.menu_lid);
+            if let Some(p) = lid {
+                let first = self.halves(p)[0];
+                if let Some(c) = self.clients.get_mut(&addr) {
+                    c.inv.menu_lid = Some(first);
+                }
+                if !self.lids.contains(&first) {
+                    self.lid(first, true);
+                }
+            }
         }
     }
 
@@ -366,6 +418,10 @@ impl Server {
     /// L'écran d'un inventaire de plugin se ferme : les faux coffres disparaissent, et le
     /// plugin est prévenu (avec le contenu, pour un inventaire libre).
     pub(super) fn menu_closed(&mut self, addr: &SocketAddr) {
+        // (le couvercle du vrai coffre se referme au tick suivant, si plus personne n'y regarde)
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.inv.menu_lid = None;
+        }
         let Some(key) = self.clients.get_mut(addr).and_then(|c| c.inv.menu.take()) else {
             return;
         };

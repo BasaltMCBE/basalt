@@ -913,7 +913,7 @@ world:setBlocks({ x, y, z, etat, x, y, z, etat })  -- beaucoup de blocs en une f
 | `world:getBlocks(x1, y1, z1, x2, y2, z2)` | états de tout un volume (1 000 000 de blocs au plus), dans une table plate rangée par y, puis x, puis z |
 | `world:setBlock(x, y, z, bloc)` | pose un bloc |
 | `world:setBlocks(t)` | pose beaucoup de blocs : `t` = `{ x, y, z, état, x, y, z, état, … }` (1 000 000 au plus) |
-| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`) ; nil s'il n'existe pas |
+| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`, `"minecraft:lantern[hanging=true]"` : `true`/`false` valent `1`/`0` ; un bloc créé à états : `"monserveur:fourneau[basalt:facing=2]"`) ; nil s'il n'existe pas |
 | `server.blockName(état)` | nom du bloc d'un état |
 
 Un **état** est un entier qui désigne un bloc avec toutes ses propriétés (orientation d'un
@@ -1234,7 +1234,7 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
 | `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
-| `inv:open(joueur)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord |
+| `inv:open(joueur, bloc)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord. Ouvert juste après un clic du joueur sur un coffre (coffre piégé, de l'Ender, boîte de shulker, tonneau), ce coffre s'anime chez tous les joueurs proches jusqu'à la fermeture, comme s'il était vraiment ouvert. `bloc` (facultatif) désigne lui-même le coffre à animer (un bloc, ou `{ x, y, z }`) ; `false` : aucun |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |
 | `inv:onClick(function(joueur, case, objet, quantité) … end)` | appelée à chaque clic sur une case (`objet` vaut `nil` sur une case vide) |
 | `inv:onClose(function(joueur, contenu) … end)` | appelée à la fermeture ; `contenu[case]` vaut `{ name = …, count = … }` pour chaque case occupée |

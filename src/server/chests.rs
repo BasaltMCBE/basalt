@@ -190,7 +190,8 @@ impl Server {
         let watched: HashSet<Pos> = self
             .clients
             .values()
-            .filter_map(|c| c.inv.block_pos)
+            .flat_map(|c| [c.inv.block_pos, c.inv.menu_lid])
+            .flatten()
             .collect();
         let idle: Vec<Pos> = self
             .lids

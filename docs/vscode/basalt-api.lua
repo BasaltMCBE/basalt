@@ -1435,9 +1435,12 @@ function Inventory:onClose(fonction) end
 function Inventory:getTitle() end
 ---@return integer 27 ou 54
 function Inventory:getSize() end
---- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord).
+--- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord). Ouvert juste après
+--- un clic du joueur sur un coffre, ce coffre s'anime chez les joueurs proches jusqu'à la
+--- fermeture ; `bloc` désigne lui-même le coffre à animer, `false` : aucun.
 ---@param joueur Player|string
-function Inventory:open(joueur) end
+---@param bloc? Block|{ x: integer, y: integer, z: integer }|integer[]|false
+function Inventory:open(joueur, bloc) end
 --- L'inventaire ne servira plus : il se ferme partout et est oublié.
 function Inventory:destroy() end
 --- Crée un inventaire de menu. Verrouillé par défaut (votre `onClick` décide) ;

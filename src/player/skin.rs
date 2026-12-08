@@ -278,7 +278,8 @@ impl Skin {
         // (l'identifiant du skin change aussi : le jeu reconnaît l'ensemble skin et cape par lui)
         let own = self.id.split(".cape-").next().unwrap_or("");
         // Un skin du créateur de personnage (« persona ») ne montre pas d'image de cape : il
-        // est annoncé comme un skin ordinaire, avec la même image et la même forme
+        // est annoncé comme un skin ordinaire, avec la même image et la même forme. Le jeu ne
+        // montre la cape d'un skin ordinaire que s'il est annoncé « cape sur skin classique ».
         Ok(Skin {
             id: format!("{own}.cape-{mark}"),
             cape_width: 64,
@@ -286,7 +287,7 @@ impl Skin {
             cape: image.rgba,
             cape_id: format!("basalt.cape.{mark}"),
             persona: false,
-            cape_on_classic: false,
+            cape_on_classic: true,
             forced: true,
             ..self.clone()
         })
@@ -766,6 +767,8 @@ mod tests {
             (64, 32, 64 * 32 * 4)
         );
         assert_eq!(caped.data, roi.data);
+        // (annoncée « cape sur skin classique » : sinon le jeu ne la montre pas)
+        assert!(caped.cape_on_classic);
         let persona = Skin {
             persona: true,
             ..roi.clone()

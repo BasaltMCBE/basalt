@@ -10057,6 +10057,204 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un plugin remplace l'écran d'un coffre par son propre menu : le vrai coffre s'ouvre quand
+/// même chez tous ceux qui le voient (BlockEvent), et se referme avec l'écran. Un menu peut
+/// aussi désigner lui-même le coffre à animer.
+#[test]
+fn a_plugin_menu_opened_from_a_chest_animates_its_lid() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-menu-couvercle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "kits",
+        r#"
+local menu = server.inventory("Kits", 27)
+menu:setItem(1, "minecraft:diamond", 1)
+local Kits = {}
+function Kits:onInventoryOpen(event)
+  event:cancel()
+  menu:open(event:getPlayer())
+end
+server.registerEvents(Kits)
+server.command("kit", "ouvre", function(args, joueur)
+  menu:open(joueur, { 3, -59, 1 })
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le coffre en 1 -59 1 (relevé avec le vrai jeu, voir plus haut)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/setblock 3 -59 1 trapped_chest");
+    steve.wait_for(21);
+
+    // Steve clique le coffre : le menu du plugin s'ouvre, et Alex voit le couvercle s'ouvrir
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0], "le menu s'ouvre");
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 2],
+        "couvercle ouvert"
+    );
+    // Il ferme l'écran : le couvercle se referme
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 0],
+        "couvercle refermé"
+    );
+
+    // Menu ouvert par une commande, sur le coffre piégé désigné par le plugin
+    command(&mut steve, "/kit");
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0]);
+    assert_eq!(
+        alex.wait_for(26),
+        vec![6, 0x75, 2, 2, 2],
+        "coffre désigné ouvert"
+    );
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(alex.wait_for(26), vec![6, 0x75, 2, 2, 0]);
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le jeu n'annonce être prêt (SetLocalPlayerInitialized) qu'après son écran de chargement,
+/// parfois plusieurs secondes après le signal « apparu » : les PNJ et les créatures autour de
+/// lui partent dès ce signal, sans attendre cette annonce.
+#[test]
+fn npcs_and_creatures_show_before_the_game_says_it_is_ready() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-avant-pret-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "decor",
+        r#"
+server.entities.create("e2e:statue", { looks = "minecraft:cow", name = "Statue", health = 20 })
+server.getScheduler():scheduleDelayedTask(function()
+  local w = server.getWorld(server.worlds.default())
+  local x, y, z = w:getSpawn()
+  local c = server.entities.spawn("e2e:statue", x + 4, y + 1, z + 4)
+  c:setStatic(true)
+  w:spawnNpc("Guide", x - 4, y + 1, z - 4)
+end, 5)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(800));
+    // Connexion jusqu'au signal « apparu », sans jamais dire « prêt » (paquet 113)
+    let mut c = Client::new(addr);
+    c.handshake();
+    c.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(c.recv_game(false).0, 0x8f);
+    c.login(2225, "Lent", false);
+    c.wait_for(6);
+    c.game(8, &[3, 0, 0], Some(0xff));
+    c.wait_for(7);
+    c.game(8, &[4, 0, 0], Some(0xff));
+    c.wait_for(11);
+    c.game(69, &[8, 16], Some(0xff));
+    loop {
+        if c.wait_for(2) == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    let (mut creature, mut npc) = (false, false);
+    let started = std::time::Instant::now();
+    while !(creature && npc) && started.elapsed() < Duration::from_secs(5) {
+        if let Some((id, body)) = c.poll_game(Duration::from_millis(100)) {
+            let t = String::from_utf8_lossy(&body);
+            creature |= id == 13 && t.contains("Statue");
+            npc |= id == 12 && t.contains("Guide");
+        }
+    }
+    assert!(
+        creature,
+        "la créature doit apparaître avant que le jeu se dise prêt"
+    );
+    assert!(npc, "le PNJ doit apparaître avant que le jeu se dise prêt");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `server.blockState` : les propriétés oui/non s'écrivent `true`/`false` ou `1`/`0`.
+#[test]
+fn block_state_accepts_true_and_false() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "etats",
+        r#"
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
+local L = {}
+function L:onPlayerJoin(event)
+  local a = server.blockState("minecraft:lantern[hanging=true]")
+  local b = server.blockState("minecraft:lantern[hanging=1]")
+  local c = server.blockState("minecraft:lantern[hanging=false]")
+  local d = server.blockState("minecraft:lantern")
+  local e = server.blockState("e2e:four[basalt:facing=2]")
+  local f = server.blockState("e2e:four")
+  event:getPlayer():sendMessage(string.format("ETATS %s %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d),
+    tostring(e ~= nil and f ~= nil and e ~= f)))
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut seen = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let t = String::from_utf8_lossy(&body).to_string();
+            if let Some(i) = t.find("ETATS ") {
+                seen = Some(t[i..].trim_end_matches('\0').to_string());
+                break;
+            }
+        }
+    }
+    let seen = seen.expect("réponse du plugin");
+    assert!(seen.starts_with("ETATS true true true"), "{}", seen);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Règles du jeu : toutes celles de Bedrock dans `/gamerule` (nombres compris), envoyées au jeu
 /// à chaque changement (GameRulesChanged), et leur effet : réponses des commandes,
 /// `/function` et sa limite, réapparition immédiate.
