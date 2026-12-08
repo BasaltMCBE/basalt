@@ -4018,7 +4018,7 @@ impl Server {
                 Action::Kick(n, _)
                 | Action::PlayerSet(n, _, _)
                 | Action::PlayerMessage(n, _)
-                | Action::PlayerTeleport(n, _, _, _)
+                | Action::PlayerTeleport(n, ..)
                 | Action::PlayerSave(n)
                 | Action::PlayerGive(n, _, _)
                 | Action::PlayerHand(n, _, _)
@@ -4645,8 +4645,13 @@ impl Server {
                         self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
                     }
                 }
-                Action::PlayerTeleport(name, x, y, z) => {
+                Action::PlayerTeleport(name, x, y, z, look) => {
                     if let Some(addr) = self.addr_of(&name) {
+                        if let (Some((yaw, pitch)), Some(c)) = (look, self.clients.get_mut(&addr)) {
+                            c.yaw = yaw;
+                            c.head_yaw = yaw;
+                            c.pitch = pitch;
+                        }
                         self.teleport(&addr, (x, y, z));
                     }
                 }
