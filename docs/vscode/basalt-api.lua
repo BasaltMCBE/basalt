@@ -292,6 +292,11 @@ function Player:getNameTag() end
 ---Texte au-dessus de la tête, vu par les autres (« \n » : ligne suivante, 3 lignes, 128 caractères au plus)
 ---@param texte string
 function Player:setNameTag(texte) end
+---@return string ligne sous le pseudo, "" s'il n'y en a pas
+function Player:getScoreTag() end
+---Ligne sous le pseudo, vue par les autres (score, vie, grade…) ; "" la retire. Non sauvegardée
+---@param texte string
+function Player:setScoreTag(texte) end
 ---@return integer mode de jeu (GameMode.SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR)
 function Player:getGamemode() end
 ---@param mode integer
