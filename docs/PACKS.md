@@ -32,15 +32,19 @@ resource_stack:
   - monpack.mcpack
   - sons.zip
 
-# true : Basalt chiffre lui-même les packs avant d'ouvrir le serveur.
-encrypt_packs: false
+# true (par défaut) : Basalt chiffre lui-même les packs avant d'ouvrir le serveur.
+encrypt_packs: true
+
+# Plusieurs serveurs : le même secret pour avoir les mêmes clés partout (facultatif).
+# encrypt_secret: ../../secret-packs.key
 ```
 
 | Réglage | Effet |
 |---|---|
 | `force_resources` | `true` : les packs sont obligatoires pour entrer. `false` (par défaut) : le joueur peut les refuser et jouer sans. |
 | `resource_stack` | les fichiers à envoyer. L'ordre compte : si deux packs fournissent la même image, celui qui est le plus haut dans la liste l'emporte. |
-| `encrypt_packs` | `true` : Basalt chiffre lui-même les packs de la liste à chaque démarrage, et vérifie la copie chiffrée (voir [Chiffrement automatique](#chiffrement-automatique)). `false` (par défaut) : les packs partent tels quels. |
+| `encrypt_packs` | `true` (par défaut, et quand la ligne manque) : Basalt chiffre lui-même les packs de la liste à chaque démarrage, et vérifie la copie chiffrée (voir [Chiffrement automatique](#chiffrement-automatique)). `false` : les packs partent tels quels. |
+| `encrypt_secret` | facultatif : un fichier de secret partagé par plusieurs serveurs, pour que chaque pack ait la même clé sur tous (voir [Plusieurs serveurs](#plusieurs-serveurs-un-secret-partagé)). |
 
 À savoir :
 
@@ -78,12 +82,17 @@ jeu ne peut pas lire le pack et ses images n'apparaissent pas.
 
 ### Chiffrement automatique
 
-Le plus simple : laissez Basalt chiffrer les packs à chaque démarrage. Dans
-`resource_packs.yml` (un fichier créé avant cette option ne l'a pas : ajoutez la ligne) :
+C'est le réglage par défaut : Basalt chiffre les packs à chaque démarrage, sans rien à
+faire. Un `resource_packs.yml` sans la ligne `encrypt_packs` est chiffré aussi. Pour
+envoyer les packs en clair, écrivez :
 
 ```yaml
-encrypt_packs: true
+encrypt_packs: false
 ```
+
+> Mise à jour depuis une version où le chiffrement était désactivé par défaut : un
+> `resource_packs.yml` créé alors contient `encrypt_packs: false` en toutes lettres.
+> Remplacez-le par `true` pour chiffrer.
 
 Vous déposez et listez les packs **en clair**, comme d'habitude ; c'est vous qui les
 modifiez. Avant d'ouvrir le serveur, Basalt range une copie chiffrée de chacun, avec sa clé,
@@ -125,9 +134,40 @@ resource_packs/
 - Un pack qui a déjà sa clé à côté de lui (`monpack.mcpack.key`) est envoyé tel quel : il
   est déjà chiffré. Un pack chiffré **sans** sa clé est refusé.
 - Le dossier `chiffres/` se recrée tout seul : l'effacer fait seulement rechiffrer les
-  packs (avec une nouvelle clé) au démarrage suivant. Gardez la clé pour vous.
+  packs (avec une nouvelle clé, sauf avec `encrypt_secret`) au démarrage suivant. Gardez
+  la clé pour vous : ne mettez ni `chiffres/` ni les fichiers `.key` dans un dépôt de code.
 - Le chiffrement prend un peu de temps au démarrage pour un gros pack, seulement quand il
   a changé ; la vérification relit la copie à chaque démarrage.
+
+### Plusieurs serveurs : un secret partagé
+
+Sans réglage de plus, chaque serveur tire **sa propre clé** au hasard pour chaque pack.
+Derrière un [proxy](PROXY.md), ou quand les joueurs passent d'un serveur à l'autre, un
+même pack (même identifiant, même version) doit avoir **la même clé partout** : le jeu
+garde le pack qu'il a téléchargé sur le premier serveur et ne sait pas le lire avec une
+autre clé.
+
+Donnez à tous ces serveurs le même fichier de secret :
+
+```yaml
+encrypt_packs: true
+encrypt_secret: ../../secret-packs.key
+```
+
+- Le chemin part du dossier `resource_packs/` (ici, le dossier qui contient les dossiers
+  des serveurs), ou s'écrit en entier (`/srv/secret-packs.key`).
+- S'il n'existe pas, le premier serveur qui démarre le crée (32 caractères tirés au
+  hasard, lisible par son seul propriétaire) et la console le dit. Pour des serveurs sur
+  des machines différentes, copiez ce fichier sur chacune.
+- La clé de chaque pack est tirée du secret et de l'identifiant du pack (HMAC-SHA256) :
+  la même sur tous les serveurs qui ont ce secret, différente pour chaque pack, et
+  toujours la même d'un démarrage à l'autre, même si `chiffres/` est effacé.
+- Une copie chiffrée faite avant avec une autre clé est refaite avec la nouvelle ; la
+  console conseille alors de monter la version du pack.
+- Un secret illisible ou trop court (moins de 16 caractères) : aucun pack n'est envoyé,
+  plutôt que des clés qui ne correspondent pas d'un serveur à l'autre.
+- Gardez ce fichier secret, hors de tout dépôt de code : il donne la clé de tous vos
+  packs.
 
 ### Chiffrer un pack à la main
 
