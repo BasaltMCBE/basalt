@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : `server.blockState("minecraft:lantern[hanging=true]")` rendait nil : les propriétés oui/non du jeu sont des octets, et seul `hanging=1` était reconnu. `true` et `false` valent maintenant `1` et `0`.
 - **Corrigé** : les créatures (celles des plugins comprises) et les PNJ autour d'un joueur qui arrive n'apparaissaient qu'une fois son jeu « prêt », après son écran de chargement, soit plusieurs secondes après le terrain. Ils partent maintenant dès le signal d'apparition.
 - **Ajouté** (plugins) : cartes dessinées par un plugin. `server.maps.draw(nom, pixels)` dessine une carte de 128 × 128 pixels (couleurs `0xRRGGBB`, transparent permis) et rend son numéro, stable d'un démarrage à l'autre ; `server.maps.item(nom)` donne la carte remplie qui la montre. `monde:setFrameItem(x, y, z, objet, rotation)` met un objet dans un cadre (une carte, pour un plan au mur). Un cadre garni par un plugin montre aussitôt son objet, carte comprise.
 - **Modifié** (packs) : les packs de ressources sont maintenant **chiffrés par défaut** (`encrypt_packs: true` dans le `resource_packs.yml` créé au premier démarrage, et quand la ligne manque). `encrypt_packs: false` les envoie en clair. Un fichier créé par une version précédente contient `encrypt_packs: false` : passez-le à `true` pour chiffrer.

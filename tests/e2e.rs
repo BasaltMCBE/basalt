@@ -10111,3 +10111,50 @@ end, 5)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+/// `server.blockState` : les propriétés oui/non s'écrivent `true`/`false` ou `1`/`0`.
+#[test]
+fn block_state_accepts_true_and_false() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "etats",
+        r#"
+local L = {}
+function L:onPlayerJoin(event)
+  local a = server.blockState("minecraft:lantern[hanging=true]")
+  local b = server.blockState("minecraft:lantern[hanging=1]")
+  local c = server.blockState("minecraft:lantern[hanging=false]")
+  local d = server.blockState("minecraft:lantern")
+  event:getPlayer():sendMessage(string.format("ETATS %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d)))
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut seen = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let t = String::from_utf8_lossy(&body).to_string();
+            if let Some(i) = t.find("ETATS ") {
+                seen = Some(t[i..].trim_end_matches('\0').to_string());
+                break;
+            }
+        }
+    }
+    let seen = seen.expect("réponse du plugin");
+    assert!(seen.starts_with("ETATS true true"), "{}", seen);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
