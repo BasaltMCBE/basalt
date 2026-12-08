@@ -255,6 +255,8 @@ function World:scheduleBlockUpdate(x, y, z, ticks) end
 --- Le conteneur à cette place tire cette table de butin à sa première ouverture.
 ---@param nom string « monplugin:tresor », ou une table du jeu
 function World:setLootTable(x, y, z, nom) end
+--- Met un objet dans le cadre posé à cette place (nil : le vide), tourné de 0 à 7 huitièmes de tour.
+function World:setFrameItem(x, y, z, objet, rotation) end
 ---@return integer
 function World:getTime() end
 function World:setTime(ticks) end

@@ -440,10 +440,12 @@ impl Server {
                     }
                 }
             };
-            let slot: usize = key
-                .strip_prefix("slot:")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(0);
+            // « slot:0@3 » : case 0, et pour un cadre, l'objet tourné de 3 huitièmes de tour
+            let (slot_text, rotation) = match key.strip_prefix("slot:").unwrap_or("0").split_once('@') {
+                Some((n, r)) => (n, r.parse::<i32>().ok().map(|r| r.rem_euclid(8))),
+                None => (key.strip_prefix("slot:").unwrap_or("0"), None),
+            };
+            let slot: usize = slot_text.parse().unwrap_or(0);
             let net = if stack.map(|s| s.is_empty()).unwrap_or(true) {
                 0
             } else {
@@ -470,6 +472,18 @@ impl Server {
                     }
                     inv.set_item(slot, inventory::ItemStack { net_id: net, ..s });
                 }
+            }
+            // Un cadre montre ce qu'il porte : le jeu reçoit l'objet (« Item »)
+            if self.world.tiles.get(pos).map(|t| t.tile_type()) == Some(crate::block::TileType::ItemFrame) {
+                let tag = stack.filter(|s| !s.is_empty()).and_then(|s| self.item_tag(&s));
+                if let Some(h) = self.world.tiles.get_mut(pos).and_then(|t| t.as_holder_mut()) {
+                    h.shown = tag.map(|t| vec![("Item".to_string(), t)]).unwrap_or_default();
+                    if let Some(r) = rotation {
+                        h.number = r;
+                    }
+                }
+                self.refresh_decor(pos);
+                return;
             }
             // Ceux qui regardent ce coffre voient le changement
             let first = self.halves(pos).first().copied().unwrap_or(pos);

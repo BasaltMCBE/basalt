@@ -1086,6 +1086,9 @@ pub struct Server {
     zoom_offer: std::cell::Cell<Option<(i64, i64)>>,
     /// Dessin gardé des cartes verrouillées
     map_locked: HashMap<i64, Vec<u32>>,
+    /// Images dessinées par les plugins (`server.maps.draw`) : numéro -> pixels. Pas
+    /// enregistrées : le plugin les redessine à chaque démarrage.
+    map_images: HashMap<i64, Vec<u32>>,
     maps_dirty: bool,
     /// Contenu des sacs, par numéro (voir `bundles`)
     bundles: HashMap<u32, Vec<inventory::ItemStack>>,
@@ -1714,6 +1717,7 @@ impl Server {
             maps: HashMap::new(),
             zoom_offer: std::cell::Cell::new(None),
             map_locked: HashMap::new(),
+            map_images: HashMap::new(),
             maps_dirty: false,
             bundles: HashMap::new(),
             bundles_dirty: false,
@@ -4129,6 +4133,9 @@ impl Server {
                     if !ok {
                         warn!("[{}] server.trims : « {} » refusé (nom du jeu, ou plus de place : 13 motifs et 20 matières de plugins au plus)", plugin, name);
                     }
+                }
+                Action::Modify(plugin, kind, id, op, value) if kind == "map" => {
+                    self.plugin_map_action(&plugin, &id, &op, &value)
                 }
                 Action::Modify(plugin, kind, name, op, value) if kind == "loot" => {
                     self.plugin_loot_action(&plugin, &name, &op, &value)
