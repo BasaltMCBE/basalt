@@ -1061,6 +1061,11 @@ function server.setNpcSkin(pnj, nom, options) end
 ---@param place? { x: number, y: number, z: number } comptée depuis les yeux du joueur
 function Creature:rideOn(joueur, place) end
 
+--- Tourne la créature : yaw en degrés (0 = sud, 90 = ouest, 180 = nord, 270 = est, comme les
+--- joueurs). Pratique avec `setStatic(true)` : décor, coffre, PNJ tourné vers une allée.
+---@param yaw number
+function Creature:setYaw(yaw) end
+
 --- `true` : créature immobile, sans IA, gravité ni recul (PNJ, coffre, décor). Elle ne bouge
 --- plus que par `teleport`. `false` lui rend sa vie.
 ---@param immobile boolean

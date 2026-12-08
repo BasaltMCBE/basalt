@@ -2246,6 +2246,12 @@ function Creature:teleport(x, y, z, yaw)
   if yaw ~= nil then value = value .. string.format("\t%.2f", yaw) end
   modify("mob-act", string.format("%d", self.id), "teleport", value)
 end
+-- Orientation : creature:setYaw(degrés) la tourne (0 = sud, 90 = ouest, 180 = nord, 270 = est,
+-- comme le yaw des joueurs). Utile pour une créature immobile (setStatic) : décor, coffre, PNJ.
+function Creature:setYaw(yaw)
+  if type(yaw) ~= "number" then error("creature:setYaw(degrés)", 2) end
+  modify("mob-act", string.format("%d", self.id), "yaw", string.format("%.3f", yaw))
+end
 -- Familier : la créature suit ce joueur (creature:follow(joueur)) et réapparaît près de lui si
 -- elle est distancée ; sans joueur, elle reprend sa vie. Enregistré avec la créature.
 function Creature:follow(player)
