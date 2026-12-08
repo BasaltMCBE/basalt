@@ -2236,9 +2236,15 @@ function Creature:setHealth(value)
   modify("mob-act", string.format("%d", self.id), "health", tostring(value))
 end
 -- Déplace la créature : creature:teleport(x, y, z)
-function Creature:teleport(x, y, z)
-  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("creature:teleport(x, y, z)", 2) end
-  modify("mob-act", string.format("%d", self.id), "teleport", string.format("%.3f\t%.3f\t%.3f", x, y, z))
+-- creature:teleport(x, y, z, direction) : la direction (lacet en degrés, 0 = sud, 90 = ouest,
+-- 180 = nord, 270 = est) est facultative.
+function Creature:teleport(x, y, z, yaw)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or (yaw ~= nil and type(yaw) ~= "number") then
+    error("creature:teleport(x, y, z [, direction])", 2)
+  end
+  local value = string.format("%.3f\t%.3f\t%.3f", x, y, z)
+  if yaw ~= nil then value = value .. string.format("\t%.2f", yaw) end
+  modify("mob-act", string.format("%d", self.id), "teleport", value)
 end
 -- Orientation : creature:setYaw(degrés) la tourne (0 = sud, 90 = ouest, 180 = nord, 270 = est,
 -- comme le yaw des joueurs). Utile pour une créature immobile (setStatic) : décor, coffre, PNJ.
