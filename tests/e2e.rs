@@ -10125,13 +10125,17 @@ fn block_state_accepts_true_and_false() {
         &dir,
         "etats",
         r#"
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
 local L = {}
 function L:onPlayerJoin(event)
   local a = server.blockState("minecraft:lantern[hanging=true]")
   local b = server.blockState("minecraft:lantern[hanging=1]")
   local c = server.blockState("minecraft:lantern[hanging=false]")
   local d = server.blockState("minecraft:lantern")
-  event:getPlayer():sendMessage(string.format("ETATS %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d)))
+  local e = server.blockState("e2e:four[basalt:facing=2]")
+  local f = server.blockState("e2e:four")
+  event:getPlayer():sendMessage(string.format("ETATS %s %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d),
+    tostring(e ~= nil and f ~= nil and e ~= f)))
 end
 server.registerEvents(L)
 "#,
@@ -10155,7 +10159,7 @@ server.registerEvents(L)
         }
     }
     let seen = seen.expect("réponse du plugin");
-    assert!(seen.starts_with("ETATS true true"), "{}", seen);
+    assert!(seen.starts_with("ETATS true true true"), "{}", seen);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

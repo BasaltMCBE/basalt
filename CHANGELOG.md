@@ -9,7 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
-- **Corrigé** (plugins) : `server.blockState("minecraft:lantern[hanging=true]")` rendait nil : les propriétés oui/non du jeu sont des octets, et seul `hanging=1` était reconnu. `true` et `false` valent maintenant `1` et `0`.
+- **Corrigé** (plugins) : `server.blockState("minecraft:lantern[hanging=true]")` rendait nil : les propriétés oui/non du jeu sont des octets, et seul `hanging=1` était reconnu. `true` et `false` valent maintenant `1` et `0`. Il donne aussi les états d'un bloc créé par un plugin : `monserveur:fourneau[basalt:facing=2]` (0 nord, 1 est, 2 sud, 3 ouest), `[basalt:axis=…]`, `[basalt:stage=…]`.
 - **Corrigé** : les créatures (celles des plugins comprises) et les PNJ autour d'un joueur qui arrive n'apparaissaient qu'une fois son jeu « prêt », après son écran de chargement, soit plusieurs secondes après le terrain. Ils partent maintenant dès le signal d'apparition.
 - **Corrigé** (cartes) : le paquet d'une carte (ClientboundMapItemData) suit le format du protocole 2225 (parties facultatives précédées d'un booléen, couleurs sur 4 octets). L'ancien format faisait quitter le jeu dès qu'une carte s'affichait (« invalid enum value … packetId: 67 »).
 - **Ajouté** (plugins) : cartes dessinées par un plugin. `server.maps.draw(nom, pixels)` dessine une carte de 128 × 128 pixels (couleurs `0xRRGGBB`, transparent permis) et rend son numéro, stable d'un démarrage à l'autre ; `server.maps.item(nom)` donne la carte remplie qui la montre. `monde:setFrameItem(x, y, z, objet, rotation)` met un objet dans un cadre (une carte, pour un plan au mur). Un cadre garni par un plugin montre aussitôt son objet, carte comprise.
