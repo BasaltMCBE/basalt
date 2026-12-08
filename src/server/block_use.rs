@@ -265,7 +265,7 @@ impl Server {
     }
 
     /// Une pile vue par le jeu, comme dans les données d'un bloc (`Item1`, `RecordItem`…).
-    fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
+    pub(super) fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
         use crate::nbt::Tag;
         let name = self.data.as_ref()?.item_by_id(stack.id)?.name.clone();
         let mut fields = vec![
@@ -300,6 +300,10 @@ impl Server {
                 tag.push(("generation", Tag::Int(b.generation as i32)));
             }
             fields.push(("tag", Tag::compound(tag)));
+        }
+        // (une carte remplie : son numéro, pour qu'un cadre montre son dessin)
+        if let Some(map) = crate::item::label::map(stack.label) {
+            fields.push(("tag", Tag::compound(vec![("map_uuid", Tag::Long(map))])));
         }
         Some(Tag::compound(fields))
     }

@@ -1557,6 +1557,40 @@ Un générateur de plugin peut aussi nommer sa table dans `s:loot(x, y, z, "monp
 `LootGenerateEvent` voit passer ces tables sous leur nom. Seuls le nom et la variante des
 objets passent dans la table (pas le nom propre ni la description). `reload` vide les tables.
 
+## Cartes dessinées et cadres
+
+Un plugin peut dessiner une carte (un plan, un logo, un tableau des scores…) et la poser dans
+un cadre :
+
+```lua
+local pixels = {}
+for y = 0, 127 do
+  for x = 0, 127 do
+    pixels[y * 128 + x + 1] = ((x // 16 + y // 16) % 2 == 0) and 0xffffff or 0x3050a0
+  end
+end
+local id = server.maps.draw("monplugin:damier", pixels)   -- même numéro à chaque démarrage
+
+local monde = server.getWorld()
+monde:setBlock(10, 65, 4, "minecraft:frame[facing_direction=4]")  -- cadre tourné vers l'ouest
+server.getScheduler():scheduleDelayedTask(function()
+  monde:setFrameItem(10, 65, 4, server.maps.item(id))
+end, 1)
+joueur:getInventory():addItem(server.maps.item("monplugin:damier"))  -- ou la donner
+```
+
+| Fonction | Effet |
+|---|---|
+| `server.maps.draw(nom, pixels)` | dessine une carte de 128 × 128 pixels : `pixels`, 16 384 couleurs `0xRRGGBB`, ligne par ligne de haut en bas (`-1` ou `false` : transparent). Rend son numéro, le même pour le même nom à chaque démarrage. Ceux qui la voient déjà reçoivent le nouveau dessin |
+| `server.maps.item(nom ou numéro, quantité)` | la carte remplie qui montre ce dessin |
+| `server.maps.id(nom)`, `server.maps.remove(nom)` | son numéro ; l'oublier |
+| `monde:setFrameItem(x, y, z, objet, rotation)` | met un objet dans le cadre (`minecraft:frame` ou `glow_frame`) posé à cette place, tourné de `rotation` huitièmes de tour (0 à 7) ; `nil` le vide |
+
+- Le dessin n'est pas enregistré : redessinez-le à chaque démarrage (dans le corps du plugin),
+  avant que les joueurs ne le voient. Le cadre, lui, garde sa carte.
+- Une image plus grande se coupe en cartes de 128 × 128, posées dans des cadres côte à côte.
+- 4 096 images au plus.
+
 ## Ornements d'armure
 
 `server.trims` ajoute des motifs et des matières à la table de forgeron, après ceux du jeu :
