@@ -1909,10 +1909,25 @@ function Inventory:onClick(fn) self.click = fn return self end
 function Inventory:onClose(fn) self.close = fn return self end
 function Inventory:getTitle() return self.title end
 function Inventory:getSize() return self.size end
-function Inventory:open(player)
+-- `bloc` (facultatif) : le coffre dont le couvercle s'ouvre pendant que l'écran est ouvert
+-- (un bloc, ou { x, y, z }) ; `false` : aucun. Sans lui, le coffre que le joueur vient de
+-- cliquer s'anime.
+function Inventory:open(player, block)
   local name = type(player) == "table" and player.name or player
   if type(name) ~= "string" then error("inventaire:open(joueur) : joueur attendu", 2) end
-  pset(name, "menu", self.id)
+  local at = ""
+  if block == false then
+    at = "\tnone"
+  elseif block ~= nil then
+    local x = type(block) == "table" and (block.x or block[1])
+    local y = type(block) == "table" and (block.y or block[2])
+    local z = type(block) == "table" and (block.z or block[3])
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+      error("inventaire:open(joueur, bloc) : le bloc est un bloc ou { x, y, z }", 2)
+    end
+    at = "\t" .. math.floor(x) .. "\t" .. math.floor(y) .. "\t" .. math.floor(z)
+  end
+  pset(name, "menu", self.id .. at)
 end
 -- L'inventaire ne servira plus : il se ferme chez ceux qui le regardent et est oublié.
 function Inventory:destroy()
