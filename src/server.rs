@@ -4048,6 +4048,7 @@ impl Server {
                 | Action::PlayerSave(n)
                 | Action::PlayerGive(n, _, _)
                 | Action::PlayerHand(n, _, _)
+                | Action::PlayerCooldown(n, _, _)
                 | Action::PlayerFx(n, _, _, _) => {
                     self.enter_player(n);
                     true
@@ -4704,6 +4705,13 @@ impl Server {
                                 );
                             }
                             self.send_inventory(&addr);
+                        }
+                    }
+                }
+                Action::PlayerCooldown(name, category, ticks) => {
+                    if let Some(addr) = self.addr_of(&name) {
+                        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+                            self.send(&addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(&category, ticks));
                         }
                     }
                 }
