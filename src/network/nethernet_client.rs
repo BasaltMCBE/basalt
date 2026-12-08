@@ -136,14 +136,34 @@ impl NetherLink {
         sign: &dyn Fn(&[u8]) -> Vec<u8>,
         cpk: &str,
     ) -> Result<NetherLink, String> {
-        NetherLink::open(signal, id, "", Some((sign, cpk)))
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let assertion = |fp: &[(String, String)]| {
+            crate::auth::build_server_assertion(sign, cpk, "basalt.local", fp, now)
+        };
+        NetherLink::open(signal, id, "", Some(&assertion))
+    }
+
+    /// Comme `connect_signed`, avec un jeton Xbox déjà signé (`token`) : l'offre porte ce jeton
+    /// et la signature des empreintes par `sign`, la clé inscrite dans le jeton.
+    pub fn connect_with_token(
+        signal: SocketAddr,
+        id: u64,
+        sign: &dyn Fn(&[u8]) -> Vec<u8>,
+        token: &str,
+    ) -> Result<NetherLink, String> {
+        let assertion =
+            |fp: &[(String, String)]| crate::auth::build_assertion(sign, token, "basalt.local", fp);
+        NetherLink::open(signal, id, "", Some(&assertion))
     }
 
     fn open(
         signal: SocketAddr,
         id: u64,
         bot_key: &str,
-        signer: Option<(&dyn Fn(&[u8]) -> Vec<u8>, &str)>,
+        identity: Option<&dyn Fn(&[(String, String)]) -> String>,
     ) -> Result<NetherLink, String> {
         let ip = local_ip_for(signal).ok_or("aucune adresse locale utilisable")?;
         let socket =
@@ -160,18 +180,8 @@ impl NetherLink {
         let _unreliable = api.add_channel("UnreliableDataChannel".to_string());
         let (offer, pending) = api.apply().ok_or("offre WebRTC vide")?;
         let mut offer_sdp = offer.to_sdp_string();
-        if let Some((sign, cpk)) = signer {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let assertion = crate::auth::build_server_assertion(
-                sign,
-                cpk,
-                "basalt.local",
-                &crate::signaling::sdp_fingerprints(&offer_sdp),
-                now,
-            );
+        if let Some(identity) = identity {
+            let assertion = identity(&crate::signaling::sdp_fingerprints(&offer_sdp));
             offer_sdp = crate::signaling::sdp_insert_identity(&offer_sdp, &assertion);
         }
         let (status, body) = http(
