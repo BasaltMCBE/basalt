@@ -122,6 +122,8 @@ pub struct Config {
     pub fire_spreads: bool,
     /// Les mécaniques du jeu, coupées une à une dans basalt.yml (section gameplay)
     pub vanilla: crate::utils::vanilla::Vanilla,
+    /// Les règles du jeu qui n'ont pas d'autre réglage (`/gamerule`), section `gameplay`
+    pub rules: crate::utils::gamerules::GameRules,
     /// La pluie et l'orage viennent et repartent d'eux-mêmes (`weather-cycle`)
     pub weather_cycle: bool,
     pub player_view: i32,
@@ -235,6 +237,7 @@ impl Default for Config {
             mob_griefing: true,
             fire_spreads: true,
             vanilla: crate::utils::vanilla::Vanilla::default(),
+            rules: crate::utils::gamerules::GameRules::default(),
             weather_cycle: true,
             player_view: 4,
             max_visible: usize::MAX,
@@ -608,6 +611,15 @@ fn yml_template() -> String {
             continue;
         }
         t.push_str(&format!("  # {}\n  {}: true\n", doc, key));
+    }
+    // Les autres règles du jeu (/gamerule), avec leur valeur par défaut dans le jeu
+    for r in crate::utils::gamerules::ALL.iter() {
+        if let crate::utils::gamerules::Store::Own(key) = r.store {
+            t.push_str(&format!(
+                "  # {} ({})\n  {}: {}\n",
+                r.doc, r.name, key, r.default
+            ));
+        }
     }
     t
 }
@@ -1152,6 +1164,7 @@ impl Config {
                 c.vanilla.set(key, b);
             }
         }
+        c.rules.read(&|k| map.get(k).cloned());
         c.http_signaling = on("network.signaling", true);
         c.xbox_auth = on("players.xbox-auth", true);
         c.local_bots = on("players.local-bots", false);

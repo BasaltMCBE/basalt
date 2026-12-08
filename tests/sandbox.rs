@@ -986,7 +986,13 @@ fn beginner_examples_work() {
         a
     );
     assert!(
-        a.contains(&Action::PlayerTeleport("Lea".into(), 100.5, 65.62, 200.5, None)),
+        a.contains(&Action::PlayerTeleport(
+            "Lea".into(),
+            100.5,
+            65.62,
+            200.5,
+            None
+        )),
         "{:?}",
         a
     );

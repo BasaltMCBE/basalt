@@ -22,6 +22,7 @@ death.berries={0} s'est fait piquer à mort par un buisson de baies sucrées
 death.wall={0} a suffoqué dans un mur
 death.stalactite={0} a été empalé par une stalactite
 death.stalagmite={0} s'est empalé sur une stalagmite
+death.freeze={0} est mort de froid
 death.lava={0} a essayé de nager dans la lave
 death.inFire={0} est parti en flammes
 death.wither={0} s'est flétri

@@ -172,6 +172,7 @@ fn compile(crafts: &[Craft]) -> Recipes {
             .push(Recipe {
                 shape,
                 count: c.count as u16,
+                id: String::new(),
             });
     }
     out

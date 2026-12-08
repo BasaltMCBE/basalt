@@ -20,6 +20,7 @@ mod fire;
 mod fishing;
 mod flight;
 mod forms;
+mod gamerules;
 mod growth;
 mod handwork;
 mod lodestone;
@@ -721,6 +722,12 @@ struct Client {
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
     in_wall: u8,
+    /// Gel dans la neige poudreuse, en ticks (140 : gelé, il prend des dégâts)
+    frozen: u16,
+    /// Son livre de recettes a reçu la liste de ses recettes débloquées (recipesUnlock)
+    recipes_sent: bool,
+    /// Empreinte de son inventaire (et d'être dans l'eau) au dernier tour des recettes
+    recipe_key: u64,
     /// Apparence montrée aux autres : celle du jeu, ou celle qu'un plugin a donnée
     /// (None : apparence par défaut)
     skin: Option<Arc<crate::player::Skin>>,
@@ -999,6 +1006,11 @@ pub struct Server {
     cmd_origin: Option<(f32, f32, f32)>,
     cmd_signer: Option<String>,
     cmd_output: Option<Vec<String>>,
+    /// `/function` en cours : (commandes qu'il peut encore lancer, imbrication)
+    fn_budget: Option<(u64, u32)>,
+    /// Commande d'un joueur en cours, règle sendCommandFeedback coupée : seules ses erreurs
+    /// lui sont répondues
+    quiet_feedback: bool,
     /// Groupes de permissions (`permissions.yml`), et ce que les plugins en voient
     groups: crate::permission::groups::Groups,
     groups_snap: Arc<Vec<crate::lua::GroupSnap>>,
@@ -1699,6 +1711,8 @@ impl Server {
             cmd_origin: None,
             cmd_signer: None,
             cmd_output: None,
+            fn_budget: None,
+            quiet_feedback: false,
             groups: Default::default(),
             groups_snap: Default::default(),
             pvp_knock: None,
@@ -2307,7 +2321,24 @@ impl Server {
             })
             // Position enregistrée dans un autre monde (ou bouchée depuis) : un joueur
             // n'apparaît jamais coincé dans la roche
-            .unwrap_or_else(|| self.spawn_point());
+            ;
+        // Première visite : autour du point d'apparition (règle spawnRadius)
+        let first = self
+            .clients
+            .get(addr)
+            .and_then(|c| c.data.as_ref())
+            .map(|d| !d.has_pos)
+            .unwrap_or(true);
+        let mode = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode)
+            .unwrap_or(GameMode::Survival);
+        let spawn = match spawn {
+            Some(p) => p,
+            None if first => self.spread_spawn(mode),
+            None => self.spawn_point(),
+        };
         // Il regarde aussi dans la direction où il regardait en partant
         let (yaw, pitch) = self
             .clients
@@ -4818,7 +4849,11 @@ impl Server {
                 );
             }
             let words = crate::command::tokens(line.trim().trim_start_matches('/'));
+            // Règle sendCommandFeedback coupée : seules les erreurs lui reviennent
+            let feedback = self.rule_on("sendCommandFeedback");
+            let quiet = std::mem::replace(&mut self.quiet_feedback, !feedback);
             self.run_vanilla(Some(*addr), &command, &words[1.min(words.len())..]);
+            self.quiet_feedback = quiet;
             return;
         }
         let args: Vec<&str> = parts.take(32).collect();
@@ -4982,6 +5017,7 @@ impl Server {
             }
         }
         match sender {
+            Some(_) if self.quiet_feedback && !message.starts_with("§c") => {}
             Some(addr) => self.send(
                 &addr,
                 bedrock::ID_TEXT,
@@ -5743,83 +5779,8 @@ impl Server {
                     (true, n) => self.reply(sender, &format!("{} blocs remplis", n)),
                 }
             }
-            "gamerule" => {
-                // Toutes les règles que le serveur connaît, sous leur nom du jeu. L'heure et la
-                // météo valent pour ce monde (enregistrées avec lui, dans level.dat) ; les
-                // autres pour tout le serveur (enregistrées dans basalt.yml, section gameplay)
-                let realm = self.realm.clone();
-                let rules: Vec<(String, LVal)> = self
-                    .plugin_games()
-                    .iter()
-                    .find(|(w, _)| *w == realm)
-                    .map(|(_, g)| g.rules.clone())
-                    .unwrap_or_default();
-                let shown = |v: &LVal| match v {
-                    LVal::Bool(b) => b.to_string(),
-                    other => format!("{:?}", other),
-                };
-                if arg(0).is_empty() {
-                    let list: Vec<String> = rules
-                        .iter()
-                        .map(|(k, v)| format!("{} = {}", k, shown(v)))
-                        .collect();
-                    return self.reply(sender, &format!("Règles : {}", list.join(", ")));
-                }
-                let Some(rule) = plugin_world::rule_name(arg(0)) else {
-                    let names: Vec<&str> = rules.iter().map(|(k, _)| k.as_str()).collect();
-                    return self.reply(
-                        sender,
-                        &format!("§cRègle inconnue. Règles : {}", names.join(", ")),
-                    );
-                };
-                let value = match args.get(1).map(|w| w.to_ascii_lowercase()) {
-                    None => {
-                        let current = rules
-                            .iter()
-                            .find(|(k, _)| *k == rule)
-                            .map(|(_, v)| shown(v))
-                            .unwrap_or_default();
-                        return self.reply(sender, &format!("{} = {}", rule, current));
-                    }
-                    Some(w) if w == "true" || w == "false" => w == "true",
-                    Some(_) => return self.reply(sender, "§cLa valeur est true ou false"),
-                };
-                let text = value.to_string();
-                self.plugin_game_action("gamerule", &format!("rule:{}", rule), &text);
-                // Gardée au redémarrage
-                let keys: Vec<String> = match rule.as_str() {
-                    "doDaylightCycle" | "doWeatherCycle" => Vec::new(),
-                    "keepInventory" => vec!["gameplay.keep-inventory".into()],
-                    "mobGriefing" => vec!["gameplay.mob-griefing".into()],
-                    "doFireTick" => vec!["gameplay.fire-spreads".into()],
-                    "doMobSpawning" => vec![
-                        "gameplay.spawn-animals".into(),
-                        "gameplay.spawn-monsters".into(),
-                    ],
-                    other => vec![format!(
-                        "gameplay.{}",
-                        plugin_world::RULES
-                            .iter()
-                            .find(|(v, _)| *v == other)
-                            .map(|(_, k)| *k)
-                            .unwrap_or(other)
-                    )],
-                };
-                for key in keys {
-                    if let Err(e) = self.cfg.store(&key, &text) {
-                        warn!("Règle non enregistrée dans basalt.yml : {}", e);
-                    }
-                }
-                let scope = if matches!(rule.as_str(), "doDaylightCycle" | "doWeatherCycle") {
-                    "ce monde"
-                } else {
-                    "tout le serveur"
-                };
-                self.reply(
-                    sender,
-                    &format!("Règle {} mise à jour : {} ({})", rule, value, scope),
-                );
-            }
+            "gamerule" => self.gamerule_command(sender, args),
+            "function" => self.function_command(sender, args),
             "difficulty" => {
                 // Sans argument : la difficulté actuelle
                 if arg(0).is_empty() {
@@ -7853,6 +7814,7 @@ impl Server {
             Cause::Fall => !rules.fall_damage,
             Cause::Fire => !rules.fire_damage,
             Cause::Drown => !rules.drowning,
+            Cause::Block(contact::Hazard::Freeze) => !self.cfg.rules.flag("freezeDamage"),
             Cause::Block(_) => !rules.block_damage,
             Cause::Player(_) => !rules.pvp,
             _ => false,
@@ -7924,6 +7886,7 @@ impl Server {
             Cause::Block(contact::Hazard::Wall) => ("SUFFOCATION", None),
             Cause::Block(contact::Hazard::Stalactite) => ("FALLING_BLOCK", None),
             Cause::Block(contact::Hazard::Stalagmite) => ("FALL", None),
+            Cause::Block(contact::Hazard::Freeze) => ("FREEZE", None),
         };
         if self.plugins.listens("EntityDamageEvent") {
             let mut fields = vec![
@@ -8143,6 +8106,7 @@ impl Server {
             Cause::Block(contact::Hazard::Wall) => ("death.wall", None, false),
             Cause::Block(contact::Hazard::Stalactite) => ("death.stalactite", None, false),
             Cause::Block(contact::Hazard::Stalagmite) => ("death.stalagmite", None, false),
+            Cause::Block(contact::Hazard::Freeze) => ("death.freeze", None, false),
         };
         // Précisions : la lave plutôt que le feu, la flèche plutôt que le coup, l'explosion…
         let key = if self.hurt_kind.is_empty() {
@@ -8273,8 +8237,11 @@ impl Server {
                 &bedrock::respawn(spawn, bedrock::RESPAWN_SEARCHING, id),
             );
         }
+        // (règle showDeathMessages coupée : la console le note, le tchat n'en dit rien)
         if !message.is_empty() {
             info!("{}", crate::log::clean(&message, 128));
+        }
+        if !message.is_empty() && self.rule_on("showDeathMessages") {
             if translated {
                 let readers = self.readers();
                 for (a, lang) in readers {
@@ -8283,6 +8250,10 @@ impl Server {
             } else {
                 self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
             }
+        }
+        // Règle doImmediateRespawn : pas d'écran de mort, il revient tout de suite
+        if self.rule_on("doImmediateRespawn") {
+            self.respawn(addr);
         }
     }
 
@@ -12293,14 +12264,22 @@ impl Server {
                 }
             }
         }
-        // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part
-        data.recipes.check(
-            &grid,
-            output,
-            request
-                .created_count
-                .saturating_mul(Self::craft_times(request)),
-        )
+        // Le jeu annonce la quantité d'une fabrication, et le nombre de fabrications à part.
+        // Règle doLimitedCrafting : en survie, seulement les recettes que le joueur a débloquées
+        let count = request
+            .created_count
+            .saturating_mul(Self::craft_times(request));
+        if self.limited_crafting(c) {
+            let known = c.data.as_ref().map(|d| &d.recipes);
+            let locked = |id: &str| data.recipes.unlocks.iter().any(|(r, _)| r == id);
+            return data.recipes.check_allowed(&grid, output, count, &|id| {
+                !locked(id)
+                    || known
+                        .map(|k| k.binary_search_by(|r| r.as_str().cmp(id)).is_ok())
+                        .unwrap_or(false)
+            });
+        }
+        data.recipes.check(&grid, output, count)
     }
 
     /// Nombre de fabrications d'affilée demandées (fabriquer tout d'un coup), 1 au moins.
@@ -15448,7 +15427,9 @@ impl Server {
                         continue;
                     }
                     let (spawn, yaw, pitch) = self.place_for_spawn(&addr);
+                    let game_rules = crate::utils::gamerules::encode(&self.game_rules(), true);
                     let start = bedrock::start_game(&bedrock::StartGame {
+                        game_rules: &game_rules,
                         entity_id: id,
                         difficulty: self.cfg.difficulty.id(),
                         gamemode: self
@@ -16463,6 +16444,9 @@ impl Server {
                         score_tag: String::new(),
                         contact_at: None,
                         in_wall: 0,
+                        frozen: 0,
+                        recipes_sent: false,
+                        recipe_key: 0,
                         skin: None,
                         last_swing: 0,
                         shown_held: None,
@@ -17172,9 +17156,12 @@ impl Server {
             (bedrock::ID_SET_COMMANDS_ENABLED, Some(vec![1])),
             (
                 bedrock::ID_UPDATE_ADVENTURE_SETTINGS,
-                Some(bedrock::update_adventure_settings()),
+                Some(bedrock::update_adventure_settings(self.cfg.vanilla.pvp)),
             ),
-            (bedrock::ID_GAME_RULES_CHANGED, Some(vec![0])),
+            (
+                bedrock::ID_GAME_RULES_CHANGED,
+                Some(crate::utils::gamerules::encode(&self.game_rules(), false)),
+            ),
         ];
         let mut list = list;
         // Liste complète des entités, d'après les données du jeu
@@ -18084,6 +18071,10 @@ impl Server {
         {
             let _t = timings::scope("Tick — croissance (ticks aléatoires)");
             self.random_ticks();
+        }
+        if self.tick % 20 == 11 {
+            let _t = timings::scope("Tick — recettes débloquées");
+            self.recipes_tick();
         }
         if !self.block_updates.is_empty() {
             let _t = timings::scope("Plugins — mises à jour de blocs programmées");

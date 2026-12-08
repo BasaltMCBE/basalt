@@ -445,7 +445,8 @@ impl Server {
         for v in viewers {
             self.send(&v, bedrock::ID_REMOVE_ACTOR, &bedrock::remove_actor(id));
         }
-        if drop {
+        // (règle doEntityDrops : l'objet lui-même)
+        if drop && self.rule_on("doEntityDrops") {
             if let Some(item) = self.item_id(&boat_item(b.wood)) {
                 self.drop_stack(
                     (b.pos.0, b.pos.1, b.pos.2),

@@ -362,7 +362,10 @@ mod tests {
         // cartes qui la contiennent : elle-même (sans quoi le jeu ignore le dessin)
         assert_eq!(&body[7..10], &[1, 1, 2]);
         assert_eq!(&body[10..14], &[1, 0, 0, 0]); // échelle, puis ni objets ni décorations
-        assert_eq!(body.len(), 7 + 3 + 2 + 2 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128);
+        assert_eq!(
+            body.len(),
+            7 + 3 + 2 + 2 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128
+        );
         assert_eq!(&body[body.len() - 4..], &[0, 0, 0xff, 0xff]); // rouge opaque : B, V, R, A
                                                                   // Image de plugin : rouge opaque, puis un pixel transparent
         let mut text = "ff0000".repeat(128 * 128);
