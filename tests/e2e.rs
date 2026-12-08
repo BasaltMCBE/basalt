@@ -10050,3 +10050,64 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Le jeu n'annonce être prêt (SetLocalPlayerInitialized) qu'après son écran de chargement,
+/// parfois plusieurs secondes après le signal « apparu » : les PNJ et les créatures autour de
+/// lui partent dès ce signal, sans attendre cette annonce.
+#[test]
+fn npcs_and_creatures_show_before_the_game_says_it_is_ready() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-avant-pret-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "decor",
+        r#"
+server.entities.create("e2e:statue", { looks = "minecraft:cow", name = "Statue", health = 20 })
+server.getScheduler():scheduleDelayedTask(function()
+  local w = server.getWorld(server.worlds.default())
+  local x, y, z = w:getSpawn()
+  local c = server.entities.spawn("e2e:statue", x + 4, y + 1, z + 4)
+  c:setStatic(true)
+  w:spawnNpc("Guide", x - 4, y + 1, z - 4)
+end, 5)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(800));
+    // Connexion jusqu'au signal « apparu », sans jamais dire « prêt » (paquet 113)
+    let mut c = Client::new(addr);
+    c.handshake();
+    c.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(c.recv_game(false).0, 0x8f);
+    c.login(2225, "Lent", false);
+    c.wait_for(6);
+    c.game(8, &[3, 0, 0], Some(0xff));
+    c.wait_for(7);
+    c.game(8, &[4, 0, 0], Some(0xff));
+    c.wait_for(11);
+    c.game(69, &[8, 16], Some(0xff));
+    loop {
+        if c.wait_for(2) == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    let (mut creature, mut npc) = (false, false);
+    let started = std::time::Instant::now();
+    while !(creature && npc) && started.elapsed() < Duration::from_secs(5) {
+        if let Some((id, body)) = c.poll_game(Duration::from_millis(100)) {
+            let t = String::from_utf8_lossy(&body);
+            creature |= id == 13 && t.contains("Statue");
+            npc |= id == 12 && t.contains("Guide");
+        }
+    }
+    assert!(creature, "la créature doit apparaître avant que le jeu se dise prêt");
+    assert!(npc, "le PNJ doit apparaître avant que le jeu se dise prêt");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
