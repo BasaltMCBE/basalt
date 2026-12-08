@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `joueur:setScoreTag(texte)` et `joueur:getScoreTag()` : la ligne sous le pseudo d'un joueur (score, vie, grade…), vue par les autres joueurs et changée chez eux aussitôt ; `""` la retire. Elle n'est pas sauvegardée : un plugin la remet à la connexion.
 - **Corrigé** (packs, proxy) : un gros pack de ressources coupait le joueur pendant le téléchargement (« le joueur ne lit plus les données envoyées »), surtout derrière le proxy ou sur un jeu lent. Le jeu demande tous les morceaux d'un coup ; le serveur les envoyait tous aussitôt et la file d'envoi dépassait 6 Mo. Les morceaux partent maintenant au rythme du joueur (4 par tick au plus, seulement sous 1 Mo en attente vers lui), et le proxy cesse de lire la liaison d'un joueur dont la file dépasse 2 Mo, ce qui freine le serveur par TCP. La limite de 6 Mo reste comme garde-fou.
 - **Corrigé** (packs) : le dossier `resource_packs/` est cherché dans le dossier du serveur (comme `ops.txt` ou `white-list.txt`) et non dans le dossier d'où il est lancé.
 - **Ajouté** (plugins) : `joueur:stopSound(nom)` coupe un son chez un joueur (la musique d'un lobby avant un transfert, par exemple) ; sans nom, tous ses sons et sa musique.
