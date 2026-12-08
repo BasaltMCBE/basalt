@@ -801,6 +801,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
 | `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()` |
+| `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |

@@ -10422,6 +10422,17 @@ impl Server {
                     );
                 }
             }
+            // Orientation (degrés, 0 = sud, 90 = ouest, comme les joueurs) : décor, PNJ, coffre
+            "yaw" => {
+                let Some(yaw) = value.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else {
+                    return Err("setYaw attend un angle en degrés".into());
+                };
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.yaw = yaw.rem_euclid(360.0);
+                    m.sent = (f32::MAX, 0.0, 0.0);
+                }
+                self.mobs_dirty = true;
+            }
             "teleport" => {
                 let v: Vec<f32> = value
                     .split('\t')

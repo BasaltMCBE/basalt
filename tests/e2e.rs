@@ -9662,6 +9662,70 @@ server.registerEvents(L)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Orientation d'une créature immobile : `creature:setYaw(90)` la tourne, et le jeu reçoit
+/// sa nouvelle orientation (dans AddActor, ou par MoveActorAbsolute : 90° = 64 sur 256).
+#[test]
+fn creatures_turn_with_set_yaw() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-yaw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "yaw",
+        r#"
+server.entities.create("e2e:deco", { looks = "minecraft:cow", name = "Statue", health = 20 })
+local L = {}
+function L:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  local c = server.entities.spawn("e2e:deco", x + 2, y, z)
+  c:setStatic(true)
+  c:setYaw(90)
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut statue = 0u64;
+    let mut turned = false;
+    for _ in 0..4000 {
+        let (id, body) = c.recv_game(true);
+        let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
+        if id == 13 && has(b"Statue") {
+            let mut pos = 0;
+            read_varu32(&body, &mut pos).unwrap();
+            statue = read_varu32(&body, &mut pos).unwrap() as u64;
+            // AddActor : type, position, mouvement, tangage, puis lacet (f32)
+            let len = read_varu32(&body, &mut pos).unwrap() as usize;
+            let at = pos + len + 6 * 4 + 4;
+            let yaw = f32::from_le_bytes(body[at..at + 4].try_into().unwrap());
+            if (yaw - 90.0).abs() < 0.5 {
+                turned = true;
+                break;
+            }
+        }
+        if id == 18 && statue != 0 {
+            let mut pos = 0;
+            let who = read_varu32(&body, &mut pos).unwrap() as u64;
+            // drapeaux, x y z, puis tangage, lacet, tête
+            if who == statue && body.len() >= pos + 1 + 12 + 3 && body[pos + 1 + 12 + 1] == 64 {
+                turned = true;
+                break;
+            }
+        }
+    }
+    assert!(statue != 0, "la créature n'est jamais apparue");
+    assert!(turned, "l'orientation n'est pas partie au jeu");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Barrières et murets posés par /fill, /setblock et par un plugin se relient à leurs voisins, comme
 /// dans le jeu (avant, ils restaient dans leur état par défaut : poteaux isolés).
 #[test]
