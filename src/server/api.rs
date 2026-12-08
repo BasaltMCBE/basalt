@@ -1415,7 +1415,7 @@ impl Server {
                             ),
                             ("food", d.map(|d| round(d.food)).unwrap_or(Json::Null)),
                             ("dead", Json::Bool(c.dead.is_some())),
-                            ("operator", Json::Bool(self.ops.is_op(name))),
+                            ("operator", Json::Bool(self.is_op(name))),
                             (
                                 "effects",
                                 Json::Arr(

@@ -1983,7 +1983,7 @@ impl Server {
                         .or(c.own_skin.as_ref())
                         .map(|s| s.takes_parts())
                         .unwrap_or(true),
-                    op: self.ops.is_op(&d.name),
+                    op: self.is_op(&d.name),
                     gamemode: c.mode.save_id(),
                     perms: self.groups.effective(&d.name, &d.permissions),
                     world: world.to_string(),
@@ -2060,7 +2060,7 @@ impl Server {
     /// Ce pseudo peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
     /// y être inscrit ou être opérateur.
     fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name) || self.ops.is_op(name)
+        !self.cfg.white_list || self.whitelist.contains(name) || self.is_op(name)
     }
 
     /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
@@ -2158,6 +2158,37 @@ impl Server {
             }
             _ => {
                 info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload")
+            }
+        }
+    }
+
+    /// Opérateur ici : inscrit dans ops.txt, ou opérateur du réseau (ops.txt du proxy, pour
+    /// un joueur arrivé par le proxy).
+    pub(crate) fn is_op(&self, name: &str) -> bool {
+        self.ops.is_op(name) || self.link.is_network_op(name)
+    }
+
+    /// Le proxy a changé le rang d'opérateur du réseau d'un joueur : ses capacités et ses
+    /// commandes suivent tout de suite, et il est prévenu.
+    fn apply_network_ops(&mut self) {
+        for (addr, op) in self.link.take_op_changes() {
+            let Some(name) = self.clients.get(&addr).and_then(|c| c.name.clone()) else {
+                continue;
+            };
+            if op {
+                info!("{} est maintenant opérateur du réseau (proxy)", name);
+            } else {
+                info!("{} n'est plus opérateur du réseau (proxy)", name);
+            }
+            if !self.clients.get(&addr).is_some_and(|c| c.joined) {
+                continue;
+            }
+            self.send_abilities(&addr);
+            self.send_commands(&addr);
+            // (rien à dire s'il reste opérateur par l'ops.txt de ce serveur)
+            if !self.ops.is_op(&name) {
+                let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
+                self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             }
         }
     }
@@ -5011,7 +5042,7 @@ impl Server {
         else {
             return;
         };
-        let op = self.ops.is_op(&self.name_at(addr));
+        let op = self.is_op(&self.name_at(addr));
         self.send(
             addr,
             bedrock::ID_UPDATE_ABILITIES,
@@ -6614,7 +6645,7 @@ impl Server {
             }
             _ => return,
         };
-        let op = self.ops.is_op(&name);
+        let op = self.is_op(&name);
         // Les commandes du jeu d'abord, puis celles des plugins (qui ne les remplacent pas)
         let mut list: Vec<(String, String, Option<Vec<bedrock::Overload>>)> =
             VanillaCommands::all()
@@ -7358,7 +7389,7 @@ impl Server {
         };
         // Pas de caractères de contrôle. Les couleurs (§a, ou &a plus facile à taper) sont
         // réservées aux opérateurs ; chez les autres, les § sont retirés.
-        let op = self.ops.is_op(&name);
+        let op = self.is_op(&name);
         let clean: String = message
             .chars()
             .filter(|c| !c.is_control() && (op || *c != '§'))
@@ -14892,7 +14923,7 @@ impl Server {
                 };
                 let confirmed = reporters >= 2
                     || self.cfg.debug
-                    || (self.cfg.xbox_auth && self.ops.is_op(&self.name_at(&addr)));
+                    || (self.cfg.xbox_auth && self.is_op(&self.name_at(&addr)));
                 if !confirmed {
                     if log {
                         warn!("{} : signalement noté ; le repli pour le paquet {} attend qu'un autre joueur le confirme.", addr, packet);
@@ -15267,7 +15298,7 @@ impl Server {
                         spawn: self.spawn,
                         features,
                         custom_blocks: &self.custom_blocks.clone(),
-                        op: self.ops.is_op(&self.name_at(&addr)),
+                        op: self.is_op(&self.name_at(&addr)),
                         experiments: &self.cfg.experiments.clone(),
                     });
                     if features.jigsaw_before_start {
@@ -16913,7 +16944,7 @@ impl Server {
             .get(addr)
             .map(|c| c.mode)
             .unwrap_or(GameMode::Survival);
-        let op = self.ops.is_op(&self.name_at(addr));
+        let op = self.is_op(&self.name_at(addr));
         // `None` : paquet relevé auprès du serveur officiel, envoyé déjà compressé
         let list: Vec<(u32, Option<Vec<u8>>)> = vec![
             (
@@ -18247,6 +18278,7 @@ impl Server {
                         clients.contains_key(a)
                             || nether.as_ref().map(|n| n.in_use(a)).unwrap_or(false)
                     });
+                    self.apply_network_ops();
                 }
                 read
             };

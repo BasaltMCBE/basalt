@@ -241,6 +241,7 @@ fn a_player_moves_between_servers_through_the_proxy() {
             transfer: false,
             dimension: 0,
             authenticated: true,
+            op: true,
         };
         let mut fake =
             LinkClient::connect(link_a, &[1u8; 32], &hello, Duration::from_secs(2)).unwrap();
@@ -281,6 +282,7 @@ fn a_player_moves_between_servers_through_the_proxy() {
         fallback: "a".into(),
         white_list: false,
         white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
     };
     let stop_p = Arc::new(AtomicBool::new(false));
     let (ptx, prx) = mpsc::channel();
@@ -451,6 +453,7 @@ fn the_proxy_whitelist_refuses_before_any_server() {
         fallback: "a".into(),
         white_list: true,
         white_list_file: list.to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let (ptx, prx) = mpsc::channel();
@@ -558,6 +561,7 @@ fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
         fallback: "a".into(),
         white_list: false,
         white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
     };
     let stop_p = Arc::new(AtomicBool::new(false));
     let (ptx, prx) = mpsc::channel();
@@ -640,6 +644,113 @@ fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
     p.wait_for(7, "pile de packs");
     p.send(8, &[3, 0, 0]);
     p.wait_for(11, "StartGame");
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    stop_a.store(true, Ordering::Relaxed);
+    handle_a.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Plugin du serveur : dit au joueur, à son arrivée, s'il est opérateur.
+const PLUGIN_OP: &str = r#"
+local O = {}
+function O:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:sendMessage("op=" .. tostring(p:isOp()))
+end
+server.registerEvents(O)
+"#;
+
+/// Opérateurs du réseau : `op`/`deop` à la console du proxy rendent un joueur opérateur sur le
+/// serveur où il joue, sans toucher à l'ops.txt de ce serveur.
+#[test]
+fn network_operators_are_set_from_the_proxy() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-op-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir_a = root.join("a");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::write(dir_a.join("proxy-secret.key"), SECRET).unwrap();
+    write_plugin(&dir_a, "OpCheck", PLUGIN_OP);
+    let stop_a = Arc::new(AtomicBool::new(false));
+    let (link_a, handle_a) = start_backend(&dir_a, stop_a.clone());
+
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let ops = root.join("ops.txt");
+    std::fs::write(&ops, "# opérateurs du réseau\nChef\n").unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![Backend {
+            name: "a".into(),
+            address: link_a.to_string(),
+            aliases: vec![],
+        }],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: ops.to_string_lossy().into_owned(),
+    };
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut p = Player {
+        link: NetherLink::connect(signal, 4343).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body("chef"));
+    let (status, _) = p.wait_for(2, "login accepté");
+    assert_eq!(status, vec![0, 0, 0, 0]);
+    p.wait_for(6, "packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[4, 0, 0]);
+    p.wait_for(11, "StartGame");
+    p.send(69, &[6, 16]);
+    p.wait_spawn("apparition sur a");
+    p.send(113, &[2]);
+    // Inscrit dans l'ops.txt du proxy (majuscules ignorées) : opérateur dès l'arrivée
+    p.wait_text("op=true");
+
+    // Retiré par la console du proxy : le serveur le sait tout de suite et le prévient
+    console.send("deop Chef".into()).unwrap();
+    p.wait_text("n'êtes plus opérateur");
+    let text = std::fs::read_to_string(&ops).unwrap();
+    assert!(!text.lines().any(|l| l == "chef"), "{}", text);
+
+    // Rendu par la console : opérateur à nouveau, enregistré dans l'ops.txt du proxy
+    console.send("op Chef".into()).unwrap();
+    p.wait_text("maintenant opérateur");
+    let text = std::fs::read_to_string(&ops).unwrap();
+    assert!(text.lines().any(|l| l == "chef"), "{}", text);
+    // L'ops.txt du serveur n'est pas touché
+    let local = std::fs::read_to_string(dir_a.join("ops.txt")).unwrap_or_default();
+    assert!(!local.contains("chef"), "ops.txt du serveur : {}", local);
 
     stop_p.store(true, Ordering::Relaxed);
     handle_p.join().unwrap();

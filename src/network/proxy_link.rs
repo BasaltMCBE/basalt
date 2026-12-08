@@ -129,6 +129,9 @@ pub struct Hello {
     pub dimension: i32,
     /// Compte Xbox vérifié par le proxy
     pub authenticated: bool,
+    /// Opérateur du réseau (ops.txt du proxy) : opérateur sur ce serveur aussi, en plus des
+    /// opérateurs de son propre ops.txt
+    pub op: bool,
 }
 
 impl Hello {
@@ -142,6 +145,7 @@ impl Hello {
         v.set("transfer", Value::Bool(self.transfer));
         v.set("dimension", Value::Num(self.dimension as f64));
         v.set("authenticated", Value::Bool(self.authenticated));
+        v.set("op", Value::Bool(self.op));
         v.to_json()
     }
 
@@ -175,11 +179,12 @@ impl Hello {
                 .get("authenticated")
                 .and_then(|b| b.as_bool())
                 .unwrap_or(false),
+            op: v.get("op").and_then(|b| b.as_bool()).unwrap_or(false),
         })
     }
 }
 
-/// Ordre envoyé par le serveur au proxy.
+/// Ordre échangé sur la liaison : du serveur au proxy, sauf `Op` (du proxy au serveur).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
     /// Le joueur part vers un autre serveur : `target` est le nom d'un serveur du proxy ou
@@ -192,6 +197,8 @@ pub enum Control {
     /// réseau. Une liaison coupée sans cet ordre est un serveur arrêté net : le proxy ramène
     /// alors le joueur sur le serveur de repli.
     Close,
+    /// Du proxy au serveur : le joueur devient (ou n'est plus) opérateur du réseau.
+    Op(bool),
 }
 
 impl Control {
@@ -205,6 +212,10 @@ impl Control {
             }
             Control::Ready => v.set("type", Value::Str("ready".into())),
             Control::Close => v.set("type", Value::Str("close".into())),
+            Control::Op(op) => {
+                v.set("type", Value::Str("op".into()));
+                v.set("op", Value::Bool(*op));
+            }
         }
         let mut out = vec![MSG_CONTROL];
         out.extend_from_slice(v.to_json().as_bytes());
@@ -223,6 +234,7 @@ impl Control {
             }),
             "ready" => Some(Control::Ready),
             "close" => Some(Control::Close),
+            "op" => Some(Control::Op(v.get("op")?.as_bool()?)),
             _ => None,
         }
     }
@@ -350,6 +362,8 @@ pub struct LinkServer {
     max_sessions: usize,
     pub traffic: Traffic,
     refused_logged: Option<Instant>,
+    /// Rangs d'opérateur du réseau changés par le proxy, pas encore vus par le serveur
+    op_changes: Vec<(SocketAddr, bool)>,
 }
 
 impl LinkServer {
@@ -363,6 +377,7 @@ impl LinkServer {
             max_sessions: 0,
             traffic: Traffic::default(),
             refused_logged: None,
+            op_changes: Vec::new(),
         }
     }
 
@@ -377,6 +392,7 @@ impl LinkServer {
             max_sessions,
             traffic: Traffic::default(),
             refused_logged: None,
+            op_changes: Vec::new(),
         })
     }
 
@@ -565,9 +581,15 @@ impl LinkServer {
             for m in messages {
                 read += 1;
                 self.traffic.datagrams_in += 1;
-                // Seuls les lots du jeu passent : le proxy n'a rien d'autre à dire
+                // Les lots du jeu, et le rang d'opérateur du réseau : le proxy n'a rien
+                // d'autre à dire
                 if m.first() == Some(&MSG_BATCH) {
                     events.push(NetEvent::Packet(*addr, m));
+                } else if let Some(Control::Op(op)) = Control::decode(&m) {
+                    if c.hello.op != op {
+                        c.hello.op = op;
+                        self.op_changes.push((*addr, op));
+                    }
                 }
             }
             if let Some(reason) = fault {
@@ -603,6 +625,18 @@ impl LinkServer {
     /// Octets en attente d'envoi vers le proxy pour ce joueur.
     pub fn backlog(&self, addr: &SocketAddr) -> usize {
         self.conns.get(addr).map(|c| c.outbuf.len()).unwrap_or(0)
+    }
+
+    /// Opérateur du réseau : un joueur de ce pseudo, relié par le proxy, en a le rang.
+    pub fn is_network_op(&self, name: &str) -> bool {
+        self.conns
+            .values()
+            .any(|c| c.hello.op && c.hello.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Joueurs dont le proxy vient de changer le rang d'opérateur du réseau.
+    pub fn take_op_changes(&mut self) -> Vec<(SocketAddr, bool)> {
+        std::mem::take(&mut self.op_changes)
     }
 
     /// Ordre pour le proxy (transfert, arrivée terminée).
@@ -716,6 +750,11 @@ impl LinkClient {
         self.hello.is_none()
     }
 
+    /// Ordre pour le serveur (rang d'opérateur du réseau).
+    pub fn control(&mut self, control: &Control) {
+        self.send(&control.encode());
+    }
+
     /// Lot du jeu (avec son 0xfe) vers le serveur.
     pub fn send(&mut self, batch: &[u8]) {
         if self.hello.is_some() {
@@ -810,6 +849,7 @@ mod tests {
             transfer: true,
             dimension: 0,
             authenticated: true,
+            op: true,
         }
     }
 
@@ -828,6 +868,8 @@ mod tests {
     #[test]
     fn control_round_trips() {
         for c in [
+            Control::Op(true),
+            Control::Op(false),
             Control::Ready,
             Control::Close,
             Control::Transfer {

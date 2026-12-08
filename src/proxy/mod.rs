@@ -17,11 +17,17 @@
 //!
 //! Réglages : `proxy.yml` (créé au premier démarrage). Commandes de la console : `list`,
 //! `servers`, `send <joueur> <serveur>`, `kick <joueur> [motif]`, `alert <message>`,
-//! `addserver <nom> <adresse> [alias…]`, `removeserver <nom>`, `whitelist …`, `reload`, `stop`.
+//! `addserver <nom> <adresse> [alias…]`, `removeserver <nom>`, `whitelist …`, `op <joueur>`,
+//! `deop <joueur>`, `ops`, `reload`, `stop`.
 //!
 //! Liste blanche du réseau : avec `white-list: true`, seuls les comptes inscrits dans
 //! `white-list.txt` (même format que celui des serveurs) entrent, refusés au proxy avant toute
 //! liaison vers un serveur. Le fichier est relu tout seul quand il change.
+//!
+//! Opérateurs du réseau : `op <joueur>` / `deop <joueur>` (fichier `ops.txt` du proxy, relu
+//! tout seul). Un opérateur du réseau est opérateur sur chaque serveur où il joue, en plus des
+//! opérateurs de l'`ops.txt` de ce serveur : le proxy le dit au serveur dans la présentation
+//! signée de la liaison, puis par un ordre `op` quand ça change.
 //!
 //! Serveurs à chaud : la liste des serveurs (et `default`, `fallback`, `motd`, `max-players`,
 //! `protection`) se change sans redémarrer, par la console ou en modifiant `proxy.yml`, relu
@@ -107,6 +113,8 @@ pub struct ProxyConfig {
     pub white_list: bool,
     /// Fichier de la liste blanche (un pseudo par ligne, comme white-list.txt des serveurs)
     pub white_list_file: String,
+    /// Opérateurs du réseau (un pseudo par ligne, comme ops.txt des serveurs)
+    pub ops_file: String,
 }
 
 const TEMPLATE: &str = "# Proxy Basalt : l'adresse unique du réseau. Les joueurs s'y connectent, et le proxy les\n# amène sur les serveurs ci-dessous, qu'ils peuvent ensuite changer sans écran de chargement.\n# Après une modification, redémarrez le proxy.\n\nnetwork:\n  # Adresse et port de connexion (TCP, signalisation NetherNet) : à ouvrir au public\n  ip: \"0.0.0.0\"\n  port: 19132\n  # Port UDP de la liaison NetherNet : à ouvrir au public aussi\n  udp-port: 19140\n  # Adresse publique de la machine (derrière une box : celle de la box)\n  public-ip: \"\"\n  # Fils NetherNet (0 : selon le nombre de places et de cœurs)\n  threads: 0\n\n# Nom affiché dans la liste des serveurs du jeu\nmotd: \"Serveur Basalt\"\nmax-players: 200\n# true : seuls les comptes Xbox vérifiés entrent (à garder en production)\nxbox-auth: true\n# Secret partagé avec les serveurs (le même fichier sur chacun, proxy.secret-file dans\n# leur basalt.yml). Créé au premier démarrage : copiez-le, ne le publiez jamais\nsecret-file: \"proxy-secret.key\"\n# Numéro de ce proxy (0 à 255), différent pour chaque proxy si vous en avez plusieurs\nproxy-id: 0\n\n# Liste blanche du réseau : true, seuls les joueurs de white-list.txt (un pseudo par ligne)\n# entrent, refusés ici avant d'atteindre un serveur. Console : whitelist on | off | add | remove\nwhite-list: false\n\nprotection:\n  # Joueurs connectés en même temps depuis une même adresse\n  max-connections-per-ip: 4\n  # Demandes de connexion par adresse toutes les 10 secondes\n  joins-per-ip: 8\n\n# Serveurs Basalt derrière le proxy : nom, adresse de leur liaison (section proxy de leur\n# basalt.yml) et, si besoin, les autres adresses sous lesquelles les plugins les désignent\nservers:\n  lobby:\n    address: \"127.0.0.1:19150\"\n    aliases: []\n\n# Serveur où arrivent les joueurs\ndefault: lobby\n# Serveur où ils reviennent si le leur s'arrête ou refuse un transfert\nfallback: lobby\n";
@@ -210,6 +218,7 @@ impl ProxyConfig {
             fallback,
             white_list: flag("white-list", false),
             white_list_file: text_of("white-list-file", "white-list.txt"),
+            ops_file: text_of("ops-file", "ops.txt"),
         })
     }
 
@@ -326,6 +335,8 @@ struct Session {
     /// Le lot qui portait le login : rejoué à chaque serveur
     login_batch: Vec<u8>,
     entity: i64,
+    /// Opérateur du réseau, tel que le serveur actuel le sait
+    op: bool,
     /// Serveur actuel et sa liaison
     server: String,
     link: Option<LinkClient>,
@@ -369,6 +380,9 @@ pub struct Proxy {
     /// Liste blanche du réseau, relue quand son fichier change
     whitelist: NameList,
     whitelist_stamp: Option<std::time::SystemTime>,
+    /// Opérateurs du réseau, relus quand leur fichier change
+    ops: NameList,
+    ops_stamp: Option<std::time::SystemTime>,
 }
 
 /// Lance le proxy et tourne jusqu'à `stop` (ou la commande `stop`).
@@ -432,8 +446,11 @@ impl Proxy {
             config_checked: Instant::now(),
             whitelist: NameList::default(),
             whitelist_stamp: None,
+            ops: NameList::default(),
+            ops_stamp: None,
         };
         proxy.load_whitelist();
+        proxy.load_ops();
         if proxy.cfg.xbox_auth {
             let cache = Path::new("auth-keys.json");
             if let Ok(k) = KeySet::load(cache) {
@@ -473,6 +490,12 @@ impl Proxy {
             info!("{} a changé : relecture", self.cfg.white_list_file);
             self.load_whitelist();
             self.enforce_whitelist("Vous avez été retiré de la liste blanche du réseau.");
+        }
+        let stamp = file_stamp(Path::new(&self.cfg.ops_file));
+        if stamp != self.ops_stamp {
+            info!("{} a changé : relecture", self.cfg.ops_file);
+            self.load_ops();
+            self.sync_ops();
         }
         let Some(path) = self.config_path.clone() else {
             return;
@@ -544,6 +567,7 @@ impl Proxy {
         }
         let keep = self.cfg.clone();
         let list_moved = new.white_list_file != keep.white_list_file;
+        let ops_moved = new.ops_file != keep.ops_file;
         let turned_on = new.white_list && !keep.white_list;
         if new.white_list != keep.white_list {
             info!(
@@ -569,6 +593,10 @@ impl Proxy {
         if list_moved {
             self.load_whitelist();
         }
+        if ops_moved {
+            self.load_ops();
+            self.sync_ops();
+        }
         if turned_on || list_moved {
             self.enforce_whitelist("Le réseau vient de passer en liste blanche.");
         }
@@ -592,9 +620,10 @@ impl Proxy {
         }
     }
 
-    /// Ce joueur peut-il entrer sur le réseau ? Toujours si la liste blanche est éteinte.
+    /// Ce joueur peut-il entrer sur le réseau ? Toujours si la liste blanche est éteinte ;
+    /// sinon il faut y être inscrit ou être opérateur du réseau (comme sur un serveur).
     pub fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name)
+        !self.cfg.white_list || self.whitelist.contains(name) || self.ops.contains(name)
     }
 
     /// Déconnecte les joueurs du réseau qui ne sont pas (ou plus) sur la liste blanche.
@@ -721,6 +750,83 @@ impl Proxy {
             _ => {
                 info!("Usage : whitelist on | off | add <joueur> | remove <joueur> | list | reload")
             }
+        }
+    }
+
+    // --- Opérateurs du réseau -------------------------------------------------------------
+
+    /// (Re)lit le fichier des opérateurs du réseau.
+    fn load_ops(&mut self) {
+        let path = PathBuf::from(&self.cfg.ops_file);
+        self.ops_stamp = file_stamp(&path);
+        self.ops = NameList::load(&path);
+        if !self.ops.is_empty() {
+            info!("{} opérateur(s) du réseau", self.ops.len());
+            if !self.cfg.xbox_auth {
+                warn!("Opérateurs du réseau sans authentification Xbox (xbox-auth: false) : les pseudos ne sont pas vérifiés, n'importe qui peut prendre celui d'un opérateur");
+            }
+        }
+    }
+
+    /// Opérateur du réseau ?
+    pub fn is_network_op(&self, name: &str) -> bool {
+        self.ops.contains(name)
+    }
+
+    /// Dit aux serveurs le rang de chaque joueur relié dont il a changé.
+    fn sync_ops(&mut self) {
+        let ops = &self.ops;
+        for s in self.sessions.values_mut() {
+            let want = ops.contains(&s.name);
+            if want == s.op {
+                continue;
+            }
+            if let Some(link) = s.link.as_mut() {
+                link.control(&Control::Op(want));
+                s.op = want;
+            }
+        }
+    }
+
+    /// Commandes `op`, `deop` et `ops` de la console du proxy.
+    fn op_command(&mut self, command: &str, name: Option<&str>) {
+        if command == "ops" {
+            match name {
+                Some("reload") => {
+                    self.load_ops();
+                    self.sync_ops();
+                    info!("Opérateurs du réseau relus : {}", self.ops.len());
+                }
+                _ => {
+                    let list = self.ops.list();
+                    info!(
+                        "{} opérateur(s) du réseau : {}",
+                        list.len(),
+                        list.join(", ")
+                    );
+                }
+            }
+            return;
+        }
+        let Some(name) = name else {
+            info!("Usage : {} <joueur>", command);
+            return;
+        };
+        let name = crate::log::clean(name, 32);
+        let grant = command == "op";
+        match self.ops.set(&name, grant) {
+            Ok(true) => {
+                self.ops_stamp = file_stamp(Path::new(&self.cfg.ops_file));
+                if grant {
+                    info!("{} est maintenant opérateur du réseau", name);
+                } else {
+                    info!("{} n'est plus opérateur du réseau", name);
+                }
+                self.sync_ops();
+            }
+            Ok(false) if grant => info!("{} est déjà opérateur du réseau", name),
+            Ok(false) => info!("{} n'est pas opérateur du réseau", name),
+            Err(e) => warn!("{} non enregistré : {}", self.cfg.ops_file, e),
         }
     }
 
@@ -961,6 +1067,7 @@ impl Proxy {
                         authenticated: false,
                         login_batch: Vec::new(),
                         entity: 0,
+                        op: false,
                         server: String::new(),
                         link: None,
                         arriving: None,
@@ -1234,7 +1341,9 @@ impl Proxy {
             transfer: from.is_some(),
             dimension,
             authenticated: s.authenticated,
+            op: self.ops.contains(&s.name),
         };
+        let op = hello.op;
         let login = s.login_batch.clone();
         let address = backend
             .address
@@ -1255,6 +1364,7 @@ impl Proxy {
                 old.close();
             }
             s.link = Some(link);
+            s.op = op;
             s.server = backend.name.clone();
             s.arriving = Some(Arrival {
                 since: Instant::now(),
@@ -1329,6 +1439,8 @@ impl Proxy {
 
     fn on_control(&mut self, key: &SocketAddr, control: Control) {
         match control {
+            // (ordre du proxy vers les serveurs : un serveur n'a pas à l'envoyer)
+            Control::Op(_) => {}
             Control::Ready => {
                 if let Some(s) = self.sessions.get_mut(key) {
                     if s.arriving.take().is_some() {
@@ -1596,6 +1708,7 @@ impl Proxy {
                 }
             }
             "reload" => self.reload(),
+            cmd @ ("op" | "deop" | "ops") => self.op_command(cmd, words.next()),
             "whitelist" | "allowlist" => {
                 let args: Vec<&str> = words.collect();
                 self.whitelist_command(&args);
@@ -1661,7 +1774,7 @@ impl Proxy {
                 }
             }
             other => info!(
-                "Commande inconnue : {} (list, servers, send, kick, alert, addserver, removeserver, whitelist, reload, stop)",
+                "Commande inconnue : {} (list, servers, send, kick, alert, addserver, removeserver, whitelist, op, deop, ops, reload, stop)",
                 crate::log::clean(other, 32)
             ),
         }
