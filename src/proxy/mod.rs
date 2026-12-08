@@ -65,6 +65,10 @@ const MAX_BYTES_PER_SEC: usize = 4 * 1024 * 1024;
 /// Données en attente vers un serveur ; au-delà, le joueur est déconnecté.
 const MAX_LINK_BACKLOG: usize = 32 * 1024 * 1024;
 
+/// File NetherNet d'un joueur au-delà de laquelle sa liaison au serveur n'est plus lue
+/// (le serveur attend alors, freiné par TCP)
+const LINK_PAUSE: usize = 2 * 1024 * 1024;
+
 const ID_DISCONNECT: u32 = 5;
 
 /// Un serveur derrière le proxy.
@@ -1271,11 +1275,17 @@ impl Proxy {
             .filter(|(_, s)| s.link.is_some())
             .map(|(k, _)| *k)
             .collect();
+        // Un jeu qui ne suit plus : sa liaison n'est plus lue tant que sa file NetherNet
+        // atteint LINK_PAUSE, et jamais plus que ce qu'il reste en dessous. TCP freine alors
+        // le serveur de lui-même, au lieu que tout s'entasse ici jusqu'à couper le joueur.
         let mut out = Vec::new();
         for key in keys {
             out.clear();
+            let room = LINK_PAUSE.saturating_sub(self.nether.backlog(&key));
             if let Some(link) = self.sessions.get_mut(&key).and_then(|s| s.link.as_mut()) {
-                link.poll(&mut out);
+                if room > 0 {
+                    link.poll_upto(&mut out, room);
+                }
                 link.flush();
             }
             for ev in out.drain(..) {

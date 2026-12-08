@@ -401,6 +401,11 @@ const MAX_STEP_VERTICAL: f32 = 8.0;
 /// nouveaux objets en pause, positions deux fois par seconde), puis bloqué (une fois par seconde).
 const SLOW_HEAVY: usize = 1024 * 1024;
 const SLOW_STUCK: usize = 3 * 1024 * 1024;
+/// Morceaux de packs envoyés au plus par joueur et par tick (128 Ko chacun)
+const PACK_CHUNKS_PER_TICK: usize = 4;
+/// Au-delà de ce qui attend encore d'être envoyé à un joueur, ses morceaux de packs
+/// attendent le tick suivant
+const PACK_BACKLOG_MAX: usize = 1024 * 1024;
 /// Mise en forme d'un message de chat, qu'un plugin peut changer pendant `PlayerChatEvent`.
 const CHAT_FORMAT: &str = "<{name}§r> {message}";
 
@@ -861,6 +866,9 @@ struct Client {
     violations_logged: u8,
     /// Morceaux de packs de ressources envoyés à cette connexion
     pack_chunks: u32,
+    /// Morceaux de packs demandés, pas encore envoyés : ils partent au rythme du joueur
+    /// (voir `pack_upload_tick`)
+    pack_queue: VecDeque<(String, u32)>,
 }
 
 pub struct Server {
@@ -15138,42 +15146,12 @@ impl Server {
                         self.violation(&addr, "trop de morceaux de packs demandés");
                         return;
                     }
-                    if let Some((id, index)) = bedrock::read_pack_chunk_request(&body) {
-                        // Le cas courant : le morceau tout prêt (voir prepare_pack_batches)
-                        let ready = self.pack_batches.get().and_then(|batches| {
-                            let at = self.packs.iter().position(|p| p.wire_id() == id)?;
-                            batches.get(at)?.get(index as usize).cloned()
-                        });
-                        if let Some(batch) = ready.filter(|_| {
-                            self.clients
-                                .get(&addr)
-                                .map(|c| c.compression)
-                                .unwrap_or(false)
-                        }) {
-                            self.net_send(&addr, &batch);
-                            continue;
-                        }
-                        let chunk = self
-                            .packs
-                            .iter()
-                            .find(|p| p.wire_id() == id || p.uuid == id)
-                            .and_then(|p| {
-                                p.chunk(index).map(|(offset, data)| {
-                                    bedrock::resource_pack_chunk_data(&id, index, offset, data)
-                                })
-                            });
-                        match chunk {
-                            Some(packet) => {
-                                self.send(&addr, bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &packet)
-                            }
-                            None => {
-                                if self.cfg.debug {
-                                    debug!(
-                                        "{} : morceau {} du pack {} demandé, mais il n'existe pas",
-                                        addr, index, id
-                                    );
-                                }
-                            }
+                    // Le jeu demande souvent tous les morceaux d'un coup : les envoyer tous
+                    // remplirait sa file d'envoi plus vite qu'il ne la vide (et la liaison
+                    // serait coupée). Ils partent au fil des ticks (voir pack_upload_tick).
+                    if let Some(request) = bedrock::read_pack_chunk_request(&body) {
+                        if let Some(c) = self.clients.get_mut(&addr) {
+                            c.pack_queue.push_back(request);
                         }
                     }
                     continue;
@@ -15252,6 +15230,10 @@ impl Server {
                             _ => true,
                         }
                     };
+                    // Les packs sont réglés (reçus ou refusés) : plus rien à envoyer
+                    if let Some(c) = self.clients.get_mut(&addr) {
+                        c.pack_queue.clear();
+                    }
                     if stack_first {
                         let none = self
                             .clients
@@ -16357,6 +16339,7 @@ impl Server {
                         reported_error: false,
                         violations_logged: 0,
                         pack_chunks: 0,
+                        pack_queue: VecDeque::new(),
                     },
                 );
                 self.next_id += 1;
@@ -16744,6 +16727,78 @@ impl Server {
             Err(e) => {
                 error!("Transport NetherNet indisponible : {}", e);
                 self.start_failed = true;
+            }
+        }
+    }
+
+    /// Envoie les morceaux de packs en attente, au rythme de chaque joueur : au plus
+    /// PACK_CHUNKS_PER_TICK par tick, et seulement si ce qui attend encore de partir vers lui
+    /// (file NetherNet, ou liaison du proxy) reste sous PACK_BACKLOG_MAX. La file NetherNet
+    /// est lue à jour (`NetherNetHandle::backlog`) : `slow`, relevé tous les 4 ticks, laisse
+    /// passer plusieurs Mo entre deux relevés.
+    fn pack_upload_tick(&mut self) {
+        let waiting: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| !c.pack_queue.is_empty())
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in waiting {
+            let nether = match self.nether.as_ref() {
+                Some(n) if n.has(&addr) => n.backlog(&addr),
+                _ => 0,
+            };
+            let backlog = nether + self.link.backlog(&addr);
+            if backlog >= PACK_BACKLOG_MAX {
+                continue;
+            }
+            for _ in 0..PACK_CHUNKS_PER_TICK {
+                let Some((id, index)) = self
+                    .clients
+                    .get_mut(&addr)
+                    .and_then(|c| c.pack_queue.pop_front())
+                else {
+                    break;
+                };
+                self.send_pack_chunk(&addr, &id, index);
+            }
+        }
+    }
+
+    /// Un morceau de pack demandé par le jeu.
+    fn send_pack_chunk(&mut self, addr: &SocketAddr, id: &str, index: u32) {
+        // Le cas courant : le morceau tout prêt (voir prepare_pack_batches)
+        let ready = self.pack_batches.get().and_then(|batches| {
+            let at = self.packs.iter().position(|p| p.wire_id() == id)?;
+            batches.get(at)?.get(index as usize).cloned()
+        });
+        let compressed = self
+            .clients
+            .get(addr)
+            .map(|c| c.compression)
+            .unwrap_or(false);
+        if let Some(batch) = ready.filter(|_| compressed) {
+            self.net_send(addr, &batch);
+            return;
+        }
+        let chunk = self
+            .packs
+            .iter()
+            .find(|p| p.wire_id() == id || p.uuid == id)
+            .and_then(|p| {
+                p.chunk(index).map(|(offset, data)| {
+                    bedrock::resource_pack_chunk_data(id, index, offset, data)
+                })
+            });
+        match chunk {
+            Some(packet) => self.send(addr, bedrock::ID_RESOURCE_PACK_CHUNK_DATA, &packet),
+            None => {
+                if self.cfg.debug {
+                    debug!(
+                        "{} : morceau {} du pack {} demandé, mais il n'existe pas",
+                        addr, index, id
+                    );
+                }
             }
         }
     }
@@ -17767,6 +17822,7 @@ impl Server {
             }
         }
         self.portals_tick();
+        self.pack_upload_tick();
         self.using_tick();
         self.brushing_tick();
         self.vaults_tick();
@@ -18160,7 +18216,7 @@ impl Server {
         self.items_ready();
         self.load_captured(std::path::Path::new("data"));
         (self.packs, self.force_packs) =
-            crate::utils::packs::load_dir(std::path::Path::new("resource_packs"));
+            crate::utils::packs::load_dir(&self.cfg.root.join("resource_packs"));
         self.prepare_pack_batches();
         self.load_ops();
         self.load_groups();

@@ -148,6 +148,14 @@ ceux qui y jouent encore y restent jusqu'à leur départ, ou reviennent sur `fal
 s'arrête. Le serveur d'arrivée et celui de repli ne peuvent pas être retirés : changez d'abord
 `default`/`fallback`.
 
+## Gros envois (packs de ressources)
+
+Le proxy ne lit plus la liaison d'un joueur dont la file d'envoi NetherNet atteint 2 Mo, et
+jamais plus que ce qu'il reste sous ce seuil : TCP freine alors le serveur, qui attend lui-même
+que sa liaison se vide (moins d'1 Mo en attente) avant d'envoyer les morceaux de pack suivants.
+Au-delà de 6 Mo en attente, le joueur est encore coupé (« le joueur ne lit plus les données
+envoyées ») : c'est un garde-fou contre un jeu qui ne lit plus du tout.
+
 ## Plusieurs proxys
 
 Pour répartir la charge, plusieurs proxys peuvent servir les mêmes serveurs (même secret) :

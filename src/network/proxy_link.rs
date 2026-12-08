@@ -256,13 +256,29 @@ fn take_messages(
 
 /// Lit sans bloquer ce qui est arrivé. Renvoie vrai si la liaison est fermée.
 fn read_into(stream: &mut TcpStream, inbuf: &mut Vec<u8>, limit: usize, bytes: &mut u64) -> bool {
+    read_upto(stream, inbuf, limit, bytes, usize::MAX)
+}
+
+/// Comme `read_into`, mais s'arrête après `budget` octets lus (le reste attend dans TCP).
+fn read_upto(
+    stream: &mut TcpStream,
+    inbuf: &mut Vec<u8>,
+    limit: usize,
+    bytes: &mut u64,
+    budget: usize,
+) -> bool {
     let mut chunk = [0u8; 16 * 1024];
+    let mut taken = 0usize;
     loop {
+        if taken >= budget {
+            return false;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => return true,
             Ok(n) => {
                 inbuf.extend_from_slice(&chunk[..n]);
                 *bytes += n as u64;
+                taken += n;
                 if inbuf.len() > limit {
                     return false; // de quoi juger le message en attente
                 }
@@ -584,6 +600,11 @@ impl LinkServer {
         }
     }
 
+    /// Octets en attente d'envoi vers le proxy pour ce joueur.
+    pub fn backlog(&self, addr: &SocketAddr) -> usize {
+        self.conns.get(addr).map(|c| c.outbuf.len()).unwrap_or(0)
+    }
+
     /// Ordre pour le proxy (transfert, arrivée terminée).
     pub fn control(&mut self, addr: &SocketAddr, control: &Control) {
         let payload = control.encode();
@@ -710,11 +731,18 @@ impl LinkClient {
 
     /// Lit ce qui est arrivé du serveur.
     pub fn poll(&mut self, out: &mut Vec<LinkEvent>) {
-        let closed = read_into(
+        self.poll_upto(out, usize::MAX);
+    }
+
+    /// Lit ce qui est arrivé du serveur, au plus `budget` octets : le reste attend dans TCP,
+    /// qui freine le serveur quand il est plein.
+    pub fn poll_upto(&mut self, out: &mut Vec<LinkEvent>, budget: usize) {
+        let closed = read_upto(
             &mut self.stream,
             &mut self.inbuf,
             64 * 1024 * 1024,
             &mut self.bytes_in,
+            budget,
         );
         let mut messages = Vec::new();
         if take_messages(&mut self.inbuf, 64 * 1024 * 1024, &mut messages).is_err() {
