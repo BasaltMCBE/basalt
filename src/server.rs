@@ -81,6 +81,31 @@ use crate::transport::{LocalServer, NetEvent};
 use crate::utils::difficulty::Difficulty;
 
 const TICK: Duration = Duration::from_millis(50);
+
+/// Premier numéro d'entité de ce serveur.
+///
+/// Derrière un proxy, le jeu du joueur ne change pas de connexion d'un serveur à l'autre : il
+/// garde les numéros d'entités qu'il connaît, et il ignore un AddActor dont le numéro existe
+/// déjà chez lui (une flèche, un objet ou une créature restaient alors invisibles s'ils
+/// reprenaient le numéro d'une entité d'un autre serveur). Chaque serveur relié à un proxy
+/// tire donc une plage à lui : 16 millions de numéros à partir d'un multiple de 2^24 pris au
+/// hasard, sous 2^39 (les joueurs ont les numéros du proxy, à partir de 2^40).
+fn first_entity_id(cfg: &Config) -> i64 {
+    if !cfg.proxy_enabled {
+        return 1;
+    }
+    let mut h = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (cfg.port as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+        ^ (cfg.proxy_port as u64).rotate_left(29);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 29;
+    ((1 + h % 32_767) as i64) << 24
+}
 /// Retard rattrapé au plus (ticks enchaînés sans pause) ; au-delà, il est abandonné.
 const MAX_CATCH_UP: Duration = Duration::from_secs(1);
 
@@ -1631,6 +1656,7 @@ impl Server {
             LocalServer::off()
         };
         let link = proxied::open_link(&cfg);
+        let first_id = first_entity_id(&cfg);
         crate::plugin::set_database_hosts(&cfg.plugin_database_hosts);
         crate::plugin::http::configure(cfg.plugin_http, &cfg.plugin_http_hosts);
         let plugins = PluginHost::new(
@@ -1673,7 +1699,7 @@ impl Server {
             recipes_stamp: 0,
             tick: 0,
             running: true,
-            next_id: 1,
+            next_id: first_id,
             npcs: HashMap::new(),
             mobs: HashMap::new(),
             mob_rng: mobs::mob_rng(),
@@ -18670,6 +18696,24 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    /// Derrière un proxy, chaque serveur a sa propre plage de numéros d'entités, sous ceux
+    /// des joueurs ; seul, il commence à 1.
+    #[test]
+    fn proxied_servers_take_their_own_entity_ids() {
+        let mut cfg = crate::config::Config::default();
+        assert_eq!(super::first_entity_id(&cfg), 1);
+        cfg.proxy_enabled = true;
+        let mut seen = std::collections::HashSet::new();
+        for port in 0..64u16 {
+            cfg.port = 20_000 + port;
+            let id = super::first_entity_id(&cfg);
+            assert!(id >= 1 << 24 && id + (1 << 24) <= 1 << 39, "{}", id);
+            assert_eq!(id % (1 << 24), 0);
+            seen.insert(id);
+        }
+        assert!(seen.len() > 50, "plages trop souvent les mêmes : {}", seen.len());
+    }
+
     /// Le budget de positions : peu de monde, tout le monde est suivi de près ; dans une
     /// foule, le milieu et les lointains ralentissent, sans jamais passer devant les voisins.
     #[test]
