@@ -10248,3 +10248,156 @@ server.registerEvents(L)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un siège : créature immobile et invisible, joueur mis en selle. Le jeu du joueur a beau
+/// la déplacer, elle reste en place ; et `joueur:teleport(x, y, z, lacet, tangage)` tourne
+/// aussi son regard.
+#[test]
+fn a_static_invisible_creature_is_a_seat_and_teleport_turns_the_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-siege-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Siege = {}
+local attendue = false
+function Siege:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  local m = event:getMessage()
+  if m == "assis" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif m == "ou" then
+    for _, c in ipairs(server.getWorld():getEntities("minecraft:pig")) do
+      local cx, cy, cz = c:getPosition()
+      server.broadcast(string.format("cochon %.2f", cx))
+    end
+  elseif m == "tourne" then
+    j:teleport(x, y, z, 180, 10)
+  end
+end
+function Siege:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    c:setInvisible(true)
+    c:setRider("Steve")
+    local x = c:getPosition()
+    server.broadcast(string.format("siege %d %.2f", c:getId(), x))
+  end
+end
+server.registerEvents(Siege)
+"#;
+    write_plugin(&dir, "siege", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let find = |body: &[u8], text: &[u8]| {
+        body.windows(text.len())
+            .position(|w| w == text)
+            .map(|i| String::from_utf8_lossy(&body[i..]).to_string())
+    };
+    say(&mut c, "assis");
+    let mut seat: Option<(u64, f32)> = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && seat.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            if let Some(t) = find(&body, b"siege ") {
+                let mut it = t[6..].split_whitespace();
+                let rid: u64 = it.next().unwrap().parse().unwrap();
+                let x: f32 = it
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+                    .parse()
+                    .unwrap();
+                seat = Some((rid, x));
+            }
+        }
+    }
+    let (rid, x0) = seat.expect("le siège n'est pas posé");
+    std::thread::sleep(Duration::from_millis(500));
+    // Le jeu du cavalier essaie de déplacer sa monture de 3 blocs
+    for _ in 0..5 {
+        let mut body = Vec::new();
+        let mut v = rid;
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                body.push(b);
+                break;
+            }
+            body.push(b | 0x80);
+        }
+        body.push(1);
+        for f in [x0 + 3.0, 70.0f32, 0.5] {
+            body.extend_from_slice(&f.to_le_bytes());
+        }
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(18, &body, Some(0xff));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(5200));
+    say(&mut c, "ou");
+    let mut seen = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && seen.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            seen = find(&body, b"cochon ");
+        }
+    }
+    let seen = seen.expect("le plugin ne voit plus le siège");
+    let mut it = seen[7..].split_whitespace();
+    let x: f32 = it
+        .next()
+        .unwrap()
+        .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+        .parse()
+        .unwrap();
+    assert!(
+        (x - x0).abs() < 0.1,
+        "le cavalier a déplacé le siège : {x0} -> {x}"
+    );
+    say(&mut c, "tourne");
+    let mut yaw = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && yaw.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 19 {
+            let mut p = 0;
+            while body[p] & 0x80 != 0 {
+                p += 1;
+            }
+            p += 1 + 12;
+            let f = |at: usize| {
+                f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
+            };
+            yaw = Some((f(p), f(p + 4)));
+        }
+    }
+    let (pitch, yaw) = yaw.expect("pas de MovePlayer après teleport");
+    assert!(
+        (yaw - 180.0).abs() < 0.5 && (pitch - 10.0).abs() < 0.5,
+        "regard {yaw} {pitch}"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
