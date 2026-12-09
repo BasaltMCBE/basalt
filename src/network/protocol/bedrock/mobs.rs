@@ -731,8 +731,54 @@ pub fn actor_property_enums(entity: &str, properties: &[(&str, &[&str])]) -> Vec
     w.0
 }
 
+/// SyncActorProperty pour des propriétés entières bornées (celles que les plugins déclarent
+/// pour les joueurs). Même enveloppe que `actor_property_enums` ; chaque propriété porte
+/// « name », « type » 0 (entier), « min » et « max » (comme les écrit GeyserMC).
+pub fn actor_property_ints(entity: &str, properties: &[(&str, i32, i32)]) -> Vec<u8> {
+    let mut w = W::default();
+    let named = |w: &mut W, tag: u8, name: &str| {
+        w.u8(tag);
+        w.string(name);
+    };
+    named(&mut w, 10, "");
+    named(&mut w, 9, "properties");
+    w.u8(10);
+    w.vari32(properties.len() as i32);
+    for (name, min, max) in properties {
+        named(&mut w, 3, "max");
+        w.vari32(*max);
+        named(&mut w, 3, "min");
+        w.vari32(*min);
+        named(&mut w, 8, "name");
+        w.string(name);
+        named(&mut w, 3, "type");
+        w.vari32(0); // un entier
+        w.u8(0);
+    }
+    named(&mut w, 8, "type");
+    w.string(entity);
+    w.u8(0);
+    w.0
+}
+
 #[cfg(test)]
 mod property_tests {
+    #[test]
+    fn integer_properties_are_announced_with_their_bounds() {
+        let p = super::actor_property_ints("minecraft:player", &[("a:b", 0, 3)]);
+        // compound racine sans nom, liste « properties » de 1 compound
+        assert_eq!(&p[..2], &[10, 0]);
+        assert_eq!(
+            &p[2..15],
+            &[9, 10, b'p', b'r', b'o', b'p', b'e', b'r', b't', b'i', b'e', b's', 10]
+        );
+        assert_eq!(p[15], 2); // une propriété (zigzag)
+                              // max 3, min 0, nom, type 0
+        assert_eq!(&p[16..22], &[3, 3, b'm', b'a', b'x', 6]);
+        assert_eq!(&p[22..29], &[3, 3, b'm', b'i', b'n', 0, 8]);
+        assert!(p.ends_with(b"\x08\x04type\x10minecraft:player\x00"));
+    }
+
     #[test]
     fn the_armadillo_state_travels_as_an_integer_property() {
         // entité 5, aucune donnée, une propriété (n° 0, valeur 1 en zigzag), aucune décimale, tick

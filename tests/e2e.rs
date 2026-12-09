@@ -9857,6 +9857,89 @@ server.registerEvents(Etiquette)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `server.playerProperties` : la propriété est annoncée au jeu pour minecraft:player
+/// (SyncActorProperty), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
+/// puis à chaque changement, chez lui comme chez eux (SetActorData).
+#[test]
+fn a_plugin_sets_a_player_property_seen_by_resource_packs() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-propriete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.playerProperties.define("test:armure", 0, 3)
+local Armure = {}
+function Armure:onPlayerJoin(event)
+  event:getPlayer():setProperty("test:armure", 2)
+end
+function Armure:onPlayerChat(event)
+  event:getPlayer():setProperty("test:armure", 9) -- ramenée à 3
+end
+server.registerEvents(Armure)
+"#;
+    write_plugin(&dir, "armure", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (arrivée de Steve pas à pas, pour voir passer l'annonce des propriétés)
+    let mut steve = Client::new(addr);
+    steve.handshake();
+    steve.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(steve.recv_game(false).0, 0x8f);
+    steve.login(2225, "Steve", false);
+    steve.wait_for(6);
+    steve.game(8, &[3, 0, 0], Some(0xff));
+    steve.wait_for(7);
+    steve.game(8, &[4, 0, 0], Some(0xff));
+    let mut announced = false;
+    loop {
+        let (id, body) = steve.recv_game(true);
+        announced |= id == 165 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
+        if id == 11 {
+            steve.game(69, &[8, 16], Some(0xff));
+        }
+        if id == 2 && body == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    steve.game(113, &[2], Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let mut spawned = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !spawned {
+        let (id, body) = steve.recv_game(true);
+        // (après la donnée 81 : une propriété entière, n° 0, valeur 2 en zigzag, aucune décimale)
+        // (avec son apparition si la valeur est déjà posée, sinon juste après)
+        spawned |= id == 12 && has(&body, &[81, 0, 0, 1, 1, 0, 4, 0])
+            || id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 4, 0, 0]);
+        alex.recv_game(true);
+    }
+    assert!(announced, "la propriété n'est pas annoncée au jeu");
+    assert!(spawned, "Alex n'apparaît pas chez Steve avec sa propriété");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let (mut others, mut own) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(others && own) {
+        let (id, body) = steve.recv_game(true);
+        // (changée chez Steve, ou Alex apparu chez lui avec la nouvelle valeur)
+        others |= id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 6, 0, 0])
+            || id == 12 && has(&body, &[81, 0, 0, 1, 1, 0, 6, 0]);
+        let (id, body) = alex.recv_game(true);
+        own |= id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 6, 0, 0]);
+    }
+    assert!(others, "le changement n'arrive pas chez Steve");
+    assert!(own, "le changement n'arrive pas chez Alex lui-même");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `joueur:setScoreTag` : la ligne sous le pseudo (donnée 84) est montrée aux autres à
 /// l'apparition du joueur, puis changée chez eux ; `getScoreTag` la relit dans le même appel.
 #[test]

@@ -294,6 +294,10 @@ function Player:getNameTag() end
 ---Texte au-dessus de la tête, vu par les autres (« \n » : ligne suivante, 3 lignes, 128 caractères au plus)
 ---@param texte string
 function Player:setNameTag(texte) end
+---Propriété déclarée par server.playerProperties.define, lue par les packs (query.property) ; ramenée dans ses bornes
+---@param nom string ex. "monplugin:armure"
+---@param n integer
+function Player:setProperty(nom, n) end
 ---@return string ligne sous le pseudo, "" s'il n'y en a pas
 function Player:getScoreTag() end
 ---Ligne sous le pseudo, vue par les autres (score, vie, grade…) ; "" la retire. Non sauvegardée
@@ -857,6 +861,14 @@ function TrimManager.addPattern(nom, modele) end
 ---@param couleur? string
 function TrimManager.addMaterial(nom, objet, couleur) end
 
+---@class PlayerPropertyManager
+local PlayerPropertyManager = {}
+--- Déclare une propriété entière de minecraft:player (au chargement du plugin), lue par les packs.
+---@param nom string ex. "monplugin:armure"
+---@param min integer
+---@param max integer
+function PlayerPropertyManager.define(nom, min, max) end
+
 ---@class EnchantmentManager
 local EnchantmentManager = {}
 ---@param nom string
@@ -902,6 +914,7 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field trades TradeManager
 ---@field lootTables LootTableManager
 ---@field trims TrimManager
+---@field playerProperties PlayerPropertyManager
 ---@field enchantments EnchantmentManager
 ---@field version string version de Basalt
 ---@field game_version string version du jeu annoncée

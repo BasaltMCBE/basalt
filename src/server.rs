@@ -743,6 +743,8 @@ struct Client {
     immobile: bool,
     /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
     score_tag: String,
+    /// Propriétés de joueur posées par les plugins (`joueur:setProperty`) : (numéro, valeur)
+    player_props: Vec<(u32, i32)>,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
     contact_at: Option<(f32, f32, f32)>,
     /// Tours de suite passés la tête dans un bloc plein (étouffement)
@@ -3103,6 +3105,8 @@ impl Server {
             tag: String,
             /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
             score: String,
+            /// Propriétés posées par les plugins (`joueur:setProperty`)
+            props: Vec<(u32, i32)>,
             sneaking: bool,
             scale: f32,
             sprinting: bool,
@@ -3153,6 +3157,7 @@ impl Server {
                         .filter(|t| !t.is_empty())
                         .unwrap_or_else(|| c.name.clone().unwrap_or_default()),
                     score: c.score_tag.clone(),
+                    props: c.player_props.clone(),
                     sneaking: c.sneaking,
                     scale: c.scale,
                     sprinting: c.sprinting,
@@ -3237,6 +3242,7 @@ impl Server {
                 name: n.name.clone(),
                 tag: n.name.clone(),
                 score: String::new(),
+                props: Vec::new(),
                 sneaking: false,
                 scale: 1.0,
                 sprinting: false,
@@ -3452,6 +3458,7 @@ impl Server {
                                             o.mode,
                                             Self::remote_flags(o.sneaking, o.sprinting),
                                             (0, 0, 0),
+                                            &o.props,
                                         ),
                                     ));
                                     // (le texte au-dessus de sa tête, si un plugin l'a changé)
@@ -4251,6 +4258,13 @@ impl Server {
                         warn!("[{}] server.trims : « {} » refusé (nom du jeu, ou plus de place : 13 motifs et 20 matières de plugins au plus)", plugin, name);
                     }
                 }
+                Action::Modify(plugin, kind, name, _, value) if kind == "playerprop" => {
+                    let (min, max) = value.split_once('\t').unwrap_or(("0", "0"));
+                    let (min, max) = (min.parse().unwrap_or(0), max.parse().unwrap_or(0));
+                    if !crate::player::properties::define(&name, min, max) {
+                        warn!("[{}] server.playerProperties.define : « {} » refusée (nom « monplugin:nom », bornes, ou plus de place : 32 au plus)", plugin, name);
+                    }
+                }
                 Action::Modify(plugin, kind, id, op, value) if kind == "map" => {
                     self.plugin_map_action(&plugin, &id, &op, &value)
                 }
@@ -4571,6 +4585,17 @@ impl Server {
                     }
                     if let ("allow_flight", LVal::Bool(b)) = (key.as_str(), &value) {
                         self.set_allow_flight(&addr, *b);
+                        continue;
+                    }
+                    // joueur:setProperty : une propriété déclarée par server.playerProperties
+                    if let (Some(prop), LVal::Num(v)) = (key.strip_prefix("prop:"), &value) {
+                        match crate::player::properties::resolve(prop, *v) {
+                            Some((index, value)) => self.player_property_changed(&addr, index, value),
+                            None => warn!(
+                                "[plugin] joueur:setProperty : propriété « {} » non déclarée (server.playerProperties.define)",
+                                crate::log::clean(prop, 64)
+                            ),
+                        }
                         continue;
                     }
                     // Effet : « nom<TAB>niveau<TAB>secondes » ; zéro seconde le retire, « clear » les retire tous
@@ -10696,6 +10721,30 @@ impl Server {
         }
     }
 
+    /// `joueur:setProperty` : la valeur est gardée (pour ceux qui le verront apparaître) et
+    /// envoyée au joueur lui-même et à ceux qui le voient déjà.
+    fn player_property_changed(&mut self, addr: &SocketAddr, index: u32, value: i32) {
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        match c.player_props.iter_mut().find(|p| p.0 == index) {
+            Some(p) if p.1 == value => return,
+            Some(p) => p.1 = value,
+            None => c.player_props.push((index, value)),
+        }
+        let id = c.id;
+        let packet = bedrock::set_actor_property(id, index, value);
+        let to: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, c)| *a == addr || c.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
+        for v in to {
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+        }
+    }
+
     /// Fait réapparaître un joueur ou un PNJ chez ceux qui le voient, après un changement
     /// d'apparence : le jeu ne prend le skin qu'à l'apparition, dans la liste des joueurs.
     /// Retiré ici, il revient au prochain tour de visibilité avec sa nouvelle entrée.
@@ -16463,6 +16512,7 @@ impl Server {
                         shown_under: false,
                         immobile: false,
                         score_tag: String::new(),
+                        player_props: Vec::new(),
                         contact_at: None,
                         in_wall: 0,
                         frozen: 0,
@@ -16829,6 +16879,7 @@ impl Server {
                 mobs::plugin_trades::clear_all();
                 crate::world::structures::plugin_loot::clear_all();
                 crate::item::trim::plugin::clear_all();
+                crate::player::properties::clear_all();
                 crate::item::enchant::clear_custom();
                 self.custom_blocks = Arc::new(Vec::new());
                 if let Some(data) = self.data.as_mut() {
@@ -17214,6 +17265,10 @@ impl Server {
         ));
         // (et celles du grinceur et du golem de cuivre)
         for body in bedrock::actor_properties_more() {
+            list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
+        }
+        // (et celles que les plugins déclarent pour les joueurs)
+        if let Some(body) = crate::player::properties::sync_packet() {
             list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
         }
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
