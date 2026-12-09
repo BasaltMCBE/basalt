@@ -21,6 +21,10 @@ local real_load = load
 -- y mettrait un faux `find` ne doit pas tromper les contrôles ci-dessous.
 local s_find, s_match, s_gsub, s_gmatch, s_sub, s_lower = string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower
 local s_pack, s_unpack, m_type = string.pack, string.unpack, math.type
+-- `type` est dans la liste blanche des globales gardées (voir `keep`), donc modifiable par le
+-- plugin. Les contrôles qui doivent résister à un plugin hostile (en premier lieu la détection
+-- des dépassements de limite du serveur) passent par cette copie, hors de sa portée.
+local r_type = type
 
 -- Nom de fichier donné par le plugin -> chemin sous `base`, ou nil s'il en sort
 local function inside(base, name)
@@ -3185,7 +3189,7 @@ end
 local function call(task, method, ...)
   local ok, e = real_pcall(task[method], task, ...)
   if not ok then
-    if type(e) == "string" and e:sub(1, 15) == "basalt: limite " then error(e, 0) end
+    if r_type(e) == "string" and s_sub(e, 1, 15) == "basalt: limite " then error(e, 0) end
     server.warn("AsyncTask " .. method .. " : " .. tostring(e))
   end
 end
@@ -3293,9 +3297,13 @@ end
 -- Les dépassements de limites ne peuvent pas être interceptés par le plugin
 local real_pcall, real_xpcall, real_error, real_resume = pcall, xpcall, error, coroutine.resume
 local pack, unpack = table.pack, table.unpack
--- Erreur levée par une limite du serveur (temps, mémoire) ?
+-- Erreur levée par une limite du serveur (temps, mémoire) ? Passe par `r_type`/`s_sub`
+-- (copies hors de portée du plugin) : sinon un plugin redéfinissant la globale `type` faisait
+-- toujours répondre « non » ici, et `safe_pcall` ne relançait plus l'erreur de limite — le
+-- plugin pouvait alors boucler à l'infini (`while true do pcall(...) end`) sans jamais être
+-- interrompu ni désactivé, et le serveur ne pouvait plus s'arrêter proprement.
 local function limit(e)
-  return type(e) == "string" and e:sub(1, 15) == "basalt: limite "
+  return r_type(e) == "string" and s_sub(e, 1, 15) == "basalt: limite "
 end
 -- pcall qui laisse passer les erreurs de limite : un plugin ne peut pas les étouffer.
 local function safe_pcall(f, ...)

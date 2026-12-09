@@ -238,8 +238,19 @@ impl LuaGenerator {
             ("loot", s_loot),
         ]);
         // Bac à sable : le langage, sans accès au système ; un hasard déterministe
+        // Le chien de garde (temps/mémoire) lève une erreur « basalt: limite … ». Comme pour
+        // les plugins (voir sandbox.lua), `pcall`/`xpcall`/`coroutine.resume` sont remplacés
+        // pour la relancer : sinon un script `while true do pcall(...) end` l'avalait et
+        // bouclait sans fin, figeant la génération du monde pour tous les joueurs. `is_limit`
+        // passe par des copies de `type`/`string.sub` hors de portée du script.
         let prelude = "io, os, package, require, dofile, loadfile, load, debug, collectgarbage = nil, nil, nil, nil, nil, nil, nil, nil, nil\n\
-                       math.random = __random\nmath.randomseed = function() end\n__random = nil\n";
+                       math.random = __random\nmath.randomseed = function() end\n__random = nil\n\
+                       local r_type, s_sub, real_pcall, real_xpcall, real_error, real_resume = type, string.sub, pcall, xpcall, error, coroutine.resume\n\
+                       local pack, unpack = table.pack, table.unpack\n\
+                       local function is_limit(e) return r_type(e) == 'string' and s_sub(e, 1, 15) == 'basalt: limite ' end\n\
+                       pcall = function(f, ...) local t = pack(real_pcall(f, ...)) if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end return unpack(t, 1, t.n) end\n\
+                       xpcall = function(f, h, ...) local t = pack(real_xpcall(f, function(e) if is_limit(e) then return e end return h(e) end, ...)) if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end return unpack(t, 1, t.n) end\n\
+                       coroutine.resume = function(co, ...) local t = pack(real_resume(co, ...)) if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end return unpack(t, 1, t.n) end\n";
         if (api.loadbufferx)(
             l,
             prelude.as_ptr() as *const c_char,
@@ -1168,6 +1179,12 @@ mod tests {
             "boucle",
             "return { terrain = function(chunk) while true do end end }",
         );
+        // Boucle qui tente d'avaler l'erreur du chien de garde avec pcall : doit être arrêtée.
+        write_gen(
+            &dir,
+            "boucle_rusee",
+            "return { terrain = function(chunk) while true do pcall(function() while true do end end) end end }",
+        );
         write_gen(&dir, "vide", "return { }");
         write_gen(
             &dir,
@@ -1188,6 +1205,13 @@ mod tests {
         assert!(
             start.elapsed() < std::time::Duration::from_secs(5),
             "boucle sans fin non arrêtée"
+        );
+        let g = LuaGenerator::load(&dir, "boucle_rusee", 1, data.clone(), 16).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(g.generate(&p, 0, 0).get(0, 0, 0), air);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "boucle avalant l'erreur du chien de garde non arrêtée"
         );
         assert!(LuaGenerator::load(&dir, "vide", 1, data.clone(), 16).is_err());
         assert!(LuaGenerator::load(&dir, "syntaxe", 1, data.clone(), 16).is_err());
