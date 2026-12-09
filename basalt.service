@@ -15,6 +15,19 @@ ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/opt/basalt
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0027
+# Bornes facultatives (voir docs/SECURITE.md) :
+# MemoryMax=6G
+# CPUQuota=300%
 
 [Install]
 WantedBy=multi-user.target

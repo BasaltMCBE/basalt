@@ -16648,6 +16648,12 @@ impl Server {
         self.arriving.remove(&addr);
         self.homes.remove(&addr);
         self.forget_forms(&addr);
+        // Écran ouvert au départ : ce que tenait la souris et ce qui restait dans la grille de
+        // fabrication ou un atelier retourne dans le sac avant la sauvegarde (sinon c'était
+        // perdu), et un inventaire de plugin est fermé
+        if self.clients.get(&addr).is_some_and(|c| c.joined) {
+            self.reset_screen(&addr);
+        }
         if let Some(c) = self.clients.remove(&addr) {
             if c.joined {
                 *self

@@ -17,7 +17,6 @@ const MAX_TITLE: usize = 64;
 /// reçu le bloc et son nom (et, pour un grand coffre, uni ses deux moitiés).
 const SETTLE: u64 = 5;
 /// Conteneurs du jeu qui désignent le bloc ouvert dans une demande d'inventaire.
-const BLOCK_CONTAINERS: [u8; 3] = [7, 30, 58];
 
 pub(super) struct Menu {
     title: String,
@@ -501,9 +500,14 @@ impl Server {
                 | bedrock::StackAction::Destroy { from, .. } => vec![*from],
                 _ => Vec::new(),
             };
-            refs.into_iter()
-                .find(|r| BLOCK_CONTAINERS.contains(&r.container))
-                .map(|r| r.slot as usize)
+            // (toute case que le serveur range dans le bloc ouvert, pas seulement celles d'un
+            // coffre : un jeu modifié peut viser l'inventaire par les numéros d'un four ou
+            // d'un crafter, et sans cela il prenait dans un inventaire verrouillé un objet
+            // qui y restait : une copie gratuite)
+            refs.into_iter().find_map(|r| match inventory::resolve(r.container, r.slot) {
+                Some((inventory::Target::Block, slot)) => Some(slot),
+                _ => None,
+            })
         });
         let Some(slot) = touched else { return false };
         let stack = self

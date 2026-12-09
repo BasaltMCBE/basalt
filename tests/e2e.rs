@@ -1524,6 +1524,7 @@ fn a_plugin_inventory_opens_reports_clicks_and_gives_nothing() {
         r#"
 local menu = server.inventory("Boutique", 27)
 menu:setItem(14, "minecraft:diamond", 2)
+menu:setItem(1, "minecraft:emerald", 3)
 menu:onClick(function(joueur, case, objet, quantite)
   joueur:sendMessage("clic " .. case .. " " .. tostring(objet) .. " " .. quantite)
 end)
@@ -1583,6 +1584,20 @@ end)
         "rien ne sort d'un inventaire verrouillé"
     );
     expect_text(&mut steve, "clic 14 minecraft:diamond 2");
+    // Jeu modifié qui vise la case 1 par le numéro de l'entrée d'un four (conteneur 25), en
+    // l'échangeant avec la case 2 de la barre :
+    // refusé aussi (avant, l'émeraude sortait et restait dans l'inventaire : une copie)
+    let mut request = vec![1, 0x07, 1, 0, 2];
+    request.extend_from_slice(&[25, 0, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&[28, 0, 1, 0, 0, 0, 0]);
+    request.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &request, Some(0xff));
+    assert_eq!(
+        &steve.wait_for(148)[..3],
+        &[1, 1, 0x07],
+        "rien ne sort d'un inventaire verrouillé, quel que soit le numéro de conteneur"
+    );
+    expect_text(&mut steve, "clic 1 minecraft:emerald 3");
     // Fermeture : le plugin est prévenu (les diamants y sont toujours), le vrai bloc reparaît
     steve.game(47, &[2, 0, 0], Some(0xff));
     expect_text(&mut steve, "ferme 2");
