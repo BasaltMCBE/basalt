@@ -6,6 +6,7 @@
 //! entre, `save` quand il part, à intervalles réguliers et à l'arrêt du serveur.
 
 pub mod gamemode;
+pub mod properties;
 pub mod skin;
 pub use gamemode::GameMode;
 pub use skin::Skin;

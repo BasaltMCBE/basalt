@@ -1856,6 +1856,11 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
                 )
             }
         },
+        // joueur:setProperty (propriété déclarée par server.playerProperties.define)
+        k if k.starts_with("prop:") && k.len() > 5 && k.len() <= 69 => match arg_num(c, l, 3) {
+            Some(v) => LVal::Num(v),
+            None => return bad_call(c, "joueur:setProperty(\"monplugin:nom\", nombre)"),
+        },
         "health" | "max_health" | "food" | "xp_level" | "xp_progress" => match arg_num(c, l, 3) {
             Some(v) => LVal::Num(v),
             None => return bad_call(c, "un nombre est attendu"),

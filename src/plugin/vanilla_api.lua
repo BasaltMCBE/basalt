@@ -1095,6 +1095,21 @@ function trims.addMaterial(...)
   modify("trim", name, "material", it.name .. "\t" .. color)
 end
 server.trims = trims
+
+-- ---- Propriétés de joueur (lues par les packs de ressources) ------------------------------
+-- server.playerProperties.define("monplugin:armure", 0, 3) : une propriété entière de 0 à 3,
+-- annoncée au jeu pour minecraft:player ; joueur:setProperty("monplugin:armure", 2) la change.
+local playerProperties = {}
+function playerProperties.define(...)
+  local name, min, max = ...
+  if name == playerProperties then name, min, max = select(2, ...) end
+  local usage = 'server.playerProperties.define("monplugin:nom", 0, 3)'
+  if type(name) ~= "string" or not s_find(name, "^[%w_%.]+:[%w_%.]+$") then error(usage, 2) end
+  min, max = math.tointeger(min), math.tointeger(max)
+  if not min or not max or min > max then error(usage, 2) end
+  modify("playerprop", s_lower(name), "define", min .. "\t" .. max)
+end
+server.playerProperties = playerProperties
 -- Le coffre (ou tonneau…) en x, y, z tire cette table à sa première ouverture
 function World:setLootTable(x, y, z, name)
   local usage = 'monde:setLootTable(x, y, z, "monplugin:tresor")'

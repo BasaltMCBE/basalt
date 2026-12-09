@@ -100,6 +100,8 @@ pub fn teleport_player(
 
 /// Fait apparaître un autre joueur chez un client.
 /// `held` : objet tenu en main (identifiant, quantité, bloc associé) ; quantité 0 : main vide.
+/// `props` : propriétés entières du joueur (numéro, valeur), déclarées par les plugins.
+#[allow(clippy::too_many_arguments)]
 pub fn add_player(
     uuid: &[u8; 16],
     name: &str,
@@ -111,6 +113,7 @@ pub fn add_player(
     gamemode: i32,
     flags: i64,
     held: (i16, u8, u32),
+    props: &[(u32, i32)],
 ) -> Vec<u8> {
     let mut w = W::default();
     w.0.extend_from_slice(uuid);
@@ -149,7 +152,11 @@ pub fn add_player(
     w.varu32(0);
     w.u8(0); // octet
     w.u8(1);
-    w.varu32(0); // propriétés entières
+    w.varu32(props.len() as u32); // propriétés entières
+    for (index, value) in props {
+        w.varu32(*index);
+        w.vari32(*value);
+    }
     w.varu32(0); // propriétés flottantes
     w.0.extend_from_slice(&id.to_le_bytes()); // capacités : joueur concerné
     w.u8(1); // permissions : membre
@@ -708,6 +715,7 @@ mod add_player_tests {
             5,
             super::super::REMOTE_PLAYER_FLAGS,
             (0, 0, 0),
+            &[],
         );
         // Tout le début est identique, à l'octet près ; seul le nombre de données diffère
         // (le serveur officiel en envoie 80, trois suffisent)

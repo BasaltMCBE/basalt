@@ -543,6 +543,14 @@ function Player:getDisplayName() return pget(self.name, "display") or self.name 
 function Player:setDisplayName(text) pset(self.name, "display", tostring(text)) end
 function Player:getNameTag() return pget(self.name, "tag") or self.name end
 function Player:setNameTag(text) pset(self.name, "tag", tostring(text)) end
+-- Propriété déclarée par server.playerProperties.define : le jeu la donne aux packs de
+-- ressources (query.property), pour dessiner ce joueur autrement. Entier, ramené dans ses bornes.
+function Player:setProperty(name, value)
+  if type(name) ~= "string" or type(value) ~= "number" then
+    error('joueur:setProperty("monplugin:nom", 2)', 2)
+  end
+  pset(self.name, "prop:" .. name:lower(), value)
+end
 -- Ligne sous le pseudo, vue par les autres (score, grade…) ; "" la retire
 function Player:getScoreTag() return pget(self.name, "score_tag") or "" end
 function Player:setScoreTag(text) pdo(self.name, "scoretag", tostring(text)) end

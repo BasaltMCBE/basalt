@@ -435,6 +435,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getName()` ou `joueur.name` | — | pseudo du compte |
 | `joueur:getDisplayName()` | `joueur:setDisplayName(texte)` | nom montré dans le chat et les messages |
 | `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête, vu par les autres joueurs (pseudo par défaut). Couleurs `§` et icônes du pack permises, `\n` pour une 2e ou 3e ligne (128 caractères au plus) ; changé chez eux aussitôt |
+| | `joueur:setProperty(nom, n)` | propriété de joueur déclarée par `server.playerProperties.define` (voir [Propriétés de joueur](#propriétés-de-joueur)) : un entier, ramené dans ses bornes, que les packs de ressources lisent ; changé aussitôt chez lui et chez ceux qui le voient |
 | `joueur:getScoreTag()` | `joueur:setScoreTag(texte)` | ligne sous le pseudo (score, vie, grade…), vue par les autres joueurs ; vide par défaut, `""` la retire. Couleurs `§` permises (128 caractères au plus) ; changée chez eux aussitôt. Non sauvegardée : à remettre à chaque connexion |
 | `joueur:getGamemode()` | `joueur:setGamemode(n)` | mode de jeu : `GameMode.SURVIVAL` (0), `CREATIVE` (1), `ADVENTURE` (2), `SPECTATOR` (3) |
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
@@ -1622,6 +1623,48 @@ joueur:getInventory():addItem(server.maps.item("monplugin:damier"))  -- ou la do
   avant que les joueurs ne le voient. Le cadre, lui, garde sa carte.
 - Une image plus grande se coupe en cartes de 128 × 128, posées dans des cadres côte à côte.
 - 4 096 images au plus.
+
+## Propriétés de joueur
+
+Une propriété de joueur est un nombre entier que le serveur donne au jeu pour chaque joueur.
+Les packs de ressources la lisent en Molang avec `query.property('nom')`, sur l'entité du
+joueur : de quoi dessiner un joueur autrement selon un choix du plugin (une autre armure, un
+accessoire, une couleur…), chez lui comme chez les autres.
+
+```lua
+-- Au chargement du plugin : une propriété de 0 à 3 pour minecraft:player
+server.playerProperties.define("monplugin:armure", 0, 3)
+
+function MonPlugin:onPlayerJoin(event)
+  event:getPlayer():setProperty("monplugin:armure", 2)
+end
+```
+
+- Le nom porte l'espace de noms du plugin (`monplugin:nom`, minuscules) ; `minecraft:` est
+  refusé. 32 propriétés au plus, numérotées dans l'ordre de déclaration.
+- Le jeu apprend les propriétés à l'arrivée du joueur : déclarez-les au chargement du plugin,
+  avant que les joueurs n'arrivent. Une propriété déclarée plus tard n'est connue que des
+  joueurs arrivés après.
+- `joueur:setProperty(nom, n)` ramène `n` dans les bornes. La valeur part avec l'apparition du
+  joueur chez les autres, puis à chaque changement, à lui comme à eux. Elle n'est pas
+  sauvegardée : remettez-la à la connexion. Elle vaut le minimum tant qu'elle n'est pas posée.
+
+Côté pack, un exemple : une pièce d'armure dessinée selon la propriété de celui qui la porte.
+L'entité du joueur la recopie dans une variable (dans `scripts.pre_animation` de
+`entity/player.entity.json`), que l'objet porté (attachable) lit par `context.owning_entity` :
+
+```json
+"pre_animation": [
+  "variable.mon_armure = query.has_property('monplugin:armure') ? query.property('monplugin:armure') : 0;"
+]
+```
+
+```json
+"render_controllers": [
+  { "controller.render.armor": "(context.owning_entity->variable.mon_armure ?? 0) == 0" },
+  { "controller.render.mon_armure": "(context.owning_entity->variable.mon_armure ?? 0) > 0" }
+]
+```
 
 ## Ornements d'armure
 
