@@ -9858,7 +9858,7 @@ server.registerEvents(Etiquette)
 }
 
 /// `server.playerProperties` : la propriété est annoncée au jeu pour minecraft:player
-/// (SyncActorProperty), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
+/// (dans StartGame), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
 /// puis à chaque changement, chez lui comme chez eux (SetActorData).
 #[test]
 fn a_plugin_sets_a_player_property_seen_by_resource_packs() {
@@ -9893,7 +9893,8 @@ server.registerEvents(Armure)
     let mut announced = false;
     loop {
         let (id, body) = steve.recv_game(true);
-        announced |= id == 165 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
+        // (dans StartGame : le jeu ignore un SyncActorProperty pour minecraft:player)
+        announced |= id == 11 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
         if id == 11 {
             steve.game(69, &[8, 16], Some(0xff));
         }
