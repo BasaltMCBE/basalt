@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
 - **Ajouté** (plugins) : propriétés de joueur. `server.playerProperties.define("monplugin:nom", min, max)` déclare une propriété entière de `minecraft:player`, annoncée au jeu à l'arrivée (SyncActorProperty) ; `joueur:setProperty(nom, n)` la change, chez lui et chez ceux qui le voient (AddPlayer, SetActorData). Les packs de ressources la lisent avec `query.property` : un joueur peut être dessiné autrement (armure, accessoire…) selon le choix d'un plugin. Voir [docs/PLUGINS.md](docs/PLUGINS.md#propriétés-de-joueur).
 - **Ajouté** (plugins) : `creature:playAnimation(animation, options)` fait jouer par le jeu de ceux qui voient la créature une animation de son pack de ressources (paquet AnimateEntity) : coup, cri ou saut d'un boss à apparence propre. Options `nextState`, `stopWhen` (molang), `controller`, `blendOut`.
 - **Corrigé** (règles du jeu) : le jeu 1.26 refusait StartGame (« Invalid element index », déconnexion pendant le chargement) : les règles à nombre y étaient écrites en varint alors qu'il les lit sur 4 octets, comme dans GameRulesChanged. Les noms partent aussi en minuscules, comme ceux du jeu.
