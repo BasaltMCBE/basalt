@@ -1952,6 +1952,30 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `durability` | nombre | utilisations avant de casser ; l'objet ne s'empile plus et se tient comme un outil | ne s'use pas |
 | `attackDamage` | nombre | dégâts d'un coup | 1 |
 | `handEquipped` | vrai ou faux | tenu en main comme un outil | faux |
+| `cooldown` | texte | catégorie de recharge (minuscules, chiffres, `_`) : l'icône montre le voile qui se retire quand le plugin lance la recharge avec `joueur:startCooldown` | aucune |
+| `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
+
+### Temps de recharge
+
+`joueur:startCooldown(catégorie, secondes)` lance chez le joueur l'animation de recharge des
+objets de cette catégorie (le voile qui se retire sur l'icône, comme pour une perle de
+l'Ender). C'est un affichage : le plugin garde lui-même l'heure de fin et refuse l'usage
+avant (en annulant `PlayerItemUseEvent`, par exemple). Marche pour les objets créés avec
+`cooldown` et pour les catégories du jeu (`ender_pearl`, `goat_horn`, `wind_charge`…).
+
+```lua
+server.items.create("monserveur:dash", { name = "Dash", icon = "feather", cooldown = "monserveur_dash", cooldownTime = 8 })
+
+local prochain = {}
+function Ecoute:onPlayerItemUse(event)
+  local j = event:getPlayer()
+  if event:getItem().name ~= "monserveur:dash" then return end
+  if (prochain[j:getName()] or 0) > server.millis() then return event:cancel() end
+  prochain[j:getName()] = server.millis() + 8000
+  j:launch(1.4, 0.3)
+  j:startCooldown("monserveur_dash", 8)
+end
+```
 
 ### Menu créatif et groupes
 

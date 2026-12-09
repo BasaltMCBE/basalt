@@ -497,6 +497,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
+  cooldown = "string", cooldownTime = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"
@@ -626,6 +627,16 @@ end
 -- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
 -- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
 function Player:give(item, count, options) pdo(self.name, "give", labelled(tostring(item), options, "joueur:give(objet, quantité, options)"), count or 1) end
+-- Lance la recharge d'une catégorie d'objets chez ce joueur : le voile qui se retire sur
+-- l'icône, comme pour une perle de l'Ender (objets créés avec { cooldown = "categorie" }, ou
+-- catégories du jeu : "ender_pearl", "goat_horn", "wind_charge"…). Affichage seulement :
+-- c'est au plugin de refuser l'usage pendant la recharge.
+function Player:startCooldown(category, seconds)
+  if type(category) ~= "string" or not category:match("^[%l%d_]+$") then
+    error("joueur:startCooldown(catégorie, secondes) : la catégorie est un nom en minuscules, par exemple \"monserveur_dash\"", 2)
+  end
+  pdo(self.name, "cooldown", category, math.max(0, math.floor((tonumber(seconds) or 0) * 20 + 0.5)))
+end
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
