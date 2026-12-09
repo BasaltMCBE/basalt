@@ -10917,10 +10917,14 @@ impl Server {
                     .get(1)
                     .map(|v| (*v as f32).clamp(0.01, 4.0))
                     .unwrap_or(1.0);
+                let newer = self
+                    .clients
+                    .get(addr)
+                    .is_some_and(|c| crate::versions::features(c.protocol).sound_delay_and_attach);
                 self.send(
                     addr,
                     bedrock::ID_PLAY_SOUND,
-                    &bedrock::play_sound(text, at(2), volume, pitch),
+                    &bedrock::play_sound(text, at(2), volume, pitch, newer),
                 );
             }
             // Couper un bruit nommé chez ce joueur ; sans nom, tous ses bruits et sa musique
