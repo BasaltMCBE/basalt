@@ -161,8 +161,7 @@ impl Server {
             stack.ench = ench;
             // Dans un inventaire libre, l'objet peut partir chez le joueur : son nom et sa
             // description voyagent avec lui (ceux par numéro de pile ne valent qu'ici)
-            if self.menus.get(key).is_some_and(|m| m.free) && (!name.is_empty() || !lore.is_empty())
-            {
+            if self.menus.get(key).is_some_and(|m| m.free) && (!name.is_empty() || !lore.is_empty()) {
                 stack.label = crate::item::label::intern(name, lore);
             }
             stack
@@ -621,14 +620,7 @@ mod tests {
         // Les cases se comptent à partir de 1
         let none = || (String::new(), Vec::<String>::new());
         let with = |slot, item: &str, count, (name, lore): (String, Vec<String>)| {
-            Some((
-                slot,
-                item.to_string(),
-                count,
-                name,
-                lore,
-                crate::item::Ench(0),
-            ))
+            Some((slot, item.to_string(), count, name, lore, crate::item::Ench(0)))
         };
         assert_eq!(
             parse_slot("1\tminecraft:diamond\t3"),
@@ -650,8 +642,7 @@ mod tests {
             )
         );
         // Enchantements (sixième champ) ; un nom inconnu est ignoré
-        let (.., ench) =
-            parse_slot("3\tdiamond_sword\t1\t\t\tsharpness=2,inconnu=4,knockback=1").unwrap();
+        let (.., ench) = parse_slot("3\tdiamond_sword\t1\t\t\tsharpness=2,inconnu=4,knockback=1").unwrap();
         let mut list = ench.list();
         list.sort();
         let id = |n| crate::item::enchant::enchant_of(n).unwrap().0;
