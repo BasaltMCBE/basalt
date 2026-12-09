@@ -412,6 +412,8 @@ pub enum Action {
     PlayerGive(String, String, u16),
     /// joueur:setItemInHand : objet (vide : main vide), quantité
     PlayerHand(String, String, u8),
+    /// joueur:startCooldown : catégorie, durée en ticks
+    PlayerCooldown(String, String, i32),
     /// Pose des blocs : (x, y, z, état)
     SetBlocks(Vec<(i32, i32, i32, u32)>),
     /// Personnage non joueur (PNJ) : (plugin, ordre)
@@ -2552,6 +2554,13 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             let count = arg_num(c, l, 4).unwrap_or(1.0).clamp(0.0, 64.0) as u8;
             c.actions.push(Action::PlayerHand(name, item, count))
         }
+        "cooldown" => match arg_str(c, l, 3) {
+            Some(category) if !category.is_empty() && category.len() <= 64 => {
+                let ticks = arg_num(c, l, 4).unwrap_or(0.0).clamp(0.0, 72_000.0) as i32;
+                c.actions.push(Action::PlayerCooldown(name, category, ticks))
+            }
+            _ => return bad_call(c, "joueur:startCooldown(catégorie, secondes)"),
+        },
         _ => {}
     }
     0

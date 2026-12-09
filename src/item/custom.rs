@@ -55,6 +55,11 @@ pub struct CustomDef {
     /// Groupe du menu créatif (les objets d'un même groupe se replient sous une seule case) ;
     /// vide : l'objet est seul
     pub group: String,
+    /// Temps de recharge : catégorie (les objets d'une même catégorie se rechargent ensemble)
+    /// et durée en secondes. Vide : pas de recharge affichée. Le jeu montre le voile qui se
+    /// retire sur l'icône quand le serveur lance la recharge (`joueur:startCooldown`).
+    pub cooldown: String,
+    pub cooldown_time: f32,
 }
 
 impl CustomDef {
@@ -89,6 +94,8 @@ impl CustomDef {
             glint: false,
             category: 0,
             group: String::new(),
+            cooldown: String::new(),
+            cooldown_time: 1.0,
         };
         let (mut category, mut listed) = (None, true);
         let (mut food, mut saturation, mut always, mut leftover, mut stack) =
@@ -149,6 +156,13 @@ impl CustomDef {
                     })
                 }
                 "group" => def.group = value.chars().filter(|c| !c.is_control()).take(48).collect(),
+                "cooldown" => {
+                    if !plain(value) {
+                        return Err(format!("catégorie de recharge invalide « {} » : minuscules, chiffres et « _ »", value));
+                    }
+                    def.cooldown = value.to_string();
+                }
+                "cooldownTime" => def.cooldown_time = number()?.min(3600.0) as f32,
                 _ => return Err(format!("réglage inconnu « {} »", key)),
             }
         }
@@ -290,6 +304,15 @@ impl CustomDef {
                     "value",
                     Tag::Short(self.attack_damage.round() as i16),
                 )]),
+            ));
+        }
+        if !self.cooldown.is_empty() {
+            components.push((
+                "minecraft:cooldown",
+                Tag::compound(vec![
+                    ("category", text(&self.cooldown)),
+                    ("duration", Tag::Float(self.cooldown_time)),
+                ]),
             ));
         }
         if self.hand_equipped {
@@ -530,6 +553,18 @@ mod tests {
         ] {
             assert!(CustomDef::parse(name, text).is_err(), "{} {}", name, text);
         }
+    }
+
+    #[test]
+    fn a_cooldown_category_is_declared_to_the_game() {
+        let def = CustomDef::parse("essai:dash", "cooldown\tessai_dash\ncooldownTime\t8").unwrap();
+        assert_eq!((def.cooldown.as_str(), def.cooldown_time), ("essai_dash", 8.0));
+        let text = format!("{:?}", def.components());
+        assert!(text.contains("minecraft:cooldown") && text.contains("essai_dash"), "{}", text);
+        // sans recharge : pas de composant
+        let plain = CustomDef::parse("essai:baton", "").unwrap();
+        assert!(!format!("{:?}", plain.components()).contains("minecraft:cooldown"));
+        assert!(CustomDef::parse("essai:x", "cooldown\tDash!").is_err());
     }
 
     #[test]

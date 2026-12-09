@@ -4055,6 +4055,7 @@ impl Server {
                 | Action::PlayerSave(n)
                 | Action::PlayerGive(n, _, _)
                 | Action::PlayerHand(n, _, _)
+                | Action::PlayerCooldown(n, _, _)
                 | Action::PlayerFx(n, _, _, _) => {
                     self.enter_player(n);
                     true
@@ -4729,6 +4730,13 @@ impl Server {
                                 );
                             }
                             self.send_inventory(&addr);
+                        }
+                    }
+                }
+                Action::PlayerCooldown(name, category, ticks) => {
+                    if let Some(addr) = self.addr_of(&name) {
+                        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+                            self.send(&addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(&category, ticks));
                         }
                     }
                 }
@@ -11181,20 +11189,7 @@ impl Server {
     /// « sharpness=3,unbreaking=1 » (noms du jeu ; un nom inconnu est ignoré, le niveau est
     /// ramené entre 1 et 31).
     fn plugin_ench(sheet: &str) -> crate::item::Ench {
-        let mut ench = crate::item::Ench(0);
-        for pair in sheet.split('\t').nth(3).unwrap_or("").split(',') {
-            let Some((name, level)) = pair.split_once('=') else {
-                continue;
-            };
-            let Some((id, _, _)) = crate::item::enchant::ENCHANTS
-                .iter()
-                .find(|e| e.1 == name.trim())
-            else {
-                continue;
-            };
-            ench = ench.with(*id, level.trim().parse::<u8>().unwrap_or(1).clamp(1, 31));
-        }
-        ench
+        crate::item::enchant::parse_list(sheet.split('\t').nth(3).unwrap_or(""))
     }
 
     fn add_item(&mut self, addr: &SocketAddr, id: i16, count: u16) -> bool {
@@ -18766,7 +18761,11 @@ mod tests {
             assert_eq!(id % (1 << 24), 0);
             seen.insert(id);
         }
-        assert!(seen.len() > 50, "plages trop souvent les mêmes : {}", seen.len());
+        assert!(
+            seen.len() > 50,
+            "plages trop souvent les mêmes : {}",
+            seen.len()
+        );
     }
 
     /// Le budget de positions : peu de monde, tout le monde est suivi de près ; dans une

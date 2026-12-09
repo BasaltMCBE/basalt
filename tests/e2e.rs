@@ -10619,12 +10619,12 @@ fn game_rules_are_sent_to_the_game_and_take_effect() {
     let mut steve = Client::join(addr, "Steve");
     // Une règle vrai/faux, puis une règle à nombre (sur 4 octets hors de StartGame)
     command(&mut steve, "/gamerule showCoordinates true");
-    assert_eq!(steve.wait_for(72), rule("showCoordinates", 1, &[1]));
+    assert_eq!(steve.wait_for(72), rule("showcoordinates", 1, &[1]));
     texts_until(&mut steve, "showCoordinates mise à jour : true");
     command(&mut steve, "/gamerule randomtickspeed 3");
     assert_eq!(
         steve.wait_for(72),
-        rule("randomTickSpeed", 2, &3u32.to_le_bytes())
+        rule("randomtickspeed", 2, &3u32.to_le_bytes())
     );
     command(&mut steve, "/gamerule randomTickSpeed vite");
     texts_until(&mut steve, "nombre entier");
@@ -10663,6 +10663,96 @@ fn game_rules_are_sent_to_the_game_and_take_effect() {
     assert_eq!(steve.wait_for(45)[12], 0, "écran de mort annoncé");
     assert_eq!(steve.wait_for(45)[12], 1, "réapparu sans le demander");
 
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// creature:playAnimation : ceux qui voient la créature reçoivent AnimateEntity (158) avec le
+/// nom de l'animation, l'état suivant et le numéro de la créature.
+#[test]
+fn a_plugin_plays_an_animation_on_a_creature() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-anim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "anim",
+        r#"
+server.entities.create("essai:colosse", { looks = "minecraft:iron_golem", ownModel = true, width = 2, height = 3 })
+local colosse
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  colosse = server.entities.spawn("essai:colosse", x + 3, y, z)
+  colosse:setStatic(true)
+end)
+server.command("frapper", "", function(args, joueur)
+  colosse:playAnimation("animation.essai.colosse.frappe", { nextState = "repos", blendOut = 0.2 })
+  local ok = pcall(colosse.playAnimation, colosse, "")
+  joueur:sendMessage("vide refusé " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    command(&mut steve, "/poser");
+    // la créature arrive (AddActor, 13)
+    let mut id = None;
+    let started = std::time::Instant::now();
+    while id.is_none() && started.elapsed() < Duration::from_secs(8) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(13).any(|w| w == b"essai:colosse") {
+                let mut pos = 0;
+                read_varu32(&body, &mut pos).unwrap();
+                id = read_varu32(&body, &mut pos);
+            }
+        }
+    }
+    let id = id.expect("le colosse n'est jamais apparu");
+    command(&mut steve, "/frapper");
+    let anim = steve.wait_for(158);
+    let mut pos = 0;
+    let len = read_varu32(&anim, &mut pos).unwrap() as usize;
+    assert_eq!(&anim[pos..pos + len], b"animation.essai.colosse.frappe");
+    pos += len;
+    let len = read_varu32(&anim, &mut pos).unwrap() as usize;
+    assert_eq!(&anim[pos..pos + len], b"repos");
+    pos += len;
+    // arrêt vide, version 0, contrôleur vide, fondu 0,2 s, une créature
+    assert_eq!(anim[pos], 0);
+    pos += 1 + 4;
+    assert_eq!(anim[pos], 0);
+    pos += 1;
+    let fondu = f32::from_le_bytes([anim[pos], anim[pos + 1], anim[pos + 2], anim[pos + 3]]);
+    assert!((fondu - 0.2).abs() < 1e-4);
+    pos += 4;
+    assert_eq!(read_varu32(&anim, &mut pos), Some(1));
+    let mut ids = Vec::new();
+    write_varu32(&mut ids, id);
+    assert_eq!(
+        &anim[pos..],
+        &ids[..],
+        "numéro de la créature (AddActor : {})",
+        id
+    );
+    let mut refus = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&steve.wait_for(9)).contains("vide refusé true") {
+            refus = true;
+            break;
+        }
+    }
+    assert!(refus, "playAnimation(\"\") doit être refusé");
+    drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

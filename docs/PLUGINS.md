@@ -803,6 +803,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
 | `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
+| `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
@@ -1260,7 +1261,7 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | Fonction | Effet |
 |---|---|
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
-| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
+| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" }, enchants = { sharpness = 2 } }`, le nom et les lignes de description montrés dans l'infobulle, et les enchantements (noms du jeu, niveau de 1 à 31, comme pour `give`). Dans un inventaire libre, l'objet garde son nom, sa description et ses enchantements quand un joueur le prend |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
 | `inv:open(joueur, bloc)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord. Ouvert juste après un clic du joueur sur un coffre (coffre piégé, de l'Ender, boîte de shulker, tonneau), ce coffre s'anime chez tous les joueurs proches jusqu'à la fermeture, comme s'il était vraiment ouvert. `bloc` (facultatif) désigne lui-même le coffre à animer (un bloc, ou `{ x, y, z }`) ; `false` : aucun |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |
@@ -1995,6 +1996,30 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `durability` | nombre | utilisations avant de casser ; l'objet ne s'empile plus et se tient comme un outil | ne s'use pas |
 | `attackDamage` | nombre | dégâts d'un coup | 1 |
 | `handEquipped` | vrai ou faux | tenu en main comme un outil | faux |
+| `cooldown` | texte | catégorie de recharge (minuscules, chiffres, `_`) : l'icône montre le voile qui se retire quand le plugin lance la recharge avec `joueur:startCooldown` | aucune |
+| `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
+
+### Temps de recharge
+
+`joueur:startCooldown(catégorie, secondes)` lance chez le joueur l'animation de recharge des
+objets de cette catégorie (le voile qui se retire sur l'icône, comme pour une perle de
+l'Ender). C'est un affichage : le plugin garde lui-même l'heure de fin et refuse l'usage
+avant (en annulant `PlayerItemUseEvent`, par exemple). Marche pour les objets créés avec
+`cooldown` et pour les catégories du jeu (`ender_pearl`, `goat_horn`, `wind_charge`…).
+
+```lua
+server.items.create("monserveur:dash", { name = "Dash", icon = "feather", cooldown = "monserveur_dash", cooldownTime = 8 })
+
+local prochain = {}
+function Ecoute:onPlayerItemUse(event)
+  local j = event:getPlayer()
+  if event:getItem().name ~= "monserveur:dash" then return end
+  if (prochain[j:getName()] or 0) > server.millis() then return event:cancel() end
+  prochain[j:getName()] = server.millis() + 8000
+  j:launch(1.4, 0.3)
+  j:startCooldown("monserveur_dash", 8)
+end
+```
 
 ### Menu créatif et groupes
 
@@ -2531,6 +2556,11 @@ l'exporte Blockbench en « Bedrock Entity » ;
   se déclarent dans le même fichier `.entity.json`, comme pour n'importe quel pack.
 - Un joueur qui a refusé le pack voit la créature invisible : rendez le pack obligatoire
   (`force_resources`, voir [PACKS.md](PACKS.md)) si elle compte pour le jeu.
+- Une animation du pack peut aussi être jouée à la demande, depuis le plugin :
+  `creature:playAnimation("animation.monserveur.gardien.frappe")`. Déclarez-la dans le
+  `.entity.json` (`"animations": { "frappe": "animation.monserveur.gardien.frappe" }`) ; le
+  jeu la joue une fois, par-dessus les animations habituelles de la créature, puis la quitte.
+  Pratique pour un boss : l'élan avant un coup, un cri au changement de phase.
 - `docs/exemples/pack-exemple.mcpack` contient un exemple complet (le « Gardien de rubis »
   du plugin `docs/exemples/RubisPack`).
 
