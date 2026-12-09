@@ -1651,21 +1651,25 @@ end
   sauvegardée : remettez-la à la connexion. Elle vaut le minimum tant qu'elle n'est pas posée.
 
 Côté pack, un exemple : une pièce d'armure dessinée selon la propriété de celui qui la porte.
-L'entité du joueur la recopie dans une variable (dans `scripts.pre_animation` de
-`entity/player.entity.json`), que l'objet porté (attachable) lit par `context.owning_entity` :
+L'objet porté (attachable) lit la propriété sur son porteur, `context.owning_entity`, dans ses
+propres scripts, puis choisit son dessin :
 
 ```json
-"pre_animation": [
-  "variable.mon_armure = query.has_property('monplugin:armure') ? query.property('monplugin:armure') : 0;"
-]
-```
-
-```json
+"scripts": {
+  "pre_animation": [
+    "variable.mon_armure = context.owning_entity->query.has_property('monplugin:armure') ? context.owning_entity->query.property('monplugin:armure') : 0;"
+  ]
+},
 "render_controllers": [
-  { "controller.render.armor": "(context.owning_entity->variable.mon_armure ?? 0) == 0" },
-  { "controller.render.mon_armure": "(context.owning_entity->variable.mon_armure ?? 0) > 0" }
+  { "controller.render.armor": "variable.mon_armure == 0" },
+  { "controller.render.mon_armure": "variable.mon_armure > 0" }
 ]
 ```
+
+Lisez la propriété là où il y a toujours une entité (un attachable, une animation de
+l'entité en jeu) : dans les scripts de `entity/player.entity.json`, l'aperçu du personnage, qui
+n'a pas d'entité derrière lui, écrit « query.has_property does not have an actor » dans le
+journal du jeu.
 
 ## Ornements d'armure
 
