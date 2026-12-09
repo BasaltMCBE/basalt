@@ -1680,7 +1680,8 @@ Une pièce d'armure, le modèle et la matière posés à la table de forgeron do
 ornée ; le jeu reçoit ces motifs et matières avec ceux du jeu. Le dessin de l'ornement sur
 l'armure vient du pack de ressources du plugin. 13 motifs et 20 matières de plugins au plus ;
 leur numéro est leur rang d'ajout : ajoutez-les toujours dans le même ordre (au chargement du
-plugin), sinon les pièces déjà ornées changent d'ornement.
+plugin), sinon les pièces déjà ornées changent d'ornement. Derrière un proxy, le jeu ne reçoit
+les ornements qu'au premier serveur : déclarez les mêmes partout (voir [PROXY.md](PROXY.md#transferts)).
 
 ## Échanges des villageois
 

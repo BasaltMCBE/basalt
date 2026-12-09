@@ -2557,7 +2557,8 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "cooldown" => match arg_str(c, l, 3) {
             Some(category) if !category.is_empty() && category.len() <= 64 => {
                 let ticks = arg_num(c, l, 4).unwrap_or(0.0).clamp(0.0, 72_000.0) as i32;
-                c.actions.push(Action::PlayerCooldown(name, category, ticks))
+                c.actions
+                    .push(Action::PlayerCooldown(name, category, ticks))
             }
             _ => return bad_call(c, "joueur:startCooldown(catégorie, secondes)"),
         },
