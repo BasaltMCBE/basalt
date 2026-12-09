@@ -195,6 +195,7 @@ end)
 | [API de gestion à distance](docs/API.md) | tableau de bord web ; état du serveur, joueurs, objets et blocs en JSON, actions d'administration |
 | [Le monde](docs/MONDE.md) | terrain, eau et lave, structures, Nether et End, graine et type de monde, plusieurs mondes, mondes du jeu |
 | [Réseau et sécurité](docs/RESEAU.md) | versions acceptées, ports, protections, authentification Xbox, dépannage |
+| [Sécuriser le serveur](docs/SECURITE.md) | ce que Basalt protège, pare-feu, service, SSH, secrets |
 | [Proxy](docs/PROXY.md) | plusieurs serveurs derrière une adresse, transferts sans écran de chargement |
 | [Performances](docs/PERFORMANCES.md) | mesures de charge, réglages pour un grand serveur |
 | [Créer un plugin sans savoir programmer](docs/DEBUTER.md) | les bases du Lua, les événements, des exemples |
