@@ -437,8 +437,36 @@ impl Server {
             if let Some(b) = self.fn_budget.as_mut() {
                 b.1 += 1;
             }
+            // Lancée par un bloc de commande : mêmes interdits que le bloc lui-même (sinon
+            // /function rendrait à un bloc les droits de la console : op, stop, ban…)
+            let from_block = sender.is_none() && self.cmd_signer.is_some();
             match sender {
                 Some(addr) => self.run_player_command(&addr, line),
+                None if from_block && command_blocks::refused_in_blocks(&command) => {
+                    self.reply(
+                        None,
+                        &format!(
+                            "§c/{} ne peut pas être lancée par un bloc de commande",
+                            crate::log::clean(&command, 32)
+                        ),
+                    );
+                }
+                None if from_block && VanillaCommands::get(&command).is_none() => {
+                    // (commandes des plugins seulement : pas celles réservées à la console)
+                    if self.plugins.commands().iter().any(|c| c.0 == command) {
+                        let args: Vec<&str> =
+                            words[1..].iter().map(|s| s.as_str()).take(32).collect();
+                        let info = self.info();
+                        self.plugins.set_info(&info, self.tick);
+                        self.plugins.run_command_as(&command, &args, None);
+                        self.apply_actions();
+                    } else {
+                        self.reply(
+                            None,
+                            &format!("§cCommande inconnue : {}", crate::log::clean(&command, 32)),
+                        );
+                    }
+                }
                 None if VanillaCommands::get(&command).is_some() => {
                     self.run_vanilla(None, &command, &words[1..])
                 }

@@ -1332,6 +1332,32 @@ server.command("prix", function(args, joueur) prix:send(joueur) end)
             "fermé par Enzo"
         ]
     );
+    // Réponses forgées par un jeu modifié : bouton qui n'existe pas (fermeture), choix hors
+    // de la liste (le choix par défaut), curseur hors bornes (ramené), interrupteur en texte
+    m.run_command_as("menus", &[], Some("Enzo"));
+    m.take_actions();
+    m.dispatch(
+        "form_response",
+        &[p(), LVal::Str("essai#1".into()), LVal::Num(99.0)],
+    );
+    m.dispatch(
+        "form_response",
+        &[
+            p(),
+            LVal::Str("essai#4".into()),
+            LVal::List(vec![
+                LVal::Nil,
+                LVal::Str("Lea".into()),
+                LVal::Str("oui".into()),
+                LVal::Num(5.0),
+                LVal::Num(-50.0),
+            ]),
+        ],
+    );
+    assert_eq!(
+        motd(m.take_actions()),
+        vec!["fermé par Enzo", "Lea|false|2|0|nil"]
+    );
 }
 
 #[test]

@@ -171,6 +171,10 @@ pub struct StartGame<'a> {
     pub difficulty: i32,
     /// Règles du jeu, déjà encodées (nombre, puis chacune ; voir `gamerules::encode`)
     pub game_rules: &'a [u8],
+    /// Propriétés de `minecraft:player` déclarées par les plugins, en NBT réseau (même
+    /// compound que SyncActorProperty) ; `None` : aucune. Le jeu ne prend les propriétés du
+    /// joueur que d'ici : celles d'un SyncActorProperty pour `minecraft:player` sont ignorées.
+    pub player_properties: Option<&'a [u8]>,
 }
 
 /// Liste des expériences activées : leur nombre, puis nom et « activée » pour chacune, et
@@ -275,7 +279,10 @@ pub fn start_game(s: &StartGame) -> Vec<u8> {
     w.string(""); // identifiant de corrélation
     w.bool(true); // gestion des piles d'objets côté serveur
     w.string(s.game_version);
-    w.0.extend_from_slice(&[0x0a, 0x00, 0x00]); // propriétés du joueur : NBT vide
+    match s.player_properties {
+        Some(nbt) => w.0.extend_from_slice(nbt), // propriétés du joueur (plugins)
+        None => w.0.extend_from_slice(&[0x0a, 0x00, 0x00]), // propriétés du joueur : NBT vide
+    }
     w.u64(0); // somme de contrôle du registre de blocs
     w.u64(0); // identifiant du modèle de monde
     w.u64(0);

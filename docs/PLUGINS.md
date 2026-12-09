@@ -805,6 +805,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
 | `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
+| `creature:setViewDistance(blocs)` | les joueurs la voient jusqu'à cette distance (de 0 à 512 blocs ; 0 : la distance ordinaire, 80 blocs) : un boss, un repère, une icône à voir de loin. Seulement dans les chunks que le joueur a reçus (sa distance de vue). Une telle créature reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature ; `getViewDistance()` |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
@@ -1651,21 +1652,25 @@ end
   sauvegardée : remettez-la à la connexion. Elle vaut le minimum tant qu'elle n'est pas posée.
 
 Côté pack, un exemple : une pièce d'armure dessinée selon la propriété de celui qui la porte.
-L'entité du joueur la recopie dans une variable (dans `scripts.pre_animation` de
-`entity/player.entity.json`), que l'objet porté (attachable) lit par `context.owning_entity` :
+L'objet porté (attachable) lit la propriété sur son porteur, `context.owning_entity`, dans ses
+propres scripts, puis choisit son dessin :
 
 ```json
-"pre_animation": [
-  "variable.mon_armure = query.has_property('monplugin:armure') ? query.property('monplugin:armure') : 0;"
-]
-```
-
-```json
+"scripts": {
+  "pre_animation": [
+    "variable.mon_armure = context.owning_entity->query.has_property('monplugin:armure') ? context.owning_entity->query.property('monplugin:armure') : 0;"
+  ]
+},
 "render_controllers": [
-  { "controller.render.armor": "(context.owning_entity->variable.mon_armure ?? 0) == 0" },
-  { "controller.render.mon_armure": "(context.owning_entity->variable.mon_armure ?? 0) > 0" }
+  { "controller.render.armor": "variable.mon_armure == 0" },
+  { "controller.render.mon_armure": "variable.mon_armure > 0" }
 ]
 ```
+
+Lisez la propriété là où il y a toujours une entité (un attachable, une animation de
+l'entité en jeu) : dans les scripts de `entity/player.entity.json`, l'aperçu du personnage, qui
+n'a pas d'entité derrière lui, écrit « query.has_property does not have an actor » dans le
+journal du jeu.
 
 ## Ornements d'armure
 

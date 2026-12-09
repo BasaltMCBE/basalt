@@ -88,6 +88,11 @@ fn parse_image(text: &str) -> Option<Vec<u32>> {
     Some(out)
 }
 
+/// Ticks pendant lesquels un dessin de carte resservi tel quel
+const MAP_REDRAW: u64 = 40;
+/// Demandes de cartes acceptées par seconde et par joueur
+const MAP_ASKS: u32 = 16;
+
 impl Server {
     /// Clic dans le vide avec une carte vierge : elle devient une carte de l'endroit. Vrai si
     /// l'objet tenu était une carte vierge.
@@ -209,8 +214,21 @@ impl Server {
         };
         // (une carte verrouillée garde le dessin d'alors : celui qui est gardé)
         let pixels = match self.map_locked.get(&id) {
-            Some(p) => p.clone(),
-            None => self.draw_map(m.centre, m.scale),
+            Some(p) => std::sync::Arc::new(p.clone()),
+            None => match self.map_drawn.get(&id) {
+                // (un dessin d'il y a moins de deux secondes sert encore)
+                Some((at, p)) if self.tick.saturating_sub(*at) < MAP_REDRAW => p.clone(),
+                _ => {
+                    let p = std::sync::Arc::new(self.draw_map(m.centre, m.scale));
+                    if self.map_drawn.len() >= 1024 {
+                        let now = self.tick;
+                        self.map_drawn
+                            .retain(|_, (at, _)| now.saturating_sub(*at) < MAP_REDRAW);
+                    }
+                    self.map_drawn.insert(id, (self.tick, p.clone()));
+                    p
+                }
+            },
         };
         self.send(addr, ID_MAP_DATA, &map_data(id, m.centre, m.scale, &pixels));
     }
@@ -223,6 +241,21 @@ impl Server {
         };
         // (entier signé en zigzag)
         let id = ((raw >> 1) as i64) ^ -((raw & 1) as i64);
+        // Au plus MAP_ASKS demandes par seconde et par joueur : dessiner une carte coûte cher
+        // (jusqu'à 2 048 × 2 048 blocs à l'échelle 4), un jeu modifié ne fige pas le serveur
+        let now = self.tick;
+        if self.map_asks.len() > 4096 {
+            self.map_asks
+                .retain(|_, (at, _)| now.saturating_sub(*at) < 20);
+        }
+        let ask = self.map_asks.entry(*addr).or_insert((now, 0));
+        if now.saturating_sub(ask.0) >= 20 {
+            *ask = (now, 0);
+        }
+        ask.1 += 1;
+        if ask.1 > MAP_ASKS {
+            return;
+        }
         self.send_map(addr, id);
     }
 

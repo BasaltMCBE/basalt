@@ -2609,6 +2609,10 @@ pub(super) struct Mob {
     fixed: bool,
     /// Invisible pour les joueurs (`creature:setInvisible(true)`) : son cavalier, lui, se voit
     hidden: bool,
+    /// Distance (en blocs) jusqu'à laquelle les joueurs la voient, réglée par un plugin
+    /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
+    /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
+    view: f32,
     /// Texte du bouton d'interaction montré par le jeu quand on la vise (mobile, manette) ;
     /// vide : pas de bouton
     interact: String,
@@ -2668,6 +2672,15 @@ pub(super) struct Mob {
 }
 
 impl Mob {
+    /// Distance (en blocs) jusqu'à laquelle les joueurs la voient
+    fn view_distance(&self) -> f32 {
+        if self.view > 0.0 {
+            self.view
+        } else {
+            VIEW
+        }
+    }
+
     fn baby(&self) -> bool {
         self.age < 0
     }
@@ -3003,6 +3016,8 @@ const MAX_MOBS: usize = 4000;
 const MONSTERS_PER_PLAYER: usize = 8;
 /// Rayon d'affichage
 const VIEW: f32 = 80.0;
+/// Distance de vue la plus grande qu'un plugin peut donner à une créature (`setViewDistance`)
+const MAX_VIEW: f32 = 512.0;
 /// Chunks examinés autour de chaque joueur pour y installer des animaux
 const POPULATE_RADIUS: i32 = 4;
 /// Ce qu'on enregistre d'une créature.
@@ -3048,6 +3063,8 @@ pub(super) struct MobRecord {
     /// Immobile (voir `Mob::fixed`) et texte de son bouton d'interaction
     pub fixed: bool,
     pub hidden: bool,
+    /// Distance de vue réglée par un plugin (0 : ordinaire)
+    pub view: f32,
     pub interact: String,
     pub sitting: bool,
     /// Villageois : là où il vit
@@ -3123,6 +3140,7 @@ impl MobRecord {
             ("sitting".into(), Json::Bool(self.sitting)),
             ("static".into(), Json::Bool(self.fixed)),
             ("invisible".into(), Json::Bool(self.hidden)),
+            ("view".into(), n(self.view)),
             ("interact".into(), Json::Str(self.interact.clone())),
             (
                 "home".into(),
@@ -3255,6 +3273,11 @@ impl MobRecord {
                 .get("invisible")
                 .and_then(|s| s.as_bool())
                 .unwrap_or(false),
+            view: v
+                .get("view")
+                .and_then(|s| s.as_f64())
+                .map(|d| (d as f32).clamp(0.0, MAX_VIEW))
+                .unwrap_or(0.0),
             interact: v
                 .get("interact")
                 .and_then(|o| o.as_str())
@@ -3368,6 +3391,7 @@ impl Mob {
             leader: self.leader.clone(),
             fixed: self.fixed,
             hidden: self.hidden,
+            view: self.view,
             interact: self.interact.clone(),
             sitting: self.sitting,
             home: self.home,
@@ -5178,6 +5202,7 @@ impl Server {
             leader: None,
             fixed: false,
             hidden: false,
+            view: 0.0,
             interact: String::new(),
             plugin_ridden: false,
             perched: None,
@@ -5512,7 +5537,8 @@ impl Server {
                 // Le jeu oublie une créature arrivée avant son chunk : elle attend qu'il soit parti
                 let chunk = ((m.pos.0.floor() as i32) >> 4, (m.pos.2.floor() as i32) >> 4);
                 let has_chunk = c.delivered.contains(&chunk);
-                if far < VIEW * VIEW && m.dead.is_none() && has_chunk {
+                let view = m.view_distance();
+                if far < view * view && m.dead.is_none() && has_chunk {
                     if c.mobs_seen.insert(m.id) {
                         out.push((
                             *addr,
@@ -5561,7 +5587,7 @@ impl Server {
                             ));
                         }
                     }
-                } else if (far > (VIEW + 16.0) * (VIEW + 16.0) || !has_chunk)
+                } else if (far > (view + 16.0) * (view + 16.0) || !has_chunk)
                     && c.mobs_seen.remove(&m.id)
                 {
                     out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(m.id)));
@@ -10182,6 +10208,7 @@ impl Server {
             ("name".into(), Json::Str(m.label.clone())),
             ("static".into(), Json::Bool(m.fixed)),
             ("invisible".into(), Json::Bool(m.hidden)),
+            ("viewDistance".into(), n(m.view)),
             ("interact".into(), Json::Str(m.interact.clone())),
             ("baby".into(), Json::Bool(m.baby())),
             ("world".into(), Json::Str(self.realm.clone())),
@@ -10606,6 +10633,20 @@ impl Server {
                 }
                 self.mob_changed(id);
                 self.mobs_dirty = true;
+            }
+            // Distance de vue en blocs (« 0 » : l'ordinaire)
+            "view" => {
+                let d = value.parse::<f32>().unwrap_or(0.0);
+                let d = if d.is_finite() {
+                    d.clamp(0.0, MAX_VIEW)
+                } else {
+                    0.0
+                };
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.view = d;
+                }
+                self.mobs_dirty = true;
+                return Ok(());
             }
             // Invisible (« 1 ») ou visible (« 0 »)
             "invisible" => {
@@ -14525,6 +14566,26 @@ impl Server {
             .map(|m| (m.id, mob_store::chunk_of(m.pos.0, m.pos.2)))
             .filter(|(_, c)| !self.mob_chunks.contains(c))
             .collect();
+        // (une créature vue de plus loin reste en mémoire tant qu'un joueur est à sa portée)
+        let players: Vec<(f32, f32)> = self
+            .clients
+            .values()
+            .filter(|c| c.sees_world())
+            .map(|c| (c.pos.0, c.pos.2))
+            .collect();
+        let away: Vec<(i64, (i32, i32))> = away
+            .into_iter()
+            .filter(|(id, _)| {
+                let Some(m) = self.mobs.get(id) else {
+                    return true;
+                };
+                let view = m.view_distance();
+                view <= VIEW
+                    || !players
+                        .iter()
+                        .any(|p| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.2).powi(2) <= view * view)
+            })
+            .collect();
         for (id, chunk) in away {
             // (de passage : elle n'est pas rangée, elle disparaît)
             if self.mobs.get(&id).map(|m| m.transient).unwrap_or(false) {
@@ -14580,6 +14641,7 @@ impl Server {
             m.leader = r.leader;
             m.fixed = r.fixed;
             m.hidden = r.hidden;
+            m.view = r.view;
             m.interact = r.interact;
             m.sitting = r.sitting;
             if r.home.is_some() {
@@ -15515,6 +15577,7 @@ mod tests {
             leader: Some("Alex".into()),
             fixed: true,
             hidden: true,
+            view: 200.0,
             interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),

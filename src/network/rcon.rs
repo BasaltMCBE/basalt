@@ -53,6 +53,22 @@ pub fn packet(id: i32, kind: i32, text: &str) -> Vec<u8> {
     out
 }
 
+/// Adresse comptée pour les mots de passe faux : une IPv6 compte pour tout son /64 (une
+/// box en donne des milliards, autant d'essais sinon).
+fn source(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v) if v.to_ipv4_mapped().is_none() => {
+            let s = v.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        IpAddr::V6(v) => IpAddr::V4(
+            v.to_ipv4_mapped()
+                .unwrap_or(std::net::Ipv4Addr::UNSPECIFIED),
+        ),
+        v4 => v4,
+    }
+}
+
 /// Comparaison en temps constant (le mot de passe ne se devine pas au chronomètre).
 fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -80,7 +96,7 @@ pub fn start(
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let peer = match stream.peer_addr() {
-                    Ok(p) => p.ip(),
+                    Ok(p) => source(p.ip()),
                     Err(_) => continue,
                 };
                 // Trop de mots de passe faux depuis cette adresse : elle attend une minute
@@ -120,7 +136,8 @@ fn serve(
     tx: &Sender<RconCommand>,
     failures: &Mutex<std::collections::HashMap<IpAddr, (u32, Instant)>>,
 ) -> std::io::Result<()> {
-    s.set_read_timeout(Some(Duration::from_secs(120)))?;
+    // (10 s pour donner le mot de passe : quatre connexions muettes ne bloquent pas RCON)
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
     s.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut authed = false;
     loop {
@@ -129,6 +146,7 @@ fn serve(
             3 => {
                 if same(&text, password) {
                     authed = true;
+                    s.set_read_timeout(Some(Duration::from_secs(120)))?;
                     s.write_all(&packet(id, 2, ""))?;
                     info!("RCON : connexion acceptée depuis {}", peer);
                 } else {
@@ -139,7 +157,9 @@ fn serve(
                         }
                         e.0 += 1;
                         if f.len() > 10_000 {
-                            f.clear();
+                            // (on oublie les adresses dont la minute est passée, pas les autres :
+                            // sinon beaucoup d'adresses effaceraient le blocage de toutes)
+                            f.retain(|_, (_, at)| at.elapsed() <= Duration::from_secs(60));
                         }
                     }
                     warn!("RCON : mot de passe faux depuis {}", peer);
@@ -206,5 +226,13 @@ mod tests {
         let (id, _, _) = read_packet(&mut bad).unwrap();
         assert_eq!(id, -1);
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "abcd"));
+        assert_eq!(
+            source("2001:db8:1:2:3:4:5:6".parse().unwrap()),
+            "2001:db8:1:2::".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(
+            source("::ffff:1.2.3.4".parse().unwrap()),
+            "1.2.3.4".parse::<IpAddr>().unwrap()
+        );
     }
 }

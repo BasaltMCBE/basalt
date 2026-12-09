@@ -11,6 +11,11 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 - **Corrigé** (proxy) : « Overwriting pattern template. Duplicate entries » pour chaque modèle d'ornement d'armure après un transfert : le serveur d'arrivée ne renvoie plus les ornements, que le jeu a déjà.
 - **Corrigé** (créatures) : le jeu écrivait « query.property called on an actor without a property component » pour le cochon (et se trompait de texture ou de son) : Basalt annonce maintenant les propriétés que le jeu lit pour le cochon, la vache, la poule, le chat, le loup, l'abeille, le happy ghast, le nautile zombie et le cube de soufre, avec leurs valeurs par défaut.
+- **Corrigé** (plugins) : les propriétés de joueur (`server.playerProperties`) ne se voyaient pas dans le jeu : il ignore un SyncActorProperty pour `minecraft:player`. Elles partent maintenant dans StartGame (propriétés du joueur), comme le fait GeyserMC.
+- **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
+
+## [0.3.0] — 2026-12-09
+
 - **Ajouté** (plugins) : propriétés de joueur. `server.playerProperties.define("monplugin:nom", min, max)` déclare une propriété entière de `minecraft:player`, annoncée au jeu à l'arrivée (SyncActorProperty) ; `joueur:setProperty(nom, n)` la change, chez lui et chez ceux qui le voient (AddPlayer, SetActorData). Les packs de ressources la lisent avec `query.property` : un joueur peut être dessiné autrement (armure, accessoire…) selon le choix d'un plugin. Voir [docs/PLUGINS.md](docs/PLUGINS.md#propriétés-de-joueur).
 - **Ajouté** (plugins) : `creature:playAnimation(animation, options)` fait jouer par le jeu de ceux qui voient la créature une animation de son pack de ressources (paquet AnimateEntity) : coup, cri ou saut d'un boss à apparence propre. Options `nextState`, `stopWhen` (molang), `controller`, `blendOut`.
 - **Corrigé** (règles du jeu) : le jeu 1.26 refusait StartGame (« Invalid element index », déconnexion pendant le chargement) : les règles à nombre y étaient écrites en varint alors qu'il les lit sur 4 octets, comme dans GameRulesChanged. Les noms partent aussi en minuscules, comme ceux du jeu.

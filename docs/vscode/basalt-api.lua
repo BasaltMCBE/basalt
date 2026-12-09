@@ -1095,6 +1095,15 @@ function Creature:setStatic(immobile) end
 ---@return boolean
 function Creature:isStatic() end
 
+--- Distance (en blocs, de 0 à 512) jusqu'à laquelle les joueurs voient la créature ; 0 : la
+--- distance ordinaire (80 blocs). Un boss ou une icône à voir de loin. Enregistré avec la créature.
+---@param blocs number
+function Creature:setViewDistance(blocs) end
+
+--- Distance de vue réglée par `setViewDistance` (0 : l'ordinaire).
+---@return number
+function Creature:getViewDistance() end
+
 --- Bouton d'interaction montré au joueur qui vise la créature (mobile, manette) ; au clavier,
 --- c'est le clic droit. Déclenche `CreatureInteractEvent`. `""` le retire.
 ---@param texte string
