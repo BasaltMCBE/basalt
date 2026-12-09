@@ -424,6 +424,10 @@ function Player:sendTitle(titre, sous_titre, durees) end
 --- Texte au-dessus de la barre d'objets.
 ---@param texte string
 function Player:sendActionBar(texte) end
+--- Astuce au-dessus de la barre d'objets (« tip ») : ne remplace ni le titre ni la barre
+--- d'action. Un pack de ressources peut la redessiner (binding `#tip_text` du HUD).
+---@param texte string
+function Player:sendTip(texte) end
 --- Efface le titre affiché.
 function Player:clearTitle() end
 ---@return { helmet: string, chestplate: string, leggings: string, boots: string } noms des pièces portées ("" : rien)

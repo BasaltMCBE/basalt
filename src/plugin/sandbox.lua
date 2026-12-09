@@ -741,6 +741,10 @@ function Player:sendTitle(title, subtitle, times)
 end
 -- Texte au-dessus de la barre d'objets : joueur:sendActionBar("+5 pièces")
 function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):gsub("[\t\r\n]", " "))) end
+-- Astuce au-dessus de la barre d'objets (TextPacket « tip ») : joueur:sendTip("+5 pièces").
+-- Elle ne remplace ni le titre ni la barre d'action ; un pack de ressources peut la redessiner
+-- (binding #tip_text du HUD).
+function Player:sendTip(text) pdo(self.name, "tip", (tostring(text):gsub("[\t\r\n]", " "))) end
 -- Efface le titre affiché
 function Player:clearTitle() pdo(self.name, "cleartitle", "") end
 -- Armure portée : joueur:getArmor() rend { helmet = "minecraft:iron_helmet", chestplate = "", … }
