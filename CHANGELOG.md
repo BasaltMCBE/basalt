@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
+
 ## [0.3.0] — 2026-12-09
 
 - **Ajouté** (plugins) : propriétés de joueur. `server.playerProperties.define("monplugin:nom", min, max)` déclare une propriété entière de `minecraft:player`, annoncée au jeu à l'arrivée (SyncActorProperty) ; `joueur:setProperty(nom, n)` la change, chez lui et chez ceux qui le voient (AddPlayer, SetActorData). Les packs de ressources la lisent avec `query.property` : un joueur peut être dessiné autrement (armure, accessoire…) selon le choix d'un plugin. Voir [docs/PLUGINS.md](docs/PLUGINS.md#propriétés-de-joueur).
