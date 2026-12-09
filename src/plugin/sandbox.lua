@@ -2354,6 +2354,14 @@ function Creature:setInvisible(hidden)
   modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
 end
 function Creature:isInvisible() return self.invisible == true end
+-- Distance de vue : creature:setViewDistance(200) la montre aux joueurs jusqu'à 200 blocs (de 0
+-- à 512 ; 0 : la distance ordinaire, 80 blocs). Pour un boss, un repère, une icône à voir de loin.
+function Creature:setViewDistance(blocks)
+  local d = tonumber(blocks)
+  if not d or d ~= d then error("creature:setViewDistance(blocs)", 2) end
+  modify("mob-act", string.format("%d", self.id), "view", string.format("%g", math.max(0, math.min(512, d))))
+end
+function Creature:getViewDistance() return self.viewDistance or 0 end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.

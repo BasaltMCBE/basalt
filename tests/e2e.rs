@@ -10758,3 +10758,87 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_creature_is_seen_up_to_its_view_distance() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-vue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "vue",
+        r#"
+server.entities.create("essai:repere", { looks = "minecraft:pig", ownModel = true })
+server.entities.create("essai:ordinaire", { looks = "minecraft:pig", ownModel = true })
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  -- (les essais envoient 3 chunks autour du joueur : l'une, ordinaire, se voit à 30 blocs ;
+  -- l'autre, réglée à 20 blocs de vue, ne se voit pas)
+  local loin = server.entities.spawn("essai:repere", x + 30, y, z)
+  loin:setStatic(true)
+  loin:setViewDistance(20)
+  local proche = server.entities.spawn("essai:ordinaire", x - 30, y, z)
+  proche:setStatic(true)
+  joueur:sendMessage("vue " .. tostring(loin:getViewDistance()))
+  local ok = pcall(loin.setViewDistance, loin, "beaucoup")
+  joueur:sendMessage("refus " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("deplacements-libres"), "").unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    std::thread::sleep(Duration::from_millis(1500));
+    command(&mut steve, "/poser");
+    let (mut repere, mut ordinaire, mut refus) = (false, false, false);
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(6) {
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if id == 13 && body.windows(12).any(|w| w == b"essai:repere") {
+                repere = true;
+            }
+            if id == 13 && body.windows(15).any(|w| w == b"essai:ordinaire") {
+                ordinaire = true;
+            }
+            if id == 9 && body.windows(10).any(|w| w == b"refus true") {
+                refus = true;
+            }
+        }
+    }
+    assert!(
+        ordinaire,
+        "une créature ordinaire n'est pas montrée à 30 blocs"
+    );
+    assert!(
+        !repere,
+        "une créature réglée à 20 blocs de vue est montrée à 30 blocs"
+    );
+    // de plus près, elle apparaît
+    steve.walk_to(15.5, 0.5);
+    let started = std::time::Instant::now();
+    while !repere && started.elapsed() < Duration::from_secs(6) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(12).any(|w| w == b"essai:repere") {
+                repere = true;
+            }
+        }
+    }
+    assert!(
+        repere,
+        "la créature n'apparaît pas une fois à sa distance de vue"
+    );
+    assert!(refus, "setViewDistance accepte autre chose qu'un nombre");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
