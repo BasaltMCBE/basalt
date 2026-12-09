@@ -21,6 +21,10 @@ local real_load = load
 -- y mettrait un faux `find` ne doit pas tromper les contrôles ci-dessous.
 local s_find, s_match, s_gsub, s_gmatch, s_sub, s_lower = string.find, string.match, string.gsub, string.gmatch, string.sub, string.lower
 local s_pack, s_unpack, m_type = string.pack, string.unpack, math.type
+-- `type` est dans la liste blanche des globales gardées (voir `keep`), donc modifiable par le
+-- plugin. Les contrôles qui doivent résister à un plugin hostile (en premier lieu la détection
+-- des dépassements de limite du serveur) passent par cette copie, hors de sa portée.
+local r_type = type
 
 -- Nom de fichier donné par le plugin -> chemin sous `base`, ou nil s'il en sort
 local function inside(base, name)
@@ -737,6 +741,10 @@ function Player:sendTitle(title, subtitle, times)
 end
 -- Texte au-dessus de la barre d'objets : joueur:sendActionBar("+5 pièces")
 function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):gsub("[\t\r\n]", " "))) end
+-- Astuce au-dessus de la barre d'objets (TextPacket « tip ») : joueur:sendTip("+5 pièces").
+-- Elle ne remplace ni le titre ni la barre d'action ; un pack de ressources peut la redessiner
+-- (binding #tip_text du HUD).
+function Player:sendTip(text) pdo(self.name, "tip", (tostring(text):gsub("[\t\r\n]", " "))) end
 -- Efface le titre affiché
 function Player:clearTitle() pdo(self.name, "cleartitle", "") end
 -- Armure portée : joueur:getArmor() rend { helmet = "minecraft:iron_helmet", chestplate = "", … }
@@ -2354,6 +2362,14 @@ function Creature:setInvisible(hidden)
   modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
 end
 function Creature:isInvisible() return self.invisible == true end
+-- Distance de vue : creature:setViewDistance(200) la montre aux joueurs jusqu'à 200 blocs (de 0
+-- à 512 ; 0 : la distance ordinaire, 80 blocs). Pour un boss, un repère, une icône à voir de loin.
+function Creature:setViewDistance(blocks)
+  local d = tonumber(blocks)
+  if not d or d ~= d then error("creature:setViewDistance(blocs)", 2) end
+  modify("mob-act", string.format("%d", self.id), "view", string.format("%g", math.max(0, math.min(512, d))))
+end
+function Creature:getViewDistance() return self.viewDistance or 0 end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.
@@ -2803,22 +2819,44 @@ local function new_form(kind, title)
         return
       end
       if not form._submit then return end
+      -- La réponse vient du jeu du joueur, qui peut être modifié : elle est vérifiée ici
+      -- (bouton qui existe, choix de la liste, curseur dans ses bornes), pour qu'un plugin
+      -- (boutique…) ne reçoive jamais un bouton 999 ou un prix négatif
       if form._kind == "form" then
-        if type(value) == "number" then form._submit(joueur, math.floor(value) + 1) end
+        local b = math.type(value) and math.floor(value) + 1
+        if b and b >= 1 and b <= #form._buttons then
+          form._submit(joueur, math.tointeger(b) or b)
+        elseif form._close then
+          form._close(joueur)
+        end
       elseif form._kind == "modal" then
         form._submit(joueur, value == true)
       else
         -- Une valeur par champ, dans l'ordre (nil pour un texte) ; aussi par nom de champ
         local out = {}
-        if type(value) == "table" then
-          for i, e in ipairs(form._elements) do
-            local v = value[i]
-            if e.type == "dropdown" and type(v) == "number" then v = math.floor(v) + 1 end
-            if e.type == "label" then v = nil end
-            if type(v) == "number" and v == math.floor(v) then v = math.tointeger(v) or v end
-            out[i] = v
-            if e._name then out[e._name] = v end
+        if type(value) ~= "table" then
+          if form._close then form._close(joueur) end
+          return
+        end
+        for i, e in ipairs(form._elements) do
+          local v = value[i]
+          if e.type == "label" then
+            v = nil
+          elseif e.type == "dropdown" then
+            v = math.type(v) and math.floor(v) + 1 or nil
+            if v and (v < 1 or v > #e.options) then v = nil end
+            v = v and (math.tointeger(v) or v) or (#e.options > 0 and e.default + 1 or nil)
+          elseif e.type == "toggle" then
+            v = v == true
+          elseif e.type == "slider" then
+            v = (math.type(v) and v == v) and v or e.default
+            if v < e.min then v = e.min elseif v > e.max then v = e.max end
+          elseif e.type == "input" then
+            if type(v) ~= "string" then v = "" end
           end
+          if type(v) == "number" and v == math.floor(v) then v = math.tointeger(v) or v end
+          out[i] = v
+          if e._name then out[e._name] = v end
         end
         form._submit(joueur, out)
       end
@@ -3155,7 +3193,7 @@ end
 local function call(task, method, ...)
   local ok, e = real_pcall(task[method], task, ...)
   if not ok then
-    if type(e) == "string" and e:sub(1, 15) == "basalt: limite " then error(e, 0) end
+    if r_type(e) == "string" and s_sub(e, 1, 15) == "basalt: limite " then error(e, 0) end
     server.warn("AsyncTask " .. method .. " : " .. tostring(e))
   end
 end
@@ -3263,9 +3301,13 @@ end
 -- Les dépassements de limites ne peuvent pas être interceptés par le plugin
 local real_pcall, real_xpcall, real_error, real_resume = pcall, xpcall, error, coroutine.resume
 local pack, unpack = table.pack, table.unpack
--- Erreur levée par une limite du serveur (temps, mémoire) ?
+-- Erreur levée par une limite du serveur (temps, mémoire) ? Passe par `r_type`/`s_sub`
+-- (copies hors de portée du plugin) : sinon un plugin redéfinissant la globale `type` faisait
+-- toujours répondre « non » ici, et `safe_pcall` ne relançait plus l'erreur de limite — le
+-- plugin pouvait alors boucler à l'infini (`while true do pcall(...) end`) sans jamais être
+-- interrompu ni désactivé, et le serveur ne pouvait plus s'arrêter proprement.
 local function limit(e)
-  return type(e) == "string" and e:sub(1, 15) == "basalt: limite "
+  return r_type(e) == "string" and s_sub(e, 1, 15) == "basalt: limite "
 end
 -- pcall qui laisse passer les erreurs de limite : un plugin ne peut pas les étouffer.
 local function safe_pcall(f, ...)

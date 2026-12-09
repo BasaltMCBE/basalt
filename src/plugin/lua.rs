@@ -2516,7 +2516,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             _ => return bad_call(c, "joueur:teleport(x, y, z[, lacet, tangage])"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
-        "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
+        "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
         | "transfer" | "stopsound" | "immobile" | "scoretag" => {

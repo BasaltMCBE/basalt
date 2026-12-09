@@ -424,6 +424,10 @@ function Player:sendTitle(titre, sous_titre, durees) end
 --- Texte au-dessus de la barre d'objets.
 ---@param texte string
 function Player:sendActionBar(texte) end
+--- Astuce au-dessus de la barre d'objets (« tip ») : ne remplace ni le titre ni la barre
+--- d'action. Un pack de ressources peut la redessiner (binding `#tip_text` du HUD).
+---@param texte string
+function Player:sendTip(texte) end
 --- Efface le titre affiché.
 function Player:clearTitle() end
 ---@return { helmet: string, chestplate: string, leggings: string, boots: string } noms des pièces portées ("" : rien)
@@ -1094,6 +1098,15 @@ function Creature:setStatic(immobile) end
 --- Vrai si la créature est immobile (`setStatic`).
 ---@return boolean
 function Creature:isStatic() end
+
+--- Distance (en blocs, de 0 à 512) jusqu'à laquelle les joueurs voient la créature ; 0 : la
+--- distance ordinaire (80 blocs). Un boss ou une icône à voir de loin. Enregistré avec la créature.
+---@param blocs number
+function Creature:setViewDistance(blocs) end
+
+--- Distance de vue réglée par `setViewDistance` (0 : l'ordinaire).
+---@return number
+function Creature:getViewDistance() end
 
 --- Bouton d'interaction montré au joueur qui vise la créature (mobile, manette) ; au clavier,
 --- c'est le clic droit. Déclenche `CreatureInteractEvent`. `""` le retire.

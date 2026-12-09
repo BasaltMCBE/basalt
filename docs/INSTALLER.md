@@ -67,6 +67,9 @@ l'arrêter proprement, tapez `stop` dans cette fenêtre (le monde est alors enre
 Les réglages (`server.properties`, `basalt.yml`), le monde, les plugins et leurs données (`plugin_data`) sont dans
 `%LOCALAPPDATA%\Basalt`.
 
+Pour durcir la machine (pare-feu, SSH, limites du service), voir
+[SECURITE.md](SECURITE.md).
+
 ### 4. Mettre à jour
 
 - Installé **sans compiler** : double-cliquez sur `windows\Mettre-a-jour.cmd`. La dernière

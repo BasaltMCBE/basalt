@@ -2,7 +2,8 @@
 //!
 //! Le jeu connaît des propriétés d'entité (des nombres entiers bornés) que les packs de
 //! ressources lisent en Molang avec `query.property('nom')`. Basalt annonce au jeu, à
-//! l'arrivée de chaque joueur, celles déclarées pour `minecraft:player` (SyncActorProperty),
+//! l'arrivée de chaque joueur, celles déclarées pour `minecraft:player` (dans StartGame : le jeu
+//! ignore un SyncActorProperty pour `minecraft:player`),
 //! puis envoie leur valeur pour chaque joueur : à son apparition chez les autres (AddPlayer)
 //! et à chaque changement (SetActorData), à lui-même comme aux autres. Un pack peut ainsi
 //! dessiner un joueur autrement selon une valeur choisie par un plugin.
@@ -65,7 +66,8 @@ pub fn clear_all() {
     LIST.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Le paquet SyncActorProperty qui annonce les propriétés de `minecraft:player`, s'il y en a.
+/// Les propriétés de `minecraft:player`, s'il y en a : le compound NBT réseau qui va dans
+/// StartGame (même forme que le corps d'un SyncActorProperty).
 pub fn sync_packet() -> Option<Vec<u8>> {
     let list = LIST.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if list.is_empty() {

@@ -121,11 +121,18 @@ pub fn answer(
 pub fn start(bind: &str, port: u16, info: Shared) -> std::io::Result<SocketAddr> {
     let socket = UdpSocket::bind((bind, port))?;
     let addr = socket.local_addr()?;
-    let secret = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ (Arc::as_ptr(&info) as u64).rotate_left(17);
+    // (tiré au hasard : un secret devinable laisserait calculer le jeton d'une autre adresse,
+    // et servir de Query pour renvoyer des réponses vers elle)
+    let mut bytes = [0u8; 8];
+    let secret = if crate::security::crypto::os_random(&mut bytes) {
+        u64::from_le_bytes(bytes)
+    } else {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+            ^ (Arc::as_ptr(&info) as u64).rotate_left(17)
+    };
     let start = Instant::now();
     std::thread::Builder::new()
         .name("query".into())

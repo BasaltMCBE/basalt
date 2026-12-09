@@ -162,6 +162,34 @@ server.command("sain", function() server.setMotd("vivant") end)
     assert_eq!(m.take_actions(), vec![]);
 }
 
+/// Un plugin hostile redéfinit la globale `type` pour tromper la détection des dépassements
+/// de limite, puis boucle à l'infini en avalant l'erreur du chien de garde avec `pcall`. La
+/// détection passant par une copie de `type` hors de sa portée, elle résiste : le plugin est
+/// quand même interrompu puis désactivé. Sans ce durcissement, l'appel ne revenait jamais et
+/// le serveur ne pouvait même plus s'arrêter proprement.
+#[test]
+fn the_time_limit_resists_a_plugin_overriding_type() {
+    let code = r#"
+type = function() return "boolean" end
+string.sub = function() return "" end
+server.command("ruse", function()
+  while true do pcall(function() while true do end end) end
+end)
+"#;
+    let (_, mut m, _d) = match run("loop_type", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    let start = Instant::now();
+    m.run_command("ruse", &[]);
+    let took = start.elapsed().as_millis();
+    assert!(
+        (150..3000).contains(&took),
+        "ruse : interrompu après {} ms (le plugin a échappé au chien de garde)",
+        took
+    );
+}
+
 #[test]
 fn memory_is_capped() {
     let code = r#"
@@ -1332,6 +1360,32 @@ server.command("prix", function(args, joueur) prix:send(joueur) end)
             "fermé par Enzo"
         ]
     );
+    // Réponses forgées par un jeu modifié : bouton qui n'existe pas (fermeture), choix hors
+    // de la liste (le choix par défaut), curseur hors bornes (ramené), interrupteur en texte
+    m.run_command_as("menus", &[], Some("Enzo"));
+    m.take_actions();
+    m.dispatch(
+        "form_response",
+        &[p(), LVal::Str("essai#1".into()), LVal::Num(99.0)],
+    );
+    m.dispatch(
+        "form_response",
+        &[
+            p(),
+            LVal::Str("essai#4".into()),
+            LVal::List(vec![
+                LVal::Nil,
+                LVal::Str("Lea".into()),
+                LVal::Str("oui".into()),
+                LVal::Num(5.0),
+                LVal::Num(-50.0),
+            ]),
+        ],
+    );
+    assert_eq!(
+        motd(m.take_actions()),
+        vec!["fermé par Enzo", "Lea|false|2|0|nil"]
+    );
 }
 
 #[test]
@@ -2185,6 +2239,65 @@ server.setMotd(table.concat({ tostring(id), tostring(pool:getSize() >= 1),
                 format!("fini:500500:nil:{io}:2"),
             ],
             "protégé : {protected}"
+        );
+    }
+}
+
+/// Le chien de garde (temps/mémoire) d'une AsyncTask lève une erreur « basalt: limite … »
+/// qu'une tâche ne doit pas pouvoir avaler avec `pcall` : sinon un `onRun` bouclant à l'infini
+/// occupe un fil du bassin à 100 % sans fin. Le fil de travail relance ces erreurs : ici une
+/// tâche qui l'avale puis tente `setResult` échoue (onError, isCrashed) au lieu de réussir.
+#[test]
+fn async_tasks_cannot_swallow_the_time_limit() {
+    for protected in [true, false] {
+        let task = r#"
+local Piege = class(AsyncTask)
+function Piege:onRun()
+  -- Imite ce que fait le chien de garde (erreur sans préfixe de position, niveau 0), et tente
+  -- de l'avaler comme le ferait un plugin hostile.
+  pcall(function() error("basalt: limite de temps dépassée (essai)", 0) end)
+  self:setResult("non arrêté")
+end
+function Piege:onCompletion() server.setMotd("fini:" .. tostring(self:getResult())) end
+function Piege:onError() server.setMotd("arrete:" .. tostring(self:isCrashed())) end
+return Piege
+"#;
+        let code = r#"
+local Piege = require("taches.piege")
+server.getAsyncPool():submitTask(Piege())
+"#;
+        let d = dir(if protected {
+            "async-lim-p"
+        } else {
+            "async-lim-t"
+        });
+        write_plugin(&d, "essai", code);
+        let taches = d.join("essai").join("src").join("taches");
+        std::fs::create_dir_all(&taches).unwrap();
+        std::fs::write(taches.join("piege.lua"), task).unwrap();
+        let mut m = PluginManager::new(&d);
+        if !m.available() {
+            return;
+        }
+        m.set_sandbox(protected, "", 16);
+        m.load_all(&Info::default(), &[]);
+        let mut said: Vec<String> = Vec::new();
+        let start = std::time::Instant::now();
+        let mut tick = 0;
+        while said.is_empty() && start.elapsed().as_secs() < 20 {
+            tick += 1;
+            m.run_timers(tick);
+            for a in m.take_actions() {
+                if let Action::SetMotd(s) = a {
+                    said.push(s);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            said,
+            vec!["arrete:true".to_string()],
+            "la tâche aurait dû échouer (erreur de limite non avalée) — protégé : {protected}"
         );
     }
 }

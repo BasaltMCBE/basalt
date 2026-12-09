@@ -531,6 +531,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `joueur:stopSound(nom)` | coupe ce son chez ce joueur (musique d'un lobby avant un transfert, disque…) ; sans nom, tous ses sons et sa musique |
 | Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
+| | `joueur:sendTip(texte)` | astuce brève au-dessus de la barre d'objets ; ne remplace ni le titre ni la barre d'action, et un pack de ressources peut la redessiner (binding `#tip_text` du HUD) |
 | | `joueur:clearTitle()` | efface le titre affiché |
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
@@ -805,6 +806,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
 | `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
+| `creature:setViewDistance(blocs)` | les joueurs la voient jusqu'à cette distance (de 0 à 512 blocs ; 0 : la distance ordinaire, 80 blocs) : un boss, un repère, une icône à voir de loin. Seulement dans les chunks que le joueur a reçus (sa distance de vue). Une telle créature reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature ; `getViewDistance()` |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
@@ -1651,21 +1653,25 @@ end
   sauvegardée : remettez-la à la connexion. Elle vaut le minimum tant qu'elle n'est pas posée.
 
 Côté pack, un exemple : une pièce d'armure dessinée selon la propriété de celui qui la porte.
-L'entité du joueur la recopie dans une variable (dans `scripts.pre_animation` de
-`entity/player.entity.json`), que l'objet porté (attachable) lit par `context.owning_entity` :
+L'objet porté (attachable) lit la propriété sur son porteur, `context.owning_entity`, dans ses
+propres scripts, puis choisit son dessin :
 
 ```json
-"pre_animation": [
-  "variable.mon_armure = query.has_property('monplugin:armure') ? query.property('monplugin:armure') : 0;"
-]
-```
-
-```json
+"scripts": {
+  "pre_animation": [
+    "variable.mon_armure = context.owning_entity->query.has_property('monplugin:armure') ? context.owning_entity->query.property('monplugin:armure') : 0;"
+  ]
+},
 "render_controllers": [
-  { "controller.render.armor": "(context.owning_entity->variable.mon_armure ?? 0) == 0" },
-  { "controller.render.mon_armure": "(context.owning_entity->variable.mon_armure ?? 0) > 0" }
+  { "controller.render.armor": "variable.mon_armure == 0" },
+  { "controller.render.mon_armure": "variable.mon_armure > 0" }
 ]
 ```
+
+Lisez la propriété là où il y a toujours une entité (un attachable, une animation de
+l'entité en jeu) : dans les scripts de `entity/player.entity.json`, l'aperçu du personnage, qui
+n'a pas d'entité derrière lui, écrit « query.has_property does not have an actor » dans le
+journal du jeu.
 
 ## Ornements d'armure
 
@@ -1680,7 +1686,8 @@ Une pièce d'armure, le modèle et la matière posés à la table de forgeron do
 ornée ; le jeu reçoit ces motifs et matières avec ceux du jeu. Le dessin de l'ornement sur
 l'armure vient du pack de ressources du plugin. 13 motifs et 20 matières de plugins au plus ;
 leur numéro est leur rang d'ajout : ajoutez-les toujours dans le même ordre (au chargement du
-plugin), sinon les pièces déjà ornées changent d'ornement.
+plugin), sinon les pièces déjà ornées changent d'ornement. Derrière un proxy, le jeu ne reçoit
+les ornements qu'au premier serveur : déclarez les mêmes partout (voir [PROXY.md](PROXY.md#transferts)).
 
 ## Échanges des villageois
 

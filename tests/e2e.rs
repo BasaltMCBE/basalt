@@ -348,6 +348,10 @@ fn start_opts(
         let mut cfg = Config::default();
         // (tous les serveurs des tests partagent un même programme : sa mémoire ne dit rien d'un seul)
         cfg.max_memory_mb = 0;
+        // Les joueurs arrivent pile au point d'apparition (règle spawnRadius, 10 par défaut) :
+        // les tests visent des blocs et des positions relevés depuis ce point
+        cfg.rules
+            .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
         cfg.ip = "127.0.0.1".into();
         cfg.port = 0;
         cfg.plugins_dir = dir.to_string_lossy().into_owned();
@@ -1524,6 +1528,7 @@ fn a_plugin_inventory_opens_reports_clicks_and_gives_nothing() {
         r#"
 local menu = server.inventory("Boutique", 27)
 menu:setItem(14, "minecraft:diamond", 2)
+menu:setItem(1, "minecraft:emerald", 3)
 menu:onClick(function(joueur, case, objet, quantite)
   joueur:sendMessage("clic " .. case .. " " .. tostring(objet) .. " " .. quantite)
 end)
@@ -1583,6 +1588,20 @@ end)
         "rien ne sort d'un inventaire verrouillé"
     );
     expect_text(&mut steve, "clic 14 minecraft:diamond 2");
+    // Jeu modifié qui vise la case 1 par le numéro de l'entrée d'un four (conteneur 25), en
+    // l'échangeant avec la case 2 de la barre :
+    // refusé aussi (avant, l'émeraude sortait et restait dans l'inventaire : une copie)
+    let mut request = vec![1, 0x07, 1, 0, 2];
+    request.extend_from_slice(&[25, 0, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&[28, 0, 1, 0, 0, 0, 0]);
+    request.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &request, Some(0xff));
+    assert_eq!(
+        &steve.wait_for(148)[..3],
+        &[1, 1, 0x07],
+        "rien ne sort d'un inventaire verrouillé, quel que soit le numéro de conteneur"
+    );
+    expect_text(&mut steve, "clic 1 minecraft:emerald 3");
     // Fermeture : le plugin est prévenu (les diamants y sont toujours), le vrai bloc reparaît
     steve.game(47, &[2, 0, 0], Some(0xff));
     expect_text(&mut steve, "ferme 2");
@@ -9447,6 +9466,13 @@ fn moderators_and_command_blocks() {
         "groups:\n  modo:\n    permissions:\n      minecraft.command.time: true\n      minecraft.command.list: false\n    members: [Alex]\n",
     )
     .unwrap();
+    // (une fonction lancée par un bloc garde les interdits du bloc : pas d'op ni d'arrêt)
+    std::fs::create_dir_all(dir.join("functions")).unwrap();
+    std::fs::write(
+        dir.join("functions").join("escalade.mcfunction"),
+        "op Alex\nstop\nsay fonction finie\n",
+    )
+    .unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let command = |c: &mut Client, text: &str| {
@@ -9525,6 +9551,16 @@ fn moderators_and_command_blocks() {
     update(&mut steve, pos, 0, false, "say encore");
     expect_text(&mut alex, "[!] encore");
     expect_text(&mut alex, "[!] et la chaine suit");
+
+    // /function dans un bloc : « op » et « stop » refusés, le reste passe
+    command(&mut steve, "/setblock 4 -55 2 command_block");
+    expect_text(&mut steve, "Bloc placé");
+    update(&mut steve, (4, -55, 2), 0, false, "function escalade");
+    expect_text(&mut alex, "[!] fonction finie");
+    let ops = std::fs::read_to_string(dir.join("ops.txt")).unwrap_or_default();
+    assert!(!ops.to_lowercase().contains("alex"), "{}", ops);
+    command(&mut alex, "/gamemode creative");
+    expect_text(&mut alex, "permission");
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
@@ -9858,7 +9894,7 @@ server.registerEvents(Etiquette)
 }
 
 /// `server.playerProperties` : la propriété est annoncée au jeu pour minecraft:player
-/// (SyncActorProperty), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
+/// (dans StartGame), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
 /// puis à chaque changement, chez lui comme chez eux (SetActorData).
 #[test]
 fn a_plugin_sets_a_player_property_seen_by_resource_packs() {
@@ -9893,7 +9929,8 @@ server.registerEvents(Armure)
     let mut announced = false;
     loop {
         let (id, body) = steve.recv_game(true);
-        announced |= id == 165 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
+        // (dans StartGame : le jeu ignore un SyncActorProperty pour minecraft:player)
+        announced |= id == 11 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
         if id == 11 {
             steve.game(69, &[8, 16], Some(0xff));
         }
@@ -10352,11 +10389,13 @@ fn block_state_accepts_true_and_false() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // creative = false : les objets des plugins sont communs à tous les tests du programme, et
+    // ce bloc ne doit pas grossir le menu créatif que vérifie plugin_items_are_declared_to_the_game
     write_plugin(
         &dir,
         "etats",
         r#"
-server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing", creative = false })
 local L = {}
 function L:onPlayerJoin(event)
   local a = server.blockState("minecraft:lantern[hanging=true]")
@@ -10752,6 +10791,90 @@ end)
         }
     }
     assert!(refus, "playAnimation(\"\") doit être refusé");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_creature_is_seen_up_to_its_view_distance() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-vue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "vue",
+        r#"
+server.entities.create("essai:repere", { looks = "minecraft:pig", ownModel = true })
+server.entities.create("essai:ordinaire", { looks = "minecraft:pig", ownModel = true })
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  -- (les essais envoient 3 chunks autour du joueur : l'une, ordinaire, se voit à 30 blocs ;
+  -- l'autre, réglée à 20 blocs de vue, ne se voit pas)
+  local loin = server.entities.spawn("essai:repere", x + 30, y, z)
+  loin:setStatic(true)
+  loin:setViewDistance(20)
+  local proche = server.entities.spawn("essai:ordinaire", x - 30, y, z)
+  proche:setStatic(true)
+  joueur:sendMessage("vue " .. tostring(loin:getViewDistance()))
+  local ok = pcall(loin.setViewDistance, loin, "beaucoup")
+  joueur:sendMessage("refus " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("deplacements-libres"), "").unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    std::thread::sleep(Duration::from_millis(1500));
+    command(&mut steve, "/poser");
+    let (mut repere, mut ordinaire, mut refus) = (false, false, false);
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(6) {
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if id == 13 && body.windows(12).any(|w| w == b"essai:repere") {
+                repere = true;
+            }
+            if id == 13 && body.windows(15).any(|w| w == b"essai:ordinaire") {
+                ordinaire = true;
+            }
+            if id == 9 && body.windows(10).any(|w| w == b"refus true") {
+                refus = true;
+            }
+        }
+    }
+    assert!(
+        ordinaire,
+        "une créature ordinaire n'est pas montrée à 30 blocs"
+    );
+    assert!(
+        !repere,
+        "une créature réglée à 20 blocs de vue est montrée à 30 blocs"
+    );
+    // de plus près, elle apparaît
+    steve.walk_to(15.5, 0.5);
+    let started = std::time::Instant::now();
+    while !repere && started.elapsed() < Duration::from_secs(6) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(12).any(|w| w == b"essai:repere") {
+                repere = true;
+            }
+        }
+    }
+    assert!(
+        repere,
+        "la créature n'apparaît pas une fois à sa distance de vue"
+    );
+    assert!(refus, "setViewDistance accepte autre chose qu'un nombre");
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
