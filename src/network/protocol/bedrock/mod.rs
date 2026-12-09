@@ -38,6 +38,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn animate_entity_layout() {
+        let p = animate_entity(&[5], "animation.a", "", "", "", 0.25);
+        let mut pos = 0;
+        assert_eq!(read_varu32(&p, &mut pos), Some(11));
+        pos += 11;
+        // état suivant, arrêt : textes vides
+        assert_eq!(&p[pos..pos + 2], &[0, 0]);
+        pos += 2;
+        assert_eq!(&p[pos..pos + 4], &0i32.to_le_bytes());
+        pos += 4;
+        assert_eq!(p[pos], 0);
+        pos += 1;
+        assert_eq!(&p[pos..pos + 4], &0.25f32.to_le_bytes());
+        pos += 4;
+        assert_eq!(&p[pos..], &[1, 5]);
+    }
+
+    #[test]
     fn varint_roundtrip() {
         for v in [0u32, 1, 127, 128, 300, 65535, u32::MAX] {
             let mut b = Vec::new();

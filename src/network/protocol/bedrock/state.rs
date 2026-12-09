@@ -152,6 +152,18 @@ pub fn update_movement(runtime_id: u64, value: f32) -> Vec<u8> {
 /// `op` : un opérateur reçoit les permissions d'opérateur et le niveau de commandes
 /// correspondant ; le jeu affiche alors le « / » et propose les commandes (issue #4).
 pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool) -> Vec<u8> {
+    update_abilities_fly(unique_id, mode, op, false, false)
+}
+
+/// Capacités, avec le vol permis par un plugin en survie ou en aventure (`fly`), et l'état
+/// « en vol » (`flying`) à garder.
+pub fn update_abilities_fly(
+    unique_id: i64,
+    mode: crate::player::GameMode,
+    op: bool,
+    fly: bool,
+    flying: bool,
+) -> Vec<u8> {
     use crate::player::GameMode;
     let mut w = W::default();
     w.0.extend_from_slice(&unique_id.to_le_bytes());
@@ -170,6 +182,11 @@ pub fn update_abilities(unique_id: i64, mode: crate::player::GameMode, op: bool)
         GameMode::Adventure => (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | speeds,
         GameMode::Spectator => speeds | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 17),
     };
+    let values = if fly && matches!(mode, GameMode::Survival | GameMode::Adventure) {
+        values | (1 << 10) | if flying { 1 << 9 } else { 0 }
+    } else {
+        values
+    };
     w.u32(values);
     w.f32(0.05); // vitesse de vol
     w.f32(1.0); // vitesse de vol verticale
@@ -184,6 +201,10 @@ pub const REMOTE_PLAYER_FLAGS: i64 = 0x0006_0000_0010_0000 | (1 << 14) | (1 << 1
 pub const FLAG_SNEAKING: i64 = 1 << 1;
 /// En train de courir.
 pub const FLAG_SPRINTING: i64 = 1 << 3;
+/// Immobile (16, aussi « sans IA » des créatures) : le jeu du joueur ne le laisse plus avancer,
+/// sauter ni s'accroupir ; il tourne encore la tête. Rien n'est affiché (Player::setImmobile de
+/// PocketMine).
+pub const FLAG_IMMOBILE: i64 = 1 << 16;
 /// En train de nager (sprint dans l'eau). (Le 56, juste avant, est l'attaque tournoyante du
 /// trident : envoyé à sa place, il faisait tourner le nageur comme une toupie.)
 pub const FLAG_SWIMMING: i64 = 1 << 57;
@@ -207,17 +228,26 @@ pub fn set_actor_flags(runtime_id: u64, flags: i64) -> Vec<u8> {
     w.0
 }
 
-/// Données d'entité du joueur.
+/// Air d'un joueur (en ticks) : plein, et maximum.
+pub const PLAYER_AIR: i16 = 300;
+
+/// Données d'entité du joueur, envoyées à son arrivée : ses indicateurs, et son air (donnée 7)
+/// avec son maximum (donnée 42). Sans ces deux valeurs, le jeu partait d'un air vide ou d'un
+/// maximum inconnu et montrait les bulles de respiration hors de l'eau, jusqu'à la première
+/// plongée.
 pub fn set_actor_data_player(runtime_id: u64) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(runtime_id);
-    w.varu32(1); // une donnée
-    w.varu32(0); // n° 0 : indicateurs
-    w.varu32(7); // variante : entier 64 bits
-    w.u8(7); // type : entier 64 bits
-             // peut grimper (19), respire (35), a des collisions (48), subit la gravité (49).
-             // Sans le drapeau de gravité, le joueur glisse et ne peut pas sauter.
-    w.vari64(OWN_PLAYER_FLAGS);
+    // Peut grimper (19), respire (35), a des collisions (48), subit la gravité (49). Sans le
+    // drapeau de gravité, le joueur glisse et ne peut pas sauter.
+    super::write_metadata(
+        &mut w,
+        &[
+            (0, super::Meta::Long(OWN_PLAYER_FLAGS)),
+            (7, super::Meta::Short(PLAYER_AIR)),
+            (42, super::Meta::Short(PLAYER_AIR)),
+        ],
+    );
     w.varu32(0); // propriétés entières
     w.varu32(0); // propriétés décimales
     w.varu64(0); // tick
@@ -300,11 +330,26 @@ pub const EXTRA_IDS: [u32; 28] = [
     ID_UPDATE_ADVENTURE_SETTINGS,
 ];
 
-/// Réglages d'aventure (combat entre joueurs, monde modifiable).
-pub fn update_adventure_settings() -> Vec<u8> {
-    // pas de dégâts joueur contre joueur désactivés, créatures et joueurs peuvent se battre,
-    // monde modifiable, noms affichés, compétences automatiques
-    vec![0, 0, 0, 1, 1]
+/// Réglages d'aventure : créatures attaquables, joueurs attaquables (règle pvp), monde
+/// modifiable, noms affichés, saut automatique.
+pub fn update_adventure_settings(pvp: bool) -> Vec<u8> {
+    vec![0, !pvp as u8, 0, 1, 1]
+}
+
+/// UnlockedRecipes : recettes débloquées au départ (1), nouvellement (2, avec la notification
+/// du jeu), retirées (3).
+pub const ID_UNLOCKED_RECIPES: u32 = 199;
+pub const RECIPES_INITIALLY_UNLOCKED: u32 = 1;
+pub const RECIPES_NEWLY_UNLOCKED: u32 = 2;
+
+pub fn unlocked_recipes(kind: u32, recipes: &[String]) -> Vec<u8> {
+    let mut w = W::default();
+    w.u32(kind);
+    w.varu32(recipes.len() as u32);
+    for r in recipes {
+        w.string(r);
+    }
+    w.0
 }
 
 /// Liste de biomes réduite au seul biome utilisé par le terrain plat : les plaines (n° 1).

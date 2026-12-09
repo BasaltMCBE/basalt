@@ -255,6 +255,8 @@ function World:scheduleBlockUpdate(x, y, z, ticks) end
 --- Le conteneur à cette place tire cette table de butin à sa première ouverture.
 ---@param nom string « monplugin:tresor », ou une table du jeu
 function World:setLootTable(x, y, z, nom) end
+--- Met un objet dans le cadre posé à cette place (nil : le vide), tourné de 0 à 7 huitièmes de tour.
+function World:setFrameItem(x, y, z, objet, rotation) end
 ---@return integer
 function World:getTime() end
 function World:setTime(ticks) end
@@ -289,8 +291,18 @@ function Player:getDisplayName() end
 function Player:setDisplayName(texte) end
 ---@return string
 function Player:getNameTag() end
+---Texte au-dessus de la tête, vu par les autres (« \n » : ligne suivante, 3 lignes, 128 caractères au plus)
 ---@param texte string
 function Player:setNameTag(texte) end
+---Propriété déclarée par server.playerProperties.define, lue par les packs (query.property) ; ramenée dans ses bornes
+---@param nom string ex. "monplugin:armure"
+---@param n integer
+function Player:setProperty(nom, n) end
+---@return string ligne sous le pseudo, "" s'il n'y en a pas
+function Player:getScoreTag() end
+---Ligne sous le pseudo, vue par les autres (score, vie, grade…) ; "" la retire. Non sauvegardée
+---@param texte string
+function Player:setScoreTag(texte) end
 ---@return integer mode de jeu (GameMode.SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR)
 function Player:getGamemode() end
 ---@param mode integer
@@ -401,6 +413,9 @@ function Player:spawnParticle(nom, x, y, z, options) end
 ---@param y? number
 ---@param z? number
 function Player:playSound(nom, volume, hauteur, x, y, z) end
+--- Coupe un son chez ce joueur (musique d'un lobby, disque…). Sans nom : tous ses sons et sa musique.
+---@param nom? string nom du son ("record.cat"), ou rien pour tout couper
+function Player:stopSound(nom) end
 --- Titre au milieu de l'écran.
 ---@param titre string
 ---@param sous_titre? string
@@ -598,7 +613,7 @@ function Form:send(joueur) end
 ---| "SignChangeEvent" | "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
 ---| "PlayerRespawnEvent" | "PlayerDropItemEvent" | "EntityItemPickupEvent" | "PlayerGameModeChangeEvent"
 ---| "ProjectileHitEvent" | "ExplosionEvent"
----| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
+---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "CreatureInteractEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
 ---| "CommandBlockExecuteEvent" | "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
@@ -846,6 +861,14 @@ function TrimManager.addPattern(nom, modele) end
 ---@param couleur? string
 function TrimManager.addMaterial(nom, objet, couleur) end
 
+---@class PlayerPropertyManager
+local PlayerPropertyManager = {}
+--- Déclare une propriété entière de minecraft:player (au chargement du plugin), lue par les packs.
+---@param nom string ex. "monplugin:armure"
+---@param min integer
+---@param max integer
+function PlayerPropertyManager.define(nom, min, max) end
+
 ---@class EnchantmentManager
 local EnchantmentManager = {}
 ---@param nom string
@@ -891,6 +914,7 @@ function EntityCreator.shoot(nom, x, y, z, dx, dy, dz, reglages) end
 ---@field trades TradeManager
 ---@field lootTables LootTableManager
 ---@field trims TrimManager
+---@field playerProperties PlayerPropertyManager
 ---@field enchantments EnchantmentManager
 ---@field version string version de Basalt
 ---@field game_version string version du jeu annoncée
@@ -1050,6 +1074,35 @@ function server.setNpcSkin(pnj, nom, options) end
 ---@param place? { x: number, y: number, z: number } comptée depuis les yeux du joueur
 function Creature:rideOn(joueur, place) end
 
+--- Tourne la créature : yaw en degrés (0 = sud, 90 = ouest, 180 = nord, 270 = est, comme les
+--- joueurs). Pratique avec `setStatic(true)` : décor, coffre, PNJ tourné vers une allée.
+---@param yaw number
+function Creature:setYaw(yaw) end
+
+--- Fait jouer par le jeu de ceux qui voient la créature une animation de son pack de ressources
+--- (`animation.<…>`, déclarée dans le `.entity.json` de la créature ou du jeu). Rien n'est
+--- enregistré : un joueur qui arrive ensuite ne voit pas l'animation en cours.
+---@param animation string nom complet, par exemple `"animation.monserveur.gardien.frappe"`
+---@param options? { nextState?: string, stopWhen?: string, controller?: string, blendOut?: number }
+function Creature:playAnimation(animation, options) end
+
+--- `true` : créature immobile, sans IA, gravité ni recul (PNJ, coffre, décor). Elle ne bouge
+--- plus que par `teleport`. `false` lui rend sa vie.
+---@param immobile boolean
+function Creature:setStatic(immobile) end
+
+--- Vrai si la créature est immobile (`setStatic`).
+---@return boolean
+function Creature:isStatic() end
+
+--- Bouton d'interaction montré au joueur qui vise la créature (mobile, manette) ; au clavier,
+--- c'est le clic droit. Déclenche `CreatureInteractEvent`. `""` le retire.
+---@param texte string
+function Creature:setInteractText(texte) end
+
+---@return string
+function Creature:getInteractText() end
+
 --- `false` : la créature n'est jamais enregistrée dans le monde (familier, cosmétique).
 ---@param garder boolean
 function Creature:setPersistent(garder) end
@@ -1057,6 +1110,14 @@ function Creature:setPersistent(garder) end
 --- Vrai si le joueur est en selle ou dans un bateau.
 ---@return boolean
 function Player:isRiding() end
+
+--- Vol permis en survie ou en aventure : double saut pour s'envoler, pas de dégâts de chute
+--- en vol.
+---@param permis boolean
+function Player:setAllowFlight(permis) end
+
+---@return boolean
+function Player:getAllowFlight() end
 
 --- Ajoute au skin du joueur la pièce resources/parts/<nom>.png et <nom>.geo.json.
 ---@param nom string
@@ -1399,9 +1460,12 @@ function Inventory:onClose(fonction) end
 function Inventory:getTitle() end
 ---@return integer 27 ou 54
 function Inventory:getSize() end
---- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord).
+--- L'ouvre chez ce joueur (l'écran qu'il avait ouvert se ferme d'abord). Ouvert juste après
+--- un clic du joueur sur un coffre, ce coffre s'anime chez les joueurs proches jusqu'à la
+--- fermeture ; `bloc` désigne lui-même le coffre à animer, `false` : aucun.
 ---@param joueur Player|string
-function Inventory:open(joueur) end
+---@param bloc? Block|{ x: integer, y: integer, z: integer }|integer[]|false
+function Inventory:open(joueur, bloc) end
 --- L'inventaire ne servira plus : il se ferme partout et est oublié.
 function Inventory:destroy() end
 --- Crée un inventaire de menu. Verrouillé par défaut (votre `onClick` décide) ;
@@ -1614,6 +1678,13 @@ function Player:canSee(autre) end
 function Player:setVanished(oui) end
 ---@return boolean
 function Player:isVanished() end
+--- Immobilise le joueur : son jeu ne le laisse plus avancer ni sauter (il tourne encore la tête),
+--- sans icône ni effet visible. `false` le libère.
+---@param oui boolean
+function Player:setImmobile(oui) end
+--- Immobilisé par `setImmobile(true)`.
+---@return boolean
+function Player:isImmobile() end
 --- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
 ---@param adresse string
 ---@param port? integer 19132 par défaut

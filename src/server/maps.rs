@@ -28,24 +28,64 @@ pub(super) fn map_centre(x: i32, z: i32, scale: u8) -> (i32, i32) {
 
 /// ClientboundMapItemData : tout le dessin d'une carte. `pixels` : RGBA ligne par ligne.
 fn map_data(id: i64, centre: (i32, i32), scale: u8, pixels: &[u32]) -> Vec<u8> {
+    // Format du protocole 2225 (1.26.60) : plus de champ de drapeaux, chaque partie
+    // facultative est précédée d'un booléen ; position en trois entiers signés ; couleurs en
+    // entiers de 4 octets gros-boutistes (B, V, R, alpha). L'ancien format faisait quitter le jeu
+    // (« invalid enum value … packetId: 67 »).
     let mut w = bedrock::W::default();
     w.vari64(id);
-    w.varu32(0x02); // le dessin
     w.u8(0); // dimension
     w.bool(false); // pas verrouillée
     w.vari32(centre.0);
-    w.varu32(64);
+    w.vari32(64);
     w.vari32(centre.1);
+    // Cartes qui la contiennent : au moins elle-même. Sans cette liste, le jeu ne crée pas la
+    // carte de son côté et ignore le dessin (carte vide en main et dans les cadres) ; c'est
+    // l'ancien drapeau « création » du format d'avant 1.26.40.
+    w.bool(true);
+    w.varu32(1);
+    w.vari64(id);
+    w.bool(true);
     w.u8(scale);
-    w.vari32(SIDE);
-    w.vari32(SIDE);
-    w.vari32(0);
-    w.vari32(0);
+    w.bool(false); // objets suivis : aucun
+    w.bool(false); // décorations : aucune
+    for v in [SIDE, SIDE, 0, 0] {
+        // largeur, hauteur, décalages x et y
+        w.bool(true);
+        w.vari32(v);
+    }
+    w.bool(true);
     w.varu32(pixels.len() as u32);
     for p in pixels {
-        w.varu32(*p);
+        let (r, g, b, a) = (
+            p & 0xff,
+            (p >> 8) & 0xff,
+            (p >> 16) & 0xff,
+            (p >> 24) & 0xff,
+        );
+        w.0.extend_from_slice(&[b as u8, g as u8, r as u8, a as u8]);
     }
     w.0
+}
+
+/// Une image de plugin : 128 × 128 groupes de six chiffres hexadécimaux (RRGGBB), ou
+/// « ------ » pour un pixel transparent. Rend les pixels tels que le jeu les attend.
+fn parse_image(text: &str) -> Option<Vec<u32>> {
+    let b = text.as_bytes();
+    if b.len() != (SIDE * SIDE * 6) as usize {
+        return None;
+    }
+    let mut out = Vec::with_capacity((SIDE * SIDE) as usize);
+    for chunk in b.chunks(6) {
+        if chunk == b"------" {
+            out.push(0);
+            continue;
+        }
+        let v = u32::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
+        let (r, g, bl) = ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
+        out.push(r | (g << 8) | (bl << 16) | (0xff << 24));
+    }
+    Some(out)
 }
 
 impl Server {
@@ -159,6 +199,11 @@ impl Server {
     }
 
     pub(super) fn send_map(&mut self, addr: &SocketAddr, id: i64) {
+        if let Some(pixels) = self.map_images.get(&id) {
+            let body = map_data(id, (0, 0), 0, pixels);
+            self.send(addr, ID_MAP_DATA, &body);
+            return;
+        }
         let Some(m) = self.maps.get(&id).copied() else {
             return;
         };
@@ -179,6 +224,44 @@ impl Server {
         // (entier signé en zigzag)
         let id = ((raw >> 1) as i64) ^ -((raw & 1) as i64);
         self.send_map(addr, id);
+    }
+
+    /// `server.maps.draw` d'un plugin : « draw » avec 128 × 128 pixels, chacun en six chiffres
+    /// hexadécimaux RRGGBB (« ------ » : transparent), ou « remove ». Ceux qui sont en ligne
+    /// reçoivent aussitôt le nouveau dessin.
+    pub(super) fn plugin_map_action(&mut self, plugin: &str, id: &str, op: &str, value: &str) {
+        let Ok(id) = id.parse::<i64>() else {
+            return;
+        };
+        match op {
+            "draw" => {
+                let Some(pixels) = parse_image(value) else {
+                    warn!(
+                        "[{}] server.maps.draw : il faut 128 × 128 couleurs 0xRRGGBB",
+                        plugin
+                    );
+                    return;
+                };
+                if !self.map_images.contains_key(&id) && self.map_images.len() >= 4096 {
+                    warn!("[{}] server.maps.draw : 4 096 images au plus", plugin);
+                    return;
+                }
+                self.map_images.insert(id, pixels);
+                let joined: Vec<SocketAddr> = self
+                    .clients
+                    .iter()
+                    .filter(|(_, c)| c.joined)
+                    .map(|(a, _)| *a)
+                    .collect();
+                for addr in joined {
+                    self.send_map(&addr, id);
+                }
+            }
+            "remove" => {
+                self.map_images.remove(&id);
+            }
+            _ => {}
+        }
     }
 
     /// Toutes les 5 secondes, la carte tenue en main est redessinée.
@@ -272,8 +355,24 @@ mod tests {
         assert_eq!(map_centre(0, 0, 1), (64, 64));
         let id = crate::item::label::with_map(0, 42);
         assert_eq!(crate::item::label::map(id), Some(42));
-        // Le paquet : identifiant, drapeau du dessin, puis 128 × 128 pixels à la fin
-        let body = map_data(1, (0, 0), 0, &vec![0; 128 * 128]);
-        assert_eq!(&body[..2], &[2, 2]);
+        // Le paquet (protocole 2225) : identifiant, dimension, verrou, position, puis les
+        // parties facultatives ; 128 × 128 pixels de 4 octets à la fin
+        let body = map_data(1, (0, 0), 0, &vec![0xff00_00ff; 128 * 128]);
+        assert_eq!(&body[..7], &[2, 0, 0, 0, 128, 1, 0]);
+        // cartes qui la contiennent : elle-même (sans quoi le jeu ignore le dessin)
+        assert_eq!(&body[7..10], &[1, 1, 2]);
+        assert_eq!(&body[10..14], &[1, 0, 0, 0]); // échelle, puis ni objets ni décorations
+        assert_eq!(
+            body.len(),
+            7 + 3 + 2 + 2 + 3 + 3 + 2 + 2 + 1 + 3 + 4 * 128 * 128
+        );
+        assert_eq!(&body[body.len() - 4..], &[0, 0, 0xff, 0xff]); // rouge opaque : B, V, R, A
+                                                                  // Image de plugin : rouge opaque, puis un pixel transparent
+        let mut text = "ff0000".repeat(128 * 128);
+        text.replace_range(6..12, "------");
+        let px = parse_image(&text).unwrap();
+        assert_eq!(px[0], 0xff00_00ff);
+        assert_eq!(px[1], 0);
+        assert!(parse_image("ff0000").is_none());
     }
 }

@@ -361,15 +361,16 @@ décalés de deux espaces. Les plus utiles :
 | `versions` | `min-protocol`, `max-protocol` | versions du jeu acceptées (voir [RESEAU.md](RESEAU.md#versions-du-jeu-acceptées)) | `2225`, `auto` |
 | `world` | `display-name` | nom du monde affiché en jeu | `Monde` |
 | | `tick-distance` | distance de simulation, en chunks (4 à 12) : au-delà, les créatures restent figées | `4` |
-| `players` | `movement-check` | refuse les déplacements impossibles | `true` |
-| `players` | `fly-check` | ramène au sol un joueur en survie qui tient en l'air sans raison (à l'essai) | `false` |
-| `players` | `wall-check` | replace un joueur qui entre dans un bloc plein (à l'essai) | `false` |
+| `players` | `movement-check` | refuse une position invalide (plus de 5 blocs d'un coup) et replace le joueur. Pas d'anti-triche intégré : c'est le rôle d'un plugin | `true` |
+| `proxy` | `enabled` | ce serveur est placé derrière un proxy Basalt (`basalt proxy`) : les joueurs arrivent par une liaison signée, avec leur vraie adresse, et changent de serveur sans écran de chargement. Voir [PROXY.md](PROXY.md) | `false` |
+| `proxy` | `bind`, `port` | adresse et port TCP de la liaison avec le proxy (jamais une adresse publique) ; un port différent par serveur d'une même machine | `127.0.0.1`, `19150` |
+| `proxy` | `secret-file` | secret partagé avec le proxy (le même fichier partout, à garder secret) | `proxy-secret.key` |
+| `proxy` | `only` | les joueurs n'entrent que par le proxy : le serveur n'est pas joignable en direct | `true` |
+| `proxy` | `allowed` | adresses du proxy autorisées (vide : toutes ; le secret reste exigé) | `[127.0.0.1]` |
 | `players` | `join-at-spawn` | chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu de l'endroit où le joueur s'était arrêté ; le point se règle avec `/setworldspawn` | `false` |
-| `players` | `max-speed` | vitesse au sol acceptée en survie, en blocs par seconde (rapidité, glace, nage et élans donnés par le serveur comptés en plus) | `10` |
 | `players` | `knockback`, `knockback-vertical`, `hit-delay` | recul d'un coup entre joueurs (poussée et hauteur) et ticks d'invulnérabilité après un coup (moins pour un PvP en combo) | `0.4`, `0.4`, `10` |
-| `players` | `combat-reach` | portée d'un coup entre joueurs, des yeux à la cible, en blocs (le jeu : 3) ; `0` : pas de contrôle | `3.6` |
-| `players` | `max-cps` | coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas ; `0` : pas de limite | `20` |
-| `players` | `combat-angle` | écart au plus entre le regard et la cible, en degrés (killaura) ; `0` : pas de contrôle | `90` |
+| | `persona-skins` | `false` : les skins du créateur de personnage (Persona) sont refusés. Un joueur qui en porte un apparaît avec un skin classique, pour lui comme pour les autres, et garde sa cape. Les skins classiques, ceux de la boutique et ceux donnés par un plugin ne changent pas | `true` |
+| | `persona-replacement` | le skin classique donné à sa place : chemin d'une image PNG de 64 × 64 points, depuis le dossier du serveur. Vide : Steve ou Alex (selon ses bras) du pack du jeu déposé dans `vanilla_resource_pack/`, à défaut un personnage gris | vide |
 | | `view-distance`, `max-visible` | jusqu'où et combien d'autres joueurs chacun voit (voir [PERFORMANCES.md](PERFORMANCES.md)) | `4`, `0` |
 | | `local-bots` | joueurs simulés admis depuis cette machine (tests de charge) | `false` |
 | | `bot-key` | clé qui admet des joueurs simulés venus d'une autre machine (vide : personne) | vide |

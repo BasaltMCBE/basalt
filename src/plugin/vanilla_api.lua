@@ -399,7 +399,10 @@ function Tile:getX() return self.x end
 function Tile:getY() return self.y end
 function Tile:getZ() return self.z end
 function Tile:getWorld() return server.getWorld(self.world ~= "" and self.world or nil) end
-function Tile:getBlock() return self:getWorld():getBlock(self.x, self.y, self.z) end
+function Tile:getBlock()
+  local world = self:getWorld()
+  return world and world:getBlock(self.x, self.y, self.z) or nil
+end
 function Tile:isValid() return tile_read(self) ~= nil end
 -- Le contenu du bloc (nil s'il n'en a pas) : mêmes méthodes qu'un inventaire de joueur
 function Tile:getInventory()
@@ -1092,12 +1095,75 @@ function trims.addMaterial(...)
   modify("trim", name, "material", it.name .. "\t" .. color)
 end
 server.trims = trims
+
+-- ---- Propriétés de joueur (lues par les packs de ressources) ------------------------------
+-- server.playerProperties.define("monplugin:armure", 0, 3) : une propriété entière de 0 à 3,
+-- annoncée au jeu pour minecraft:player ; joueur:setProperty("monplugin:armure", 2) la change.
+local playerProperties = {}
+function playerProperties.define(...)
+  local name, min, max = ...
+  if name == playerProperties then name, min, max = select(2, ...) end
+  local usage = 'server.playerProperties.define("monplugin:nom", 0, 3)'
+  if type(name) ~= "string" or not s_find(name, "^[%w_%.]+:[%w_%.]+$") then error(usage, 2) end
+  min, max = math.tointeger(min), math.tointeger(max)
+  if not min or not max or min > max then error(usage, 2) end
+  modify("playerprop", s_lower(name), "define", min .. "\t" .. max)
+end
+server.playerProperties = playerProperties
 -- Le coffre (ou tonneau…) en x, y, z tire cette table à sa première ouverture
 function World:setLootTable(x, y, z, name)
   local usage = 'monde:setLootTable(x, y, z, "monplugin:tresor")'
   if not (tonumber(x) and tonumber(y) and tonumber(z)) or type(name) ~= "string" or name == "" or s_find(name, "[%c%s]") then error(usage, 2) end
   use_world(self.name)
   modify("loot", name, "chest", math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z))
+end
+
+-- ---- Cartes dessinées par un plugin --------------------------------------------------------
+-- server.maps.draw("monplugin:plan", pixels) : une carte qui montre une image de 128 × 128
+-- pixels (une table de 16 384 couleurs 0xRRGGBB, ligne par ligne, de haut en bas ; -1 ou
+-- false : transparent). Rend son numéro, le même à chaque démarrage pour le même nom.
+-- server.maps.item(numéro ou nom) : la carte remplie qui la montre, à donner ou à mettre
+-- dans un cadre (monde:setFrameItem). Le dessin n'est pas enregistré : redessinez-le à
+-- chaque démarrage du plugin (onEnable), avant que les joueurs le voient.
+server.maps = server.maps or {}
+local function map_id(name)
+  if type(name) == "number" then return math.floor(name) end
+  local h = 2166136261
+  for i = 1, #name do h = ((h ~ string.byte(name, i)) * 16777619) & 0xffffffff end
+  return 0x40000000000 + h       -- (loin des numéros des cartes faites en jeu : 1, 2, 3…)
+end
+server.maps.id = map_id
+function server.maps.draw(name, pixels)
+  local usage = 'server.maps.draw("monplugin:plan", { 16 384 couleurs 0xRRGGBB })'
+  if type(name) ~= "string" or name == "" or type(pixels) ~= "table" or #pixels ~= 128 * 128 then error(usage, 2) end
+  local parts = {}
+  for i = 1, 128 * 128 do
+    local c = pixels[i]
+    if c == false or c == -1 or c == nil then parts[i] = "------"
+    else parts[i] = string.format("%06x", math.floor(tonumber(c) or 0) & 0xffffff) end
+  end
+  local id = map_id(name)
+  modify("map", tostring(id), "draw", t_concat(parts))
+  return id
+end
+function server.maps.remove(name) modify("map", tostring(map_id(name)), "remove", "") end
+function server.maps.item(name, count)
+  if type(name) ~= "string" and type(name) ~= "number" then error("server.maps.item(nom ou numéro)", 2) end
+  local item = make_item("minecraft:filled_map", count or 1)
+  item.lore[#item.lore + 1] = "\u{E000}map " .. map_id(name)
+  return item
+end
+-- Met un objet dans le cadre (minecraft:frame ou glow_frame) posé en x, y, z, tourné de
+-- « rotation » huitièmes de tour (0 à 7) ; nil : le cadre est vidé.
+function World:setFrameItem(x, y, z, item, rotation)
+  local usage = "monde:setFrameItem(x, y, z, objet, rotation)"
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error(usage, 2) end
+  local it = as_item(item, nil, usage)
+  use_world(self.name)
+  local at = math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z)
+  local key = "slot:0" .. (rotation ~= nil and ("@" .. (math.floor(tonumber(rotation) or 0) % 8)) or "")
+  if it:isNull() then modify("tile", at, key, "0\t")
+  else modify("tile", at, key, "1\t" .. sheet_of(it)) end
 end
 
 -- ---- Enchantements ------------------------------------------------------------------------

@@ -11,7 +11,6 @@ use crate::tile::Tile;
 /// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
 /// n'existe pas : vu en jeu, la musique continuait).
 /// StopSound.
-const ID_STOP_SOUND: u32 = 0x57;
 
 pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
@@ -219,9 +218,9 @@ impl Server {
             .map(|d| d.name.trim_start_matches("minecraft:").to_string())
             .unwrap_or_default();
         if let Some(sound) = record_sound(&name) {
-            let w = bedrock::stop_sound(&sound);
+            let w = bedrock::stop_sound(&sound, false);
             let at = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
-            self.send_near(at, ID_STOP_SOUND, &w);
+            self.send_near(at, bedrock::ID_STOP_SOUND, &w);
         }
     }
 
@@ -266,7 +265,7 @@ impl Server {
     }
 
     /// Une pile vue par le jeu, comme dans les données d'un bloc (`Item1`, `RecordItem`…).
-    fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
+    pub(super) fn item_tag(&self, stack: &inventory::ItemStack) -> Option<crate::nbt::Tag> {
         use crate::nbt::Tag;
         let name = self.data.as_ref()?.item_by_id(stack.id)?.name.clone();
         let mut fields = vec![
@@ -301,6 +300,10 @@ impl Server {
                 tag.push(("generation", Tag::Int(b.generation as i32)));
             }
             fields.push(("tag", Tag::compound(tag)));
+        }
+        // (une carte remplie : son numéro, pour qu'un cadre montre son dessin)
+        if let Some(map) = crate::item::label::map(stack.label) {
+            fields.push(("tag", Tag::compound(vec![("map_uuid", Tag::Long(map))])));
         }
         Some(Tag::compound(fields))
     }
@@ -1197,6 +1200,10 @@ impl Server {
             return false;
         }
         if self.world.generator().kind != crate::world::generator::Kind::Nether {
+            // (règle respawnBlocksExplode coupée : elle ne fait rien hors du Nether)
+            if !self.rule_on("respawnBlocksExplode") {
+                return false;
+            }
             let air = self.world.air;
             self.change_block(pos, air);
             self.explode(

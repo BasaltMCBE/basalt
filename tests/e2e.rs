@@ -371,9 +371,6 @@ fn start_opts(
         }
         // Déplacements libres (grands pas d'un coup), sur fichier témoin
         cfg.movement_check = !dir.join("deplacements-libres").exists();
-        // Contrôle du vol (coupé par défaut), sur fichier témoin
-        cfg.fly_check = dir.join("controle-vol").exists();
-        cfg.wall_check = dir.join("controle-murs").exists();
         // Jeu figé repéré en 2 secondes au lieu d'une minute, sur fichier témoin
         if dir.join("gel-court").exists() {
             cfg.freeze_after = Duration::from_secs(2);
@@ -1767,75 +1764,6 @@ fn easyedit_commands_typed_in_game_change_the_world() {
     chat(&mut steve, ".set stone");
     expect_text(&mut steve, ".set stone");
 
-    stop.store(true, Ordering::Relaxed);
-    handle.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Anti-triche au combat : un coup porté de trop loin, dans le dos ou en rafale ne compte
-/// pas, et les plugins en sont prévenus.
-#[test]
-fn suspicious_hits_are_ignored_and_reported() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-triche-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
-    write_plugin(
-        &dir,
-        "garde",
-        r#"
-local G = {}
-function G:onPlayerCheat(e) server.broadcast("triche " .. e:getCheck() .. " " .. e:getPlayer().name) end
-server.registerEvents(G)
-"#,
-    )
-    .unwrap();
-    let expect_text = |c: &mut Client, needle: &str| {
-        for _ in 0..60 {
-            if String::from_utf8_lossy(&c.wait_for(9)).contains(needle) {
-                return;
-            }
-        }
-        panic!("message « {} » jamais reçu", needle);
-    };
-    let (addr, stop, handle) = start(&dir);
-    std::thread::sleep(Duration::from_millis(500));
-    let mut steve = Client::join(addr, "Steve");
-    let mut alex = Client::join(addr, "Alex");
-    steve.walk_to(0.5, 0.5);
-    alex.walk_to(1.5, 0.5);
-    let seen = alex.wait_for(12);
-    let steve_id = seen[16 + 1 + 5];
-    let mut body = vec![18u8];
-    body.extend_from_slice(b"/gamemode survival");
-    body.extend_from_slice(&[0, 0, 0]);
-    steve.game(77, &body, Some(0xff));
-    std::thread::sleep(Duration::from_millis(300));
-    let mut attack = vec![0x00, 0x03, 0x00, steve_id, 0x01];
-    attack.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
-    // Trop loin : cinq blocs (deux pas, pour ne pas sembler se téléporter)
-    alex.walk_to(3.5, 0.5);
-    std::thread::sleep(Duration::from_millis(100));
-    alex.walk_to(6.5, 0.5);
-    std::thread::sleep(Duration::from_millis(200));
-    alex.game(30, &attack, Some(0xff));
-    expect_text(&mut steve, "triche reach Alex");
-    // Dans le dos : Alex regarde vers le sud (+z), Steve est au nord
-    alex.walk_to(3.5, 1.5);
-    std::thread::sleep(Duration::from_millis(100));
-    alex.walk_to(0.5, 3.0);
-    std::thread::sleep(Duration::from_millis(200));
-    alex.game(30, &attack, Some(0xff));
-    expect_text(&mut steve, "triche angle Alex");
-    // En rafale, tout contre lui : au-delà de 20 coups par seconde
-    alex.walk_to(1.5, 0.5);
-    std::thread::sleep(Duration::from_millis(200));
-    for _ in 0..30 {
-        alex.game(30, &attack, Some(0xff));
-    }
-    expect_text(&mut steve, "triche cps Alex");
-    drop(steve);
-    drop(alex);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -8524,96 +8452,6 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Contrôle du vol (`players.fly-check`) : un joueur en survie qui s'élève puis tient en l'air
-/// est ramené au dernier endroit où il avait pied ; un saut et une chute ne dérangent personne.
-#[test]
-fn a_survival_player_who_hovers_is_brought_back_down() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-vol-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
-    std::fs::write(dir.join("controle-vol"), "").unwrap();
-    let (addr, stop, handle) = start(&dir);
-    std::thread::sleep(Duration::from_millis(500));
-    let mut steve = Client::join(addr, "Steve");
-    steve.walk_to(0.5, 0.5);
-    let mut body = vec![18u8];
-    body.extend_from_slice(b"/gamemode survival");
-    body.extend_from_slice(&[0, 0, 0]);
-    steve.game(77, &body, Some(0xff));
-    std::thread::sleep(Duration::from_millis(300));
-    let ground = -58.38f32;
-    let pause = || std::thread::sleep(Duration::from_millis(12));
-    // Un saut : un bloc et quart de montée, puis la retombée. Rien ne doit arriver.
-    let jump = [
-        0.42f32, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.02, 0.79, 0.49, 0.11, 0.0,
-    ];
-    for h in jump {
-        steve.move_to(0.5, ground + h, 0.5);
-        pause();
-    }
-    // Il monte à huit blocs et y reste deux secondes
-    let mut y = ground;
-    while y < ground + 8.0 {
-        y += 0.4;
-        steve.move_to(0.5, y, 0.5);
-        pause();
-    }
-    for _ in 0..40 {
-        steve.move_to(0.5, y, 0.5);
-        pause();
-    }
-    // Le serveur le replace au sol (paquet MovePlayer, hauteur des yeux au sol)
-    let mut back = None;
-    for _ in 0..20 {
-        let moved = steve.wait_for(19);
-        let at = f32::from_le_bytes([moved[5], moved[6], moved[7], moved[8]]);
-        if (at - ground).abs() < 1.5 {
-            back = Some(at);
-            break;
-        }
-    }
-    assert!(back.is_some(), "le joueur qui vole est ramené au sol");
-    stop.store(true, Ordering::SeqCst);
-    handle.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Contrôle des murs (`players.wall-check`) : un joueur dont les pieds entrent dans un bloc
-/// plein est replacé où il était ; marcher sur le sol ne dérange personne.
-#[test]
-fn a_player_cannot_walk_into_a_full_block() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-murs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
-    std::fs::write(dir.join("controle-murs"), "").unwrap();
-    let (addr, stop, handle) = start(&dir);
-    std::thread::sleep(Duration::from_millis(500));
-    let mut steve = Client::join(addr, "Steve");
-    steve.walk_to(0.5, 0.5);
-    let ground = -58.38f32;
-    // Quelques pas sur le sol, puis il s'enfonce d'un bloc dans la terre
-    for i in 0..5 {
-        steve.move_to(0.5 + i as f32 * 0.2, ground, 0.5);
-        std::thread::sleep(Duration::from_millis(12));
-    }
-    steve.move_to(1.3, ground - 1.0, 0.5);
-    let mut back = None;
-    for _ in 0..20 {
-        let moved = steve.wait_for(19);
-        let at = f32::from_le_bytes([moved[5], moved[6], moved[7], moved[8]]);
-        if (at - ground).abs() < 0.1 {
-            back = Some(at);
-            break;
-        }
-    }
-    assert!(back.is_some(), "le joueur entré dans le sol est replacé");
-    stop.store(true, Ordering::SeqCst);
-    handle.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Redstone : un bloc de redstone posé au bout d'une poudre allume la lampe à l'autre bout,
 /// et la poudre porte son signal ; le bloc retiré, la lampe s'éteint.
 #[test]
@@ -9688,6 +9526,1233 @@ fn moderators_and_command_blocks() {
     expect_text(&mut alex, "[!] encore");
     expect_text(&mut alex, "[!] et la chaine suit");
 
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Une table de butin inscrite au chargement du plugin (avant que le serveur connaisse les
+/// objets du jeu) garde ses objets : elle attend qu'ils soient connus. Un objet vraiment
+/// inconnu reste écarté.
+#[test]
+fn loot_tables_registered_while_loading_keep_their_items() {
+    use basalt::world::structures::plugin_loot;
+    let dir = std::env::temp_dir().join(format!("basalt-test-butin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "butin",
+        r#"server.lootTables.register("e2echarge:tresor", { rolls = { 1, 2 }, entries = {
+  { item = "minecraft:diamond", count = { 1, 3 }, weight = 2 },
+  { item = "golden_apple" },
+  { item = "minecraft:pas_un_objet" },
+} })
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (_addr, stop, handle) = start(&dir);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut table = None;
+    while std::time::Instant::now() < deadline && table.is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+        table = plugin_loot::get("e2echarge:tresor");
+    }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let table = table.expect("table inscrite");
+    let items: Vec<&str> = table.entries.iter().map(|e| e.item.as_str()).collect();
+    assert_eq!(items, vec!["minecraft:diamond", "minecraft:golden_apple"]);
+    assert_eq!(table.rolls, (1, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Créature immobile et clic droit : `creature:setStatic(true)` la garde en l'air, sans
+/// tomber ni reculer quand on la frappe ; son bouton d'interaction part au jeu, et un clic
+/// droit déclenche `CreatureInteractEvent`, qui l'annule.
+#[test]
+fn static_creatures_answer_right_clicks() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-pnj-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "pnj",
+        r#"
+server.entities.create("e2e:pnj", { looks = "minecraft:cow", name = "Marchand", health = 20 })
+local L = {}
+function L:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  local c = server.entities.spawn("e2e:pnj", x + 2, y + 3, z)
+  c:setStatic(true)
+  c:setInteractText("Parler")
+end
+function L:onCreatureDamage(event)
+  event:setDamage(0)
+end
+function L:onCreatureInteract(event)
+  local c, p = event:getEntity(), event:getPlayer()
+  local x, y, z = c:getPosition()
+  local px, py, pz = p:getPosition()
+  p:sendMessage(string.format("PNJ %s dx=%d dy=%d static=%s texte=%s", c:getType(),
+    math.floor(x - px + 0.5), math.floor(y - py + 0.5), tostring(c:isStatic()), c:getInteractText()))
+  event:cancel()
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let (mut npc, mut button) = (0u32, false);
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
+        if id == 13 && has(b"Marchand") {
+            let mut pos = 0;
+            read_varu32(&body, &mut pos).unwrap();
+            npc = read_varu32(&body, &mut pos).unwrap();
+        }
+        button |= (id == 13 || id == 39) && has(b"Parler");
+        if npc != 0 && button {
+            break;
+        }
+    }
+    assert!(npc != 0, "le PNJ n'est jamais apparu");
+    assert!(button, "le bouton d'interaction n'est pas parti au jeu");
+    // Un coup, puis une seconde d'attente : ni recul, ni chute
+    let mut attack = vec![0x00, 0x03, 0x00];
+    write_varu32(&mut attack, npc);
+    attack.push(0x01);
+    attack.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    c.game(30, &attack, Some(0xff));
+    std::thread::sleep(Duration::from_millis(1000));
+    // Clic droit
+    let mut interact = vec![0x00, 0x03, 0x00];
+    write_varu32(&mut interact, npc);
+    interact.push(0x00);
+    interact.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    c.game(30, &interact, Some(0xff));
+    let mut answered = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let text = String::from_utf8_lossy(&body).to_string();
+            if let Some(at) = text.find("PNJ ") {
+                answered = Some(text[at..].to_string());
+                break;
+            }
+        }
+    }
+    let answered = answered.expect("CreatureInteractEvent n'a pas répondu");
+    assert!(
+        answered.starts_with("PNJ e2e:pnj dx=2 dy=3 static=true texte=Parler"),
+        "{}",
+        answered
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Orientation d'une créature immobile : `creature:setYaw(90)` la tourne, et le jeu reçoit
+/// sa nouvelle orientation (dans AddActor, ou par MoveActorAbsolute : 90° = 64 sur 256).
+#[test]
+fn creatures_turn_with_set_yaw() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-yaw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "yaw",
+        r#"
+server.entities.create("e2e:deco", { looks = "minecraft:cow", name = "Statue", health = 20 })
+local L = {}
+function L:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  local c = server.entities.spawn("e2e:deco", x + 2, y, z)
+  c:setStatic(true)
+  c:setYaw(90)
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut statue = 0u64;
+    let mut turned = false;
+    for _ in 0..4000 {
+        let (id, body) = c.recv_game(true);
+        let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
+        if id == 13 && has(b"Statue") {
+            let mut pos = 0;
+            read_varu32(&body, &mut pos).unwrap();
+            statue = read_varu32(&body, &mut pos).unwrap() as u64;
+            // AddActor : type, position, mouvement, tangage, puis lacet (f32)
+            let len = read_varu32(&body, &mut pos).unwrap() as usize;
+            let at = pos + len + 6 * 4 + 4;
+            let yaw = f32::from_le_bytes(body[at..at + 4].try_into().unwrap());
+            if (yaw - 90.0).abs() < 0.5 {
+                turned = true;
+                break;
+            }
+        }
+        if id == 18 && statue != 0 {
+            let mut pos = 0;
+            let who = read_varu32(&body, &mut pos).unwrap() as u64;
+            // drapeaux, x y z, puis tangage, lacet, tête
+            if who == statue && body.len() >= pos + 1 + 12 + 3 && body[pos + 1 + 12 + 1] == 64 {
+                turned = true;
+                break;
+            }
+        }
+    }
+    assert!(statue != 0, "la créature n'est jamais apparue");
+    assert!(turned, "l'orientation n'est pas partie au jeu");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Barrières et murets posés par /fill, /setblock et par un plugin se relient à leurs voisins, comme
+/// dans le jeu (avant, ils restaient dans leur état par défaut : poteaux isolés).
+#[test]
+fn filled_fences_and_walls_join_their_neighbours() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-liens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "liens",
+        r#"
+local function est(x, y, z, spec)
+  return server.getWorld():getBlock(x, y, z):getState() == server.blockState(spec)
+end
+server.command("poser", "barrières par plugin", function(args, joueur)
+  local w = server.getWorld()
+  w:setBlock(1, -50, 5, server.blockState("oak_fence"))
+  w:setBlock(2, -50, 5, server.blockState("oak_fence"))
+end)
+server.command("lien", "état des barrières", function(args, joueur)
+  joueur:sendMessage("milieu " .. tostring(est(2, -50, 1, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=1]")))
+  joueur:sendMessage("bout " .. tostring(est(1, -50, 1, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=0]")))
+  joueur:sendMessage("plugin " .. tostring(est(1, -50, 5, "oak_fence[minecraft:connection_east=1,minecraft:connection_north=0,minecraft:connection_south=0,minecraft:connection_west=0]")))
+  joueur:sendMessage("muret " .. tostring(est(1, -50, 8, "cobblestone_wall[wall_connection_type_east=short,wall_connection_type_north=none,wall_connection_type_south=none,wall_connection_type_west=none,wall_post_bit=1]")))
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/fill 1 -50 1 3 -50 1 oak_fence");
+    expect_text(&mut steve, "3 blocs remplis");
+    // Un muret posé seul, puis un bloc plein à côté : le muret s'y appuie
+    command(&mut steve, "/setblock 1 -50 8 cobblestone_wall");
+    expect_text(&mut steve, "Bloc placé");
+    command(&mut steve, "/setblock 2 -50 8 stone");
+    expect_text(&mut steve, "Bloc placé");
+    command(&mut steve, "/poser");
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/lien");
+    expect_text(&mut steve, "milieu true");
+    expect_text(&mut steve, "bout true");
+    expect_text(&mut steve, "plugin true");
+    expect_text(&mut steve, "muret true");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `joueur:setNameTag` : le texte au-dessus de la tête (sur deux lignes) est montré aux autres
+/// à l'apparition du joueur, puis changé chez eux sans le faire réapparaître.
+#[test]
+fn a_plugin_changes_the_name_tag_seen_by_others() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-nametag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Etiquette = {}
+function Etiquette:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:setNameTag("§6Chef\n§f" .. joueur:getName())
+end
+function Etiquette:onPlayerChat(event)
+  event:getPlayer():setNameTag("§aNouveau " .. event:getPlayer():getName())
+end
+server.registerEvents(Etiquette)
+"#;
+    write_plugin(&dir, "etiquette", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (donnée 4, texte : le nom affiché)
+    let shown = |body: &[u8], text: &str| {
+        let mut want = vec![4u8, 4, 4, text.len() as u8];
+        want.extend_from_slice(text.as_bytes());
+        has(body, &want)
+    };
+    let mut first = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !first {
+        let (id, body) = steve.recv_game(true);
+        first |= id == 39 && shown(&body, "§6Chef\n§fAlex");
+        alex.recv_game(true);
+    }
+    assert!(
+        first,
+        "Steve ne voit pas l'étiquette d'Alex à son apparition"
+    );
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let mut changed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !changed {
+        let (id, body) = steve.recv_game(true);
+        changed |= id == 39 && shown(&body, "§aNouveau Alex");
+        alex.recv_game(true);
+    }
+    assert!(changed, "le changement d'étiquette n'arrive pas chez Steve");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `server.playerProperties` : la propriété est annoncée au jeu pour minecraft:player
+/// (SyncActorProperty), sa valeur part avec l'apparition du joueur chez les autres (AddPlayer),
+/// puis à chaque changement, chez lui comme chez eux (SetActorData).
+#[test]
+fn a_plugin_sets_a_player_property_seen_by_resource_packs() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-propriete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.playerProperties.define("test:armure", 0, 3)
+local Armure = {}
+function Armure:onPlayerJoin(event)
+  event:getPlayer():setProperty("test:armure", 2)
+end
+function Armure:onPlayerChat(event)
+  event:getPlayer():setProperty("test:armure", 9) -- ramenée à 3
+end
+server.registerEvents(Armure)
+"#;
+    write_plugin(&dir, "armure", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (arrivée de Steve pas à pas, pour voir passer l'annonce des propriétés)
+    let mut steve = Client::new(addr);
+    steve.handshake();
+    steve.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(steve.recv_game(false).0, 0x8f);
+    steve.login(2225, "Steve", false);
+    steve.wait_for(6);
+    steve.game(8, &[3, 0, 0], Some(0xff));
+    steve.wait_for(7);
+    steve.game(8, &[4, 0, 0], Some(0xff));
+    let mut announced = false;
+    loop {
+        let (id, body) = steve.recv_game(true);
+        announced |= id == 165 && has(&body, b"minecraft:player") && has(&body, b"test:armure");
+        if id == 11 {
+            steve.game(69, &[8, 16], Some(0xff));
+        }
+        if id == 2 && body == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    steve.game(113, &[2], Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let mut spawned = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !spawned {
+        let (id, body) = steve.recv_game(true);
+        // (après la donnée 81 : une propriété entière, n° 0, valeur 2 en zigzag, aucune décimale)
+        // (avec son apparition si la valeur est déjà posée, sinon juste après)
+        spawned |= id == 12 && has(&body, &[81, 0, 0, 1, 1, 0, 4, 0])
+            || id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 4, 0, 0]);
+        alex.recv_game(true);
+    }
+    assert!(announced, "la propriété n'est pas annoncée au jeu");
+    assert!(spawned, "Alex n'apparaît pas chez Steve avec sa propriété");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let (mut others, mut own) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(others && own) {
+        let (id, body) = steve.recv_game(true);
+        // (changée chez Steve, ou Alex apparu chez lui avec la nouvelle valeur)
+        others |= id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 6, 0, 0])
+            || id == 12 && has(&body, &[81, 0, 0, 1, 1, 0, 6, 0]);
+        let (id, body) = alex.recv_game(true);
+        own |= id == 39 && body.len() == 7 && body.ends_with(&[1, 0, 6, 0, 0]);
+    }
+    assert!(others, "le changement n'arrive pas chez Steve");
+    assert!(own, "le changement n'arrive pas chez Alex lui-même");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `joueur:setScoreTag` : la ligne sous le pseudo (donnée 84) est montrée aux autres à
+/// l'apparition du joueur, puis changée chez eux ; `getScoreTag` la relit dans le même appel.
+#[test]
+fn a_plugin_changes_the_score_tag_seen_by_others() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-scoretag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Score = {}
+function Score:onPlayerJoin(event)
+  event:getPlayer():setScoreTag("§c20 ♥")
+end
+function Score:onPlayerChat(event)
+  local joueur = event:getPlayer()
+  joueur:setScoreTag("§e3 kills")
+  joueur:sendMessage("score=" .. joueur:getScoreTag())
+end
+server.registerEvents(Score)
+"#;
+    write_plugin(&dir, "score", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut alex = Client::join(addr, "Alex");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // (donnée 84, texte : la ligne sous le pseudo)
+    let shown = |body: &[u8], text: &str| {
+        let mut want = vec![84u8, 4, 4, text.len() as u8];
+        want.extend_from_slice(text.as_bytes());
+        has(body, &want)
+    };
+    let mut first = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !first {
+        let (id, body) = steve.recv_game(true);
+        first |= id == 39 && shown(&body, "§c20 ♥");
+        alex.recv_game(true);
+    }
+    assert!(first, "Steve ne voit pas la ligne sous le pseudo d'Alex");
+    let text = "salut";
+    let mut body = vec![0u8, 1, 1, 4];
+    body.extend_from_slice(b"Alex");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    alex.game(9, &body, Some(0xff));
+    let (mut changed, mut read) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(changed && read) {
+        let (id, body) = steve.recv_game(true);
+        changed |= id == 39 && shown(&body, "§e3 kills");
+        let (id, body) = alex.recv_game(true);
+        read |= id == 9 && has(&body, "score=§e3 kills".as_bytes());
+    }
+    assert!(changed, "le changement de ligne n'arrive pas chez Steve");
+    assert!(read, "joueur:getScoreTag ne relit pas la nouvelle ligne");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un lobby : le plugin coupe la musique d'un joueur (un son nommé, puis tout) et le fige sur
+/// place sans effet, puis le libère.
+#[test]
+fn a_plugin_stops_sounds_and_freezes_a_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-immobile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r##"
+local Lobby = {}
+function Lobby:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:stopSound("music.lobby")
+  joueur:stopSound()
+  joueur:setImmobile(true)
+end
+server.registerEvents(Lobby)
+server.command("libre", "Libère", function(args, joueur)
+  local avant = joueur:isImmobile()
+  joueur:setImmobile(false)
+  joueur:sendMessage("avant=" .. tostring(avant))
+end)
+"##;
+    write_plugin(&dir, "lobby", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    // Indicateurs (donnée 0, entier 64 bits) d'un SetActorData
+    let flags = |body: &[u8]| -> Option<i64> {
+        let mut i = 0;
+        let mut varint = |i: &mut usize| -> u64 {
+            let (mut v, mut shift) = (0u64, 0);
+            while *i < body.len() {
+                let b = body[*i];
+                *i += 1;
+                v |= ((b & 0x7f) as u64) << shift;
+                shift += 7;
+                if b & 0x80 == 0 {
+                    break;
+                }
+            }
+            v
+        };
+        varint(&mut i); // entité
+        varint(&mut i); // nombre de données
+        let (key, kind) = (varint(&mut i), varint(&mut i));
+        // (puis l'octet du type d'entier, avant la valeur)
+        if key != 0 || kind != 7 || varint(&mut i) != 7 {
+            return None;
+        }
+        let z = varint(&mut i);
+        Some(((z >> 1) as i64) ^ -((z & 1) as i64))
+    };
+    let (mut named, mut all, mut frozen) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(named && all && frozen) {
+        let (id, body) = c.recv_game(true);
+        named |= id == 0x57 && body[..] == *b"\x0bmusic.lobby\x00\x00";
+        all |= id == 0x57 && body[..] == [0, 1, 1];
+        frozen |= id == 39 && flags(&body).is_some_and(|f| f & (1 << 16) != 0);
+    }
+    assert!(named, "le son nommé n'est pas coupé");
+    assert!(all, "les sons ne sont pas tous coupés");
+    assert!(frozen, "le joueur n'est pas immobilisé");
+    let text = "/libre";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let (mut said, mut freed) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(said && freed) {
+        let (id, body) = c.recv_game(true);
+        said |= id == 9 && has(&body, b"avant=true");
+        freed |= id == 39 && flags(&body).is_some_and(|f| f & (1 << 16) == 0);
+    }
+    assert!(said, "isImmobile ne voit pas l'immobilisation");
+    assert!(freed, "le joueur n'est pas libéré");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tomber dans l'eau (ou des plantes aquatiques, une colonne de bulles) ne fait pas mal, même
+/// de haut ; la même chute sur la pierre, si.
+#[test]
+fn falling_into_water_does_not_hurt() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-plouf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "plouf",
+        r#"
+local Plouf = {}
+function Plouf:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Plouf)
+local ox, oy, oz
+server.command("saut", "prépare une chute", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  if not ox then
+    local x, y, z = joueur:getPosition()
+    ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  end
+  local fill = "minecraft:" .. args[1]
+  for x = ox - 1, ox + 1 do
+    for z = oz - 1, oz + 1 do
+      for y = oy - 3, oy - 1 do w:setBlock(x, y, z, fill) end
+    end
+  end
+  joueur:teleport(ox + 0.5, oy + 20, oz + 0.5)
+  joueur:sendMessage("pret " .. args[1] .. " " .. ox .. " " .. oy .. " " .. oz)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    // L'eau, les laminaires et herbes marines (dans l'eau), une colonne de bulles : rien ;
+    // la pierre : des dégâts
+    for (fill, hurts) in [
+        ("water", false),
+        ("kelp", false),
+        ("seagrass", false),
+        ("bubble_column", false),
+        ("stone", true),
+    ] {
+        command(&mut steve, &format!("/saut {}", fill));
+        let seen = listen(&mut steve, Duration::from_millis(1500));
+        let line = seen
+            .lines()
+            .find_map(|l| l.find("pret ").map(|i| l[i..].to_string()))
+            .unwrap_or_else(|| panic!("{}", seen));
+        let n: Vec<f32> = line
+            .split_whitespace()
+            .skip(2)
+            .map(|v| {
+                v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        let (x, top, z) = (n[0] + 0.5, n[1], n[2] + 0.5);
+        // Chute libre comme dans le jeu (pieds), freinée dans l'eau, jusqu'au fond ou au sol
+        let floor = if hurts { top } else { top - 3.0 };
+        let (mut feet, mut v) = (top + 20.0, 0.0f32);
+        while feet > floor {
+            v = if feet < top {
+                v * 0.8 - 0.02
+            } else {
+                (v - 0.08) * 0.98
+            };
+            feet = (feet + v).max(floor);
+            steve.move_to(x, feet + 1.62, z);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = listen(&mut steve, Duration::from_millis(1000));
+        assert_eq!(
+            seen.contains("degat FALL"),
+            hurts,
+            "chute dans {} : {}",
+            fill,
+            seen
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un plugin remplace l'écran d'un coffre par son propre menu : le vrai coffre s'ouvre quand
+/// même chez tous ceux qui le voient (BlockEvent), et se referme avec l'écran. Un menu peut
+/// aussi désigner lui-même le coffre à animer.
+#[test]
+fn a_plugin_menu_opened_from_a_chest_animates_its_lid() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-menu-couvercle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "kits",
+        r#"
+local menu = server.inventory("Kits", 27)
+menu:setItem(1, "minecraft:diamond", 1)
+local Kits = {}
+function Kits:onInventoryOpen(event)
+  event:cancel()
+  menu:open(event:getPlayer())
+end
+server.registerEvents(Kits)
+server.command("kit", "ouvre", function(args, joueur)
+  menu:open(joueur, { 3, -59, 1 })
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le coffre en 1 -59 1 (relevé avec le vrai jeu, voir plus haut)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    command(&mut steve, "/setblock 3 -59 1 trapped_chest");
+    steve.wait_for(21);
+
+    // Steve clique le coffre : le menu du plugin s'ouvre, et Alex voit le couvercle s'ouvrir
+    steve.game(30, &click, Some(0xff));
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0], "le menu s'ouvre");
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 2],
+        "couvercle ouvert"
+    );
+    // Il ferme l'écran : le couvercle se referme
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(
+        alex.wait_for(26),
+        vec![2, 0x75, 2, 2, 0],
+        "couvercle refermé"
+    );
+
+    // Menu ouvert par une commande, sur le coffre piégé désigné par le plugin
+    command(&mut steve, "/kit");
+    assert_eq!(&steve.wait_for(46)[..2], &[2, 0]);
+    assert_eq!(
+        alex.wait_for(26),
+        vec![6, 0x75, 2, 2, 2],
+        "coffre désigné ouvert"
+    );
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    assert_eq!(alex.wait_for(26), vec![6, 0x75, 2, 2, 0]);
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le jeu n'annonce être prêt (SetLocalPlayerInitialized) qu'après son écran de chargement,
+/// parfois plusieurs secondes après le signal « apparu » : les PNJ et les créatures autour de
+/// lui partent dès ce signal, sans attendre cette annonce.
+#[test]
+fn npcs_and_creatures_show_before_the_game_says_it_is_ready() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-avant-pret-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "decor",
+        r#"
+server.entities.create("e2e:statue", { looks = "minecraft:cow", name = "Statue", health = 20 })
+server.getScheduler():scheduleDelayedTask(function()
+  local w = server.getWorld(server.worlds.default())
+  local x, y, z = w:getSpawn()
+  local c = server.entities.spawn("e2e:statue", x + 4, y + 1, z + 4)
+  c:setStatic(true)
+  w:spawnNpc("Guide", x - 4, y + 1, z - 4)
+end, 5)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(800));
+    // Connexion jusqu'au signal « apparu », sans jamais dire « prêt » (paquet 113)
+    let mut c = Client::new(addr);
+    c.handshake();
+    c.game(0xc1, &2225i32.to_be_bytes(), None);
+    assert_eq!(c.recv_game(false).0, 0x8f);
+    c.login(2225, "Lent", false);
+    c.wait_for(6);
+    c.game(8, &[3, 0, 0], Some(0xff));
+    c.wait_for(7);
+    c.game(8, &[4, 0, 0], Some(0xff));
+    c.wait_for(11);
+    c.game(69, &[8, 16], Some(0xff));
+    loop {
+        if c.wait_for(2) == [0, 0, 0, 3] {
+            break;
+        }
+    }
+    let (mut creature, mut npc) = (false, false);
+    let started = std::time::Instant::now();
+    while !(creature && npc) && started.elapsed() < Duration::from_secs(5) {
+        if let Some((id, body)) = c.poll_game(Duration::from_millis(100)) {
+            let t = String::from_utf8_lossy(&body);
+            creature |= id == 13 && t.contains("Statue");
+            npc |= id == 12 && t.contains("Guide");
+        }
+    }
+    assert!(
+        creature,
+        "la créature doit apparaître avant que le jeu se dise prêt"
+    );
+    assert!(npc, "le PNJ doit apparaître avant que le jeu se dise prêt");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `server.blockState` : les propriétés oui/non s'écrivent `true`/`false` ou `1`/`0`.
+#[test]
+fn block_state_accepts_true_and_false() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "etats",
+        r#"
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
+local L = {}
+function L:onPlayerJoin(event)
+  local a = server.blockState("minecraft:lantern[hanging=true]")
+  local b = server.blockState("minecraft:lantern[hanging=1]")
+  local c = server.blockState("minecraft:lantern[hanging=false]")
+  local d = server.blockState("minecraft:lantern")
+  local e = server.blockState("e2e:four[basalt:facing=2]")
+  local f = server.blockState("e2e:four")
+  event:getPlayer():sendMessage(string.format("ETATS %s %s %s", tostring(a ~= nil and a == b), tostring(c ~= nil and c == d and a ~= d),
+    tostring(e ~= nil and f ~= nil and e ~= f)))
+end
+server.registerEvents(L)
+"#,
+    )
+    .unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut seen = None;
+    for _ in 0..3000 {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            let t = String::from_utf8_lossy(&body).to_string();
+            if let Some(i) = t.find("ETATS ") {
+                seen = Some(t[i..].trim_end_matches('\0').to_string());
+                break;
+            }
+        }
+    }
+    let seen = seen.expect("réponse du plugin");
+    assert!(seen.starts_with("ETATS true true true"), "{}", seen);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un siège : créature immobile et invisible, joueur mis en selle. Le jeu du joueur a beau
+/// la déplacer, elle reste en place ; et `joueur:teleport(x, y, z, lacet, tangage)` tourne
+/// aussi son regard.
+#[test]
+fn a_static_invisible_creature_is_a_seat_and_teleport_turns_the_player() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-siege-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Siege = {}
+local attendue = false
+function Siege:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  local m = event:getMessage()
+  if m == "assis" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif m == "ou" then
+    for _, c in ipairs(server.getWorld():getEntities("minecraft:pig")) do
+      local cx, cy, cz = c:getPosition()
+      server.broadcast(string.format("cochon %.2f", cx))
+    end
+  elseif m == "tourne" then
+    j:teleport(x, y, z, 180, 10)
+  end
+end
+function Siege:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    c:setInvisible(true)
+    local x, y, z = c:getPosition()
+    c:teleport(x, y, z, 90)
+    c:setRider("Steve")
+    server.broadcast(string.format("siege %d %.2f", c:getId(), x))
+  end
+end
+server.registerEvents(Siege)
+"#;
+    write_plugin(&dir, "siege", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let find = |body: &[u8], text: &[u8]| {
+        body.windows(text.len())
+            .position(|w| w == text)
+            .map(|i| String::from_utf8_lossy(&body[i..]).to_string())
+    };
+    say(&mut c, "assis");
+    let mut seat: Option<(u64, f32)> = None;
+    // Assis sur une créature immobile : corps verrouillé dans son sens (un quart de tour de
+    // chaque côté, sans décalage), et la créature tournée vers l'ouest par teleport
+    let lock: &[u8] = &[
+        57, 0, 0, 1, 58, 3, 3, 0, 0, 0xb4, 0x42, 59, 0, 0, 1, 60, 3, 3, 0, 0, 0, 0,
+    ];
+    let (mut locked, mut turned) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(seat.is_some() && locked && turned) {
+        let (id, body) = c.recv_game(true);
+        if id == 39 && body.windows(lock.len()).any(|w| w == lock) {
+            locked = true;
+        }
+        // (vu tourné dès son apparition, ou par un mouvement : 90° = 64 sur 256)
+        let west = 90f32.to_le_bytes();
+        if (id == 13 && body.windows(8).any(|w| w[..4] == west && w[4..] == west))
+            || (id == 18 && body.len() >= 3 && body[body.len() - 2..] == [64, 64])
+        {
+            turned = true;
+        }
+        if id == 9 {
+            if let Some(t) = find(&body, b"siege ") {
+                let mut it = t[6..].split_whitespace();
+                let rid: u64 = it.next().unwrap().parse().unwrap();
+                let x: f32 = it
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+                    .parse()
+                    .unwrap();
+                seat = Some((rid, x));
+            }
+        }
+    }
+    let (rid, x0) = seat.expect("le siège n'est pas posé");
+    assert!(locked, "le corps du joueur assis n'est pas verrouillé");
+    assert!(turned, "teleport n'a pas tourné le siège");
+    std::thread::sleep(Duration::from_millis(500));
+    // Le jeu du cavalier essaie de déplacer sa monture de 3 blocs
+    for _ in 0..5 {
+        let mut body = Vec::new();
+        let mut v = rid;
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                body.push(b);
+                break;
+            }
+            body.push(b | 0x80);
+        }
+        body.push(1);
+        for f in [x0 + 3.0, 70.0f32, 0.5] {
+            body.extend_from_slice(&f.to_le_bytes());
+        }
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(18, &body, Some(0xff));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(5200));
+    say(&mut c, "ou");
+    let mut seen = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && seen.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            seen = find(&body, b"cochon ");
+        }
+    }
+    let seen = seen.expect("le plugin ne voit plus le siège");
+    let mut it = seen[7..].split_whitespace();
+    let x: f32 = it
+        .next()
+        .unwrap()
+        .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+        .parse()
+        .unwrap();
+    assert!(
+        (x - x0).abs() < 0.1,
+        "le cavalier a déplacé le siège : {x0} -> {x}"
+    );
+    say(&mut c, "tourne");
+    let mut yaw = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && yaw.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 19 {
+            let mut p = 0;
+            while body[p] & 0x80 != 0 {
+                p += 1;
+            }
+            p += 1 + 12;
+            let f = |at: usize| {
+                f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]])
+            };
+            yaw = Some((f(p), f(p + 4)));
+        }
+    }
+    let (pitch, yaw) = yaw.expect("pas de MovePlayer après teleport");
+    assert!(
+        (yaw - 180.0).abs() < 0.5 && (pitch - 10.0).abs() < 0.5,
+        "regard {yaw} {pitch}"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Règles du jeu : toutes celles de Bedrock dans `/gamerule` (nombres compris), envoyées au jeu
+/// à chaque changement (GameRulesChanged), et leur effet : réponses des commandes,
+/// `/function` et sa limite, réapparition immédiate.
+#[test]
+fn game_rules_are_sent_to_the_game_and_take_effect() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-gamerules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("functions")).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    std::fs::write(
+        dir.join("functions").join("essai.mcfunction"),
+        "# une fonction d'essai\ntime set 1000\n\nfunction suite\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("functions").join("suite.mcfunction"),
+        "time set 2000\n",
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Les messages reçus jusqu'à celui qui contient `needle` (compris)
+    let texts_until = |c: &mut Client, needle: &str| -> Vec<String> {
+        let mut seen = Vec::new();
+        for _ in 0..20 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            seen.push(text.clone());
+            if text.contains(needle) {
+                return seen;
+            }
+        }
+        panic!("message « {} » jamais reçu ; reçus : {:?}", needle, seen);
+    };
+    // Une règle telle que GameRulesChanged la porte : nom, non modifiable, sorte, valeur
+    let rule = |name: &str, kind: u8, value: &[u8]| {
+        let mut b = vec![1, name.len() as u8];
+        b.extend_from_slice(name.as_bytes());
+        b.extend_from_slice(&[0, kind]);
+        b.extend_from_slice(value);
+        b
+    };
+
+    let mut steve = Client::join(addr, "Steve");
+    // Une règle vrai/faux, puis une règle à nombre (sur 4 octets hors de StartGame)
+    command(&mut steve, "/gamerule showCoordinates true");
+    assert_eq!(steve.wait_for(72), rule("showcoordinates", 1, &[1]));
+    texts_until(&mut steve, "showCoordinates mise à jour : true");
+    command(&mut steve, "/gamerule randomtickspeed 3");
+    assert_eq!(
+        steve.wait_for(72),
+        rule("randomtickspeed", 2, &3u32.to_le_bytes())
+    );
+    command(&mut steve, "/gamerule randomTickSpeed vite");
+    texts_until(&mut steve, "nombre entier");
+    command(&mut steve, "/gamerule spawnRadius");
+    texts_until(&mut steve, "spawnRadius = 0");
+    // sendCommandFeedback coupée : plus de réponse, sauf les erreurs
+    command(&mut steve, "/gamerule sendCommandFeedback false");
+    steve.wait_for(72);
+    command(&mut steve, "/time set day");
+    command(&mut steve, "/setblock ~ ~ ~ pas_un_bloc");
+    let seen = texts_until(&mut steve, "pas_un_bloc");
+    assert!(
+        !seen.iter().any(|t| t.contains("Heure définie")),
+        "réponse envoyée malgré sendCommandFeedback : {:?}",
+        seen
+    );
+    // (au plus 8 commandes en 5 secondes par joueur)
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/gamerule sendCommandFeedback true");
+    steve.wait_for(72);
+    // /function : trois commandes en tout (dont une fonction imbriquée), deux pour la première
+    command(&mut steve, "/function essai");
+    texts_until(&mut steve, "2 commande(s) de la fonction essai");
+    command(&mut steve, "/gamerule functionCommandLimit 1");
+    steve.wait_for(72);
+    command(&mut steve, "/function essai");
+    texts_until(&mut steve, "1 commande(s) de la fonction essai");
+    command(&mut steve, "/function ../ops");
+    texts_until(&mut steve, "invalide");
+    // doImmediateRespawn : de retour sans passer par l'écran de mort (aucune réponse du jeu)
+    command(&mut steve, "/gamerule doImmediateRespawn true");
+    steve.wait_for(72);
+    command(&mut steve, "/gamemode survival");
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/kill");
+    assert_eq!(steve.wait_for(45)[12], 0, "écran de mort annoncé");
+    assert_eq!(steve.wait_for(45)[12], 1, "réapparu sans le demander");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// creature:playAnimation : ceux qui voient la créature reçoivent AnimateEntity (158) avec le
+/// nom de l'animation, l'état suivant et le numéro de la créature.
+#[test]
+fn a_plugin_plays_an_animation_on_a_creature() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-anim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "anim",
+        r#"
+server.entities.create("essai:colosse", { looks = "minecraft:iron_golem", ownModel = true, width = 2, height = 3 })
+local colosse
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  colosse = server.entities.spawn("essai:colosse", x + 3, y, z)
+  colosse:setStatic(true)
+end)
+server.command("frapper", "", function(args, joueur)
+  colosse:playAnimation("animation.essai.colosse.frappe", { nextState = "repos", blendOut = 0.2 })
+  local ok = pcall(colosse.playAnimation, colosse, "")
+  joueur:sendMessage("vide refusé " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    command(&mut steve, "/poser");
+    // la créature arrive (AddActor, 13)
+    let mut id = None;
+    let started = std::time::Instant::now();
+    while id.is_none() && started.elapsed() < Duration::from_secs(8) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(13).any(|w| w == b"essai:colosse") {
+                let mut pos = 0;
+                read_varu32(&body, &mut pos).unwrap();
+                id = read_varu32(&body, &mut pos);
+            }
+        }
+    }
+    let id = id.expect("le colosse n'est jamais apparu");
+    command(&mut steve, "/frapper");
+    let anim = steve.wait_for(158);
+    let mut pos = 0;
+    let len = read_varu32(&anim, &mut pos).unwrap() as usize;
+    assert_eq!(&anim[pos..pos + len], b"animation.essai.colosse.frappe");
+    pos += len;
+    let len = read_varu32(&anim, &mut pos).unwrap() as usize;
+    assert_eq!(&anim[pos..pos + len], b"repos");
+    pos += len;
+    // arrêt vide, version 0, contrôleur vide, fondu 0,2 s, une créature
+    assert_eq!(anim[pos], 0);
+    pos += 1 + 4;
+    assert_eq!(anim[pos], 0);
+    pos += 1;
+    let fondu = f32::from_le_bytes([anim[pos], anim[pos + 1], anim[pos + 2], anim[pos + 3]]);
+    assert!((fondu - 0.2).abs() < 1e-4);
+    pos += 4;
+    assert_eq!(read_varu32(&anim, &mut pos), Some(1));
+    let mut ids = Vec::new();
+    write_varu32(&mut ids, id);
+    assert_eq!(
+        &anim[pos..],
+        &ids[..],
+        "numéro de la créature (AddActor : {})",
+        id
+    );
+    let mut refus = false;
+    for _ in 0..40 {
+        if String::from_utf8_lossy(&steve.wait_for(9)).contains("vide refusé true") {
+            refus = true;
+            break;
+        }
+    }
+    assert!(refus, "playAnimation(\"\") doit être refusé");
+    drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

@@ -677,7 +677,7 @@ impl Server {
     }
 
     /// Les images, préparées à la première demande.
-    fn textures(&mut self) -> &mut textures::Textures {
+    pub(super) fn textures(&mut self) -> &mut textures::Textures {
         if self.textures.is_none() {
             self.textures = Some(textures::Textures::load(&self.packs, &self.cfg.root));
         }
@@ -1415,7 +1415,7 @@ impl Server {
                             ),
                             ("food", d.map(|d| round(d.food)).unwrap_or(Json::Null)),
                             ("dead", Json::Bool(c.dead.is_some())),
-                            ("operator", Json::Bool(self.ops.is_op(name))),
+                            ("operator", Json::Bool(self.is_op(name))),
                             (
                                 "effects",
                                 Json::Arr(

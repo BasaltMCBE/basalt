@@ -31,12 +31,20 @@ force_resources: false
 resource_stack:
   - monpack.mcpack
   - sons.zip
+
+# true (par défaut) : Basalt chiffre lui-même les packs avant d'ouvrir le serveur.
+encrypt_packs: true
+
+# Plusieurs serveurs : le même secret pour avoir les mêmes clés partout (facultatif).
+# encrypt_secret: ../../secret-packs.key
 ```
 
 | Réglage | Effet |
 |---|---|
 | `force_resources` | `true` : les packs sont obligatoires pour entrer. `false` (par défaut) : le joueur peut les refuser et jouer sans. |
 | `resource_stack` | les fichiers à envoyer. L'ordre compte : si deux packs fournissent la même image, celui qui est le plus haut dans la liste l'emporte. |
+| `encrypt_packs` | `true` (par défaut, et quand la ligne manque) : Basalt chiffre lui-même les packs de la liste à chaque démarrage, et vérifie la copie chiffrée (voir [Chiffrement automatique](#chiffrement-automatique)). `false` : les packs partent tels quels. |
+| `encrypt_secret` | facultatif : un fichier de secret partagé par plusieurs serveurs, pour que chaque pack ait la même clé sur tous (voir [Plusieurs serveurs](#plusieurs-serveurs-un-secret-partagé)). |
 
 À savoir :
 
@@ -72,9 +80,98 @@ Le serveur ne déchiffre rien : il envoie le pack tel quel et donne la clé au j
 joueur, qui s'en sert pour le lire. Sans le fichier `.key`, ou avec une mauvaise clé, le
 jeu ne peut pas lire le pack et ses images n'apparaissent pas.
 
-### Chiffrer un pack
+### Chiffrement automatique
 
-Basalt sait chiffrer un pack. Trois façons, pour le même résultat :
+C'est le réglage par défaut : Basalt chiffre les packs à chaque démarrage, sans rien à
+faire. Un `resource_packs.yml` sans la ligne `encrypt_packs` est chiffré aussi. Pour
+envoyer les packs en clair, écrivez :
+
+```yaml
+encrypt_packs: false
+```
+
+> Mise à jour depuis une version où le chiffrement était désactivé par défaut : un
+> `resource_packs.yml` créé alors contient `encrypt_packs: false` en toutes lettres.
+> Remplacez-le par `true` pour chiffrer.
+
+Vous déposez et listez les packs **en clair**, comme d'habitude ; c'est vous qui les
+modifiez. Avant d'ouvrir le serveur, Basalt range une copie chiffrée de chacun, avec sa clé,
+dans `resource_packs/chiffres/`, et c'est elle qui part chez les joueurs :
+
+```
+resource_packs/
+  resource_packs.yml
+  monpack.mcpack               l'original, en clair : jamais modifié
+  chiffres/
+    monpack.mcpack             la copie chiffrée envoyée aux joueurs
+    monpack.mcpack.key         sa clé
+    monpack.mcpack.source      l'empreinte du pack dont la copie vient
+```
+
+À chaque démarrage, Basalt vérifie tout :
+
+- **Le pack n'a pas changé** depuis le dernier chiffrement : la copie est relue avec sa clé
+  et comparée, fichier par fichier, au pack en clair. Si elle est identique, elle est
+  reprise telle quelle (rien n'est rechiffré). Si elle est abîmée, effacée ou ne se relit
+  pas avec sa clé, elle est refaite.
+- **Le pack a changé** : il est rechiffré, **avec la même clé**, et la console le dit :
+
+  ```
+  Pack de ressources monpack.mcpack modifié depuis le dernier chiffrement : rechiffré
+  Pack de ressources monpack.mcpack chiffré (12 fichiers chiffrés) : resource_packs/chiffres/monpack.mcpack
+  ```
+
+- Chaque nouvelle copie est relue et comparée au pack avant d'être envoyée : un pack qui ne
+  se chiffre pas correctement est laissé de côté plutôt qu'envoyé en clair.
+
+À savoir :
+
+- **Montez la version** du pack (`version` dans son `manifest.json`) quand vous le
+  modifiez : le jeu garde les packs qu'il a téléchargés et ne reprend pas une version qu'il
+  a déjà. La console prévient si un pack a changé sans changer de version.
+- Si le pack a déjà été distribué en clair, montez aussi sa version en activant l'option,
+  pour que les joueurs reçoivent la version chiffrée.
+- Un pack qui a déjà sa clé à côté de lui (`monpack.mcpack.key`) est envoyé tel quel : il
+  est déjà chiffré. Un pack chiffré **sans** sa clé est refusé.
+- Le dossier `chiffres/` se recrée tout seul : l'effacer fait seulement rechiffrer les
+  packs (avec une nouvelle clé, sauf avec `encrypt_secret`) au démarrage suivant. Gardez
+  la clé pour vous : ne mettez ni `chiffres/` ni les fichiers `.key` dans un dépôt de code.
+- Le chiffrement prend un peu de temps au démarrage pour un gros pack, seulement quand il
+  a changé ; la vérification relit la copie à chaque démarrage.
+
+### Plusieurs serveurs : un secret partagé
+
+Sans réglage de plus, chaque serveur tire **sa propre clé** au hasard pour chaque pack.
+Derrière un [proxy](PROXY.md), ou quand les joueurs passent d'un serveur à l'autre, un
+même pack (même identifiant, même version) doit avoir **la même clé partout** : le jeu
+garde le pack qu'il a téléchargé sur le premier serveur et ne sait pas le lire avec une
+autre clé.
+
+Donnez à tous ces serveurs le même fichier de secret :
+
+```yaml
+encrypt_packs: true
+encrypt_secret: ../../secret-packs.key
+```
+
+- Le chemin part du dossier `resource_packs/` (ici, le dossier qui contient les dossiers
+  des serveurs), ou s'écrit en entier (`/srv/secret-packs.key`).
+- S'il n'existe pas, le premier serveur qui démarre le crée (32 caractères tirés au
+  hasard, lisible par son seul propriétaire) et la console le dit. Pour des serveurs sur
+  des machines différentes, copiez ce fichier sur chacune.
+- La clé de chaque pack est tirée du secret et de l'identifiant du pack (HMAC-SHA256) :
+  la même sur tous les serveurs qui ont ce secret, différente pour chaque pack, et
+  toujours la même d'un démarrage à l'autre, même si `chiffres/` est effacé.
+- Une copie chiffrée faite avant avec une autre clé est refaite avec la nouvelle ; la
+  console conseille alors de monter la version du pack.
+- Un secret illisible ou trop court (moins de 16 caractères) : aucun pack n'est envoyé,
+  plutôt que des clés qui ne correspondent pas d'un serveur à l'autre.
+- Gardez ce fichier secret, hors de tout dépôt de code : il donne la clé de tous vos
+  packs.
+
+### Chiffrer un pack à la main
+
+Basalt sait aussi chiffrer un pack sans l'option. Trois façons, pour le même résultat :
 
 | Où | Commande |
 |---|---|
@@ -222,6 +319,9 @@ dossier `RubisPack` dans `plugins/`, et redémarrez.
 ## Limites
 
 - 256 Mo par pack.
+- Les morceaux (128 Ko) partent au rythme du joueur : au plus 4 par tick, et seulement quand
+  moins d'1 Mo attend encore de partir vers lui. Un jeu lent (téléphone, connexion faible) qui
+  demande tout le pack d'un coup le reçoit donc peu à peu, au lieu d'être déconnecté.
 - Les packs sont lus au démarrage : un pack ajouté ou changé demande de redémarrer.
 - Les packs de comportement (scripts, entités) ne sont pas gérés : la logique se fait dans
   les plugins.

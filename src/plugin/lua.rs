@@ -400,7 +400,8 @@ pub enum Action {
     /// Modifie une donnée d'un joueur : (pseudo, donnée, valeur)
     PlayerSet(String, String, LVal),
     PlayerMessage(String, String),
-    PlayerTeleport(String, f32, f32, f32),
+    /// Joueur, position des yeux, et regard (lacet, tangage) s'il est donné
+    PlayerTeleport(String, f32, f32, f32, Option<(f32, f32)>),
     PlayerSave(String),
     /// Effet chez un joueur : (pseudo, genre, texte, nombres). Genres : `particle` (nom ; x, y,
     /// z), `sound` (nom ; volume, hauteur, puis x, y, z s'ils sont donnés), `title` (titre et
@@ -411,6 +412,8 @@ pub enum Action {
     PlayerGive(String, String, u16),
     /// joueur:setItemInHand : objet (vide : main vide), quantité
     PlayerHand(String, String, u8),
+    /// joueur:startCooldown : catégorie, durée en ticks
+    PlayerCooldown(String, String, i32),
     /// Pose des blocs : (x, y, z, état)
     SetBlocks(Vec<(i32, i32, i32, u32)>),
     /// Personnage non joueur (PNJ) : (plugin, ordre)
@@ -466,10 +469,16 @@ pub struct PlayerSnap {
     /// Joueurs qui lui sont cachés (pseudos en minuscules), et caché à tous
     pub hidden: Vec<String>,
     pub vanished: bool,
+    /// Immobilisé par un plugin (`joueur:setImmobile`)
+    pub immobile: bool,
+    /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
+    pub score_tag: String,
     /// En selle ou dans un bateau
     pub riding: bool,
-    /// En vol (créatif, spectateur), et les pieds sur un bloc
+    /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
     pub flying: bool,
+    /// Vol permis par un plugin en survie ou en aventure (`joueur:setAllowFlight`)
+    pub allow_flight: bool,
     pub on_ground: bool,
     /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
     pub parts_ok: bool,
@@ -1756,6 +1765,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "display" => text(&p.display_name),
         "world" => text(&p.world),
         "tag" => text(&p.name_tag),
+        "score_tag" => text(&p.score_tag),
         "health" => num(p.health as f64),
         "max_health" => num(p.max_health as f64),
         "food" => num(p.food as f64),
@@ -1779,10 +1789,12 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "hidden" => text(&p.hidden.join("\n")),
-        "riding" | "flying" | "on_ground" | "parts_ok" => {
+        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
+                "immobile" => p.immobile,
                 "flying" => p.flying,
+                "allow_flight" => p.allow_flight,
                 "on_ground" => p.on_ground,
                 _ => p.parts_ok,
             };
@@ -1829,6 +1841,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             _ => return bad_call(c, "joueur:setOp(true ou false)"),
         },
         k if k.starts_with("perm:") && k.len() > 5 && k.len() <= 69 => flag,
+        "allow_flight" => match flag {
+            LVal::Bool(_) => flag,
+            _ => return bad_call(c, "joueur:setAllowFlight(true ou false)"),
+        },
         "display" | "tag" | "effect" | "menu" | "world" => match arg_str(c, l, 3) {
             Some(s) => LVal::Str(s),
             None => return bad_call(c, "un texte est attendu"),
@@ -1841,6 +1857,11 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
                     "joueur:setGamemode(0 à 3) : 0 survie, 1 créatif, 2 aventure, 3 spectateur",
                 )
             }
+        },
+        // joueur:setProperty (propriété déclarée par server.playerProperties.define)
+        k if k.starts_with("prop:") && k.len() > 5 && k.len() <= 69 => match arg_num(c, l, 3) {
+            Some(v) => LVal::Num(v),
+            None => return bad_call(c, "joueur:setProperty(\"monplugin:nom\", nombre)"),
         },
         "health" | "max_health" | "food" | "xp_level" | "xp_progress" => match arg_num(c, l, 3) {
             Some(v) => LVal::Num(v),
@@ -1862,6 +1883,12 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             ("xp_progress", LVal::Num(v)) => p.xp_progress = *v as f32,
             ("gamemode", LVal::Num(v)) => p.gamemode = *v as i32,
             ("op", LVal::Bool(b)) => p.op = *b,
+            ("allow_flight", LVal::Bool(b)) => {
+                p.allow_flight = *b;
+                if !*b {
+                    p.flying = false;
+                }
+            }
             (k, v) if k.starts_with("perm:") => {
                 let node = &k[5..];
                 p.perms.retain(|(n, _)| n != node);
@@ -2001,11 +2028,24 @@ unsafe extern "C" fn l_block_state(l: L) -> c_int {
     } else {
         format!("minecraft:{}", name)
     };
+    // (un bloc créé par un plugin : son état d'après sa propriété, « nexus:banc[basalt:facing=2] »)
+    let custom = || {
+        let (bare, props) = full.split_once('[')?;
+        let def = crate::block::custom::find(bare)?;
+        let property = def.variants.property()?;
+        let (key, value) = props.trim_end_matches(']').split_once('=')?;
+        if key.trim() != property {
+            return None;
+        }
+        let variant: usize = value.trim().parse().ok()?;
+        (variant < def.variants.count()).then(|| def.state(variant))
+    };
     match c
         .info
         .blocks
         .as_ref()
         .and_then(|b| b.state_from_spec(&full))
+        .or_else(custom)
     {
         Some(s) => {
             (c.api.pushinteger)(l, s as i64);
@@ -2464,16 +2504,22 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
                 {
                     p.pos = (x as f32, eye, z as f32);
                 }
+                // Regard facultatif : lacet (0 sud, 90 ouest, 180 nord, -90 est) et tangage
+                let look = arg_num(c, l, 6).map(|yaw| {
+                    let pitch = arg_num(c, l, 7).unwrap_or(0.0).clamp(-90.0, 90.0);
+                    (yaw as f32, pitch as f32)
+                });
+                let look = look.filter(|(y, p)| y.is_finite() && p.is_finite());
                 c.actions
-                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32))
+                    .push(Action::PlayerTeleport(name, x as f32, eye, z as f32, look))
             }
-            _ => return bad_call(c, "joueur:teleport(x, y, z)"),
+            _ => return bad_call(c, "joueur:teleport(x, y, z[, lacet, tangage])"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
         "particle" | "sound" | "title" | "actionbar" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" => {
+        | "transfer" | "stopsound" | "immobile" | "scoretag" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()
@@ -2481,6 +2527,15 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
                 // (une particule porte aussi ses variables Molang)
                 .take(if verb == "particle" { 4096 } else { 1024 })
                 .collect();
+            // (lu tout de suite par joueur:getScoreTag dans le même appel)
+            if verb == "scoretag" {
+                if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
+                    .iter_mut()
+                    .find(|p| p.name == name)
+                {
+                    p.score_tag = crate::entity::clean_tag(&text, crate::entity::NAME_TAG_MAX);
+                }
+            }
             let numbers: Vec<f64> = (4..=8)
                 .map_while(|i| arg_num(c, l, i))
                 .filter(|n| n.is_finite())
@@ -2499,6 +2554,13 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             let count = arg_num(c, l, 4).unwrap_or(1.0).clamp(0.0, 64.0) as u8;
             c.actions.push(Action::PlayerHand(name, item, count))
         }
+        "cooldown" => match arg_str(c, l, 3) {
+            Some(category) if !category.is_empty() && category.len() <= 64 => {
+                let ticks = arg_num(c, l, 4).unwrap_or(0.0).clamp(0.0, 72_000.0) as i32;
+                c.actions.push(Action::PlayerCooldown(name, category, ticks))
+            }
+            _ => return bad_call(c, "joueur:startCooldown(catégorie, secondes)"),
+        },
         _ => {}
     }
     0

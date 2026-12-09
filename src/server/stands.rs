@@ -483,7 +483,8 @@ impl Server {
         {
             self.drop_stack(at, (0.0, 0.2, 0.0), stack, 10);
         }
-        if drop {
+        // (règle doEntityDrops : l'objet lui-même)
+        if drop && self.rule_on("doEntityDrops") {
             if let Some(item) = self.item_id("armor_stand") {
                 self.drop_stack(
                     at,
@@ -594,7 +595,8 @@ impl Server {
         };
         self.fixtures_dirty = true;
         self.forget_actor(id);
-        if drop {
+        // (règle doEntityDrops : l'objet lui-même)
+        if drop && self.rule_on("doEntityDrops") {
             if let Some(item) = self.item_id("painting") {
                 let c = painting_center(&p);
                 self.drop_stack(

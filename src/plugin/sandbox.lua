@@ -497,6 +497,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
+  cooldown = "string", cooldownTime = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"
@@ -543,6 +544,17 @@ function Player:getDisplayName() return pget(self.name, "display") or self.name 
 function Player:setDisplayName(text) pset(self.name, "display", tostring(text)) end
 function Player:getNameTag() return pget(self.name, "tag") or self.name end
 function Player:setNameTag(text) pset(self.name, "tag", tostring(text)) end
+-- Propriété déclarée par server.playerProperties.define : le jeu la donne aux packs de
+-- ressources (query.property), pour dessiner ce joueur autrement. Entier, ramené dans ses bornes.
+function Player:setProperty(name, value)
+  if type(name) ~= "string" or type(value) ~= "number" then
+    error('joueur:setProperty("monplugin:nom", 2)', 2)
+  end
+  pset(self.name, "prop:" .. name:lower(), value)
+end
+-- Ligne sous le pseudo, vue par les autres (score, grade…) ; "" la retire
+function Player:getScoreTag() return pget(self.name, "score_tag") or "" end
+function Player:setScoreTag(text) pdo(self.name, "scoretag", tostring(text)) end
 function Player:getHealth() return pget(self.name, "health") end
 -- Effets : speed, slowness, haste, strength, regeneration, poison, night_vision…
 function Player:addEffect(effect, seconds, level)
@@ -572,7 +584,8 @@ function Player:getXpProgress() return pget(self.name, "xp_progress") end
 function Player:setXpProgress(value) pset(self.name, "xp_progress", value) end
 -- Position des pieds ; `teleport` attend elle aussi les pieds.
 function Player:getPosition() return pget(self.name, "pos") end
-function Player:teleport(x, y, z) pdo(self.name, "teleport", x, y, z) end
+-- joueur:teleport(x, y, z) ; avec lacet et tangage, il regarde aussi dans cette direction
+function Player:teleport(x, y, z, yaw, pitch) pdo(self.name, "teleport", x, y, z, yaw, pitch) end
 -- Donne un élan au joueur (blocs par tick, comme le jeu ; vers le haut : y > 0) : tremplins,
 -- boules de feu de BedWars, recul sur mesure
 function Player:setMotion(x, y, z)
@@ -622,6 +635,16 @@ end
 -- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
 -- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
 function Player:give(item, count, options) pdo(self.name, "give", labelled(tostring(item), options, "joueur:give(objet, quantité, options)"), count or 1) end
+-- Lance la recharge d'une catégorie d'objets chez ce joueur : le voile qui se retire sur
+-- l'icône, comme pour une perle de l'Ender (objets créés avec { cooldown = "categorie" }, ou
+-- catégories du jeu : "ender_pearl", "goat_horn", "wind_charge"…). Affichage seulement :
+-- c'est au plugin de refuser l'usage pendant la recharge.
+function Player:startCooldown(category, seconds)
+  if type(category) ~= "string" or not category:match("^[%l%d_]+$") then
+    error("joueur:startCooldown(catégorie, secondes) : la catégorie est un nom en minuscules, par exemple \"monserveur_dash\"", 2)
+  end
+  pdo(self.name, "cooldown", category, math.max(0, math.floor((tonumber(seconds) or 0) * 20 + 0.5)))
+end
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
@@ -697,6 +720,11 @@ function Player:playSound(name, volume, pitch, x, y, z)
   else
     pdo(self.name, "sound", name, volume, pitch)
   end
+end
+-- Coupe un son chez ce joueur : joueur:stopSound("record.cat") ; sans nom, tous ses sons et sa musique
+function Player:stopSound(name)
+  if name ~= nil and type(name) ~= "string" then error("joueur:stopSound(nom)", 2) end
+  pdo(self.name, "stopsound", name or "")
 end
 -- Titre au milieu de l'écran : joueur:sendTitle("Bienvenue", "sur le serveur"), et au besoin les
 -- durées en secondes : { fadeIn = 0.5, stay = 3.5, fadeOut = 1 }
@@ -812,6 +840,10 @@ end
 -- Caché à tous les autres joueurs (il voit toujours les autres)
 function Player:setVanished(on) pdo(self.name, "vanish", on and "true" or "false") end
 function Player:isVanished() return pget(self.name, "vanished") == true end
+-- Immobilisé : son jeu ne le laisse plus avancer ni sauter (il tourne encore la tête), sans
+-- icône ni effet visible. joueur:setImmobile(false) le libère.
+function Player:setImmobile(on) pdo(self.name, "immobile", on and "true" or "false") end
+function Player:isImmobile() return pget(self.name, "immobile") == true end
 -- Adresse IP de sa connexion
 function Player:getAddress() return pget(self.name, "address") or "" end
 Player.getIp = Player.getAddress
@@ -819,6 +851,14 @@ Player.getIp = Player.getAddress
 function Player:isRiding() return pget(self.name, "riding") == true end
 -- En vol (créatif ou spectateur), et les pieds sur un bloc
 function Player:isFlying() return pget(self.name, "flying") == true end
+-- Vol permis en survie ou en aventure (lobby, VIP) : joueur:setAllowFlight(true). Le joueur
+-- s'envole d'un double saut, sans dégâts de chute en vol. setAllowFlight(false) le fait
+-- redescendre.
+function Player:setAllowFlight(allow)
+  if type(allow) ~= "boolean" then error("joueur:setAllowFlight(true ou false)", 2) end
+  pset(self.name, "allow_flight", allow)
+end
+function Player:getAllowFlight() return pget(self.name, "allow_flight") == true end
 function Player:isOnGround() return pget(self.name, "on_ground") == true end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
@@ -1444,86 +1484,343 @@ end
 --   local config = server.getConfig({ message = "Bienvenue !", kit = true, diamants = 3 })
 -- Il vit dans plugin_data/<nom>/config.yml. Au premier lancement, le resources/config.yml
 -- du plugin y est copié (avec ses commentaires) ; les valeurs par défaut données ici
--- complètent ce qui manque. Forme reconnue : « clé: valeur » (texte, nombre, true/false, [liste]).
-local function yaml_value(raw)
-  raw = raw:gsub("%s+#.*$", ""):match("^%s*(.-)%s*$")
-  if raw == "true" or raw == "yes" or raw == "on" then return true end
-  if raw == "false" or raw == "no" or raw == "off" then return false end
-  if raw:match("^%-?%d+%.?%d*$") then return tonumber(raw) end
-  local quoted = raw:match('^"(.*)"$') or raw:match("^'(.*)'$")
-  if quoted then return (quoted:gsub('\\"', '"')) end
-  local list = raw:match("^%[(.*)%]$")
-  if list then
-    local out = {}
-    for item in list:gmatch("[^,]+") do
-      if item:match("%S") then out[#out + 1] = yaml_value(item) end
+-- complètent ce qui manque. Formes reconnues : « clé: valeur » (texte, nombre, true/false,
+-- null), sections en retrait, listes « - élément » (éléments simples ou sections), listes
+-- [a, b] et tables {clé: valeur} sur une ligne, imbriquées, textes entre guillemets.
+
+-- (dans un bloc : le préambule est près de la limite de 200 variables locales de Lua)
+do
+-- Coupe le commentaire d'une ligne (« # » en début ou après un blanc, hors guillemets).
+local function yaml_uncomment(line)
+  local quote, i, n = nil, 1, #line
+  while i <= n do
+    local c = s_sub(line, i, i)
+    if quote then
+      if c == "\\" and quote == '"' then i = i + 1
+      elseif c == quote then
+        if quote == "'" and s_sub(line, i + 1, i + 1) == "'" then i = i + 1 else quote = nil end
+      end
+    elseif c == '"' or c == "'" then quote = c
+    elseif c == "#" and (i == 1 or s_find(s_sub(line, i - 1, i - 1), "%s")) then
+      return s_sub(line, 1, i - 1)
     end
-    return out
+    i = i + 1
+  end
+  return line
+end
+
+local yaml_escapes = { n = "\n", t = "\t", r = "\r", ['"'] = '"', ["\\"] = "\\", ["/"] = "/", ["0"] = "\0" }
+local function yaml_unquote(raw)
+  local q = s_sub(raw, 1, 1)
+  if #raw >= 2 and q == '"' and s_sub(raw, -1) == '"' then
+    return (s_gsub(s_sub(raw, 2, -2), "\\(.)", function(c) return yaml_escapes[c] or c end))
+  elseif #raw >= 2 and q == "'" and s_sub(raw, -1) == "'" then
+    return (s_gsub(s_sub(raw, 2, -2), "''", "'"))
+  end
+end
+
+-- Une valeur simple : booléen, nombre, null, texte (entre guillemets ou non).
+local function yaml_scalar(raw)
+  raw = s_match(raw, "^%s*(.-)%s*$")
+  local quoted = yaml_unquote(raw)
+  if quoted then return quoted end
+  local low = s_lower(raw)
+  if low == "true" or low == "yes" or low == "on" then return true end
+  if low == "false" or low == "no" or low == "off" then return false end
+  if raw == "" or raw == "~" or low == "null" then return nil end
+  if s_match(raw, "^[%-+]?%d+%.?%d*$") or s_match(raw, "^[%-+]?%d*%.%d+$") or s_match(raw, "^[%-+]?%d+%.?%d*[eE][%-+]?%d+$") then
+    return tonumber(raw)
   end
   return raw
 end
 
--- Valeur -> texte YAML, pour écrire config.yml.
-local function yaml_text(v)
+-- Liste [a, b] et table {clé: valeur} écrites sur une ligne, imbriquées.
+local function yaml_flow(text, at)
+  local function skip(i) return (s_find(text, "[^%s]", i)) or #text + 1 end
+  local value
+  local function item(i, stop)
+    i = skip(i)
+    local c = s_sub(text, i, i)
+    if c == "[" or c == "{" then return value(i) end
+    if c == '"' or c == "'" then
+      local j = i + 1
+      while j <= #text do
+        local d = s_sub(text, j, j)
+        if d == "\\" and c == '"' then j = j + 1
+        elseif d == c then
+          if c == "'" and s_sub(text, j + 1, j + 1) == "'" then j = j + 1 else break end
+        end
+        j = j + 1
+      end
+      return yaml_unquote(s_sub(text, i, j)), j + 1
+    end
+    local j = s_find(text, stop, i) or #text + 1
+    return yaml_scalar(s_sub(text, i, j - 1)), j
+  end
+  value = function(i)
+    i = skip(i)
+    local open = s_sub(text, i, i)
+    local out = {}
+    i = skip(i + 1)
+    if open == "[" then
+      while i <= #text and s_sub(text, i, i) ~= "]" do
+        local v
+        v, i = item(i, "[,%]]")
+        if v ~= nil then out[#out + 1] = v end
+        i = skip(i)
+        if s_sub(text, i, i) == "," then i = skip(i + 1) end
+      end
+    else
+      while i <= #text and s_sub(text, i, i) ~= "}" do
+        local key
+        key, i = item(i, "[:,}]")
+        i = skip(i)
+        local v
+        if s_sub(text, i, i) == ":" then v, i = item(i + 1, "[,}]") end
+        if key ~= nil then out[tostring(key)] = v end
+        i = skip(i)
+        if s_sub(text, i, i) == "," then i = skip(i + 1) end
+      end
+    end
+    return out, i + 1
+  end
+  return (value(at or 1))
+end
+
+local function yaml_inline(raw)
+  raw = s_match(raw, "^%s*(.-)%s*$")
+  local c = s_sub(raw, 1, 1)
+  if c == "[" or c == "{" then return yaml_flow(raw) end
+  return yaml_scalar(raw)
+end
+
+-- « clé: reste » : la clé (entre guillemets ou non) et le reste, ou nil si ce n'en est pas une.
+local function yaml_key(content)
+  local q = s_sub(content, 1, 1)
+  if q == '"' or q == "'" then
+    local close = s_find(content, q .. "%s*:%f[%s%z]", 2)
+    if close then
+      local key = yaml_unquote(s_sub(content, 1, close))
+      local rest = s_match(content, "^%s*:(.*)$", close + 1)
+      return key, rest
+    end
+    return nil
+  end
+  if q == "[" or q == "{" or q == "-" and s_find(content, "^%-%s") then return nil end
+  local key, rest = s_match(content, "^(.-)%s*:%s+(.*)$")
+  if not key then key = s_match(content, "^(.-)%s*:$") rest = "" end
+  if key and key ~= "" then return key, rest end
+end
+
+-- Valeur -> texte YAML, pour écrire config.yml : une valeur simple ou une liste de valeurs
+-- simples tiennent sur la ligne de la clé ; une section ou une liste de sections s'écrit en
+-- lignes en retrait, que yaml_parse relit à l'identique.
+local function yaml_is_list(t)
+  local n = #t
+  for k in pairs(t) do
+    if m_type(k) ~= "integer" or k < 1 or k > n then return false end
+  end
+  return true
+end
+-- Lit le texte YAML (le sous-ensemble courant des config.yml) : rend une table.
+local function yaml_parse(text)
+  local lines = {}
+  for line in s_gmatch(text, "[^\r\n]+") do
+    local stripped = yaml_uncomment(line)
+    if s_find(stripped, "%S") and not s_find(stripped, "^%-%-%-") and not s_find(stripped, "^%.%.%.") then
+      local indent, content = s_match(stripped, "^(%s*)(.-)%s*$")
+      lines[#lines + 1] = { #indent, content }
+    end
+  end
+  -- Une liste ou une table sur une ligne peut continuer sur les lignes suivantes
+  local function balance(s)
+    local depth, quote = 0, nil
+    for i = 1, #s do
+      local c = s_sub(s, i, i)
+      if quote then if c == quote then quote = nil end
+      elseif c == '"' or c == "'" then quote = c
+      elseif c == "[" or c == "{" then depth = depth + 1
+      elseif c == "]" or c == "}" then depth = depth - 1 end
+    end
+    return depth
+  end
+  local function inline(raw, i)
+    local c = s_sub(raw, 1, 1)
+    if (c == "[" or c == "{") and balance(raw) > 0 then
+      while lines[i + 1] and balance(raw) > 0 do
+        i = i + 1
+        raw = raw .. " " .. lines[i][2]
+      end
+    end
+    return yaml_inline(raw), i
+  end
+
+  local block
+  -- Ce qui suit « clé: » ou « - » sans valeur : un bloc plus en retrait (ou une liste « - »
+  -- au même retrait que la clé, comme l'écrivent beaucoup d'outils).
+  local function child(i, indent, allow_same)
+    local nxt = lines[i + 1]
+    if nxt and (nxt[1] > indent or allow_same and nxt[1] == indent and s_find(nxt[2], "^%-%f[%s%z]")) then
+      return block(i + 1, nxt[1])
+    end
+    return nil, i + 1
+  end
+  block = function(i, indent)
+    local first = lines[i][2]
+    if s_find(first, "^%-%f[%s%z]") then
+      local out = {}
+      while lines[i] and lines[i][1] == indent and s_find(lines[i][2], "^%-%f[%s%z]") do
+        local content = lines[i][2]
+        local rest = s_match(content, "^%-%s*(.*)$")
+        local v
+        if rest == "" then
+          v, i = child(i, indent, false)
+        elseif yaml_key(rest) then
+          -- « - clé: valeur » : une section dont la première clé est sur la ligne du tiret
+          local at = indent + (#content - #rest)
+          lines[i] = { at, rest }
+          v, i = block(i, at)
+        elseif s_find(rest, "^%-%f[%s%z]") then
+          local at = indent + (#content - #rest)
+          lines[i] = { at, rest }
+          v, i = block(i, at)
+        else
+          v, i = inline(rest, i)
+          i = i + 1
+        end
+        if v ~= nil then out[#out + 1] = v end
+      end
+      return out, i
+    end
+    local out = {}
+    while lines[i] and lines[i][1] == indent and not s_find(lines[i][2], "^%-%f[%s%z]") do
+      local key, rest = yaml_key(lines[i][2])
+      if not key then
+        i = i + 1 -- ligne illisible : ignorée
+      elseif rest == "" then
+        out[key], i = child(i, indent, true)
+      else
+        out[key], i = inline(rest, i)
+        i = i + 1
+      end
+      -- Lignes plus en retrait sous une valeur simple : ignorées
+      while lines[i] and lines[i][1] > indent do i = i + 1 end
+    end
+    return out, i
+  end
+
+  -- Le haut du fichier ; un bloc décalé (retrait de travers) est lu et fusionné aussi
+  local out, i = {}, 1
+  while lines[i] do
+    local part
+    part, i = block(i, lines[i][1])
+    if type(part) == "table" and not (#part > 0 and yaml_is_list(part)) then
+      for k, v in pairs(part) do out[k] = v end
+    end
+  end
+  return out
+end
+
+local function yaml_simple(v)
   local t = type(v)
   if t == "boolean" or t == "number" then return tostring(v) end
-  if t == "table" then
-    local parts = {}
-    for i, x in ipairs(v) do parts[i] = yaml_text(x) end
-    return "[" .. table.concat(parts, ", ") .. "]"
+  return '"' .. s_gsub(s_gsub(s_gsub(tostring(v), "\\", "\\\\"), '"', '\\"'), "\n", "\\n") .. '"'
+end
+local function yaml_keyname(k)
+  k = tostring(k)
+  if s_find(k, "^[%w_][%w_%-%.]*$") then return k end
+  return yaml_simple(k)
+end
+local function yaml_sorted(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  return keys
+end
+local function yaml_flat(t)
+  for _, v in pairs(t) do if type(v) == "table" then return false end end
+  return true
+end
+local yaml_lines
+-- Lignes de `v` en retrait `pad`, sous une clé (rend nil si `v` tient sur la ligne de la clé)
+yaml_lines = function(v, pad, out)
+  if yaml_is_list(v) then
+    for _, x in ipairs(v) do
+      if type(x) ~= "table" then
+        out[#out + 1] = pad .. "- " .. yaml_simple(x)
+      elseif next(x) == nil then
+        out[#out + 1] = pad .. "- []"
+      elseif yaml_is_list(x) and yaml_flat(x) then
+        local parts = {}
+        for i, y in ipairs(x) do parts[i] = yaml_simple(y) end
+        out[#out + 1] = pad .. "- [" .. table.concat(parts, ", ") .. "]"
+      else
+        local inner = {}
+        yaml_lines(x, pad .. "  ", inner)
+        -- la première ligne de la section va sur la ligne du tiret
+        inner[1] = pad .. "- " .. s_sub(inner[1], #pad + 3)
+        for _, l in ipairs(inner) do out[#out + 1] = l end
+      end
+    end
+  else
+    for _, k in ipairs(yaml_sorted(v)) do
+      local x = v[k]
+      local head = pad .. yaml_keyname(k) .. ":"
+      if type(x) ~= "table" then
+        out[#out + 1] = head .. " " .. yaml_simple(x)
+      elseif next(x) == nil then
+        out[#out + 1] = head .. " []"
+      elseif yaml_is_list(x) and yaml_flat(x) then
+        local parts = {}
+        for i, y in ipairs(x) do parts[i] = yaml_simple(y) end
+        out[#out + 1] = head .. " [" .. table.concat(parts, ", ") .. "]"
+      else
+        out[#out + 1] = head
+        yaml_lines(x, pad .. "  ", out)
+      end
+    end
   end
-  return '"' .. tostring(v):gsub('"', '\\"') .. '"'
+  return out
+end
+
+-- Complète `values` avec ce qui manque dans `defaults`, sections comprises
+local function yaml_fill(values, defaults)
+  for k, v in pairs(defaults) do
+    if values[k] == nil then
+      values[k] = v
+    elseif type(values[k]) == "table" and type(v) == "table" and not yaml_is_list(v) then
+      yaml_fill(values[k], v)
+    end
+  end
 end
 
 -- Lit config.yml et complète le fichier avec les réglages qui y manquent.
 function server.getConfig(defaults)
   defaults = defaults or {}
   if type(defaults) ~= "table" then error("server.getConfig(valeurs par défaut) : une table est attendue", 2) end
-  local values, order = {}, {}
   server.saveDefaultConfig()
   local text = server.read("config.yml")
+  local values = {}
   if text then
-    -- Les lignes « clé: valeur » ; une clé sans valeur suivie de lignes en retrait ouvre une
-    -- section, rendue comme une table (prix: puis « pain: 3 » en retrait → values.prix.pain)
-    local lines = {}
-    for line in text:gmatch("[^\r\n]+") do
-      local indent, key, raw = line:match("^(%s*)([%w_%-%.]+)%s*:%s*(.-)%s*$")
-      if key and not line:match("^%s*#") then lines[#lines + 1] = { #indent, key, raw } end
-    end
-    local stack = { { -1, values } }
-    for i, line in ipairs(lines) do
-      local indent, key, raw = line[1], line[2], line[3]
-      while #stack > 1 and stack[#stack][1] >= indent do stack[#stack] = nil end
-      local parent = stack[#stack][2]
-      local next_line = lines[i + 1]
-      if raw == "" and next_line and next_line[1] > indent then
-        local section = {}
-        parent[key] = section
-        stack[#stack + 1] = { indent, section }
-      elseif #stack == 1 or indent > stack[#stack][1] then
-        parent[key] = yaml_value(raw)
-      end
-      if parent == values then order[#order + 1] = key end
-    end
+    local ok, parsed = pcall(yaml_parse, text)
+    if ok then values = parsed else server.warn("config.yml est mal écrit (" .. tostring(parsed) .. ") : valeurs par défaut utilisées") end
   end
   -- Réglages manquants : ajoutés au fichier avec leur valeur par défaut
   local missing = {}
   for key, value in pairs(defaults) do
-    if values[key] == nil then
-      values[key] = value
-      missing[#missing + 1] = key
-    end
+    if values[key] == nil then missing[key] = value end
   end
-  if #missing > 0 then
-    table.sort(missing)
+  yaml_fill(values, defaults)
+  if next(missing) then
     local add = {}
     if not text then add[1] = "# Réglages du plugin : modifiez les valeurs, puis tapez « reload » dans la console." end
-    for _, key in ipairs(missing) do add[#add + 1] = key .. ": " .. yaml_text(defaults[key]) end
+    yaml_lines(missing, "", add)
     local body = table.concat(add, "\n") .. "\n"
-    if text and text ~= "" and text:sub(-1) ~= "\n" then body = "\n" .. body end
+    if text and text ~= "" and s_sub(text, -1) ~= "\n" then body = "\n" .. body end
     server.append("config.yml", body)
   end
   return values
+end
 end
 
 -- Distance de Levenshtein, pour proposer l'événement au nom le plus proche.
@@ -1603,8 +1900,8 @@ local function slot_of(self, slot, usage)
   return slot
 end
 
--- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" } },
--- montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
+-- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" },
+-- enchants = { sharpness = 2 } }, montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
 -- l'éditeur de menus (voir docs/FORMULAIRES.md, inventaires).
 function Inventory:setItem(slot, item, count, options)
   slot_of(self, slot, "inventaire:setItem(case, objet, quantité)")
@@ -1616,12 +1913,26 @@ function Inventory:setItem(slot, item, count, options)
   end
   local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
   local sheet = slot .. "\t" .. (item or "") .. "\t" .. tostring(item and (count or 1) or 0)
-  if options and (options.name ~= nil or options.lore ~= nil) then
+  if options and (options.name ~= nil or options.lore ~= nil or options.enchants ~= nil) then
     local lore = {}
     for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
       lore[#lore + 1] = clean(line)
     end
     sheet = sheet .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+    -- Enchantements : { sharpness = 3, unbreaking = 1 } (noms du jeu, niveau de 1 à 31)
+    if options.enchants ~= nil then
+      if type(options.enchants) ~= "table" then
+        error("inventaire:setItem(case, objet, quantité, options) : enchants est une table, par exemple { sharpness = 3 }", 2)
+      end
+      local enchants = {}
+      for name, level in pairs(options.enchants) do
+        if type(name) == "string" and name:match("^[%l_]+$") then
+          enchants[#enchants + 1] = name .. "=" .. math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+        end
+      end
+      table.sort(enchants)
+      sheet = sheet .. "\t" .. table.concat(enchants, ",")
+    end
   end
   modify("menu", self.id, "set", sheet)
   return self
@@ -1632,10 +1943,25 @@ function Inventory:onClick(fn) self.click = fn return self end
 function Inventory:onClose(fn) self.close = fn return self end
 function Inventory:getTitle() return self.title end
 function Inventory:getSize() return self.size end
-function Inventory:open(player)
+-- `bloc` (facultatif) : le coffre dont le couvercle s'ouvre pendant que l'écran est ouvert
+-- (un bloc, ou { x, y, z }) ; `false` : aucun. Sans lui, le coffre que le joueur vient de
+-- cliquer s'anime.
+function Inventory:open(player, block)
   local name = type(player) == "table" and player.name or player
   if type(name) ~= "string" then error("inventaire:open(joueur) : joueur attendu", 2) end
-  pset(name, "menu", self.id)
+  local at = ""
+  if block == false then
+    at = "\tnone"
+  elseif block ~= nil then
+    local x = type(block) == "table" and (block.x or block[1])
+    local y = type(block) == "table" and (block.y or block[2])
+    local z = type(block) == "table" and (block.z or block[3])
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+      error("inventaire:open(joueur, bloc) : le bloc est un bloc ou { x, y, z }", 2)
+    end
+    at = "\t" .. math.floor(x) .. "\t" .. math.floor(y) .. "\t" .. math.floor(z)
+  end
+  pset(name, "menu", self.id .. at)
 end
 -- L'inventaire ne servira plus : il se ferme chez ceux qui le regardent et est oublié.
 function Inventory:destroy()
@@ -1703,6 +2029,7 @@ local EVENTS = {
   CreatureSpawnEvent = { cancellable = true, fields = { { "entity", "creature" } } },
   CreatureDamageEvent = { cancellable = true, fields = { { "entity", "creature" }, { "damage", "number", true }, { "cause", "string" }, { "damager", "player" } } },
   CreatureDeathEvent = { fields = { { "entity", "creature" }, { "killer", "player" } } },
+  CreatureInteractEvent = { cancellable = true, fields = { { "entity", "creature" }, { "player", "player" }, { "item", "item" } } },
   ProjectileHitEvent = { cancellable = true, fields = { { "projectile", "string" }, { "x", "number" }, { "y", "number" }, { "z", "number" }, { "target", "string" }, { "player", "player" }, { "entity", "creature" } } },
   ExplosionEvent = { cancellable = true, fields = { { "x", "number" }, { "y", "number" }, { "z", "number" }, { "power", "number", true }, { "world", "string" } } },
   -- Émis par le serveur sous une forme plus simple, mis en forme ici (voir BRIDGED)
@@ -1829,9 +2156,11 @@ function World:setBlocks(list) use_world(self.name) raw_setblocks(list) end
 -- Nom du monde, et joueurs qui s'y trouvent
 function World:getName() return self.name ~= "" and self.name or server.worlds.default() end
 function World:getPlayers()
-  local list, name = {}, self:getName():lower()
+  local list, name = {}, tostring(self:getName() or ""):lower()
   for _, p in ipairs(server.getOnlinePlayers()) do
-    if p:getWorld():lower() == name then list[#list + 1] = p end
+    -- (un joueur qui se connecte n'a pas encore de monde : il n'est dans aucun)
+    local world = p:getWorld()
+    if type(world) == "string" and world:lower() == name then list[#list + 1] = p end
   end
   return list
 end
@@ -1940,9 +2269,40 @@ function Creature:setHealth(value)
   modify("mob-act", string.format("%d", self.id), "health", tostring(value))
 end
 -- Déplace la créature : creature:teleport(x, y, z)
-function Creature:teleport(x, y, z)
-  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("creature:teleport(x, y, z)", 2) end
-  modify("mob-act", string.format("%d", self.id), "teleport", string.format("%.3f\t%.3f\t%.3f", x, y, z))
+-- creature:teleport(x, y, z, direction) : la direction (lacet en degrés, 0 = sud, 90 = ouest,
+-- 180 = nord, 270 = est) est facultative.
+function Creature:teleport(x, y, z, yaw)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or (yaw ~= nil and type(yaw) ~= "number") then
+    error("creature:teleport(x, y, z [, direction])", 2)
+  end
+  local value = string.format("%.3f\t%.3f\t%.3f", x, y, z)
+  if yaw ~= nil then value = value .. string.format("\t%.2f", yaw) end
+  modify("mob-act", string.format("%d", self.id), "teleport", value)
+end
+-- Orientation : creature:setYaw(degrés) la tourne (0 = sud, 90 = ouest, 180 = nord, 270 = est,
+-- comme le yaw des joueurs). Utile pour une créature immobile (setStatic) : décor, coffre, PNJ.
+function Creature:setYaw(yaw)
+  if type(yaw) ~= "number" then error("creature:setYaw(degrés)", 2) end
+  modify("mob-act", string.format("%d", self.id), "yaw", string.format("%.3f", yaw))
+end
+-- Animation : creature:playAnimation("animation.monserveur.gardien.frappe") fait jouer par le jeu de
+-- ceux qui la voient une animation de son pack de ressources (créature à apparence propre,
+-- ownModel, ou créature du jeu). Options :
+--   nextState  état du contrôleur d'animation où aller ensuite (par défaut : rien)
+--   stopWhen   expression molang qui arrête l'animation (par défaut : à sa fin)
+--   controller contrôleur qui la joue (par défaut : celui que le jeu réserve à ces animations)
+--   blendOut   fondu de sortie, en secondes (0 par défaut)
+-- Rien n'est enregistré : un joueur qui arrive ensuite ne voit pas l'animation en cours.
+function Creature:playAnimation(animation, options)
+  if type(animation) ~= "string" or animation == "" or (options ~= nil and type(options) ~= "table") then
+    error("creature:playAnimation(animation, { nextState, stopWhen, controller, blendOut })", 2)
+  end
+  options = options or {}
+  local function txt(v) return (tostring(v or ""):gsub("[%c]", " ")) end
+  modify("mob-act", string.format("%d", self.id), "animate", table.concat({
+    txt(animation), txt(options.nextState), txt(options.stopWhen), txt(options.controller),
+    string.format("%.3f", tonumber(options.blendOut) or 0),
+  }, "\t"))
 end
 -- Familier : la créature suit ce joueur (creature:follow(joueur)) et réapparaît près de lui si
 -- elle est distancée ; sans joueur, elle reprend sa vie. Enregistré avec la créature.
@@ -1982,6 +2342,26 @@ function Creature:rideOn(player, seat)
   end
   modify("mob-act", string.format("%d", self.id), "perch", value)
 end
+-- Créature immobile : creature:setStatic(true) lui retire IA, gravité et recul (PNJ, coffre,
+-- décor) ; elle ne bouge plus que par teleport. creature:setStatic(false) lui rend sa vie.
+function Creature:setStatic(fixed)
+  modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
+end
+function Creature:isStatic() return self.static == true end
+-- Créature invisible : creature:setInvisible(true). Avec setStatic(true) et setRider(joueur),
+-- elle fait un siège (le joueur s'assoit, rien ne se voit sous lui).
+function Creature:setInvisible(hidden)
+  modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
+end
+function Creature:isInvisible() return self.invisible == true end
+-- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
+-- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
+-- CreatureInteractEvent. creature:setInteractText("") le retire.
+function Creature:setInteractText(text)
+  if type(text) ~= "string" then error("creature:setInteractText(texte)", 2) end
+  modify("mob-act", string.format("%d", self.id), "interact", (text:gsub("[%c]", " ")))
+end
+function Creature:getInteractText() return self.interact or "" end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
   modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r\n]", " ")))

@@ -8,6 +8,7 @@ pub mod console;
 pub mod crash;
 pub mod deflate;
 pub mod difficulty;
+pub mod gamerules;
 pub mod image;
 pub mod inflate;
 pub mod json;

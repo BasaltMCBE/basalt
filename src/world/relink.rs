@@ -1,15 +1,19 @@
-//! Liaisons des barrières, murets, vitres et barreaux d'un monde venu du jeu.
+//! Liaisons des barrières, murets, vitres et barreaux des chunks générés ou lus.
 //!
-//! Le jeu range ces liaisons dans l'état du bloc. Un monde enregistré par une version qui ne
-//! le faisait pas encore (ou converti par un outil) arrive avec des murets et des barrières
-//! tous détachés : poteaux isolés, vitres en croix. À la lecture d'un chunk, ceux qui n'ont
-//! aucune liaison sont reliés d'après leurs voisins. Un bloc déjà relié n'est pas touché :
-//! ce que le jeu a enregistré fait foi.
+//! Le jeu range ces liaisons dans l'état du bloc. Le générateur pose ces blocs dans leur état
+//! par défaut (villages, puits de mine, forteresses…), et un monde enregistré par une version
+//! qui ne le faisait pas encore (ou converti par un outil) arrive de même : poteaux isolés,
+//! vitres en croix. Comme le jeu quand il génère, ceux qui n'ont aucune liaison sont reliés
+//! d'après leurs voisins à la fabrication du chunk. Un bloc déjà relié n'est pas touché : ce
+//! que le jeu a enregistré fait foi. Dans un chunk de Basalt, toutes les liaisons sont revues
+//! et les escaliers droits prennent leurs coins (depuis la 1.26, le coin fait partie de
+//! l'état du bloc).
+
+use std::sync::Arc;
 
 use super::generator::Column;
-use super::mojang::Stored;
 use super::{MAX_Y, MIN_Y};
-use crate::block::placement::{link_of, linked_state, Link};
+use crate::block::placement::{link_of, linked_state, settled_stair, stair_of, Link};
 use crate::data::{GameData, Prop};
 
 /// Le bloc n'a aucune liaison enregistrée.
@@ -20,14 +24,20 @@ fn unlinked(data: &GameData, state: u32, link: Link) -> bool {
     })
 }
 
-/// Relie les blocs sans liaison de `column`. `neighbor(dx, dz)` lit le chunk voisin dans la
-/// base (appelé une fois par côté au plus, et seulement si un bloc du bord en a besoin).
-/// Rend le nombre de blocs changés.
+/// Escalier droit (sans coin), à revoir d'après ses voisins.
+fn straight_stair(data: &GameData, state: u32) -> bool {
+    matches!(stair_of(data, state), Some((_, _, corner)) if corner == "none")
+}
+
+/// Relie les blocs sans liaison de `column`. Avec `ours` (chunk généré ou enregistré par
+/// Basalt), revoit toutes les liaisons et donne aussi leurs coins aux escaliers droits. `neighbor(dx, dz)` donne le chunk voisin (appelé une fois par côté au
+/// plus, et seulement si un bloc du bord en a besoin). Rend le nombre de blocs changés.
 pub fn relink(
     data: &GameData,
     column: &mut Column,
     air: u32,
-    neighbor: &dyn Fn(i32, i32) -> Option<Stored>,
+    ours: bool,
+    neighbor: &dyn Fn(i32, i32) -> Option<Arc<Column>>,
 ) -> usize {
     // Blocs à revoir : ceux qui se relient et n'ont aucune liaison
     let mut todo: Vec<(usize, i32, usize)> = Vec::new();
@@ -36,9 +46,12 @@ pub fn relink(
         let wanted: Vec<u32> = states
             .into_iter()
             .filter(|st| {
-                link_of(data, *st)
-                    .map(|l| unlinked(data, *st, l))
-                    .unwrap_or(false)
+                match link_of(data, *st) {
+                    // (dans un chunk de Basalt, les liaisons posées à la main par le générateur
+                    // sont revues aussi)
+                    Some(l) => ours || unlinked(data, *st, l),
+                    None => ours && straight_stair(data, *st),
+                }
             })
             .collect();
         if wanted.is_empty() {
@@ -58,7 +71,7 @@ pub fn relink(
         return 0;
     }
     // Voisins lus à la demande : est, ouest, sud, nord
-    let around: [std::cell::OnceCell<Option<Stored>>; 4] = Default::default();
+    let around: [std::cell::OnceCell<Option<Arc<Column>>>; 4] = Default::default();
     let mut changes: Vec<((usize, i32, usize), u32)> = Vec::new();
     {
         let snapshot: &Column = column;
@@ -82,11 +95,19 @@ pub fn relink(
                 };
                 // (voisin absent de la base : rien de ce côté)
                 match around[side].get_or_init(|| neighbor(cdx, cdz)) {
-                    Some(stored) => stored.get((nx & 15) as usize, ny, (nz & 15) as usize, air),
+                    Some(next) => next.get((nx & 15) as usize, ny, (nz & 15) as usize),
                     None => air,
                 }
             };
-            if let Some(new) = linked_state(data, snapshot.get(x, y, z), &at) {
+            let here = snapshot.get(x, y, z);
+            let new = if stair_of(data, here).is_some() {
+                let near =
+                    |dx: i32, dz: i32| stair_of(data, at(dx, 0, dz)).map(|(f, top, _)| (f, top));
+                settled_stair(data, here, &near)
+            } else {
+                linked_state(data, here, &at)
+            };
+            if let Some(new) = new {
                 changes.push(((x, y, z), new));
             }
         }
@@ -103,7 +124,7 @@ pub fn relink(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::generator::{Biome, Section};
+    use crate::world::generator::Biome;
 
     fn data() -> GameData {
         GameData::load(std::path::Path::new(concat!(
@@ -148,7 +169,7 @@ mod tests {
             )
             .unwrap();
         assert!(c.set(10, 70, 10, kept));
-        assert_eq!(relink(&d, &mut c, air, &|_, _| None), 4);
+        assert_eq!(relink(&d, &mut c, air, false, &|_, _| None), 4);
         assert!(is(
             &d,
             c.get(4, 70, 4),
@@ -165,7 +186,7 @@ mod tests {
         assert!(is(&d, c.get(5, 70, 8), "minecraft:connection_west", "1"));
         assert_eq!(c.get(10, 70, 10), kept);
         // Une seconde lecture ne change plus rien
-        assert_eq!(relink(&d, &mut c, air, &|_, _| None), 0);
+        assert_eq!(relink(&d, &mut c, air, false, &|_, _| None), 0);
     }
 
     /// Au bord du chunk, le muret se relie à celui du chunk voisin, lu dans la base.
@@ -180,20 +201,10 @@ mod tests {
             (dx == 1 && dz == 0).then(|| {
                 let mut n = empty(air);
                 n.set(0, 70, 3, wall);
-                Stored {
-                    sections: n
-                        .sections
-                        .into_iter()
-                        .map(Some)
-                        .collect::<Vec<Option<Section>>>(),
-                    wet: Vec::new(),
-                    biome_ids: None,
-                    old_height: false,
-                    bedrock: None,
-                }
+                Arc::new(n)
             })
         };
-        assert_eq!(relink(&d, &mut c, air, &next), 1);
+        assert_eq!(relink(&d, &mut c, air, false, &next), 1);
         assert!(is(
             &d,
             c.get(15, 70, 3),

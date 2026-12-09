@@ -15,7 +15,8 @@ pub(super) const ID_COMMAND_BLOCK_UPDATE: u32 = 0x4e;
 const SCREEN: u8 = 16;
 /// Numéro de fenêtre donné à l'écran (le même que celui des coffres : un écran à la fois).
 const WINDOW: u8 = 2;
-/// Plus longue chaîne suivie en un tick (`maxCommandChainLength` du jeu : 65 536).
+/// Plus longue chaîne suivie en un tick, quelle que soit la règle `maxCommandChainLength`
+/// (65 536 par défaut dans le jeu).
 const MAX_CHAIN: usize = 65_536;
 /// Commandes qu'un bloc de commande ne lance pas : celles du propriétaire du serveur (dans
 /// le jeu, un bloc de commande a le niveau 1 et ne peut ni arrêter le serveur, ni nommer
@@ -115,7 +116,7 @@ impl Server {
         self.clients
             .get(addr)
             .and_then(|c| c.name.as_deref().map(|n| (n, c.mode)))
-            .map(|(n, mode)| mode == GameMode::Creative && self.ops.is_op(n))
+            .map(|(n, mode)| mode == GameMode::Creative && self.is_op(n))
             .unwrap_or(false)
     }
 
@@ -376,7 +377,9 @@ impl Server {
         let realm = self.realm.clone();
         let now = self.tick as i64;
         let mut pos = start;
-        for depth in 0..MAX_CHAIN {
+        // (règle maxCommandChainLength : blocs exécutés d'affilée au plus)
+        let longest = (self.rule_number("maxCommandChainLength").max(0) as usize).min(MAX_CHAIN);
+        for depth in 0..longest {
             if self.realm != realm {
                 self.enter(&realm);
             }
@@ -521,7 +524,7 @@ impl Server {
             let ops: Vec<SocketAddr> = self
                 .clients
                 .iter()
-                .filter(|(_, c)| c.joined && c.name.as_deref().is_some_and(|n| self.ops.is_op(n)))
+                .filter(|(_, c)| c.joined && c.name.as_deref().is_some_and(|n| self.is_op(n)))
                 .map(|(a, _)| *a)
                 .collect();
             for a in ops {

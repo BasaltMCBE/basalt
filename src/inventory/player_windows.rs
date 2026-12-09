@@ -62,6 +62,8 @@ pub struct PlayerWindows {
     pub menu_blocks: Vec<(i32, i32, i32)>,
     /// Inventaire de plugin à ouvrir, et le tick où l'ouvrir
     pub menu_due: Option<(String, u64)>,
+    /// Le vrai coffre dont le couvercle s'ouvre pendant que l'inventaire de plugin est ouvert
+    pub menu_lid: Option<(i32, i32, i32)>,
     next_net_id: i32,
 }
 
@@ -100,6 +102,7 @@ impl PlayerWindows {
             menu: None,
             menu_blocks: Vec::new(),
             menu_due: None,
+            menu_lid: None,
             next_net_id: 1,
         }
     }

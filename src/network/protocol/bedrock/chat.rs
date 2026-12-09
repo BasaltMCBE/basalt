@@ -51,12 +51,14 @@ pub fn text_raw(message: &str) -> Vec<u8> {
 /// Bandeau du juke-box (type 4, « message avec paramètres », à traduire par le jeu) :
 /// `record.nowPlaying` et le nom du disque (`%item.record_cat.desc`). Disposition de
 /// TextPacket::jukeboxPopup dans pmmp/BedrockProtocol.
-/// StopSound (0x57) : coupe un bruit nommé chez le client (ni tous les bruits, ni la musique).
-pub fn stop_sound(name: &str) -> Vec<u8> {
+/// StopSound (0x57) : coupe un bruit nommé chez le client ; avec `all`, coupe tous ses bruits et
+/// sa musique (nom vide, « tout arrêter » et « arrêter la musique » à vrai, comme
+/// StopSoundPacket de pmmp/BedrockProtocol).
+pub fn stop_sound(name: &str, all: bool) -> Vec<u8> {
     let mut w = W::default();
-    w.string(name);
-    w.bool(false);
-    w.bool(false);
+    w.string(if all { "" } else { name });
+    w.bool(all);
+    w.bool(all);
     w.0
 }
 

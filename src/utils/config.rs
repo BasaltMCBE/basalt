@@ -64,15 +64,8 @@ pub struct Config {
     pub public_ip: String,
     pub identity_domain: String,
     pub identity_cpk_jwk: bool,
+    /// Refuser une position invalide (plus de 5 blocs d'un coup) (`players.movement-check`)
     pub movement_check: bool,
-    /// Refuser un bloc dur cassé sans avoir été miné le temps qu'il faut (`players.break-check`)
-    pub break_check: bool,
-    /// Ramener au sol un joueur en survie qui tient en l'air sans raison (`players.fly-check`)
-    pub fly_check: bool,
-    /// Replacer un joueur qui entre dans un bloc plein (`players.wall-check`)
-    pub wall_check: bool,
-    /// Vitesse au sol acceptée en survie, en blocs par seconde (`players.max-speed`)
-    pub max_speed: f32,
     /// Chaque connexion arrive au point d'apparition du monde principal (`players.join-at-spawn`)
     pub join_at_spawn: bool,
     /// Recul d'un coup entre joueurs : poussée horizontale et vers le haut
@@ -81,19 +74,15 @@ pub struct Config {
     pub knockback_vertical: f32,
     /// Ticks d'invulnérabilité après un coup entre joueurs (`players.hit-delay`, le jeu : 10)
     pub hit_delay: u64,
-    /// Portée d'un coup entre joueurs, des yeux à la boîte de la cible (`players.combat-reach`,
-    /// 0 : pas de contrôle)
-    pub combat_reach: f32,
-    /// Coups par seconde au plus (`players.max-cps`, 0 : pas de limite)
-    pub max_cps: u32,
-    /// Écart au plus entre le regard et la cible, en degrés (`players.combat-angle`, 0 : pas
-    /// de contrôle)
-    pub combat_angle: f32,
     /// Un joueur vivant qui n'envoie plus aucun mouvement pendant ce temps a un jeu figé et
     /// est déconnecté. Large : un jeu mis en pause ou réduit dans la barre des tâches se tait
     /// un moment (pas de réglage dans les fichiers : 60 s ; les tests le raccourcissent).
     pub freeze_after: std::time::Duration,
     pub show_players: bool,
+    /// false : un skin du créateur de personnage (Persona) est remplacé par un skin classique
+    pub persona_skins: bool,
+    /// Image du skin classique qui le remplace (vide : Steve ou Alex du pack du jeu)
+    pub persona_replacement: String,
     /// Animaux (vaches, cochons, moutons, poules) autour des joueurs
     pub spawn_animals: bool,
     /// Des monstres apparaissent la nuit autour des joueurs en survie
@@ -110,6 +99,16 @@ pub struct Config {
     pub rcon_port: u16,
     pub rcon_bind: String,
     pub rcon_password: String,
+    /// Derrière le proxy (`basalt proxy`) : liaison où le proxy amène les joueurs
+    pub proxy_enabled: bool,
+    pub proxy_bind: String,
+    pub proxy_port: u16,
+    /// Fichier du secret partagé avec le proxy
+    pub proxy_secret_file: String,
+    /// Les joueurs n'entrent que par le proxy : signalisation et NetherNet fermés
+    pub proxy_only: bool,
+    /// Adresses autorisées à ouvrir une liaison (vide : toutes)
+    pub proxy_allowed: Vec<String>,
     /// Query (UDP, sites de classement) ; port 0 : celui du serveur
     pub query_enabled: bool,
     pub query_port: u16,
@@ -123,6 +122,8 @@ pub struct Config {
     pub fire_spreads: bool,
     /// Les mécaniques du jeu, coupées une à une dans basalt.yml (section gameplay)
     pub vanilla: crate::utils::vanilla::Vanilla,
+    /// Les règles du jeu qui n'ont pas d'autre réglage (`/gamerule`), section `gameplay`
+    pub rules: crate::utils::gamerules::GameRules,
     /// La pluie et l'orage viennent et repartent d'eux-mêmes (`weather-cycle`)
     pub weather_cycle: bool,
     pub player_view: i32,
@@ -205,19 +206,14 @@ impl Default for Config {
             identity_domain: "basalt.local".into(),
             identity_cpk_jwk: true,
             movement_check: true,
-            break_check: true,
-            fly_check: false,
-            wall_check: false,
-            max_speed: 10.0,
             join_at_spawn: false,
             knockback: 0.4,
             knockback_vertical: 0.4,
             hit_delay: 10,
-            combat_reach: 3.6,
-            max_cps: 20,
-            combat_angle: 90.0,
             freeze_after: std::time::Duration::from_secs(60),
             show_players: true,
+            persona_skins: true,
+            persona_replacement: String::new(),
             spawn_animals: true,
             spawn_monsters: true,
             difficulty: crate::utils::difficulty::Difficulty::Normal,
@@ -226,6 +222,12 @@ impl Default for Config {
             rcon_port: 25575,
             rcon_bind: "0.0.0.0".into(),
             rcon_password: String::new(),
+            proxy_enabled: false,
+            proxy_bind: "127.0.0.1".into(),
+            proxy_port: 19150,
+            proxy_secret_file: "proxy-secret.key".into(),
+            proxy_only: true,
+            proxy_allowed: vec!["127.0.0.1".into()],
             query_enabled: false,
             query_port: 0,
             backup_interval: 0,
@@ -235,6 +237,7 @@ impl Default for Config {
             mob_griefing: true,
             fire_spreads: true,
             vanilla: crate::utils::vanilla::Vanilla::default(),
+            rules: crate::utils::gamerules::GameRules::default(),
             weather_cycle: true,
             player_view: 4,
             max_visible: usize::MAX,
@@ -351,16 +354,10 @@ const LEGACY: &[(&str, &str)] = &[
     ("local-bots", "players.local-bots"),
     ("bot-key", "players.bot-key"),
     ("movement-check", "players.movement-check"),
-    ("fly-check", "players.fly-check"),
-    ("wall-check", "players.wall-check"),
-    ("max-speed", "players.max-speed"),
     ("join-at-spawn", "players.join-at-spawn"),
     ("knockback", "players.knockback"),
     ("knockback-vertical", "players.knockback-vertical"),
     ("hit-delay", "players.hit-delay"),
-    ("combat-reach", "players.combat-reach"),
-    ("max-cps", "players.max-cps"),
-    ("combat-angle", "players.combat-angle"),
     ("show-players", "players.show-players"),
     ("player-view-distance", "players.view-distance"),
     ("max-visible-players", "players.max-visible"),
@@ -481,34 +478,28 @@ players:
   # Clé (16 caractères au moins, lettres et chiffres) qui laisse entrer des joueurs simulés
   # depuis une autre machine, sans compte Xbox. Vide : personne. À vider après un test de charge
   bot-key: \"\"
-  # true : les déplacements impossibles (vitesse, téléportation) sont refusés
+  # true : une position invalide (plus de 5 blocs d'un coup) est refusée et le joueur replacé.
+  # Pas d'anti-triche intégré : c'est l'affaire d'un plugin
   movement-check: true
-  # true : un joueur en survie qui tient en l'air sans raison est ramené au sol.
-  # À l'essai : coupé par défaut, à activer d'abord sur un serveur de test
-  fly-check: false
-  # true : un joueur qui entre dans un bloc plein (traversée des murs) est replacé. À l'essai
-  wall-check: false
   # true : chaque connexion arrive au point d'apparition du monde principal (un lobby), au lieu
   # de l'endroit où le joueur s'était arrêté. Le point se règle avec /setworldspawn
   join-at-spawn: false
-  # Vitesse au sol acceptée en survie (blocs par seconde ; courir en sautant : environ 7).
-  # Rapidité, glace et élans donnés par le serveur (recul, tremplins) sont comptés en plus
-  max-speed: 10
   # Recul d'un coup entre joueurs : poussée horizontale et vers le haut (le jeu : 0.4 et 0.4)
   knockback: 0.4
   knockback-vertical: 0.4
   # Ticks d'invulnérabilité après un coup entre joueurs (le jeu : 10, une demi-seconde ;
   # moins pour un PvP en combo)
   hit-delay: 10
-  # Anti-triche au combat entre joueurs. Portée d'un coup, des yeux à la cible (le jeu : 3) ;
-  # 0 : pas de contrôle
-  combat-reach: 3.6
-  # Coups par seconde au plus (autoclic) ; au-delà, les coups ne comptent pas. 0 : pas de limite
-  max-cps: 20
-  # Écart au plus entre le regard et la cible, en degrés (killaura) ; 0 : pas de contrôle
-  combat-angle: 90
   # true : les joueurs se voient entre eux
   show-players: true
+  # false : les skins du créateur de personnage (Persona) sont refusés. Un joueur qui en porte
+  # un apparaît avec un skin classique, pour lui comme pour les autres (sa cape est gardée).
+  # Les skins classiques, ceux de la boutique et ceux donnés par un plugin ne changent pas
+  persona-skins: true
+  # Le skin classique donné à sa place : chemin d'une image PNG (64 × 64 points), depuis le
+  # dossier du serveur. Vide : Steve ou Alex (selon ses bras) du pack du jeu déposé dans
+  # vanilla_resource_pack/, à défaut un personnage gris
+  persona-replacement: \"\"
   # Distance, en chunks, jusqu'à laquelle un joueur voit les autres
   view-distance: 4
   # Autres joueurs affichés à chacun, au plus (0 : pas de plafond). Dans une très grosse
@@ -580,6 +571,24 @@ query:
   # 0 : le port du serveur
   port: 0
 
+proxy:
+  # true : ce serveur est placé derrière le proxy (« basalt proxy ») : le proxy vérifie le
+  # compte Xbox des joueurs et les amène ici par une liaison signée, avec leur vraie adresse.
+  # Les transferts entre serveurs du proxy se font alors sans écran de chargement
+  enabled: false
+  # Adresse et port (TCP) de la liaison. 127.0.0.1 : proxy sur cette machine ; sinon
+  # l'adresse du réseau privé, jamais une adresse publique
+  bind: \"127.0.0.1\"
+  port: 19150
+  # Secret partagé (créé au premier démarrage) : copiez ce même fichier sur le proxy et sur
+  # chaque serveur. Gardez-le secret : il permet de se faire passer pour n'importe quel joueur
+  secret-file: \"proxy-secret.key\"
+  # true : les joueurs n'entrent QUE par le proxy (signalisation et NetherNet fermés) : le
+  # serveur n'est pas joignable en direct, on ne peut pas contourner le proxy
+  only: true
+  # Adresses du proxy autorisées à ouvrir une liaison (vide : toutes ; le secret reste exigé)
+  allowed: [127.0.0.1]
+
 debug:
   # true : journalise chaque paquet reçu et envoyé
   packets: false
@@ -602,6 +611,15 @@ fn yml_template() -> String {
             continue;
         }
         t.push_str(&format!("  # {}\n  {}: true\n", doc, key));
+    }
+    // Les autres règles du jeu (/gamerule), avec leur valeur par défaut dans le jeu
+    for r in crate::utils::gamerules::ALL.iter() {
+        if let crate::utils::gamerules::Store::Own(key) = r.store {
+            t.push_str(&format!(
+                "  # {} ({})\n  {}: {}\n",
+                r.doc, r.name, key, r.default
+            ));
+        }
     }
     t
 }
@@ -1068,11 +1086,10 @@ impl Config {
         c.gamemode = text_of("server.gamemode", &c.gamemode);
         c.world_name = text_of("world.display-name", &c.world_name);
         c.movement_check = on("players.movement-check", true);
-        c.break_check = on("players.break-check", true);
-        c.fly_check = on("players.fly-check", false);
-        c.wall_check = on("players.wall-check", false);
         c.join_at_spawn = on("players.join-at-spawn", false);
         c.show_players = on("players.show-players", true);
+        c.persona_skins = on("players.persona-skins", true);
+        c.persona_replacement = text_of("players.persona-replacement", "");
         c.spawn_animals = on("gameplay.spawn-animals", true);
         c.api_port = map
             .get("api.port")
@@ -1091,6 +1108,27 @@ impl Config {
             c.rcon_password = map.get("rcon.password").cloned().unwrap_or_default();
         }
         c.query_enabled = on("query.enabled", false);
+        c.proxy_enabled = on("proxy.enabled", false);
+        if let Some(v) = map.get("proxy.bind").filter(|v| !v.trim().is_empty()) {
+            c.proxy_bind = v.trim().to_string();
+        }
+        if let Some(p) = map.get("proxy.port").and_then(|v| v.trim().parse().ok()) {
+            c.proxy_port = p;
+        }
+        if let Some(v) = map
+            .get("proxy.secret-file")
+            .filter(|v| !v.trim().is_empty())
+        {
+            c.proxy_secret_file = v.trim().to_string();
+        }
+        c.proxy_only = on("proxy.only", true);
+        if let Some(v) = map.get("proxy.allowed") {
+            c.proxy_allowed = v
+                .split(',')
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+        }
         c.query_port = map
             .get("query.port")
             .and_then(|v| v.parse().ok())
@@ -1126,6 +1164,7 @@ impl Config {
                 c.vanilla.set(key, b);
             }
         }
+        c.rules.read(&|k| map.get(k).cloned());
         c.http_signaling = on("network.signaling", true);
         c.xbox_auth = on("players.xbox-auth", true);
         c.local_bots = on("players.local-bots", false);
@@ -1233,17 +1272,12 @@ impl Config {
             c.max_protocol = c.min_protocol;
         }
         num!("network.timeout", timeout_secs);
-        num!("players.max-speed", max_speed);
-        num!("players.combat-reach", combat_reach);
-        num!("players.max-cps", max_cps);
-        num!("players.combat-angle", combat_angle);
         num!("players.knockback", knockback);
         num!("players.knockback-vertical", knockback_vertical);
         num!("players.hit-delay", hit_delay);
         c.knockback = c.knockback.clamp(-5.0, 5.0);
         c.knockback_vertical = c.knockback_vertical.clamp(-5.0, 5.0);
         c.hit_delay = c.hit_delay.min(100);
-        c.max_speed = c.max_speed.clamp(5.0, 100.0);
         num!("world.view-distance", view_distance);
         num!("world.tick-distance", tick_distance);
         num!("network.max-connections-per-ip", max_per_ip);
@@ -1303,6 +1337,17 @@ mod tests {
         assert!(Config::parse("gameplay.keep-inventory=true").keep_inventory);
     }
 
+    #[test]
+    fn persona_skins_are_allowed_unless_asked() {
+        let c = Config::parse("");
+        assert!(c.persona_skins && c.persona_replacement.is_empty());
+        let c = Config::parse(
+            "players.persona-skins=false\nplayers.persona-replacement=skins/defaut.png",
+        );
+        assert!(!c.persona_skins);
+        assert_eq!(c.persona_replacement, "skins/defaut.png");
+    }
+
     /// Les deux modèles se relisent avec les valeurs par défaut ; server.properties ne garde
     /// que des noms de PocketMine-MP.
     #[test]
@@ -1339,6 +1384,8 @@ mod tests {
         );
         assert!(
             !c.keep_inventory
+                && c.persona_skins
+                && c.persona_replacement.is_empty()
                 && c.vanilla == crate::utils::vanilla::Vanilla::default()
                 && c.nethernet_threads == 0
         );

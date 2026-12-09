@@ -62,7 +62,7 @@ struct Terrain {
     closed: std::sync::atomic::AtomicBool,
     /// Base du monde : un chunk qui y est enregistré est servi tel quel, au lieu d'être généré
     store: std::sync::OnceLock<Arc<mojang::Store>>,
-    /// Données du jeu, pour relier barrières et murets d'un monde venu du jeu (voir `relink`)
+    /// Données du jeu, pour relier barrières et murets des chunks générés ou lus (voir `relink`)
     links: std::sync::OnceLock<Arc<crate::data::GameData>>,
     /// Chunks à garder en mémoire : au moins `CACHE_CHUNKS`, davantage quand les joueurs en
     /// voient plus (voir `World::keep_chunks`)
@@ -139,9 +139,34 @@ impl Terrain {
     }
 
     /// Fabrique un chunk : celui de la base s'il y est enregistré, sinon celui du générateur.
+    /// Ses barrières, murets, vitres et barreaux posés sans liaison (par le générateur, ou
+    /// dans un monde enregistré sans elles) sont ensuite reliés à leurs voisins, comme le
+    /// jeu le fait en générant ; les escaliers des structures prennent leurs coins.
+    fn produce(&self, key: (i32, i32)) -> Column {
+        let mut column = self.raw(key);
+        if let Some(data) = self.links.get() {
+            // Les coins enregistrés par le jeu font foi : seuls ceux d'un chunk de Basalt
+            // (généré, ou enregistré par Basalt) sont revus
+            let native = self.store.get().map(|s| s.native).unwrap_or(true);
+            relink::relink(
+                data,
+                &mut column,
+                self.generator.blocks.air,
+                native,
+                &|dx, dz| {
+                    let k = (key.0 + dx, key.1 + dz);
+                    // (un voisin déjà en mémoire sert tel quel, sinon il est refait sans être gardé)
+                    Some(self.cached(k).unwrap_or_else(|| Arc::new(self.raw(k))))
+                },
+            );
+        }
+        column
+    }
+
+    /// Chunk tel que la base ou le générateur le donne, sans liaisons recalculées.
     /// Dans un monde créé par Basalt, un chunk enregistré garde ce que le générateur sait de
     /// lui (coffres et lits des structures) ; dans un monde venu du jeu, il est pris tel quel.
-    fn produce(&self, key: (i32, i32)) -> Column {
+    fn raw(&self, key: (i32, i32)) -> Column {
         let Some(store) = self.store.get() else {
             return self.generator.generate(key.0, key.1);
         };
@@ -159,17 +184,11 @@ impl Terrain {
                     )
                 };
                 stored.apply(&mut column, air);
-                // Monde venu du jeu : les barrières et murets enregistrés sans liaison sont reliés
                 if !store.native {
                     // (rien de ce que le générateur aurait mis dans ce chunk n'y est vraiment)
                     column.chests.clear();
                     column.beds.clear();
                     column.bells.clear();
-                    if let Some(data) = self.links.get() {
-                        relink::relink(data, &mut column, air, &|dx, dz| {
-                            store.load(key.0 + dx, key.1 + dz)
-                        });
-                    }
                 }
                 column
             }
@@ -963,8 +982,8 @@ impl World {
         self.terrain.ready((cx, cz))
     }
 
-    /// Donne au terrain les données du jeu : dans un monde venu du jeu, les barrières, murets
-    /// et vitres enregistrés sans liaison sont reliés à la lecture de leur chunk.
+    /// Donne au terrain les données du jeu : les barrières, murets, vitres et barreaux posés
+    /// sans liaison par le générateur (ou enregistrés ainsi) sont reliés à la lecture de leur chunk.
     pub fn attach_game_data(&mut self, data: Arc<crate::data::GameData>) {
         let _ = self.terrain.links.set(data);
     }
@@ -1862,5 +1881,83 @@ mod dimension_chunk_tests {
                 assert_eq!(*tail.last().unwrap(), 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod generated_links {
+    use super::*;
+    use crate::block::placement::{link_of, linked_state, settled_stair, stair_of};
+
+    /// Dans les structures générées (village, puits de mine, avant-poste, fort, manoir…),
+    /// chaque barrière, muret, vitre ou barreau a les liaisons que ses voisins lui donnent, et
+    /// chaque escalier son coin : rien ne reste dans l'état par défaut.
+    #[test]
+    fn generated_fences_and_stairs_are_joined() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let data = Arc::new(crate::data::GameData::load(&dir).unwrap());
+        let p = Palette::new(&|n| data.state_from_spec(n));
+        let mut w = World::with_generator(Generator::new(Kind::Vanilla, 12345, p));
+        w.attach_game_data(data.clone());
+        use structures::Target;
+        let (mut links, mut stairs) = (0, 0);
+        for target in [
+            Target::Village,
+            Target::Mineshaft,
+            Target::PillagerOutpost,
+            Target::Stronghold,
+            Target::Mansion,
+            Target::Igloo,
+            Target::RuinedPortal,
+        ] {
+            let v = w.generator().vanilla().unwrap();
+            let (vx, _, vz) = structures::locate(v, target, 0, 0).expect("structure trouvée");
+            let (cx0, cz0) = (vx >> 4, vz >> 4);
+            for cx in cx0 - 3..=cx0 + 3 {
+                for cz in cz0 - 3..=cz0 + 3 {
+                    let col = w.terrain.column((cx, cz));
+                    for x in 0..16 {
+                        for z in 0..16 {
+                            for y in -60..200 {
+                                let state = col.get(x, y, z);
+                                let (bx, bz) = (cx * 16 + x as i32, cz * 16 + z as i32);
+                                let at =
+                                    |dx: i32, dy: i32, dz: i32| w.get(bx + dx, y + dy, bz + dz);
+                                if link_of(&data, state).is_some() {
+                                    links += 1;
+                                    assert_eq!(
+                                        linked_state(&data, state, &at),
+                                        None,
+                                        "{:?} mal relié en {} {} {}",
+                                        data.block_name(state),
+                                        bx,
+                                        y,
+                                        bz
+                                    );
+                                } else if stair_of(&data, state).is_some() {
+                                    stairs += 1;
+                                    let near = |dx: i32, dz: i32| {
+                                        stair_of(&data, at(dx, 0, dz)).map(|(f, t, _)| (f, t))
+                                    };
+                                    assert_eq!(
+                                        settled_stair(&data, state, &near),
+                                        None,
+                                        "escalier sans son coin en {} {} {}",
+                                        bx,
+                                        y,
+                                        bz
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(links > 0, "aucune barrière");
+        eprintln!(
+            "{} barrières/murets/vitres, {} escaliers vérifiés",
+            links, stairs
+        );
     }
 }

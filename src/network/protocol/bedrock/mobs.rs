@@ -306,6 +306,15 @@ pub const FLAG_WASD_CONTROLLED: i64 = 1 << 44;
 pub const FLAG_CAN_POWER_JUMP: i64 = 1 << 45;
 /// Cavalier (le joueur assis sur une monture)
 pub const FLAG_RIDING: i64 = 1 << 2;
+/// Immobile (« no AI ») : le jeu ne la fait pas bouger de lui-même
+pub const FLAG_NO_AI: i64 = 1 << 16;
+/// Invisible (le jeu ne dessine pas la créature ; son cavalier reste visible)
+pub const FLAG_INVISIBLE: i64 = 1 << 5;
+/// Subit la gravité (le jeu la fait tomber de son côté)
+pub const FLAG_GRAVITY: i64 = 1 << 49;
+/// Donnée 100 : texte du bouton d'interaction (mobile, manette) ; le jeu envoie alors un
+/// clic droit sur l'entité
+pub const META_INTERACTIVE_TAG: u32 = 100;
 /// Données d'entité du cavalier : position du siège sur la monture
 pub const META_SEAT_POSITION: u32 = 56;
 /// Ouverture de la coquille du shulker (0 fermé à 100 grand ouvert)
@@ -722,8 +731,54 @@ pub fn actor_property_enums(entity: &str, properties: &[(&str, &[&str])]) -> Vec
     w.0
 }
 
+/// SyncActorProperty pour des propriétés entières bornées (celles que les plugins déclarent
+/// pour les joueurs). Même enveloppe que `actor_property_enums` ; chaque propriété porte
+/// « name », « type » 0 (entier), « min » et « max » (comme les écrit GeyserMC).
+pub fn actor_property_ints(entity: &str, properties: &[(&str, i32, i32)]) -> Vec<u8> {
+    let mut w = W::default();
+    let named = |w: &mut W, tag: u8, name: &str| {
+        w.u8(tag);
+        w.string(name);
+    };
+    named(&mut w, 10, "");
+    named(&mut w, 9, "properties");
+    w.u8(10);
+    w.vari32(properties.len() as i32);
+    for (name, min, max) in properties {
+        named(&mut w, 3, "max");
+        w.vari32(*max);
+        named(&mut w, 3, "min");
+        w.vari32(*min);
+        named(&mut w, 8, "name");
+        w.string(name);
+        named(&mut w, 3, "type");
+        w.vari32(0); // un entier
+        w.u8(0);
+    }
+    named(&mut w, 8, "type");
+    w.string(entity);
+    w.u8(0);
+    w.0
+}
+
 #[cfg(test)]
 mod property_tests {
+    #[test]
+    fn integer_properties_are_announced_with_their_bounds() {
+        let p = super::actor_property_ints("minecraft:player", &[("a:b", 0, 3)]);
+        // compound racine sans nom, liste « properties » de 1 compound
+        assert_eq!(&p[..2], &[10, 0]);
+        assert_eq!(
+            &p[2..15],
+            &[9, 10, b'p', b'r', b'o', b'p', b'e', b'r', b't', b'i', b'e', b's', 10]
+        );
+        assert_eq!(p[15], 2); // une propriété (zigzag)
+                              // max 3, min 0, nom, type 0
+        assert_eq!(&p[16..22], &[3, 3, b'm', b'a', b'x', 6]);
+        assert_eq!(&p[22..29], &[3, 3, b'm', b'i', b'n', 0, 8]);
+        assert!(p.ends_with(b"\x08\x04type\x10minecraft:player\x00"));
+    }
+
     #[test]
     fn the_armadillo_state_travels_as_an_integer_property() {
         // entité 5, aucune donnée, une propriété (n° 0, valeur 1 en zigzag), aucune décimale, tick
@@ -973,4 +1028,34 @@ mod boat_tests {
         // (paquet relevé : 700 octets, dont 63 avant ces données et 4 après)
         assert_eq!(w.0.len(), 700 - 63 - 4);
     }
+}
+
+/// AnimateEntity : le jeu joue sur ces entités une animation de son pack de ressources
+/// (`animation.<…>`), puis passe à l'état `next_state` ; `stop` est une expression molang qui
+/// l'arrête (vide : à la fin de l'animation). Disposition d'après la documentation du
+/// protocole et les serveurs existants (PocketMine-MP, gophertunnel), pas relevée auprès du
+/// serveur officiel.
+pub const ID_ANIMATE_ENTITY: u32 = 158;
+
+pub fn animate_entity(
+    runtime_ids: &[i64],
+    animation: &str,
+    next_state: &str,
+    stop: &str,
+    controller: &str,
+    blend_out: f32,
+) -> Vec<u8> {
+    let mut w = W::default();
+    w.string(animation);
+    w.string(next_state);
+    w.string(stop);
+    // version de l'expression d'arrêt (MolangVersion ; 0 : la plus ancienne, comprise partout)
+    w.i32(0);
+    w.string(controller);
+    w.f32(blend_out);
+    w.varu32(runtime_ids.len() as u32);
+    for id in runtime_ids {
+        w.varu64(*id as u64);
+    }
+    w.0
 }

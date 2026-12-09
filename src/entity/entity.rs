@@ -1,6 +1,7 @@
 //! `Entity` : la base de tout ce qui existe dans le monde.
 
-use super::clean_text;
+/// Longueur maximale du texte au-dessus de la tête (codes de couleur compris)
+pub const NAME_TAG_MAX: usize = 128;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
@@ -25,6 +26,6 @@ impl Entity {
 
     /// Remet les valeurs dans leurs bornes.
     pub fn sanitize(&mut self) {
-        self.name_tag = clean_text(&self.name_tag, 64);
+        self.name_tag = super::clean_tag(&self.name_tag, NAME_TAG_MAX);
     }
 }

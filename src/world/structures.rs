@@ -2855,8 +2855,6 @@ struct Builder<'a> {
     tops: HashMap<(i32, i32), i32>,
     /// Pièces rigides déjà placées : le relief est compté adapté à leur base
     pads: Vec<super::vanilla::Pad>,
-    /// Barrières posées : reliées à leurs voisines à la fin
-    fences: HashMap<(i32, i32, i32), &'static str>,
     /// Générateurs de monstres
     spawners: Vec<((i32, i32, i32), &'static str)>,
     /// Habitants posés une fois pour toutes, et endroits où naissent les créatures propres
@@ -2877,7 +2875,6 @@ impl<'a> Builder<'a> {
             no_trees: Vec::new(),
             tops: HashMap::new(),
             pads: Vec::new(),
-            fences: HashMap::new(),
             spawners: Vec::new(),
             mobs: Vec::new(),
             spawns: Vec::new(),
@@ -2902,32 +2899,22 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Pose un bloc par son nom (les barrières sont notées pour être reliées à la fin).
+    /// Pose un bloc par son nom.
     fn set(&mut self, pos: (i32, i32, i32), name: &str) {
         let s = self.id(name);
         self.put(pos, s);
-        match FENCES.iter().find(|f| **f == name) {
-            Some(f) => {
-                self.fences.insert(pos, *f);
-            }
-            None => {
-                self.fences.remove(&pos);
-            }
-        }
     }
 
     /// Remplit une case d'eau.
     fn water(&mut self, pos: (i32, i32, i32)) {
         let w = self.p.water;
         self.put(pos, w);
-        self.fences.remove(&pos);
     }
 
     /// Vide une case (l'air remplace le terrain).
     fn air(&mut self, pos: (i32, i32, i32)) {
         let a = self.p.air;
         self.put(pos, a);
-        self.fences.remove(&pos);
     }
 
     /// Hauteur du sol (dernier bloc du relief) d'une colonne.
@@ -2965,28 +2952,10 @@ impl<'a> Builder<'a> {
         self.chests.push((pos, loot));
     }
 
-    /// Termine le chantier : relie les barrières puis range les blocs par chunk.
-    fn finish(mut self) -> Plan {
-        // Chaque barrière se relie aux barrières et aux blocs pleins voisins
-        let fences: Vec<((i32, i32, i32), &'static str)> =
-            self.fences.iter().map(|(p, f)| (*p, *f)).collect();
-        let air = self.p.air;
-        for ((x, y, z), fence) in fences {
-            let mut bits = 0u8;
-            for (bit, (dx, dz)) in [(1u8, (1, 0)), (2, (0, -1)), (4, (0, 1)), (8, (-1, 0))] {
-                let n = (x + dx, y, z + dz);
-                let solid = self
-                    .blocks
-                    .get(&n)
-                    .map(|s| *s != air && !self.p.aquatic.contains(s))
-                    .unwrap_or(false);
-                if self.fences.contains_key(&n) || solid {
-                    bits |= bit;
-                }
-            }
-            let s = self.id(&fence_spec(fence, bits));
-            self.put((x, y, z), s);
-        }
+    /// Termine le chantier : range les blocs par chunk.
+    fn finish(self) -> Plan {
+        // (barrières, vitres et escaliers se relient à leurs voisins à la fabrication du
+        // chunk, terrain compris : voir `world::relink`)
         let mut plan = Plan::default();
         let bells: std::collections::HashSet<u32> = self
             .p
@@ -3076,24 +3045,6 @@ const STAIRS: [&str; 6] = [
     "mossy_cobblestone",
 ];
 const DOORS: [&str; 3] = ["wooden_door", "spruce_door", "acacia_door"];
-const FENCES: [&str; 4] = [
-    "oak_fence",
-    "spruce_fence",
-    "acacia_fence",
-    "dark_oak_fence",
-];
-
-/// Barrière reliée à ses voisines : bits 1 est, 2 nord, 4 sud, 8 ouest.
-fn fence_spec(fence: &str, bits: u8) -> String {
-    format!(
-        "{}[minecraft:connection_east={},minecraft:connection_north={},minecraft:connection_south={},minecraft:connection_west={}]",
-        fence,
-        bits & 1,
-        (bits >> 1) & 1,
-        (bits >> 2) & 1,
-        (bits >> 3) & 1
-    )
-}
 const PLAIN: [&str; 42] = [
     "oak_planks",
     "spruce_planks",
@@ -3253,12 +3204,6 @@ pub fn block_specs() -> Vec<String> {
     }
     for count in 0..4 {
         out.push(format!("candle[candles={},lit=0]", count));
-    }
-    // Barrières : chaque combinaison de liaisons avec les voisins
-    for fence in FENCES {
-        for bits in 0..16u8 {
-            out.push(fence_spec(fence, bits));
-        }
     }
     for w in WOODS {
         for axis in ["x", "z"] {

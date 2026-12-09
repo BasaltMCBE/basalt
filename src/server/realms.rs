@@ -60,7 +60,7 @@ pub(super) fn copy_dir(
 /// Ce qui appartient à un monde (voir les champs du même nom dans `Server`).
 pub(super) struct Realm {
     dir: String,
-    clients: HashMap<SocketAddr, Client>,
+    pub(super) clients: HashMap<SocketAddr, Client>,
     npcs: HashMap<String, Npc>,
     mobs: HashMap<i64, mobs::Mob>,
     mob_store: mob_store::MobStore,
@@ -779,8 +779,6 @@ impl Server {
         c.fall_peak = None;
         c.burn_until = 0;
         c.moved_tick = self.tick + 1;
-        c.move_budget = SPEED_CREATIVE * 2.0;
-        c.move_budget_at = Instant::now();
         for set in [&mut c.visible, &mut c.items_seen, &mut c.mobs_seen] {
             set.clear();
         }

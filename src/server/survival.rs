@@ -811,16 +811,6 @@ impl Server {
                     }
                     let ticks = (seconds * 20.0).ceil().clamp(1.0, 6000.0);
                     // Un autre bloc était en cours : ses fissures s'effacent
-                    if let Some(c) = self.clients.get_mut(addr) {
-                        // (un nouveau bloc : l'horloge de minage repart)
-                        if c.mining != Some((x, y, z))
-                            || c.mining_since
-                                .map(|(at, _)| at != (x, y, z))
-                                .unwrap_or(true)
-                        {
-                            c.mining_since = Some(((x, y, z), Instant::now()));
-                        }
-                    }
                     let before = self
                         .clients
                         .get_mut(addr)
@@ -841,14 +831,13 @@ impl Server {
                 }
                 18 => {
                     // (éclats sur un bloc dont le début n'a pas été annoncé : le minage est
-                    // compté à partir de maintenant, pour ne pas refuser un joueur honnête)
+                    // compté à partir de maintenant)
                     if let Some(c) = self.clients.get_mut(addr) {
                         let close = (x as f32 - me.0).abs() <= 8.0
                             && (y as f32 - me.1).abs() <= 8.0
                             && (z as f32 - me.2).abs() <= 8.0;
                         if survival && close && c.mining != Some((x, y, z)) {
                             c.mining = Some((x, y, z));
-                            c.mining_since = Some(((x, y, z), Instant::now()));
                         }
                     }
                     // Éclats : quatre fois par seconde au plus
@@ -1093,6 +1082,25 @@ impl Server {
         }
         let tick = self.tick;
         let other = self.bed_other_half(self.world.get(pos.0, pos.1, pos.2), pos);
+        // Au Nether et dans l'End, le lit explose (règle respawnBlocksExplode), ou ne sert à rien
+        if self.other_dimension() {
+            if !self.rule_on("respawnBlocksExplode") {
+                return self.reply(Some(*addr), "§7Vous ne pouvez pas dormir ici");
+            }
+            let air = self.world.air;
+            for p in std::iter::once(pos).chain(other) {
+                self.world.tiles.remove(p);
+                self.bed_colors.remove(&p);
+                self.change_block(p, air);
+            }
+            self.explode(
+                (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5),
+                5.0,
+                None,
+                "death.explosion",
+            );
+            return;
+        }
         let taken = self.clients.iter().any(|(a, c)| {
             a != addr && c.sleeping.is_some() && (c.sleeping == Some(pos) || c.sleeping == other)
         }) || self.mob_sleeps_in(pos)
@@ -1202,7 +1210,8 @@ impl Server {
         }
     }
 
-    /// Une fois par seconde : la nuit passe quand tous les joueurs dorment depuis 5 secondes ;
+    /// Une fois par seconde : la nuit passe quand les joueurs (tous, ou la part que fixe
+    /// playersSleepingPercentage) dorment depuis 5 secondes ;
     /// au matin, tout le monde se lève.
     pub(super) fn sleep_tick(&mut self) {
         let tick = self.tick;
@@ -1222,13 +1231,18 @@ impl Server {
             }
             return;
         }
-        // Tous les joueurs en jeu (hors spectateurs et morts) doivent être couchés
-        let everyone = self
+        // Règle playersSleepingPercentage : cette part des joueurs en jeu (hors spectateurs et
+        // morts) doit être couchée, un au moins (100 : tous ; plus de 100 : la nuit ne passe pas)
+        let ready: Vec<bool> = self
             .clients
             .values()
             .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
-            .all(|c| c.sleeping.is_some() && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS);
-        if !everyone {
+            .map(|c| c.sleeping.is_some() && tick.saturating_sub(c.slept_at) >= SLEEP_TICKS)
+            .collect();
+        let asleep = ready.iter().filter(|s| **s).count() as u64;
+        let percent = self.rule_number("playersSleepingPercentage").max(0) as u64;
+        let needed = (ready.len() as u64 * percent).div_ceil(100).max(1);
+        if asleep < needed {
             return;
         }
         let morning = (now.div_euclid(24_000) + 1) * 24_000;
@@ -1284,7 +1298,13 @@ impl Server {
                 "§7Votre lit ou votre ancre a disparu, ou est déchargée",
             );
         }
-        self.spawn_point()
+        // (autour du point d'apparition : règle spawnRadius)
+        let mode = self
+            .clients
+            .get(addr)
+            .map(|c| c.mode)
+            .unwrap_or(GameMode::Survival);
+        self.spread_spawn(mode)
     }
 }
 

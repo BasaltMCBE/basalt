@@ -49,7 +49,8 @@ pub(super) fn parse_sheet(sheet: &str) -> Option<(usize, bool, String)> {
 }
 
 /// Une case à remplir : (case, objet, quantité, nom, lignes de description).
-pub(super) type SlotSheet = (usize, String, u8, String, Vec<String>);
+/// (case, objet, quantité, nom, lignes de description, enchantements)
+pub(super) type SlotSheet = (usize, String, u8, String, Vec<String>, crate::item::Ench);
 
 const MAX_NAME: usize = 128;
 const MAX_LORE: usize = 16;
@@ -57,7 +58,7 @@ const MAX_LORE: usize = 16;
 /// « case<TAB>objet<TAB>quantité[<TAB>nom<TAB>description] » (cases à partir de 1 ; les
 /// lignes de description séparées par le caractère 0x1F).
 pub(super) fn parse_slot(sheet: &str) -> Option<SlotSheet> {
-    let mut parts = sheet.splitn(5, '\t');
+    let mut parts = sheet.splitn(6, '\t');
     let slot = parts
         .next()?
         .parse::<f64>()
@@ -81,7 +82,9 @@ pub(super) fn parse_slot(sheet: &str) -> Option<SlotSheet> {
         .next()
         .map(|l| l.split('\u{1f}').take(MAX_LORE).map(clean).collect())
         .unwrap_or_default();
-    Some((slot, item, count, name, lore))
+    // (sixième champ : « sharpness=3,unbreaking=1 »)
+    let ench = crate::item::enchant::parse_list(parts.next().unwrap_or(""));
+    Some((slot, item, count, name, lore, ench))
 }
 
 impl Server {
@@ -97,16 +100,16 @@ impl Server {
                 None => warn!("[{}] server.inventory(titre, taille) : la taille est 27 ou 54", plugin),
             },
             "set" => {
-                let Some((slot, item, count, name, lore)) = parse_slot(sheet) else { return warn!("[{}] inventaire:setItem(case, objet, quantité) : la case va de 1 à la taille de l'inventaire", plugin) };
+                let Some((slot, item, count, name, lore, ench)) = parse_slot(sheet) else { return warn!("[{}] inventaire:setItem(case, objet, quantité) : la case va de 1 à la taille de l'inventaire", plugin) };
                 // (les objets du jeu ne sont pas encore connus au chargement des plugins : la
                 // case attend alors la première ouverture)
                 if self.data.is_none() {
                     if let Some(m) = self.menus.get_mut(&key).filter(|m| slot < m.slots.len() && m.waiting.len() < 4096) {
-                        m.waiting.push((slot, item, count, name, lore));
+                        m.waiting.push((slot, item, count, name, lore, ench));
                     }
                     return;
                 }
-                if !self.menu_fill(&key, slot, &item, count, &name, &lore) {
+                if !self.menu_fill(&key, slot, &item, count, &name, &lore, ench) {
                     return warn!("[{}] inventaire:setItem : objet inconnu « {} »", plugin, crate::log::clean(&item, 64));
                 }
                 self.menu_changed(&key);
@@ -141,6 +144,7 @@ impl Server {
         count: u8,
         name: &str,
         lore: &[String],
+        ench: crate::item::Ench,
     ) -> bool {
         let stack = if count == 0 || item.is_empty() {
             inventory::ItemStack::EMPTY
@@ -153,7 +157,14 @@ impl Server {
             } else {
                 self.tile_net_id + 1
             };
-            inventory::ItemStack::new(item_id, count, self.tile_net_id)
+            let mut stack = inventory::ItemStack::new(item_id, count, self.tile_net_id);
+            stack.ench = ench;
+            // Dans un inventaire libre, l'objet peut partir chez le joueur : son nom et sa
+            // description voyagent avec lui (ceux par numéro de pile ne valent qu'ici)
+            if self.menus.get(key).is_some_and(|m| m.free) && (!name.is_empty() || !lore.is_empty()) {
+                stack.label = crate::item::label::intern(name, lore);
+            }
+            stack
         };
         if let Some(cell) = self.menus.get_mut(key).and_then(|m| m.slots.get_mut(slot)) {
             bedrock::clear_item_label(cell.net_id);
@@ -172,8 +183,8 @@ impl Server {
             .get_mut(key)
             .map(|m| std::mem::take(&mut m.waiting))
             .unwrap_or_default();
-        for (slot, item, count, name, lore) in waiting {
-            if !self.menu_fill(key, slot, &item, count, &name, &lore) {
+        for (slot, item, count, name, lore, ench) in waiting {
+            if !self.menu_fill(key, slot, &item, count, &name, &lore, ench) {
                 warn!(
                     "[{}] inventaire:setItem : objet inconnu « {} »",
                     key.split('\t').next().unwrap_or(""),
@@ -216,6 +227,10 @@ impl Server {
         if id.is_empty() {
             return;
         }
+        // « identifiant[<TAB>none | <TAB>x<TAB>y<TAB>z] » : le coffre à animer, s'il est donné
+        let mut parts = id.split('\t');
+        let id = parts.next().unwrap_or("");
+        let lid = self.menu_lid_target(addr, parts.collect());
         // (l'identifiant vient du plugin sans son nom : on retrouve l'inventaire qui le porte)
         let Some(key) = self
             .menus
@@ -292,7 +307,40 @@ impl Server {
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.menu_blocks = blocks;
             c.inv.menu_due = Some((key, due));
+            c.inv.menu_lid = lid;
         }
+    }
+
+    /// Le vrai coffre qui s'ouvre avec un inventaire de plugin : celui que le plugin désigne,
+    /// sinon celui que le joueur vient de cliquer (un plugin qui remplace l'écran d'un coffre
+    /// par son menu), s'il a un couvercle ou s'ouvre (coffres, coffre de l'Ender, boîtes de
+    /// shulker, tonneau).
+    fn menu_lid_target(&self, addr: &SocketAddr, given: Vec<&str>) -> Option<Pos> {
+        /// Ticks pendant lesquels un clic sur un coffre vaut pour le menu qui s'ouvre ensuite
+        const CLICK_WINDOW: u64 = 40;
+        let pos = match given.as_slice() {
+            [] => {
+                let (p, at) = self.clients.get(addr)?.last_click?;
+                if self.tick.saturating_sub(at) > CLICK_WINDOW {
+                    return None;
+                }
+                p
+            }
+            [x, y, z] => (x.parse().ok()?, y.parse().ok()?, z.parse().ok()?),
+            _ => return None,
+        };
+        if !crate::world::World::in_bounds(pos.1) {
+            return None;
+        }
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let short = self
+            .data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .unwrap_or("")
+            .trim_start_matches("minecraft:");
+        super::chests::lid_sound(short, true)?;
+        Some(pos)
     }
 
     /// Ouvre les écrans dont le faux coffre a eu le temps d'apparaître.
@@ -321,6 +369,9 @@ impl Server {
                 .unwrap_or(false);
             let (Some(slots), true) = (slots, ready) else {
                 self.hide_menu_blocks(&addr);
+                if let Some(c) = self.clients.get_mut(&addr) {
+                    c.inv.menu_lid = None;
+                }
                 continue;
             };
             const WINDOW: u8 = 2;
@@ -339,6 +390,18 @@ impl Server {
                 &bedrock::container_open_block(WINDOW, 0, at),
             );
             self.send_block_content(&addr, &slots);
+            // Le vrai coffre cliqué s'ouvre chez tous ceux qui le voient, comme si le joueur
+            // l'avait ouvert ; il se referme avec l'écran (voir `lids_tick`)
+            let lid = self.clients.get(&addr).and_then(|c| c.inv.menu_lid);
+            if let Some(p) = lid {
+                let first = self.halves(p)[0];
+                if let Some(c) = self.clients.get_mut(&addr) {
+                    c.inv.menu_lid = Some(first);
+                }
+                if !self.lids.contains(&first) {
+                    self.lid(first, true);
+                }
+            }
         }
     }
 
@@ -366,6 +429,10 @@ impl Server {
     /// L'écran d'un inventaire de plugin se ferme : les faux coffres disparaissent, et le
     /// plugin est prévenu (avec le contenu, pour un inventaire libre).
     pub(super) fn menu_closed(&mut self, addr: &SocketAddr) {
+        // (le couvercle du vrai coffre se referme au tick suivant, si plus personne n'y regarde)
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.inv.menu_lid = None;
+        }
         let Some(key) = self.clients.get_mut(addr).and_then(|c| c.inv.menu.take()) else {
             return;
         };
@@ -553,7 +620,7 @@ mod tests {
         // Les cases se comptent à partir de 1
         let none = || (String::new(), Vec::<String>::new());
         let with = |slot, item: &str, count, (name, lore): (String, Vec<String>)| {
-            Some((slot, item.to_string(), count, name, lore))
+            Some((slot, item.to_string(), count, name, lore, crate::item::Ench(0)))
         };
         assert_eq!(
             parse_slot("1\tminecraft:diamond\t3"),
@@ -574,6 +641,15 @@ mod tests {
                 )
             )
         );
+        // Enchantements (sixième champ) ; un nom inconnu est ignoré
+        let (.., ench) = parse_slot("3\tdiamond_sword\t1\t\t\tsharpness=2,inconnu=4,knockback=1").unwrap();
+        let mut list = ench.list();
+        list.sort();
+        let id = |n| crate::item::enchant::enchant_of(n).unwrap().0;
+        let mut want = vec![(id("sharpness"), 2), (id("knockback"), 1)];
+        want.sort();
+        assert_eq!(list, want);
+        assert_eq!(parse_slot("3\tstone\t1").unwrap().5, crate::item::Ench(0));
         assert_eq!(
             (
                 parse_slot("0\tstone\t1"),

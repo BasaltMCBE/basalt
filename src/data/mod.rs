@@ -82,12 +82,17 @@ fn split_spec(spec: &str) -> (&str, Vec<(&str, Prop)>) {
         .split(',')
         .filter_map(|kv| {
             let (k, v) = kv.split_once('=')?;
+            // (true/false : les propriétés oui/non du jeu sont des octets, 1 ou 0)
+            let v = match v.trim() {
+                "true" => "1",
+                "false" => "0",
+                v => v,
+            };
             Some((
                 k.trim(),
-                v.trim()
-                    .parse::<i32>()
+                v.parse::<i32>()
                     .map(Prop::Int)
-                    .unwrap_or_else(|_| Prop::Str(v.trim().trim_matches('"').to_string())),
+                    .unwrap_or_else(|_| Prop::Str(v.trim_matches('"').to_string())),
             ))
         })
         .collect();

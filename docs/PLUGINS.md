@@ -374,13 +374,12 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `BlockSpreadEvent` | oui (rien ne se répand) | `getBlock()` (la place gagnée), `getSource()`, `getNewBlock()` (ce qu'elle va devenir : feu, eau, lave) | — |
 | `LootGenerateEvent` | oui (le coffre reste vide) | `getLootTable()` (`"village"`, `"desert_pyramid"`, `"shipwreck_treasure"`…), `getPosition()`, `getWorld()`, `getLoot()` | `setLoot(objets)` |
 | `CreatureTickEvent` | non | `getEntities()` — chaque seconde, les créatures de plugin qui ont un `onTick` | — |
-| `PlayerCheatEvent` | non | `getPlayer()`, `getCheck()` (`reach`, `cps`, `angle`, `multi`), `getValue()`, `getCount()` — l'anti-triche a ignoré un coup suspect (une fois par seconde au plus et par contrôle) : au plugin de décider d'une sanction (`joueur:kick`, `joueur:ban`) | — |
 | `WorldLoadEvent` | non | `getWorld()`, `getCreated()` — un monde vient d'ouvrir (aussi à la fin d'un `server.worlds.reset`) | — |
 | `WorldUnloadEvent` | non | `getWorld()` — un monde vient de fermer | — |
 | `LeavesDecayEvent` | oui (la feuille reste) | `getBlock()` | — |
 | `BlockFallEvent` | oui (le bloc ne tombe pas) | `getBlock()` (sable, gravier… qui va descendre) | — |
 | `BlockGrowEvent` | oui (rien ne pousse) | `getBlock()` (le bloc tel qu'il sera : culture grandie, herbe étendue, canne plus haute) | — |
-| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent` | voir [Créer des créatures](#réagir-à-ce-qui-arrive-aux-créatures) | `getEntity()` rend une créature | — |
+| `CreatureSpawnEvent`, `CreatureDamageEvent`, `CreatureDeathEvent`, `CreatureInteractEvent` | voir [Créer des créatures](#réagir-à-ce-qui-arrive-aux-créatures) | `getEntity()` rend une créature | — |
 | `ProjectileHitEvent`, `ExplosionEvent` | voir [Tirer un projectile](#tirer-un-projectile-depuis-un-plugin) | | `setPower(n)` |
 
 `getBlock()` renvoie un bloc : `bloc:getName()` (`"minecraft:stone"`), `bloc:getX()`,
@@ -435,7 +434,9 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 |---|---|---|
 | `joueur:getName()` ou `joueur.name` | — | pseudo du compte |
 | `joueur:getDisplayName()` | `joueur:setDisplayName(texte)` | nom montré dans le chat et les messages |
-| `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête |
+| `joueur:getNameTag()` | `joueur:setNameTag(texte)` | texte au-dessus de la tête, vu par les autres joueurs (pseudo par défaut). Couleurs `§` et icônes du pack permises, `\n` pour une 2e ou 3e ligne (128 caractères au plus) ; changé chez eux aussitôt |
+| | `joueur:setProperty(nom, n)` | propriété de joueur déclarée par `server.playerProperties.define` (voir [Propriétés de joueur](#propriétés-de-joueur)) : un entier, ramené dans ses bornes, que les packs de ressources lisent ; changé aussitôt chez lui et chez ceux qui le voient |
+| `joueur:getScoreTag()` | `joueur:setScoreTag(texte)` | ligne sous le pseudo (score, vie, grade…), vue par les autres joueurs ; vide par défaut, `""` la retire. Couleurs `§` permises (128 caractères au plus) ; changée chez eux aussitôt. Non sauvegardée : à remettre à chaque connexion |
 | `joueur:getGamemode()` | `joueur:setGamemode(n)` | mode de jeu : `GameMode.SURVIVAL` (0), `CREATIVE` (1), `ADVENTURE` (2), `SPECTATOR` (3) |
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
 | | `joueur:damage(n)` | blesse le joueur comme un coup : son armure, ses effets et les écouteurs de dégâts comptent |
@@ -443,7 +444,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getFood()` | `joueur:setFood(n)` | faim, de 0 à 20 |
 | `joueur:getXpLevel()` | `joueur:setXpLevel(n)` | niveau d'expérience |
 | `joueur:getXpProgress()` | `joueur:setXpProgress(n)` | progression vers le niveau suivant, de 0 à 1 |
-| `joueur:getPosition()` → `x, y, z` | `joueur:teleport(x, y, z)` | position **des pieds** (`teleport(joueur:getPosition())` ne déplace pas) |
+| `joueur:getPosition()` → `x, y, z` | `joueur:teleport(x, y, z)`, `joueur:teleport(x, y, z, lacet, tangage)` | position **des pieds** (`teleport(joueur:getPosition())` ne déplace pas). Avec le lacet (0 sud, 90 ouest, 180 nord, -90 est) et le tangage (-90 en haut, 90 en bas, 0 par défaut), le joueur regarde aussi dans cette direction (point d'apparition tourné vers quelque chose) |
 | `joueur:getFirstPlayed()` | — | première visite (secondes, comme `server.time()`) |
 | `joueur:isOnline()` | — | `true` tant que le joueur est en jeu |
 
@@ -496,11 +497,15 @@ joueur:hidePlayer(autre)           -- l'autre disparaît de son écran (Hide and
 joueur:showPlayer(autre)
 joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
 joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
+joueur:setImmobile(true)           -- figé sur place (compte à rebours, arrivée) ; isImmobile()
 ```
 
+`joueur:setImmobile(true)` fige le joueur sans rien afficher (pas d'icône d'effet ni de zoom,
+contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'accroupir, mais il
+tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
+
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
-et le fait d'être caché, cessent à sa déconnexion. L'anti-triche compte l'élan donné par le
-serveur : un joueur lancé n'est pas pris pour un tricheur.
+et le fait d'être caché, cessent à sa déconnexion.
 
 Le recul des coups entre joueurs se règle pour tout le serveur (`knockback`,
 `knockback-vertical` et `hit-delay`, section `players` de `basalt.yml`) ou coup par coup dans
@@ -523,6 +528,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `monde:spawnParticle(nom, x, y, z, options)` | pour tous les joueurs du monde à moins de 64 blocs |
 | Son | `joueur:playSound(nom, volume, hauteur, x, y, z)` | entendu de ce joueur seulement ; volume et hauteur valent 1, la position est la sienne |
 | | `monde:playSound(nom, x, y, z, volume, hauteur)` | pour tous les joueurs du monde à moins de 64 blocs |
+| | `joueur:stopSound(nom)` | coupe ce son chez ce joueur (musique d'un lobby avant un transfert, disque…) ; sans nom, tous ses sons et sa musique |
 | Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
 | | `joueur:clearTitle()` | efface le titre affiché |
@@ -573,7 +579,7 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 | `joueur:clearBossBar()` | la retire |
 | `joueur:setSkin(nom, { slim = true })` | donne au joueur le skin `resources/skins/<nom>.png` du plugin ; `slim` : bras fins |
 | `joueur:setCape(nom)` | lui donne la cape `resources/capes/<nom>.png` (64 × 32) |
-| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu |
+| `joueur:resetSkin()` | lui rend le skin et la cape de son jeu (avec `persona-skins: false` dans basalt.yml, le skin classique qui remplace un skin du créateur de personnage) |
 | `server.setNpcSkin(pnj, nom)` | donne un skin du plugin à un PNJ ; sans nom, l'apparence par défaut |
 
 | `joueur:addSkinPart(nom)` | ajoute au skin du joueur la pièce `resources/parts/<nom>.png` et `<nom>.geo.json` (chapeau, ailes, queue…), sans remplacer son skin ; huit pièces au plus |
@@ -792,18 +798,49 @@ appelé pour tous les joueurs en mouvement.
 |---|---|
 | `server.lookNpc(nom, direction, inclinaison)` | tourne le regard d'un PNJ, en degrés |
 | `NpcInteractEvent` (`onNpcInteract`) | un joueur clique ou frappe un PNJ : `getPlayer()`, `getNpc()` (son nom), `getAction()` (`"interact"` ou `"attack"`) |
-| `creature:teleport(x, y, z)` | déplace une créature |
+| `creature:teleport(x, y, z, direction)` | déplace une créature ; la `direction` (lacet en degrés : 0 sud, 90 ouest, 180 nord, 270 est) est facultative et la tourne |
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
+| `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
+| `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
+| `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
+| `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
+| `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
 | `joueur:isRiding()` | vrai s'il est en selle ou dans un bateau |
 | `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
 | `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
-| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur) ; les pieds sur un bloc |
+| `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur, ou vol permis) ; les pieds sur un bloc |
+| `joueur:setAllowFlight(true)`, `getAllowFlight()` | vol permis en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, et le contrôle du vol le laisse tranquille. `false` le fait redescendre |
 | `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
 
 Les créatures viennent des événements (`CreatureSpawnEvent` par exemple) : gardez celle que
 vous venez de faire apparaître pour lui donner des ordres ensuite.
+
+Un siège (banc, chaise) : une créature invisible et immobile sous le joueur, retirée quand il
+se lève (`PlayerDismountEvent`, bouton du jeu ou accroupi). Le joueur assis garde le corps
+tourné dans le sens de la créature : tournez-la avec `teleport` vers l'avant du siège.
+
+```lua
+local Siege = {}
+function Siege:onPlayerInteract(event)
+  local b = event:getBlock()
+  if event:getAction() ~= PlayerInteractEvent.RIGHT_CLICK_BLOCK or not b:getName():find("stairs") then return end
+  local j = event:getPlayer()
+  if j:isRiding() then return end
+  -- le cochon porte son cavalier à 0,63 bloc : la place assise est à mi-hauteur de la marche
+  local c = b:getWorld():spawnEntity("minecraft:pig", b:getX() + 0.5, b:getY() - 0.1, b:getZ() + 0.5)
+  c:setStatic(true); c:setInvisible(true); c:setPersistent(false)
+  c:teleport(b:getX() + 0.5, b:getY() - 0.1, b:getZ() + 0.5, 180) -- assis face au nord
+  c:setRider(j)
+  event:cancel()
+end
+function Siege:onPlayerDismount(event)
+  local c = event:getEntity()
+  if c and c:isInvisible() and c:isStatic() then c:remove() end
+end
+server.registerEvents(Siege)
+```
 
 ### Parler aux autres plugins, lancer une commande
 
@@ -905,7 +942,7 @@ world:setBlocks({ x, y, z, etat, x, y, z, etat })  -- beaucoup de blocs en une f
 | `world:getBlocks(x1, y1, z1, x2, y2, z2)` | états de tout un volume (1 000 000 de blocs au plus), dans une table plate rangée par y, puis x, puis z |
 | `world:setBlock(x, y, z, bloc)` | pose un bloc |
 | `world:setBlocks(t)` | pose beaucoup de blocs : `t` = `{ x, y, z, état, x, y, z, état, … }` (1 000 000 au plus) |
-| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`) ; nil s'il n'existe pas |
+| `server.blockState(nom)` | état par défaut d'un bloc (`"stone"` ou `"minecraft:stone"`), ou un état précis (`"minecraft:sweet_berry_bush[growth=3]"`, `"minecraft:lantern[hanging=true]"` : `true`/`false` valent `1`/`0` ; un bloc créé à états : `"monserveur:fourneau[basalt:facing=2]"`) ; nil s'il n'existe pas |
 | `server.blockName(état)` | nom du bloc d'un état |
 
 Un **état** est un entier qui désigne un bloc avec toutes ses propriétés (orientation d'un
@@ -1224,9 +1261,9 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | Fonction | Effet |
 |---|---|
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
-| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
+| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" }, enchants = { sharpness = 2 } }`, le nom et les lignes de description montrés dans l'infobulle, et les enchantements (noms du jeu, niveau de 1 à 31, comme pour `give`). Dans un inventaire libre, l'objet garde son nom, sa description et ses enchantements quand un joueur le prend |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
-| `inv:open(joueur)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord |
+| `inv:open(joueur, bloc)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord. Ouvert juste après un clic du joueur sur un coffre (coffre piégé, de l'Ender, boîte de shulker, tonneau), ce coffre s'anime chez tous les joueurs proches jusqu'à la fermeture, comme s'il était vraiment ouvert. `bloc` (facultatif) désigne lui-même le coffre à animer (un bloc, ou `{ x, y, z }`) ; `false` : aucun |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |
 | `inv:onClick(function(joueur, case, objet, quantité) … end)` | appelée à chaque clic sur une case (`objet` vaut `nil` sur une case vide) |
 | `inv:onClose(function(joueur, contenu) … end)` | appelée à la fermeture ; `contenu[case]` vaut `{ name = …, count = … }` pour chaque case occupée |
@@ -1356,8 +1393,13 @@ monde:setTime(6000)                 -- midi
 monde:stopTime()                     -- l'heure ne bouge plus (startTime() la relance)
 monde:setWeather("thunder", 120)     -- "clear", "rain" ou "thunder", pendant 120 secondes
 monde:setGameRule("keepInventory", true)
+monde:setGameRule("randomTickSpeed", 3)   -- les règles à nombre prennent un nombre
 if monde:getGameRule("doDaylightCycle") then … end
 ```
+
+Les 38 règles de Minecraft Bedrock sont là, sous leur nom du jeu (voir `docs/CONSOLE.md`),
+ainsi que les mécaniques de la section `gameplay` de basalt.yml (« hunger »…). Un changement
+est envoyé tout de suite au jeu des joueurs.
 
 | Fonction | Effet |
 |---|---|
@@ -1534,6 +1576,9 @@ monde:setLootTable(10, 64, -3, "monplugin:tresor")  -- ce coffre tire la table �
 local objets = server.lootTables.roll("monplugin:tresor")   -- tirer soi-même : une liste d'Item
 ```
 
+Une table peut être inscrite dès le chargement du plugin : les objets du jeu (et ceux des
+plugins) n'y sont pas encore connus, la table attend qu'ils le soient pour être vérifiée.
+
 | Fonction | Rôle |
 |---|---|
 | `register(nom, { rolls, entries })` | crée ou remplace une table (256 lignes, 27 tirages au plus ; 1 024 tables) |
@@ -1545,6 +1590,82 @@ local objets = server.lootTables.roll("monplugin:tresor")   -- tirer soi-même :
 Un générateur de plugin peut aussi nommer sa table dans `s:loot(x, y, z, "monplugin:tresor")`.
 `LootGenerateEvent` voit passer ces tables sous leur nom. Seuls le nom et la variante des
 objets passent dans la table (pas le nom propre ni la description). `reload` vide les tables.
+
+## Cartes dessinées et cadres
+
+Un plugin peut dessiner une carte (un plan, un logo, un tableau des scores…) et la poser dans
+un cadre :
+
+```lua
+local pixels = {}
+for y = 0, 127 do
+  for x = 0, 127 do
+    pixels[y * 128 + x + 1] = ((x // 16 + y // 16) % 2 == 0) and 0xffffff or 0x3050a0
+  end
+end
+local id = server.maps.draw("monplugin:damier", pixels)   -- même numéro à chaque démarrage
+
+local monde = server.getWorld()
+monde:setBlock(10, 65, 4, "minecraft:frame[facing_direction=4]")  -- cadre tourné vers l'ouest
+server.getScheduler():scheduleDelayedTask(function()
+  monde:setFrameItem(10, 65, 4, server.maps.item(id))
+end, 1)
+joueur:getInventory():addItem(server.maps.item("monplugin:damier"))  -- ou la donner
+```
+
+| Fonction | Effet |
+|---|---|
+| `server.maps.draw(nom, pixels)` | dessine une carte de 128 × 128 pixels : `pixels`, 16 384 couleurs `0xRRGGBB`, ligne par ligne de haut en bas (`-1` ou `false` : transparent). Rend son numéro, le même pour le même nom à chaque démarrage. Ceux qui la voient déjà reçoivent le nouveau dessin |
+| `server.maps.item(nom ou numéro, quantité)` | la carte remplie qui montre ce dessin |
+| `server.maps.id(nom)`, `server.maps.remove(nom)` | son numéro ; l'oublier |
+| `monde:setFrameItem(x, y, z, objet, rotation)` | met un objet dans le cadre (`minecraft:frame` ou `glow_frame`) posé à cette place, tourné de `rotation` huitièmes de tour (0 à 7) ; `nil` le vide |
+
+- Le dessin n'est pas enregistré : redessinez-le à chaque démarrage (dans le corps du plugin),
+  avant que les joueurs ne le voient. Le cadre, lui, garde sa carte.
+- Une image plus grande se coupe en cartes de 128 × 128, posées dans des cadres côte à côte.
+- 4 096 images au plus.
+
+## Propriétés de joueur
+
+Une propriété de joueur est un nombre entier que le serveur donne au jeu pour chaque joueur.
+Les packs de ressources la lisent en Molang avec `query.property('nom')`, sur l'entité du
+joueur : de quoi dessiner un joueur autrement selon un choix du plugin (une autre armure, un
+accessoire, une couleur…), chez lui comme chez les autres.
+
+```lua
+-- Au chargement du plugin : une propriété de 0 à 3 pour minecraft:player
+server.playerProperties.define("monplugin:armure", 0, 3)
+
+function MonPlugin:onPlayerJoin(event)
+  event:getPlayer():setProperty("monplugin:armure", 2)
+end
+```
+
+- Le nom porte l'espace de noms du plugin (`monplugin:nom`, minuscules) ; `minecraft:` est
+  refusé. 32 propriétés au plus, numérotées dans l'ordre de déclaration.
+- Le jeu apprend les propriétés à l'arrivée du joueur : déclarez-les au chargement du plugin,
+  avant que les joueurs n'arrivent. Une propriété déclarée plus tard n'est connue que des
+  joueurs arrivés après.
+- `joueur:setProperty(nom, n)` ramène `n` dans les bornes. La valeur part avec l'apparition du
+  joueur chez les autres, puis à chaque changement, à lui comme à eux. Elle n'est pas
+  sauvegardée : remettez-la à la connexion. Elle vaut le minimum tant qu'elle n'est pas posée.
+
+Côté pack, un exemple : une pièce d'armure dessinée selon la propriété de celui qui la porte.
+L'entité du joueur la recopie dans une variable (dans `scripts.pre_animation` de
+`entity/player.entity.json`), que l'objet porté (attachable) lit par `context.owning_entity` :
+
+```json
+"pre_animation": [
+  "variable.mon_armure = query.has_property('monplugin:armure') ? query.property('monplugin:armure') : 0;"
+]
+```
+
+```json
+"render_controllers": [
+  { "controller.render.armor": "(context.owning_entity->variable.mon_armure ?? 0) == 0" },
+  { "controller.render.mon_armure": "(context.owning_entity->variable.mon_armure ?? 0) > 0" }
+]
+```
 
 ## Ornements d'armure
 
@@ -1875,6 +1996,30 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `durability` | nombre | utilisations avant de casser ; l'objet ne s'empile plus et se tient comme un outil | ne s'use pas |
 | `attackDamage` | nombre | dégâts d'un coup | 1 |
 | `handEquipped` | vrai ou faux | tenu en main comme un outil | faux |
+| `cooldown` | texte | catégorie de recharge (minuscules, chiffres, `_`) : l'icône montre le voile qui se retire quand le plugin lance la recharge avec `joueur:startCooldown` | aucune |
+| `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
+
+### Temps de recharge
+
+`joueur:startCooldown(catégorie, secondes)` lance chez le joueur l'animation de recharge des
+objets de cette catégorie (le voile qui se retire sur l'icône, comme pour une perle de
+l'Ender). C'est un affichage : le plugin garde lui-même l'heure de fin et refuse l'usage
+avant (en annulant `PlayerItemUseEvent`, par exemple). Marche pour les objets créés avec
+`cooldown` et pour les catégories du jeu (`ender_pearl`, `goat_horn`, `wind_charge`…).
+
+```lua
+server.items.create("monserveur:dash", { name = "Dash", icon = "feather", cooldown = "monserveur_dash", cooldownTime = 8 })
+
+local prochain = {}
+function Ecoute:onPlayerItemUse(event)
+  local j = event:getPlayer()
+  if event:getItem().name ~= "monserveur:dash" then return end
+  if (prochain[j:getName()] or 0) > server.millis() then return event:cancel() end
+  prochain[j:getName()] = server.millis() + 8000
+  j:launch(1.4, 0.3)
+  j:startCooldown("monserveur_dash", 8)
+end
+```
 
 ### Menu créatif et groupes
 
@@ -2411,6 +2556,11 @@ l'exporte Blockbench en « Bedrock Entity » ;
   se déclarent dans le même fichier `.entity.json`, comme pour n'importe quel pack.
 - Un joueur qui a refusé le pack voit la créature invisible : rendez le pack obligatoire
   (`force_resources`, voir [PACKS.md](PACKS.md)) si elle compte pour le jeu.
+- Une animation du pack peut aussi être jouée à la demande, depuis le plugin :
+  `creature:playAnimation("animation.monserveur.gardien.frappe")`. Déclarez-la dans le
+  `.entity.json` (`"animations": { "frappe": "animation.monserveur.gardien.frappe" }`) ; le
+  jeu la joue une fois, par-dessus les animations habituelles de la créature, puis la quitte.
+  Pratique pour un boss : l'élan avant un coup, un cri au changement de phase.
 - `docs/exemples/pack-exemple.mcpack` contient un exemple complet (le « Gardien de rubis »
   du plugin `docs/exemples/RubisPack`).
 
@@ -2496,14 +2646,30 @@ server.entities.create("monserveur:garde", {
 
 ### Réagir à ce qui arrive aux créatures
 
-Trois événements concernent toutes les créatures, celles du jeu comme celles des plugins :
+Quatre événements concernent toutes les créatures, celles du jeu comme celles des plugins :
 
 | Événement | Annulable | Méthodes | Modifiable |
 |---|---|---|---|
 | `CreatureSpawnEvent` | oui (elle n'apparaît pas) | `getEntity()` | — |
 | `CreatureDamageEvent` | oui (le coup ne porte pas) | `getEntity()`, `getDamage()`, `getCause()`, `getDamager()` | `setDamage(n)` |
 | `CreatureDeathEvent` | non | `getEntity()`, `getKiller()` | — |
+| `CreatureInteractEvent` | oui (le jeu ne fait rien d'autre : ni nourrir, ni tondre, ni monter) | `getEntity()`, `getPlayer()`, `getItem()` (objet en main ou `nil`) | — |
 
+- `CreatureInteractEvent` : clic droit sur une créature, ou bouton d'interaction
+  (`setInteractText`) sur mobile et manette. Pour un PNJ ou un coffre en créature :
+
+  ```lua
+  local pnj = server.entities.spawn("monplugin:marchand", x, y, z)
+  pnj:setStatic(true)
+  pnj:setInteractText("Parler")
+
+  function Ecouteur:onCreatureInteract(event)
+    if event:getEntity():getType() == "monplugin:marchand" then
+      event:cancel()
+      ouvrirBoutique(event:getPlayer())
+    end
+  end
+  ```
 - `getDamager()` et `getKiller()` rendent le joueur en cause, ou `nil` si ce n'en est pas un
   (un loup, une chute).
 - `getCause()` vaut `"PLAYER_ATTACK"` ou `"CREATURE_ATTACK"`.
@@ -2626,8 +2792,10 @@ Précisions :
 - `joueur:kick`, `server.setMotd` et `server.stop` prennent effet **quand votre
   fonction se termine**, pas au milieu de son exécution.
 - `joueur:getPosition()` renvoie la dernière position acceptée par le serveur, mise à
-  jour à chaque tick. Avec `movement-check: true` (par défaut, section `players` de `basalt.yml`), les déplacements
-  impossibles sont refusés et n'apparaissent donc pas ici.
+  jour à chaque tick. Avec `movement-check: true` (par défaut, section `players` de `basalt.yml`), une position
+  invalide (plus de 5 blocs d'un coup) est refusée et n'apparaît donc pas ici. Basalt n'a pas
+  d'anti-triche intégré : un plugin peut en faire un avec `PlayerMoveEvent`,
+  `EntityDamageByEntityEvent`, `BlockBreakEvent` et `PlayerInteractEvent`, tous annulables.
 
 ### Constantes
 
@@ -2870,12 +3038,37 @@ premier lancement, ce fichier est une copie de `resources/config.yml`, commentai
 c'est cette copie que l'administrateur modifie (puis `reload`). Les valeurs données à
 `getConfig` servent de filet : un réglage absent du fichier (ajouté dans une nouvelle
 version du plugin, par exemple) y est ajouté avec cette valeur, sans toucher aux autres.
-Sans `resources/config.yml`, le fichier est créé à partir de ces seules valeurs. Forme
-reconnue : `clé: valeur` par ligne (texte, nombre, `true`/`false`, liste `[a, b]`),
-commentaires après `#`.
+Sans `resources/config.yml`, le fichier est créé à partir de ces seules valeurs. Dans une
+section qui existe déjà, une clé manquante prend aussi sa valeur par défaut (sans être écrite
+dans le fichier).
+
+Formes reconnues : `clé: valeur` (texte, nombre, `true`/`false`, `null`), textes entre
+guillemets `"…"` ou `'…'`, sections en retrait, listes en lignes `- élément` (éléments simples,
+sections ou listes), listes `[a, b]` et tables `{clé: valeur}` sur une ligne (imbriquées, et
+pouvant continuer sur les lignes suivantes), commentaires après `#`. Une table par défaut est
+écrite comme une section ou une liste en lignes, relue à l'identique.
 
 ```lua
-local config = server.getConfig({ message = "Bienvenue !", rayon = 30 })
+local config = server.getConfig({
+  message = "Bienvenue !",
+  rayon = 30,
+  coffres = { { nom = "commun", objets = { "pain", "pomme" } } },
+})
+```
+
+```yaml
+message: "Bienvenue !"
+rayon: 30
+mondes:
+  - lobby
+  - pvp
+prix: {pain: 3, épée: 10}
+coffres:
+  - nom: commun
+    objets: [pain, pomme]
+  - nom: rare
+    objets:
+      - diamant
 ```
 
 **Plusieurs fichiers de code.** `require` charge un module de `src/` :
