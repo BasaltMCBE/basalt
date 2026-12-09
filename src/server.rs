@@ -4735,15 +4735,8 @@ impl Server {
                 }
                 Action::PlayerCooldown(name, category, ticks) => {
                     if let Some(addr) = self.addr_of(&name) {
-                        if !self
-                            .refused_extras
-                            .contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN)
-                        {
-                            self.send(
-                                &addr,
-                                bedrock::ID_PLAYER_START_ITEM_COOLDOWN,
-                                &bedrock::item_cooldown(&category, ticks),
-                            );
+                        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
+                            self.send(&addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(&category, ticks));
                         }
                     }
                 }
