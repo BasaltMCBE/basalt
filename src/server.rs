@@ -18711,7 +18711,11 @@ mod tests {
             assert_eq!(id % (1 << 24), 0);
             seen.insert(id);
         }
-        assert!(seen.len() > 50, "plages trop souvent les mêmes : {}", seen.len());
+        assert!(
+            seen.len() > 50,
+            "plages trop souvent les mêmes : {}",
+            seen.len()
+        );
     }
 
     /// Le budget de positions : peu de monde, tout le monde est suivi de près ; dans une

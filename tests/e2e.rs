@@ -10536,12 +10536,12 @@ fn game_rules_are_sent_to_the_game_and_take_effect() {
     let mut steve = Client::join(addr, "Steve");
     // Une règle vrai/faux, puis une règle à nombre (sur 4 octets hors de StartGame)
     command(&mut steve, "/gamerule showCoordinates true");
-    assert_eq!(steve.wait_for(72), rule("showCoordinates", 1, &[1]));
+    assert_eq!(steve.wait_for(72), rule("showcoordinates", 1, &[1]));
     texts_until(&mut steve, "showCoordinates mise à jour : true");
     command(&mut steve, "/gamerule randomtickspeed 3");
     assert_eq!(
         steve.wait_for(72),
-        rule("randomTickSpeed", 2, &3u32.to_le_bytes())
+        rule("randomtickspeed", 2, &3u32.to_le_bytes())
     );
     command(&mut steve, "/gamerule randomTickSpeed vite");
     texts_until(&mut steve, "nombre entier");
