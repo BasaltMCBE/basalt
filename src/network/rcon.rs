@@ -22,10 +22,41 @@ const MAX_PACKET: usize = 4096;
 const MAX_CLIENTS: usize = 4;
 /// Mots de passe faux tolérés par adresse et par minute
 const MAX_FAILURES: u32 = 5;
+/// Délai total pour s'identifier (depuis l'ouverture de la connexion). Le délai de lecture de
+/// la prise (10 s) est par lecture : un client qui envoie un octet toutes les quelques secondes
+/// le réarme sans fin et tenait une place sans jamais donner de mot de passe (« slowloris »).
+/// Cette échéance absolue borne toute la phase d'identification, octet par octet.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn read_packet(s: &mut TcpStream) -> std::io::Result<(i32, i32, String)> {
+/// Lit exactement `buf.len()` octets sans dépasser l'échéance absolue : contrairement à
+/// `read_exact`, un filet d'octets ne peut pas prolonger la lecture indéfiniment.
+fn read_until(s: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> std::io::Result<()> {
+    let mut got = 0;
+    while got < buf.len() {
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "délai d'identification RCON dépassé",
+            ));
+        }
+        match s.read(&mut buf[got..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "connexion RCON fermée",
+                ))
+            }
+            Ok(n) => got += n,
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn read_packet(s: &mut TcpStream, deadline: Instant) -> std::io::Result<(i32, i32, String)> {
     let mut len = [0u8; 4];
-    s.read_exact(&mut len)?;
+    read_until(s, &mut len, deadline)?;
     let len = i32::from_le_bytes(len);
     if !(10..=MAX_PACKET as i32).contains(&len) {
         return Err(std::io::Error::new(
@@ -34,7 +65,7 @@ fn read_packet(s: &mut TcpStream) -> std::io::Result<(i32, i32, String)> {
         ));
     }
     let mut body = vec![0u8; len as usize];
-    s.read_exact(&mut body)?;
+    read_until(s, &mut body, deadline)?;
     let id = i32::from_le_bytes([body[0], body[1], body[2], body[3]]);
     let kind = i32::from_le_bytes([body[4], body[5], body[6], body[7]]);
     let text = &body[8..body.len() - 2];
@@ -139,9 +170,18 @@ fn serve(
     // (10 s pour donner le mot de passe : quatre connexions muettes ne bloquent pas RCON)
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
     s.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let opened = Instant::now();
     let mut authed = false;
     loop {
-        let (id, kind, text) = read_packet(&mut s)?;
+        // Avant l'identification, toute la lecture doit tenir dans AUTH_TIMEOUT depuis
+        // l'ouverture ; une fois identifié, chaque commande a tout le temps (le délai de prise
+        // de 120 s ferme une connexion vraiment inactive).
+        let deadline = if authed {
+            Instant::now() + Duration::from_secs(300)
+        } else {
+            opened + AUTH_TIMEOUT
+        };
+        let (id, kind, text) = read_packet(&mut s, deadline)?;
         match kind {
             3 => {
                 if same(&text, password) {
@@ -213,17 +253,18 @@ mod tests {
                 let _ = cmd.reply.send(format!("fait : {}", cmd.line));
             }
         });
+        let soon = || Instant::now() + Duration::from_secs(5);
         let mut s = TcpStream::connect(addr).unwrap();
         s.write_all(&packet(7, 3, "secret-123")).unwrap();
-        let (id, kind, _) = read_packet(&mut s).unwrap();
+        let (id, kind, _) = read_packet(&mut s, soon()).unwrap();
         assert_eq!((id, kind), (7, 2));
         s.write_all(&packet(8, 2, "/list")).unwrap();
-        let (id, kind, text) = read_packet(&mut s).unwrap();
+        let (id, kind, text) = read_packet(&mut s, soon()).unwrap();
         assert_eq!((id, kind, text.as_str()), (8, 0, "fait : list"));
         // Mauvais mot de passe : numéro -1, et la connexion se ferme
         let mut bad = TcpStream::connect(addr).unwrap();
         bad.write_all(&packet(1, 3, "faux")).unwrap();
-        let (id, _, _) = read_packet(&mut bad).unwrap();
+        let (id, _, _) = read_packet(&mut bad, soon()).unwrap();
         assert_eq!(id, -1);
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "abcd"));
         assert_eq!(
@@ -233,6 +274,41 @@ mod tests {
         assert_eq!(
             source("::ffff:1.2.3.4".parse().unwrap()),
             "1.2.3.4".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    /// Un client « slowloris » envoie un octet toutes les 120 ms sans jamais s'identifier :
+    /// le délai de lecture par prise (réarmé à chaque octet) ne l'arrête pas, mais l'échéance
+    /// absolue de `read_until` coupe la lecture à temps. Sans ce correctif, la connexion
+    /// occupait une place de RCON indéfiniment.
+    #[test]
+    fn a_trickle_of_bytes_cannot_hold_the_connection_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Le client envoie un octet toutes les 100 ms : plus souvent que le délai de prise
+        // (200 ms), donc ce délai ne se déclenche jamais — seule l'échéance absolue peut couper.
+        std::thread::spawn(move || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            for _ in 0..40 {
+                if c.write_all(&[0u8]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let (mut s, _) = listener.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let began = Instant::now();
+        // 20 octets attendus : à un octet / 100 ms, il en manquera encore à l'échéance (500 ms).
+        let mut buf = [0u8; 20];
+        let r = read_until(&mut s, &mut buf, began + Duration::from_millis(500));
+        let waited = began.elapsed();
+        assert!(r.is_err(), "la lecture au filet aurait dû être coupée");
+        // Coupée peu après l'échéance, pas après les 4 s de filet.
+        assert!(
+            (Duration::from_millis(400)..Duration::from_secs(2)).contains(&waited),
+            "coupée au mauvais moment : {:?}",
+            waited
         );
     }
 }

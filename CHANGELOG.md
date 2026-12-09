@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (sécurité, RCON) : une connexion RCON qui envoyait ses octets au compte-gouttes (un toutes les quelques secondes) sans jamais s'identifier tenait une place indéfiniment ; le délai de lecture de la prise (10 s) étant réarmé à chaque octet, quatre telles connexions suffisaient à fermer la console à distance aux vrais administrateurs (« slowloris »). L'identification doit désormais tenir dans une échéance absolue de 10 s depuis l'ouverture, octet par octet.
 - **Corrigé** (plugins) : les propriétés de joueur (`server.playerProperties`) ne se voyaient pas dans le jeu : il ignore un SyncActorProperty pour `minecraft:player`. Elles partent maintenant dans StartGame (propriétés du joueur), comme le fait GeyserMC.
 - **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
 
