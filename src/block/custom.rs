@@ -90,6 +90,9 @@ pub struct CustomBlock {
     pub texture_bottom: String,
     /// Laisse voir à travers les parties vides de son image (verre, feuillage, plante)
     pub transparent: bool,
+    /// Translucide : son image est mélangée à ce qu'il y a derrière, partie par partie selon son
+    /// opacité (eau, glace, verre teinté), au lieu de « plein ou vide ». Le rend aussi transparent.
+    pub translucent: bool,
     /// Arrête les joueurs et les créatures ; faux pour une plante, qu'on traverse
     pub solid: bool,
     /// Forme : un modèle du jeu ou du pack de ressources (vide : cube plein)
@@ -140,6 +143,7 @@ impl CustomBlock {
             texture_top: String::new(),
             texture_bottom: String::new(),
             transparent: false,
+            translucent: false,
             solid: true,
             geometry: String::new(),
             tool: ToolType::None,
@@ -199,6 +203,10 @@ impl CustomBlock {
                 }
                 "textureBottom" => def.texture_bottom = image(value)?,
                 "transparent" => def.transparent = flag(key, value)?,
+                "translucent" => {
+                    def.translucent = flag(key, value)?;
+                    def.transparent |= def.translucent;
+                }
                 "solid" => def.solid = flag(key, value)?,
                 "geometry" => {
                     // « geometry.mon_modele » (pack) ou « minecraft:geometry.cross » (jeu)
@@ -344,7 +352,9 @@ impl CustomBlock {
                 ("face_dimming", Tag::Byte(1)),
                 (
                     "render_method",
-                    text(if self.transparent {
+                    text(if self.translucent {
+                        "blend"
+                    } else if self.transparent {
                         "alpha_test"
                     } else {
                         "opaque"
@@ -901,6 +911,19 @@ mod tests {
                 .and_then(|m| m.get("*"))
                 .and_then(|m| m.str_of("render_method")),
             Some("alpha_test")
+        );
+        // Une eau qu'on ne traverse pas : image mélangée à ce qui est derrière
+        let eau = CustomBlock::parse("essai:eau", "texture\teau\ntranslucent\ttrue")
+            .unwrap();
+        assert!(eau.transparent);
+        assert_eq!(
+            eau.definition(10004)
+                .get("components")
+                .and_then(|c| c.get("minecraft:material_instances"))
+                .and_then(|m| m.get("materials"))
+                .and_then(|m| m.get("*"))
+                .and_then(|m| m.str_of("render_method")),
+            Some("blend")
         );
         // Une dalle : boîte d'un demi-bloc de haut, en seizièmes de bloc pour le jeu
         let slab = CustomBlock::parse("essai:dalle", "height\t0.5\nwidth\t0.75")
