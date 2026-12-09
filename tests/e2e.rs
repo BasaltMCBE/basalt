@@ -348,6 +348,10 @@ fn start_opts(
         let mut cfg = Config::default();
         // (tous les serveurs des tests partagent un même programme : sa mémoire ne dit rien d'un seul)
         cfg.max_memory_mb = 0;
+        // Les joueurs arrivent pile au point d'apparition (règle spawnRadius, 10 par défaut) :
+        // les tests visent des blocs et des positions relevés depuis ce point
+        cfg.rules
+            .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
         cfg.ip = "127.0.0.1".into();
         cfg.port = 0;
         cfg.plugins_dir = dir.to_string_lossy().into_owned();
@@ -10385,11 +10389,13 @@ fn block_state_accepts_true_and_false() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-etats-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // creative = false : les objets des plugins sont communs à tous les tests du programme, et
+    // ce bloc ne doit pas grossir le menu créatif que vérifie plugin_items_are_declared_to_the_game
     write_plugin(
         &dir,
         "etats",
         r#"
-server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing" })
+server.blocks.create("e2e:four", { name = "Four", texture = "stone", rotation = "facing", creative = false })
 local L = {}
 function L:onPlayerJoin(event)
   local a = server.blockState("minecraft:lantern[hanging=true]")
