@@ -325,6 +325,22 @@ pub fn enchant_of(word: &str) -> Option<(u8, u8)> {
         .map(|e| (e.0, e.2))
 }
 
+/// Enchantements écrits par un plugin : « sharpness=3,unbreaking=1 » (noms du jeu ; un nom
+/// inconnu est ignoré, le niveau est ramené entre 1 et 31).
+pub fn parse_list(text: &str) -> crate::item::Ench {
+    let mut ench = crate::item::Ench(0);
+    for pair in text.split(',') {
+        let Some((name, level)) = pair.split_once('=') else {
+            continue;
+        };
+        let Some((id, _, _)) = ENCHANTS.iter().find(|e| e.1 == name.trim()) else {
+            continue;
+        };
+        ench = ench.with(*id, level.trim().parse::<u8>().unwrap_or(1).clamp(1, 31));
+    }
+    ench
+}
+
 /// Le nom d'un enchantement.
 pub fn enchant_name(id: u8) -> &'static str {
     ENCHANTS

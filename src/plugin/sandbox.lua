@@ -497,6 +497,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
+  cooldown = "string", cooldownTime = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"
@@ -626,6 +627,16 @@ end
 -- Donne des objets : joueur:give("minecraft:diamond", 3) ; avec un nom et une description :
 -- joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", lore = { "Ligne 1", "Ligne 2" } })
 function Player:give(item, count, options) pdo(self.name, "give", labelled(tostring(item), options, "joueur:give(objet, quantité, options)"), count or 1) end
+-- Lance la recharge d'une catégorie d'objets chez ce joueur : le voile qui se retire sur
+-- l'icône, comme pour une perle de l'Ender (objets créés avec { cooldown = "categorie" }, ou
+-- catégories du jeu : "ender_pearl", "goat_horn", "wind_charge"…). Affichage seulement :
+-- c'est au plugin de refuser l'usage pendant la recharge.
+function Player:startCooldown(category, seconds)
+  if type(category) ~= "string" or not category:match("^[%l%d_]+$") then
+    error("joueur:startCooldown(catégorie, secondes) : la catégorie est un nom en minuscules, par exemple \"monserveur_dash\"", 2)
+  end
+  pdo(self.name, "cooldown", category, math.max(0, math.floor((tonumber(seconds) or 0) * 20 + 0.5)))
+end
 -- Remplace l'objet tenu : joueur:setItemInHand("minecraft:tnt", 16) ; sans objet, main vide ;
 -- mêmes options que give
 function Player:setItemInHand(item, count, options) pdo(self.name, "hand", labelled(item and tostring(item) or "", options, "joueur:setItemInHand(objet, quantité, options)"), count or 1) end
@@ -1881,8 +1892,8 @@ local function slot_of(self, slot, usage)
   return slot
 end
 
--- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" } },
--- montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
+-- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" },
+-- enchants = { sharpness = 2 } }, montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
 -- l'éditeur de menus (voir docs/FORMULAIRES.md, inventaires).
 function Inventory:setItem(slot, item, count, options)
   slot_of(self, slot, "inventaire:setItem(case, objet, quantité)")
@@ -1894,12 +1905,26 @@ function Inventory:setItem(slot, item, count, options)
   end
   local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
   local sheet = slot .. "\t" .. (item or "") .. "\t" .. tostring(item and (count or 1) or 0)
-  if options and (options.name ~= nil or options.lore ~= nil) then
+  if options and (options.name ~= nil or options.lore ~= nil or options.enchants ~= nil) then
     local lore = {}
     for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
       lore[#lore + 1] = clean(line)
     end
     sheet = sheet .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+    -- Enchantements : { sharpness = 3, unbreaking = 1 } (noms du jeu, niveau de 1 à 31)
+    if options.enchants ~= nil then
+      if type(options.enchants) ~= "table" then
+        error("inventaire:setItem(case, objet, quantité, options) : enchants est une table, par exemple { sharpness = 3 }", 2)
+      end
+      local enchants = {}
+      for name, level in pairs(options.enchants) do
+        if type(name) == "string" and name:match("^[%l_]+$") then
+          enchants[#enchants + 1] = name .. "=" .. math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+        end
+      end
+      table.sort(enchants)
+      sheet = sheet .. "\t" .. table.concat(enchants, ",")
+    end
   end
   modify("menu", self.id, "set", sheet)
   return self
