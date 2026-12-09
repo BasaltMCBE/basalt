@@ -6,6 +6,38 @@ __src, __module, __data, __protected, __plugin, __emit = nil, nil, nil, nil, nil
 local real_load, real_loadfile = load, loadfile
 local s_find, s_match, s_gsub = string.find, string.match, string.gsub
 
+-- Le chien de garde (temps/mémoire, voir worker.rs) lève une erreur « basalt: limite … » pour
+-- arrêter une tâche qui part en vrille. Comme pour les plugins (sandbox.lua), `pcall`/`xpcall`/
+-- `coroutine.resume` sont remplacés pour la relancer : sinon un `onRun` qui fait
+-- `while true do pcall(...) end` l'avalait et occupait un fil du bassin à 100 % sans fin.
+-- `is_limit` passe par des copies de `type`/`string.sub` hors de portée de la tâche.
+do
+  local r_type, s_sub = type, string.sub
+  local real_pcall, real_xpcall, real_error, real_resume = pcall, xpcall, error, coroutine.resume
+  local pack, unpack = table.pack, table.unpack
+  local function is_limit(e)
+    return r_type(e) == "string" and s_sub(e, 1, 15) == "basalt: limite "
+  end
+  pcall = function(f, ...)
+    local t = pack(real_pcall(f, ...))
+    if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end
+    return unpack(t, 1, t.n)
+  end
+  xpcall = function(f, h, ...)
+    local t = pack(real_xpcall(f, function(e)
+      if is_limit(e) then return e end
+      return h(e)
+    end, ...))
+    if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end
+    return unpack(t, 1, t.n)
+  end
+  coroutine.resume = function(co, ...)
+    local t = pack(real_resume(co, ...))
+    if not t[1] and is_limit(t[2]) then real_error(t[2], 0) end
+    return unpack(t, 1, t.n)
+  end
+end
+
 -- Valeurs simples écrites en Lua, comme server.saveData : textes, nombres, vrai/faux, tables.
 local function serialize(v, depth)
   depth = depth + 1

@@ -297,7 +297,8 @@ mod tests {
             }
         });
         let (mut s, _) = listener.accept().unwrap();
-        s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
         let began = Instant::now();
         // 20 octets attendus : à un octet / 100 ms, il en manquera encore à l'échéance (500 ms).
         let mut buf = [0u8; 20];
