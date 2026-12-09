@@ -1259,7 +1259,7 @@ Les cases se comptent **à partir de 1** : de 1 à 27, ou de 1 à 54.
 | Fonction | Effet |
 |---|---|
 | `server.inventory(titre, taille, options)` | crée l'inventaire ; `taille` vaut 27 ou 54 |
-| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" } }`, le nom et les lignes de description montrés dans l'infobulle |
+| `inv:setItem(case, objet, quantité, options)` | met un objet dans une case (quantité 1 par défaut) ; `options` : `{ name = "…", lore = { "…", "…" }, enchants = { sharpness = 2 } }`, le nom et les lignes de description montrés dans l'infobulle, et les enchantements (noms du jeu, niveau de 1 à 31, comme pour `give`). Dans un inventaire libre, l'objet garde son nom, sa description et ses enchantements quand un joueur le prend |
 | `inv:removeItem(case)`, `inv:clear()` | vide une case, ou toutes |
 | `inv:open(joueur, bloc)` | l'ouvre chez ce joueur ; l'écran qu'il avait ouvert se ferme d'abord. Ouvert juste après un clic du joueur sur un coffre (coffre piégé, de l'Ender, boîte de shulker, tonneau), ce coffre s'anime chez tous les joueurs proches jusqu'à la fermeture, comme s'il était vraiment ouvert. `bloc` (facultatif) désigne lui-même le coffre à animer (un bloc, ou `{ x, y, z }`) ; `false` : aucun |
 | `joueur:closeInventory()` | ferme l'écran ouvert chez ce joueur |

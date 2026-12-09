@@ -1881,8 +1881,8 @@ local function slot_of(self, slot, usage)
   return slot
 end
 
--- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" } },
--- montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
+-- `options` (facultatif) : { name = "§bNom affiché", lore = { "ligne 1", "ligne 2" },
+-- enchants = { sharpness = 2 } }, montrés dans l'infobulle de l'objet. Le nom peut porter le marqueur d'un style de
 -- l'éditeur de menus (voir docs/FORMULAIRES.md, inventaires).
 function Inventory:setItem(slot, item, count, options)
   slot_of(self, slot, "inventaire:setItem(case, objet, quantité)")
@@ -1894,12 +1894,26 @@ function Inventory:setItem(slot, item, count, options)
   end
   local clean = function(t) return (tostring(t):gsub("[%c]", " ")) end
   local sheet = slot .. "\t" .. (item or "") .. "\t" .. tostring(item and (count or 1) or 0)
-  if options and (options.name ~= nil or options.lore ~= nil) then
+  if options and (options.name ~= nil or options.lore ~= nil or options.enchants ~= nil) then
     local lore = {}
     for _, line in ipairs(type(options.lore) == "table" and options.lore or (options.lore ~= nil and { options.lore } or {})) do
       lore[#lore + 1] = clean(line)
     end
     sheet = sheet .. "\t" .. (options.name ~= nil and clean(options.name) or "") .. "\t" .. table.concat(lore, "\31")
+    -- Enchantements : { sharpness = 3, unbreaking = 1 } (noms du jeu, niveau de 1 à 31)
+    if options.enchants ~= nil then
+      if type(options.enchants) ~= "table" then
+        error("inventaire:setItem(case, objet, quantité, options) : enchants est une table, par exemple { sharpness = 3 }", 2)
+      end
+      local enchants = {}
+      for name, level in pairs(options.enchants) do
+        if type(name) == "string" and name:match("^[%l_]+$") then
+          enchants[#enchants + 1] = name .. "=" .. math.max(1, math.min(31, math.floor(tonumber(level) or 1)))
+        end
+      end
+      table.sort(enchants)
+      sheet = sheet .. "\t" .. table.concat(enchants, ",")
+    end
   end
   modify("menu", self.id, "set", sheet)
   return self
