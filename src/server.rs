@@ -10966,6 +10966,7 @@ impl Server {
                     self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
                 }
             }
+            "tip" => self.send(addr, bedrock::ID_TEXT, &bedrock::text_tip(text)),
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {

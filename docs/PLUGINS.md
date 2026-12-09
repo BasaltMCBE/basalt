@@ -531,6 +531,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `joueur:stopSound(nom)` | coupe ce son chez ce joueur (musique d'un lobby avant un transfert, disque…) ; sans nom, tous ses sons et sa musique |
 | Titre | `joueur:sendTitle(titre, sous-titre, durées)` | au milieu de l'écran ; durées en secondes : `{ fadeIn = 0.5, stay = 3.5, fadeOut = 1 }` |
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
+| | `joueur:sendTip(texte)` | astuce brève au-dessus de la barre d'objets ; ne remplace ni le titre ni la barre d'action, et un pack de ressources peut la redessiner (binding `#tip_text` du HUD) |
 | | `joueur:clearTitle()` | efface le titre affiché |
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |

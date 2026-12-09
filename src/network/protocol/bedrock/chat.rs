@@ -37,10 +37,24 @@ pub fn transfer(address: &str, port: u16) -> Vec<u8> {
 
 /// Message du serveur, sans auteur (variante « message seul », type 0).
 pub fn text_raw(message: &str) -> Vec<u8> {
+    text_message_only(0, message)
+}
+
+/// Astuce (« tip », type 5, variante « message seul ») : texte bref que le jeu affiche au-dessus
+/// de la barre d'objets, à la place du nom de l'objet tenu. Il passe par le binding `#tip_text`
+/// de l'écran du HUD (hud_tip_text), que les packs de ressources peuvent redessiner, et ne
+/// remplace ni le titre ni la barre d'action.
+pub fn text_tip(message: &str) -> Vec<u8> {
+    text_message_only(5, message)
+}
+
+/// TextPacket de la catégorie « message seul » (0) : traduction, catégorie, type, message,
+/// XUID et plateforme vides, pas de filtre.
+fn text_message_only(kind: u8, message: &str) -> Vec<u8> {
     let mut w = W::default();
     w.bool(false);
     w.varu32(0);
-    w.u8(0);
+    w.u8(kind);
     w.string(message);
     w.string("");
     w.string("");
@@ -565,5 +579,21 @@ mod command_list_tests {
                     .collect()
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod tip_tests {
+    use super::*;
+
+    #[test]
+    fn tip_differs_from_raw_message_only_by_its_type() {
+        let raw = text_raw("+5");
+        let tip = text_tip("+5");
+        assert_eq!(raw.len(), tip.len());
+        // traduction (faux), catégorie « message seul » (0), puis le type : 0 brut, 5 astuce
+        assert_eq!(&tip[..3], &[0, 0, 5]);
+        assert_eq!(&raw[..3], &[0, 0, 0]);
+        assert_eq!(&raw[3..], &tip[3..]);
     }
 }
