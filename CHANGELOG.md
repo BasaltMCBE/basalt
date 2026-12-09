@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.3.1] — 2026-12-09
+
 - **Corrigé** (sécurité, plugins) : un plugin pouvait faire lire n'importe quel fichier du serveur (secret du proxy, jetons, mot de passe RCON) par une requête HTTP dont le corps commençait par `@`. Le corps n'est plus jamais lu comme un fichier.
 - **Corrigé** (sécurité, plugins) : copie d'objets dans les inventaires verrouillés des plugins (boutiques, kits) par un jeu modifié qui visait leurs cases sous un autre numéro de conteneur. Les réponses forgées aux formulaires (bouton ou choix inexistant, curseur hors bornes) sont corrigées avant d'arriver au plugin.
 - **Corrigé** (sécurité) : un serveur en `xbox-auth: true` refuse les joueurs non vérifiés amenés par un proxy en `xbox-auth: false` ; `/function` lancée par un bloc de commande respecte les interdits du bloc ; les demandes de carte sont limitées (16 par seconde et par joueur) ; RCON laisse 10 s pour le mot de passe ; le secret des jetons Query est tiré au hasard.
