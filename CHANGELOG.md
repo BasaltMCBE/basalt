@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (proxy) : « Overwriting pattern template. Duplicate entries » pour chaque modèle d'ornement d'armure après un transfert : le serveur d'arrivée ne renvoie plus les ornements, que le jeu a déjà.
+- **Corrigé** (créatures) : le jeu écrivait « query.property called on an actor without a property component » pour le cochon (et se trompait de texture ou de son) : Basalt annonce maintenant les propriétés que le jeu lit pour le cochon, la vache, la poule, le chat, le loup, l'abeille, le happy ghast, le nautile zombie et le cube de soufre, avec leurs valeurs par défaut.
 - **Corrigé** (plugins) : les propriétés de joueur (`server.playerProperties`) ne se voyaient pas dans le jeu : il ignore un SyncActorProperty pour `minecraft:player`. Elles partent maintenant dans StartGame (propriétés du joueur), comme le fait GeyserMC.
 - **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
 
