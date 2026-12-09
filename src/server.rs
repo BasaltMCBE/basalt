@@ -507,6 +507,17 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
     if let Some((name, xuid, verified)) = &job.trusted {
         // (le proxy a vérifié le jeton Xbox et la clé de la liaison : on reprend son identité,
         // jamais celle que le login prétend)
+        // Ce serveur exige un compte Xbox vérifié (xbox-auth) : un proxy qui ne vérifie pas
+        // (xbox-auth: false dans proxy.yml) ne lui amène pas n'importe quel pseudo
+        if job.xbox_auth && !*verified {
+            return refused(
+                "Ce serveur n'accepte que les comptes Xbox vérifiés.",
+                Some(format!(
+                    "« {} » arrive par un proxy qui n'a pas vérifié son compte Xbox : mettez xbox-auth: true dans proxy.yml (ou xbox-auth: false dans basalt.yml)",
+                    crate::log::clean(name, 32)
+                )),
+            );
+        }
         login.name = name.clone();
         login.xuid = xuid.clone();
         if *verified && !xuid.is_empty() {
@@ -1144,6 +1155,11 @@ pub struct Server {
     zoom_offer: std::cell::Cell<Option<(i64, i64)>>,
     /// Dessin gardé des cartes verrouillées
     map_locked: HashMap<i64, Vec<u32>>,
+    /// Dessins de cartes récents (tick, pixels) : un jeu qui redemande une carte en boucle ne
+    /// fait pas redessiner 128 × 128 colonnes à chaque fois
+    map_drawn: HashMap<i64, (u64, std::sync::Arc<Vec<u32>>)>,
+    /// Demandes de cartes par joueur dans la seconde en cours (début, nombre)
+    map_asks: HashMap<SocketAddr, (u64, u32)>,
     /// Images dessinées par les plugins (`server.maps.draw`) : numéro -> pixels. Pas
     /// enregistrées : le plugin les redessine à chaque démarrage.
     map_images: HashMap<i64, Vec<u32>>,
@@ -1778,6 +1794,8 @@ impl Server {
             maps: HashMap::new(),
             zoom_offer: std::cell::Cell::new(None),
             map_locked: HashMap::new(),
+            map_drawn: HashMap::new(),
+            map_asks: HashMap::new(),
             map_images: HashMap::new(),
             maps_dirty: false,
             bundles: HashMap::new(),
@@ -4735,8 +4753,15 @@ impl Server {
                 }
                 Action::PlayerCooldown(name, category, ticks) => {
                     if let Some(addr) = self.addr_of(&name) {
-                        if !self.refused_extras.contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN) {
-                            self.send(&addr, bedrock::ID_PLAYER_START_ITEM_COOLDOWN, &bedrock::item_cooldown(&category, ticks));
+                        if !self
+                            .refused_extras
+                            .contains(&bedrock::ID_PLAYER_START_ITEM_COOLDOWN)
+                        {
+                            self.send(
+                                &addr,
+                                bedrock::ID_PLAYER_START_ITEM_COOLDOWN,
+                                &bedrock::item_cooldown(&category, ticks),
+                            );
                         }
                     }
                 }

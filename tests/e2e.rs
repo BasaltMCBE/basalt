@@ -9447,6 +9447,13 @@ fn moderators_and_command_blocks() {
         "groups:\n  modo:\n    permissions:\n      minecraft.command.time: true\n      minecraft.command.list: false\n    members: [Alex]\n",
     )
     .unwrap();
+    // (une fonction lancée par un bloc garde les interdits du bloc : pas d'op ni d'arrêt)
+    std::fs::create_dir_all(dir.join("functions")).unwrap();
+    std::fs::write(
+        dir.join("functions").join("escalade.mcfunction"),
+        "op Alex\nstop\nsay fonction finie\n",
+    )
+    .unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let command = |c: &mut Client, text: &str| {
@@ -9525,6 +9532,16 @@ fn moderators_and_command_blocks() {
     update(&mut steve, pos, 0, false, "say encore");
     expect_text(&mut alex, "[!] encore");
     expect_text(&mut alex, "[!] et la chaine suit");
+
+    // /function dans un bloc : « op » et « stop » refusés, le reste passe
+    command(&mut steve, "/setblock 4 -55 2 command_block");
+    expect_text(&mut steve, "Bloc placé");
+    update(&mut steve, (4, -55, 2), 0, false, "function escalade");
+    expect_text(&mut alex, "[!] fonction finie");
+    let ops = std::fs::read_to_string(dir.join("ops.txt")).unwrap_or_default();
+    assert!(!ops.to_lowercase().contains("alex"), "{}", ops);
+    command(&mut alex, "/gamemode creative");
+    expect_text(&mut alex, "permission");
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
