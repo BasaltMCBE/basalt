@@ -15657,7 +15657,7 @@ impl Server {
                         ),
                     }
                     if !experiment_skips_state(exp) {
-                        self.send_player_state(&addr, features);
+                        self.send_player_state(&addr, features, false);
                     }
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.stage = Stage::Spawning;
@@ -17196,7 +17196,14 @@ impl Server {
     }
 
     /// État initial du joueur (vie, capacités, inventaire vide…), envoyé avant le terrain.
-    fn send_player_state(&mut self, addr: &SocketAddr, features: crate::versions::Features) {
+    /// `transfer` : le joueur arrive d'un autre serveur par le proxy (le jeu garde ce qu'il a
+    /// reçu une fois pour toutes, comme les ornements d'armure).
+    fn send_player_state(
+        &mut self,
+        addr: &SocketAddr,
+        features: crate::versions::Features,
+        transfer: bool,
+    ) {
         if !features.editor_migration_version {
             return; // formats vérifiés uniquement pour les jeux 1.26.60 et plus
         }
@@ -17296,14 +17303,23 @@ impl Server {
             bedrock::ID_SYNC_ACTOR_PROPERTY,
             Some(bedrock::actor_property_armadillo()),
         ));
-        // (et celles du grinceur et du golem de cuivre)
-        for body in bedrock::actor_properties_more() {
+        // (et celles du grinceur et du golem de cuivre, puis celles que le jeu lit pour ses
+        // textures et ses sons : climat et voix du cochon, de la vache, de la poule…)
+        for body in bedrock::actor_properties_more()
+            .into_iter()
+            .chain(bedrock::vanilla_actor_properties())
+        {
             list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
         }
         // (celles que les plugins déclarent pour les joueurs partent dans StartGame)
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
-        // motifs et matières ajoutés par les plugins)
+        // motifs et matières ajoutés par les plugins). Après un transfert par le proxy, le jeu
+        // a déjà les ornements : les renvoyer les inscrirait en double (« Overwriting pattern
+        // template. Duplicate entries »).
         for id in [52u32, 302] {
+            if id == 302 && transfer {
+                continue;
+            }
             if self.has_captured(addr, id) {
                 let extended = (id == 302)
                     .then(|| self.captured(addr, id))
