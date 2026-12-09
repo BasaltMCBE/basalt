@@ -2154,6 +2154,7 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `textureFront` | texte | image de la face avant, pour un bloc tourné vers le joueur (`rotation = "facing"`) | celle de `texture` |
 | `rotation`, `stages` | | orientation à la pose, stades de croissance : voir « Blocs à états » | aucun |
 | `transparent` | vrai ou faux | les parties vides de l'image laissent voir à travers, et la lumière passe (vitre, feuillage, plante) | faux |
+| `translucent` | vrai ou faux | l'image se mélange à ce qu'il y a derrière selon son opacité, pixel par pixel (eau, glace, verre teinté) ; rend aussi le bloc `transparent` | faux |
 | `geometry` | texte | forme : un modèle du jeu (`minecraft:geometry.cross` pour une plante) ou de votre pack (`geometry.ma_dalle`) | cube plein |
 | `light` | nombre (0 à 15) | lumière émise | 0 |
 
