@@ -9,6 +9,12 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (sécurité, plugins) : un plugin pouvait faire lire n'importe quel fichier du serveur (secret du proxy, jetons, mot de passe RCON) par une requête HTTP dont le corps commençait par `@`. Le corps n'est plus jamais lu comme un fichier.
+- **Corrigé** (sécurité, plugins) : copie d'objets dans les inventaires verrouillés des plugins (boutiques, kits) par un jeu modifié qui visait leurs cases sous un autre numéro de conteneur. Les réponses forgées aux formulaires (bouton ou choix inexistant, curseur hors bornes) sont corrigées avant d'arriver au plugin.
+- **Corrigé** (sécurité) : un serveur en `xbox-auth: true` refuse les joueurs non vérifiés amenés par un proxy en `xbox-auth: false` ; `/function` lancée par un bloc de commande respecte les interdits du bloc ; les demandes de carte sont limitées (16 par seconde et par joueur) ; RCON laisse 10 s pour le mot de passe ; le secret des jetons Query est tiré au hasard.
+- **Corrigé** : l'objet tenu à la souris et la grille de fabrication sont rendus au joueur qui se déconnecte avec un écran ouvert.
+- **Ajouté** (documentation) : docs/SECURITE.md, guide de durcissement du serveur (pare-feu, SSH, service systemd, secrets) ; `basalt.service` plus strict.
+- **Corrigé** (tests) : les tests de bout en bout, lancés seulement à la publication d'une version, restaient bloqués depuis la règle `spawnRadius` : leurs joueurs n'apparaissaient plus au point visé. La 0.3.0 n'a pas pu être publiée pour cette raison.
 - **Corrigé** (plugins) : les propriétés de joueur (`server.playerProperties`) ne se voyaient pas dans le jeu : il ignore un SyncActorProperty pour `minecraft:player`. Elles partent maintenant dans StartGame (propriétés du joueur), comme le fait GeyserMC.
 - **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
 
