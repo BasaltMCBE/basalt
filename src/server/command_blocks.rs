@@ -40,6 +40,11 @@ const REFUSED: [&str; 16] = [
     "status",
 ];
 
+/// Commande interdite aux blocs de commande (et aux fonctions qu'ils lancent) ?
+pub(super) fn refused_in_blocks(command: &str) -> bool {
+    REFUSED.contains(&command)
+}
+
 /// Ce que contient un `CommandBlockUpdate` envoyé pour un bloc.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Update {

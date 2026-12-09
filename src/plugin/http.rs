@@ -62,6 +62,7 @@ fn private(ip: IpAddr) -> bool {
                 || o[0] == 0
                 || (o[0] == 100 && (64..128).contains(&o[1])) // CGNAT, Tailscale
                 || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // bancs d'essai
                 || o[0] >= 240
         }
         IpAddr::V6(v) => {
@@ -69,11 +70,24 @@ fn private(ip: IpAddr) -> bool {
                 return private(IpAddr::V4(v4));
             }
             let s = v.segments();
+            // Adresses IPv4 emballées : NAT64 (64:ff9b::/96) et 6to4 (2002::/16) mènent à
+            // l'adresse IPv4 qu'elles portent, parfois une du réseau local
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                let o = v.octets();
+                return private(IpAddr::V4(std::net::Ipv4Addr::new(
+                    o[12], o[13], o[14], o[15],
+                )));
+            }
+            if s[0] == 0x2002 {
+                let o = v.octets();
+                return private(IpAddr::V4(std::net::Ipv4Addr::new(o[2], o[3], o[4], o[5])));
+            }
             v.is_loopback()
                 || v.is_unspecified()
                 || v.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00 // adresses locales uniques
                 || (s[0] & 0xffc0) == 0xfe80 // lien local
+                || (s[0] & 0xffc0) == 0xfec0 // site local (ancien)
         }
     }
 }
@@ -214,7 +228,9 @@ pub fn perform(protected: bool, req: &Request) -> Result<(u16, String, Vec<u8>),
     if !req.body.is_empty() {
         let body = std::str::from_utf8(&req.body)
             .map_err(|_| "le corps envoyé doit être du texte (UTF-8)".to_string())?;
-        cfg.push_str(&format!("data-binary = {}\n", quoted(body)));
+        // (data-raw, jamais data-binary : avec celui-ci, un corps qui commence par « @ » ferait
+        // lire à curl le fichier de ce nom et l'enverrait, secrets du serveur compris)
+        cfg.push_str(&format!("data-raw = {}\n", quoted(body)));
     }
     cfg.push_str(&format!(
         "write-out = {}\n",
@@ -346,10 +362,21 @@ mod tests {
             "fd00::1",
             "::ffff:127.0.0.1",
             "0.0.0.0",
+            "198.18.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:101::1",
+            "fec0::1",
         ] {
             assert!(private(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["1.1.1.1", "8.8.8.8", "2606:4700::1111"] {
+        for ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "2606:4700::1111",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+        ] {
             assert!(!private(ip.parse().unwrap()), "{ip}");
         }
         assert!(resolve(true, "127.0.0.1", 80).is_err());
@@ -408,5 +435,56 @@ mod tests {
     #[test]
     fn config_text_is_quoted() {
         assert_eq!(quoted("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+    }
+
+    #[test]
+    fn a_body_starting_with_at_is_sent_as_is_never_read_as_a_file() {
+        use std::io::{BufRead, BufReader, Read};
+        let secret =
+            std::env::temp_dir().join(format!("basalt-http-secret-{}", std::process::id()));
+        std::fs::write(&secret, "SECRET-DU-SERVEUR").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut stream = stream;
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+            let _ = stream.write_all(&body);
+            body
+        });
+        let at = format!("@{}", secret.display());
+        let req = Request {
+            method: "POST".into(),
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: Vec::new(),
+            body: at.clone().into_bytes(),
+            timeout: 5,
+        };
+        // (plugin de confiance : la machine elle-même est joignable)
+        let result = perform(false, &req);
+        let received = server.join().unwrap();
+        let _ = std::fs::remove_file(&secret);
+        assert_eq!(String::from_utf8_lossy(&received), at);
+        assert_eq!(result.unwrap().2, at.into_bytes());
     }
 }
