@@ -147,6 +147,10 @@ pub struct Features {
     pub passenger_block_data: bool,
     /// 1.26.50 : le client attend VoxelShapes avant StartGame.
     pub voxel_shapes: bool,
+    /// 1.26.70 (protocole 2259) : PlaySound se termine par deux champs facultatifs de plus,
+    /// « délai avant lecture » et « attache à une entité » (un octet nul chacun quand ils
+    /// sont absents). Sans eux, le jeu 1.26.70 ne lit pas le paquet et se déconnecte.
+    pub sound_delay_and_attach: bool,
 }
 
 /// Ce que gère une version du jeu, d'après son numéro de protocole.
@@ -158,6 +162,7 @@ pub fn features(protocol: i32) -> Features {
         sctp_recovery_profile: protocol >= 2251,
         voxel_shapes: protocol >= 2193,
         passenger_block_data: protocol >= 2223,
+        sound_delay_and_attach: protocol >= 2259,
     }
 }
 
@@ -177,6 +182,7 @@ mod tests {
         assert!(f.jigsaw_before_start && f.chunk_biome_update_flag && f.editor_migration_version);
         assert!(!f.sctp_recovery_profile && features(2259).sctp_recovery_profile);
         assert!(f.passenger_block_data && !features(2168).passenger_block_data);
+        assert!(!f.sound_delay_and_attach && features(2259).sound_delay_and_attach);
     }
 
     #[test]

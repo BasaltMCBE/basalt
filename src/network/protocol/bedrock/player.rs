@@ -408,7 +408,8 @@ pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 176;
 pub const ID_PLAY_SOUND: u32 = 86;
 /// StopSound : coupe un bruit (ou tous) chez le client
 pub const ID_STOP_SOUND: u32 = 0x57;
-pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32) -> Vec<u8> {
+/// `newer` : client 1.26.70 et plus (`Features::sound_delay_and_attach`).
+pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32, newer: bool) -> Vec<u8> {
     let mut w = W::default();
     w.string(name);
     for v in [pos.0, pos.1, pos.2] {
@@ -420,6 +421,10 @@ pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32) -> 
     w.bool(false); // portée ordinaire
     w.bool(false); // pas de poignée pour l'arrêter
     w.bool(false); // depuis le début du son
+    if newer {
+        w.bool(false); // 1.26.70 : pas de délai avant la lecture
+        w.bool(false); // 1.26.70 : attaché à aucune entité
+    }
     w.0
 }
 
