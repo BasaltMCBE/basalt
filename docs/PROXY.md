@@ -91,7 +91,9 @@ alias de `aliases`) ; le port est ignoré.
 2. Le serveur d'arrivée ne renvoie ni packs ni StartGame : il fait comme un changement de
    monde (position, état du joueur, terrain). Le joueur garde le même numéro d'entité sur tout
    le réseau. Si la dimension change (surface → Nether), le jeu montre son court écran de
-   dimension, sinon rien.
+   dimension, sinon rien. Ce que le jeu ne reçoit qu'une fois, à l'entrée sur le réseau,
+   n'est pas renvoyé : les ornements d'armure (`server.trims`) restent ceux du premier
+   serveur. Déclarez donc les mêmes sur tous les serveurs.
 
 Pour les plugins, c'est un départ (`PlayerQuitEvent`) puis une arrivée (`PlayerJoinEvent`)
 ordinaires.

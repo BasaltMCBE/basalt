@@ -5334,11 +5334,14 @@ impl Server {
         // Propriétés d'entité annoncées à l'entrée (voir `bedrock::actor_properties`) : l'état du
         // tatou, du grinceur, l'oxydation du golem de cuivre et ce qu'il fait au coffre
         let state: Vec<(u32, i32)> = match m.species {
-            _ if m.ident.is_some() => Vec::new(),
+            _ if m.ident.is_some() => {
+                bedrock::vanilla_property_defaults(m.ident.as_deref().unwrap_or_default())
+            }
             Species::Armadillo => vec![(0, m.roll as i32)],
             Species::Creaking => vec![(0, m.ext.state as i32)],
             Species::CopperGolem => vec![(0, m.ext.state as i32), (1, m.ext.chest as i32)],
-            _ => Vec::new(),
+            // Les autres : valeurs par défaut des propriétés que le jeu lit (cochon, vache…)
+            _ => bedrock::vanilla_property_defaults(m.species.id()),
         };
         let properties = &state[..];
         bedrock::add_actor_with(

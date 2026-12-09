@@ -284,7 +284,7 @@ impl Server {
             &bedrock::teleport_player(protocol, id, spawn, pitch, yaw, yaw),
         );
         // Mode de jeu, capacités, inventaire, commandes autorisées, entités connues…
-        self.send_player_state(addr, features);
+        self.send_player_state(addr, features, true);
         for packet in weather::packets(weather::Sky::Clear, self.weather.sky) {
             self.send(addr, bedrock::ID_LEVEL_EVENT, &packet);
         }

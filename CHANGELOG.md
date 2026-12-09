@@ -11,6 +11,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [0.3.1] — 2026-12-09
 
+- **Corrigé** (proxy) : « Overwriting pattern template. Duplicate entries » pour chaque modèle d'ornement d'armure après un transfert : le serveur d'arrivée ne renvoie plus les ornements, que le jeu a déjà.
+- **Corrigé** (créatures) : le jeu écrivait « query.property called on an actor without a property component » pour le cochon (et se trompait de texture ou de son) : Basalt annonce maintenant les propriétés que le jeu lit pour le cochon, la vache, la poule, le chat, le loup, l'abeille, le happy ghast, le nautile zombie et le cube de soufre, avec leurs valeurs par défaut.
 - **Corrigé** (sécurité, plugins) : un plugin pouvait faire lire n'importe quel fichier du serveur (secret du proxy, jetons, mot de passe RCON) par une requête HTTP dont le corps commençait par `@`. Le corps n'est plus jamais lu comme un fichier.
 - **Corrigé** (sécurité, plugins) : copie d'objets dans les inventaires verrouillés des plugins (boutiques, kits) par un jeu modifié qui visait leurs cases sous un autre numéro de conteneur. Les réponses forgées aux formulaires (bouton ou choix inexistant, curseur hors bornes) sont corrigées avant d'arriver au plugin.
 - **Corrigé** (sécurité) : un serveur en `xbox-auth: true` refuse les joueurs non vérifiés amenés par un proxy en `xbox-auth: false` ; `/function` lancée par un bloc de commande respecte les interdits du bloc ; les demandes de carte sont limitées (16 par seconde et par joueur) ; RCON laisse 10 s pour le mot de passe ; le secret des jetons Query est tiré au hasard.

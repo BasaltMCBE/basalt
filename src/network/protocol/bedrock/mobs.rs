@@ -700,6 +700,143 @@ pub fn actor_properties_more() -> Vec<Vec<u8>> {
     ]
 }
 
+/// Type d'une propriété d'entité annoncée au jeu par SyncActorProperty.
+#[derive(Clone, Copy, Debug)]
+pub enum PropKind {
+    /// Une énumération : ses valeurs, dans l'ordre (la valeur envoyée est le rang).
+    Enum(&'static [&'static str]),
+    /// Un booléen (0 ou 1).
+    Bool,
+    /// Un entier borné (minimum, maximum).
+    Int(i32, i32),
+}
+
+/// Propriétés d'entités du jeu que le client lit dans ses fiches (textures, sons…), hors
+/// tatou, grinceur et golem de cuivre (voir plus haut) : (entité, [(propriété, type, valeur
+/// par défaut)]). Valeurs des fiches du jeu (`client_sync`). Sans cette annonce, le jeu
+/// écrit « query.property called on an actor without a property component » et se trompe
+/// de texture ou de son (cochon, vache, poule…).
+pub const VANILLA_PROPERTIES: &[(&str, &[(&str, PropKind, i32)])] = {
+    const CLIMATE: PropKind = PropKind::Enum(&["temperate", "warm", "cold"]);
+    &[
+        (
+            "minecraft:pig",
+            &[
+                ("minecraft:climate_variant", CLIMATE, 0),
+                (
+                    "minecraft:sound_variant",
+                    PropKind::Enum(&["default", "big", "mini"]),
+                    0,
+                ),
+            ],
+        ),
+        (
+            "minecraft:cow",
+            &[
+                ("minecraft:climate_variant", CLIMATE, 0),
+                (
+                    "minecraft:sound_variant",
+                    PropKind::Enum(&["default", "moody"]),
+                    0,
+                ),
+            ],
+        ),
+        (
+            "minecraft:chicken",
+            &[
+                ("minecraft:climate_variant", CLIMATE, 0),
+                (
+                    "minecraft:sound_variant",
+                    PropKind::Enum(&["default", "picky"]),
+                    0,
+                ),
+            ],
+        ),
+        (
+            "minecraft:cat",
+            &[(
+                "minecraft:sound_variant",
+                PropKind::Enum(&["default", "royal"]),
+                0,
+            )],
+        ),
+        (
+            "minecraft:wolf",
+            &[(
+                "minecraft:sound_variant",
+                PropKind::Enum(&["default", "big", "cute", "grumpy", "mad", "puglin", "sad"]),
+                0,
+            )],
+        ),
+        (
+            "minecraft:bee",
+            &[("minecraft:has_nectar", PropKind::Bool, 0)],
+        ),
+        (
+            "minecraft:happy_ghast",
+            &[("minecraft:can_move", PropKind::Bool, 1)],
+        ),
+        (
+            "minecraft:zombie_nautilus",
+            &[(
+                "minecraft:variant",
+                PropKind::Enum(&["default", "coral"]),
+                0,
+            )],
+        ),
+        (
+            "minecraft:sulfur_cube",
+            &[(
+                "minecraft:sulfur_cube_archetype",
+                PropKind::Enum(&[
+                    "none",
+                    "bouncy",
+                    "regular",
+                    "slow_bouncy",
+                    "slow_flat",
+                    "fast_flat",
+                    "light",
+                    "fast_sliding",
+                    "slow_sliding",
+                    "sticky",
+                    "high_resistance",
+                    "explosive",
+                    "hot",
+                    "cold",
+                ]),
+                0,
+            )],
+        ),
+    ]
+};
+
+/// Les SyncActorProperty de `VANILLA_PROPERTIES`.
+pub fn vanilla_actor_properties() -> Vec<Vec<u8>> {
+    VANILLA_PROPERTIES
+        .iter()
+        .map(|(entity, props)| {
+            let list: Vec<(&str, PropKind)> = props.iter().map(|(n, k, _)| (*n, *k)).collect();
+            actor_property_list(entity, &list)
+        })
+        .collect()
+}
+
+/// Valeurs par défaut des propriétés de cette entité du jeu, à joindre à son AddActor
+/// (numéro, valeur), dans l'ordre de `VANILLA_PROPERTIES`. Vide pour une autre entité.
+pub fn vanilla_property_defaults(entity: &str) -> Vec<(u32, i32)> {
+    VANILLA_PROPERTIES
+        .iter()
+        .find(|(e, _)| *e == entity)
+        .map(|(_, props)| {
+            props
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, v))| (i as u32, *v))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// SyncActorProperty pour une entité dont les propriétés sont des énumérations (même
 /// disposition que celle du tatou, relevée auprès du serveur officiel).
 pub fn actor_property_enums(entity: &str, properties: &[(&str, &[&str])]) -> Vec<u8> {
@@ -723,6 +860,51 @@ pub fn actor_property_enums(entity: &str, properties: &[(&str, &[&str])]) -> Vec
         w.string(name);
         named(&mut w, 3, "type");
         w.vari32(3); // une énumération
+        w.u8(0);
+    }
+    named(&mut w, 8, "type");
+    w.string(entity);
+    w.u8(0);
+    w.0
+}
+
+/// SyncActorProperty pour des propriétés de tous types (énumération, booléen, entier).
+/// Même disposition que `actor_property_enums` et `actor_property_ints` ; un booléen porte
+/// « name » et « type » 2.
+pub fn actor_property_list(entity: &str, properties: &[(&str, PropKind)]) -> Vec<u8> {
+    let mut w = W::default();
+    let named = |w: &mut W, tag: u8, name: &str| {
+        w.u8(tag);
+        w.string(name);
+    };
+    named(&mut w, 10, "");
+    named(&mut w, 9, "properties");
+    w.u8(10);
+    w.vari32(properties.len() as i32);
+    for (name, kind) in properties {
+        let ty = match kind {
+            PropKind::Enum(states) => {
+                named(&mut w, 9, "enum");
+                w.u8(8);
+                w.vari32(states.len() as i32);
+                for state in states.iter() {
+                    w.string(state);
+                }
+                3
+            }
+            PropKind::Bool => 2,
+            PropKind::Int(min, max) => {
+                named(&mut w, 3, "max");
+                w.vari32(*max);
+                named(&mut w, 3, "min");
+                w.vari32(*min);
+                0
+            }
+        };
+        named(&mut w, 8, "name");
+        w.string(name);
+        named(&mut w, 3, "type");
+        w.vari32(ty);
         w.u8(0);
     }
     named(&mut w, 8, "type");
@@ -803,6 +985,58 @@ mod property_tests {
             "{:?}",
             &spawn[spawn.len() - 8..]
         );
+    }
+
+    #[test]
+    fn the_general_builder_matches_the_enum_one() {
+        assert_eq!(
+            super::actor_property_list(
+                "minecraft:armadillo",
+                &[(
+                    "minecraft:armadillo_state",
+                    super::PropKind::Enum(&[
+                        "unrolled",
+                        "rolled_up",
+                        "rolled_up_peeking",
+                        "rolled_up_relaxing",
+                        "rolled_up_unrolling",
+                    ])
+                )]
+            ),
+            super::actor_property_armadillo()
+        );
+        assert_eq!(
+            super::actor_property_list("minecraft:player", &[("a:b", super::PropKind::Int(0, 3))]),
+            super::actor_property_ints("minecraft:player", &[("a:b", 0, 3)])
+        );
+        let b = super::actor_property_list(
+            "minecraft:bee",
+            &[("minecraft:has_nectar", super::PropKind::Bool)],
+        );
+        // un booléen : son nom, puis « type » 2 (zigzag 4), sans « enum » ni bornes
+        assert!(b.windows(8).any(|w| w == b"\x03\x04type\x04\x00"));
+        assert!(!b.windows(4).any(|w| w == b"enum"));
+    }
+
+    #[test]
+    fn the_pig_gets_its_climate_and_sound_properties() {
+        let all = super::vanilla_actor_properties();
+        let pig = all
+            .iter()
+            .find(|p| p.ends_with(b"\x0dminecraft:pig\x00"))
+            .expect("cochon annoncé");
+        let has = |s: &[u8]| pig.windows(s.len()).any(|w| w == s);
+        assert!(has(b"minecraft:climate_variant"));
+        assert!(has(b"minecraft:sound_variant"));
+        assert_eq!(
+            super::vanilla_property_defaults("minecraft:pig"),
+            vec![(0, 0), (1, 0)]
+        );
+        assert_eq!(
+            super::vanilla_property_defaults("minecraft:happy_ghast"),
+            vec![(0, 1)]
+        );
+        assert!(super::vanilla_property_defaults("minecraft:zombie").is_empty());
     }
 
     #[test]
