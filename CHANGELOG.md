@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : les propriétés de joueur (`server.playerProperties`) ne se voyaient pas dans le jeu : il ignore un SyncActorProperty pour `minecraft:player`. Elles partent maintenant dans StartGame (propriétés du joueur), comme le fait GeyserMC.
 - **Ajouté** (plugins) : `creature:setViewDistance(blocs)` montre une créature aux joueurs jusqu'à 512 blocs au lieu de 80 (boss, repère, icône visible de loin) ; elle reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature.
 
 ## [0.3.0] — 2026-12-09

@@ -15498,8 +15498,10 @@ impl Server {
                     }
                     let (spawn, yaw, pitch) = self.place_for_spawn(&addr);
                     let game_rules = crate::utils::gamerules::encode(&self.game_rules(), true);
+                    let player_properties = crate::player::properties::sync_packet();
                     let start = bedrock::start_game(&bedrock::StartGame {
                         game_rules: &game_rules,
+                        player_properties: player_properties.as_deref(),
                         entity_id: id,
                         difficulty: self.cfg.difficulty.id(),
                         gamemode: self
@@ -17267,10 +17269,7 @@ impl Server {
         for body in bedrock::actor_properties_more() {
             list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
         }
-        // (et celles que les plugins déclarent pour les joueurs)
-        if let Some(body) = crate::player::properties::sync_packet() {
-            list.push((bedrock::ID_SYNC_ACTOR_PROPERTY, Some(body)));
-        }
+        // (celles que les plugins déclarent pour les joueurs partent dans StartGame)
         // Recettes et ornements d'armure, tels que le serveur officiel les envoie (avec les
         // motifs et matières ajoutés par les plugins)
         for id in [52u32, 302] {
