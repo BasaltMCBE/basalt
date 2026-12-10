@@ -9,6 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.3.2] — 2026-12-10
+
+- **Ajouté** (plugins) : blocs créés `translucent` (l'image se mélange à ce qu'il y a derrière, comme l'eau, la glace ou le verre teinté) et `culling` (règles de masquage des faces d'un pack, dossier `block_culling`). Voir docs/PLUGINS.md.
 - **Corrigé** (sécurité, proxy) : avant son login, un joueur pouvait figer tout le réseau : chaque lot reçu était décompressé (jusqu'à 3 Mo) dans la boucle unique du proxy, la limite de débit ne comptait que la taille compressée, et les paquets autres que le login étaient ignorés sans sanction. Avant le login, le proxy n'accepte plus que trois lots et 3 Mo décompressés au total, et coupe au premier paquet inattendu ; plus rien n'est lu d'un joueur coupé.
 - **Corrigé** (sécurité, inventaire) : duplication d'objets par plusieurs actions « fabriquer » dans une même demande d'inventaire : chacune recréait le résultat, qui pouvait être pris entre les deux, alors que la grille (ou la case du villageois, ou l'atelier) n'était vérifiée qu'une fois à la fin. Le jeu n'en envoie jamais qu'une (« tout fabriquer » passe par le nombre de fabrications) : une demande qui en contient plusieurs est refusée.
 - **Corrigé** (sécurité, joueurs) : deux pseudos différents pouvaient partager le même fichier `players/<pseudo>.dat` — tout caractère hors lettres sans accent, chiffres, `_` et `-` y devenait `_` (« Jean Dupont » et « Jean_Dupont », ou deux pseudos de même longueur en cyrillique, en japonais…). Le second arrivait avec l'inventaire, le coffre de l'Ender et les permissions propres du premier, ce qui permettait aussi de dupliquer des objets. Chaque pseudo a maintenant son fichier (une empreinte du pseudo exact complète le nom quand il le faut) ; les anciens fichiers sont repris une fois par leur propriétaire.
