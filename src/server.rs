@@ -11878,7 +11878,7 @@ impl Server {
                     continue;
                 }
             };
-            let mut dropped: Vec<inventory::ItemStack> = Vec::new();
+            let mut dropped: Vec<(inventory::ItemStack, (Target, usize))> = Vec::new();
             let outcome = match self.clients.get_mut(addr) {
                 Some(c) if c.stage == Stage::InGame => Self::run_stack_request(
                     &mut c.inv,
@@ -11892,13 +11892,15 @@ impl Server {
                 ),
                 _ => return,
             };
+            // (lâcher annulé : l'inventaire est renvoyé après la réponse, qui montre la case vidée)
+            let mut put_back = false;
             if !dropped.is_empty() {
                 // Lancé depuis les yeux du joueur, dans la direction de son regard
                 let at = self.throw_from(addr);
                 if let Some((at, vel)) = at {
-                    for stack in dropped {
+                    for (stack, from) in dropped {
                         let count = stack.count;
-                        // Écouteurs : un objet dont le lâcher est annulé revient dans l'inventaire
+                        // Écouteurs : un objet dont le lâcher est annulé revient à sa case
                         let out = self.fire(
                             "PlayerDropItemEvent",
                             vec![
@@ -11908,9 +11910,10 @@ impl Server {
                         );
                         if cancelled(&out) {
                             if let Some(c) = self.clients.get_mut(addr) {
-                                c.inv.add_kind(stack, count as u32);
+                                c.inv.put_back(from, stack);
+                                c.inv_touched = true;
                             }
-                            self.send_inventory(addr);
+                            put_back = true;
                             continue;
                         }
                         // Jeu qui refuse les objets au sol : l'objet est perdu, comme avant
@@ -11955,6 +11958,10 @@ impl Server {
                 None => bedrock::item_stack_response(request.id, None),
             };
             self.send(addr, bedrock::ID_ITEM_STACK_RESPONSE, &response);
+            if put_back {
+                self.send_inventory(addr);
+                self.show_held(addr);
+            }
             if bundle.is_some() {
                 // (un sac neuf vient de recevoir son numéro : le jeu le reçoit avec lui)
                 let fresh = bundle == Some(0);
@@ -12086,18 +12093,21 @@ impl Server {
                             c.inv_touched = true;
                         }
                         // (la pile jetée garde sa variante et son usure)
-                        ok.then_some(inventory::ItemStack {
-                            count: d.count as u8,
-                            net_id: 0,
-                            ..stack
-                        })
+                        ok.then_some((
+                            inventory::ItemStack {
+                                count: d.count as u8,
+                                net_id: 0,
+                                ..stack
+                            },
+                            slot,
+                        ))
                     }
                     _ => None,
                 }
             }
             _ => return,
         };
-        let Some(thrown) = taken else {
+        let Some((thrown, thrown_from)) = taken else {
             self.send_inventory(addr);
             return;
         };
@@ -12113,8 +12123,10 @@ impl Server {
             ],
         );
         if cancelled(&out) {
+            // (l'objet revient dans la case d'où il a été jeté, pas dans la première libre)
             if let Some(c) = self.clients.get_mut(addr) {
-                c.inv.add_kind(thrown, thrown.count as u32);
+                c.inv.put_back((Target::Player, thrown_from), thrown);
+                c.inv_touched = true;
             }
             self.send_inventory(addr);
             return;
@@ -12610,7 +12622,7 @@ impl Server {
         craft: Option<&crate::data::Craft>,
         trade: Option<&mobs::TradeDeal>,
         station: Option<&stations::StationCraft>,
-        dropped: &mut Vec<inventory::ItemStack>,
+        dropped: &mut Vec<(inventory::ItemStack, (Target, usize))>,
         bags: &HashMap<u32, Vec<inventory::ItemStack>>,
     ) -> Option<Vec<(u8, u8, u8, i32, u16, u32)>> {
         // Une seule fabrication (recette, échange, atelier, balise) par demande : le jeu n'en
@@ -12630,7 +12642,7 @@ impl Server {
             return None;
         }
         let mut work = inv.clone();
-        let mut thrown: Vec<inventory::ItemStack> = Vec::new();
+        let mut thrown: Vec<(inventory::ItemStack, (Target, usize))> = Vec::new();
         let mut touched: Vec<(Target, usize)> = Vec::new();
         // Coffre d'une monture : le jeu compte ses cases à partir de 1 (la case 0 est la selle
         // ou le tapis, tenue à part) ; dans l'inventaire de la monture, le coffre commence
@@ -12662,10 +12674,13 @@ impl Server {
                     let slot = at(from)?;
                     let stack = work.get(slot)?;
                     if !stack.is_empty() {
-                        thrown.push(inventory::ItemStack {
-                            count: (*count).min(stack.count),
-                            ..stack
-                        });
+                        thrown.push((
+                            inventory::ItemStack {
+                                count: (*count).min(stack.count),
+                                ..stack
+                            },
+                            slot,
+                        ));
                     }
                     inventory::Action::Remove {
                         count: *count,
@@ -19167,6 +19182,79 @@ mod tests {
     fn the_server_memory_is_measured() {
         let mb = memory_mb().expect("mémoire mesurée");
         assert!(mb < 1 << 20, "{} Mo", mb);
+    }
+
+    /// Objets jetés par une demande d'inventaire (glissés hors de l'inventaire, ou depuis une
+    /// case) : chacun garde la case d'où il vient, pour l'y remettre si un plugin annule.
+    #[test]
+    fn a_dropped_stack_remembers_where_it_came_from() {
+        use bedrock::{SlotRef, StackAction, StackRequest};
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let request = |actions: Vec<StackAction>| StackRequest {
+            id: -1,
+            actions,
+            created: None,
+            created_count: 0,
+            created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
+        };
+        let mut inv = PlayerWindows::new();
+        inv.main.slots[14] = inventory::ItemStack::new(1, 8, 3);
+        inv.main.slots[22] = inventory::ItemStack::new(2, 5, 4);
+        let mut dropped = Vec::new();
+        // La souris prend la case 22, puis la jette hors de l'inventaire
+        Server::run_stack_request(
+            &mut inv,
+            &request(vec![StackAction::Take {
+                count: 5,
+                from: at(12, 22),
+                to: at(59, 0),
+            }]),
+            None,
+            None,
+            None,
+            None,
+            &mut dropped,
+            &HashMap::new(),
+        )
+        .unwrap();
+        Server::run_stack_request(
+            &mut inv,
+            &request(vec![
+                StackAction::Drop {
+                    count: 5,
+                    from: at(59, 0),
+                },
+                StackAction::Drop {
+                    count: 2,
+                    from: at(12, 14),
+                },
+            ]),
+            None,
+            None,
+            None,
+            None,
+            &mut dropped,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(dropped.len(), 2);
+        assert_eq!(dropped[0].1, (Target::Cursor, 0));
+        assert_eq!(dropped[1].1, (Target::Player, 14));
+        // Annulés : chacun revient dans sa case, rien dans la première case libre
+        for (stack, from) in dropped {
+            inv.put_back(from, stack);
+        }
+        assert!(inv.main.slots[0].is_empty());
+        assert!(inv.cursor.slots[0].is_empty());
+        assert_eq!((inv.main.slots[22].id, inv.main.slots[22].count), (2, 5));
+        assert_eq!((inv.main.slots[14].id, inv.main.slots[14].count), (1, 8));
     }
 
     /// Échange avec un villageois : le prix quitte la case du villageois, le produit arrive ;
