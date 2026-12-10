@@ -811,6 +811,11 @@ struct Client {
     own_skin: Option<Arc<crate::player::Skin>>,
     /// Tick du dernier geste du bras relayé aux autres joueurs
     last_swing: u64,
+    /// Tick du dernier geste du joueur (bras, coup) : un transfert par le proxy attend
+    /// qu'il ait relâché (voir `proxied::GESTURE_SETTLE`)
+    last_gesture: u64,
+    /// Transfert par le proxy demandé pendant un geste : serveur, port, tick limite
+    transfer_pending: Option<(String, i64, u64)>,
     /// Objet en main tel que les autres joueurs le voient (identifiant, présent ou non)
     shown_held: Option<(i16, u8, u16, u64)>,
     /// … et dans sa seconde main
@@ -8873,9 +8878,21 @@ impl Server {
         let Some(c) = self.clients.get(addr) else {
             return Err("joueur absent".into());
         };
+        if self.link.has(addr) && self.gesture_held(c) {
+            // Derrière le proxy, en plein geste (un coup qui le transfère) : le transfert
+            // attend qu'il ait relâché (voir `proxied::GESTURE_SETTLE`)
+            let until = self.tick + proxied::GESTURE_WAIT_MAX;
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.transfer_pending = Some((host.to_string(), port, until));
+            }
+            return Ok(());
+        }
         self.store_player(c);
         if self.link.has(addr) {
             // Derrière le proxy : transfert sans écran de chargement
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.transfer_pending = None;
+            }
             return self.transfer_by_proxy(addr, host, port);
         }
         info!(
@@ -9213,6 +9230,10 @@ impl Server {
 
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
+        let now = self.tick;
+        if let Some(c) = self.clients.get_mut(addr) {
+            c.last_gesture = now;
+        }
         if self.cfg.debug {
             let found = self
                 .clients
@@ -16313,6 +16334,9 @@ impl Server {
                     // Geste du bras (frapper, miner, poser) : montré aux joueurs qui le voient,
                     // au plus quatre fois par seconde
                     let now = self.tick;
+                    if let Some(c) = self.clients.get_mut(&addr) {
+                        c.last_gesture = now;
+                    }
                     let relayed = match self.clients.get_mut(&addr) {
                         Some(c)
                             if !self.animate_refused && now.saturating_sub(c.last_swing) >= 5 =>
@@ -16828,6 +16852,8 @@ impl Server {
                         recipe_key: 0,
                         skin: None,
                         last_swing: 0,
+                        last_gesture: 0,
+                        transfer_pending: None,
                         shown_held: None,
                         shown_off: None,
                         shown_armor: [(0, 0, 0); 4],
@@ -18611,6 +18637,7 @@ impl Server {
         {
             let _t = timings::scope("Tick — envoi du terrain (chunks)");
             self.transfer_timeouts();
+            self.pending_transfers();
             self.send_queued_chunks();
         }
         {
