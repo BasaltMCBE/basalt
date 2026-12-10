@@ -923,6 +923,8 @@ struct Client {
     food_timer: u32,
     /// Tick du début du repas en cours
     eating: Option<u64>,
+    /// L'aliment (objet, variante) dont le repas en cours a commencé
+    eating_what: (i16, u16),
     /// Lits de couleur déjà annoncés à ce joueur
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données
@@ -7138,11 +7140,11 @@ impl Server {
 
     /// PlayerInteractEvent (clic droit sur un bloc) : vrai si un écouteur l'annule.
     fn interact_cancelled(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
-        // Un spectateur n'ouvre ni porte ni coffre
+        // Un spectateur n'ouvre ni porte ni coffre ; un mort (écran de réapparition) non plus
         if self
             .clients
             .get(addr)
-            .map(|c| c.mode.is_spectator())
+            .map(|c| c.mode.is_spectator() || c.dead.is_some() || !c.joined)
             .unwrap_or(true)
         {
             return true;
@@ -8442,7 +8444,13 @@ impl Server {
                     ] {
                         for s in slots.iter_mut() {
                             if !s.is_empty() {
-                                stuff.push(*s);
+                                // (malédiction de disparition : l'objet ne tombe pas, il disparaît)
+                                if crate::item::banner::enchants_of(s)
+                                    .level(crate::item::enchant::VANISHING)
+                                    == 0
+                                {
+                                    stuff.push(*s);
+                                }
                                 *s = inventory::ItemStack::EMPTY;
                             }
                         }
@@ -11785,6 +11793,41 @@ impl Server {
                 }
                 _ => false,
             });
+            // Malédiction du lien : hors créatif, une pièce maudite ne quitte pas son emplacement
+            let bound = on_armor
+                && self.clients.get(addr).is_some_and(|c| {
+                    c.mode != GameMode::Creative
+                        && request.actions.iter().any(|a| {
+                            let from_armor = |r: &bedrock::SlotRef| {
+                                r.container == ARMOR_CONTAINER
+                                    && c.inv.armor.slots.get(r.slot as usize).is_some_and(|s| {
+                                        !s.is_empty()
+                                            && crate::item::banner::enchants_of(s)
+                                                .level(crate::item::enchant::BINDING)
+                                                > 0
+                                    })
+                            };
+                            match a {
+                                bedrock::StackAction::Take { from, .. }
+                                | bedrock::StackAction::Place { from, .. }
+                                | bedrock::StackAction::Drop { from, .. }
+                                | bedrock::StackAction::Destroy { from, .. } => from_armor(from),
+                                bedrock::StackAction::Swap { a, b } => {
+                                    from_armor(a) || from_armor(b)
+                                }
+                                _ => false,
+                            }
+                        })
+                });
+            if bound {
+                self.send(
+                    addr,
+                    bedrock::ID_ITEM_STACK_RESPONSE,
+                    &bedrock::item_stack_response(request.id, None),
+                );
+                self.send_inventory_with(addr, true);
+                continue;
+            }
             if on_armor {
                 let tick = self.tick;
                 let just_equipped = self
@@ -12881,20 +12924,47 @@ impl Server {
     /// l'objet tenu en main n'est pas posé.
     fn on_interact(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
         let state = self.world.get(pos.0, pos.1, pos.2);
+        // Objet tenu désactivé (disabled.txt) : il ne sert à rien sur ce bloc (briquet, seau,
+        // œuf d'apparition, houe…), mais le bloc s'ouvre ou s'actionne comme avec une main vide.
+        // Sans cela, seul le clic dans le vide et la pose de blocs respectaient la liste.
+        let item_off = self.held_is_disabled(addr);
+        if !item_off && self.item_on_block(addr, pos, state) {
+            return true;
+        }
+        // Accroupi avec un objet en main : le bloc cliqué n'est pas utilisé (ni ouvert, ni
+        // actionné), l'objet est posé contre lui, comme dans le jeu
+        if self
+            .clients
+            .get(addr)
+            .map(|c| c.sneaking && !c.inv.held().is_empty())
+            .unwrap_or(false)
+        {
+            // (une pièce d'armure ne se pose pas : elle s'enfile)
+            return !item_off && self.equip_held(addr);
+        }
+        self.block_reacts(addr, pos, state, item_off)
+    }
+
+    /// L'objet tenu agit sur le bloc cliqué (briquet, seau, houe, œuf…). Vrai s'il a servi.
+    fn item_on_block(&mut self, addr: &SocketAddr, pos: (i32, i32, i32), state: u32) -> bool {
         // Barrière : on y attache les animaux qu'on tient en laisse
         if self.is_fence(state) && self.tie_to_fence(addr, pos) {
             return true;
         }
-        // Briquet, boule de feu : un feu prend, la TNT s'amorce
+        // Aventure : les objets qui changent un bloc (feu, poudre d'os, œil de l'Ender) n'y
+        // servent pas, comme dans le jeu. Sans cela, un joueur d'un salon ou d'une arène en
+        // aventure allumait des feux et des TNT, faisait pousser des arbres.
+        let builder = self.clients.get(addr).is_some_and(|c| c.mode.can_build());
         if self.place_end_crystal(addr, pos) || self.use_spawn_egg(addr, pos) {
             return true;
         }
+        // Briquet, boule de feu : un feu prend, la TNT s'amorce
         // (bougies et feux de camp éteints s'allument au briquet, au lieu d'un feu à côté)
-        if self.light_block(addr, pos) || self.use_lighter(addr, pos) {
+        if builder && (self.light_block(addr, pos) || self.use_lighter(addr, pos)) {
             return true;
         }
         // Œil de l'Ender sur un cadre de portail de l'End
-        if self.use_ender_eye(addr, pos) {
+        if builder && self.use_ender_eye(addr, pos) {
             return true;
         }
         // Buisson à baies mûres : la cueillette
@@ -12918,7 +12988,7 @@ impl Server {
             return true;
         }
         // Poudre d'os : la culture, la pousse ou l'herbe grandit
-        if self.use_bone_meal(addr, pos) {
+        if builder && self.use_bone_meal(addr, pos) {
             return true;
         }
         // Houe : la terre est labourée
@@ -12926,20 +12996,18 @@ impl Server {
             return true;
         }
         // Hache, pelle, rayon de miel : bûche écorcée, cuivre gratté ou ciré, chemin
-        if self.tool_on_block(addr, pos) {
-            return true;
-        }
-        // Accroupi avec un objet en main : le bloc cliqué n'est pas utilisé (ni ouvert, ni
-        // actionné), l'objet est posé contre lui, comme dans le jeu
-        if self
-            .clients
-            .get(addr)
-            .map(|c| c.sneaking && !c.inv.held().is_empty())
-            .unwrap_or(false)
-        {
-            // (une pièce d'armure ne se pose pas : elle s'enfile)
-            return self.equip_held(addr);
-        }
+        self.tool_on_block(addr, pos)
+    }
+
+    /// Le bloc cliqué réagit (lit, cloche, coffre, porte…). `item_off` : l'objet tenu est
+    /// désactivé, il ne s'enfile pas.
+    fn block_reacts(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+        item_off: bool,
+    ) -> bool {
         // Lit : point de réapparition, et sommeil la nuit
         if self.data.as_ref().and_then(|d| d.block_name(state)) == Some("minecraft:bed") {
             self.use_bed(addr, pos);
@@ -12952,7 +13020,8 @@ impl Server {
         }
         // Chaudron, composteur, juke-box, pot de fleurs, gâteau, feu de camp, bloc musical,
         // ancre de réapparition
-        if self.use_special_block(addr, pos) {
+        // (ils se servent souvent de l'objet tenu : seau, disque, aliment… sauf s'il est désactivé)
+        if !item_off && self.use_special_block(addr, pos) {
             return true;
         }
         let (name, action, kind) = match self.block_at_state(state) {
@@ -12962,7 +13031,7 @@ impl Server {
             // Clic droit en visant un bloc ordinaire, une pièce d'armure en main : elle s'enfile.
             // (Le jeu le fait de son côté ; le serveur ne le faisait que pour un clic dans le
             // vide, d'où une armure visible mais qui ne protégeait pas.)
-            _ => return self.equip_held(addr),
+            _ => return !item_off && self.equip_held(addr),
         };
         // Coffre marqué par un plugin (`monde:setLootTable`) : il tire sa table
         if self.loot_chests.contains_key(&pos) {
@@ -13620,11 +13689,13 @@ impl Server {
             _ => return,
         };
         // Seau : remplir à une source, ou vider de l'eau ou de la lave
-        if near && item.count > 0 && self.use_bucket(addr, item.id, (x, y, z), face) {
+        // (objet désactivé : refusé plus bas, avec le message)
+        let item_off = self.held_is_disabled(addr);
+        if near && item.count > 0 && !item_off && self.use_bucket(addr, item.id, (x, y, z), face) {
             return;
         }
         // Flacon vide sur de l'eau : une bouteille d'eau
-        if near && item.count > 0 && self.fill_bottle(addr, item.id, (x, y, z), face) {
+        if near && item.count > 0 && !item_off && self.fill_bottle(addr, item.id, (x, y, z), face) {
             return;
         }
         let block = match self.block_for(item.id) {
@@ -14575,6 +14646,42 @@ impl Server {
             cancelled(&out)
         };
         let before = at(self, pos);
+        // Dans le Nether, l'eau versée s'évapore aussitôt (même dans une dalle) : le seau se
+        // vide sans rien poser, comme dans le jeu. Un poisson versé arrive quand même.
+        if !refused && filled == Some(Fluid::Water) && self.world.generator().kind.dimension() == 1
+        {
+            let centre = (pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            self.send_near(
+                centre,
+                bedrock::ID_LEVEL_SOUND_EVENT,
+                &bedrock::level_sound("fizz", centre, "", false, -1),
+            );
+            self.send(
+                addr,
+                bedrock::ID_UPDATE_BLOCK,
+                &bedrock::update_block(pos.0, pos.1, pos.2, before),
+            );
+            if wet.is_some() {
+                self.send(
+                    addr,
+                    bedrock::ID_UPDATE_BLOCK,
+                    &bedrock::update_block_layer(pos.0, pos.1, pos.2, self.world.air, 1),
+                );
+            }
+            if name != "water_bucket" {
+                self.bucket_release(&name, pos);
+            }
+            if !creative {
+                if let Some(id) = self.item_id("bucket") {
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.inv.replace_held(id);
+                    }
+                }
+            }
+            self.send_inventory(addr);
+            self.show_held(addr);
+            return true;
+        }
         if refused || (state != before && !self.world.set(pos.0, pos.1, pos.2, state)) {
             self.send_inventory(addr);
             self.send(
@@ -14759,6 +14866,38 @@ impl Server {
     }
 
     /// Change un bloc, prévient l'eau et la lave voisines, et l'envoie à tout le monde.
+    /// Un joueur change un bloc avec un objet sans en poser un vrai (houe, hache, pelle, rayon
+    /// de miel, feu du briquet) : les plugins le voient comme une pose (`BlockPlaceEvent`, le
+    /// bloc d'après), et peuvent la refuser. Sans cela, ces objets changeaient les blocs d'une
+    /// zone protégée (plugin Area) où rien ne se pose. Refusé : le joueur retrouve le bloc et
+    /// son inventaire. Vrai si le changement peut se faire.
+    pub(super) fn player_alters_block(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        state: u32,
+    ) -> bool {
+        if !self.plugins.listens("BlockPlaceEvent") {
+            return true;
+        }
+        let fields = vec![
+            ("player", self.name_json(addr)),
+            ("block", self.block_json(state, pos)),
+        ];
+        let out = self.fire("BlockPlaceEvent", fields);
+        if !cancelled(&out) {
+            return true;
+        }
+        let current = self.world.get(pos.0, pos.1, pos.2);
+        self.send(
+            addr,
+            bedrock::ID_UPDATE_BLOCK,
+            &bedrock::update_block(pos.0, pos.1, pos.2, current),
+        );
+        self.send_inventory(addr);
+        false
+    }
+
     fn change_block(&mut self, pos: (i32, i32, i32), state: u32) {
         if self.world.set(pos.0, pos.1, pos.2, state) {
             self.liquid_neighbours(pos);
@@ -16383,6 +16522,12 @@ impl Server {
                             );
                         } else if bedrock::is_attack(action) {
                             self.on_attack(&addr, target);
+                        } else if action == 0
+                            && !self.clients.get(&addr).is_some_and(|c| {
+                                c.joined && c.dead.is_none() && !c.mode.is_spectator()
+                            })
+                        {
+                            // (mort ou spectateur : il ne nourrit, ne monte ni n'attache rien)
                         } else if action == 0 {
                             // Clic droit sur une créature : les plugins d'abord (PNJ, coffre…),
                             // qui peuvent empêcher ce que fait le jeu
@@ -16397,6 +16542,10 @@ impl Server {
                                 if !self.may_touch_fixture(&addr, at) {
                                     return;
                                 }
+                            }
+                            // (objet désactivé : ni laisse, ni étiquette, ni seau, ni selle…)
+                            if self.held_disabled(&addr) {
+                                return;
                             }
                             if !self.creature_interact(&addr, target as i64)
                                 && !self.knot_clicked(target as i64)
@@ -16470,8 +16619,15 @@ impl Server {
                     // Geste fait avec l'objet tenu, sans viser de bloc
                     match bedrock::read_item_gesture(&body) {
                         Some(bedrock::ItemGesture::ClickAir) => {
-                            // Écouteurs : l'objet utilisé, et la possibilité de l'empêcher
-                            if self.held_disabled(&addr) {
+                            // Mort (écran de réapparition) ou spectateur : aucun objet ne sert.
+                            // Le jeu ne l'envoie pas ; un client modifié, si, et chaque objet
+                            // ne vérifiait pas l'état du joueur (manger, enfiler, pêcher…)
+                            let able = self.clients.get(&addr).is_some_and(|c| {
+                                c.joined && c.dead.is_none() && !c.mode.is_spectator()
+                            });
+                            if !able {
+                                self.send_inventory(&addr);
+                            } else if self.held_disabled(&addr) {
                                 // (objet désactivé : rien ne se passe)
                             } else if self.item_use_cancelled(&addr) {
                                 self.send_inventory(&addr);
@@ -16601,9 +16757,11 @@ impl Server {
                                         self.send_inventory(&addr);
                                     }
                                 }
-                            } else if self.place_stand(&addr, u.pos, u.face)
-                                || self.hang_painting(&addr, u.pos, u.face)
-                                || self.launch_rocket(&addr, u.pos, u.face)
+                            } else if !self.held_is_disabled(&addr)
+                                && ((self.clients.get(&addr).is_some_and(|c| c.mode.can_build())
+                                    && (self.place_stand(&addr, u.pos, u.face)
+                                        || self.hang_painting(&addr, u.pos, u.face)))
+                                    || self.launch_rocket(&addr, u.pos, u.face))
                             {
                                 // Porte-armure ou tableau : une entité, pas un bloc
                             } else if let Some(target) = target {
@@ -16882,6 +17040,7 @@ impl Server {
                         exhaustion: 0.0,
                         food_timer: 0,
                         eating: None,
+                        eating_what: (0, 0),
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),
                         pistons_seen: HashSet::new(),
@@ -18697,9 +18856,8 @@ impl Server {
         }
     }
 
-    /// L'objet tenu par ce joueur est-il désactivé ? Si oui, il en est prévenu et son
-    /// inventaire lui est renvoyé (le jeu a pu mimer l'action).
-    fn held_disabled(&mut self, addr: &SocketAddr) -> bool {
+    /// L'objet tenu par ce joueur est-il désactivé (sans le prévenir) ?
+    fn held_is_disabled(&self, addr: &SocketAddr) -> bool {
         if self.disabled.is_empty() {
             return false;
         }
@@ -18707,11 +18865,16 @@ impl Server {
             return false;
         };
         let name = self.held_name(c);
-        if name.is_empty()
-            || !self
+        !name.is_empty()
+            && self
                 .disabled
                 .contains(name.trim_start_matches("minecraft:"))
-        {
+    }
+
+    /// L'objet tenu par ce joueur est-il désactivé ? Si oui, il en est prévenu et son
+    /// inventaire lui est renvoyé (le jeu a pu mimer l'action).
+    fn held_disabled(&mut self, addr: &SocketAddr) -> bool {
+        if !self.held_is_disabled(addr) {
             return false;
         }
         // (un même geste arrive souvent en plusieurs paquets : le joueur n'est prévenu qu'une

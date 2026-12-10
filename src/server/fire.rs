@@ -142,6 +142,22 @@ impl Server {
                 .collect();
             let mut lit = false;
             for p in grounded.into_iter().chain(spots) {
+                // (là où le feu prendrait, les plugins de protection ont leur mot à dire : le
+                // bloc cliqué peut être hors d'une zone protégée et la flamme dedans)
+                let fire = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.default_state("minecraft:fire"));
+                if let Some(fire) = fire.filter(|_| {
+                    crate::world::World::in_bounds(p.1)
+                        && self.world.is_ready(p.0 >> 4, p.2 >> 4)
+                        && self.world.get(p.0, p.1, p.2) == self.world.air
+                        && self.fire_holds(p)
+                }) {
+                    if !self.player_alters_block(addr, p, fire) {
+                        break;
+                    }
+                }
                 if self.light_fire(p) {
                     // (dans un cadre d'obsidienne : le portail du Nether s'allume)
                     self.try_nether_portal(p);

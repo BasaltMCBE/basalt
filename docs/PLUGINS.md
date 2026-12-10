@@ -354,7 +354,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerCommandPreprocessEvent` | oui | `getPlayer()`, `getMessage()` (`"/commande arguments"`) | `setMessage(texte)` |
 | `ServerCommandEvent` | oui | `getCommand()` (commande tapée dans la console) | `setCommand(texte)` |
 | `BlockBreakEvent` | oui | `getPlayer()`, `getBlock()`, `getDrops()` | `setDrops({ { name = "minecraft:dirt", count = 2 } })` |
-| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé) | — |
+| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé ; aussi le bloc changé par une houe, une hache, une pelle ou un rayon de miel, le feu d'un briquet, et l'eau ou la lave d'un seau) | — |
 | `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
