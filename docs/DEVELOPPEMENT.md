@@ -26,7 +26,7 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `src/network/protocol/bedrock/` | paquets Bedrock, un fichier par thème : `codec`, `login`, `spawn`, `chunk`, `player`, `state`, `chat`, `blocks`, `items` |
 | `src/data/` | chargement des données du jeu : objets, blocs et états, recettes (`recipes.rs`), NBT, gzip |
 | `src/command/` | les commandes du jeu (`/tp`, `/give`, `/locate`…) et leurs arguments |
-| `src/tools/` | outils en ligne de commande : capture des données du serveur officiel (`capture`), palette des blocs (`gen-palette`) |
+| `src/tools/` | outils en ligne de commande : capture des données du serveur officiel (`capture`), palette des blocs (`gen-palette`), vérification des paquets d'une nouvelle version (`check-packets`) |
 | `data/` | fichiers de données du jeu (tirés du serveur officiel par le dépôt bedrock-data) ; `data/<protocole>/packets/` : paquets relevés auprès du serveur officiel par l'outil de capture |
 | `src/plugin/` | fiche `plugin.yml` (`manifest.rs`), moteur Lua et API (`lua.rs`), préambule et bac à sable (`sandbox.lua`), fil d'exécution dédié (`host.rs`), générateurs de terrain en Lua (`generator.rs`) |
 | `examples/stress.rs` | outil de charge : simule des centaines ou milliers de joueurs |
@@ -34,6 +34,27 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `examples/plugins/` | plugins d'exemple (non livrés : Basalt n'installe aucun plugin) : EasyEdit (édition du monde en volume, plugin en plusieurs fichiers), MultiWorld, Area (zones protégées : sphères, cuboïdes, mondes, flags), Gardien, Archipel (générateur de terrain : îles, palmiers, phares, `level-type=plugin:archipel`) |
 
 Tests : `cargo test`
+
+Avant d'envoyer une modification :
+
+```sh
+cargo fmt                                              # mise en forme
+cargo clippy --release --all-targets -- -D warnings    # relecture automatique
+```
+
+La CI refuse une demande de fusion mal mise en forme ou qui ajoute un avertissement de clippy
+(tâche `lint`, avec une version de Rust figée dans `.github/workflows/build.yml`). Les
+avertissements tolérés dans tout le projet sont listés dans `Cargo.toml` (`[lints.clippy]`) ;
+pour une exception locale, `#[allow(clippy::…)]` avec un commentaire qui dit pourquoi.
+
+**Règles pour garder le code facile à faire évoluer :**
+
+- un numéro de protocole ne s'écrit que dans `src/network/protocol/versions.rs` (voir
+  [MISE-A-JOUR.md](MISE-A-JOUR.md)) ;
+- un nouveau thème de jeu va dans son propre fichier de `src/server/` (`impl Server` dans
+  ce fichier, `use super::*;` en tête), pas à la suite de `server.rs` ;
+- les tests de bout en bout s'ajoutent à la fin de `tests/e2e.rs` : en cas de conflit entre
+  deux demandes de fusion, garder les deux.
 
 ## Publier une version
 
@@ -75,6 +96,9 @@ processeur Apple et Intel, avec Lua) et publie les archives ; `get.sh` et
 préversion `dev-latest` (`./update.sh -v dev`).
 
 ## Ajouter une version du jeu
+
+La marche à suivre complète (ce qui est automatique, comment savoir ce qui a changé, où le
+décrire) est dans [MISE-A-JOUR.md](MISE-A-JOUR.md).
 
 Les versions acceptées sont décrites dans `src/network/protocol/versions.rs`. Quand une
 version est ajoutée, mettez aussi à jour le tableau et les deux badges « Minecraft Bedrock »

@@ -77,9 +77,7 @@ pub fn teleport_player(
     yaw: f32,
     head_yaw: f32,
 ) -> Vec<u8> {
-    if protocol < 2225 {
-        return move_player(id, pos, pitch, yaw, head_yaw, true);
-    }
+    let _ = protocol; // (une seule disposition depuis la 1.26.60 : voir `versions::features`)
     let mut w = W::default();
     w.varu64(id as u64);
     w.f32(pos.0);

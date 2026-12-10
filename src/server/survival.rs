@@ -167,11 +167,11 @@ impl Server {
             // Paisible : la vie remonte d'un demi-cœur par seconde et la faim d'un point
             // toutes les demi-secondes, comme dans le jeu
             if peaceful {
-                if regenerates && d.health < d.max_health && tick % 20 == 0 {
+                if regenerates && d.health < d.max_health && tick.is_multiple_of(20) {
                     d.heal(1.0);
                     dirty = true;
                 }
-                if d.food < 20.0 && tick % 10 == 0 {
+                if d.food < 20.0 && tick.is_multiple_of(10) {
                     d.food = (d.food + 1.0).min(20.0);
                     dirty = true;
                 }

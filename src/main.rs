@@ -106,6 +106,39 @@ fn compare_models() {
     basalt::log::flush();
 }
 
+/// `basalt check-packets <dossier>` (voir `tools/check_packets.rs`). Code de sortie : 0 si
+/// tous les paquets présents se relisent, 3 si l'un a changé de disposition, 2 si aucun n'a
+/// été trouvé.
+fn check_packets(args: &[String]) -> i32 {
+    let Some(dir) = args.first() else {
+        eprintln!("Usage : basalt check-packets <dossier des paquets relevés>");
+        return 2;
+    };
+    let mut changed = false;
+    let mut found = false;
+    for (name, outcome) in basalt::tools::check_packets::check_dir(Path::new(dir)) {
+        match outcome {
+            None => println!("-  {} : absent", name),
+            Some(Ok(detail)) => {
+                found = true;
+                println!("ok {} : disposition inchangée ({})", name, detail);
+            }
+            Some(Err(why)) => {
+                found = true;
+                changed = true;
+                println!("!! {} : disposition CHANGÉE : {}", name, why);
+            }
+        }
+    }
+    if changed {
+        3
+    } else if found {
+        0
+    } else {
+        2
+    }
+}
+
 /// `basalt gen-palette <mojang-blocks.json> [palette précédente] [sortie]` (voir
 /// `tools/gen_palette.rs`). Code de sortie : 0 si tout est sûr, 3 si des états de blocs
 /// nouveaux sont à vérifier, 1 en cas d'erreur.
@@ -206,6 +239,11 @@ fn main() {
     // liste publiée par Mojang (bedrock-samples), sans démarrer le serveur
     if args.get(1).map(|a| a == "gen-palette").unwrap_or(false) {
         std::process::exit(gen_palette(&args[2..]));
+    }
+    // « basalt check-packets versions/1.26.80.1/packets » : les paquets relevés d'une nouvelle
+    // version ont-ils encore la disposition que Basalt écrit ? (voir docs/MISE-A-JOUR.md)
+    if args.get(1).map(|a| a == "check-packets").unwrap_or(false) {
+        std::process::exit(check_packets(&args[2..]));
     }
     // « basalt encrypt-pack monpack.mcpack » : chiffre un pack, sans démarrer le serveur
     if args.get(1).map(|a| a == "encrypt-pack").unwrap_or(false) {

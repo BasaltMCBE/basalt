@@ -490,7 +490,7 @@ impl Server {
         );
         // Inventaire, armure et seconde main vidés : le serveur suivant n'envoie que ce qu'il a
         if let Some(protocol) = self.clients.get(addr).map(|c| c.protocol) {
-            if protocol >= 2225 {
+            if protocol >= crate::versions::MIN_PROTOCOL {
                 for window in [0u32, 119, 120] {
                     let pk = bedrock::container_items(
                         window,

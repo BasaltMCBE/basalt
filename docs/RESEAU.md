@@ -11,7 +11,7 @@ peuvent être connectés en même temps.
 | Protocole | Versions de Bedrock | Particularités gérées |
 |---|---|---|
 | 2225 | 1.26.60 à 1.26.66 | formats de base (relevés en 1.26.65) |
-| 2259 | préversion 1.26.70 | octet ajouté à la fin de `NetworkSettings` |
+| 2259 | 1.26.70 | octet ajouté à la fin de `NetworkSettings`, deux champs à la fin de `PlaySound` ; liste des joueurs pas encore relevée (skins par défaut) |
 
 Les préversions intermédiaires (protocoles entre ces numéros) sont aussi acceptées.
 Dans `basalt.yml`, section `versions` :

@@ -7,11 +7,8 @@ use std::net::SocketAddr;
 use super::*;
 use crate::tile::Tile;
 
-/// Bruit qui arrête la musique d'un juke-box
 /// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
 /// n'existe pas : vu en jeu, la musique continuait).
-/// StopSound.
-
 pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
 /// Chances (sur 100) qu'un objet fasse monter le composteur d'un niveau, comme dans le jeu.
@@ -1369,6 +1366,20 @@ fn pottable(block: &str) -> bool {
         )
 }
 
+/// Le bruit d'ambiance d'un bloc allumé (noms de LevelSoundEvent, d'après pmmp/BedrockProtocol) :
+/// feu de camp non éteint, four, haut fourneau ou fumoir allumés.
+pub(super) fn crackle_sound(d: &crate::data::GameData, state: u32) -> Option<&'static str> {
+    let name = d.block_name(state)?.trim_start_matches("minecraft:");
+    match name {
+        "campfire" | "soul_campfire" => (d.prop(state, "extinguished") != Some(Prop::Int(1)))
+            .then_some("block.campfire.crackle"),
+        "lit_furnace" => Some("block.furnace.lit"),
+        "lit_blast_furnace" => Some("block.blastfurnace.fire_crackle"),
+        "lit_smoker" => Some("block.smoker.smoke"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,19 +1414,5 @@ mod tests {
                 && !pottable("mangrove_roots")
                 && !pottable("stone")
         );
-    }
-}
-
-/// Le bruit d'ambiance d'un bloc allumé (noms de LevelSoundEvent, d'après pmmp/BedrockProtocol) :
-/// feu de camp non éteint, four, haut fourneau ou fumoir allumés.
-pub(super) fn crackle_sound(d: &crate::data::GameData, state: u32) -> Option<&'static str> {
-    let name = d.block_name(state)?.trim_start_matches("minecraft:");
-    match name {
-        "campfire" | "soul_campfire" => (d.prop(state, "extinguished") != Some(Prop::Int(1)))
-            .then_some("block.campfire.crackle"),
-        "lit_furnace" => Some("block.furnace.lit"),
-        "lit_blast_furnace" => Some("block.blastfurnace.fire_crackle"),
-        "lit_smoker" => Some("block.smoker.smoke"),
-        _ => None,
     }
 }

@@ -67,6 +67,7 @@ fn start_backend(
 }
 
 /// Comme [`start_backend`], avec des réglages en plus.
+#[allow(clippy::ptr_arg)]
 fn start_backend_with(
     dir: &PathBuf,
     stop: Arc<AtomicBool>,

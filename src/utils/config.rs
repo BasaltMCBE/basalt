@@ -456,7 +456,7 @@ versions:
   game-version: \"1.26.65\"
   protocol: 2225
   # Versions acceptées, par numéro de protocole :
-  #   2225 = 1.26.60 à 1.26.66    2259 = préversion 1.26.70
+  #   2225 = 1.26.60 à 1.26.66    2259 = 1.26.70
   # max-protocol: auto accepte aussi les versions publiées depuis par bedrock-data (données
   # téléchargées par ./update.sh) ; un numéro fixe la limite
   min-protocol: 2225
