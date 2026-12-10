@@ -1870,6 +1870,11 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             Some(v) => LVal::Num(v),
             None => return bad_call(c, "un nombre est attendu"),
         },
+        // joueur:damage(n) : un coup (armure, effets, écouteurs), appliqué par le serveur
+        "damage" => match arg_num(c, l, 3) {
+            Some(v) if v.is_finite() && v > 0.0 => LVal::Num(v),
+            _ => return bad_call(c, "joueur:damage(dégâts) : un nombre positif attendu"),
+        },
         _ => return 0,
     };
     if let Some(p) = std::sync::Arc::make_mut(&mut c.info.pdata)
