@@ -867,7 +867,6 @@ fn xbox_authentication_flow() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c
     };
 
@@ -992,7 +991,6 @@ fn whitelist_keeps_strangers_out() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -1053,7 +1051,6 @@ end)
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -5235,7 +5232,16 @@ fn players_shoot_arrows_with_a_bow() {
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Arc = {}
-function Arc:onPlayerJoin(event) event:getPlayer():give("minecraft:bow", 1) end
+function Arc:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Alex" then
+    p:setGamemode(0)
+    p:give("minecraft:bow", 1)
+    p:give("minecraft:arrow", 64)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
 server.registerEvents(Arc)
 "#;
     write_plugin(&dir, "arc", plugin).unwrap();
@@ -5261,6 +5267,33 @@ server.registerEvents(Arc)
         arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
     }
     assert!(arrow, "la flèche n'est pas partie");
+    // En survie, le jeu joint au relâchement la flèche qu'il compte déjà dépensée (une action
+    // d'inventaire) : la flèche doit partir quand même (elle restait invisible, jamais tirée)
+    let mut a = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    a.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_millis(1300);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    // (une action : conteneur 0, fenêtre 0, case 1, 64 flèches → 63, abrégées)
+    a.game(
+        30,
+        &[
+            0, 0, 4, 1, 0, 0, 1, 1, 1, 0x40, 0, 1, 1, 0x3f, 0, 0, 0, 0, 0,
+        ],
+        Some(0xff),
+    );
+    let mut arrow = false;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until && !arrow {
+        let (id, body) = a.recv_game(true);
+        arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
+    }
+    assert!(arrow, "la flèche n'est pas partie en survie");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

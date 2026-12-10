@@ -279,12 +279,21 @@ impl Server {
             }
             return true;
         }
+        let bow_held = self
+            .clients
+            .get(addr)
+            .is_some_and(|c| self.held_name(c) == "bow");
         let Some(c) = self.clients.get_mut(addr) else {
             return false;
         };
         let Some(since) = c.drawing.take() else {
             return false;
         };
+        // (arc rangé entre-temps : la tension est perdue, sans quoi la flèche partait au
+        // relâchement suivant, en mangeant une pomme par exemple)
+        if !bow_held {
+            return false;
+        }
         let (eye, yaw, pitch, survival) = (
             c.pos,
             c.yaw.to_radians(),
