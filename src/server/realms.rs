@@ -706,6 +706,7 @@ impl Server {
         self.dismount(addr);
         self.force_close(addr);
         self.drop_hook(addr);
+        self.drop_pearls(addr);
         let old_sky = self.weather.sky;
         let old_dimension = self.world.generator().kind.dimension();
         let Some((id, from)) = self.clients.get(addr).map(|c| (c.id, c.pos)) else {

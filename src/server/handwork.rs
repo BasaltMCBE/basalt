@@ -204,7 +204,11 @@ impl Server {
             }
             None => return false,
         }
-        // (les plugins ont déjà pu refuser le clic : événement « block_click »)
+        // (les plugins ont déjà pu refuser le clic : événement « block_click » ; le bloc
+        // changé passe aussi par eux, comme une pose)
+        if !self.player_alters_block(addr, (x, y, z), out) {
+            return true;
+        }
         self.change_block((x, y, z), out);
         let centre = (x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
         let data = if sound == "item.use.on" {

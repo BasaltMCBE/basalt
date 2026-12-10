@@ -354,7 +354,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerCommandPreprocessEvent` | oui | `getPlayer()`, `getMessage()` (`"/commande arguments"`) | `setMessage(texte)` |
 | `ServerCommandEvent` | oui | `getCommand()` (commande tapée dans la console) | `setCommand(texte)` |
 | `BlockBreakEvent` | oui | `getPlayer()`, `getBlock()`, `getDrops()` | `setDrops({ { name = "minecraft:dirt", count = 2 } })` |
-| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé) | — |
+| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé ; aussi le bloc changé par une houe, une hache, une pelle ou un rayon de miel, le feu d'un briquet, et l'eau ou la lave d'un seau) | — |
 | `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
@@ -636,7 +636,7 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
 | `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
 
-| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas |
+| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas. Part aussi à l'arrivée d'une perle de l'Ender et au saut d'un fruit de chorus (annulé : le joueur ne bouge pas) |
 
 **Un plugin comme une classe (à la façon de PocketMine).** Le fichier principal peut rendre
 une classe héritée de `PluginBase` ; Basalt en crée l'objet et appelle `onLoad`, puis

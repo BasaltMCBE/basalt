@@ -86,6 +86,9 @@ impl Server {
             return false;
         }
         if !c.gliding || c.rocket_until > tick {
+            // (pas lancée : le jeu, qui l'a déjà retirée de la main, la retrouve, au lieu d'une
+            // fusée qui disparaît puis revient à la prochaine mise à jour de l'inventaire)
+            self.send_inventory(addr);
             return true;
         }
         let (at, survival) = (c.pos, c.mode.takes_damage());

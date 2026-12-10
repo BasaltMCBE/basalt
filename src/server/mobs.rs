@@ -678,6 +678,55 @@ impl Species {
             Species::Llama | Species::Horse | Species::Donkey | Species::Mule
         ) || self.born_tame()
     }
+    /// Se laisse mener en laisse (« minecraft:leashable » des fiches du jeu) : les animaux et
+    /// les golems, pas les monstres, les villageois ni les boss. Sans cette liste, une laisse
+    /// tendue (par un client modifié) emmenait un warden, un wither ou le dragon.
+    fn leashable(self) -> bool {
+        use Species::*;
+        matches!(
+            self,
+            Cow | Pig
+                | Sheep
+                | Chicken
+                | Rabbit
+                | Mooshroom
+                | Goat
+                | Llama
+                | Horse
+                | Donkey
+                | Mule
+                | Wolf
+                | Cat
+                | IronGolem
+                | Fox
+                | Ocelot
+                | Panda
+                | PolarBear
+                | Frog
+                | Camel
+                | Sniffer
+                | Armadillo
+                | Strider
+                | SnowGolem
+                | SkeletonHorse
+                | ZombieHorse
+                | TraderLlama
+                | Bee
+                | Parrot
+                | Allay
+                | Squid
+                | GlowSquid
+                | Dolphin
+                | Axolotl
+                | Hoglin
+                | Zoglin
+                | CopperGolem
+                | HappyGhast
+                | Nautilus
+                | ZombieNautilus
+                | CamelHusk
+        )
+    }
     /// Monture apprivoisée d'emblée (« is_tamed » des fiches du jeu) : il suffit de la seller
     fn born_tame(self) -> bool {
         matches!(
@@ -1797,6 +1846,14 @@ fn trade_job(m: &Mob) -> i32 {
 const TRADER_JOB: i32 = 100;
 /// Durée de sa visite : quarante minutes, comme dans le jeu.
 const TRADER_STAY: u64 = 48_000;
+
+/// Le marchand ambulant et ses deux lamas viennent seulement si les animaux apparaissent
+/// (réglage `spawn-animals`, ou règle doMobSpawning qui le règle aussi) et si les échanges sont
+/// permis. Bedrock n'a pas de règle doTraderSpawning (elle n'existe que sur Java) : sans ce
+/// lien, couper les animaux laissait venir marchands et lamas.
+fn trader_comes(cfg: &crate::utils::config::Config) -> bool {
+    cfg.spawn_animals && cfg.vanilla.trading
+}
 
 /// Métier que donne un poste de travail (d'après le nom du bloc).
 fn station_job(block: &str) -> Option<i32> {
@@ -5629,19 +5686,21 @@ impl Server {
     }
 
     /// Le marchand ambulant : de temps en temps il arrive près d'un joueur avec deux lamas,
-    /// reste quarante minutes, puis repart. Un seul à la fois.
+    /// reste quarante minutes, puis repart. Un seul à la fois. Il ne vient que si les animaux
+    /// apparaissent (voir [`trader_comes`]) ; sinon celui qui est là repart dès que possible.
     pub(super) fn trader_tick(&mut self) {
         let tick = self.tick;
-        if !tick.is_multiple_of(200) || !self.cfg.vanilla.trading {
+        if !tick.is_multiple_of(200) {
             return;
         }
+        let allowed = trader_comes(&self.cfg);
         // Départ : lui et ses lamas disparaissent (pas pendant un échange)
         if let Some((ids, until)) = self.trader_visit.clone() {
             let busy = self
                 .clients
                 .values()
                 .any(|c| c.inv.trade_mob == Some(ids[0]));
-            if !self.mobs.contains_key(&ids[0]) || (tick >= until && !busy) {
+            if !self.mobs.contains_key(&ids[0]) || ((tick >= until || !allowed) && !busy) {
                 for id in ids {
                     if self.mobs.contains_key(&id) {
                         self.remove_mob(id);
@@ -5668,7 +5727,16 @@ impl Server {
                     })
                     .map(|m| m.id),
             );
-            self.trader_visit = Some((ids, tick + TRADER_STAY / 2));
+            // (apparition coupée : il repart au passage suivant)
+            let until = if allowed {
+                tick + TRADER_STAY / 2
+            } else {
+                tick
+            };
+            self.trader_visit = Some((ids, until));
+            return;
+        }
+        if !allowed {
             return;
         }
         // Arrivée : une chance sur quatre toutes les vingt minutes
@@ -11566,7 +11634,7 @@ impl Server {
             return true;
         }
         // Une laisse en main : il est attaché au joueur
-        if held == "lead" && m.leash.is_none() && m.rider.is_none() {
+        if held == "lead" && m.leash.is_none() && m.rider.is_none() && m.species.leashable() {
             if let Some(mob) = self.mobs.get_mut(&id) {
                 mob.leash = Some(Leash::Player(*addr));
                 mob.target = None;
@@ -15084,6 +15152,20 @@ pub(crate) fn mount_fall_damage(distance: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trader_follows_spawn_animals() {
+        let mut cfg = crate::utils::config::Config::default();
+        assert!(trader_comes(&cfg), "vient par défaut");
+        cfg.spawn_animals = false;
+        assert!(
+            !trader_comes(&cfg),
+            "spawn-animals coupé : ni marchand ni lamas"
+        );
+        cfg.spawn_animals = true;
+        cfg.vanilla.trading = false;
+        assert!(!trader_comes(&cfg), "échanges coupés : pas de marchand");
+    }
 
     #[test]
     fn plugins_add_remove_and_clear_trades() {
