@@ -265,6 +265,8 @@ impl Server {
             });
         if let Some(c) = self.clients.get_mut(addr) {
             c.eating = again.map(|_| tick);
+            let held = c.inv.held();
+            c.eating_what = (held.id, held.meta);
         }
         if debug {
             debug!(
@@ -374,6 +376,18 @@ impl Server {
         let Some((name, meal)) = self.held_food(addr) else {
             return;
         };
+        // L'objet en main doit être celui dont le repas a commencé : sans cela, un autre aliment
+        // glissé dans la case pendant le repas (depuis l'inventaire) était mangé à sa place, avec
+        // la durée du premier (pomme dorée mangée en 16 ticks derrière une algue séchée…)
+        let same = self.clients.get(addr).is_some_and(|c| {
+            let held = c.inv.held();
+            (held.id, held.meta) == c.eating_what
+        });
+        if !same {
+            self.send_attributes(addr, false);
+            self.send_inventory(addr);
+            return;
+        }
         let (food, saturation) = (meal.hunger as f32, meal.saturation);
         // Écouteurs : le repas peut être refusé (le jeu, qui l'a déjà mimé, retrouve son état)
         if self.plugins.listens("PlayerItemConsumeEvent") {
@@ -418,18 +432,25 @@ impl Server {
             return;
         };
         let survival = c.mode.takes_damage();
-        if survival {
-            c.inv.consume_held();
-            c.inv_touched = true;
-        }
         if let Some(d) = c.data.as_mut() {
             d.food = (d.food + food).min(20.0);
             c.saturation = (c.saturation + saturation).min(d.food);
         }
         if survival {
-            if let Some(id) = meal.leftover.and_then(|n| self.item_id(n)) {
-                if let Some(c) = self.clients.get_mut(addr) {
-                    c.inv.add(id, 1);
+            // Ce qui reste (bol, flacon, seau) prend la place de l'aliment dans la main quand
+            // c'était le dernier, comme dans le jeu, sinon il va dans le sac
+            match meal.leftover.and_then(|n| self.item_id(n)) {
+                Some(id) => {
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.inv.replace_held(id);
+                        c.inv_touched = true;
+                    }
+                }
+                None => {
+                    if let Some(c) = self.clients.get_mut(addr) {
+                        c.inv.consume_held();
+                        c.inv_touched = true;
+                    }
                 }
             }
         }
@@ -445,6 +466,13 @@ impl Server {
         }
         if short == "chorus_fruit" {
             self.chorus_teleport(addr);
+        }
+        // Le lait retire tous les effets, le miel guérit du poison (comme dans le jeu)
+        if short == "milk_bucket" {
+            self.clear_effects(addr, None);
+        }
+        if short == "honey_bottle" {
+            self.clear_effects(addr, Some(super::effects::POISON));
         }
         for (effect, level, ticks) in doses {
             self.give_effect(addr, effect, level, ticks as u64, true);
@@ -1013,13 +1041,26 @@ impl Server {
                     return false;
                 };
                 let worn = c.inv.armor.slots[piece];
-                c.inv.armor.slots[piece] = held;
-                c.inv.main.slots[slot] = worn;
-                c.inv_touched = true;
-                c.armor_at = self.tick;
-                c.pos
+                // (malédiction du lien : la pièce portée ne s'enlève pas, hors créatif)
+                if c.mode != GameMode::Creative
+                    && !worn.is_empty()
+                    && crate::item::banner::enchants_of(&worn).level(crate::item::enchant::BINDING)
+                        > 0
+                {
+                    None
+                } else {
+                    c.inv.armor.slots[piece] = held;
+                    c.inv.main.slots[slot] = worn;
+                    c.inv_touched = true;
+                    c.armor_at = self.tick;
+                    Some(c.pos)
+                }
             }
             _ => return false,
+        };
+        let Some(at) = at else {
+            self.send_inventory_with(addr, true);
+            return true;
         };
         if self.cfg.debug {
             debug!("armure enfilée d'un clic droit (échange fait par le serveur)");

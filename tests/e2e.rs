@@ -11188,6 +11188,203 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Objets qui servent : chacun respecte l'état du joueur et les règles du jeu. Le lait retire
+/// les effets et rend le seau ; un aliment glissé dans la main pendant un repas n'est pas mangé à
+/// la place du premier ; la malédiction du lien garde le casque ; un objet désactivé ne sert pas
+/// sur un bloc ; en aventure, la boule de feu n'amorce pas de TNT ; la houe passe par
+/// BlockPlaceEvent ; un joueur mort n'enfile rien.
+#[test]
+fn used_items_follow_the_rules_of_the_game() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-objets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("disabled.txt"), "flint_and_steel\n").unwrap();
+    write_plugin(
+        &dir,
+        "objets",
+        r#"
+local T = { refuse = true }
+function T:onBlockPlace(event)
+  if T.refuse and event:getBlock():getName() == "minecraft:farmland" then event:cancel() end
+end
+server.registerEvents(T)
+server.command("t", "essais d'objets", function(args, j)
+  local w = server.getWorld()
+  local a = args[1]
+  if a == "lait" then
+    j:setGamemode(0)
+    j:setItemInHand("minecraft:milk_bucket", 1)
+    j:addEffect("speed", 60, 1)
+  elseif a == "main" then
+    j:sendMessage("main " .. j:getItemInHand())
+  elseif a == "pomme" then
+    j:setItemInHand("minecraft:golden_apple", 1)
+  elseif a == "echange" then
+    j:setItemInHand("minecraft:enchanted_golden_apple", 1)
+  elseif a == "lien" then
+    j:setArmor("helmet", "minecraft:iron_helmet", { enchants = { binding = 1 } })
+    j:setItemInHand("minecraft:diamond_helmet", 1)
+  elseif a == "casque" then
+    j:sendMessage("casque " .. j:getArmor().helmet)
+  elseif a == "houe" then
+    w:setBlock(1, -59, 1, "minecraft:grass_block")
+    w:setBlock(1, -58, 1, "minecraft:air")
+    j:setItemInHand("minecraft:diamond_hoe", 1)
+  elseif a == "permis" then
+    T.refuse = false
+  elseif a == "tnt" then
+    w:setBlock(1, -59, 1, "minecraft:tnt")
+    j:setItemInHand(args[2], 1)
+    if args[3] then j:setGamemode(tonumber(args[3])) end
+  elseif a == "bloc" then
+    j:sendMessage("bloc " .. tostring(server.blockName(w:getBlock(1, -59, 1).state)))
+  elseif a == "mort" then
+    j:setGamemode(0)
+    j:setArmor("helmet", nil)
+    j:setItemInHand("minecraft:golden_helmet", 1)
+    j:setHealth(0)
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Ce que le serveur envoie pendant `wait` : textes du tchat, et effets retirés (MobEffect, 3)
+    let listen = |c: &mut Client, wait: Duration| -> (String, bool) {
+        let until = std::time::Instant::now() + wait;
+        let (mut seen, mut removed) = (String::new(), false);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+                if id == 28 {
+                    let mut pos = 0;
+                    if read_varu32(&body, &mut pos).is_some() && body.get(pos) == Some(&3) {
+                        removed = true;
+                    }
+                }
+            }
+        }
+        (seen, removed)
+    };
+    let ask = |c: &mut Client, text: &str, needle: &str| -> String {
+        command(c, text);
+        let (seen, _) = listen(c, Duration::from_millis(800));
+        seen.lines()
+            .find(|l| l.contains(needle))
+            .map(|l| {
+                l[l.find(needle).unwrap()..]
+                    .trim_end_matches(|c: char| c == '\0' || c.is_control())
+                    .to_string()
+            })
+            .unwrap_or_else(|| panic!("« {} » sans réponse : {}", text, seen))
+    };
+    let click_air =
+        |c: &mut Client| c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let release = |c: &mut Client| c.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+
+    // Le lait : bu, il retire les effets et laisse le seau
+    command(&mut steve, "/t lait");
+    listen(&mut steve, Duration::from_millis(500));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(1800));
+    release(&mut steve);
+    let (_, removed) = listen(&mut steve, Duration::from_millis(500));
+    assert!(removed, "le lait n'a pas retiré l'effet");
+    assert_eq!(ask(&mut steve, "/t main", "main "), "main minecraft:bucket");
+
+    // Repas commencé avec une pomme dorée, pomme enchantée glissée dans la main : pas mangée
+    command(&mut steve, "/t pomme");
+    listen(&mut steve, Duration::from_millis(400));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/t echange");
+    std::thread::sleep(Duration::from_millis(1500));
+    release(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t main", "main "),
+        "main minecraft:enchanted_golden_apple"
+    );
+
+    // Malédiction du lien : le casque porté ne s'échange pas contre celui tenu
+    command(&mut steve, "/t lien");
+    listen(&mut steve, Duration::from_millis(400));
+    click_air(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t casque", "casque "),
+        "casque minecraft:iron_helmet"
+    );
+
+    // Houe : refusée par BlockPlaceEvent, l'herbe reste ; permise, la terre est labourée
+    command(&mut steve, "/t houe");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t bloc", "bloc "),
+        "bloc minecraft:grass_block"
+    );
+    command(&mut steve, "/t permis");
+    listen(&mut steve, Duration::from_millis(300));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t bloc", "bloc "),
+        "bloc minecraft:farmland"
+    );
+
+    // Briquet désactivé (disabled.txt) : la TNT n'est pas amorcée
+    command(&mut steve, "/t tnt minecraft:flint_and_steel 1");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t bloc", "bloc "), "bloc minecraft:tnt");
+
+    // Aventure : la boule de feu n'amorce pas la TNT
+    command(&mut steve, "/t tnt minecraft:fire_charge 2");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t bloc", "bloc "), "bloc minecraft:tnt");
+
+    // Mort, sur l'écran de réapparition : un clic n'enfile pas le casque tenu
+    command(&mut steve, "/t mort");
+    listen(&mut steve, Duration::from_millis(500));
+    click_air(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t casque", "casque"), "casque ");
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Une perle de l'Ender ne fait pas entrer dans une zone interdite : son arrivée passe par
 /// `PlayerMoveEvent` (le plugin Area s'en sert), et un refus la perd sans téléporter.
 #[test]
@@ -11228,7 +11425,10 @@ server.registerEvents(Zone)
         }
     }
     assert!(pearl, "la perle n'est pas partie");
-    assert!(refused, "l'arrivée de la perle n'est pas passée par PlayerMoveEvent");
+    assert!(
+        refused,
+        "l'arrivée de la perle n'est pas passée par PlayerMoveEvent"
+    );
     assert!(!moved, "le lanceur a été téléporté malgré le refus");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();

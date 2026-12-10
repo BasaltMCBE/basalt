@@ -425,6 +425,10 @@ impl Server {
             return true; // quelque chose est posé dessus : rien ne se passe
         }
         if let Some(farmland) = d.default_state(next) {
+            // (les plugins de protection voient la terre labourée comme une pose)
+            if !self.player_alters_block(addr, (x, y, z), farmland) {
+                return true;
+            }
             if self.world.set(x, y, z, farmland) {
                 self.broadcast(
                     bedrock::ID_UPDATE_BLOCK,
@@ -444,6 +448,8 @@ impl Server {
                         -1,
                     ),
                 );
+                // La houe s'use d'un point par bloc labouré, comme dans le jeu
+                self.wear_held(addr, crate::item::Usage::Mine);
             }
         }
         true

@@ -71,6 +71,10 @@ pub const CHANNELING: u8 = 32;
 pub const LUCK_OF_THE_SEA: u8 = 23;
 pub const LURE: u8 = 24;
 pub const MENDING: u8 = 26;
+/// Malédiction du lien : une pièce d'armure qui ne s'enlève plus (hors créatif)
+pub const BINDING: u8 = 27;
+/// Malédiction de disparition : l'objet disparaît à la mort au lieu de tomber
+pub const VANISHING: u8 = 28;
 
 /// Tous les enchantements : (numéro, niveau maximal).
 pub fn all() -> Vec<(u8, u8)> {

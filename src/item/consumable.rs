@@ -57,6 +57,8 @@ impl Food {
             "potion" => (0, 0.0),
             // (la fiole sinistre se boit : elle donne le mauvais présage)
             "ominous_bottle" => (0, 0.0),
+            // (le lait se boit : il ne nourrit pas, il retire les effets)
+            "milk_bucket" => (0, 0.0),
             "pufferfish" => (1, 0.2),
             "pumpkin_pie" => (8, 4.8),
             "rabbit_stew" => (10, 12.0),
@@ -77,6 +79,7 @@ impl Food {
                     | "suspicious_stew"
                     | "potion"
                     | "ominous_bottle"
+                    | "milk_bucket"
             ),
             eat_ticks: match short {
                 "dried_kelp" => 16,
@@ -89,6 +92,7 @@ impl Food {
                     Some("bowl")
                 }
                 "honey_bottle" | "potion" => Some("glass_bottle"),
+                "milk_bucket" => Some("bucket"),
                 _ => None,
             },
         };
