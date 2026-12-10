@@ -1109,3 +1109,116 @@ fn an_operator_name_taken_by_another_account_gives_nothing() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Le proxy répond-il encore à un login ? (Il ne prévient pas quand il coupe : la liaison
+/// WebRTC n'annonce pas toujours sa fin au jeu, mais plus rien n'y est lu.)
+fn answers_login(p: &mut Player, name: &str) -> bool {
+    let _ = p.link.send(&{
+        let mut inner = Vec::new();
+        write_varu32(&mut inner, 1);
+        inner.extend_from_slice(&login_body(name));
+        let mut batch = vec![0xff];
+        write_varu32(&mut batch, inner.len() as u32);
+        batch.extend_from_slice(&inner);
+        batch
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        p.pump();
+        if p.games.iter().any(|(id, _)| *id == 5) {
+            return true;
+        }
+        if p.link.is_closed() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// Avant le login, le proxy décompressait chaque lot (jusqu'à 3 Mo) dans sa boucle unique et
+/// ignorait sans sanction tout paquet autre que le login : 400 petits lots par seconde
+/// figeaient tout le réseau. Il n'accepte plus que quelques lots, et coupe au premier paquet
+/// inattendu.
+#[test]
+fn the_proxy_closes_a_player_who_floods_before_login() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-flood-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 50,
+        servers: vec![Backend {
+            name: "a".into(),
+            address: "127.0.0.1:1".into(),
+            aliases: vec![],
+        }],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (_console, crx) = mpsc::channel::<String>();
+    let stop2 = stop.clone();
+    let handle = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    let settled = |signal, id| {
+        let mut p = Player {
+            link: NetherLink::connect(signal, id).unwrap(),
+            games: Default::default(),
+            compressed: false,
+        };
+        p.send(0xc1, &2225i32.to_be_bytes());
+        p.wait_for(0x8f, "réglages réseau");
+        p.compressed = true;
+        p
+    };
+
+    // Un paquet autre que le login (ici un message de discussion) : coupé tout de suite
+    let mut p = settled(signal, 6001);
+    p.send(9, &vec![b'a'; 64 * 1024]);
+    assert!(
+        !answers_login(&mut p, "Bavard"),
+        "paquet inattendu toléré avant le login"
+    );
+
+    // Des lots vides à la chaîne : coupé après la marge
+    let mut p = settled(signal, 6002);
+    for _ in 0..6 {
+        let _ = p.link.send(&[0xff]);
+    }
+    assert!(
+        !answers_login(&mut p, "Rafale"),
+        "lots en rafale tolérés avant le login"
+    );
+
+    // Un vrai jeu passe toujours (puis s'arrête, faute de serveur derrière)
+    let mut p = settled(signal, 6003);
+    assert!(
+        answers_login(&mut p, "Honnete"),
+        "le login honnête n'a pas eu de réponse"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -68,6 +68,13 @@ const JOIN_WINDOW: Duration = Duration::from_secs(10);
 const MAX_BATCHES_PER_SEC: u32 = 400;
 /// Octets reçus par seconde et par joueur, tels quels (compressés).
 const MAX_BYTES_PER_SEC: usize = 4 * 1024 * 1024;
+/// Lots acceptés avant le login : réglages réseau, login, et un de marge. Le jeu n'envoie
+/// rien d'autre à ce moment ; au-delà, la liaison est fermée.
+const MAX_PRELOGIN_BATCHES: u32 = 3;
+/// Octets décompressés au total avant le login (le login lui-même, skin comprise, tient
+/// dedans) : la décompression se fait dans la boucle unique du proxy, elle ne doit pas
+/// pouvoir y être répétée lot après lot.
+const MAX_PRELOGIN_BYTES: usize = crate::transport::MAX_PACKET_LOGIN;
 /// Données en attente vers un serveur ; au-delà, le joueur est déconnecté.
 const MAX_LINK_BACKLOG: usize = 32 * 1024 * 1024;
 
@@ -354,6 +361,9 @@ struct Session {
     window: Instant,
     batches: u32,
     bytes: usize,
+    /// Lots reçus et octets décompressés avant le login (voir `MAX_PRELOGIN_BATCHES`)
+    prelogin_batches: u32,
+    prelogin_bytes: usize,
 }
 
 struct Arrival {
@@ -1104,6 +1114,8 @@ impl Proxy {
                         window: Instant::now(),
                         batches: 0,
                         bytes: 0,
+                        prelogin_batches: 0,
+                        prelogin_bytes: 0,
                     },
                 );
             }
@@ -1167,7 +1179,7 @@ impl Proxy {
                 if name.is_empty() { "?".into() } else { name },
                 key.ip()
             ));
-            self.nether.abort(&key, "débit excessif");
+            self.drop_prelogin(&key, "débit excessif");
             return;
         }
         match s.stage {
@@ -1186,27 +1198,39 @@ impl Proxy {
 
     /// Avant le login : réglages réseau, puis vérification du compte.
     fn on_prelogin(&mut self, key: SocketAddr, data: Vec<u8>) {
-        let Some(stage) = self.sessions.get(&key).map(|s| s.stage) else {
+        let Some(s) = self.sessions.get_mut(&key) else {
             return;
         };
+        let stage = s.stage;
+        // Peu de lots, et un budget de décompression pour toute la connexion (pas par lot) :
+        // sinon de petits lots qui se décompressent chacun en 3 Mo figent tout le réseau
+        s.prelogin_batches += 1;
+        if s.prelogin_batches > MAX_PRELOGIN_BATCHES {
+            self.log_limited(format!(
+                "{} : trop de lots avant le login, déconnecté",
+                key.ip()
+            ));
+            return self.drop_prelogin(&key, "trop de lots avant le login");
+        }
+        let budget = MAX_PRELOGIN_BYTES.saturating_sub(s.prelogin_bytes);
         let compression = stage == Stage::Login;
-        let packets = match bedrock::decode_batch(
-            data.get(1..).unwrap_or(&[]),
-            compression,
-            crate::transport::MAX_PACKET_LOGIN,
-        ) {
+        let packets = match bedrock::decode_batch(data.get(1..).unwrap_or(&[]), compression, budget)
+        {
             Ok(p) => p,
             Err(_) => {
-                self.nether.abort(&key, "lot illisible");
-                return;
+                return self.drop_prelogin(&key, "lot illisible");
             }
         };
+        let size: usize = packets.iter().map(|(_, b)| b.len() + 2).sum();
+        if let Some(s) = self.sessions.get_mut(&key) {
+            s.prelogin_bytes += size;
+        }
         for (id, body) in packets {
             match (stage, id) {
                 (Stage::Handshake, bedrock::ID_REQUEST_NETWORK_SETTINGS) => {
                     let proto = match body.get(..4) {
                         Some(b) => i32::from_be_bytes([b[0], b[1], b[2], b[3]]),
-                        None => return self.nether.abort(&key, "réglages illisibles"),
+                        None => return self.drop_prelogin(&key, "réglages illisibles"),
                     };
                     if proto < self.min_protocol || proto > self.max_protocol {
                         let status = if proto < self.min_protocol {
@@ -1237,10 +1261,27 @@ impl Proxy {
                     self.on_login(key, &body, data);
                     return;
                 }
-                // (rien d'autre n'est attendu avant le login)
-                _ => {}
+                // Rien d'autre n'est attendu avant le login : le jeu ne l'envoie pas, et le
+                // laisser passer offrirait de la décompression gratuite
+                _ => {
+                    self.log_limited(format!(
+                        "{} : paquet {} inattendu avant le login, déconnecté",
+                        key.ip(),
+                        id
+                    ));
+                    return self.drop_prelogin(&key, "paquet inattendu avant le login");
+                }
             }
         }
+    }
+
+    /// Coupe un joueur (avant son login, ou pour son débit) ; ce qu'il envoie encore n'est
+    /// plus lu.
+    fn drop_prelogin(&mut self, key: &SocketAddr, reason: &'static str) {
+        if let Some(s) = self.sessions.get_mut(key) {
+            s.closing = true;
+        }
+        self.nether.abort(key, reason);
     }
 
     fn on_login(&mut self, key: SocketAddr, body: &[u8], batch: Vec<u8>) {
