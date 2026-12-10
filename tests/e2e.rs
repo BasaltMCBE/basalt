@@ -11187,3 +11187,60 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un tapis ne fait qu'un seizième de bloc : une vache posée sur un sol de tapis s'y tient
+/// à 1/16 au-dessus du sol, pas un bloc plus haut comme sur un bloc plein.
+#[test]
+fn mobs_stand_on_carpets_not_above_them() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-tapis-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Le sol plat finit à y = -60 : un tapis de 9 × 9 posé dessus
+    command(&mut steve, "/fill 0 -60 0 8 -60 8 white_carpet");
+    std::thread::sleep(Duration::from_millis(1200));
+    command(&mut steve, "/summon cow 4.5 -59 4.5");
+    let mut cow = None;
+    let mut ys = Vec::new();
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(6) {
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if id == 13 && body.windows(13).any(|w| w == b"minecraft:cow") {
+                cow = Some(body[1]);
+            }
+            if id == 18 && body.len() >= 14 && body.first() == cow.as_ref() {
+                let x = f32::from_le_bytes([body[2], body[3], body[4], body[5]]);
+                let z = f32::from_le_bytes([body[10], body[11], body[12], body[13]]);
+                // (sur le tapis seulement : elle peut s'en éloigner en se promenant)
+                if (0.4..8.6).contains(&x) && (0.4..8.6).contains(&z) {
+                    ys.push(f32::from_le_bytes([body[6], body[7], body[8], body[9]]));
+                }
+            }
+        }
+    }
+    assert!(cow.is_some(), "vache montrée");
+    let last = *ys.last().expect("positions de la vache sur le tapis");
+    assert!(
+        (last + 59.9375).abs() < 0.02,
+        "la vache se tient sur le tapis, à 1/16 du sol (y = {}, positions : {:?})",
+        last,
+        ys
+    );
+    assert!(
+        ys.iter().rev().take(5).all(|y| *y < -59.5),
+        "jamais un bloc au-dessus du tapis : {:?}",
+        ys
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}

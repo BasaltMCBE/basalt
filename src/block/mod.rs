@@ -16,6 +16,7 @@ mod block;
 pub mod custom;
 pub mod overrides;
 pub mod placement;
+pub mod shape;
 mod types;
 mod vanilla_blocks;
 

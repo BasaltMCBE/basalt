@@ -1514,8 +1514,18 @@ impl Server {
             return (y < crate::world::MIN_Y).then_some(Touched::Block);
         }
         let state = self.world.get(x, y, z);
-        (state != self.world.generator().blocks.water && !self.npc_passable(state))
-            .then_some(Touched::Block)
+        if state == self.world.generator().blocks.water
+            || self.npc_passable(state)
+            || self.no_collision(state)
+        {
+            return None;
+        }
+        // (un bloc bas — tapis, dalle, trappe fermée — ne s'arrête qu'à sa hauteur : la flèche
+        // se plante dedans, pas dans l'air au-dessus)
+        match self.low_top(state) {
+            Some(top) => (p.1 - y as f32 <= top).then_some(Touched::Block),
+            None => Some(Touched::Block),
+        }
     }
 
     /// Le projectile a touché : dégâts, explosion, puis il disparaît.
