@@ -84,7 +84,8 @@ impl Server {
             motd: self.cfg.server_name.clone(),
             map: self.cfg.world_name.clone(),
             version: self.cfg.game_version.clone(),
-            players: self.players(),
+            // (sans les joueurs rendus invisibles : Query répond à tout Internet)
+            players: self.listed_players(),
             max_players: self.cfg.max_players,
             white_list: self.cfg.white_list,
             host_ip: if self.cfg.ip.is_empty() {

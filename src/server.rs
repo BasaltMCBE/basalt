@@ -504,6 +504,16 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             )
         }
     };
+    // Un pseudo que rien ne prouve (pas de compte Xbox vérifié) doit au moins être sans piège
+    let unsound = |name: &str| {
+        refused(
+            "Ce pseudo n'est pas accepté sur ce serveur.",
+            Some(format!(
+                "pseudo non vérifié refusé (espace en trop, caractère invisible ou trompeur) : « {} »",
+                crate::log::clean(name, 32)
+            )),
+        )
+    };
     if let Some((name, xuid, verified)) = &job.trusted {
         // (le proxy a vérifié le jeton Xbox et la clé de la liaison : on reprend son identité,
         // jamais celle que le login prétend)
@@ -518,6 +528,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
                 )),
             );
         }
+        if !*verified && !bedrock::sound_name(name) {
+            return unsound(name);
+        }
         login.name = name.clone();
         login.xuid = xuid.clone();
         if *verified && !xuid.is_empty() {
@@ -526,6 +539,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
         return LoginOutcome::Accepted(Box::new(login), *verified);
     }
     if !job.xbox_auth {
+        if !bedrock::sound_name(&login.name) {
+            return unsound(&login.name);
+        }
         return LoginOutcome::Accepted(Box::new(login), false);
     }
     if job.local_bot
@@ -536,6 +552,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             .map(|p| p.eq_ignore_ascii_case("bot"))
             .unwrap_or(false)
     {
+        if !bedrock::sound_name(&login.name) {
+            return unsound(&login.name);
+        }
         return LoginOutcome::Accepted(Box::new(login), false);
     }
     let keys = match &job.keys {
@@ -2007,6 +2026,38 @@ impl Server {
             .collect()
     }
 
+    /// Les pseudos que tout le monde a le droit de connaître : sans les joueurs qu'un plugin
+    /// a rendus invisibles (`joueur:setVanished`), que `/list`, `/tell` et Query révélaient.
+    fn listed_players(&self) -> Vec<String> {
+        let mut names = self.players();
+        names.retain(|n| !self.vanished.contains(&n.to_lowercase()));
+        names
+    }
+
+    /// Ce joueur est-il invisible pour celui qui lance la commande ? Jamais pour la console,
+    /// un opérateur, ou lui-même.
+    fn unseen_by(&self, sender: Option<SocketAddr>, target: &SocketAddr) -> bool {
+        let Some(sender) = sender.filter(|s| s != target) else {
+            return false;
+        };
+        let hidden = self
+            .clients
+            .get(target)
+            .and_then(|c| c.name.as_deref())
+            .is_some_and(|n| self.vanished.contains(&n.to_lowercase()));
+        hidden && !self.op_at(&sender)
+    }
+
+    /// Le joueur à cette adresse est-il opérateur ? (Cherché dans tous les mondes : une
+    /// commande qui vise un joueur d'un autre monde s'exécute chez lui.)
+    fn op_at(&self, addr: &SocketAddr) -> bool {
+        self.everyone()
+            .into_iter()
+            .find(|(_, a, _)| *a == addr)
+            .and_then(|(_, _, c)| c.name.as_deref())
+            .is_some_and(|n| self.is_op(n))
+    }
+
     /// Photo de l'état du serveur donnée aux plugins à chaque appel.
     fn info(&mut self) -> Info {
         let tiles = self.plugin_tiles();
@@ -2477,9 +2528,11 @@ impl Server {
     /// Chargement d'un joueur à son entrée (ou initialisation à sa première visite).
     /// Renvoie vrai s'il vient pour la première fois.
     fn load_player(&mut self, addr: &SocketAddr) -> bool {
-        let name = match self.clients.get(addr) {
+        let (name, xuid) = match self.clients.get(addr) {
             Some(c) if c.data.is_none() => match &c.name {
-                Some(n) => n.clone(),
+                // (`xuid` n'est rempli que pour un compte Xbox vérifié : le fichier d'un
+                // joueur non vérifié reste rangé à son pseudo)
+                Some(n) => (n.clone(), c.xuid.clone()),
                 None => return false,
             },
             _ => return false,
@@ -2503,10 +2556,15 @@ impl Server {
             crate::background::DISK.flush(Duration::from_secs(5));
         }
         let mut moved = false;
-        let found = match PlayerData::load(&dir, &name) {
+        let found = match PlayerData::load_for(&dir, &name, &xuid) {
             // Rien ici : peut-être un fichier d'avant, rangé dans le dossier du monde
             Ok(None) if old_dir != dir => {
-                let old = PlayerData::load(&old_dir, &name);
+                let old = PlayerData::load(&old_dir, &name).map(|found| {
+                    found.map(|mut d| {
+                        d.xuid = xuid.clone();
+                        d
+                    })
+                });
                 moved = matches!(old, Ok(Some(_)));
                 old
             }
@@ -2547,6 +2605,7 @@ impl Server {
             }
         };
         data.name = name.clone();
+        data.xuid = xuid;
         data.last_played = now;
         // Parti mort (fichier d'une version précédente, ou arrêt brutal) : il revient en pleine santé
         if data.is_dead() {
@@ -5247,6 +5306,15 @@ impl Server {
         })
     }
 
+    /// Texte tapé par celui qui lance une commande : comme dans le tchat, les codes de
+    /// couleur (`§`) sont réservés aux opérateurs et à la console.
+    fn plain_for(&self, sender: Option<SocketAddr>, text: &str) -> String {
+        match sender {
+            Some(a) if !self.op_at(&a) => text.replace('§', ""),
+            _ => text.to_string(),
+        }
+    }
+
     /// Pseudo du joueur à cette adresse (vide avant le login).
     fn name_at(&self, addr: &SocketAddr) -> String {
         self.clients
@@ -5394,7 +5462,13 @@ impl Server {
                 }
             }
             "list" => {
-                let p = self.players();
+                // (un joueur ordinaire ne voit pas les joueurs rendus invisibles)
+                let staff = sender.is_none_or(|a| self.op_at(&a));
+                let p = if staff {
+                    self.players()
+                } else {
+                    self.listed_players()
+                };
                 self.reply(
                     sender,
                     &format!(
@@ -5406,7 +5480,7 @@ impl Server {
                 self.reply(sender, &p.join(", "));
             }
             "me" => {
-                let text = crate::log::clean(&args.join(" "), 256);
+                let text = self.plain_for(sender, &crate::log::clean(&args.join(" "), 256));
                 self.broadcast_all(
                     bedrock::ID_TEXT,
                     &bedrock::text_raw(&format!("* {} {}", who, text)),
@@ -5421,8 +5495,13 @@ impl Server {
                 );
             }
             "tell" | "msg" | "w" => {
-                let targets = self.targets(sender, arg(0));
-                let text = crate::log::clean(&args.get(1..).unwrap_or(&[]).join(" "), 256);
+                // (un joueur invisible ne répond pas présent : ni par son pseudo, ni par @a)
+                let mut targets = self.targets(sender, arg(0));
+                targets.retain(|t| !self.unseen_by(sender, t));
+                let text = self.plain_for(
+                    sender,
+                    &crate::log::clean(&args.get(1..).unwrap_or(&[]).join(" "), 256),
+                );
                 if args.len() < 2 {
                     usage(self);
                 } else if targets.is_empty() {
@@ -9085,6 +9164,40 @@ impl Server {
         }
     }
 
+    /// Où se trouve ce bateau, ce wagonnet, ce porte-armure ou ce tableau.
+    fn fixture_pos(&self, id: i64) -> Option<(f32, f32, f32)> {
+        self.boats
+            .get(&id)
+            .map(|b| b.pos)
+            .or_else(|| self.carts.get(&id).map(|k| k.pos))
+            .or_else(|| self.stands.get(&id).map(|s| s.pos))
+            .or_else(|| {
+                self.paintings
+                    .get(&id)
+                    .map(|p| (p.at.0 as f32 + 0.5, p.at.1 as f32, p.at.2 as f32 + 0.5))
+            })
+    }
+
+    /// Ce joueur peut-il toucher à l'objet posé là (le casser, l'ouvrir, le dégarnir) ? Il
+    /// doit être en jeu, en vie, pas spectateur, à huit blocs au plus, et les plugins de
+    /// protection sont consultés comme pour un clic sur le bloc à cet endroit.
+    fn may_touch_fixture(&mut self, addr: &SocketAddr, at: (f32, f32, f32)) -> bool {
+        let near = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+            .is_some_and(|c| {
+                (c.pos.0 - at.0).powi(2) + (c.pos.1 - at.1).powi(2) + (c.pos.2 - at.2).powi(2)
+                    <= 8.0 * 8.0
+            });
+        let block = (
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
+        near && !self.interact_cancelled(addr, block)
+    }
+
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
         if self.cfg.debug {
@@ -9098,6 +9211,14 @@ impl Server {
         // Une boule de feu frappée repart dans l'autre sens
         if self.deflect(addr, target as i64) {
             return;
+        }
+        // Bateau, wagonnet, porte-armure, tableau : il faut être en vie, à portée de bras, pas
+        // spectateur, et qu'aucun plugin de protection ne s'y oppose. Sans cela, un jeu modifié
+        // les cassait (et ramassait leur contenu) de n'importe où, zone protégée comprise.
+        if let Some(at) = self.fixture_pos(target as i64) {
+            if !self.may_touch_fixture(addr, at) {
+                return;
+            }
         }
         // Un bateau frappé se casse
         if self.hit_boat(addr, target as i64) {
@@ -14960,7 +15081,10 @@ impl Server {
         if refusal.is_none() && names.len() >= self.cfg.max_players as usize {
             refusal = Some(crate::lang::tr(&lang, "login.full", &[]));
         }
-        if refusal.is_none() && names.iter().any(|n| n.eq_ignore_ascii_case(&login.name)) {
+        // (comparés comme ops.txt et la liste blanche les comparent : « ÉRIC » et « éric »
+        // sont le même joueur)
+        let wanted = login.name.to_lowercase();
+        if refusal.is_none() && names.iter().any(|n| n.to_lowercase() == wanted) {
             refusal = Some(crate::lang::tr(&lang, "login.name_taken", &[]));
         }
         if let Some(message) = refusal {
@@ -16221,6 +16345,16 @@ impl Server {
                             // qui peuvent empêcher ce que fait le jeu
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
+                            // (wagonnet à coffre, porte-armure : mêmes conditions que pour
+                            // les frapper — à portée, pas spectateur, plugins consultés)
+                            let fixture = self
+                                .fixture_pos(target as i64)
+                                .filter(|_| !self.boats.contains_key(&(target as i64)));
+                            if let Some(at) = fixture {
+                                if !self.may_touch_fixture(&addr, at) {
+                                    return;
+                                }
+                            }
                             if !self.creature_interact(&addr, target as i64)
                                 && !self.knot_clicked(target as i64)
                                 && !self.mount_boat(&addr, target as i64)
@@ -16258,6 +16392,23 @@ impl Server {
                 (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
                     // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
                     if let Some(pos) = bedrock::read_item_frame_drop(&body) {
+                        // Les plugins de protection ont leur mot à dire, comme pour un clic
+                        // sur le bloc : sans cela, on vidait les cadres d'une zone protégée
+                        let near = self.clients.get(&addr).is_some_and(|c| {
+                            (c.pos.0 - pos.0 as f32 - 0.5).powi(2)
+                                + (c.pos.1 - pos.1 as f32 - 0.5).powi(2)
+                                + (c.pos.2 - pos.2 as f32 - 0.5).powi(2)
+                                <= 8.0 * 8.0
+                        });
+                        if !near
+                            || !self.block_event("block_click", &addr, pos)
+                            || self.interact_cancelled(&addr, pos)
+                        {
+                            if let Some(c) = self.clients.get_mut(&addr) {
+                                c.decor_seen.remove(&pos);
+                            }
+                            return;
+                        }
                         // (un cadre garni par un joueur, sinon celui d'un navire de l'End)
                         if !self.knock_item_frame(&addr, pos) {
                             self.take_from_frame(&addr, pos);

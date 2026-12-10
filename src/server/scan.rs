@@ -318,10 +318,22 @@ impl Server {
                         ) else {
                             continue;
                         };
-                        if online.contains(&stem.to_lowercase()) {
+                        // (le fichier d'un compte vérifié porte son XUID : c'est le pseudo
+                        // noté dedans qui dit si le joueur est en jeu)
+                        let Ok(Some((mut player, owner))) =
+                            crate::player::Player::load_owned(&path, stem)
+                        else {
+                            continue;
+                        };
+                        if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+                            player.name = owner;
+                        }
+                        if online.contains(&stem.to_lowercase())
+                            || online.contains(&player.name.to_lowercase())
+                        {
                             continue;
                         }
-                        if let Ok(Some(player)) = crate::player::Player::load(&root, stem) {
+                        {
                             let slots = saved_slots(&player);
                             if !slots.is_empty() {
                                 holders.push(Holder {

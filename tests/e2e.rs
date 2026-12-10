@@ -2758,8 +2758,39 @@ server.command("saut", "", function(args, joueur) joueur:setMotion(0, 1.5, 0) en
     // Caché à tous
     command(&mut steve, "/vanish on");
     alex.wait_for(14);
+    // … et introuvable par les commandes d'un joueur ordinaire : /list ne le cite pas,
+    // /tell ne dit pas qu'il est là
+    command(&mut alex, "/list");
+    expect_text(&mut alex, "1/");
+    let names = String::from_utf8_lossy(&alex.wait_for(9)).to_string();
+    assert!(
+        names.contains("Alex") && !names.contains("Steve"),
+        "/list d'un joueur ordinaire : {}",
+        names
+    );
+    command(&mut alex, "/tell Steve coucou");
+    let answer = String::from_utf8_lossy(&alex.wait_for(9)).to_string();
+    assert!(
+        !answer.contains("chuchotez"),
+        "/tell a révélé un joueur invisible : {}",
+        answer
+    );
     command(&mut steve, "/vanish off");
     alex.wait_for(12);
+    // Les couleurs sont réservées aux opérateurs, dans /tell et /me comme dans le tchat
+    let _ = steve.drain_games(Duration::from_millis(300));
+    command(&mut alex, "/tell Steve §cfaux §lmessage");
+    let whisper = loop {
+        let t = String::from_utf8_lossy(&steve.wait_for(9)).to_string();
+        if t.contains("chuchote") {
+            break t;
+        }
+    };
+    assert!(
+        whisper.contains("chuchote : cfaux lmessage"),
+        "chuchotement reçu : {}",
+        whisper
+    );
     // Un élan vers le haut : SetActorMotion pour lui
     command(&mut steve, "/saut");
     let motion = steve.wait_for(40);
@@ -8670,14 +8701,17 @@ end)
     std::thread::sleep(Duration::from_millis(500));
     steve.drain_games(Duration::from_millis(200));
     steve.game(30, &click, Some(0xff));
-    let mut stood = false;
+    let mut stand = None;
     for _ in 0..40 {
-        if String::from_utf8_lossy(&steve.wait_for(13)).contains("minecraft:armor_stand") {
-            stood = true;
+        let body = steve.wait_for(13);
+        if String::from_utf8_lossy(&body).contains("minecraft:armor_stand") {
+            // AddActor : numéro unique, puis numéro d'exécution (varints d'un octet ici)
+            stand = Some(body[1]);
             break;
         }
     }
-    assert!(stood, "porte-armure jamais montré");
+    let stand = stand.expect("porte-armure jamais montré");
+    assert!(stand < 0x80, "numéro du porte-armure sur plus d'un octet");
     // Un wagonnet posé sur un rail de propulsion alimenté, contre un mur : il part et roule
     std::thread::sleep(Duration::from_millis(5200));
     command(&mut steve, "/clear");
@@ -8729,6 +8763,28 @@ end)
         "le wagonnet n'a pas roulé (x = {})",
         farthest
     );
+    // Un coup porté de loin (jeu modifié) ne le casse pas ; de près, si (créatif : un coup)
+    let hit: Vec<u8> = {
+        let mut b = vec![0x00, 0x03, 0x00, stand, 0x01];
+        b.extend_from_slice(&[0; 9]);
+        b
+    };
+    std::thread::sleep(Duration::from_millis(5200));
+    // (à quinze blocs : toujours en vue, mais hors de portée de bras)
+    command(&mut steve, "/tp 16.5 -58 1.5");
+    std::thread::sleep(Duration::from_millis(400));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &hit, Some(0xff));
+    let after = steve.drain_games(Duration::from_millis(500));
+    assert!(
+        !after.iter().any(|(id, _)| *id == 14),
+        "porte-armure cassé à quinze blocs"
+    );
+    command(&mut steve, "/tp 1.5 -58 3.5");
+    std::thread::sleep(Duration::from_millis(400));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &hit, Some(0xff));
+    steve.wait_for(14);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
