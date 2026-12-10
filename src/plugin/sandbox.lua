@@ -823,6 +823,10 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Skin annoncé par le jeu du joueur à sa connexion (pas celui qu'un plugin lui a donné) :
+-- { id, width, height, data = points de l'image, 4 octets RGBA par point, ligne par ligne,
+-- persona = skin de personnage créé dans le jeu }. nil s'il n'en a pas annoncé.
+function Player:getSkin() return pget(self.name, "skin") end
 -- Cacher un joueur à celui-ci (Hide and Seek, spectateurs), le lui remontrer
 local function pname(p, usage)
   if type(p) == "table" and p.name then return p.name end
