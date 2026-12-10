@@ -955,8 +955,7 @@ mod tests {
         assert!(CustomBlock::parse("essai:x", "culling\tsans_espace").is_err());
         assert!(CustomBlock::parse("essai:x", "culling\tA:b").is_err());
         // Une eau qu'on ne traverse pas : image mélangée à ce qui est derrière
-        let eau = CustomBlock::parse("essai:eau", "texture\teau\ntranslucent\ttrue")
-            .unwrap();
+        let eau = CustomBlock::parse("essai:eau", "texture\teau\ntranslucent\ttrue").unwrap();
         assert!(eau.transparent);
         assert_eq!(
             eau.definition(10004)

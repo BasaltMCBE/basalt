@@ -158,7 +158,10 @@ impl CustomDef {
                 "group" => def.group = value.chars().filter(|c| !c.is_control()).take(48).collect(),
                 "cooldown" => {
                     if !plain(value) {
-                        return Err(format!("catégorie de recharge invalide « {} » : minuscules, chiffres et « _ »", value));
+                        return Err(format!(
+                            "catégorie de recharge invalide « {} » : minuscules, chiffres et « _ »",
+                            value
+                        ));
                     }
                     def.cooldown = value.to_string();
                 }
@@ -558,9 +561,16 @@ mod tests {
     #[test]
     fn a_cooldown_category_is_declared_to_the_game() {
         let def = CustomDef::parse("essai:dash", "cooldown\tessai_dash\ncooldownTime\t8").unwrap();
-        assert_eq!((def.cooldown.as_str(), def.cooldown_time), ("essai_dash", 8.0));
+        assert_eq!(
+            (def.cooldown.as_str(), def.cooldown_time),
+            ("essai_dash", 8.0)
+        );
         let text = format!("{:?}", def.components());
-        assert!(text.contains("minecraft:cooldown") && text.contains("essai_dash"), "{}", text);
+        assert!(
+            text.contains("minecraft:cooldown") && text.contains("essai_dash"),
+            "{}",
+            text
+        );
         // sans recharge : pas de composant
         let plain = CustomDef::parse("essai:baton", "").unwrap();
         assert!(!format!("{:?}", plain.components()).contains("minecraft:cooldown"));
