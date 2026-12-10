@@ -64,6 +64,8 @@ pub struct PlayerWindows {
     pub menu_due: Option<(String, u64)>,
     /// Le vrai coffre dont le couvercle s'ouvre pendant que l'inventaire de plugin est ouvert
     pub menu_lid: Option<(i32, i32, i32)>,
+    /// Case d'où vient l'objet tenu à la souris (pour l'y remettre si son lâcher est annulé)
+    pub cursor_from: Option<(Target, usize)>,
     next_net_id: i32,
 }
 
@@ -103,6 +105,7 @@ impl PlayerWindows {
             menu_blocks: Vec::new(),
             menu_due: None,
             menu_lid: None,
+            cursor_from: None,
             next_net_id: 1,
         }
     }
@@ -383,9 +386,75 @@ impl PlayerWindows {
         self.main.consume_in_hand(HeldSlot(self.selected))
     }
 
+    /// Remet à sa case un objet dont le lâcher a été annulé (par un plugin) : dans la case
+    /// d'où il a été jeté, ajouté à ce qui y reste ; jeté depuis la souris, dans la case d'où
+    /// la souris l'avait pris. Ce qui n'y tient pas (case prise entre-temps par un autre objet,
+    /// ou fermée) va dans le sac, comme avant.
+    pub fn put_back(&mut self, from: (Target, usize), stack: ItemStack) {
+        if stack.is_empty() {
+            return;
+        }
+        let at = if from.0 == Target::Cursor {
+            self.cursor_from.unwrap_or(from)
+        } else {
+            from
+        };
+        let mut left = stack.count;
+        if let (Some(cur), Some(room)) = (self.get(at), self.inventory(at.0).map(|i| i.max_stack()))
+        {
+            let max = room.min(crate::item::max_stack_of(stack.id));
+            if cur.is_empty() {
+                let count = left.min(max);
+                let net_id = self.fresh_net_id();
+                if count > 0
+                    && self.set(
+                        at,
+                        ItemStack {
+                            count,
+                            net_id,
+                            ..stack
+                        },
+                    )
+                {
+                    left -= count;
+                }
+            } else if cur.same_kind(&stack) && cur.count < max {
+                let moved = left.min(max - cur.count);
+                if self.set(
+                    at,
+                    ItemStack {
+                        count: cur.count + moved,
+                        ..cur
+                    },
+                ) {
+                    left -= moved;
+                }
+            }
+        }
+        if left > 0 {
+            self.add_kind(stack, left as u32);
+        }
+    }
+
     /// Applique une action demandée par le jeu. Renvoie les emplacements modifiés,
     /// ou None si l'action est impossible (rien n'est alors changé).
     pub fn apply(&mut self, action: Action) -> Option<Vec<(Target, usize)>> {
+        // La souris prend un objet : on retient d'où il vient
+        let origin = |s: (Target, usize)| {
+            (!matches!(s.0, Target::Cursor | Target::Created | Target::Bundle)).then_some(s)
+        };
+        match action {
+            Action::Move { to, from, .. } if to.0 == Target::Cursor && from.0 != Target::Cursor => {
+                if self.get(to).is_some_and(|c| c.is_empty()) {
+                    self.cursor_from = origin(from);
+                }
+            }
+            Action::Swap { a, b } if a.0 == Target::Cursor || b.0 == Target::Cursor => {
+                let other = if a.0 == Target::Cursor { b } else { a };
+                self.cursor_from = origin(other);
+            }
+            _ => {}
+        }
         match action {
             Action::Move { count, from, to } => {
                 if count == 0 || from == to {
@@ -470,6 +539,52 @@ impl PlayerWindows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lâcher annulé : l'objet revient dans sa case, pas dans la première case libre.
+    #[test]
+    fn cancelled_drop_goes_back_to_its_slot() {
+        let mut inv = PlayerWindows::new();
+        // Touche Q sur la case 5 : toute la pile jetée, les cases 0 à 4 libres
+        inv.main.set_item(5, ItemStack::new(1, 10, 7));
+        inv.apply(Action::Remove {
+            count: 10,
+            from: (Target::Player, 5),
+        })
+        .unwrap();
+        inv.put_back((Target::Player, 5), ItemStack::new(1, 10, 0));
+        assert!(inv.main.slots[0].is_empty());
+        assert_eq!((inv.main.slots[5].id, inv.main.slots[5].count), (1, 10));
+        // Une partie jetée : elle rejoint ce qui reste dans la case
+        inv.apply(Action::Remove {
+            count: 3,
+            from: (Target::Player, 5),
+        })
+        .unwrap();
+        inv.put_back((Target::Player, 5), ItemStack::new(1, 3, 0));
+        assert_eq!(inv.main.slots[5].count, 10);
+        assert!(inv.main.slots[0].is_empty());
+        // Glissé hors de l'inventaire : pris à la souris depuis la case 20, jeté depuis la souris
+        inv.main.set_item(20, ItemStack::new(2, 4, 9));
+        inv.apply(Action::Move {
+            count: 4,
+            from: (Target::Player, 20),
+            to: (Target::Cursor, 0),
+        })
+        .unwrap();
+        assert_eq!(inv.cursor_from, Some((Target::Player, 20)));
+        inv.apply(Action::Remove {
+            count: 4,
+            from: (Target::Cursor, 0),
+        })
+        .unwrap();
+        inv.put_back((Target::Cursor, 0), ItemStack::new(2, 4, 0));
+        assert!(inv.cursor.slots[0].is_empty());
+        assert_eq!((inv.main.slots[20].id, inv.main.slots[20].count), (2, 4));
+        assert!(inv.main.slots[0].is_empty());
+        // Case prise entre-temps par un autre objet : le sac, comme avant
+        inv.put_back((Target::Player, 20), ItemStack::new(3, 1, 0));
+        assert_eq!(inv.main.slots[0].id, 3);
+    }
 
     /// Deux lits de couleurs différentes ne se mélangent pas ; un outil usé reste seul.
     #[test]
