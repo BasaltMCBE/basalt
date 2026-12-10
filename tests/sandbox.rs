@@ -2416,6 +2416,8 @@ server.registerEvents(Modo)
     std::sync::Arc::make_mut(&mut info.pdata).push(PlayerSnap {
         name: "Enzo".into(),
         perms: vec![("minecraft.command.kick".into(), true)],
+        // (le serveur y met les groupes que son compte vérifié lui donne)
+        groups: vec!["joueur".into(), "moderateur".into()],
         ..Default::default()
     });
     info.groups = std::sync::Arc::new(vec![
