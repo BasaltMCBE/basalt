@@ -40,6 +40,9 @@ pub(super) struct Shot {
     pub tipped: Option<(i32, i32, u64)>,
     /// Œil de l'Ender lancé : le point vers lequel il vole (vers le fort le plus proche)
     pub eye: Option<(f32, f32, f32)>,
+    /// Dernière position où il volait sans rien toucher (le pas d'avant l'impact) : c'est là,
+    /// et jamais dans le bloc touché, qu'une perle de l'Ender pose son lanceur
+    free: (f32, f32, f32),
     age: u32,
 }
 
@@ -127,6 +130,7 @@ impl Server {
                 homing: None,
                 tipped: None,
                 eye: None,
+                free: from,
                 age: 0,
             },
         );
@@ -863,6 +867,20 @@ impl Server {
             .max(0.01);
         let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
+        // Collé à un mur, le point de départ (un demi-bloc devant les yeux) tombait dans le
+        // mur : la perle repartait de là et posait son lanceur sur le mur ou derrière. Elle
+        // part alors des yeux mêmes.
+        let start = (eye.0, eye.1 - 0.1, eye.2);
+        let from = if self.shot_blocked(
+            from.0.floor() as i32,
+            from.1.floor() as i32,
+            from.2.floor() as i32,
+        ) || slips_between(start, from, &|x, y, z| self.shot_blocked(x, y, z))
+        {
+            start
+        } else {
+            from
+        };
         let Some(id) = self.shoot(
             kind,
             from,
@@ -1429,7 +1447,9 @@ impl Server {
             let steps = (speed / 0.4).ceil().max(1.0) as i32;
             let mut hit = None;
             let mut pos = from;
+            let mut free = from;
             for _ in 0..steps {
+                free = pos;
                 pos = (
                     pos.0 + vel.0 / steps as f32,
                     pos.1 + vel.1 / steps as f32,
@@ -1439,8 +1459,17 @@ impl Server {
                     hit = Some(target);
                     break;
                 }
+                // (en biais entre deux blocs qui se touchent par une arête ou un coin : le
+                // projectile a une épaisseur, il ne passe pas par cette fente sans largeur)
+                if slips_between(free, pos, &|x, y, z| self.shot_blocked(x, y, z)) {
+                    hit = Some(Touched::Block);
+                    break;
+                }
             }
             if let Some(target) = hit {
+                if let Some(s) = self.shots.get_mut(&id) {
+                    s.free = free;
+                }
                 self.shot_lands(id, pos, target);
                 continue;
             }
@@ -1510,12 +1539,17 @@ impl Server {
             }
         }
         let (x, y, z) = (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32);
+        self.shot_blocked(x, y, z).then_some(Touched::Block)
+    }
+
+    /// Ce bloc arrête-t-il un projectile (et le corps d'un joueur qu'une perle y poserait) ?
+    /// Sous le monde : oui ; au-dessus : non.
+    fn shot_blocked(&self, x: i32, y: i32, z: i32) -> bool {
         if !crate::world::World::in_bounds(y) {
-            return (y < crate::world::MIN_Y).then_some(Touched::Block);
+            return y < crate::world::MIN_Y;
         }
         let state = self.world.get(x, y, z);
-        (state != self.world.generator().blocks.water && !self.npc_passable(state))
-            .then_some(Touched::Block)
+        state != self.world.generator().blocks.water && !self.npc_passable(state)
     }
 
     /// Le projectile a touché : dégâts, explosion, puis il disparaît.
@@ -1534,7 +1568,7 @@ impl Server {
             s.punch,
             s.trident,
         );
-        let (homing, tipped) = (s.homing.is_some(), s.tipped);
+        let (homing, tipped, free) = (s.homing.is_some(), s.tipped, s.free);
         // Le breeze ne se laisse pas toucher par les projectiles (sauf les charges de vent)
         if let Touched::Mob(m) = target {
             if !kind.contains("wind_charge")
@@ -1644,7 +1678,7 @@ impl Server {
         }
         // Perle de l'Ender : celui qui l'a lancée arrive là où elle tombe
         if kind.ends_with(":ender_pearl") {
-            return self.pearl_lands(at, vel, archer);
+            return self.pearl_lands(at, free, archer);
         }
         // Boule de neige et œuf : aucun dégât (sauf au blaze, qui craint la neige), mais le
         // coup se sent — la créature réagit, le joueur est un peu repoussé
@@ -1882,65 +1916,58 @@ impl Server {
     }
 
     /// La perle de l'Ender retombe : son lanceur, s'il est toujours en jeu et en vie, arrive
-    /// là (un peu en retrait du point touché, pieds au sol), avec le bruit de la téléportation
-    /// au départ et à l'arrivée et cinq points de dégâts de chute. Une fois sur vingt, une
-    /// endermite sort de la perle.
+    /// là, avec le bruit de la téléportation au départ et à l'arrivée et cinq points de dégâts
+    /// de chute. Une fois sur vingt, une endermite sort de la perle.
+    ///
+    /// Le lanceur est posé au dernier point que la perle a traversé librement (`free`), là où
+    /// son corps tient entier, en reculant dans cette case ou en descendant, jamais en montant
+    /// ni dans le bloc touché : une perle ne fait passer ni un mur, ni un plafond. Pas de place
+    /// (fente d'un bloc), perle tombée dans le vide, ou déplacement refusé par un plugin (zone
+    /// interdite, par `PlayerMoveEvent`) : la perle se perd, sans téléportation.
     fn pearl_lands(
         &mut self,
         at: (f32, f32, f32),
-        vel: (f32, f32, f32),
+        free: (f32, f32, f32),
         archer: Option<SocketAddr>,
     ) {
         let Some(addr) = archer else { return };
         let Some(old) = self
             .clients
             .get(&addr)
-            .filter(|c| c.joined && c.dead.is_none())
+            .filter(|c| c.joined && c.dead.is_none() && c.stage == Stage::InGame)
             .map(|c| c.pos)
         else {
             return;
         };
-        let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2)
-            .sqrt()
-            .max(0.01);
         // Une perle lancée dans une passerelle de l'End emmène son lanceur de l'autre côté
         let cell = (
             at.0.floor() as i32,
             at.1.floor() as i32,
             at.2.floor() as i32,
         );
-        if self
-            .data
-            .as_ref()
-            .and_then(|d| d.block_name(self.world.get(cell.0, cell.1, cell.2)))
-            == Some("minecraft:end_gateway")
+        if crate::world::World::in_bounds(cell.1)
+            && self
+                .data
+                .as_ref()
+                .and_then(|d| d.block_name(self.world.get(cell.0, cell.1, cell.2)))
+                == Some("minecraft:end_gateway")
         {
             self.through_gateway(&addr, cell);
             return;
         }
-        let mut feet = (
-            at.0 - vel.0 / speed * 0.3,
-            at.1 - vel.1 / speed * 0.3,
-            at.2 - vel.2 / speed * 0.3,
-        );
-        // (jamais les pieds dans un bloc plein : on monte d'un cran, deux au plus)
-        for _ in 0..2 {
-            let cell = (
-                feet.0.floor() as i32,
-                (feet.1 + 0.1).floor() as i32,
-                feet.2.floor() as i32,
-            );
-            let stuck = crate::world::World::in_bounds(cell.1)
-                && self
-                    .world
-                    .get_loaded(cell.0, cell.1, cell.2)
-                    .map(|s| s != self.world.air && self.suffocates(s))
-                    .unwrap_or(false);
-            if !stuck {
-                break;
-            }
-            feet.1 = cell.1 as f32 + 1.0;
+        // (tombée sous le monde : elle s'y perd, comme dans le jeu)
+        if at.1 < crate::world::MIN_Y as f32 {
+            return;
         }
+        let Some(feet) = pearl_feet(free, &|x, y, z| self.shot_blocked(x, y, z)) else {
+            return;
+        };
+        let from = (old.0, old.1 - EYE, old.2);
+        if !self.plugins_allow_move(&addr, from, feet) {
+            return;
+        }
+        // (monté sur une créature ou dans un bateau : la perle l'en fait descendre)
+        self.dismount(&addr);
         self.send_near(
             old,
             bedrock::ID_LEVEL_SOUND_EVENT,
@@ -1955,6 +1982,52 @@ impl Server {
         self.hurt(&addr, 5.0, Cause::Fall);
         if self.mob_rng.below(20) == 0 {
             self.add_mob(mobs::Species::Endermite, feet);
+        }
+    }
+
+    /// Un déplacement que le serveur impose au joueur (perle, fruit de chorus) passe par les
+    /// plugins comme un pas : `PlayerMoveEvent` de `from` à `to` (pieds). Faux s'il est
+    /// annulé ; le joueur n'a alors pas bougé. Sans cela, une perle entrait dans une zone
+    /// interdite (plugin Area) ou en sortait sans que les plugins le voient.
+    pub(super) fn plugins_allow_move(
+        &mut self,
+        addr: &SocketAddr,
+        from: (f32, f32, f32),
+        to: (f32, f32, f32),
+    ) -> bool {
+        if !self.plugins.listens("PlayerMoveEvent") {
+            return true;
+        }
+        let at = |p: (f32, f32, f32)| {
+            Json::Obj(vec![
+                ("x".into(), Json::Num(p.0 as f64)),
+                ("y".into(), Json::Num(p.1 as f64)),
+                ("z".into(), Json::Num(p.2 as f64)),
+            ])
+        };
+        let out = self.fire(
+            "PlayerMoveEvent",
+            vec![
+                ("player", self.name_json(addr)),
+                ("from", at(from)),
+                ("to", at(to)),
+            ],
+        );
+        !cancelled(&out)
+    }
+
+    /// Les perles de l'Ender encore en vol lancées par ce joueur se perdent : il meurt, ou
+    /// quitte ce monde (autre monde, autre serveur, départ). Sans cela, la perle le ramenait
+    /// là où elle tombait après sa réapparition, ou à son retour dans le monde.
+    pub(super) fn drop_pearls(&mut self, addr: &SocketAddr) {
+        let mine: Vec<i64> = self
+            .shots
+            .iter()
+            .filter(|(_, s)| s.archer == Some(*addr) && s.kind.ends_with(":ender_pearl"))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in mine {
+            self.end_shot(id);
         }
     }
 
@@ -2341,6 +2414,78 @@ pub(super) fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
     )
 }
 
+/// Demi-largeur et hauteur du corps d'un joueur, pour le poser au bout d'une perle.
+const BODY_HALF: f32 = 0.3;
+const BODY_HEIGHT: f32 = 1.8;
+
+fn cell_of(p: (f32, f32, f32)) -> (i32, i32, i32) {
+    (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32)
+}
+
+/// Un pas de `a` à `b` (moins d'un bloc) change de case sur deux ou trois axes à la fois : il
+/// passe par l'arête ou le coin commun. Vrai si l'une des cases qui entourent ce passage
+/// arrête les projectiles : sans épaisseur, le projectile se glisserait entre deux blocs posés
+/// en biais (un mur en escalier, en damier), et une perle y faisait passer son lanceur.
+pub(super) fn slips_between(
+    a: (f32, f32, f32),
+    b: (f32, f32, f32),
+    blocked: &dyn Fn(i32, i32, i32) -> bool,
+) -> bool {
+    let (ca, cb) = (cell_of(a), cell_of(b));
+    let changed = (ca.0 != cb.0) as u8 + (ca.1 != cb.1) as u8 + (ca.2 != cb.2) as u8;
+    if changed < 2 {
+        return false;
+    }
+    (1..7u8).any(|mask| {
+        let c = (
+            if mask & 1 != 0 { cb.0 } else { ca.0 },
+            if mask & 2 != 0 { cb.1 } else { ca.1 },
+            if mask & 4 != 0 { cb.2 } else { ca.2 },
+        );
+        c != ca && c != cb && blocked(c.0, c.1, c.2)
+    })
+}
+
+/// Où poser les pieds du lanceur d'une perle arrivée librement en `free` : là si son corps
+/// y tient, sinon reculé dans la même case (loin du mur), puis plus bas (sous le plafond),
+/// sans jamais traverser un bloc ni monter. `None` : pas de place pour un corps entier.
+pub(super) fn pearl_feet(
+    free: (f32, f32, f32),
+    blocked: &dyn Fn(i32, i32, i32) -> bool,
+) -> Option<(f32, f32, f32)> {
+    let (cx, cy, cz) = cell_of(free);
+    if blocked(cx, cy, cz) {
+        return None;
+    }
+    let fits = |f: (f32, f32, f32)| {
+        const E: f32 = 0.001;
+        let xs = (f.0 - BODY_HALF + E).floor() as i32..=(f.0 + BODY_HALF - E).floor() as i32;
+        let ys = (f.1 + E).floor() as i32..=(f.1 + BODY_HEIGHT - E).floor() as i32;
+        let zs = (f.2 - BODY_HALF + E).floor() as i32..=(f.2 + BODY_HALF - E).floor() as i32;
+        xs.into_iter()
+            .all(|x| ys.clone().all(|y| zs.clone().all(|z| !blocked(x, y, z))))
+    };
+    let inside = |v: f32, c: i32| v.clamp(c as f32 + BODY_HALF, c as f32 + 1.0 - BODY_HALF);
+    let spots = [
+        (free.0, free.2),
+        (inside(free.0, cx), inside(free.2, cz)),
+        (cx as f32 + 0.5, cz as f32 + 0.5),
+    ];
+    for (x, z) in spots {
+        // (de dix en dix centièmes vers le bas, tant que la colonne de la case est libre)
+        for step in 0..=18 {
+            let y = free.1 - step as f32 * 0.1;
+            if blocked(cx, y.floor() as i32, cz) {
+                break;
+            }
+            if fits((x, y, z)) {
+                return Some((x, y, z));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2375,5 +2520,75 @@ mod tests {
         // Une flèche qui retombe pique du nez : tangage négatif
         let (_, pitch) = heading((0.0, -1.0, 1.0));
         assert!((pitch + 45.0).abs() < 0.01);
+    }
+
+    /// Un petit monde de blocs pleins pour les tests de la perle.
+    fn solid(cells: &[(i32, i32, i32)]) -> impl Fn(i32, i32, i32) -> bool + '_ {
+        move |x, y, z| cells.contains(&(x, y, z))
+    }
+
+    #[test]
+    fn a_pearl_never_lifts_its_thrower_through_a_ceiling() {
+        // Pièce de deux blocs de haut (sol en 0, plafond en 3 et 4) : la perle lancée vers le
+        // haut arrive sous le plafond. Avant, le lanceur se retrouvait posé dessus.
+        let mut cells = vec![];
+        for x in -2..=2 {
+            for z in -2..=2 {
+                cells.extend([(x, 0, z), (x, 3, z), (x, 4, z)]);
+            }
+        }
+        let w = solid(&cells);
+        let feet = pearl_feet((0.5, 2.9, 0.5), &w).unwrap();
+        assert!(
+            feet.1 >= 1.0 && feet.1 + BODY_HEIGHT <= 3.0 + 0.01,
+            "{:?}",
+            feet
+        );
+        // Fente d'un bloc de haut : pas de place, pas de téléportation (ni au-dessus)
+        let mut low = vec![];
+        for x in -2..=2 {
+            for z in -2..=2 {
+                low.extend([(x, 0, z), (x, 2, z), (x, 3, z)]);
+            }
+        }
+        assert_eq!(pearl_feet((0.5, 1.9, 0.5), &solid(&low)), None);
+    }
+
+    #[test]
+    fn a_pearl_against_a_wall_stays_in_front_of_it() {
+        // Mur de trois blocs de haut en x = 1 : la perle arrive tout contre (x = 0,95)
+        let mut cells = vec![];
+        for y in 1..=3 {
+            for z in -2..=2 {
+                cells.push((1, y, z));
+            }
+        }
+        for x in -3..=3 {
+            for z in -3..=3 {
+                cells.push((x, 0, z));
+            }
+        }
+        let w = solid(&cells);
+        let feet = pearl_feet((0.95, 1.2, 0.5), &w).unwrap();
+        assert!(feet.0 + BODY_HALF <= 1.0 + 0.001, "{:?}", feet);
+        assert!(feet.1 < 2.0, "monté sur le mur : {:?}", feet);
+        // Le point libre lui-même dans le mur : rien
+        assert_eq!(pearl_feet((1.2, 1.5, 0.5), &w), None);
+    }
+
+    #[test]
+    fn projectiles_do_not_slip_between_diagonal_blocks() {
+        // Deux blocs qui ne se touchent que par une arête : (0, 0) et (1, 1) libres, (1, 0)
+        // et (0, 1) pleins. Un pas en biais de (0,9 ; 0,9) à (1,1 ; 1,1) passait entre eux.
+        let cells = [(1, 5, 0), (0, 5, 1)];
+        let w = solid(&cells);
+        assert!(slips_between((0.9, 5.5, 0.9), (1.1, 5.5, 1.1), &w));
+        // Rien autour : il passe ; un seul axe : pas d'arête
+        assert!(!slips_between(
+            (0.9, 5.5, 0.9),
+            (1.1, 5.5, 1.1),
+            &solid(&[])
+        ));
+        assert!(!slips_between((0.5, 5.5, 0.9), (0.5, 5.5, 1.1), &w));
     }
 }

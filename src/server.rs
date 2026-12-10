@@ -8309,6 +8309,7 @@ impl Server {
     /// à tous. Son inventaire tombe au sol, comme dans le jeu.
     fn die(&mut self, addr: &SocketAddr, cause: Cause) {
         self.dismount(addr);
+        self.drop_pearls(addr);
         let tick = self.tick;
         let (id, name) = match self.clients.get_mut(addr) {
             Some(c) if c.dead.is_none() => {
@@ -16919,6 +16920,8 @@ impl Server {
         if self.clients.get(&addr).is_some_and(|c| c.joined) {
             self.reset_screen(&addr);
         }
+        // (ses perles en vol ne téléporteront personne d'autre sur cette adresse)
+        self.drop_pearls(&addr);
         if let Some(c) = self.clients.remove(&addr) {
             if c.joined {
                 *self
