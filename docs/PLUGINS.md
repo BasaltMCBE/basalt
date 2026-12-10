@@ -2164,6 +2164,7 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `transparent` | vrai ou faux | les parties vides de l'image laissent voir à travers, et la lumière passe (vitre, feuillage, plante) | faux |
 | `translucent` | vrai ou faux | l'image se mélange à ce qu'il y a derrière selon son opacité, pixel par pixel (eau, glace, verre teinté) ; rend aussi le bloc `transparent` | faux |
 | `geometry` | texte | forme : un modèle du jeu (`minecraft:geometry.cross` pour une plante) ou de votre pack (`geometry.ma_dalle`) | cube plein |
+| `culling` | texte | règles de masquage des faces de votre pack (dossier `block_culling`, identifiant `monpack:culling.verre`), pour cacher par exemple les faces collées à un bloc identique ; la forme doit venir de votre pack (`geometry`) | aucune |
 | `light` | nombre (0 à 15) | lumière émise | 0 |
 
 **Comportement**
@@ -2320,6 +2321,16 @@ le reste du pack ; `docs/exemples/pack-exemple.mcpack` en contient deux.
   serveur, lui, ne connaît que deux cas : plein (`solid`, cube entier) ou traversable. Une
   dalle créée arrête donc les créatures comme un cube entier, et la vérification des
   déplacements du joueur la traite comme un bloc plein.
+- `culling` renvoie à un fichier `block_culling/<nom>.json` de votre pack. Exemple pour
+  un bloc d'eau ou de verre dont les faces collées à un bloc identique disparaissent
+  (une règle par direction, `bone` et `cube` désignent la forme `geometry`) :
+
+  ```json
+  {"format_version": "1.21.80", "minecraft:block_culling_rules": {
+    "description": {"identifier": "monpack:culling.verre"},
+    "rules": [{"direction": "up", "condition": "same_block", "cull_against_full_and_opaque": false,
+               "geometry_part": {"bone": "verre", "cube": 0, "face": "up"}}]}}
+  ```
 - Dans le monde enregistré, le bloc est rangé sous un numéro tiré de son nom. Si le plugin
   est retiré, les blocs déjà posés s'affichent comme des blocs inconnus ; ils reviennent
   quand le plugin revient.
