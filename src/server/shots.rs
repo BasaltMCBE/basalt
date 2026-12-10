@@ -1546,7 +1546,17 @@ impl Server {
             }
         }
         let (x, y, z) = (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32);
-        self.shot_blocked(x, y, z).then_some(Touched::Block)
+        if !self.shot_blocked(x, y, z) {
+            return None;
+        }
+        // (un bloc bas — tapis, dalle, trappe fermée — ne s'arrête qu'à sa hauteur : la flèche
+        // se plante dedans, pas dans l'air au-dessus)
+        match self.low_top(self.world.get(x, y, z)) {
+            Some(top) if crate::world::World::in_bounds(y) => {
+                (p.1 - y as f32 <= top).then_some(Touched::Block)
+            }
+            _ => Some(Touched::Block),
+        }
     }
 
     /// Ce bloc arrête-t-il un projectile (et le corps d'un joueur qu'une perle y poserait) ?
@@ -1556,7 +1566,9 @@ impl Server {
             return y < crate::world::MIN_Y;
         }
         let state = self.world.get(x, y, z);
-        state != self.world.generator().blocks.water && !self.npc_passable(state)
+        state != self.world.generator().blocks.water
+            && !self.npc_passable(state)
+            && !self.no_collision(state)
     }
 
     /// Le projectile a touché : dégâts, explosion, puis il disparaît.

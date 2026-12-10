@@ -4921,26 +4921,31 @@ impl Server {
     pub(super) fn mob_free(&self, x: i32, y: i32, z: i32) -> bool {
         let s = self.mob_get(x, y, z);
         let p = &self.world.generator().blocks;
-        // (herbes marines et laminaires se traversent comme l'eau qui les contient ; un lit ou
-        // une dalle basse ne remplit pas son bloc : on y entre, et on se tient dessus)
-        s == p.water || p.aquatic.contains(&s) || self.npc_passable(s) || self.low_top(s).is_some()
+        // (herbes marines et laminaires se traversent comme l'eau qui les contient ; un tapis,
+        // un lit ou une dalle basse ne remplit pas son bloc : on y entre, et on se tient dessus)
+        s == p.water
+            || p.aquatic.contains(&s)
+            || self.npc_passable(s)
+            || self.low_top(s).is_some()
+            || self.no_collision(s)
     }
 
-    /// Hauteur du dessus d'un bloc bas (lit, dalle du bas), en fraction de bloc.
-    fn low_top(&self, state: u32) -> Option<f32> {
+    /// Bloc sans collision pour une créature (plaque de pression, panneau, bannière…).
+    pub(super) fn no_collision(&self, state: u32) -> bool {
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(|n| crate::block::shape::no_collision(n.strip_prefix("minecraft:").unwrap_or(n)))
+            .unwrap_or(false)
+    }
+
+    /// Hauteur du dessus d'un bloc bas (tapis, neige, lit, dalle du bas, trappe fermée…), en
+    /// fraction de bloc : voir `block::shape::low_top`.
+    pub(super) fn low_top(&self, state: u32) -> Option<f32> {
         let d = self.data.as_ref()?;
         let name = d.block_name(state)?;
-        if name == "minecraft:bed" {
-            return Some(0.5625);
-        }
-        if name.ends_with("_slab")
-            && !name.contains("double")
-            && d.prop(state, "minecraft:vertical_half")
-                == Some(crate::data::Prop::Str("bottom".into()))
-        {
-            return Some(0.5);
-        }
-        None
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        crate::block::shape::low_top(short, &|k| d.prop(state, k))
     }
 
     /// Bloc sur lequel une créature ne grimpe pas d'un saut : barrières et murets (trop hauts
