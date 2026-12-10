@@ -285,8 +285,10 @@ mod tests {
     fn a_trickle_of_bytes_cannot_hold_the_connection_open() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        // Le client envoie un octet toutes les 100 ms : plus souvent que le délai de prise
-        // (200 ms), donc ce délai ne se déclenche jamais — seule l'échéance absolue peut couper.
+        // Le client envoie un octet toutes les 100 ms : bien plus souvent que le délai de prise
+        // (1 s), donc ce délai ne se déclenche jamais — seule l'échéance absolue peut couper.
+        // (Avec 200 ms, un retard d'ordonnancement sur macOS déclenchait le délai de prise
+        // avant l'échéance : la compilation de v0.3.1 a échoué à 318 ms.)
         std::thread::spawn(move || {
             let mut c = TcpStream::connect(addr).unwrap();
             for _ in 0..40 {
@@ -297,8 +299,7 @@ mod tests {
             }
         });
         let (mut s, _) = listener.accept().unwrap();
-        s.set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
         let began = Instant::now();
         // 20 octets attendus : à un octet / 100 ms, il en manquera encore à l'échéance (500 ms).
         let mut buf = [0u8; 20];

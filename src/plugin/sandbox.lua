@@ -408,7 +408,7 @@ end
 local NEW_BLOCK_KEYS = {
   name = "string", texture = "string", textureTop = "string", textureBottom = "string", textureFront = "string", rotation = "string", stages = "table",
   hardness = "number", light = "number", friction = "number",
-  transparent = "boolean", solid = "boolean", geometry = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
+  transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", culling = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
   width = "number", height = "number",
   category = "string", group = "string", creative = "boolean", drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean",
   _stages = "string",
@@ -913,7 +913,20 @@ function Player:setPermission(node, value)
   pset(self.name, "perm:" .. tostring(node):lower(), value)
 end
 
--- Groupes de permissions du joueur
+-- Groupes de permissions du joueur. En jeu, ceux que le serveur lui reconnaît : un membre lié
+-- à son compte Xbox le reste sous un nouveau pseudo, et celui qui prend son ancien pseudo n'en
+-- est pas.
+do
+  local by_name = server.permissions.groupsOf
+  function server.permissions.groupsOf(player)
+    local n = type(player) == "table" and player.name or player
+    local g = type(n) == "string" and pget(n, "groups")
+    if type(g) ~= "string" then return by_name(player) end
+    local out = {}
+    for name in g:gmatch("[^\n]+") do out[#out + 1] = name end
+    return out
+  end
+end
 function Player:getGroups() return server.permissions.groupsOf(self.name) end
 function Player:inGroup(name)
   name = tostring(name):lower()

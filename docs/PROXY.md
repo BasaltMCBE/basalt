@@ -163,6 +163,11 @@ majuscules ignorées, `#` pour un commentaire : le même format que l'`ops.txt` 
 Elle est relue toute seule quand le fichier change (toutes les 2 s) ; `ops reload` la relit
 aussitôt. Un autre nom de fichier se règle par `ops-file` dans `proxy.yml`.
 
+Avec `xbox-auth: true`, une entrée est liée au compte Xbox du joueur (`pseudo|xuid`, noté
+tout seul à sa première arrivée, ou tout de suite par `op` s'il est connecté) : il reste
+opérateur s'il change de pseudo, et un autre compte qui prend son ancien pseudo ne l'est pas.
+La liste blanche du réseau suit la même règle.
+
 - Le proxy dit au serveur que le joueur est opérateur dans la **présentation signée** de sa
   liaison : un serveur ne croit que son proxy, qui connaît le secret.
 - Un `op`/`deop` s'applique **tout de suite** au serveur où joue le joueur : le jeu reçoit ses

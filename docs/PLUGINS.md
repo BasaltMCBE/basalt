@@ -211,6 +211,14 @@ Une permission a une règle par défaut (`default`) et peut être réglée joueu
 
 Les réglages par joueur sont sauvegardés avec ses données. Les opérateurs sont listés dans
 `ops.txt`, à côté de `server.properties` (ils valent pour tous les mondes), et se gèrent aussi depuis la console : `op <joueur>`, `deop <joueur>`, `ops`.
+
+Avec `xbox-auth` (comptes Xbox vérifiés), les opérateurs, la liste blanche (`white-list.txt`),
+les bannissements (`banned-players.txt`) et les membres des groupes (`permissions.yml`) suivent
+le **compte** du joueur, pas son pseudo : une entrée s'écrit `pseudo|xuid`. Un joueur qui change
+de pseudo garde son rang (son entrée prend le nouveau pseudo), et celui qui prend son ancien
+pseudo n'a rien. Une entrée écrite avec le pseudo seul (anciens fichiers, `op` d'un joueur
+absent) est liée au compte du premier joueur vérifié qui arrive sous ce pseudo ; `op` sur un
+joueur en jeu la lie tout de suite. Sans `xbox-auth`, rien n'est vérifié : seul le pseudo compte.
 Une permission que personne n'a déclarée est réservée aux opérateurs.
 
 Chaque commande du jeu a sa permission : `minecraft.command.<nom>` (`minecraft.command.kick`,
@@ -2154,7 +2162,9 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `textureFront` | texte | image de la face avant, pour un bloc tourné vers le joueur (`rotation = "facing"`) | celle de `texture` |
 | `rotation`, `stages` | | orientation à la pose, stades de croissance : voir « Blocs à états » | aucun |
 | `transparent` | vrai ou faux | les parties vides de l'image laissent voir à travers, et la lumière passe (vitre, feuillage, plante) | faux |
+| `translucent` | vrai ou faux | l'image se mélange à ce qu'il y a derrière selon son opacité, pixel par pixel (eau, glace, verre teinté) ; rend aussi le bloc `transparent` | faux |
 | `geometry` | texte | forme : un modèle du jeu (`minecraft:geometry.cross` pour une plante) ou de votre pack (`geometry.ma_dalle`) | cube plein |
+| `culling` | texte | règles de masquage des faces de votre pack (dossier `block_culling`, identifiant `monpack:culling.verre`), pour cacher par exemple les faces collées à un bloc identique ; la forme doit venir de votre pack (`geometry`) | aucune |
 | `light` | nombre (0 à 15) | lumière émise | 0 |
 
 **Comportement**
@@ -2311,6 +2321,16 @@ le reste du pack ; `docs/exemples/pack-exemple.mcpack` en contient deux.
   serveur, lui, ne connaît que deux cas : plein (`solid`, cube entier) ou traversable. Une
   dalle créée arrête donc les créatures comme un cube entier, et la vérification des
   déplacements du joueur la traite comme un bloc plein.
+- `culling` renvoie à un fichier `block_culling/<nom>.json` de votre pack. Exemple pour
+  un bloc d'eau ou de verre dont les faces collées à un bloc identique disparaissent
+  (une règle par direction, `bone` et `cube` désignent la forme `geometry`) :
+
+  ```json
+  {"format_version": "1.21.80", "minecraft:block_culling_rules": {
+    "description": {"identifier": "monpack:culling.verre"},
+    "rules": [{"direction": "up", "condition": "same_block", "cull_against_full_and_opaque": false,
+               "geometry_part": {"bone": "verre", "cube": 0, "face": "up"}}]}}
+  ```
 - Dans le monde enregistré, le bloc est rangé sous un numéro tiré de son nom. Si le plugin
   est retiré, les blocs déjà posés s'affichent comme des blocs inconnus ; ils reviennent
   quand le plugin revient.

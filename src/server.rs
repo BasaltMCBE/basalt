@@ -504,6 +504,16 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             )
         }
     };
+    // Un pseudo que rien ne prouve (pas de compte Xbox vérifié) doit au moins être sans piège
+    let unsound = |name: &str| {
+        refused(
+            "Ce pseudo n'est pas accepté sur ce serveur.",
+            Some(format!(
+                "pseudo non vérifié refusé (espace en trop, caractère invisible ou trompeur) : « {} »",
+                crate::log::clean(name, 32)
+            )),
+        )
+    };
     if let Some((name, xuid, verified)) = &job.trusted {
         // (le proxy a vérifié le jeton Xbox et la clé de la liaison : on reprend son identité,
         // jamais celle que le login prétend)
@@ -518,6 +528,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
                 )),
             );
         }
+        if !*verified && !bedrock::sound_name(name) {
+            return unsound(name);
+        }
         login.name = name.clone();
         login.xuid = xuid.clone();
         if *verified && !xuid.is_empty() {
@@ -526,6 +539,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
         return LoginOutcome::Accepted(Box::new(login), *verified);
     }
     if !job.xbox_auth {
+        if !bedrock::sound_name(&login.name) {
+            return unsound(&login.name);
+        }
         return LoginOutcome::Accepted(Box::new(login), false);
     }
     if job.local_bot
@@ -536,6 +552,9 @@ fn process_login(job: &LoginJob) -> LoginOutcome {
             .map(|p| p.eq_ignore_ascii_case("bot"))
             .unwrap_or(false)
     {
+        if !bedrock::sound_name(&login.name) {
+            return unsound(&login.name);
+        }
         return LoginOutcome::Accepted(Box::new(login), false);
     }
     let keys = match &job.keys {
@@ -2007,6 +2026,38 @@ impl Server {
             .collect()
     }
 
+    /// Les pseudos que tout le monde a le droit de connaître : sans les joueurs qu'un plugin
+    /// a rendus invisibles (`joueur:setVanished`), que `/list`, `/tell` et Query révélaient.
+    fn listed_players(&self) -> Vec<String> {
+        let mut names = self.players();
+        names.retain(|n| !self.vanished.contains(&n.to_lowercase()));
+        names
+    }
+
+    /// Ce joueur est-il invisible pour celui qui lance la commande ? Jamais pour la console,
+    /// un opérateur, ou lui-même.
+    fn unseen_by(&self, sender: Option<SocketAddr>, target: &SocketAddr) -> bool {
+        let Some(sender) = sender.filter(|s| s != target) else {
+            return false;
+        };
+        let hidden = self
+            .clients
+            .get(target)
+            .and_then(|c| c.name.as_deref())
+            .is_some_and(|n| self.vanished.contains(&n.to_lowercase()));
+        hidden && !self.op_at(&sender)
+    }
+
+    /// Le joueur à cette adresse est-il opérateur ? (Cherché dans tous les mondes : une
+    /// commande qui vise un joueur d'un autre monde s'exécute chez lui.)
+    fn op_at(&self, addr: &SocketAddr) -> bool {
+        self.everyone()
+            .into_iter()
+            .find(|(_, a, _)| *a == addr)
+            .and_then(|(_, _, c)| c.name.as_deref())
+            .is_some_and(|n| self.is_op(n))
+    }
+
     /// Photo de l'état du serveur donnée aux plugins à chaque appel.
     fn info(&mut self) -> Info {
         let tiles = self.plugin_tiles();
@@ -2071,7 +2122,14 @@ impl Server {
                         .unwrap_or(true),
                     op: self.is_op(&d.name),
                     gamemode: c.mode.save_id(),
-                    perms: self.groups.effective(&d.name, &d.permissions),
+                    perms: self.groups.effective(
+                        &d.name,
+                        Some(c.xuid.as_str()).filter(|x| !x.is_empty()),
+                        &d.permissions,
+                    ),
+                    groups: self
+                        .groups
+                        .groups_of(&d.name, Some(c.xuid.as_str()).filter(|x| !x.is_empty())),
                     world: world.to_string(),
                     inv: Some(self.inv_snap(c)),
                 });
@@ -2143,10 +2201,66 @@ impl Server {
         }
     }
 
-    /// Ce pseudo peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
+    /// Ce joueur peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
     /// y être inscrit ou être opérateur.
     fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name) || self.is_op(name)
+        let xuid = self.verified_xuid(name);
+        self.is_whitelisted_as(name, xuid.as_deref())
+    }
+
+    /// Comme [`Self::is_whitelisted`], pour un joueur dont on connaît le compte vérifié
+    /// (`xuid`), même s'il n'est pas encore en jeu.
+    fn is_whitelisted_as(&self, name: &str, xuid: Option<&str>) -> bool {
+        !self.cfg.white_list
+            || self.whitelist.allows(name, xuid)
+            || self.ops.allows(name, xuid)
+            || self.link.is_network_op(name)
+    }
+
+    /// Compte Xbox vérifié du joueur en jeu sous ce pseudo, dans n'importe quel monde (`None`
+    /// s'il n'est pas en jeu ou si son compte n'a pas été vérifié). Les opérateurs, la liste
+    /// blanche, les groupes et les bannissements suivent ce compte plutôt que le pseudo.
+    pub(crate) fn verified_xuid(&self, name: &str) -> Option<String> {
+        let found = |c: &Client| {
+            c.name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
+        };
+        self.clients
+            .values()
+            .find(|c| found(c))
+            .or_else(|| {
+                self.realms
+                    .values()
+                    .find_map(|r| r.clients.values().find(|c| found(c)))
+            })
+            .map(|c| c.xuid.clone())
+            .filter(|x| !x.is_empty())
+    }
+
+    /// Un joueur au compte Xbox vérifié arrive : les listes où il est inscrit (opérateurs,
+    /// liste blanche, groupes) suivent son pseudo actuel, et ses inscriptions par pseudo seul
+    /// sont liées à son compte.
+    fn remember_account(&mut self, name: &str, xuid: &str) {
+        for (list, file) in [
+            (&mut self.ops, "ops.txt"),
+            (&mut self.whitelist, "white-list.txt"),
+        ] {
+            match list.remember(name, xuid) {
+                Ok(Some(old)) => info!(
+                    "{} : « {} » s'appelle maintenant « {} » (même compte Xbox), entrée mise à jour",
+                    file, old, name
+                ),
+                Ok(None) => {}
+                Err(e) => warn!("{} non enregistré : {}", file, e),
+            }
+        }
+        if self.groups.remember(name, xuid) {
+            self.refresh_groups_snap();
+            if let Err(e) = self.groups.save() {
+                warn!("permissions.yml non enregistré : {}", e);
+            }
+        }
     }
 
     /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
@@ -2198,7 +2312,11 @@ impl Server {
                 }
             }
             (verb @ ("add" | "remove"), Some(name)) => {
-                match self.whitelist.set(name, verb == "add") {
+                let xuid = self.verified_xuid(name);
+                match self
+                    .whitelist
+                    .set_player(name, xuid.as_deref(), verb == "add")
+                {
                     Ok(true) => {
                         info!(
                             "{} {} la liste blanche",
@@ -2250,8 +2368,11 @@ impl Server {
 
     /// Opérateur ici : inscrit dans ops.txt, ou opérateur du réseau (ops.txt du proxy, pour
     /// un joueur arrivé par le proxy).
+    /// Un pseudo inscrit dans ops.txt mais lié à un autre compte Xbox ne compte pas : c'est
+    /// quelqu'un qui a pris l'ancien pseudo d'un opérateur.
     pub(crate) fn is_op(&self, name: &str) -> bool {
-        self.ops.is_op(name) || self.link.is_network_op(name)
+        let xuid = self.verified_xuid(name);
+        self.ops.allows(name, xuid.as_deref()) || self.link.is_network_op(name)
     }
 
     /// Le proxy a changé le rang d'opérateur du réseau d'un joueur : ses capacités et ses
@@ -2272,7 +2393,8 @@ impl Server {
             self.send_abilities(&addr);
             self.send_commands(&addr);
             // (rien à dire s'il reste opérateur par l'ops.txt de ce serveur)
-            if !self.ops.is_op(&name) {
+            let xuid = self.verified_xuid(&name);
+            if !self.ops.allows(&name, xuid.as_deref()) {
                 let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
                 self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             }
@@ -2281,7 +2403,9 @@ impl Server {
 
     /// Donne ou retire le rang d'opérateur, et l'enregistre.
     fn set_op(&mut self, name: &str, op: bool) {
-        match self.ops.set(name, op) {
+        // (joueur en jeu au compte vérifié : l'entrée est liée à son compte)
+        let xuid = self.verified_xuid(name);
+        match self.ops.set_player(name, xuid.as_deref(), op) {
             Ok(true) => {
                 info!(
                     "{} {} opérateur",
@@ -2404,9 +2528,11 @@ impl Server {
     /// Chargement d'un joueur à son entrée (ou initialisation à sa première visite).
     /// Renvoie vrai s'il vient pour la première fois.
     fn load_player(&mut self, addr: &SocketAddr) -> bool {
-        let name = match self.clients.get(addr) {
+        let (name, xuid) = match self.clients.get(addr) {
             Some(c) if c.data.is_none() => match &c.name {
-                Some(n) => n.clone(),
+                // (`xuid` n'est rempli que pour un compte Xbox vérifié : le fichier d'un
+                // joueur non vérifié reste rangé à son pseudo)
+                Some(n) => (n.clone(), c.xuid.clone()),
                 None => return false,
             },
             _ => return false,
@@ -2430,10 +2556,15 @@ impl Server {
             crate::background::DISK.flush(Duration::from_secs(5));
         }
         let mut moved = false;
-        let found = match PlayerData::load(&dir, &name) {
+        let found = match PlayerData::load_for(&dir, &name, &xuid) {
             // Rien ici : peut-être un fichier d'avant, rangé dans le dossier du monde
             Ok(None) if old_dir != dir => {
-                let old = PlayerData::load(&old_dir, &name);
+                let old = PlayerData::load(&old_dir, &name).map(|found| {
+                    found.map(|mut d| {
+                        d.xuid = xuid.clone();
+                        d
+                    })
+                });
                 moved = matches!(old, Ok(Some(_)));
                 old
             }
@@ -2474,6 +2605,7 @@ impl Server {
             }
         };
         data.name = name.clone();
+        data.xuid = xuid;
         data.last_played = now;
         // Parti mort (fichier d'une version précédente, ou arrêt brutal) : il revient en pleine santé
         if data.is_dead() {
@@ -5174,6 +5306,15 @@ impl Server {
         })
     }
 
+    /// Texte tapé par celui qui lance une commande : comme dans le tchat, les codes de
+    /// couleur (`§`) sont réservés aux opérateurs et à la console.
+    fn plain_for(&self, sender: Option<SocketAddr>, text: &str) -> String {
+        match sender {
+            Some(a) if !self.op_at(&a) => text.replace('§', ""),
+            _ => text.to_string(),
+        }
+    }
+
     /// Pseudo du joueur à cette adresse (vide avant le login).
     fn name_at(&self, addr: &SocketAddr) -> String {
         self.clients
@@ -5321,7 +5462,13 @@ impl Server {
                 }
             }
             "list" => {
-                let p = self.players();
+                // (un joueur ordinaire ne voit pas les joueurs rendus invisibles)
+                let staff = sender.is_none_or(|a| self.op_at(&a));
+                let p = if staff {
+                    self.players()
+                } else {
+                    self.listed_players()
+                };
                 self.reply(
                     sender,
                     &format!(
@@ -5333,7 +5480,7 @@ impl Server {
                 self.reply(sender, &p.join(", "));
             }
             "me" => {
-                let text = crate::log::clean(&args.join(" "), 256);
+                let text = self.plain_for(sender, &crate::log::clean(&args.join(" "), 256));
                 self.broadcast_all(
                     bedrock::ID_TEXT,
                     &bedrock::text_raw(&format!("* {} {}", who, text)),
@@ -5348,8 +5495,13 @@ impl Server {
                 );
             }
             "tell" | "msg" | "w" => {
-                let targets = self.targets(sender, arg(0));
-                let text = crate::log::clean(&args.get(1..).unwrap_or(&[]).join(" "), 256);
+                // (un joueur invisible ne répond pas présent : ni par son pseudo, ni par @a)
+                let mut targets = self.targets(sender, arg(0));
+                targets.retain(|t| !self.unseen_by(sender, t));
+                let text = self.plain_for(
+                    sender,
+                    &crate::log::clean(&args.get(1..).unwrap_or(&[]).join(" "), 256),
+                );
                 if args.len() < 2 {
                     usage(self);
                 } else if targets.is_empty() {
@@ -6405,7 +6557,8 @@ impl Server {
                 }
                 let grant = command == "op";
                 let name = crate::log::clean(arg(0), 32);
-                let was = self.ops.is_op(&name);
+                let xuid = self.verified_xuid(&name);
+                let was = self.ops.allows(&name, xuid.as_deref());
                 self.set_op(&name, grant);
                 let text = match (grant, was) {
                     (true, false) => format!("Opérateur : {}", name),
@@ -9011,6 +9164,40 @@ impl Server {
         }
     }
 
+    /// Où se trouve ce bateau, ce wagonnet, ce porte-armure ou ce tableau.
+    fn fixture_pos(&self, id: i64) -> Option<(f32, f32, f32)> {
+        self.boats
+            .get(&id)
+            .map(|b| b.pos)
+            .or_else(|| self.carts.get(&id).map(|k| k.pos))
+            .or_else(|| self.stands.get(&id).map(|s| s.pos))
+            .or_else(|| {
+                self.paintings
+                    .get(&id)
+                    .map(|p| (p.at.0 as f32 + 0.5, p.at.1 as f32, p.at.2 as f32 + 0.5))
+            })
+    }
+
+    /// Ce joueur peut-il toucher à l'objet posé là (le casser, l'ouvrir, le dégarnir) ? Il
+    /// doit être en jeu, en vie, pas spectateur, à huit blocs au plus, et les plugins de
+    /// protection sont consultés comme pour un clic sur le bloc à cet endroit.
+    fn may_touch_fixture(&mut self, addr: &SocketAddr, at: (f32, f32, f32)) -> bool {
+        let near = self
+            .clients
+            .get(addr)
+            .filter(|c| c.joined && c.dead.is_none() && !c.mode.is_spectator())
+            .is_some_and(|c| {
+                (c.pos.0 - at.0).powi(2) + (c.pos.1 - at.1).powi(2) + (c.pos.2 - at.2).powi(2)
+                    <= 8.0 * 8.0
+            });
+        let block = (
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
+        near && !self.interact_cancelled(addr, block)
+    }
+
     /// Un joueur en frappe un autre.
     fn on_attack(&mut self, addr: &SocketAddr, target: u64) {
         if self.cfg.debug {
@@ -9024,6 +9211,14 @@ impl Server {
         // Une boule de feu frappée repart dans l'autre sens
         if self.deflect(addr, target as i64) {
             return;
+        }
+        // Bateau, wagonnet, porte-armure, tableau : il faut être en vie, à portée de bras, pas
+        // spectateur, et qu'aucun plugin de protection ne s'y oppose. Sans cela, un jeu modifié
+        // les cassait (et ramassait leur contenu) de n'importe où, zone protégée comprise.
+        if let Some(at) = self.fixture_pos(target as i64) {
+            if !self.may_touch_fixture(addr, at) {
+                return;
+            }
         }
         // Un bateau frappé se casse
         if self.hit_boat(addr, target as i64) {
@@ -12406,6 +12601,22 @@ impl Server {
         dropped: &mut Vec<inventory::ItemStack>,
         bags: &HashMap<u32, Vec<inventory::ItemStack>>,
     ) -> Option<Vec<(u8, u8, u8, i32, u16, u32)>> {
+        // Une seule fabrication (recette, échange, atelier, balise) par demande : le jeu n'en
+        // envoie jamais plus (« tout fabriquer » passe par `times`), et la grille n'est
+        // vérifiée qu'une fois à la fin ; deux actions recréeraient le résultat pour un seul prix
+        let crafts = request
+            .actions
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a,
+                    bedrock::StackAction::CraftRecipe { .. } | bedrock::StackAction::Beacon { .. }
+                )
+            })
+            .count();
+        if crafts > 1 {
+            return None;
+        }
         let mut work = inv.clone();
         let mut thrown: Vec<inventory::ItemStack> = Vec::new();
         let mut touched: Vec<(Target, usize)> = Vec::new();
@@ -14830,12 +15041,18 @@ impl Server {
                 "non authentifié"
             }
         );
+        // Compte Xbox vérifié : c'est lui, et non le pseudo, qui compte pour les listes (un
+        // joueur qui prend l'ancien pseudo d'un opérateur ne devient pas opérateur)
+        let xuid = Some(login.xuid.clone()).filter(|x| authenticated && !x.is_empty());
+        if let Some(x) = &xuid {
+            self.remember_account(&login.name, x);
+        }
         let mut refusal = None;
-        if let Some(text) = self.ban_refusal(&login.name, addr.ip(), &lang) {
+        if let Some(text) = self.ban_refusal(&login.name, xuid.as_deref(), addr.ip(), &lang) {
             info!("{} refusé : banni", login.name);
             refusal = Some(text);
         }
-        if refusal.is_none() && !self.is_whitelisted(&login.name) {
+        if refusal.is_none() && !self.is_whitelisted_as(&login.name, xuid.as_deref()) {
             info!("{} refusé : absent de la liste blanche", login.name);
             refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
         }
@@ -14880,7 +15097,10 @@ impl Server {
         if refusal.is_none() && names.len() >= self.cfg.max_players as usize {
             refusal = Some(crate::lang::tr(&lang, "login.full", &[]));
         }
-        if refusal.is_none() && names.iter().any(|n| n.eq_ignore_ascii_case(&login.name)) {
+        // (comparés comme ops.txt et la liste blanche les comparent : « ÉRIC » et « éric »
+        // sont le même joueur)
+        let wanted = login.name.to_lowercase();
+        if refusal.is_none() && names.iter().any(|n| n.to_lowercase() == wanted) {
             refusal = Some(crate::lang::tr(&lang, "login.name_taken", &[]));
         }
         if let Some(message) = refusal {
@@ -14894,7 +15114,8 @@ impl Server {
         }
         if let Some(c) = self.clients.get_mut(&addr) {
             c.name = Some(login.name.clone());
-            c.xuid = login.xuid.clone();
+            // (le XUID d'un compte non vérifié n'est que ce que prétend le jeu : pas gardé)
+            c.xuid = xuid.clone().unwrap_or_default();
             c.uuid = login.uuid;
             c.stage = Stage::Packs;
         }
@@ -16140,6 +16361,16 @@ impl Server {
                             // qui peuvent empêcher ce que fait le jeu
                             // Clic droit sur une entité : nourrir, tondre, traire un animal,
                             // détacher les laisses d'un nœud
+                            // (wagonnet à coffre, porte-armure : mêmes conditions que pour
+                            // les frapper — à portée, pas spectateur, plugins consultés)
+                            let fixture = self
+                                .fixture_pos(target as i64)
+                                .filter(|_| !self.boats.contains_key(&(target as i64)));
+                            if let Some(at) = fixture {
+                                if !self.may_touch_fixture(&addr, at) {
+                                    return;
+                                }
+                            }
                             if !self.creature_interact(&addr, target as i64)
                                 && !self.knot_clicked(target as i64)
                                 && !self.mount_boat(&addr, target as i64)
@@ -16177,6 +16408,23 @@ impl Server {
                 (Stage::InGame, bedrock::ID_ITEM_FRAME_DROP_ITEM) => {
                     // Le joueur frappe un cadre : l'élytre d'un navire de l'End en tombe
                     if let Some(pos) = bedrock::read_item_frame_drop(&body) {
+                        // Les plugins de protection ont leur mot à dire, comme pour un clic
+                        // sur le bloc : sans cela, on vidait les cadres d'une zone protégée
+                        let near = self.clients.get(&addr).is_some_and(|c| {
+                            (c.pos.0 - pos.0 as f32 - 0.5).powi(2)
+                                + (c.pos.1 - pos.1 as f32 - 0.5).powi(2)
+                                + (c.pos.2 - pos.2 as f32 - 0.5).powi(2)
+                                <= 8.0 * 8.0
+                        });
+                        if !near
+                            || !self.block_event("block_click", &addr, pos)
+                            || self.interact_cancelled(&addr, pos)
+                        {
+                            if let Some(c) = self.clients.get_mut(&addr) {
+                                c.decor_seen.remove(&pos);
+                            }
+                            return;
+                        }
                         // (un cadre garni par un joueur, sinon celui d'un navire de l'End)
                         if !self.knock_item_frame(&addr, pos) {
                             self.take_from_frame(&addr, pos);
@@ -19013,6 +19261,83 @@ mod tests {
             &HashMap::new()
         )
         .is_none());
+    }
+
+    /// Plusieurs actions « fabriquer » dans une même demande : chacune recréait le résultat
+    /// (pris entre les deux), la grille ou la case du villageois n'étant vérifiée qu'une fois
+    /// à la fin. Deux échanges pour le prix d'un : refusé.
+    #[test]
+    fn two_craft_actions_in_one_request_are_refused() {
+        use bedrock::{SlotRef, StackAction, StackRequest};
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let deal = mobs::TradeDeal {
+            mob: 7,
+            index: 0,
+            times: 1,
+            xp: 2,
+            a: (500, 3),
+            b: None,
+            sell: (600, 1),
+        };
+        let craft = StackAction::CraftRecipe {
+            recipe: 1_000_000,
+            times: 1,
+        };
+        let take = StackAction::Take {
+            count: 1,
+            from: at(60, 50),
+            to: at(59, 0),
+        };
+        let request = StackRequest {
+            id: -1,
+            actions: vec![
+                craft,
+                StackAction::Results,
+                StackAction::Destroy {
+                    count: 3,
+                    from: at(47, 4),
+                },
+                take,
+                // (le résultat, recréé après avoir été pris)
+                craft,
+                take,
+            ],
+            created: None,
+            created_count: 0,
+            created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
+        };
+        let mut inv = PlayerWindows::new();
+        inv.add(500, 5);
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 5,
+                from: (Target::Player, 0),
+                to: inventory::resolve(47, 4).unwrap()
+            })
+            .is_some());
+        let mut dropped = Vec::new();
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request,
+            Some(600),
+            None,
+            Some(&deal),
+            None,
+            &mut dropped,
+            &HashMap::new()
+        )
+        .is_none());
+        assert_eq!(
+            (inv.craft.slots[4].count, inv.cursor.slots[0].count),
+            (5, 0)
+        );
     }
 
     /// Ateliers : le résultat calculé par le serveur n'est donné que si les cases de l'atelier

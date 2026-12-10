@@ -1,7 +1,12 @@
 //! Bannissements, comme dans PocketMine : par pseudo (`banned-players.txt`) et par adresse IP
 //! (`banned-ips.txt`), à côté de server.properties. Une ligne par entrée :
-//! `cible|créé (secondes)|par|expire (secondes, ou « Forever »)|raison`.
+//! `cible|créé (secondes)|par|expire (secondes, ou « Forever »)|raison|xuid`.
 //! Un bannissement temporaire tombe tout seul à son expiration.
+//!
+//! Le dernier champ, facultatif, est le compte Xbox (XUID) du joueur banni : connu, le
+//! bannissement le suit s'il change de pseudo, et ne touche pas un autre compte qui prendrait
+//! son ancien pseudo. Un bannissement par pseudo seul est lié au premier compte vérifié qui
+//! se présente sous ce pseudo.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +24,8 @@ pub struct Ban {
     /// Fin du bannissement (secondes depuis 1970) ; `None` : définitif
     pub expires: Option<u64>,
     pub reason: String,
+    /// Compte Xbox du joueur banni, quand il est connu
+    pub xuid: Option<String>,
 }
 
 impl Ban {
@@ -62,7 +69,7 @@ impl BanList {
                 if line.is_empty() || line.starts_with('#') || entries.len() >= MAX_ENTRIES {
                     continue;
                 }
-                let parts: Vec<&str> = line.splitn(5, '|').collect();
+                let parts: Vec<&str> = line.splitn(6, '|').collect();
                 let target = parts[0].trim().to_lowercase();
                 if target.is_empty() || target.len() > 64 {
                     continue;
@@ -94,6 +101,11 @@ impl BanList {
                             .get(4)
                             .map(|s| s.trim().to_string())
                             .unwrap_or_default(),
+                        xuid: parts
+                            .get(5)
+                            .map(|s| s.trim())
+                            .filter(|x| super::valid_xuid(x))
+                            .map(str::to_string),
                     },
                 );
             }
@@ -120,6 +132,41 @@ impl BanList {
             return None;
         }
         Some(ban)
+    }
+
+    /// Le bannissement en cours d'un joueur. `xuid` : son compte Xbox, s'il a été vérifié.
+    /// Son compte banni sous un autre pseudo : banni (l'entrée prend son nouveau pseudo). Son
+    /// pseudo banni, mais lié à un autre compte : pas lui. Un bannissement par pseudo seul est
+    /// lié à son compte.
+    pub fn get_player(&mut self, name: &str, xuid: Option<&str>) -> Option<Ban> {
+        let key = name.trim().to_lowercase();
+        let Some(x) = xuid.filter(|x| super::valid_xuid(x)) else {
+            return self.get(&key);
+        };
+        if let Some(old) = self
+            .entries
+            .values()
+            .find(|b| b.xuid.as_deref() == Some(x))
+            .map(|b| b.target.clone())
+        {
+            if old != key {
+                // (un bannissement par pseudo seul sous son nouveau pseudo est remplacé)
+                let mut ban = self.entries.remove(&old)?;
+                ban.target = key.clone();
+                self.entries.insert(key.clone(), ban);
+                let _ = self.save();
+            }
+            return self.get(&key);
+        }
+        match self.entries.get_mut(&key) {
+            Some(b) if b.xuid.is_some() => return None,
+            Some(b) => {
+                b.xuid = Some(x.to_string());
+                let _ = self.save();
+            }
+            None => return None,
+        }
+        self.get(&key)
     }
 
     pub fn len(&self) -> usize {
@@ -151,6 +198,19 @@ impl BanList {
         reason: &str,
         seconds: Option<u64>,
     ) -> std::io::Result<Ban> {
+        self.add_player(target, None, by, reason, seconds)
+    }
+
+    /// Bannit un joueur, lié à son compte Xbox s'il est connu (`xuid`).
+    pub fn add_player(
+        &mut self,
+        target: &str,
+        xuid: Option<&str>,
+        by: &str,
+        reason: &str,
+        seconds: Option<u64>,
+    ) -> std::io::Result<Ban> {
+        let xuid = xuid.filter(|x| super::valid_xuid(x)).map(str::to_string);
         let key = field(&target.to_lowercase(), 64);
         if key.is_empty() {
             return Err(std::io::Error::new(
@@ -165,18 +225,30 @@ impl BanList {
             by: field(by, 64),
             expires: seconds.map(|s| now.saturating_add(s.max(1))),
             reason: field(reason, 256),
+            xuid: xuid.clone(),
         };
         if self.entries.len() >= MAX_ENTRIES && !self.entries.contains_key(&key) {
             return Err(std::io::Error::other("liste pleine"));
         }
         // (si le fichier ne s'écrit pas, le bannissement n'est pas gardé en mémoire non plus :
         // la commande dit qu'il n'est pas enregistré, il ne doit pas agir)
+        // (le même compte banni sous un autre pseudo : une seule entrée, sous le pseudo actuel)
+        let twin = xuid.as_ref().and_then(|x| {
+            self.entries
+                .values()
+                .find(|b| b.target != key && b.xuid.as_ref() == Some(x))
+                .map(|b| b.target.clone())
+        });
+        let twin = twin.and_then(|t| self.entries.remove(&t));
         let before = self.entries.insert(key.clone(), ban.clone());
         if let Err(e) = self.save() {
             match before {
-                Some(old) => self.entries.insert(key, old),
+                Some(old) => self.entries.insert(key.clone(), old),
                 None => self.entries.remove(&key),
             };
+            if let Some(t) = twin {
+                self.entries.insert(t.target.clone(), t);
+            }
             return Err(e);
         }
         Ok(ban)
@@ -200,18 +272,22 @@ impl BanList {
             std::fs::create_dir_all(parent)?;
         }
         let mut text = String::from(
-            "# Bannissements de Basalt : cible|créé|par|expire (secondes depuis 1970, ou Forever)|raison\n",
+            "# Bannissements de Basalt : cible|créé|par|expire (secondes depuis 1970, ou Forever)|raison|xuid\n",
         );
         for b in self.list() {
             text.push_str(&format!(
-                "{}|{}|{}|{}|{}\n",
+                "{}|{}|{}|{}|{}{}\n",
                 b.target,
                 b.created,
                 b.by,
                 b.expires
                     .map(|e| e.to_string())
                     .unwrap_or_else(|| "Forever".into()),
-                b.reason
+                b.reason,
+                b.xuid
+                    .as_ref()
+                    .map(|x| format!("|{}", x))
+                    .unwrap_or_default()
             ));
         }
         let tmp = self.path.with_extension("txt.tmp");
@@ -320,6 +396,36 @@ mod tests {
         let mut old = BanList::load(&path);
         assert!(old.get("bob").is_none());
         assert!(old.get("alex").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ban_follows_the_account() {
+        let dir = std::env::temp_dir().join(format!("basalt-bans-xuid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("banned-players.txt");
+        let mut list = BanList::load(&path);
+        list.add("Tricheur", "console", "vol", None).unwrap();
+        // Pseudo seul : lié au compte qui se présente sous ce pseudo
+        assert!(list
+            .get_player("tricheur", Some("2535400000000001"))
+            .is_some());
+        let mut list = BanList::load(&path);
+        assert_eq!(list.list()[0].xuid.as_deref(), Some("2535400000000001"));
+        // Il change de pseudo : toujours banni, l'entrée prend son nouveau pseudo
+        let ban = list.get_player("Gentil", Some("2535400000000001")).unwrap();
+        assert_eq!(ban.reason, "vol");
+        assert!(list.get("tricheur").is_none() && list.get("gentil").is_some());
+        // Quelqu'un d'autre prend son ancien pseudo : pas banni
+        list.add_player("Autre", Some("2535400000000007"), "console", "", None)
+            .unwrap();
+        assert!(list.get_player("autre", Some("2535400000000008")).is_none());
+        // Sans compte vérifié : le pseudo seul
+        assert!(list.get_player("autre", None).is_some());
+        // Le même compte rebanni sous un autre pseudo : une seule entrée
+        list.add_player("Autre2", Some("2535400000000007"), "console", "", None)
+            .unwrap();
+        assert_eq!(BanList::load(&path).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
