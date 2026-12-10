@@ -2071,7 +2071,14 @@ impl Server {
                         .unwrap_or(true),
                     op: self.is_op(&d.name),
                     gamemode: c.mode.save_id(),
-                    perms: self.groups.effective(&d.name, &d.permissions),
+                    perms: self.groups.effective(
+                        &d.name,
+                        Some(c.xuid.as_str()).filter(|x| !x.is_empty()),
+                        &d.permissions,
+                    ),
+                    groups: self
+                        .groups
+                        .groups_of(&d.name, Some(c.xuid.as_str()).filter(|x| !x.is_empty())),
                     world: world.to_string(),
                     inv: Some(self.inv_snap(c)),
                 });
@@ -2143,10 +2150,66 @@ impl Server {
         }
     }
 
-    /// Ce pseudo peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
+    /// Ce joueur peut-il entrer ? Toujours si la liste blanche est éteinte ; sinon il faut
     /// y être inscrit ou être opérateur.
     fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name) || self.is_op(name)
+        let xuid = self.verified_xuid(name);
+        self.is_whitelisted_as(name, xuid.as_deref())
+    }
+
+    /// Comme [`Self::is_whitelisted`], pour un joueur dont on connaît le compte vérifié
+    /// (`xuid`), même s'il n'est pas encore en jeu.
+    fn is_whitelisted_as(&self, name: &str, xuid: Option<&str>) -> bool {
+        !self.cfg.white_list
+            || self.whitelist.allows(name, xuid)
+            || self.ops.allows(name, xuid)
+            || self.link.is_network_op(name)
+    }
+
+    /// Compte Xbox vérifié du joueur en jeu sous ce pseudo, dans n'importe quel monde (`None`
+    /// s'il n'est pas en jeu ou si son compte n'a pas été vérifié). Les opérateurs, la liste
+    /// blanche, les groupes et les bannissements suivent ce compte plutôt que le pseudo.
+    pub(crate) fn verified_xuid(&self, name: &str) -> Option<String> {
+        let found = |c: &Client| {
+            c.name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
+        };
+        self.clients
+            .values()
+            .find(|c| found(c))
+            .or_else(|| {
+                self.realms
+                    .values()
+                    .find_map(|r| r.clients.values().find(|c| found(c)))
+            })
+            .map(|c| c.xuid.clone())
+            .filter(|x| !x.is_empty())
+    }
+
+    /// Un joueur au compte Xbox vérifié arrive : les listes où il est inscrit (opérateurs,
+    /// liste blanche, groupes) suivent son pseudo actuel, et ses inscriptions par pseudo seul
+    /// sont liées à son compte.
+    fn remember_account(&mut self, name: &str, xuid: &str) {
+        for (list, file) in [
+            (&mut self.ops, "ops.txt"),
+            (&mut self.whitelist, "white-list.txt"),
+        ] {
+            match list.remember(name, xuid) {
+                Ok(Some(old)) => info!(
+                    "{} : « {} » s'appelle maintenant « {} » (même compte Xbox), entrée mise à jour",
+                    file, old, name
+                ),
+                Ok(None) => {}
+                Err(e) => warn!("{} non enregistré : {}", file, e),
+            }
+        }
+        if self.groups.remember(name, xuid) {
+            self.refresh_groups_snap();
+            if let Err(e) = self.groups.save() {
+                warn!("permissions.yml non enregistré : {}", e);
+            }
+        }
     }
 
     /// Change la difficulté de tout le serveur : appliquée aussitôt, annoncée à tous les
@@ -2198,7 +2261,11 @@ impl Server {
                 }
             }
             (verb @ ("add" | "remove"), Some(name)) => {
-                match self.whitelist.set(name, verb == "add") {
+                let xuid = self.verified_xuid(name);
+                match self
+                    .whitelist
+                    .set_player(name, xuid.as_deref(), verb == "add")
+                {
                     Ok(true) => {
                         info!(
                             "{} {} la liste blanche",
@@ -2250,8 +2317,11 @@ impl Server {
 
     /// Opérateur ici : inscrit dans ops.txt, ou opérateur du réseau (ops.txt du proxy, pour
     /// un joueur arrivé par le proxy).
+    /// Un pseudo inscrit dans ops.txt mais lié à un autre compte Xbox ne compte pas : c'est
+    /// quelqu'un qui a pris l'ancien pseudo d'un opérateur.
     pub(crate) fn is_op(&self, name: &str) -> bool {
-        self.ops.is_op(name) || self.link.is_network_op(name)
+        let xuid = self.verified_xuid(name);
+        self.ops.allows(name, xuid.as_deref()) || self.link.is_network_op(name)
     }
 
     /// Le proxy a changé le rang d'opérateur du réseau d'un joueur : ses capacités et ses
@@ -2272,7 +2342,8 @@ impl Server {
             self.send_abilities(&addr);
             self.send_commands(&addr);
             // (rien à dire s'il reste opérateur par l'ops.txt de ce serveur)
-            if !self.ops.is_op(&name) {
+            let xuid = self.verified_xuid(&name);
+            if !self.ops.allows(&name, xuid.as_deref()) {
                 let text = self.t(&addr, if op { "op.granted" } else { "op.revoked" }, &[]);
                 self.send(&addr, bedrock::ID_TEXT, &bedrock::text_raw(&text));
             }
@@ -2281,7 +2352,9 @@ impl Server {
 
     /// Donne ou retire le rang d'opérateur, et l'enregistre.
     fn set_op(&mut self, name: &str, op: bool) {
-        match self.ops.set(name, op) {
+        // (joueur en jeu au compte vérifié : l'entrée est liée à son compte)
+        let xuid = self.verified_xuid(name);
+        match self.ops.set_player(name, xuid.as_deref(), op) {
             Ok(true) => {
                 info!(
                     "{} {} opérateur",
@@ -6405,7 +6478,8 @@ impl Server {
                 }
                 let grant = command == "op";
                 let name = crate::log::clean(arg(0), 32);
-                let was = self.ops.is_op(&name);
+                let xuid = self.verified_xuid(&name);
+                let was = self.ops.allows(&name, xuid.as_deref());
                 self.set_op(&name, grant);
                 let text = match (grant, was) {
                     (true, false) => format!("Opérateur : {}", name),
@@ -14830,12 +14904,18 @@ impl Server {
                 "non authentifié"
             }
         );
+        // Compte Xbox vérifié : c'est lui, et non le pseudo, qui compte pour les listes (un
+        // joueur qui prend l'ancien pseudo d'un opérateur ne devient pas opérateur)
+        let xuid = Some(login.xuid.clone()).filter(|x| authenticated && !x.is_empty());
+        if let Some(x) = &xuid {
+            self.remember_account(&login.name, x);
+        }
         let mut refusal = None;
-        if let Some(text) = self.ban_refusal(&login.name, addr.ip(), &lang) {
+        if let Some(text) = self.ban_refusal(&login.name, xuid.as_deref(), addr.ip(), &lang) {
             info!("{} refusé : banni", login.name);
             refusal = Some(text);
         }
-        if refusal.is_none() && !self.is_whitelisted(&login.name) {
+        if refusal.is_none() && !self.is_whitelisted_as(&login.name, xuid.as_deref()) {
             info!("{} refusé : absent de la liste blanche", login.name);
             refusal = Some(crate::lang::tr(&lang, "login.whitelist", &[]));
         }
@@ -14894,7 +14974,8 @@ impl Server {
         }
         if let Some(c) = self.clients.get_mut(&addr) {
             c.name = Some(login.name.clone());
-            c.xuid = login.xuid.clone();
+            // (le XUID d'un compte non vérifié n'est que ce que prétend le jeu : pas gardé)
+            c.xuid = xuid.clone().unwrap_or_default();
             c.uuid = login.uuid;
             c.stage = Stage::Packs;
         }

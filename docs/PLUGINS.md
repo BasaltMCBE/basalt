@@ -211,6 +211,14 @@ Une permission a une règle par défaut (`default`) et peut être réglée joueu
 
 Les réglages par joueur sont sauvegardés avec ses données. Les opérateurs sont listés dans
 `ops.txt`, à côté de `server.properties` (ils valent pour tous les mondes), et se gèrent aussi depuis la console : `op <joueur>`, `deop <joueur>`, `ops`.
+
+Avec `xbox-auth` (comptes Xbox vérifiés), les opérateurs, la liste blanche (`white-list.txt`),
+les bannissements (`banned-players.txt`) et les membres des groupes (`permissions.yml`) suivent
+le **compte** du joueur, pas son pseudo : une entrée s'écrit `pseudo|xuid`. Un joueur qui change
+de pseudo garde son rang (son entrée prend le nouveau pseudo), et celui qui prend son ancien
+pseudo n'a rien. Une entrée écrite avec le pseudo seul (anciens fichiers, `op` d'un joueur
+absent) est liée au compte du premier joueur vérifié qui arrive sous ce pseudo ; `op` sur un
+joueur en jeu la lie tout de suite. Sans `xbox-auth`, rien n'est vérifié : seul le pseudo compte.
 Une permission que personne n'a déclarée est réservée aux opérateurs.
 
 Chaque commande du jeu a sa permission : `minecraft.command.<nom>` (`minecraft.command.kick`,

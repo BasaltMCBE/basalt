@@ -913,7 +913,20 @@ function Player:setPermission(node, value)
   pset(self.name, "perm:" .. tostring(node):lower(), value)
 end
 
--- Groupes de permissions du joueur
+-- Groupes de permissions du joueur. En jeu, ceux que le serveur lui reconnaît : un membre lié
+-- à son compte Xbox le reste sous un nouveau pseudo, et celui qui prend son ancien pseudo n'en
+-- est pas.
+do
+  local by_name = server.permissions.groupsOf
+  function server.permissions.groupsOf(player)
+    local n = type(player) == "table" and player.name or player
+    local g = type(n) == "string" and pget(n, "groups")
+    if type(g) ~= "string" then return by_name(player) end
+    local out = {}
+    for name in g:gmatch("[^\n]+") do out[#out + 1] = name end
+    return out
+  end
+end
 function Player:getGroups() return server.permissions.groupsOf(self.name) end
 function Player:inGroup(name)
   name = tostring(name):lower()

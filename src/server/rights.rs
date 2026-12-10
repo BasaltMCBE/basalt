@@ -54,7 +54,9 @@ impl Server {
 
     /// Toutes les permissions d'un joueur : celles de ses groupes, puis les siennes.
     pub(super) fn effective_permissions(&self, name: &str) -> Vec<(String, bool)> {
-        self.groups.effective(name, &self.own_permissions(name))
+        let xuid = self.verified_xuid(name);
+        self.groups
+            .effective(name, xuid.as_deref(), &self.own_permissions(name))
     }
 
     /// Permissions connues, avec leur règle par défaut : celles des plugins et celles des
@@ -276,7 +278,8 @@ impl Server {
                 }
                 match lower(2).as_str() {
                     "info" | "" => {
-                        let groups = self.groups.groups_of(&who);
+                        let xuid = self.verified_xuid(&who);
+                        let groups = self.groups.groups_of(&who, xuid.as_deref());
                         let own: Vec<String> = self
                             .own_permissions(&who)
                             .iter()
@@ -293,7 +296,8 @@ impl Server {
                     "add" | "remove" => {
                         let group = lower(3);
                         let on = lower(2) == "add";
-                        if !self.groups.set_member(&group, &who, on) {
+                        let xuid = self.verified_xuid(&who);
+                        if !self.groups.set_member(&group, &who, xuid.as_deref(), on) {
                             return format!("§cGroupe inconnu : {}", group);
                         }
                         let text = if on {
