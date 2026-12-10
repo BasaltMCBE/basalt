@@ -1290,6 +1290,15 @@ impl Proxy {
                 }
             }
         } else {
+            // (pseudo que rien ne prouve : au moins sans piège, voir `sound_name`)
+            if !bedrock::sound_name(&login.name) {
+                warn!(
+                    "{} : pseudo non vérifié refusé (espace en trop, caractère invisible ou trompeur) : « {} »",
+                    key.ip(),
+                    crate::log::clean(&login.name, 32)
+                );
+                return self.disconnect(&key, "Ce pseudo n'est pas accepté sur ce serveur.");
+            }
             (login.name.clone(), login.xuid.clone(), false)
         };
         // Compte vérifié : les opérateurs et la liste blanche du réseau suivent son compte (son

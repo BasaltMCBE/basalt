@@ -68,6 +68,35 @@ pub(crate) fn text(v: Option<&Value>) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+/// Un pseudo annoncé par le jeu sans compte Xbox vérifié est-il acceptable ? Refusés : ceux
+/// qu'on confond à l'œil avec un autre joueur (espace au début, à la fin ou doublée,
+/// caractère invisible, espace exotique), ceux qui trompent le tchat ou les commandes
+/// (`§`, guillemet, `@` en tête comme un sélecteur), et ceux qu'une mise en minuscules
+/// fait retomber sur un pseudo écrit en lettres ordinaires (« K » kelvin pour K) — ops.txt
+/// et la liste blanche comparent les pseudos en minuscules.
+pub fn sound_name(name: &str) -> bool {
+    let invisible = |c: char| {
+        matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let count = name.chars().count();
+    (1..=32).contains(&count)
+        && !name.starts_with(' ')
+        && !name.ends_with(' ')
+        && !name.contains("  ")
+        && !name.starts_with('@')
+        && name.chars().all(|c| {
+            !c.is_control()
+                && (c == ' ' || !c.is_whitespace())
+                && !invisible(c)
+                && !matches!(c, '§' | '"')
+                && (c.is_ascii() || !c.to_lowercase().all(|l| l.is_ascii()))
+        })
+}
+
 /// Lit le paquet Login. Les signatures ne sont pas vérifiées ici : le pseudo et
 /// l'identifiant renvoyés sont ceux que le client annonce. La vérification est
 /// faite par `auth::verify`, qui les remplace par l'identité prouvée.
@@ -163,4 +192,43 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
         token,
         client_jwt,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unverified_names_must_be_without_tricks() {
+        for ok in [
+            "Steve",
+            "Jean Dupont",
+            "Bot_12",
+            "Éric",
+            "Привет",
+            "山田",
+            "a-b.c",
+            "İbrahim",
+        ] {
+            assert!(sound_name(ok), "{}", ok);
+        }
+        for bad in [
+            "",
+            " Steve",
+            "Steve ",
+            "Jean  Dupont",
+            "Steve\u{200b}",
+            "Ste\u{ad}ve",
+            "Steve\u{a0}X",
+            "\u{202e}evetS",
+            "§cAdmin",
+            "@a",
+            "Ste\"ve",
+            "\u{212a}evin",
+            "Steve\u{3164}",
+        ] {
+            assert!(!sound_name(bad), "{:?}", bad);
+        }
+        assert!(!sound_name(&"x".repeat(33)));
+    }
 }

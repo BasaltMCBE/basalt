@@ -26,6 +26,10 @@ pub struct Player {
     pub human: Human,
     /// Pseudo du compte : identifie le joueur et son fichier
     pub name: String,
+    /// Compte Xbox vérifié à qui ces données appartiennent (vide : jamais vérifié). Le
+    /// fichier d'un compte vérifié porte ce numéro, pas le pseudo : il suit le joueur qui
+    /// change de pseudo, et celui qui reprend un ancien pseudo n'en hérite pas.
+    pub xuid: String,
     /// Nom montré dans le chat et les messages du serveur
     pub display_name: String,
     /// Vrai si une position a déjà été enregistrée
@@ -65,8 +69,11 @@ pub const EYE_HEIGHT: f32 = 1.62;
 /// Ancien nom de `Player`.
 pub type PlayerData = Player;
 
-/// Nom de fichier sûr pour un pseudo (caractères limités, 32 au plus).
-fn file_name(name: &str) -> String {
+/// Ancien nom de fichier d'un pseudo : tout caractère inhabituel devenait « _ », si bien que
+/// deux pseudos différents (« Jean Dupont » et « Jean_Dupont », ou deux pseudos de même
+/// longueur écrits dans un autre alphabet) partageaient le même fichier. Gardé pour
+/// reprendre les fichiers déjà écrits.
+fn lossy_file_name(name: &str) -> String {
     let safe: String = name
         .chars()
         .take(32)
@@ -88,12 +95,41 @@ fn file_name(name: &str) -> String {
     )
 }
 
+/// Nom de fichier sûr pour un pseudo, et propre à ce pseudo : un pseudo fait de lettres sans
+/// accent, de chiffres, de `_` et de `-` donne son nom en minuscules ; tout autre reçoit en
+/// plus une empreinte du pseudo exact (`jean_dupont~1f3a….dat`), pour que deux pseudos
+/// différents n'aient jamais le même fichier.
+fn file_name(name: &str) -> String {
+    let lossy = lossy_file_name(name);
+    let plain = !name.is_empty()
+        && name.chars().count() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if plain {
+        return lossy;
+    }
+    let digest = crate::security::crypto::sha256(name.to_lowercase().as_bytes());
+    let print: String = digest
+        .iter()
+        .take(8)
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    format!("{}~{}.dat", lossy.trim_end_matches(".dat"), print)
+}
+
+/// Un XUID tel que Xbox les donne : des chiffres, vingt au plus.
+fn sound_xuid(xuid: &str) -> bool {
+    !xuid.is_empty() && xuid.len() <= 20 && xuid.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl Player {
     /// Initialisation d'un joueur qui vient pour la première fois.
     pub fn new(name: &str, now: u64) -> PlayerData {
         Player {
             human: Human::new(name),
             name: name.to_string(),
+            xuid: String::new(),
             display_name: name.to_string(),
             has_pos: false,
             first_played: now,
@@ -113,9 +149,91 @@ impl Player {
         }
     }
 
-    /// Fichier de sauvegarde d'un joueur.
+    /// Fichier de sauvegarde d'un joueur d'après son pseudo (compte non vérifié).
     pub fn path(dir: &Path, name: &str) -> PathBuf {
         dir.join("players").join(file_name(name))
+    }
+
+    /// Fichier de sauvegarde d'un compte Xbox vérifié. (Le point du nom ne peut pas venir
+    /// d'un pseudo : aucun fichier nommé d'après un pseudo ne prend cette place.)
+    pub fn xuid_path(dir: &Path, xuid: &str) -> PathBuf {
+        dir.join("players").join(format!("xuid.{}.dat", xuid))
+    }
+
+    /// Le fichier de ce joueur : celui de son compte vérifié, sinon celui de son pseudo.
+    pub fn file(&self, dir: &Path) -> PathBuf {
+        if sound_xuid(&self.xuid) {
+            Self::xuid_path(dir, &self.xuid)
+        } else {
+            Self::path(dir, &self.name)
+        }
+    }
+
+    /// Charge le joueur qui se présente sous ce pseudo, avec ce compte Xbox vérifié (`xuid`
+    /// vide : compte non vérifié). Les fichiers d'avant sont repris une fois, puis déplacés :
+    /// - compte vérifié : son fichier `xuid.<n>.dat` ; à défaut le fichier de son pseudo, s'il
+    ///   n'appartient pas déjà à un autre compte (le pseudo a pu changer de mains) ;
+    /// - compte non vérifié : le fichier de son pseudo, s'il n'appartient pas à un compte
+    ///   vérifié ; à défaut l'ancien fichier au nom approché, s'il n'est pas noté au nom d'un
+    ///   autre pseudo.
+    pub fn load_for(dir: &Path, name: &str, xuid: &str) -> Result<Option<Player>, String> {
+        let verified = sound_xuid(xuid);
+        if verified {
+            if let Some(mut p) = Self::load_at(&Self::xuid_path(dir, xuid), name)? {
+                p.xuid = xuid.to_string();
+                return Ok(Some(p));
+            }
+        }
+        let exact = Self::path(dir, name);
+        let lossy = dir.join("players").join(lossy_file_name(name));
+        let mut places = vec![exact.clone()];
+        if lossy != exact {
+            places.push(lossy);
+        }
+        for place in &places {
+            let Some((mut p, owner)) = Self::load_owned(place, name)? else {
+                continue;
+            };
+            let theirs = if verified {
+                p.xuid.is_empty() || p.xuid == xuid
+            } else {
+                p.xuid.is_empty()
+            };
+            // (pas le fichier d'un autre pseudo : l'ancien nom approché en confondait)
+            let same_name = owner
+                .as_deref()
+                .is_none_or(|o| o.is_empty() || o.to_lowercase() == name.to_lowercase());
+            if !theirs || !same_name {
+                continue;
+            }
+            p.xuid = if verified {
+                xuid.to_string()
+            } else {
+                String::new()
+            };
+            // Rangé à sa nouvelle place : l'ancien fichier ne sert plus à personne d'autre
+            let target = p.file(dir);
+            if target != *place {
+                for ext in ["dat", "nbt", "txt"] {
+                    let from = place.with_extension(ext);
+                    if from.is_file() {
+                        let _ = std::fs::rename(&from, target.with_extension(ext));
+                    }
+                }
+            }
+            return Ok(Some(p));
+        }
+        Ok(None)
+    }
+
+    /// Lit un fichier de joueur et le pseudo qui y est noté (fichiers récents).
+    pub fn load_owned(path: &Path, name: &str) -> Result<Option<(Player, Option<String>)>, String> {
+        let owner = nbt::load_file(path)?.and_then(|doc| {
+            doc.get("Basalt")
+                .and_then(|b| b.str_of("Name"))
+                .map(|s| s.to_string())
+        });
+        Ok(Self::load_at(path, name)?.map(|p| (p, owner)))
     }
 
     /// Remet chaque valeur dans ses bornes (fichier modifié à la main, plugin maladroit…).
@@ -134,8 +252,12 @@ impl Player {
     /// noms de champs). À défaut, les anciens fichiers de Basalt (`.nbt`, puis `.txt`) sont
     /// relus une dernière fois. `Ok(None)` : le joueur n'a pas encore de fichier.
     pub fn load(dir: &Path, name: &str) -> Result<Option<Player>, String> {
-        let path = Self::path(dir, name);
-        if let Some(doc) = nbt::load_file(&path)? {
+        Self::load_at(&Self::path(dir, name), name)
+    }
+
+    /// Charge le fichier de joueur rangé à cet endroit (voir `load`).
+    pub fn load_at(path: &Path, name: &str) -> Result<Option<Player>, String> {
+        if let Some(doc) = nbt::load_file(path)? {
             return Ok(Some(Self::from_nbt(&doc, name, false)));
         }
         if let Some(doc) = nbt::load_file(&path.with_extension("nbt"))? {
@@ -164,6 +286,9 @@ impl Player {
         };
         if let Some(v) = text("DisplayName") {
             p.display_name = v;
+        }
+        if let Some(v) = own.and_then(|o| o.str_of("Xuid")).filter(|x| sound_xuid(x)) {
+            p.xuid = v.to_string();
         }
         if let Some(v) = doc.str_of("NameTag") {
             p.name_tag = v.to_string();
@@ -570,6 +695,9 @@ impl Player {
             "Basalt",
             Tag::compound(vec![
                 ("DisplayName", Tag::string(&self.display_name)),
+                // (à qui est ce fichier : le pseudo exact et, s'il est vérifié, le compte Xbox)
+                ("Name", Tag::string(&self.name)),
+                ("Xuid", Tag::string(&self.xuid)),
                 ("MaxHealth", Tag::Float(self.max_health)),
                 (
                     "Permissions",
@@ -584,9 +712,10 @@ impl Player {
         Tag::compound(entries)
     }
 
-    /// Sauvegarde dans `players/<pseudo>.dat` ; les anciens fichiers du joueur sont retirés.
+    /// Sauvegarde dans `players/<pseudo>.dat` (`players/xuid.<n>.dat` pour un compte Xbox
+    /// vérifié) ; les anciens fichiers du joueur sont retirés.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let path = Self::path(dir, &self.name);
+        let path = self.file(dir);
         nbt::save_file(&path, &self.to_nbt())?;
         let _ = std::fs::remove_file(path.with_extension("nbt"));
         let _ = std::fs::remove_file(path.with_extension("txt"));
@@ -597,6 +726,85 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_names_never_share_a_file() {
+        // Avant : « Jean Dupont » et « Jean_Dupont », ou deux pseudos en cyrillique de même
+        // longueur, tombaient sur le même fichier (inventaire partagé, donc dupliqué)
+        let file = |n: &str| file_name(n);
+        assert_eq!(file("Enzo"), "enzo.dat");
+        assert_eq!(file("Mini-Jeu_2"), "mini-jeu_2.dat");
+        assert_ne!(file("Jean Dupont"), file("Jean_Dupont"));
+        assert_ne!(file("Привет"), file("Здрава"));
+        assert_ne!(file("Привет"), file("______"));
+        assert_eq!(file("Jean Dupont"), file("JEAN DUPONT"));
+        for name in ["Jean Dupont", "Привет", "a/b", "..", "con.txt", ""] {
+            let f = file(name);
+            assert!(
+                f.ends_with(".dat")
+                    && f.len() <= 60
+                    && f.trim_end_matches(".dat")
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-~".contains(c)),
+                "{}",
+                f
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_follows_the_verified_account_not_the_name() {
+        let dir = std::env::temp_dir().join(format!("basalt-player-xuid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Un fichier d'avant, au nom du pseudo : repris par le compte vérifié qui le porte
+        let mut old = PlayerData::new("Enzo", 1);
+        old.xp_level = 30;
+        old.permissions.push(("zone.admin".into(), true));
+        old.save(&dir).unwrap();
+        let enzo = PlayerData::load_for(&dir, "Enzo", "1001").unwrap().unwrap();
+        assert_eq!((enzo.xp_level, enzo.xuid.as_str()), (30, "1001"));
+        enzo.save(&dir).unwrap();
+        assert!(PlayerData::xuid_path(&dir, "1001").is_file());
+        assert!(
+            !PlayerData::path(&dir, "Enzo").exists(),
+            "ancien fichier déplacé"
+        );
+        // Il change de pseudo : ses données le suivent
+        let renamed = PlayerData::load_for(&dir, "Enzo2", "1001")
+            .unwrap()
+            .unwrap();
+        assert_eq!((renamed.xp_level, renamed.name.as_str()), (30, "Enzo2"));
+        // Un autre compte reprend l'ancien pseudo : il n'hérite de rien
+        assert_eq!(PlayerData::load_for(&dir, "Enzo", "2002").unwrap(), None);
+        // … ni un joueur non vérifié qui se présente sous ce pseudo
+        assert_eq!(PlayerData::load_for(&dir, "Enzo", "").unwrap(), None);
+        // Un XUID qui n'en est pas un ne désigne aucun fichier (pas de chemin fabriqué)
+        let mut odd = PlayerData::new("Zed", 1);
+        odd.xuid = "../../ops".into();
+        assert_eq!(odd.file(&dir), PlayerData::path(&dir, "Zed"));
+
+        // Ancien fichier au nom approché : repris une fois par le premier pseudo qui y
+        // correspond, puis rangé sous son nom exact ; l'autre pseudo repart de zéro
+        let lossy = dir.join("players").join(lossy_file_name("Jean Dupont"));
+        let mut jean = PlayerData::new("Jean Dupont", 1);
+        jean.xp_level = 7;
+        nbt::save_file(&lossy, &jean.to_nbt()).unwrap();
+        // (noté au nom de « Jean Dupont » : « Jean_Dupont »… a le même ancien nom de fichier,
+        // qui est aussi son nom exact — il ne doit pas le prendre s'il est à un autre)
+        for other in ["Jean.Dupont", "Jean_Dupont"] {
+            assert_eq!(
+                PlayerData::load_for(&dir, other, "").unwrap(),
+                None,
+                "fichier noté au nom d'un autre pseudo"
+            );
+        }
+        let back = PlayerData::load_for(&dir, "Jean Dupont", "")
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.xp_level, 7);
+        assert!(!lossy.exists() && PlayerData::path(&dir, "Jean Dupont").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_player_comes_back_as_he_left() {
@@ -642,10 +850,12 @@ mod tests {
         p.save(&dir).unwrap();
         assert_eq!(PlayerData::load(&dir, "Enzo").unwrap(), Some(p.clone()));
         // Le pseudo ne permet pas de sortir du dossier
-        assert_eq!(
-            PlayerData::path(&dir, "../../x").file_name().unwrap(),
-            "______x.dat"
-        );
+        let odd = PlayerData::path(&dir, "../../x");
+        assert_eq!(odd.parent(), Some(dir.join("players").as_path()));
+        assert!(odd
+            .file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|f| f.starts_with("______x~") && f.ends_with(".dat")));
         // Le fichier suit la disposition de PocketMine : mêmes noms, mêmes types
         let doc = nbt::load_file(&PlayerData::path(&dir, "Enzo"))
             .unwrap()

@@ -4,6 +4,21 @@
 use super::*;
 use crate::permission::bans::{describe, parse_duration, Ban};
 
+/// Ce qu'un bannissement d'adresse retient d'une adresse. En IPv4, l'adresse (y compris
+/// quand elle arrive écrite en IPv6, `::ffff:1.2.3.4`). En IPv6, le réseau /64 : une box
+/// donne tout un /64 à ses appareils, qui y changent d'adresse d'eux-mêmes chaque jour —
+/// bannir une seule adresse IPv6 ne tenait donc que jusqu'au lendemain (ou jusqu'à la
+/// prochaine reconnexion d'un joueur qui le sait).
+pub(super) fn ban_key(ip: std::net::IpAddr) -> String {
+    match ip.to_canonical() {
+        std::net::IpAddr::V6(v6) => {
+            let s = v6.segments();
+            std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0).to_string()
+        }
+        v4 => v4.to_string(),
+    }
+}
+
 impl Server {
     /// Refait la photo des bannissements que lisent les plugins.
     pub(super) fn refresh_bans_snap(&mut self) {
@@ -37,6 +52,8 @@ impl Server {
         let ban = self
             .banned_players
             .get_player(name, xuid)
+            .or_else(|| self.banned_ips.get(&ban_key(ip)))
+            // (un bannissement d'avant, noté à l'adresse IPv6 complète)
             .or_else(|| self.banned_ips.get(&ip.to_string()))?;
         Some(Self::ban_message(&ban, lang))
     }
@@ -62,7 +79,7 @@ impl Server {
             .into_iter()
             .filter(|(_, a, c)| {
                 if by_ip {
-                    a.ip().to_string() == ban.target
+                    ban_key(a.ip()) == ban.target || a.ip().to_string() == ban.target
                 } else {
                     c.name
                         .as_deref()
@@ -89,7 +106,7 @@ impl Server {
                     .as_deref()
                     .is_some_and(|n| n.eq_ignore_ascii_case(name))
             })
-            .map(|(_, a, _)| a.ip().to_string())
+            .map(|(_, a, _)| ban_key(a.ip()))
     }
 
     /// Bannit un pseudo ou une adresse. `seconds` : durée (`None` : définitif). Rend le texte
@@ -105,7 +122,7 @@ impl Server {
         let target = target.trim();
         let ip = if by_ip {
             match target.parse::<std::net::IpAddr>() {
-                Ok(ip) => ip.to_string(),
+                Ok(ip) => ban_key(ip),
                 // (le pseudo d'un joueur en jeu : son adresse)
                 Err(_) => self.ip_of_player(target).ok_or_else(|| {
                     format!(
@@ -160,7 +177,11 @@ impl Server {
         } else {
             &mut self.banned_players
         };
-        let removed = list.remove(target).map_err(|e| e.to_string())?;
+        let mut removed = list.remove(target).map_err(|e| e.to_string())?;
+        // (une adresse tapée en entier lève aussi le bannissement de son réseau /64)
+        if let (true, Ok(ip)) = (by_ip, target.trim().parse::<std::net::IpAddr>()) {
+            removed |= list.remove(&ban_key(ip)).map_err(|e| e.to_string())?;
+        }
         if removed {
             self.refresh_bans_snap();
         }
@@ -224,5 +245,22 @@ impl Server {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ban_key;
+
+    #[test]
+    fn an_address_ban_covers_what_the_player_can_change() {
+        let key = |s: &str| ban_key(s.parse().unwrap());
+        assert_eq!(key("203.0.113.7"), "203.0.113.7");
+        // IPv4 arrivée par une écoute IPv6
+        assert_eq!(key("::ffff:203.0.113.7"), "203.0.113.7");
+        // IPv6 : tout le /64 de la box, quelle que soit l'adresse du jour de l'appareil
+        assert_eq!(key("2001:db8:12:34:a1b2:c3d4:e5f6:1"), "2001:db8:12:34::");
+        assert_eq!(key("2001:db8:12:34::99"), key("2001:db8:12:34:ffff:1:2:3"));
+        assert_ne!(key("2001:db8:12:35::99"), key("2001:db8:12:34::99"));
     }
 }
