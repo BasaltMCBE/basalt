@@ -867,7 +867,6 @@ fn xbox_authentication_flow() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c
     };
 
@@ -992,7 +991,6 @@ fn whitelist_keeps_strangers_out() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -1053,7 +1051,6 @@ end)
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
-        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -5244,7 +5241,16 @@ fn players_shoot_arrows_with_a_bow() {
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Arc = {}
-function Arc:onPlayerJoin(event) event:getPlayer():give("minecraft:bow", 1) end
+function Arc:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Alex" then
+    p:setGamemode(0)
+    p:give("minecraft:bow", 1)
+    p:give("minecraft:arrow", 64)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
 server.registerEvents(Arc)
 "#;
     write_plugin(&dir, "arc", plugin).unwrap();
@@ -5270,6 +5276,33 @@ server.registerEvents(Arc)
         arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
     }
     assert!(arrow, "la flèche n'est pas partie");
+    // En survie, le jeu joint au relâchement la flèche qu'il compte déjà dépensée (une action
+    // d'inventaire) : la flèche doit partir quand même (elle restait invisible, jamais tirée)
+    let mut a = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    a.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_millis(1300);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    // (une action : conteneur 0, fenêtre 0, case 1, 64 flèches → 63, abrégées)
+    a.game(
+        30,
+        &[
+            0, 0, 4, 1, 0, 0, 1, 1, 1, 0x40, 0, 1, 1, 0x3f, 0, 0, 0, 0, 0,
+        ],
+        Some(0xff),
+    );
+    let mut arrow = false;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until && !arrow {
+        let (id, body) = a.recv_game(true);
+        arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
+    }
+    assert!(arrow, "la flèche n'est pas partie en survie");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -11053,6 +11086,112 @@ server.registerEvents(Peche)
         "le bouchon arrêté à {stopped} est redescendu à {lowest_after}"
     );
     drop(c);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
+/// par lui (le jeu ne compte que le vrai sol). Ici il plonge dans l'eau au pied du mur, rien.
+#[test]
+fn falling_along_a_wall_does_not_hurt() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-mur-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "mur",
+        r#"
+local Mur = {}
+function Mur:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Mur)
+server.command("mur", "prépare une chute le long d'un mur", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  local x, y, z = joueur:getPosition()
+  local ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  for x = ox - 1, ox + 1 do
+    for z = oz - 1, oz + 1 do
+      for y = oy - 3, oy - 1 do w:setBlock(x, y, z, "minecraft:water") end
+    end
+  end
+  for y = oy - 3, oy + 24 do
+    for z = oz - 1, oz + 1 do w:setBlock(ox + 2, y, z, "minecraft:stone") end
+  end
+  joueur:teleport(ox + 0.5, oy + 20, oz + 0.5)
+  joueur:sendMessage("pret " .. ox .. " " .. oy .. " " .. oz)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/mur");
+    let seen = listen(&mut steve, Duration::from_millis(1500));
+    let line = seen
+        .lines()
+        .find_map(|l| l.find("pret ").map(|i| l[i..].to_string()))
+        .unwrap_or_else(|| panic!("{}", seen));
+    let n: Vec<f32> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|v| {
+            v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    // Il tombe loin du mur, puis vient s'y coller à mi-hauteur (sa face est en x = ox + 2,
+    // le corps fait 0,6 de large)
+    let (top, z) = (n[1], n[2] + 0.5);
+    let floor = top - 3.0;
+    let (mut feet, mut v) = (top + 20.0, 0.0f32);
+    while feet > floor {
+        v = if feet < top {
+            v * 0.8 - 0.02
+        } else {
+            (v - 0.08) * 0.98
+        };
+        feet = (feet + v).max(floor);
+        let x = if feet < top + 10.0 {
+            n[0] + 2.0 - 0.3
+        } else {
+            n[0] + 0.5
+        };
+        steve.move_to(x, feet + 1.62, z);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let seen = listen(&mut steve, Duration::from_millis(1000));
+    assert!(
+        !seen.contains("degat FALL"),
+        "chute le long du mur : {}",
+        seen
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

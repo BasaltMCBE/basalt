@@ -82,6 +82,18 @@ use crate::utils::difficulty::Difficulty;
 
 const TICK: Duration = Duration::from_millis(50);
 
+/// Les quatre coins du corps d'un joueur autour de son centre, pour savoir sur quoi il se tient.
+/// Son corps fait 0,6 bloc de large, mais collé à un mur il est à 0,3 bloc pile de sa face :
+/// ses coins à 0,3 tombaient dans le mur, et le bloc du mur sous ses pieds le portait (une
+/// chute le long d'un mur faisait mal à mi-hauteur). Un rien plus étroit, il ne touche que les
+/// blocs où il est vraiment.
+const BODY_CORNERS: [(f32, f32); 4] = [
+    (-0.295, -0.295),
+    (0.295, -0.295),
+    (-0.295, 0.295),
+    (0.295, 0.295),
+];
+
 /// Premier numéro d'entité de ce serveur.
 ///
 /// Derrière un proxy, le jeu du joueur ne change pas de connexion d'un serveur à l'autre : il
@@ -7753,7 +7765,7 @@ impl Server {
         let high = (from.max(eye.1) - player_eye_height() + 1.79).floor() as i32;
         let high = high.min(low + 12);
         let p = &self.world.generator().blocks;
-        for (dx, dz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+        for (dx, dz) in BODY_CORNERS {
             let (x, z) = ((eye.0 + dx).floor() as i32, (eye.2 + dz).floor() as i32);
             for y in low..=high {
                 let Some(state) = self.world.get_loaded(x, y, z) else {
@@ -7787,9 +7799,9 @@ impl Server {
         let feet = eye.1 - player_eye_height();
         let air = self.world.air;
         let mut found = Footing::Air;
-        // Les quatre coins du joueur (0,3 bloc autour de son centre), juste sous ses pieds et à
-        // hauteur de ses pieds (liquide)
-        for (dx, dz) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+        // Les quatre coins du joueur (un peu moins de 0,3 bloc autour de son centre, voir
+        // `BODY_CORNERS`), juste sous ses pieds et à hauteur de ses pieds (liquide)
+        for (dx, dz) in BODY_CORNERS {
             let (x, z) = ((eye.0 + dx).floor() as i32, (eye.2 + dz).floor() as i32);
             for (y, below) in [
                 ((feet + 0.01).floor() as i32, false),
