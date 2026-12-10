@@ -408,7 +408,7 @@ end
 local NEW_BLOCK_KEYS = {
   name = "string", texture = "string", textureTop = "string", textureBottom = "string", textureFront = "string", rotation = "string", stages = "table",
   hardness = "number", light = "number", friction = "number",
-  transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
+  transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", culling = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
   width = "number", height = "number",
   category = "string", group = "string", creative = "boolean", drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean",
   _stages = "string",

@@ -97,6 +97,9 @@ pub struct CustomBlock {
     pub solid: bool,
     /// Forme : un modèle du jeu ou du pack de ressources (vide : cube plein)
     pub geometry: String,
+    /// Règles de masquage des faces du pack (fichier block_culling, « espace:nom ») appliquées à
+    /// la forme : par exemple cacher les faces collées à un bloc identique (vide : aucune)
+    pub culling: String,
     /// Outil qui convient au bloc, et matériau minimal pour qu'il rende son butin
     pub tool: ToolType,
     pub tier: Option<ToolTier>,
@@ -146,6 +149,7 @@ impl CustomBlock {
             translucent: false,
             solid: true,
             geometry: String::new(),
+            culling: String::new(),
             tool: ToolType::None,
             tier: None,
             xp: (0, 0),
@@ -214,6 +218,15 @@ impl CustomBlock {
                         return Err(format!("forme invalide « {} » : donnez un modèle, par exemple « minecraft:geometry.cross » ou « geometry.ma_dalle »", value));
                     }
                     def.geometry = value.to_string();
+                }
+                "culling" => {
+                    // « espace:nom » : identifiant des règles du dossier block_culling du pack
+                    let (espace, nom) = value.split_once(':').unwrap_or(("", ""));
+                    let ok = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.'));
+                    if value.len() > 64 || !ok(espace) || !ok(nom) {
+                        return Err(format!("règles de masquage invalides « {} » : donnez l'identifiant d'un fichier block_culling du pack, par exemple « monpack:culling.verre »", value));
+                    }
+                    def.culling = value.to_string();
                 }
                 "tool" => {
                     def.tool = match value {
@@ -428,7 +441,14 @@ impl CustomBlock {
             ),
             (
                 "minecraft:geometry",
-                Tag::compound(vec![("identifier", text(geometry))]),
+                if self.culling.is_empty() {
+                    Tag::compound(vec![("identifier", text(geometry))])
+                } else {
+                    Tag::compound(vec![
+                        ("identifier", text(geometry)),
+                        ("culling", text(&self.culling)),
+                    ])
+                },
             ),
             (
                 "minecraft:light_dampening",
@@ -912,6 +932,28 @@ mod tests {
                 .and_then(|m| m.str_of("render_method")),
             Some("alpha_test")
         );
+        // Des règles de masquage du pack : écrites à côté de la forme
+        let verre = CustomBlock::parse(
+            "essai:verre",
+            "texture\tverre\ngeometry\tgeometry.verre\nculling\tessai:culling.verre",
+        )
+        .unwrap();
+        let forme = verre
+            .definition(10005)
+            .get("components")
+            .and_then(|c| c.get("minecraft:geometry"))
+            .cloned()
+            .unwrap();
+        assert_eq!(forme.str_of("identifier"), Some("geometry.verre"));
+        assert_eq!(forme.str_of("culling"), Some("essai:culling.verre"));
+        assert!(plant
+            .definition(10002)
+            .get("components")
+            .and_then(|c| c.get("minecraft:geometry"))
+            .and_then(|g| g.str_of("culling"))
+            .is_none());
+        assert!(CustomBlock::parse("essai:x", "culling\tsans_espace").is_err());
+        assert!(CustomBlock::parse("essai:x", "culling\tA:b").is_err());
         // Une eau qu'on ne traverse pas : image mélangée à ce qui est derrière
         let eau = CustomBlock::parse("essai:eau", "texture\teau\ntranslucent\ttrue")
             .unwrap();
