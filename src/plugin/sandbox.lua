@@ -2265,7 +2265,7 @@ list_entities = function(world, kind)
       list[#list + 1] = setmetatable({
         id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
         x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
-        baby = baby == "1", name = name, world = world ~= "" and world or nil,
+        baby = baby == "1", name = (name:gsub("\31", "\n")), world = world ~= "" and world or nil,
       }, Creature)
     end
   end
@@ -2383,6 +2383,14 @@ function Creature:setViewDistance(blocks)
   modify("mob-act", string.format("%d", self.id), "view", string.format("%g", math.max(0, math.min(512, d))))
 end
 function Creature:getViewDistance() return self.viewDistance or 0 end
+-- Cachée à un seul joueur : creature:hideFrom(joueur) (objet joueur ou pseudo) ; showTo la lui
+-- rend. Les autres la voient toujours. Pour une icône, un repère, un PNJ propres à chacun.
+function Creature:hideFrom(player)
+  modify("mob-act", string.format("%d", self.id), "hide", pname(player, "creature:hideFrom(joueur)"))
+end
+function Creature:showTo(player)
+  modify("mob-act", string.format("%d", self.id), "show", pname(player, "creature:showTo(joueur)"))
+end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.

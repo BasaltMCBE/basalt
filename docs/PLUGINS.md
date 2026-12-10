@@ -2726,6 +2726,10 @@ rend son butin), `remove()` (elle disparaît sans rien rendre).
 un seul fond (512 caractères au plus) : une créature invisible et immobile fait ainsi un
 panneau de texte flottant (classement, informations…).
 
+`hideFrom(joueur)` la cache à ce seul joueur (objet joueur ou pseudo), `showTo(joueur)` la lui
+rend : les autres la voient toujours. Pas gardé si la créature est rangée (chunk quitté) puis
+revient.
+
 Exemple : un boss qui annonce sa mort, récompense celui qui l'a tué, et ne craint pas les
 coups à main nue.
 
