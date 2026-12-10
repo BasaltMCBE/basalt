@@ -11048,3 +11048,109 @@ server.registerEvents(Peche)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
+/// par lui (le jeu ne compte que le vrai sol). Ici il plonge dans l'eau au pied du mur, rien.
+#[test]
+fn falling_along_a_wall_does_not_hurt() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-mur-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "mur",
+        r#"
+local Mur = {}
+function Mur:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Mur)
+server.command("mur", "prépare une chute le long d'un mur", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  local x, y, z = joueur:getPosition()
+  local ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  for x = ox - 1, ox + 1 do
+    for z = oz - 1, oz + 1 do
+      for y = oy - 3, oy - 1 do w:setBlock(x, y, z, "minecraft:water") end
+    end
+  end
+  for y = oy - 3, oy + 24 do
+    for z = oz - 1, oz + 1 do w:setBlock(ox + 2, y, z, "minecraft:stone") end
+  end
+  joueur:teleport(ox + 0.5, oy + 20, oz + 0.5)
+  joueur:sendMessage("pret " .. ox .. " " .. oy .. " " .. oz)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/mur");
+    let seen = listen(&mut steve, Duration::from_millis(1500));
+    let line = seen
+        .lines()
+        .find_map(|l| l.find("pret ").map(|i| l[i..].to_string()))
+        .unwrap_or_else(|| panic!("{}", seen));
+    let n: Vec<f32> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|v| {
+            v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    // Il tombe loin du mur, puis vient s'y coller à mi-hauteur (sa face est en x = ox + 2,
+    // le corps fait 0,6 de large)
+    let (top, z) = (n[1], n[2] + 0.5);
+    let floor = top - 3.0;
+    let (mut feet, mut v) = (top + 20.0, 0.0f32);
+    while feet > floor {
+        v = if feet < top {
+            v * 0.8 - 0.02
+        } else {
+            (v - 0.08) * 0.98
+        };
+        feet = (feet + v).max(floor);
+        let x = if feet < top + 10.0 {
+            n[0] + 2.0 - 0.3
+        } else {
+            n[0] + 0.5
+        };
+        steve.move_to(x, feet + 1.62, z);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let seen = listen(&mut steve, Duration::from_millis(1000));
+    assert!(
+        !seen.contains("degat FALL"),
+        "chute le long du mur : {}",
+        seen
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
