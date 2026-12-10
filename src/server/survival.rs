@@ -318,6 +318,11 @@ impl Server {
                 y as f32 + player_eye_height(),
                 z as f32 + 0.5,
             );
+            // (un plugin refuse cet endroit, une zone interdite par exemple : un autre essai)
+            if !self.plugins_allow_move(addr, feet, (to.0, y as f32, to.2)) {
+                continue;
+            }
+            self.dismount(addr);
             self.send_near(
                 from,
                 bedrock::ID_LEVEL_SOUND_EVENT,

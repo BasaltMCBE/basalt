@@ -11187,3 +11187,50 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Une perle de l'Ender ne fait pas entrer dans une zone interdite : son arrivée passe par
+/// `PlayerMoveEvent` (le plugin Area s'en sert), et un refus la perd sans téléporter.
+#[test]
+fn a_pearl_respects_a_refused_move() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-perle-zone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Zone = {}
+function Zone:onPlayerJoin(event) event:getPlayer():give("minecraft:ender_pearl", 4) end
+function Zone:onPlayerMove(event)
+  local fx, fy, fz = event:getFrom()
+  local tx, ty, tz = event:getTo()
+  if (tx - fx) ^ 2 + (tz - fz) ^ 2 > 4 then
+    event:cancel()
+    server.broadcast("zone interdite")
+  end
+end
+server.registerEvents(Zone)
+"#;
+    write_plugin(&dir, "zone", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let (mut pearl, mut refused, mut moved) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        pearl |= id == 13 && body.windows(21).any(|w| w == b"minecraft:ender_pearl");
+        refused |= id == 9 && body.windows(14).any(|w| w == b"zone interdite");
+        if pearl {
+            moved |= id == 19;
+        }
+    }
+    assert!(pearl, "la perle n'est pas partie");
+    assert!(refused, "l'arrivée de la perle n'est pas passée par PlayerMoveEvent");
+    assert!(!moved, "le lanceur a été téléporté malgré le refus");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
