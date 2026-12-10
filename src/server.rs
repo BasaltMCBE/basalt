@@ -12601,6 +12601,22 @@ impl Server {
         dropped: &mut Vec<inventory::ItemStack>,
         bags: &HashMap<u32, Vec<inventory::ItemStack>>,
     ) -> Option<Vec<(u8, u8, u8, i32, u16, u32)>> {
+        // Une seule fabrication (recette, échange, atelier, balise) par demande : le jeu n'en
+        // envoie jamais plus (« tout fabriquer » passe par `times`), et la grille n'est
+        // vérifiée qu'une fois à la fin ; deux actions recréeraient le résultat pour un seul prix
+        let crafts = request
+            .actions
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a,
+                    bedrock::StackAction::CraftRecipe { .. } | bedrock::StackAction::Beacon { .. }
+                )
+            })
+            .count();
+        if crafts > 1 {
+            return None;
+        }
         let mut work = inv.clone();
         let mut thrown: Vec<inventory::ItemStack> = Vec::new();
         let mut touched: Vec<(Target, usize)> = Vec::new();
@@ -19245,6 +19261,83 @@ mod tests {
             &HashMap::new()
         )
         .is_none());
+    }
+
+    /// Plusieurs actions « fabriquer » dans une même demande : chacune recréait le résultat
+    /// (pris entre les deux), la grille ou la case du villageois n'étant vérifiée qu'une fois
+    /// à la fin. Deux échanges pour le prix d'un : refusé.
+    #[test]
+    fn two_craft_actions_in_one_request_are_refused() {
+        use bedrock::{SlotRef, StackAction, StackRequest};
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let deal = mobs::TradeDeal {
+            mob: 7,
+            index: 0,
+            times: 1,
+            xp: 2,
+            a: (500, 3),
+            b: None,
+            sell: (600, 1),
+        };
+        let craft = StackAction::CraftRecipe {
+            recipe: 1_000_000,
+            times: 1,
+        };
+        let take = StackAction::Take {
+            count: 1,
+            from: at(60, 50),
+            to: at(59, 0),
+        };
+        let request = StackRequest {
+            id: -1,
+            actions: vec![
+                craft,
+                StackAction::Results,
+                StackAction::Destroy {
+                    count: 3,
+                    from: at(47, 4),
+                },
+                take,
+                // (le résultat, recréé après avoir été pris)
+                craft,
+                take,
+            ],
+            created: None,
+            created_count: 0,
+            created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
+        };
+        let mut inv = PlayerWindows::new();
+        inv.add(500, 5);
+        assert!(inv
+            .apply(inventory::Action::Move {
+                count: 5,
+                from: (Target::Player, 0),
+                to: inventory::resolve(47, 4).unwrap()
+            })
+            .is_some());
+        let mut dropped = Vec::new();
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request,
+            Some(600),
+            None,
+            Some(&deal),
+            None,
+            &mut dropped,
+            &HashMap::new()
+        )
+        .is_none());
+        assert_eq!(
+            (inv.craft.slots[4].count, inv.cursor.slots[0].count),
+            (5, 0)
+        );
     }
 
     /// Ateliers : le résultat calculé par le serveur n'est donné que si les cases de l'atelier
