@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : derrière le proxy, un coup qui transfère (un PNJ qui envoie sur un autre serveur) faisait frapper le joueur en boucle pendant le transfert : l'écran de changement de dimension s'ouvrait avant que le jeu ait vu le bouton relâché. Le transfert part maintenant une fois le geste fini (0,4 s sans coup, 3 s au plus).
 - **Corrigé** : tomber de haut en frôlant un mur faisait mal en plein vol : collé à un bloc, le joueur était compté comme posé sur le bloc sous ses pieds à côté de lui. Seul le vrai sol (ou l'eau) arrête maintenant la chute ; frôler un mur ne compte plus.
 - **Corrigé** : les feux de camp allumés ne faisaient aucun bruit : le jeu ne joue pas leur crépitement de lui-même, c'est au serveur de l'envoyer. Un feu de camp allumé crépite maintenant à peu près toutes les trois secondes près des joueurs (village, bloc posé par un joueur ou un plugin), de même que les fours, hauts fourneaux et fumoirs allumés.
 - **Corrigé** : le bouchon d'une canne à pêche qui touchait un bloc traversait le sol et tombait jusqu'au vide : le serveur l'arrêtait, mais le jeu, qui le fait avancer de lui-même avec son élan, n'en était pas prévenu. Le jeu reçoit maintenant sa vitesse à chaque pas et une vitesse nulle quand il s'arrête (posé sur un bloc ou sur l'eau). Lancé vite, il ne saute plus par-dessus un bloc mince, et il retombe si le bloc qui le tenait est cassé.
