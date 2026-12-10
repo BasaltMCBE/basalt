@@ -25,6 +25,8 @@ pub(super) struct Hook {
     afloat: bool,
     /// Planté dans un bloc
     stuck: bool,
+    /// Le bloc qui le retient
+    stuck_on: Option<(i32, i32, i32)>,
     /// Ticks avant la prochaine touche (une fois sur l'eau)
     wait: u32,
     /// Ça mord jusqu'à ce tick
@@ -209,6 +211,7 @@ impl Server {
                 sent: from,
                 afloat: false,
                 stuck: false,
+                stuck_on: None,
                 wait,
                 bite_until: 0,
                 lure,
@@ -216,6 +219,14 @@ impl Server {
             },
         );
         true
+    }
+
+    /// Un bloc où le bouchon ne passe pas (ni air, ni eau, ni herbe, ni feu…).
+    fn hook_blocked(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        if !crate::world::World::in_bounds(y) {
+            return false;
+        }
+        !self.mob_free(x, y, z) && !self.is_water(self.world.get(x, y, z))
     }
 
     /// Retire le bouchon d'un joueur (ligne relevée, canne rangée, joueur parti).
@@ -326,7 +337,9 @@ impl Server {
                 self.drop_hook(&addr);
                 continue;
             }
-            let (mut pos, mut vel, mut afloat, mut stuck) = (h.pos, h.vel, h.afloat, h.stuck);
+            let (mut pos, mut vel, mut afloat, mut stuck, mut stuck_on) =
+                (h.pos, h.vel, h.afloat, h.stuck, h.stuck_on);
+            let was_still = h.stuck || h.afloat;
             let (bx, by, bz) = (
                 pos.0.floor() as i32,
                 pos.1.floor() as i32,
@@ -364,30 +377,33 @@ impl Server {
                     afloat = false;
                     vel = (vel.0 * 0.98, vel.1 * 0.98 - 0.05, vel.2 * 0.98);
                 }
-                let next = (pos.0 + vel.0, pos.1 + vel.1, pos.2 + vel.2);
-                // (un bloc plein l'arrête)
-                if !wet
-                    && !self.mob_free(
+                // (par petits pas : lancé vite, il ne doit pas sauter par-dessus un bloc mince)
+                let speed = (vel.0 * vel.0 + vel.1 * vel.1 + vel.2 * vel.2).sqrt();
+                let steps = (speed / 0.25).ceil().clamp(1.0, 16.0) as i32;
+                for _ in 0..steps {
+                    let next = (
+                        pos.0 + vel.0 / steps as f32,
+                        pos.1 + vel.1 / steps as f32,
+                        pos.2 + vel.2 / steps as f32,
+                    );
+                    let cell = (
                         next.0.floor() as i32,
                         next.1.floor() as i32,
                         next.2.floor() as i32,
-                    )
-                    && !self.is_water(
-                        self.world.get(
-                            next.0.floor() as i32,
-                            next.1
-                                .floor()
-                                .clamp(crate::world::MIN_Y as f32, crate::world::MAX_Y as f32 - 1.0)
-                                as i32,
-                            next.2.floor() as i32,
-                        ),
-                    )
-                {
-                    stuck = true;
-                    vel = (0.0, 0.0, 0.0);
-                } else {
+                    );
+                    if !wet && self.hook_blocked(cell) {
+                        // Un bloc plein l'arrête : il reste accroché, contre ce bloc
+                        stuck = true;
+                        vel = (0.0, 0.0, 0.0);
+                        stuck_on = Some(cell);
+                        break;
+                    }
                     pos = next;
                 }
+            } else if stuck_on.is_some_and(|c| !self.hook_blocked(c)) {
+                // Le bloc qui le tenait a disparu : il retombe
+                stuck = false;
+                stuck_on = None;
             }
             // Sur l'eau : l'attente, les bulles, la touche
             let mut event = None;
@@ -398,6 +414,7 @@ impl Server {
             h.vel = vel;
             h.afloat = afloat;
             h.stuck = stuck;
+            h.stuck_on = stuck_on;
             if afloat && tick >= h.bite_until {
                 if h.bite_until != 0 {
                     // (raté : le bouchon remonte, une nouvelle attente commence)
@@ -415,18 +432,32 @@ impl Server {
                     }
                 }
             }
-            let (id, at) = (h.id, h.pos);
+            let (id, at, motion) = (h.id, h.pos, h.vel);
+            let still = stuck || afloat;
             let moved =
                 (at.0 - h.sent.0).abs() + (at.1 - h.sent.1).abs() + (at.2 - h.sent.2).abs() > 0.02;
-            if moved {
+            // Le jeu fait avancer le bouchon de lui-même avec son élan, sans voir les blocs :
+            // arrêté sans qu'on le lui dise, il le laissait tomber jusqu'au vide. Il reçoit
+            // donc sa vitesse à chaque pas, une vitesse nulle (et sa place exacte) quand il
+            // s'arrête, et sa place de nouveau de temps en temps tant qu'il reste immobile.
+            let stops = still && !was_still;
+            let refresh = still && tick.wrapping_add(id as u64).is_multiple_of(20);
+            if moved || stops || refresh {
                 h.sent = at;
-            }
-            if moved {
-                self.send_near(
-                    at,
-                    bedrock::ID_MOVE_ACTOR_ABSOLUTE,
-                    &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false),
-                );
+                let packet = if still {
+                    bedrock::move_actor_snap(id, at, 0.0)
+                } else {
+                    bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false)
+                };
+                self.send_near(at, bedrock::ID_MOVE_ACTOR_ABSOLUTE, &packet);
+                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                    let motion = if still { (0.0, 0.0, 0.0) } else { motion };
+                    self.send_near(
+                        at,
+                        bedrock::ID_SET_ACTOR_MOTION,
+                        &bedrock::set_actor_motion(id, motion),
+                    );
+                }
             }
             if let Some(e) = event {
                 self.send_near(at, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, e, 0));

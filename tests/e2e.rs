@@ -10936,3 +10936,115 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un feu de camp allumé crépite près des joueurs, même posé par un plugin (sans données de
+/// bloc) : le jeu ne joue pas ce bruit de lui-même.
+#[test]
+fn a_lit_campfire_crackles() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-feu-camp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Feu = {}
+function Feu:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  server.getWorld():setBlock(math.floor(x) + 2, math.floor(y), math.floor(z), "minecraft:campfire")
+end
+server.registerEvents(Feu)
+"#;
+    write_plugin(&dir, "feu", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut crackle = false;
+    // (1,6 % par tick : trois secondes en moyenne ; 25 secondes sans bruit, une chance sur 10⁵)
+    let until = std::time::Instant::now() + Duration::from_secs(25);
+    while std::time::Instant::now() < until && !crackle {
+        if let Some((123, body)) = c.poll_game(Duration::from_millis(200)) {
+            crackle |= body.windows(22).any(|w| w == b"block.campfire.crackle");
+        }
+    }
+    assert!(crackle, "le feu de camp ne crépite pas");
+    drop(c);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), et le
+/// bouchon ne redescend plus.
+#[test]
+fn a_fishing_hook_stops_on_the_ground() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Peche = {}
+function Peche:onPlayerJoin(event) event:getPlayer():give("minecraft:fishing_rod", 1) end
+server.registerEvents(Peche)
+"#;
+    write_plugin(&dir, "peche", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    // Clic dans le vide : la canne lance son bouchon
+    c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let f32_at = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let mut hook: Option<u32> = None;
+    let mut stopped_at: Option<f32> = None;
+    let mut lowest_after = f32::MAX;
+    let mut removed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until {
+        let Some((id, body)) = c.poll_game(Duration::from_millis(100)) else {
+            continue;
+        };
+        let mut pos = 0;
+        match id {
+            13 if body.windows(22).any(|w| w == b"minecraft:fishing_hook") => {
+                read_varu32(&body, &mut pos).unwrap();
+                hook = Some(read_varu32(&body, &mut pos).unwrap());
+            }
+            14 => {
+                let raw = read_varu32(&body, &mut pos).unwrap();
+                let unique = (raw >> 1) ^ (raw & 1).wrapping_neg();
+                removed |= hook == Some(unique);
+            }
+            40 => {
+                if hook == Some(read_varu32(&body, &mut pos).unwrap())
+                    && stopped_at.is_none()
+                    && (0..3).all(|i| f32_at(&body, pos + 4 * i) == 0.0)
+                {
+                    stopped_at = Some(f32::NAN);
+                }
+            }
+            18 => {
+                if hook == Some(read_varu32(&body, &mut pos).unwrap()) {
+                    let y = f32_at(&body, pos + 5);
+                    match stopped_at {
+                        Some(s) if s.is_nan() => stopped_at = Some(y),
+                        Some(_) => lowest_after = lowest_after.min(y),
+                        None => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(hook.is_some(), "la canne n'a pas lancé de bouchon");
+    let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
+    assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
+    assert!(
+        lowest_after == f32::MAX || lowest_after > stopped - 0.5,
+        "le bouchon arrêté à {stopped} est redescendu à {lowest_after}"
+    );
+    drop(c);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

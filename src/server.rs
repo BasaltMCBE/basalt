@@ -18384,6 +18384,8 @@ impl Server {
             for (pos, lit) in flips {
                 self.furnace_lit(pos, lit);
             }
+            // (feux de camp et fours allumés : leur crépitement)
+            self.crackle_tick();
             // Alambics : les flacons posés se voient sur le bloc, la préparation finie s'entend
             let looks = std::mem::take(&mut self.world.tiles.looks);
             for (pos, bottles, brewed) in looks {
