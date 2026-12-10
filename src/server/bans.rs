@@ -26,15 +26,17 @@ impl Server {
     }
 
     /// Message de refus si ce pseudo ou cette adresse est banni, dans la langue du joueur.
+    /// `xuid` : son compte Xbox, s'il a été vérifié (le bannissement suit le compte).
     pub(super) fn ban_refusal(
         &mut self,
         name: &str,
+        xuid: Option<&str>,
         ip: std::net::IpAddr,
         lang: &str,
     ) -> Option<String> {
         let ban = self
             .banned_players
-            .get(name)
+            .get_player(name, xuid)
             .or_else(|| self.banned_ips.get(&ip.to_string()))?;
         Some(Self::ban_message(&ban, lang))
     }
@@ -65,6 +67,7 @@ impl Server {
                     c.name
                         .as_deref()
                         .is_some_and(|n| n.eq_ignore_ascii_case(&ban.target))
+                        || ban.xuid.as_deref().is_some_and(|x| x == c.xuid)
                 }
             })
             .map(|(w, a, c)| (w.to_string(), *a, c.lang.clone()))
@@ -120,13 +123,15 @@ impl Server {
             }
             target.to_string()
         };
+        // (joueur en jeu au compte vérifié : le bannissement suit son compte)
+        let xuid = if by_ip { None } else { self.verified_xuid(&ip) };
         let list = if by_ip {
             &mut self.banned_ips
         } else {
             &mut self.banned_players
         };
         let ban = list
-            .add(&ip, by, reason, seconds)
+            .add_player(&ip, xuid.as_deref(), by, reason, seconds)
             .map_err(|e| format!("bannissement non enregistré : {}", e))?;
         let what = if by_ip {
             format!("L'adresse {}", ban.target)

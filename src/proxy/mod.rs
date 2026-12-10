@@ -324,6 +324,13 @@ enum Stage {
     Linked,
 }
 
+impl Session {
+    /// Son compte Xbox, s'il a été vérifié.
+    fn account(&self) -> Option<&str> {
+        Some(self.xuid.as_str()).filter(|x| self.authenticated && !x.is_empty())
+    }
+}
+
 /// Un joueur connecté au proxy.
 struct Session {
     stage: Stage,
@@ -631,8 +638,18 @@ impl Proxy {
 
     /// Ce joueur peut-il entrer sur le réseau ? Toujours si la liste blanche est éteinte ;
     /// sinon il faut y être inscrit ou être opérateur du réseau (comme sur un serveur).
-    pub fn is_whitelisted(&self, name: &str) -> bool {
-        !self.cfg.white_list || self.whitelist.contains(name) || self.ops.contains(name)
+    /// `xuid` : son compte Xbox, s'il a été vérifié (une inscription liée à un autre compte
+    /// ne vaut pas pour lui : il a pris l'ancien pseudo d'un inscrit).
+    pub fn is_whitelisted(&self, name: &str, xuid: Option<&str>) -> bool {
+        !self.cfg.white_list || self.whitelist.allows(name, xuid) || self.ops.allows(name, xuid)
+    }
+
+    /// Compte Xbox vérifié du joueur connecté sous ce pseudo, s'il y en a un.
+    fn verified_xuid(&self, name: &str) -> Option<String> {
+        self.sessions
+            .values()
+            .find(|s| !s.closing && s.name.eq_ignore_ascii_case(name.trim()))
+            .and_then(|s| s.account().map(str::to_string))
     }
 
     /// Déconnecte les joueurs du réseau qui ne sont pas (ou plus) sur la liste blanche.
@@ -644,7 +661,7 @@ impl Proxy {
             .sessions
             .iter()
             .filter(|(_, s)| s.stage == Stage::Linked && !s.closing)
-            .filter(|(_, s)| !self.is_whitelisted(&s.name))
+            .filter(|(_, s)| !self.is_whitelisted(&s.name, s.account()))
             .map(|(k, s)| (*k, s.name.clone()))
             .collect();
         for (key, name) in out {
@@ -712,7 +729,8 @@ impl Proxy {
             }
             (verb @ ("add" | "remove"), Some(name)) => {
                 let add = verb == "add";
-                match self.whitelist.set(name, add) {
+                let xuid = self.verified_xuid(name);
+                match self.whitelist.set_player(name, xuid.as_deref(), add) {
                     Ok(true) => {
                         self.whitelist_stamp = file_stamp(Path::new(&self.cfg.white_list_file));
                         info!(
@@ -777,16 +795,16 @@ impl Proxy {
         }
     }
 
-    /// Opérateur du réseau ?
-    pub fn is_network_op(&self, name: &str) -> bool {
-        self.ops.contains(name)
+    /// Opérateur du réseau ? `xuid` : son compte Xbox, s'il a été vérifié.
+    pub fn is_network_op(&self, name: &str, xuid: Option<&str>) -> bool {
+        self.ops.allows(name, xuid)
     }
 
     /// Dit aux serveurs le rang de chaque joueur relié dont il a changé.
     fn sync_ops(&mut self) {
         let ops = &self.ops;
         for s in self.sessions.values_mut() {
-            let want = ops.contains(&s.name);
+            let want = ops.allows(&s.name, s.account());
             if want == s.op {
                 continue;
             }
@@ -823,7 +841,9 @@ impl Proxy {
         };
         let name = crate::log::clean(name, 32);
         let grant = command == "op";
-        match self.ops.set(&name, grant) {
+        // (joueur connecté au compte vérifié : l'entrée est liée à son compte)
+        let xuid = self.verified_xuid(&name);
+        match self.ops.set_player(&name, xuid.as_deref(), grant) {
             Ok(true) => {
                 self.ops_stamp = file_stamp(Path::new(&self.cfg.ops_file));
                 if grant {
@@ -1272,8 +1292,30 @@ impl Proxy {
         } else {
             (login.name.clone(), login.xuid.clone(), false)
         };
+        // Compte vérifié : les opérateurs et la liste blanche du réseau suivent son compte (son
+        // entrée prend son nouveau pseudo ; une entrée par pseudo seul est liée à son compte)
+        let account = Some(xuid.as_str()).filter(|x| authenticated && !x.is_empty());
+        if let Some(x) = account {
+            for (list, file) in [
+                (&mut self.ops, self.cfg.ops_file.as_str()),
+                (&mut self.whitelist, self.cfg.white_list_file.as_str()),
+            ] {
+                match list.remember(&name, x) {
+                    Ok(Some(old)) => info!(
+                        "{} : « {} » s'appelle maintenant « {} » (même compte Xbox), entrée mise à jour",
+                        file,
+                        old,
+                        crate::log::clean(&name, 32)
+                    ),
+                    Ok(None) => {}
+                    Err(e) => warn!("{} non enregistré : {}", file, e),
+                }
+            }
+            self.ops_stamp = file_stamp(Path::new(&self.cfg.ops_file));
+            self.whitelist_stamp = file_stamp(Path::new(&self.cfg.white_list_file));
+        }
         // Liste blanche du réseau : refusé ici, avant toute liaison vers un serveur
-        if !self.is_whitelisted(&name) {
+        if !self.is_whitelisted(&name, account) {
             self.log_limited(format!(
                 "{} ({}) : pas sur la liste blanche du réseau, refusé",
                 crate::log::clean(&name, 32),
@@ -1375,7 +1417,7 @@ impl Proxy {
             transfer: from.is_some(),
             dimension,
             authenticated: s.authenticated,
-            op: self.ops.contains(&s.name),
+            op: self.ops.allows(&s.name, s.account()),
         };
         let op = hello.op;
         let login = s.login_batch.clone();

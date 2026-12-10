@@ -63,6 +63,15 @@ fn start_backend(
     dir: &PathBuf,
     stop: Arc<AtomicBool>,
 ) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    start_backend_with(dir, stop, |_| {})
+}
+
+/// Comme [`start_backend`], avec des réglages en plus.
+fn start_backend_with(
+    dir: &PathBuf,
+    stop: Arc<AtomicBool>,
+    tweak: fn(&mut Config),
+) -> (SocketAddr, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let dir = dir.clone();
     let handle = std::thread::spawn(move || {
@@ -92,6 +101,7 @@ fn start_backend(
         cfg.proxy_secret_file = dir.join("proxy-secret.key").to_string_lossy().into_owned();
         cfg.rules
             .set("spawnRadius", basalt::utils::gamerules::RuleValue::Int(0));
+        tweak(&mut cfg);
         let mut server = Server::new(cfg).unwrap();
         tx.send(server.link_addr().expect("liaison proxy fermée"))
             .unwrap();
@@ -857,9 +867,20 @@ fn a_verified_player_reconnecting_replaces_the_old_session() {
 
 /// Liaison directe au serveur, comme le proxy : présentation, puis le lot du login.
 fn link_login(server: SocketAddr, secret: &[u8], name: &str, port: u16) -> LinkClient {
+    link_login_as(server, secret, name, "77", port)
+}
+
+/// Comme [`link_login`], pour un compte Xbox vérifié précis.
+fn link_login_as(
+    server: SocketAddr,
+    secret: &[u8],
+    name: &str,
+    xuid: &str,
+    port: u16,
+) -> LinkClient {
     let hello = Hello {
         name: name.into(),
-        xuid: "77".into(),
+        xuid: xuid.into(),
         address: SocketAddr::from(([198, 51, 100, 7], port)),
         protocol: 2225,
         entity: (1 << 40) + port as i64,
@@ -1029,5 +1050,62 @@ fn network_operators_are_set_from_the_proxy() {
     handle_p.join().unwrap();
     stop_a.store(true, Ordering::Relaxed);
     handle_a.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Les opérateurs suivent le compte Xbox vérifié, pas le pseudo : un autre compte qui prend le
+/// pseudo d'un opérateur n'a rien, et l'opérateur qui change de pseudo le reste (son entrée
+/// d'ops.txt prend son nouveau pseudo). Vérifié par la liste blanche, qui laisse entrer les
+/// opérateurs.
+#[test]
+fn an_operator_name_taken_by_another_account_gives_nothing() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-xuid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("proxy-secret.key"), SECRET).unwrap();
+    let ops = root.join("ops.txt");
+    // Ancien format : le pseudo seul ; lié au compte du premier joueur vérifié qui arrive
+    std::fs::write(&ops, "Chef\n").unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (link, handle) = start_backend_with(&root, stop.clone(), |cfg| cfg.white_list = true);
+    let secret = basalt::proxy_link::load_or_create_secret(&root.join("proxy-secret.key")).unwrap();
+
+    // Le vrai chef arrive : son compte est noté dans ops.txt
+    let mut chef = link_login_as(link, &secret, "Chef", "2535400000000001", 7301);
+    let (ids, texts) = link_wait(&mut chef, 2);
+    assert!(ids.contains(&2), "chef refusé : {:?} {:?}", ids, texts);
+    let text = std::fs::read_to_string(&ops).unwrap();
+    assert!(text.contains("chef|2535400000000001"), "{}", text);
+    drop(chef);
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Il change de pseudo, et un autre compte prend « Chef » : refusé (pas opérateur)
+    let mut other = link_login_as(link, &secret, "Chef", "2535400000000009", 7302);
+    let (ids, texts) = link_wait(&mut other, 5);
+    assert!(
+        !ids.contains(&2) && texts.iter().any(|t| t.contains("liste blanche")),
+        "l'autre compte est entré : {:?} {:?}",
+        ids,
+        texts
+    );
+
+    // Le chef sous son nouveau pseudo : toujours opérateur, ops.txt suit
+    let mut chef = link_login_as(link, &secret, "Patron", "2535400000000001", 7303);
+    let (ids, texts) = link_wait(&mut chef, 2);
+    assert!(
+        ids.contains(&2),
+        "chef renommé refusé : {:?} {:?}",
+        ids,
+        texts
+    );
+    let text = std::fs::read_to_string(&ops).unwrap();
+    assert!(
+        text.contains("patron|2535400000000001") && !text.contains("chef"),
+        "{}",
+        text
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }

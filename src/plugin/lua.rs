@@ -488,6 +488,8 @@ pub struct PlayerSnap {
     pub gamemode: i32,
     /// Permissions fixées pour ce joueur (elles priment sur la règle par défaut)
     pub perms: Vec<(String, bool)>,
+    /// Ses groupes de permissions (selon son compte vérifié, pas seulement son pseudo)
+    pub groups: Vec<String>,
     /// Le monde où il se trouve
     pub world: String,
     /// Ses inventaires (sac et barre, armure, seconde main, coffre de l'Ender)
@@ -1783,6 +1785,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "held" => text(&p.held),
         "armor" => text(&p.armor.join("\n")),
         "xuid" => text(&p.xuid),
+        "groups" => text(&p.groups.join("\n")),
         "address" => text(&p.address),
         "vanished" => {
             (c.api.pushboolean)(l, p.vanished as c_int);
@@ -2557,7 +2560,8 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "cooldown" => match arg_str(c, l, 3) {
             Some(category) if !category.is_empty() && category.len() <= 64 => {
                 let ticks = arg_num(c, l, 4).unwrap_or(0.0).clamp(0.0, 72_000.0) as i32;
-                c.actions.push(Action::PlayerCooldown(name, category, ticks))
+                c.actions
+                    .push(Action::PlayerCooldown(name, category, ticks))
             }
             _ => return bad_call(c, "joueur:startCooldown(catégorie, secondes)"),
         },

@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (sécurité) : les opérateurs étaient liés au pseudo. Un opérateur qui changeait de pseudo Xbox laissait l'ancien dans `ops.txt`, et le premier à reprendre ce pseudo devenait opérateur. Avec `xbox-auth`, `ops.txt`, `white-list.txt`, `banned-players.txt` et les membres de `permissions.yml` (serveur), ainsi que `ops.txt` et `white-list.txt` du proxy, suivent maintenant le compte Xbox (`pseudo|xuid`) : l'entrée suit le joueur sous son nouveau pseudo, un autre compte sous l'ancien n'a rien, et un banni ne contourne plus son bannissement en changeant de pseudo. Les anciennes entrées (pseudo seul) sont liées au compte du premier joueur vérifié qui arrive sous ce pseudo : vérifiez vos listes après la mise à jour si un opérateur a déjà changé de pseudo. Sans `xbox-auth`, seul le pseudo compte, comme avant. Le XUID d'un joueur non vérifié n'est plus gardé (`joueur:getXuid()` vide, coffres-forts par pseudo).
+
 ## [0.3.1] — 2026-12-09
 
 - **Corrigé** (joueurs) : le jeu 1.26.70 (protocole 2259) se déconnectait au premier son joué (`monde:playSound`, juke-box, sons des plugins) : PlaySound porte maintenant les deux champs ajoutés par cette version.
