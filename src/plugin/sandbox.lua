@@ -2393,7 +2393,8 @@ end
 function Creature:getInteractText() return self.interact or "" end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
-  modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r\n]", " ")))
+  -- les retours à la ligne sont gardés : le jeu affiche un nom sur plusieurs lignes, comme pour un joueur
+  modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r]", " ")))
 end
 
 local Event = {}

@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (plugins) : `creature:setNameTag(texte)` garde les retours à la ligne (`\n`) et accepte jusqu'à 512 caractères (avant : 64, retours à la ligne changés en espaces). Une créature invisible peut ainsi porter un panneau de texte de plusieurs lignes sous un seul fond.
 - **Corrigé** : un objet jeté (touche Q ou glissé hors de l'inventaire) dont un plugin annule le lâcher (`PlayerDropItemEvent`) revient dans sa case d'origine, ajouté à ce qui y reste, au lieu de la première case libre. Glissé depuis la souris, il retourne dans la case d'où la souris l'avait pris. L'inventaire du joueur est renvoyé après la réponse du serveur, pour que le jeu affiche la bonne case.
 - **Corrigé** (joueurs) : en survie, la flèche d'un arc ne partait jamais : en relâchant la corde, le jeu joint la flèche qu'il compte déjà dépensée, et le serveur ne reconnaissait plus ce relâchement (le créatif, qui ne dépense rien, marchait). L'arc restait alors bandé côté serveur, et la flèche partait au relâchement suivant, en finissant de manger une pomme d'or par exemple. Le relâchement est maintenant reconnu avec ses objets joints, et un arc rangé avant d'être relâché perd sa tension.
 - **Corrigé** : tomber de haut en frôlant un mur faisait mal en plein vol : collé à un bloc, le joueur était compté comme posé sur le bloc sous ses pieds à côté de lui. Seul le vrai sol (ou l'eau) arrête maintenant la chute ; frôler un mur ne compte plus.

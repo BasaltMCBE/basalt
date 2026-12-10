@@ -2722,6 +2722,10 @@ Quatre événements concernent toutes les créatures, celles du jeu comme celles
 et permet d'agir sur elle : `setHealth(n)`, `setNameTag(texte)`, `kill()` (elle meurt et
 rend son butin), `remove()` (elle disparaît sans rien rendre).
 
+`setNameTag(texte)` accepte les couleurs `§` et `\n` pour écrire sur plusieurs lignes, sous
+un seul fond (512 caractères au plus) : une créature invisible et immobile fait ainsi un
+panneau de texte flottant (classement, informations…).
+
 Exemple : un boss qui annonce sa mort, récompense celui qui l'a tué, et ne craint pas les
 coups à main nue.
 

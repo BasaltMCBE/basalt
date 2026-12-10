@@ -10684,7 +10684,13 @@ impl Server {
                 }
             }
             "name" => {
-                let label: String = value.chars().filter(|c| !c.is_control()).take(64).collect();
+                // Retours à la ligne gardés (le jeu affiche le nom sur plusieurs lignes, sous
+                // un seul fond) ; 512 caractères au plus, assez pour un panneau d'une dizaine de lignes
+                let label: String = value
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .take(512)
+                    .collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.label = label.clone();
                     m.label_always = true;
