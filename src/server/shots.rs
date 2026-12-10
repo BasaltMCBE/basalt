@@ -1409,10 +1409,17 @@ impl Server {
                     .get(&id)
                     .and_then(|s| s.trident.map(|t| (t, s.archer)));
                 self.end_shot(id);
-                if let Some((stack, Some(pos))) =
-                    lost.map(|(t, a)| (t, a.and_then(|a| self.clients.get(&a)).map(|c| c.pos)))
-                {
-                    self.drop_stack((pos.0, pos.1 - 0.5, pos.2), (0.0, 0.0, 0.0), stack, 0);
+                // (lanceur parti : il reste là où il s'est perdu, au lieu de disparaître)
+                if let Some((stack, home)) = lost.map(|(t, a)| {
+                    (
+                        t,
+                        a.and_then(|a| self.clients.get(&a))
+                            .filter(|c| c.joined && c.dead.is_none())
+                            .map(|c| (c.pos.0, c.pos.1 - 0.5, c.pos.2)),
+                    )
+                }) {
+                    let pos = home.unwrap_or(from);
+                    self.drop_stack(pos, (0.0, 0.0, 0.0), stack, 0);
                 }
                 continue;
             }
@@ -1645,6 +1652,10 @@ impl Server {
             let out = self.fire("ProjectileHitEvent", fields);
             if cancelled(&out) {
                 self.end_shot(id);
+                // (un trident n'est pas perdu pour autant : il tombe là, à ramasser)
+                if let Some(stack) = trident {
+                    self.drop_stack((at.0, at.1 + 0.2, at.2), (0.0, 0.1, 0.0), stack, 10);
+                }
                 return;
             }
         }

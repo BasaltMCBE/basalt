@@ -678,6 +678,55 @@ impl Species {
             Species::Llama | Species::Horse | Species::Donkey | Species::Mule
         ) || self.born_tame()
     }
+    /// Se laisse mener en laisse (« minecraft:leashable » des fiches du jeu) : les animaux et
+    /// les golems, pas les monstres, les villageois ni les boss. Sans cette liste, une laisse
+    /// tendue (par un client modifié) emmenait un warden, un wither ou le dragon.
+    fn leashable(self) -> bool {
+        use Species::*;
+        matches!(
+            self,
+            Cow | Pig
+                | Sheep
+                | Chicken
+                | Rabbit
+                | Mooshroom
+                | Goat
+                | Llama
+                | Horse
+                | Donkey
+                | Mule
+                | Wolf
+                | Cat
+                | IronGolem
+                | Fox
+                | Ocelot
+                | Panda
+                | PolarBear
+                | Frog
+                | Camel
+                | Sniffer
+                | Armadillo
+                | Strider
+                | SnowGolem
+                | SkeletonHorse
+                | ZombieHorse
+                | TraderLlama
+                | Bee
+                | Parrot
+                | Allay
+                | Squid
+                | GlowSquid
+                | Dolphin
+                | Axolotl
+                | Hoglin
+                | Zoglin
+                | CopperGolem
+                | HappyGhast
+                | Nautilus
+                | ZombieNautilus
+                | CamelHusk
+        )
+    }
     /// Monture apprivoisée d'emblée (« is_tamed » des fiches du jeu) : il suffit de la seller
     fn born_tame(self) -> bool {
         matches!(
@@ -11562,7 +11611,7 @@ impl Server {
             return true;
         }
         // Une laisse en main : il est attaché au joueur
-        if held == "lead" && m.leash.is_none() && m.rider.is_none() {
+        if held == "lead" && m.leash.is_none() && m.rider.is_none() && m.species.leashable() {
             if let Some(mob) = self.mobs.get_mut(&id) {
                 mob.leash = Some(Leash::Player(*addr));
                 mob.target = None;
