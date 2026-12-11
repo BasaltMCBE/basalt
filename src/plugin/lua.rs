@@ -1709,7 +1709,8 @@ unsafe extern "C" fn l_mobs(l: L) -> c_int {
             let name: String = m
                 .name
                 .chars()
-                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                // (retour à la ligne d'un nom sur plusieurs lignes : \x1f ici, rendu par le bac à sable)
+                .map(|ch| if ch == '\n' { '\x1f' } else if ch.is_control() { ' ' } else { ch })
                 .collect();
             let _ = writeln!(
                 out,

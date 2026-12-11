@@ -2670,6 +2670,9 @@ pub(super) struct Mob {
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
     view: f32,
+    /// Joueurs (pseudo en minuscules) à qui elle est cachée (`creature:hideFrom(joueur)`) ;
+    /// pas enregistré : une créature rangée puis revenue est de nouveau vue de tous
+    hidden_from: std::collections::HashSet<String>,
     /// Texte du bouton d'interaction montré par le jeu quand on la vise (mobile, manette) ;
     /// vide : pas de bouton
     interact: String,
@@ -5265,6 +5268,7 @@ impl Server {
             fixed: false,
             hidden: false,
             view: 0.0,
+            hidden_from: std::collections::HashSet::new(),
             interact: String::new(),
             plugin_ridden: false,
             perched: None,
@@ -5600,7 +5604,9 @@ impl Server {
                 let chunk = ((m.pos.0.floor() as i32) >> 4, (m.pos.2.floor() as i32) >> 4);
                 let has_chunk = c.delivered.contains(&chunk);
                 let view = m.view_distance();
-                if far < view * view && m.dead.is_none() && has_chunk {
+                let cache = !m.hidden_from.is_empty()
+                    && c.name.as_ref().map(|n| m.hidden_from.contains(&n.to_lowercase())).unwrap_or(false);
+                if far < view * view && m.dead.is_none() && has_chunk && !cache {
                     if c.mobs_seen.insert(m.id) {
                         out.push((
                             *addr,
@@ -5649,7 +5655,7 @@ impl Server {
                             ));
                         }
                     }
-                } else if (far > (view + 16.0) * (view + 16.0) || !has_chunk)
+                } else if (far > (view + 16.0) * (view + 16.0) || !has_chunk || cache)
                     && c.mobs_seen.remove(&m.id)
                 {
                     out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(m.id)));
@@ -10708,6 +10714,22 @@ impl Server {
                 self.mobs_dirty = true;
             }
             // Distance de vue en blocs (« 0 » : l'ordinaire)
+            // Cachée à un joueur (pseudo), ou de nouveau montrée
+            "hide" | "show" => {
+                let qui = value.trim().to_lowercase();
+                if qui.is_empty() {
+                    return Err("joueur manquant".to_string());
+                }
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if verb == "hide" {
+                        m.hidden_from.insert(qui);
+                    } else {
+                        m.hidden_from.remove(&qui);
+                    }
+                }
+                self.mobs_dirty = true;
+                return Ok(());
+            }
             "view" => {
                 let d = value.parse::<f32>().unwrap_or(0.0);
                 let d = if d.is_finite() {
@@ -10757,7 +10779,13 @@ impl Server {
                 }
             }
             "name" => {
-                let label: String = value.chars().filter(|c| !c.is_control()).take(64).collect();
+                // Retours à la ligne gardés (le jeu affiche le nom sur plusieurs lignes, sous
+                // un seul fond) ; 512 caractères au plus, assez pour un panneau d'une dizaine de lignes
+                let label: String = value
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .take(512)
+                    .collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.label = label.clone();
                     m.label_always = true;
