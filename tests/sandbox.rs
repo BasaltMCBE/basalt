@@ -2515,3 +2515,64 @@ end)
     assert_eq!(said.len(), 1, "{:?}", said);
     assert!(said[0].starts_with("true|"), "{:?}", said);
 }
+
+// joueur:getSkin() : le skin annoncé à la connexion, image brute comprise
+#[test]
+fn a_plugin_reads_the_skin_a_player_joined_with() {
+    use basalt::lua::PlayerSnap;
+    let code = r#"
+local Accueil = {}
+function Accueil:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  local s = joueur:getSkin()
+  local r, g, b, a = s.data:byte(5, 8)
+  server.setMotd(table.concat({ s.id, s.width, s.height, #s.data, tostring(s.persona), r, g, b, a,
+    tostring(server.getPlayer("Enzo"):getSkin() ~= nil) }, "|"))
+end
+server.registerEvents(Accueil)
+"#;
+    let (_, mut m, _d) = match run("skin", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    // image 2 × 1 : un point noir, puis un point (10, 20, 30, 255)
+    let skin = basalt::player::Skin {
+        id: "Custom".into(),
+        patch: Vec::new(),
+        width: 2,
+        height: 1,
+        data: vec![0, 0, 0, 255, 10, 20, 30, 255],
+        cape_width: 0,
+        cape_height: 0,
+        cape: Vec::new(),
+        cape_id: String::new(),
+        geometry: Vec::new(),
+        engine_version: Vec::new(),
+        animation_data: Vec::new(),
+        wide_arms: true,
+        colour: 0,
+        premium: false,
+        persona: false,
+        cape_on_classic: false,
+        profile_hash: String::new(),
+        forced: false,
+    };
+    let mut info = Info::default();
+    std::sync::Arc::make_mut(&mut info.players).push("Enzo".into());
+    std::sync::Arc::make_mut(&mut info.pdata).push(PlayerSnap {
+        name: "Enzo".into(),
+        display_name: "Enzo".into(),
+        health: 20.0,
+        max_health: 20.0,
+        skin: Some(basalt::lua::SkinRef(std::sync::Arc::new(skin))),
+        ..Default::default()
+    });
+    m.set_info(&info, 1);
+    m.fire("PlayerJoinEvent", r#"{"player":"Enzo","joinMessage":""}"#);
+    assert_eq!(
+        m.take_actions(),
+        vec![Action::SetMotd(
+            "Custom|2|1|8|false|10|20|30|255|true".into()
+        )]
+    );
+}

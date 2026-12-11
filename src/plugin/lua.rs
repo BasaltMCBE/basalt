@@ -494,6 +494,18 @@ pub struct PlayerSnap {
     pub world: String,
     /// Ses inventaires (sac et barre, armure, seconde main, coffre de l'Ender)
     pub inv: Option<std::sync::Arc<InvSnap>>,
+    /// Le skin annoncé par son jeu à la connexion (`joueur:getSkin`)
+    pub skin: Option<SkinRef>,
+}
+
+/// Un skin partagé, comparé par adresse : la photo des joueurs est comparée à chaque tour, et
+/// une image de skin pèse jusqu'à 1 Mo.
+#[derive(Debug, Clone)]
+pub struct SkinRef(pub std::sync::Arc<crate::player::Skin>);
+impl PartialEq for SkinRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Un objet tel qu'un plugin le voit (dans un inventaire, un coffre…).
@@ -1816,6 +1828,24 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "held_name" => text(&p.held_label.0),
         // (les lignes, séparées par un retour à la ligne : découpées côté Lua)
         "held_lore" => text(&p.held_label.1.join("\n")),
+        // joueur:getSkin() : { id, width, height, data = points RGBA, persona }
+        "skin" => {
+            let Some(SkinRef(s)) = &p.skin else {
+                return 0;
+            };
+            (c.api.createtable)(l, 0, 5);
+            (c.api.pushlstring)(l, s.id.as_ptr() as *const c_char, s.id.len());
+            (c.api.setfield)(l, -2, c"id".as_ptr());
+            (c.api.pushinteger)(l, s.width as i64);
+            (c.api.setfield)(l, -2, c"width".as_ptr());
+            (c.api.pushinteger)(l, s.height as i64);
+            (c.api.setfield)(l, -2, c"height".as_ptr());
+            (c.api.pushlstring)(l, s.data.as_ptr() as *const c_char, s.data.len());
+            (c.api.setfield)(l, -2, c"data".as_ptr());
+            (c.api.pushboolean)(l, s.persona as c_int);
+            (c.api.setfield)(l, -2, c"persona".as_ptr());
+            1
+        }
         "gamemode" => {
             (c.api.pushinteger)(l, p.gamemode as i64);
             1

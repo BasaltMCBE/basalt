@@ -2126,6 +2126,7 @@ impl Server {
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
                     allow_flight: c.allow_flight,
                     on_ground: c.grounded,
+                    skin: c.own_skin.clone().map(crate::plugin::lua::SkinRef),
                     parts_ok: c
                         .plugin_skin
                         .as_ref()
