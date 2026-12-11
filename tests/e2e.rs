@@ -11509,3 +11509,134 @@ fn mobs_stand_on_carpets_not_above_them() {
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Objet de plugin gardé enfoncé (`hold = true`, arme automatique) : PlayerItemUseEvent au
+/// début de l'appui seulement, PlayerItemHoldEvent à chaque tick jusqu'au relâchement, puis
+/// PlayerItemReleaseEvent. Un clic répété pendant l'appui ne le recommence pas, et changer
+/// d'objet en main l'arrête.
+#[test]
+fn an_item_held_down_is_reported_every_tick() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-appui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "appui",
+        r#"
+server.items.create("essai:mitraille", { name = "Mitraille", icon = "iron_spear", hold = true, creative = false })
+local T = { uses = 0, holds = 0, released = -1, last = -1, wrong = 0 }
+function T:onPlayerItemUse(event) T.uses = T.uses + 1 end
+function T:onPlayerItemHold(event)
+  T.holds = T.holds + 1
+  if event:getItem().name ~= "essai:mitraille" then T.wrong = T.wrong + 1 end
+  T.last = event:getTicks()
+end
+function T:onPlayerItemRelease(event) T.released = event:getTicks() end
+server.registerEvents(T)
+server.command("t", "essais d'appui", function(args, j)
+  local a = args[1]
+  if a == "arme" then
+    j:setItemInHand("essai:mitraille", 1)
+  elseif a == "baton" then
+    j:setItemInHand("minecraft:stick", 1)
+  elseif a == "bilan" then
+    j:sendMessage("bilan " .. T.uses .. " " .. T.holds .. " " .. T.released .. " " .. T.last .. " " .. T.wrong)
+    T.uses, T.holds, T.released, T.last = 0, 0, -1, -1
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let bilan = |c: &mut Client| -> Vec<i64> {
+        command(c, "/t bilan");
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                let text = String::from_utf8_lossy(&body).to_string();
+                if id == 9 {
+                    if let Some(at) = text.find("bilan ") {
+                        return text[at + 6..]
+                            .split(|ch: char| ch != '-' && !ch.is_ascii_digit())
+                            .filter(|s| !s.is_empty())
+                            .take(5)
+                            .map(|s| s.parse().unwrap())
+                            .collect();
+                    }
+                }
+            }
+        }
+        panic!("pas de bilan");
+    };
+    let click_air =
+        |c: &mut Client| c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let release = |c: &mut Client| c.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+
+    // Appui d'une seconde et demie, avec un clic répété au milieu (comme le jeu pour un
+    // objet ordinaire) : un seul usage, un événement par tick, puis le relâchement
+    command(&mut steve, "/t arme");
+    std::thread::sleep(Duration::from_millis(400));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(800));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(700));
+    release(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    let b = bilan(&mut steve);
+    assert_eq!(b[0], 1, "un seul PlayerItemUseEvent : {:?}", b);
+    assert!(
+        b[1] >= 20 && b[1] <= 40,
+        "un appel par tick pendant 1,5 s : {:?}",
+        b
+    );
+    assert!(
+        b[2] >= 20 && b[2] <= 40,
+        "relâchement après ~30 ticks : {:?}",
+        b
+    );
+    assert!(b[3] <= b[2], "{:?}", b);
+    assert_eq!(b[4], 0, "objet de l'appui : {:?}", b);
+
+    // L'objet quitte la main pendant l'appui : l'appui s'arrête de lui-même
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/t baton");
+    std::thread::sleep(Duration::from_millis(1000));
+    let b = bilan(&mut steve);
+    assert!(
+        b[2] >= 0,
+        "relâchement annoncé au changement d'objet : {:?}",
+        b
+    );
+    assert!(
+        b[1] <= 30,
+        "l'appui a continué après le changement : {:?}",
+        b
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let b = bilan(&mut steve);
+    assert_eq!(b[1], 0, "plus d'appui avec un bâton : {:?}", b);
+
+    // Un objet ordinaire : aucun appui
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(500));
+    release(&mut steve);
+    let b = bilan(&mut steve);
+    assert_eq!((b[0], b[1], b[2]), (1, 0, -1), "{:?}", b);
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

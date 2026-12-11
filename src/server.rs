@@ -27,6 +27,7 @@ mod gamerules;
 mod ground_items;
 mod growth;
 mod handwork;
+mod holding;
 mod inventories;
 mod lodestone;
 mod login;
@@ -939,6 +940,9 @@ struct Client {
     eating: Option<u64>,
     /// L'aliment (objet, variante) dont le repas en cours a commencé
     eating_what: (i16, u16),
+    /// Objet gardé enfoncé (réglage `hold` d'un objet de plugin) : tick du début de l'appui
+    /// et objet tenu. Vidé au relâchement, ou quand l'objet quitte la main.
+    holding: Option<(u64, i16)>,
     /// Lits de couleur déjà annoncés à ce joueur
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données

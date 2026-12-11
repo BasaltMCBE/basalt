@@ -501,7 +501,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
-  cooldown = "string", cooldownTime = "number",
+  cooldown = "string", cooldownTime = "number", hold = "boolean", holdSpeed = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"
@@ -2043,6 +2043,8 @@ local EVENTS = {
   PlayerGameModeChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "newGamemode", "number" } } },
   PlayerItemUseEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
   PlayerItemConsumeEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
+  PlayerItemHoldEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
+  PlayerItemReleaseEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },

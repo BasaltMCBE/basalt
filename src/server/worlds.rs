@@ -846,6 +846,7 @@ impl Server {
         self.portals_tick();
         self.pack_upload_tick();
         self.using_tick();
+        self.holding_tick();
         self.brushing_tick();
         self.vaults_tick();
         self.watch_memory();
