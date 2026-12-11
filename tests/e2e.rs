@@ -1424,9 +1424,14 @@ fn a_plugin_rewrites_death_messages_and_cancels_damage() {
         "regles",
         r#"
 local Regles = {}
+local bloque = true
 function Regles:onEntityDamage(event)
-  if event:getCause() == EntityDamageEvent.CAUSE_CUSTOM then event:cancel() end   -- les coups des plugins ne passent pas
+  if bloque and event:getCause() == EntityDamageEvent.CAUSE_CUSTOM then event:cancel() end   -- les coups des plugins ne passent pas
 end
+server.command("libre", "laisse passer les coups", function(args, joueur)
+  bloque = false
+  if joueur then joueur:setGamemode(0) end   -- (en créatif, rien ne blesse)
+end)
 function Regles:onPlayerDeath(event)
   event:setDeathMessage("FIN DE " .. event:getPlayer():getName())
 end
@@ -1463,6 +1468,10 @@ end)
     // Le coup du plugin est annulé par l'écouteur : la vie reste entière
     command(&mut steve, "/frappe");
     expect_text(&mut steve, "vie 20");
+    // Sans écouteur qui l'annule, joueur:damage blesse vraiment
+    command(&mut steve, "/libre");
+    command(&mut steve, "/frappe");
+    expect_text(&mut steve, "vie 15");
     // La mort, elle, a lieu, et son message est celui du plugin
     command(&mut steve, "/fin");
     expect_text(&mut steve, "FIN DE Steve");
