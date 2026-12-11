@@ -5605,7 +5605,10 @@ impl Server {
                 let has_chunk = c.delivered.contains(&chunk);
                 let view = m.view_distance();
                 let cache = !m.hidden_from.is_empty()
-                    && c.name.as_ref().map(|n| m.hidden_from.contains(&n.to_lowercase())).unwrap_or(false);
+                    && c.name
+                        .as_ref()
+                        .map(|n| m.hidden_from.contains(&n.to_lowercase()))
+                        .unwrap_or(false);
                 if far < view * view && m.dead.is_none() && has_chunk && !cache {
                     if c.mobs_seen.insert(m.id) {
                         out.push((
