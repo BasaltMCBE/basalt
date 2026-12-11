@@ -138,7 +138,8 @@ pub type Overload = Vec<CommandArg>;
 /// Formes décrites par la ligne `usage` d'un plugin.yml. `<nom>` est obligatoire, `[nom]`
 /// facultatif ; un type peut suivre le nom (`<rayon:int>`) parmi `string` (par défaut), `int`,
 /// `float`, `player`, `text` (tout le reste de la ligne), `block`, `item`, ou une liste de
-/// choix (`<mode:on|off>`). Plusieurs formes se séparent par « | » :
+/// choix (`<mode:on|off>`), ou un mot imposé (`<mode:set>`, entre guillemets s'il s'écrit
+/// comme un type : `<mode:"item">`). Plusieurs formes se séparent par « | » :
 /// `/set <bloc:block> | /set <motif:text>`.
 pub fn command_overloads(usage: &str) -> Vec<Overload> {
     // Découpage sur les « | » qui ne sont pas à l'intérieur d'un paramètre
@@ -156,10 +157,36 @@ pub fn command_overloads(usage: &str) -> Vec<Overload> {
         }
     }
     forms.push(&usage[start..]);
-    let mut out: Vec<Overload> = forms.into_iter().take(8).map(command_args).collect();
+    let mut out: Vec<Overload> = forms
+        .into_iter()
+        .take(MAX_FORMS)
+        .map(command_args)
+        .collect();
     out.dedup();
+    // `<action:item>` dans une commande où « action » est ailleurs une liste de mots
+    // (`<action:create|delete>`) : c'est le mot imposé « item », pas la liste des objets.
+    let choices: Vec<String> = out
+        .iter()
+        .flatten()
+        .filter(|a| matches!(a.kind, ArgKind::Choice(_)))
+        .map(|a| a.name.clone())
+        .collect();
+    for arg in out.iter_mut().flatten() {
+        let word = match arg.kind {
+            ArgKind::Block => "block",
+            ArgKind::Item => "item",
+            _ => continue,
+        };
+        if choices.contains(&arg.name) {
+            arg.kind = ArgKind::Choice(vec![word.to_string()]);
+        }
+    }
     out
 }
+
+/// Formes gardées par commande. Le jeu n'a pas de petite limite : le serveur officiel en
+/// annonce 41 pour /camera (1.26.70) ; ce plafond ne protège que d'une ligne `usage` démesurée.
+const MAX_FORMS: usize = 64;
 
 /// Arguments d'une commande d'après sa ligne d'usage (« /tp <joueur> [x:float] »).
 fn command_args(usage: &str) -> Overload {
@@ -236,6 +263,19 @@ fn command_args(usage: &str) -> Overload {
                 }
             }
             "string" | "" => ArgKind::String,
+            // Un mot imposé entre guillemets, même s'il s'écrit comme un type (`<mode:"item">`)
+            k if k.len() >= 2 && k.starts_with('"') && k.ends_with('"') => {
+                let word: String = k[1..k.len() - 1]
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                    .take(48)
+                    .collect();
+                if word.is_empty() {
+                    ArgKind::String
+                } else {
+                    ArgKind::Choice(vec![word])
+                }
+            }
             // Un mot imposé (`<mode:set>`)
             word => {
                 let word: String = word
@@ -274,8 +314,28 @@ struct Enums {
     lists: Vec<(String, Vec<u32>)>,
 }
 
+/// Noms des deux grandes listes du jeu (blocs, objets), que les listes des commandes ne prennent
+/// jamais, même écrits autrement (« item », « BLOCK »).
+const RESERVED_LISTS: [&str; 2] = ["Block", "Item"];
+
+/// Un nom en CamelCase, comme les listes du serveur officiel (`TimeModeSet`,
+/// `ScoreboardAddAction`) : « nexus », « mode » → `NexusMode`.
+fn camel(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        for word in part.split(|c: char| !c.is_alphanumeric()) {
+            let mut c = word.chars();
+            if let Some(f) = c.next() {
+                out.extend(f.to_uppercase());
+                out.extend(c);
+            }
+        }
+    }
+    out
+}
+
 impl Enums {
-    /// Liste de choix partagée entre les commandes ; renvoie son numéro.
+    /// Liste nommée (blocs, objets), partagée entre les commandes ; renvoie son numéro.
     fn list<'a>(&mut self, name: &str, words: impl Iterator<Item = &'a str>) -> u32 {
         if let Some(i) = self.lists.iter().position(|l| l.0 == name) {
             return i as u32;
@@ -292,29 +352,36 @@ impl Enums {
         self.lists.push((name.to_string(), ids));
         self.lists.len() as u32 - 1
     }
-}
 
-impl Enums {
-    /// Liste de choix d'un paramètre. Le jeu affiche son nom dans l'aide (« <structure:
-    /// Structure> »), il reste donc court : le nom du paramètre avec une majuscule. Un mot
-    /// imposé garde son propre nom en minuscules (le jeu l'affiche alors comme un mot fixe),
-    /// ce qui évite qu'il prenne le nom d'une vraie liste. Deux listes différentes de même
-    /// nom, rares, reçoivent un numéro.
-    fn choice(&mut self, param: &str, words: &[String]) -> u32 {
+    /// Liste de choix d'un paramètre d'une commande. Son nom est propre à la commande, comme
+    /// chez le serveur officiel : `<commande><Paramètre>` (`NexusAction`), et pour un mot
+    /// imposé `<commande><Paramètre><Mot>` (`TimeModeSet`). Le jeu l'affiche dans l'aide quand
+    /// la liste est longue (« <action: NexusAction> »). Deux commandes n'ont donc jamais de
+    /// liste commune, et aucune ne prend le nom des listes de blocs ou d'objets, même à la
+    /// casse près. Dans une même commande, la même liste est reprise ; une liste différente de
+    /// même nom (rare) reçoit un numéro.
+    fn choice(&mut self, command: &str, param: &str, words: &[String]) -> u32 {
         let base = if words.len() == 1 {
-            words[0].clone()
+            camel(&[command, param, &words[0]])
         } else {
-            let mut c = param.chars();
-            c.next()
-                .map(|f| f.to_uppercase().chain(c).collect())
-                .unwrap_or_default()
+            camel(&[command, param])
+        };
+        let base = if base.is_empty() {
+            "Choice".to_string()
+        } else {
+            base
         };
         let mut name = base.clone();
         let mut n = 1;
         loop {
-            match self.lists.iter().position(|l| l.0 == name) {
-                None => break,
-                Some(i) => {
+            let taken = RESERVED_LISTS.iter().any(|r| r.eq_ignore_ascii_case(&name));
+            match self
+                .lists
+                .iter()
+                .position(|l| l.0.eq_ignore_ascii_case(&name))
+            {
+                None if !taken => break,
+                Some(i) if !taken && self.lists[i].0 == name => {
                     let same = self.lists[i].1.len() == words.len()
                         && self.lists[i]
                             .1
@@ -324,10 +391,11 @@ impl Enums {
                     if same {
                         return i as u32;
                     }
-                    n += 1;
-                    name = format!("{}{}", base, n);
                 }
+                _ => {}
             }
+            n += 1;
+            name = format!("{}{}", base, n);
         }
         self.list(&name, words.iter().map(|w| w.as_str()))
     }
@@ -385,7 +453,7 @@ pub fn available_commands(
                     ArgKind::Position => (ARG_POSITION, 0),
                     ArgKind::Block => (ARG_ENUM | enums.list("Block", both(blocks)), 2),
                     ArgKind::Item => (ARG_ENUM | enums.list("Item", both(items)), 2),
-                    ArgKind::Choice(words) => (ARG_ENUM | enums.choice(&arg.name, words), 0),
+                    ArgKind::Choice(words) => (ARG_ENUM | enums.choice(name, &arg.name, words), 0),
                 };
                 body.string(&arg.name);
                 body.u32(kind);
@@ -542,7 +610,7 @@ mod command_list_tests {
         }
         expected.extend_from_slice(&[0, 0, 2]);
         expected.extend_from_slice(b"\x05Block\x02\x00\x00\x00\x00\x01\x00\x00\x00");
-        expected.extend_from_slice(b"\x04Mode\x02\x02\x00\x00\x00\x03\x00\x00\x00");
+        expected.extend_from_slice(b"\x07SetMode\x02\x02\x00\x00\x00\x03\x00\x00\x00");
         expected.extend_from_slice(&[0, 1]);
         expected.extend_from_slice(b"\x03set\x01d\x00\x00\x03any\xff\xff\xff\xff\x00\x01\x00\x02");
         expected.extend_from_slice(b"\x04bloc\x00\x00\x30\x00\x00\x02");
@@ -551,21 +619,102 @@ mod command_list_tests {
         assert_eq!(p, expected);
     }
 
-    /// Les listes portent un nom court (affiché par le jeu) ; deux listes différentes de même
-    /// nom sont distinguées, deux identiques partagées.
+    /// Les listes portent le nom de leur commande, comme chez le serveur officiel : deux
+    /// commandes n'en partagent jamais, deux listes identiques d'une même commande sont
+    /// reprises, et aucune ne prend le nom des blocs ou des objets.
     #[test]
-    fn choice_lists_have_short_names() {
+    fn choice_lists_are_named_after_their_command() {
         let mut e = Enums::default();
         let words = |l: &[&str]| l.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        let a = e.choice("mode", &words(&["on", "off"]));
-        let b = e.choice("mode", &words(&["on", "off"]));
-        let c = e.choice("mode", &words(&["a", "b"]));
-        let d = e.choice("mode", &words(&["structure"]));
+        let a = e.choice("nexus", "mode", &words(&["on", "off"]));
+        let b = e.choice("nexus", "mode", &words(&["on", "off"]));
+        let c = e.choice("nexus", "mode", &words(&["a", "b"]));
+        let d = e.choice("time", "mode", &words(&["set"]));
+        let f = e.choice("arene", "action", &words(&["on", "off"]));
+        let g = e.choice("", "item", &words(&["x", "y"]));
+        let h = e.choice("", "", &words(&["item"]));
         assert_eq!(a, b);
         assert_ne!(a, c);
+        assert_ne!(a, f);
         let names: Vec<&str> = e.lists.iter().map(|l| l.0.as_str()).collect();
-        assert_eq!(names, vec!["Mode", "Mode2", "structure"]);
-        assert!(d == 2);
+        assert_eq!(
+            names,
+            vec![
+                "NexusMode",
+                "NexusMode2",
+                "TimeModeSet",
+                "AreneAction",
+                "Item2",
+                "Item3"
+            ]
+        );
+        assert_eq!((d, g, h), (2, 4, 5));
+        assert_eq!(
+            camel(&["mon-plugin:outil", "mode de jeu"]),
+            "MonPluginOutilModeDeJeu"
+        );
+    }
+
+    /// Le paquet entier : une liste par commande, même avec les mêmes paramètres, et des noms
+    /// sans numéro.
+    #[test]
+    fn two_commands_never_share_a_list() {
+        let cmds: Vec<(String, String, Option<Vec<Overload>>)> = ["arene", "nexus"]
+            .iter()
+            .map(|c| {
+                (
+                    c.to_string(),
+                    "d".to_string(),
+                    Some(command_overloads(&format!(
+                        "/{c} <action:join|leave> | /{c} <action:item> <objet:item>"
+                    ))),
+                )
+            })
+            .collect();
+        let p = available_commands(&cmds, &[], &["minecraft:apple".to_string()]);
+        let text = String::from_utf8_lossy(&p);
+        for name in [
+            "AreneAction",
+            "NexusAction",
+            "AreneActionItem",
+            "NexusActionItem",
+        ] {
+            assert!(text.contains(name), "{}", name);
+        }
+        assert!(!text.contains("Action2"));
+    }
+
+    /// Un mot qui s'écrit comme un type reste un mot imposé quand le paramètre est ailleurs
+    /// une liste de mots, ou entre guillemets ; sinon il garde son sens de type.
+    #[test]
+    fn a_word_spelled_like_a_type_stays_a_word() {
+        let forms = command_overloads(
+            "/nexus <action:create|delete> <nom> | /nexus <action:item> <objet:item> | /nexus <action:block> <bloc:block>",
+        );
+        let item = ArgKind::Choice(vec!["item".into()]);
+        let block = ArgKind::Choice(vec!["block".into()]);
+        assert_eq!(forms[1][0].kind, item);
+        assert_eq!(forms[1][1].kind, ArgKind::Item);
+        assert_eq!(forms[2][0].kind, block);
+        assert_eq!(forms[2][1].kind, ArgKind::Block);
+        assert_eq!(command_overloads("/x <mode:\"item\">")[0][0].kind, item);
+        assert_eq!(
+            command_overloads("/x <mode:item>")[0][0].kind,
+            ArgKind::Item
+        );
+    }
+
+    /// Plus de 8 formes : toutes annoncées (le serveur officiel en a 41 pour /camera).
+    #[test]
+    fn many_forms_are_all_kept() {
+        let usage: Vec<String> = (0..20).map(|i| format!("/x <mode:m{i}>")).collect();
+        assert_eq!(command_overloads(&usage.join(" | ")).len(), 20);
+        let usage: Vec<String> = (0..100).map(|i| format!("/x <mode:m{i}>")).collect();
+        assert_eq!(command_overloads(&usage.join(" | ")).len(), MAX_FORMS);
+    }
+
+    #[test]
+    fn locate_biomes() {
         assert_eq!(
             command_overloads("/locate <mode:biome> <biome:biomes>")[0][0].kind,
             ArgKind::Choice(vec!["biome".into()])
