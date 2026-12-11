@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (maintenance) : `src/server.rs` (20 000 lignes) est découpé en 16 fichiers par thème dans `src/server/` (connexion, paquets, tick du jeu, déplacements, visibilité, plugins, tchat, combat, objets au sol, inventaires, pose de blocs, blocs, réseau, mondes, joueurs, opérateurs). Le code est déplacé tel quel : aucun changement de comportement.
 - **Corrigé** (versions du jeu) : les joueurs en 1.26.70 n'avaient pas la liste des commandes (rien ne s'affichait en tapant « / ») : elle n'était envoyée qu'au protocole 2225 (1.26.60 à 1.26.66). Sa disposition, relevée auprès du serveur officiel 1.26.70, est identique : elle est envoyée aux deux. La 1.26.70 n'est plus appelée « préversion ».
 - **Ajouté** (maintenance) : `basalt check-packets <dossier>` relit les paquets relevés d'une nouvelle version du jeu (bedrock-data) avec la disposition que Basalt écrit, et signale ceux qui ont changé. Guide pas à pas pour prendre en charge une nouvelle version : [docs/MISE-A-JOUR.md](docs/MISE-A-JOUR.md). Tout ce qui dépend de la version du jeu se décide dans `versions.rs` (plus de numéro de protocole écrit en dur ailleurs).
 - **Modifié** (maintenance) : la CI vérifie la mise en forme (`cargo fmt`) et la relecture automatique (`cargo clippy`, sans avertissement) de chaque demande de fusion. Trois tests de bout en bout (bannissements, liste blanche, authentification Xbox) cassés par erreur sont réparés.
