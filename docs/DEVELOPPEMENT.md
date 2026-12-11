@@ -9,7 +9,8 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | Dossier ou fichier | Contenu |
 |---|---|
 | `src/main.rs` | démarrage : configuration, signaux, console |
-| `src/server.rs` | `Server` : boucle principale, joueurs connectés, console, inventaires et fabrication vérifiés |
+| `src/server.rs` | `Server` : sa structure, sa création (`new`) et sa boucle principale (`run`) ; tout le reste est rangé par thème dans `src/server/` |
+| `src/server/` (cœur) | connexion et départ des joueurs (`login.rs`), opérateurs et liste blanche (`ops.rs`), lecture des paquets du jeu (`packets.rs`), tick du jeu (`ticks.rs`), déplacements et chunks (`movement.rs`), ce que chacun voit des autres (`visibility.rs`), lien avec les plugins (`plugin_bridge.rs`), tchat et commandes (`chat.rs`), combat (`combat.rs`), objets au sol (`ground_items.rs`), inventaires et fabrication (`inventories.rs`), pose de blocs (`placing.rs`), blocs (`blocks.rs`), réseau et packs (`network.rs`), mondes (`worlds.rs`), état du joueur (`players.rs`) |
 | `src/server/` | les mécaniques du jeu, un fichier par thème : créatures (`mobs.rs`, et `mobs/` : abeilles, boss, raids, créatures récentes, manies), projectiles et explosions (`shots.rs`), feu et TNT, météo, survie (faim, expérience, sommeil), effets, portails, plusieurs mondes (`realms.rs`), redstone et entonnoirs, ateliers (`stations.rs`), blocs à clic droit (`block_use.rs`), outils sur les blocs (`handwork.rs`), plantes (`growth.rs`), spéléothèmes et colonnes de bulles (`dripstone.rs`), wagonnets, bateaux, porte-armures et tableaux, livres, cartes, sacs, balise, magnétite, pêche, élytres ; API de gestion (`api.rs`) et tableau de bord (`panel/`) ; formulaires et inventaires des plugins |
 | `src/player/` | `Player` : un joueur, sa sauvegarde et son chargement (hérite de `Human`) |
 | `src/entity/` | `Entity` → `Living` → `Human` : la hiérarchie des entités ; physique des objets au sol (`item_physics.rs`) |
