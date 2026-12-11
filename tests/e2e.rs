@@ -11018,8 +11018,9 @@ server.registerEvents(Feu)
 }
 
 /// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
-/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), et le
-/// bouchon ne redescend plus.
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
+/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
+/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
 #[test]
 fn a_fishing_hook_stops_on_the_ground() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
@@ -11042,8 +11043,10 @@ server.registerEvents(Peche)
     c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
     let f32_at = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     let mut hook: Option<u32> = None;
+    let mut last_y = f32::NAN;
     let mut stopped_at: Option<f32> = None;
-    let mut lowest_after = f32::MAX;
+    let mut moves_after = 0;
+    let mut teleported = false;
     let mut removed = false;
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < until {
@@ -11066,16 +11069,15 @@ server.registerEvents(Peche)
                     && stopped_at.is_none()
                     && (0..3).all(|i| f32_at(&body, pos + 4 * i) == 0.0)
                 {
-                    stopped_at = Some(f32::NAN);
+                    stopped_at = Some(last_y);
                 }
             }
             18 => {
                 if hook == Some(read_varu32(&body, &mut pos).unwrap()) {
-                    let y = f32_at(&body, pos + 5);
-                    match stopped_at {
-                        Some(s) if s.is_nan() => stopped_at = Some(y),
-                        Some(_) => lowest_after = lowest_after.min(y),
-                        None => {}
+                    teleported |= body[pos] & 0x02 != 0;
+                    last_y = f32_at(&body, pos + 5);
+                    if stopped_at.is_some() {
+                        moves_after += 1;
                     }
                 }
             }
@@ -11085,10 +11087,13 @@ server.registerEvents(Peche)
     assert!(hook.is_some(), "la canne n'a pas lancé de bouchon");
     let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
     assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
-    assert!(
-        lowest_after == f32::MAX || lowest_after > stopped - 0.5,
-        "le bouchon arrêté à {stopped} est redescendu à {lowest_after}"
+    assert!(!teleported, "le bouchon a été téléporté");
+    assert_eq!(
+        stopped.fract(),
+        0.0,
+        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
     );
+    assert_eq!(moves_after, 0, "le bouchon arrêté a encore été déplacé");
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
