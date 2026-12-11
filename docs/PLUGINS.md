@@ -369,6 +369,8 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `EntityItemPickupEvent` | oui (l'objet reste au sol) | `getEntity()` (ou `getPlayer()`), `getItem()` | — |
 | `PlayerGameModeChangeEvent` | oui | `getPlayer()`, `getNewGamemode()` (`GameMode.SURVIVAL` 0, `CREATIVE` 1, `ADVENTURE` 2, `SPECTATOR` 3) | — |
 | `PlayerItemUseEvent` | oui (l'objet ne fait rien) | `getPlayer()`, `getItem()` | — |
+| `PlayerItemHoldEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (ticks depuis le début de l'appui) : à chaque tick tant qu'un objet créé avec `hold = true` est gardé enfoncé | — |
+| `PlayerItemReleaseEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (durée de l'appui) : le clic est relâché, ou l'objet a quitté la main | — |
 | `PlayerItemConsumeEvent` | oui (l'aliment n'est pas mangé) | `getPlayer()`, `getItem()` | — |
 | `PlayerExhaustEvent` | oui (le point de faim n'est pas perdu) | `getPlayer()`, `getAmount()` (fatigue qui va coûter un point) | — |
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |
@@ -2018,6 +2020,8 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `handEquipped` | vrai ou faux | tenu en main comme un outil | faux |
 | `cooldown` | texte | catégorie de recharge (minuscules, chiffres, `_`) : l'icône montre le voile qui se retire quand le plugin lance la recharge avec `joueur:startCooldown` | aucune |
 | `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
+| `hold` | vrai ou faux | se garde enfoncé (arme automatique, objet qu'on charge) : `PlayerItemHoldEvent` à chaque tick tant que le clic reste tenu, voir « Garder le clic enfoncé » | faux |
+| `holdSpeed` | nombre (0 à 1) | vitesse de marche pendant l'appui (0,35 : comme en mangeant) | 1 |
 
 ### Temps de recharge
 
@@ -2111,8 +2115,45 @@ server.registerEvents(Baguette)
 
 Annuler l'événement empêche l'usage normal de l'objet (un aliment n'est pas mangé).
 Tant que le joueur garde le clic appuyé, le jeu renvoie le geste toutes les 1,6 seconde :
-l'événement est alors appelé de nouveau. Pour un clic sur un bloc, c'est
-`PlayerInteractEvent` ; pour un coup porté, `EntityDamageByEntityEvent`.
+l'événement est alors appelé de nouveau. Pour un tir continu, voir « Garder le clic
+enfoncé » juste après. Pour un clic sur un bloc, c'est `PlayerInteractEvent` ; pour un
+coup porté, `EntityDamageByEntityEvent`.
+
+### Garder le clic enfoncé (armes automatiques)
+
+Un objet créé avec `hold = true` se garde enfoncé : le jeu annonce au serveur le début de
+l'appui puis le relâchement (il le déclare comme une lance, sans l'animation). Entre les
+deux, `PlayerItemHoldEvent` est appelé **à chaque tick** (20 fois par seconde), et
+`PlayerItemReleaseEvent` à la fin. `PlayerItemUseEvent` n'est appelé qu'une fois, au début
+de l'appui ; l'annuler empêche l'appui de commencer.
+
+```lua
+server.items.create("monserveur:mitraillette", { name = "Mitraillette", icon = "iron_spear", hold = true })
+
+local Arme = {}
+
+function Arme:onPlayerItemHold(event)
+  -- Une balle tous les 3 ticks (un peu moins de 7 par seconde), dès le premier tick
+  if event:getItem().name == "monserveur:mitraillette" and event:getTicks() % 3 == 0 then
+    local joueur = event:getPlayer()
+    local x, y, z = joueur:getPosition()
+    local yaw, pitch = math.rad(joueur:getYaw()), math.rad(joueur:getPitch())
+    local dx, dy, dz = -math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+    server.entities.shoot("minecraft:snowball", x, y + 1.5, z, dx, dy, dz, { speed = 3, damage = 4 })
+  end
+end
+
+function Arme:onPlayerItemRelease(event)
+  event:getPlayer():sendTip("Rafale de " .. event:getTicks() .. " ticks")
+end
+
+server.registerEvents(Arme)
+```
+
+L'appui s'arrête aussi quand l'objet quitte la main (changement de case, objet retiré), à la
+mort ou en spectateur : `PlayerItemReleaseEvent` est alors appelé. Sur écran tactile, c'est
+l'appui long. `holdSpeed` règle la vitesse de marche pendant l'appui (1 : normale). Un objet
+`hold` ne peut pas se manger (`food`).
 
 ### À savoir
 

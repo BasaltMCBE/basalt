@@ -28,6 +28,8 @@ use crate::nbt::Tag;
 pub const FIRST_ID: i16 = 20000;
 /// Nombre d'objets que les plugins peuvent créer.
 pub const MAX_ITEMS: usize = 2000;
+/// Durée d'usage déclarée au jeu pour un objet qu'on garde enfoncé : celle de la lance.
+const HOLD_SECONDS: f32 = 72000.0;
 
 /// Fiche d'un objet créé par un plugin.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +62,11 @@ pub struct CustomDef {
     /// retire sur l'icône quand le serveur lance la recharge (`joueur:startCooldown`).
     pub cooldown: String,
     pub cooldown_time: f32,
+    /// Se garde enfoncé (`hold`) : déclaré au jeu comme une lance, qui annonce le début et la
+    /// fin de l'appui ; le serveur appelle PlayerItemHoldEvent à chaque tick entre les deux.
+    pub hold: bool,
+    /// Vitesse de marche pendant l'appui (1 : normale ; 0,35 : comme en mangeant)
+    pub hold_speed: f32,
 }
 
 impl CustomDef {
@@ -96,6 +103,8 @@ impl CustomDef {
             group: String::new(),
             cooldown: String::new(),
             cooldown_time: 1.0,
+            hold: false,
+            hold_speed: 1.0,
         };
         let (mut category, mut listed) = (None, true);
         let (mut food, mut saturation, mut always, mut leftover, mut stack) =
@@ -166,6 +175,8 @@ impl CustomDef {
                     def.cooldown = value.to_string();
                 }
                 "cooldownTime" => def.cooldown_time = number()?.min(3600.0) as f32,
+                "hold" => def.hold = flag()?,
+                "holdSpeed" => def.hold_speed = number()?.min(1.0) as f32,
                 _ => return Err(format!("réglage inconnu « {} »", key)),
             }
         }
@@ -182,6 +193,12 @@ impl CustomDef {
             });
         } else if saturation.is_some() || always || leftover.is_some() {
             return Err("saturation, alwaysEdible et leftover demandent aussi « food »".into());
+        }
+        if def.hold && def.food.is_some() {
+            return Err(
+                "un objet ne peut pas à la fois se manger (food) et se garder enfoncé (hold)"
+                    .into(),
+            );
         }
         // Un objet qui s'use ne s'empile pas, comme dans le jeu
         def.max_stack = if def.durability > 0 {
@@ -280,6 +297,23 @@ impl CustomDef {
                         ("movement_modifier", Tag::Float(0.35)),
                         ("start_using", text("always")),
                         ("use_duration", Tag::Float(f.eat_ticks as f32 / 20.0)),
+                    ]),
+                ));
+            }
+            // Objet qu'on garde enfoncé : déclaré comme la lance du jeu (relevé dans
+            // item_components.nbt de 1.26.70). Pour le jeu, l'objet « s'utilise » pendant une
+            // heure : il annonce l'appui (clic dans le vide), puis le relâchement, au lieu de
+            // répéter le clic toutes les 32 ticks.
+            None if self.hold => {
+                properties.push(("use_animation", Tag::Int(0)));
+                properties.push(("use_duration", Tag::Int(HOLD_SECONDS as i32 * 20)));
+                components.push((
+                    "minecraft:use_modifiers",
+                    Tag::compound(vec![
+                        ("emit_vibrations", byte(false)),
+                        ("movement_modifier", Tag::Float(self.hold_speed)),
+                        ("start_using", text("always")),
+                        ("use_duration", Tag::Float(HOLD_SECONDS)),
                     ]),
                 ));
             }
@@ -463,6 +497,16 @@ pub fn any() -> bool {
     ANY.load(Ordering::Relaxed)
 }
 
+/// Vrai si l'objet créé sous ce nom se garde enfoncé (réglage `hold`).
+pub fn holds(name: &str) -> bool {
+    any()
+        && TABLE
+            .read()
+            .ok()
+            .and_then(|t| t.as_ref().and_then(|m| m.get(name).map(|(d, _)| d.hold)))
+            .unwrap_or(false)
+}
+
 /// L'objet créé sous ce nom complet, s'il existe.
 pub fn get(name: &str) -> Option<Box<dyn Item>> {
     if !any() || !name.contains(':') {
@@ -575,6 +619,46 @@ mod tests {
         let plain = CustomDef::parse("essai:baton", "").unwrap();
         assert!(!format!("{:?}", plain.components()).contains("minecraft:cooldown"));
         assert!(CustomDef::parse("essai:x", "cooldown\tDash!").is_err());
+    }
+
+    /// Un objet qu'on garde enfoncé (arme automatique) est déclaré comme la lance du jeu :
+    /// une heure d'usage, sans animation. Le jeu annonce alors l'appui puis le relâchement au
+    /// lieu de répéter le clic toutes les 1,6 seconde.
+    #[test]
+    fn an_item_held_down_is_declared_like_the_spear() {
+        let def = CustomDef::parse("essai:mitraillette", "hold\ttrue\nholdSpeed\t0.5").unwrap();
+        assert!(def.hold);
+        let tag = def.components();
+        let inner = tag.get("components").unwrap();
+        let props = inner.get("item_properties").unwrap();
+        assert_eq!(
+            props.get("use_duration").and_then(|t| t.as_int()),
+            Some(1_440_000)
+        );
+        assert_eq!(props.get("use_animation").and_then(|t| t.as_int()), Some(0));
+        let usage = inner.get("minecraft:use_modifiers").unwrap();
+        assert_eq!(
+            usage.get("use_duration").and_then(|t| t.as_f32()),
+            Some(72000.0)
+        );
+        assert_eq!(
+            usage.get("movement_modifier").and_then(|t| t.as_f32()),
+            Some(0.5)
+        );
+        assert_eq!(usage.str_of("start_using"), Some("always"));
+        assert!(inner.get("minecraft:use_animation").is_none());
+        // Par défaut, rien de tout cela ; et un aliment ne se garde pas enfoncé
+        let plain = CustomDef::parse("essai:baton", "").unwrap().components();
+        assert!(plain
+            .get("components")
+            .unwrap()
+            .get("minecraft:use_modifiers")
+            .is_none());
+        assert!(CustomDef::parse("essai:x", "hold\ttrue\nfood\t4").is_err());
+        // Le serveur sait qu'il se garde enfoncé
+        define(CustomDef::parse("essai:fusil_auto", "hold\ttrue").unwrap()).unwrap();
+        assert!(holds("essai:fusil_auto"));
+        assert!(!holds("essai:baton_inconnu"));
     }
 
     #[test]

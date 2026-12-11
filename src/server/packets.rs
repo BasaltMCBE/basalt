@@ -1267,8 +1267,13 @@ impl Server {
                                 self.send_inventory(&addr);
                             } else if self.held_disabled(&addr) {
                                 // (objet désactivé : rien ne se passe)
+                            } else if self.already_holding(&addr) {
+                                // (clic répété pendant qu'un objet est gardé enfoncé : rien)
                             } else if self.item_use_cancelled(&addr) {
                                 self.send_inventory(&addr);
+                            } else if self.start_holding(&addr) {
+                                // (objet de plugin gardé enfoncé : PlayerItemHoldEvent à
+                                // chaque tick jusqu'au relâchement)
                             } else if self.equip_held(&addr) {
                                 // (l'armure tenue en main est enfilée)
                             } else if self.use_rod(&addr) {
@@ -1290,7 +1295,10 @@ impl Server {
                             }
                         }
                         Some(bedrock::ItemGesture::Release) => {
-                            if !self.release_bow(&addr) && !self.stop_using(&addr) {
+                            if !self.stop_holding(&addr)
+                                && !self.release_bow(&addr)
+                                && !self.stop_using(&addr)
+                            {
                                 self.stop_eating(&addr)
                             }
                         }
@@ -1681,6 +1689,7 @@ impl Server {
                         food_timer: 0,
                         eating: None,
                         eating_what: (0, 0),
+                        holding: None,
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),
                         pistons_seen: HashSet::new(),
