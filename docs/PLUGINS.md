@@ -176,10 +176,14 @@ le nom :
 | `item` | un objet du jeu, proposé de la même façon |
 | `biomes` | un biome du terrain vanilla, proposé pendant la frappe |
 | `a\|b\|c` | un choix parmi ces mots : `<mode:on\|off>` |
+| un seul mot | ce mot imposé : `<action:set>` ; entre guillemets s'il s'écrit comme un type (`<action:"item">`) |
 
 Plusieurs formes d'une même commande se séparent par ` | ` :
-`usage: "/set <bloc:block> | /set <motif:text>"`. Ce qui suit une parenthèse est une simple
-remarque. Une commande enregistrée sans `usage` dans le `plugin.yml` reçoit un texte libre.
+`usage: "/set <bloc:block> | /set <motif:text>"`, sans limite pratique (64 formes au plus).
+Un paramètre qui est une liste de mots dans une forme (`<action:create|delete>`) reste un mot
+imposé dans les autres, même s'il s'écrit comme un type (`<action:item>`). Le jeu affiche une
+longue liste sous le nom `<Commande><Paramètre>` (`NexusAction`) : chaque commande a ses
+propres listes. Ce qui suit une parenthèse est une simple remarque. Une commande enregistrée sans `usage` dans le `plugin.yml` reçoit un texte libre.
 Le plugin reçoit toujours ses arguments sous forme de mots, comme avant.
 
 | Clé | Rôle |

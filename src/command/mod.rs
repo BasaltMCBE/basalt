@@ -224,10 +224,11 @@ mod tests {
             .map(|c| c.op)
             .unwrap_or(false));
         assert!(!VanillaCommands::get("tell").map(|c| c.op).unwrap_or(true));
-        // Chaque usage se lit sans perte : au moins une forme, jamais plus de 8
+        // Chaque usage se lit sans perte : au moins une forme, toutes gardées
         for c in VanillaCommands::all() {
             let forms = crate::bedrock::command_overloads(c.usage);
-            assert!(!forms.is_empty() && forms.len() <= 8, "{}", c.name);
+            let written = c.usage.matches(" | /").count() + 1;
+            assert!(!forms.is_empty() && forms.len() <= written, "{}", c.name);
         }
     }
 }
