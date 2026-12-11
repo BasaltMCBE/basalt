@@ -17,7 +17,6 @@ const MAX_TITLE: usize = 64;
 /// reçu le bloc et son nom (et, pour un grand coffre, uni ses deux moitiés).
 const SETTLE: u64 = 5;
 /// Conteneurs du jeu qui désignent le bloc ouvert dans une demande d'inventaire.
-
 pub(super) struct Menu {
     title: String,
     slots: Vec<inventory::ItemStack>,

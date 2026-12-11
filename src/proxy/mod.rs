@@ -1225,6 +1225,8 @@ impl Proxy {
         if let Some(s) = self.sessions.get_mut(&key) {
             s.prelogin_bytes += size;
         }
+        // (seul le premier paquet du lot compte : chaque cas répond puis s'arrête)
+        #[allow(clippy::never_loop)]
         for (id, body) in packets {
             match (stage, id) {
                 (Stage::Handshake, bedrock::ID_REQUEST_NETWORK_SETTINGS) => {

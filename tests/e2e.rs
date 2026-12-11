@@ -335,6 +335,7 @@ fn start_with(
     start_opts(dir, max_per_ip, false)
 }
 
+#[allow(clippy::ptr_arg)]
 fn start_opts(
     dir: &PathBuf,
     max_per_ip: usize,
@@ -602,10 +603,10 @@ fn full_connection_flow() {
     assert_eq!(d.expect_disconnect(), "Un joueur porte déjà ce pseudo.");
 
     // 5 bis. Versions d'avant la 1.26.60 : refusées (« jeu trop ancien »)
-    for proto in [2168, 2193] {
+    for proto in [2168i32, 2193] {
         let mut v = Client::new(addr);
         v.handshake();
-        v.game(0xc1, &(proto as i32).to_be_bytes(), None);
+        v.game(0xc1, &proto.to_be_bytes(), None);
         assert_eq!(
             v.recv_game(false),
             (2, 1i32.to_be_bytes().to_vec()),
@@ -614,10 +615,10 @@ fn full_connection_flow() {
         );
     }
     // Autres versions : la suite de paquets s'adapte au protocole du client
-    for (proto, jigsaw, chunk_flag) in [(2259, true, true)] {
+    for (proto, jigsaw, chunk_flag) in [(2259i32, true, true)] {
         let mut v = Client::new(addr);
         v.handshake();
-        v.game(0xc1, &(proto as i32).to_be_bytes(), None);
+        v.game(0xc1, &proto.to_be_bytes(), None);
         let (id, body) = v.recv_game(false);
         // le profil SCTP n'existe qu'à partir de la préversion 1.26.70
         assert_eq!(
@@ -867,6 +868,7 @@ fn xbox_authentication_flow() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.recv_game(false);
         c
     };
 
@@ -991,6 +993,7 @@ fn whitelist_keeps_strangers_out() {
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -1051,6 +1054,7 @@ end)
         let mut c = Client::new(addr);
         c.handshake();
         c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.recv_game(false);
         c.login(2225, name, true);
         c.expect_disconnect()
     };
@@ -6621,7 +6625,7 @@ fn the_management_api_answers_with_a_token_only() {
     let coord = |key: &str| -> i32 {
         let at = list.find(key).unwrap() + key.len();
         list[at..]
-            .split(|ch: char| ch == ',' || ch == '}')
+            .split([',', '}'])
             .next()
             .unwrap()
             .trim()
@@ -8680,7 +8684,7 @@ end)
             .collect()
     };
     let mut steve = Client::join(addr, "Steve");
-    let mut step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
+    let step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
         // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
         std::thread::sleep(Duration::from_millis(5200));
         command(steve, "/gamemode creative");
@@ -10158,7 +10162,7 @@ end)
     // Indicateurs (donnée 0, entier 64 bits) d'un SetActorData
     let flags = |body: &[u8]| -> Option<i64> {
         let mut i = 0;
-        let mut varint = |i: &mut usize| -> u64 {
+        let varint = |i: &mut usize| -> u64 {
             let (mut v, mut shift) = (0u64, 0);
             while *i < body.len() {
                 let b = body[*i];

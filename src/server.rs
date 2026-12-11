@@ -331,13 +331,6 @@ fn memory_mb() -> Option<u64> {
     (done == 0 && info.resident_size > 0).then(|| info.resident_size / (1024 * 1024))
 }
 
-/// Le paquet de déplacement (MovePlayer) en mode normal (déplacement d'un autre joueur) n'est
-/// connu que pour les protocoles d'avant la 1.26.60 : ces versions reçoivent MoveActorAbsolute.
-/// La téléportation, elle, a été relevée (`bedrock::teleport_player`).
-fn move_player_known(protocol: i32) -> bool {
-    protocol < 2225
-}
-
 /// Blocs désignés par un texte de commande (« stone », « minecraft:stone », « stone,dirt »),
 /// pour /setblock et /fill : leur état par défaut.
 fn parse_pattern(data: Option<&GameData>, text: &str) -> Result<Vec<u32>, String> {
@@ -3436,9 +3429,8 @@ impl Server {
             grid.entry(p.chunk).or_default().push(i);
         }
         // Déplacement de chaque joueur, mis en forme une seule fois (à la première demande)
-        // puis recopié dans le lot de tous ceux qui le voient : [format joueur, format entité]
-        let mut moves: Vec<[Option<Vec<u8>>; 2]> =
-            (0..players.len()).map(|_| [None, None]).collect();
+        // puis recopié dans le lot de tous ceux qui le voient
+        let mut moves: Vec<Option<Vec<u8>>> = vec![None; players.len()];
         let range = self.cfg.player_view;
         let cap = self.cfg.max_visible;
         let (full_budget, close) = (self.cfg.position_budget, self.cfg.close_range as f32);
@@ -3506,7 +3498,7 @@ impl Server {
                 // Tous les joueurs du serveur figurent dans la liste (celle qu'ouvre « @ » dans le
                 // tchat et que proposent les commandes), pas seulement ceux qu'on voit de près ;
                 // par petits groupes, un skin pesant lourd
-                if !no_list && c.protocol == 2225 {
+                if !no_list && crate::versions::features(c.protocol).player_list {
                     let mut added = 0;
                     // Lui-même d'abord, sous l'identifiant que son jeu se donne : c'est par
                     // cette entrée que son jeu accepte ensuite un changement de son propre skin
@@ -3594,9 +3586,11 @@ impl Server {
                                     id16.copy_from_slice(&uuid[..16]);
                                     // Son apparence d'abord : le jeu l'associe au joueur qui
                                     // apparaît ensuite sous le même identifiant
-                                    if let (Some(skin), false) =
-                                        (&o.skin, no_list || c.protocol != 2225)
-                                    {
+                                    if let (Some(skin), false) = (
+                                        &o.skin,
+                                        no_list
+                                            || !crate::versions::features(c.protocol).player_list,
+                                    ) {
                                         if c.listed.insert(o.id, id16).is_none() {
                                             packets.push((
                                                 bedrock::ID_PLAYER_LIST,
@@ -3745,7 +3739,6 @@ impl Server {
             // tick et rien aux suivants)
             if tick > c.synced_tick && (phase.is_multiple_of(every) || tick > c.synced_tick + every)
             {
-                let format = if move_player_known(c.protocol) { 0 } else { 1 };
                 // Trois cercles autour du joueur : les voisins à la cadence ci-dessus ; ceux du
                 // milieu (moins de 64 blocs) et les lointains se partagent ce qui reste du
                 // budget, sept dixièmes pour le milieu. Dans une foule de mille joueurs, donner
@@ -3787,31 +3780,23 @@ impl Server {
                     };
                     {
                         let o = &players[i];
-                        if o.moved_tick > since && (format == 0 || !still) {
-                            let framed = moves[i][format].get_or_insert_with(|| {
+                        if o.moved_tick > since && !still {
+                            let framed = moves[i].get_or_insert_with(|| {
                                 // En selle, la position que donne son jeu le placerait sous sa
                                 // monture : il est montré sur le siège de celle-ci
                                 let pos = match o.riding {
                                     Some((_, seat, at)) => (at.0, at.1 + seat.1, at.2),
                                     None => o.pos,
                                 };
-                                if format == 0 {
-                                    bedrock::frame_packet(
-                                        bedrock::ID_MOVE_PLAYER,
-                                        &bedrock::move_player(
-                                            o.id, pos, o.pitch, o.yaw, o.head_yaw, false,
-                                        ),
-                                    )
-                                } else {
-                                    // Jeux récents : le paquet de déplacement des joueurs a changé de
-                                    // format ; celui des entités, plus simple, déplace aussi les joueurs
-                                    bedrock::frame_packet(
-                                        bedrock::ID_MOVE_ACTOR_ABSOLUTE,
-                                        &bedrock::move_actor_absolute(
-                                            o.id, pos, o.pitch, o.yaw, o.head_yaw, true,
-                                        ),
-                                    )
-                                }
+                                // Le paquet de déplacement des joueurs (MovePlayer) en mode
+                                // normal n'a pas été relevé depuis la 1.26.60 ; celui des
+                                // entités, plus simple, déplace aussi les joueurs
+                                bedrock::frame_packet(
+                                    bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+                                    &bedrock::move_actor_absolute(
+                                        o.id, pos, o.pitch, o.yaw, o.head_yaw, true,
+                                    ),
+                                )
                             });
                             tail.extend_from_slice(framed);
                         }
@@ -6908,9 +6893,11 @@ impl Server {
     /// Annonce au jeu les commandes que ce joueur a le droit d'utiliser.
     fn send_commands(&mut self, addr: &SocketAddr) {
         let name = match self.clients.get(addr) {
-            // Format connu pour ce seul protocole (relevé auprès du serveur officiel)
+            // Format relevé auprès du serveur officiel (voir `versions::Features`)
             Some(c)
-                if c.stage == Stage::InGame && c.protocol == 2225 && self.cfg.commands_in_game =>
+                if c.stage == Stage::InGame
+                    && crate::versions::features(c.protocol).available_commands
+                    && self.cfg.commands_in_game =>
             {
                 match &c.name {
                     Some(n) => n.clone(),
@@ -7557,7 +7544,9 @@ impl Server {
             .clients
             .iter_mut()
             .filter(|(_, c)| {
-                c.stage == Stage::InGame && c.protocol >= 2225 && c.probe < bedrock::PROBES
+                c.stage == Stage::InGame
+                    && c.protocol >= crate::versions::MIN_PROTOCOL
+                    && c.probe < bedrock::PROBES
             })
             .filter(|(_, c)| tick >= c.probe_tick + 120)
             .map(|(a, c)| {
@@ -10763,7 +10752,6 @@ impl Server {
             self.bed_colors.remove(&p);
         }
         // Un coffre ou un four cassé rend ce qu'il contenait
-        let mut loot = loot;
         if let Some(kind) = unopened_loot {
             let seed = self.world.generator().seed;
             for (_, name, count) in crate::world::structures::loot(kind, seed, (x, y, z)) {
@@ -11132,7 +11120,7 @@ impl Server {
                         .clients
                         .values()
                         .find(|c| c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(p)))
-                        .map(|c| c.id as i64)
+                        .map(|c| c.id)
                         .unwrap_or(-1),
                     (None, id) if id > 0 => id,
                     _ => -1,
@@ -11484,7 +11472,7 @@ impl Server {
         let (windows, protocol) = match self.clients.get(addr) {
             // Objets : écriture relevée en 1.26.60 et plus seulement (avant, un objet vide et
             // l'identifiant du conteneur s'écrivent autrement : le jeu 1.26.40 quittait la partie)
-            Some(c) if c.protocol >= 2225 => {
+            Some(c) if c.protocol >= crate::versions::MIN_PROTOCOL => {
                 let of = |slots: &[inventory::ItemStack]| -> Vec<inventory::ItemStack> {
                     slots.to_vec()
                 };
@@ -11570,7 +11558,7 @@ impl Server {
             }
         }
         let id = match self.clients.get_mut(addr) {
-            Some(c) if c.protocol >= 2225 && c.inv.open_window == 0 => {
+            Some(c) if c.protocol >= crate::versions::MIN_PROTOCOL && c.inv.open_window == 0 => {
                 c.inv.open_window = 1;
                 c.id
             }
@@ -15084,7 +15072,7 @@ impl Server {
         let now = Instant::now();
         let mut frozen = Vec::new();
         for (addr, c) in self.clients.iter() {
-            if c.protocol < 2225
+            if c.protocol < crate::versions::MIN_PROTOCOL
                 || c.inputs == 0
                 || !(c.stage == Stage::Spawning || c.stage == Stage::InGame)
             {
@@ -15645,7 +15633,7 @@ impl Server {
                     && self
                         .clients
                         .get(&addr)
-                        .map(|c| c.inv_touched && c.protocol >= 2225)
+                        .map(|c| c.inv_touched && c.protocol >= crate::versions::MIN_PROTOCOL)
                         .unwrap_or(false);
                 let relayed = packet >= 0 && self.captured(&addr, packet as u32).is_some();
                 if relayed {
@@ -17138,7 +17126,7 @@ impl Server {
             if self.cfg.debug
                 && !self.experiment_locked
                 && fault.is_none()
-                && c.protocol >= 2225
+                && c.protocol >= crate::versions::MIN_PROTOCOL
                 && c.inputs > 0
                 && c.inputs < 400
                 && (c.stage == Stage::Spawning || c.stage == Stage::InGame)
@@ -17291,7 +17279,7 @@ impl Server {
                     .find(|(_, c)| c.stage == Stage::InGame && c.name.as_deref().map(|n| n.eq_ignore_ascii_case(args[0])).unwrap_or(false))
                     .map(|(a, c)| (*a, c.protocol));
                 match target {
-                    Some((addr, protocol)) if protocol >= 2225 => {
+                    Some((addr, protocol)) if protocol >= crate::versions::MIN_PROTOCOL => {
                         if self.add_item(&addr, id, count) {
                             info!("{} × {} donnés à {}", count, wanted, args[0]);
                         } else {
@@ -18074,8 +18062,6 @@ impl Server {
             }
         }
     }
-
-    /// Auto-test au démarrage : un ping envoyé au serveur depuis cette machine.
 
     /// Tient les statistiques de charge et avertit si le serveur ne suit plus.
     fn measure(&mut self, now: Instant, late: Duration) {

@@ -32,3 +32,25 @@ strip = "debuginfo"
 inherits = "release"
 lto = true
 codegen-units = 1
+
+# Avertissements de clippy que la CI ne bloque pas : des choix de style assumés dans ce code
+# (types imbriqués des files d'attente, fonctions de protocole à nombreux paramètres, appels
+# FFI de Lua, boucles sur des grilles de blocs, conditions écrites cas par cas). Les autres sont refusés par la CI.
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+missing_transmute_annotations = "allow"
+manual_c_str_literals = "allow"
+needless_range_loop = "allow"
+module_inception = "allow"
+large_enum_variant = "allow"
+if_same_then_else = "allow"
+manual_clamp = "allow"
+collapsible_if = "allow"
+collapsible_match = "allow"
+question_mark = "allow"
+while_let_loop = "allow"
+field_reassign_with_default = "allow"
+explicit_counter_loop = "allow"
+should_implement_trait = "allow"
+single_element_loop = "allow"
