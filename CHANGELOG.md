@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : une flèche tirée vers le haut montait la pointe en bas (et piquait la pointe en haut en retombant). Le tangage envoyé au jeu pour les projectiles (flèches, tridents, boules de neige…) suit maintenant la convention du jeu, négatif vers le haut, et la flèche est inclinée dès son apparition. Les fusées de feu d'artifice gardent leur orientation.
+
 ## [0.4.0] — 2026-12-12
 
 - **Corrigé** (proxy) : un joueur relié par le proxy dont le jeu ne suit plus (téléphone en wifi, par exemple) n'était jamais compté « en retard » : le serveur lui envoyait le terrain à pleine vitesse, et le reste (objets ramassés, créatures, PNJ) arrivait des secondes plus tard, derrière des mégaoctets de chunks. Il est maintenant traité comme un joueur en retard en direct (terrain en pause, positions espacées) et apparaît dans `/timings report`.

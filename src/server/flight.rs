@@ -184,6 +184,8 @@ impl Server {
         );
         // (la tête vers le haut, dans le sens du vol : sans tangage, le jeu la couche)
         let (yaw, pitch) = super::shots::heading(vel);
+        // (la fusée garde l'ancien tangage, positif vers le haut, qui la dresse bien)
+        let pitch = -pitch;
         self.send_near(
             at,
             bedrock::ID_MOVE_ACTOR_ABSOLUTE,
@@ -226,6 +228,7 @@ impl Server {
             self.rockets.iter().map(|r| (r.0, r.1, r.2)).collect();
         for (id, at, vel) in moves {
             let (yaw, pitch) = super::shots::heading(vel);
+            let pitch = -pitch;
             self.send_near(
                 at,
                 bedrock::ID_MOVE_ACTOR_ABSOLUTE,
