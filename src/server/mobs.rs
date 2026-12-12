@@ -13902,7 +13902,7 @@ impl Server {
         let Some(c) = self.clients.get(addr) else {
             return;
         };
-        let (id, sneaking, sprinting) = (c.id, c.sneaking, c.sprinting);
+        let (id, sneaking, sprinting, using) = (c.id, c.sneaking, c.sprinting, Self::using_flag(c));
         let riding = if seat.is_some() {
             bedrock::FLAG_RIDING
         } else {
@@ -13946,7 +13946,7 @@ impl Server {
         entries.extend(extra);
         let packet = bedrock::set_actor_data(id, &entries);
         self.send(addr, bedrock::ID_SET_ACTOR_DATA, &packet);
-        let others = Self::remote_flags(sneaking, sprinting) | riding;
+        let others = Self::remote_flags(sneaking, sprinting) | riding | using;
         entries[0] = (0, bedrock::Meta::Long(others));
         let packet = bedrock::set_actor_data(id, &entries);
         let viewers: Vec<SocketAddr> = self

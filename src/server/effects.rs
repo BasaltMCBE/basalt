@@ -336,7 +336,7 @@ impl Server {
         let Some(c) = self.clients.get(addr) else {
             return;
         };
-        let (id, sneaking, sprinting) = (c.id, c.sneaking, c.sprinting);
+        let (id, sneaking, sprinting, using) = (c.id, c.sneaking, c.sprinting, Self::using_flag(c));
         let extra = (on as i64)
             | if c.riding.is_some() {
                 bedrock::FLAG_RIDING
@@ -353,7 +353,7 @@ impl Server {
             id,
             &[(
                 0,
-                bedrock::Meta::Long(Self::remote_flags(sneaking, sprinting) | extra),
+                bedrock::Meta::Long(Self::remote_flags(sneaking, sprinting) | extra | using),
             )],
         );
         let viewers: Vec<SocketAddr> = self
