@@ -192,31 +192,23 @@ impl Server {
             .map(|(a, _)| *a)
             .collect();
         for addr in changed {
-            self.show_using(&addr);
+            self.show_using_to_viewers(&addr);
         }
     }
 
-    /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
-    pub(super) fn show_using(&mut self, addr: &SocketAddr) {
+    /// Envoie les indicateurs du joueur à ceux qui le voient, pas à lui : son jeu mène seul son
+    /// geste. Le drapeau 4 reçu du serveur prenait la main sur lui : un appui bref suffisait à
+    /// manger jusqu'au bout, et l'animation en première personne ne se jouait plus.
+    fn show_using_to_viewers(&mut self, addr: &SocketAddr) {
         let Some(c) = self.clients.get_mut(addr) else {
             return;
         };
         c.using_shown = Self::using_flag(c) & FLAG_USING != 0;
         let c = &*c;
         let id = c.id;
-        let extra = ((c.burn_until > 0) as i64)
-            | if c.riding.is_some() {
-                bedrock::FLAG_RIDING
-            } else {
-                0
-            };
-        let own = Self::own_flags(c) | extra;
-        let others = Self::remote_flags(c.sneaking, c.sprinting) | extra | Self::using_flag(c);
-        self.send(
-            addr,
-            bedrock::ID_SET_ACTOR_DATA,
-            &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]),
-        );
+        let others = Self::remote_flags(c.sneaking, c.sprinting)
+            | Self::extra_flags(c)
+            | Self::using_flag(c);
         let packet = bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(others))]);
         let viewers: Vec<SocketAddr> = self
             .clients
@@ -227,6 +219,31 @@ impl Server {
         for v in viewers {
             self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
         }
+    }
+
+    /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
+    pub(super) fn show_using(&mut self, addr: &SocketAddr) {
+        let Some(c) = self.clients.get(addr) else {
+            return;
+        };
+        let own = Self::own_flags(c) | Self::extra_flags(c);
+        let id = c.id;
+        self.send(
+            addr,
+            bedrock::ID_SET_ACTOR_DATA,
+            &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]),
+        );
+        self.show_using_to_viewers(addr);
+    }
+
+    /// En feu (0), en selle : ce que les indicateurs du joueur portent en plus de sa posture.
+    fn extra_flags(c: &Client) -> i64 {
+        ((c.burn_until > 0) as i64)
+            | if c.riding.is_some() {
+                bedrock::FLAG_RIDING
+            } else {
+                0
+            }
     }
 
     /// Le bloc peut-il être remplacé par un bloc qu'on pose, comme dans le jeu ? L'air, les

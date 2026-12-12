@@ -11879,6 +11879,17 @@ server.registerEvents(Geste)
     // Steve mord dans son pain (clic dans le vide), puis relâche
     steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
     assert!(sees_using(&mut alex, true), "Alex ne voit pas Steve manger");
+    // Steve, lui, ne reçoit pas le drapeau : son jeu mène seul son geste (reçu du serveur, il
+    // prenait la main : un appui bref mangeait jusqu'au bout, sans animation en 1re personne)
+    let until = std::time::Instant::now() + Duration::from_millis(500);
+    while std::time::Instant::now() < until {
+        if let Some((39, body)) = steve.poll_game(Duration::from_millis(100)) {
+            assert!(
+                !flags(&body).is_some_and(|f| f & (1 << 4) != 0),
+                "le serveur impose son geste à Steve"
+            );
+        }
+    }
     steve.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
     assert!(
         sees_using(&mut alex, false),

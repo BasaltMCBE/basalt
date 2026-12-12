@@ -9,6 +9,10 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : manger, boire, bander l'arc demandent de nouveau de garder le bouton enfoncé, et
+  l'animation en première personne revient. Depuis 0.4.1, le serveur renvoyait au joueur
+  lui-même le signal « se sert d'un objet », qui prenait la main sur son jeu ; il ne part plus
+  qu'aux autres joueurs.
 - **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
 
 ## [0.4.2] — 2026-12-12
