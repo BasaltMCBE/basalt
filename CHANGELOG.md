@@ -11,6 +11,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 - **Corrigé** : les cœurs d'absorption ne marchaient pas (pomme dorée, pomme dorée enchantée, totem, `/effect`, plugins) : l'effet s'affichait mais ne donnait aucun point. Il donne maintenant 4 points (deux cœurs jaunes) par niveau, que le jeu affiche (attribut `minecraft:absorption`), que les coups usent avant la vie, et qui disparaissent à la fin de l'effet ou au lait. Ils sont gardés à la déconnexion (`AbsorptionAmount`). **Ajouté** (plugins) : `joueur:getAbsorption()`.
 
+- **Corrigé** : une potion jetable ou persistante lancée (par un joueur ou une sorcière) n'avait pas la couleur de sa potion en vol : la fiole porte maintenant sa variante (donnée 36) et, persistante, l'indicateur LINGER.
 - **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
 
 ## [0.4.2] — 2026-12-12
