@@ -12129,3 +12129,56 @@ server.registerEvents(Repas)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Les créatures des plugins figurent dans la liste des entités (AvailableActorIdentifiers)
+/// pour toutes les versions du jeu, y compris une version sans relevé du serveur officiel
+/// (1.26.70 quand seul 2225 a été relevé) : sans elles, le jeu ne les dessine pas.
+#[test]
+fn plugin_creatures_are_announced_to_every_game_version() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-annonce-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Annonce",
+        r#"
+server.entities.create("essai:annoncee", { looks = "minecraft:pig", ownModel = true, health = 10 })
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    for proto in [2225i32, 2259] {
+        let mut v = Client::new(addr);
+        v.handshake();
+        v.game(0xc1, &proto.to_be_bytes(), None);
+        v.recv_game(false);
+        v.login(proto, &format!("Annonce{}", proto), false);
+        assert_eq!(v.recv_game(true).0, 2);
+        assert_eq!(v.recv_game(true).0, 6);
+        v.game(8, &[3, 0, 0], Some(0xff));
+        assert_eq!(v.recv_game(true).0, 7);
+        v.game(8, &[4, 0, 0], Some(0xff));
+        let mut found = None;
+        for _ in 0..200 {
+            let (id, body) = v.recv_game(true);
+            if id == 119 {
+                found = Some(body);
+                break;
+            }
+        }
+        let body = found.unwrap_or_else(|| panic!("liste des entités jamais reçue ({})", proto));
+        let has = |s: &[u8]| body.windows(s.len()).any(|w| w == s);
+        assert!(
+            has(b"essai:annoncee"),
+            "créature du plugin absente pour le protocole {}",
+            proto
+        );
+        assert!(
+            has(b"minecraft:pig"),
+            "créatures du jeu absentes pour le protocole {}",
+            proto
+        );
+    }
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+}
