@@ -12520,3 +12520,83 @@ server.registerEvents(E)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un formulaire envoyé à un joueur qui n'est pas dans le monde principal lui parvient (le
+/// serveur le cherche dans son monde, pas seulement dans le monde principal).
+#[test]
+fn a_form_reaches_a_player_in_another_world() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-form-monde-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "formmonde",
+        r#"
+server.command("creer", "crée le lobby", function(args, joueur)
+  server.worlds.load("lobby", "flat", "7")
+end)
+server.command("aller", "change de monde", function(args, joueur)
+  if joueur then joueur:setWorld(args[1]) end
+end)
+server.command("menu", "ouvre un menu", function(args, joueur)
+  local f = server.form("Menu du monde", "texte")
+  f:button("Bouton")
+  f:send(joueur)
+end)
+"#,
+    )
+    .unwrap();
+    // Un autre plugin pose un bloc dans le monde principal à chaque tick : le serveur y entre
+    // pour ses actions, et c'est le monde où il se trouve quand arrive le formulaire
+    write_plugin(
+        &dir,
+        "zbatisseur",
+        r#"
+server.getScheduler():scheduleRepeatingTask(function()
+  server.getWorld():setBlock(40, -60, 40, "minecraft:stone")
+end, 1)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_form = |c: &mut Client| -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 100 && String::from_utf8_lossy(&body).contains("Menu du monde") {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(600));
+    steve.drain_games(Duration::from_millis(300));
+    command(&mut steve, "/menu");
+    assert!(
+        expect_form(&mut steve),
+        "formulaire reçu dans le monde principal"
+    );
+    command(&mut steve, "/creer");
+    std::thread::sleep(Duration::from_millis(400));
+    command(&mut steve, "/aller lobby");
+    std::thread::sleep(Duration::from_millis(700));
+    steve.drain_games(Duration::from_millis(300));
+    command(&mut steve, "/menu");
+    assert!(
+        expect_form(&mut steve),
+        "formulaire reçu dans l'autre monde"
+    );
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
