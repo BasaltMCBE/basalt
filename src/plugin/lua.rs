@@ -475,6 +475,9 @@ pub struct PlayerSnap {
     pub immobile: bool,
     /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
     pub score_tag: String,
+    /// Temps d'aller-retour entre le serveur et son jeu, en millisecondes (`joueur:getPing`) ;
+    /// None tant qu'aucune mesure n'est revenue
+    pub ping: Option<u32>,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
@@ -1816,6 +1819,13 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "hidden" => text(&p.hidden.join("\n")),
+        "ping" => match p.ping {
+            Some(ms) => {
+                (c.api.pushinteger)(l, ms as i64);
+                1
+            }
+            None => 0,
+        },
         "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
             let v = match key.as_str() {
                 "riding" => p.riding,

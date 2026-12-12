@@ -825,6 +825,13 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Ping du joueur en millisecondes : aller-retour entre le serveur et son jeu (par le proxy
+-- s'il y en a un), lissé, mesuré toutes les 2 secondes. nil tant que la première mesure
+-- n'est pas revenue.
+function Player:getPing()
+  local ms = pget(self.name, "ping")
+  return ms
+end
 -- Skin annoncé par le jeu du joueur à sa connexion (pas celui qu'un plugin lui a donné) :
 -- { id, width, height, data = points de l'image, 4 octets RGBA par point, ligne par ligne,
 -- persona = skin de personnage créé dans le jeu }. nil s'il n'en a pas annoncé.

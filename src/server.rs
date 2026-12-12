@@ -29,6 +29,7 @@ mod growth;
 mod handwork;
 mod holding;
 mod inventories;
+mod latency;
 mod lodestone;
 mod login;
 mod map;
@@ -796,6 +797,12 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Ping mesuré (`latency.rs`) : sonde en attente (numéro, heure d'envoi), numéro de la
+    /// suivante, tick où l'envoyer, et ping lissé en millisecondes (None : pas encore mesuré)
+    ping_probe: Option<(i64, Instant)>,
+    ping_seq: i64,
+    ping_next: u64,
+    ping_ms: Option<u32>,
     /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
     score_tag: String,
     /// Propriétés de joueur posées par les plugins (`joueur:setProperty`) : (numéro, valeur)

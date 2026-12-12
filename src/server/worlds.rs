@@ -844,6 +844,7 @@ impl Server {
             }
         }
         self.portals_tick();
+        self.latency_tick();
         self.pack_upload_tick();
         self.using_tick();
         self.holding_tick();

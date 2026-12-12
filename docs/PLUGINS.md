@@ -551,6 +551,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
 | Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
+| Connexion | `joueur:getPing()` | ping du joueur en millisecondes (aller-retour entre le serveur et son jeu, lissé, mesuré toutes les 2 secondes) ; `nil` tant que la première mesure n'est pas revenue. Derrière `basalt proxy`, c'est le ping jusqu'au jeu du joueur, pas celui de la liaison avec le proxy |
 | Skin | `joueur:getSkin()` | skin annoncé par son jeu à la connexion : `{ id, width, height, data, persona }`, où `data` est l'image brute (4 octets RGBA par point, ligne par ligne, `width × height × 4` octets) ; `nil` s'il n'en a pas annoncé. Un skin donné par un plugin (`setSkin`) n'y change rien |
 
 Les noms de particules et de sons sont ceux des packs de ressources du jeu
