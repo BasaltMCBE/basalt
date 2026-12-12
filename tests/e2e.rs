@@ -11865,3 +11865,69 @@ server.registerEvents(Geste)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Apparition des animaux coupée, deux mondes ouverts : le marchand ambulant déjà là repart
+/// quand même. Sa visite était tenue pour tout le serveur et pas pour chaque monde : l'autre
+/// monde l'effaçait à chaque passage, et le marchand restait pour toujours.
+#[test]
+fn wandering_trader_leaves_with_several_worlds() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-marchand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "mondes",
+        r#"
+server.command("creer", "crée un second monde", function(args, joueur)
+  server.worlds.load("autre", "flat", "7")
+  if joueur then joueur:sendMessage("monde-ouvert") end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    command(&mut steve, "/creer");
+    let started = std::time::Instant::now();
+    let mut opened = false;
+    while !opened && started.elapsed() < Duration::from_secs(10) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(300)) {
+            opened = String::from_utf8_lossy(&body).contains("monde-ouvert");
+        }
+    }
+    assert!(opened, "le second monde s'ouvre");
+    command(&mut steve, "/summon wandering_trader ~3 ~ ~3");
+    // (identifiant unique du marchand : le premier varint de AddActor, celui de RemoveActor)
+    let mut trader: Option<Vec<u8>> = None;
+    let started = std::time::Instant::now();
+    while trader.is_none() && started.elapsed() < Duration::from_secs(10) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(300)) {
+            if body.windows(26).any(|w| w == b"minecraft:wandering_trader") {
+                let end = body.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+                trader = Some(body[..end].to_vec());
+            }
+        }
+    }
+    let trader = trader.expect("le marchand invoqué apparaît");
+    // Animaux coupés (témoin absent) : il repart au plus tard deux passages plus tard (200 ticks)
+    let mut gone = false;
+    let started = std::time::Instant::now();
+    while !gone && started.elapsed() < Duration::from_secs(40) {
+        if let Some((14, body)) = steve.poll_game(Duration::from_millis(300)) {
+            gone = body == trader;
+        }
+    }
+    assert!(gone, "le marchand repart, même avec deux mondes ouverts");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
