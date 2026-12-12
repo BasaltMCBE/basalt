@@ -11486,8 +11486,13 @@ impl Server {
         let index = usize::try_from(recipe - TRADE_NET_BASE as i64).ok()?;
         let offers = self.villager_offers(mob, addr);
         let (o, xp) = offers.get(index)?;
-        // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus
-        let tier = self.mobs.get(&mob).map(|m| trade_tier(m.trade_xp))?;
+        // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus (et plus d'échange
+        // avec un villageois mort pendant que l'écran restait ouvert chez un jeu en retard)
+        let tier = self
+            .mobs
+            .get(&mob)
+            .filter(|m| m.dead.is_none())
+            .map(|m| trade_tier(m.trade_xp))?;
         if o.uses + times > o.max_uses || o.tier > tier {
             return None;
         }

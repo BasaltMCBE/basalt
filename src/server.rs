@@ -2770,6 +2770,228 @@ mod tests {
         );
     }
 
+    /// Ce qu'une fabrication, un atelier ou un échange fait perdre à ses cases doit être
+    /// consommé : un ingrédient « pris » vers le sac (ou jeté, ou échangé) au lieu d'être
+    /// consommé passait la vérification case par case, et le joueur gardait l'ingrédient en
+    /// plus du résultat. Refusé ; la même demande honnête (consommation) passe.
+    #[test]
+    fn ingredients_moved_out_instead_of_consumed_are_refused() {
+        use bedrock::{SlotRef, StackAction, StackRequest};
+        let at = |container: u8, slot: u8| SlotRef {
+            container,
+            slot,
+            net_id: 0,
+            dynamic: None,
+        };
+        let request = |actions: Vec<StackAction>| StackRequest {
+            id: -1,
+            actions,
+            created: None,
+            created_count: 4,
+            created_meta: 0,
+            texts: Vec::new(),
+            created_ench: 0,
+        };
+        let craft = StackAction::CraftRecipe {
+            recipe: 1_000_000,
+            times: 1,
+        };
+        let take = |from: SlotRef, to: SlotRef| StackAction::Take { count: 1, from, to };
+        let consume = |from: SlotRef| StackAction::Destroy { count: 1, from };
+        let result = |to: SlotRef| StackAction::Take {
+            count: 4,
+            from: at(60, 50),
+            to,
+        };
+        let bags = HashMap::new();
+
+        // Établi : deux planches (500) donnent quatre bâtons (600)
+        let planks = || {
+            let mut inv = PlayerWindows::new();
+            inv.craft.slots[28] = inventory::ItemStack::new(500, 1, 3);
+            inv.craft.slots[30] = inventory::ItemStack::new(500, 1, 4);
+            inv
+        };
+        let recipe = crate::data::Craft {
+            times: 1,
+            consumed: vec![(28, 1), (30, 1)],
+            result: None,
+        };
+        let cheats = [
+            // les planches vont au sac, les bâtons au curseur
+            vec![
+                craft,
+                take(at(13, 28), at(12, 6)),
+                take(at(13, 30), at(12, 7)),
+                result(at(59, 0)),
+            ],
+            // une consommée, l'autre jetée
+            vec![
+                craft,
+                consume(at(13, 28)),
+                StackAction::Drop {
+                    count: 1,
+                    from: at(13, 30),
+                },
+                result(at(59, 0)),
+            ],
+            // une consommée, l'autre échangée contre la case vide du sac
+            vec![
+                craft,
+                consume(at(13, 28)),
+                StackAction::Swap {
+                    a: at(13, 30),
+                    b: at(12, 8),
+                },
+                result(at(59, 0)),
+            ],
+        ];
+        for cheat in cheats {
+            let mut inv = planks();
+            let mut dropped = Vec::new();
+            assert!(
+                Server::run_stack_request(
+                    &mut inv,
+                    &request(cheat.clone()),
+                    Some(600),
+                    Some(&recipe),
+                    None,
+                    None,
+                    &mut dropped,
+                    &bags
+                )
+                .is_none(),
+                "{:?}",
+                cheat
+            );
+            assert_eq!(
+                (inv.craft.slots[28].count, inv.craft.slots[30].count),
+                (1, 1)
+            );
+            assert!(inv.main.slots.iter().all(|s| s.is_empty()) && dropped.is_empty());
+        }
+        let mut inv = planks();
+        let mut dropped = Vec::new();
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(vec![
+                craft,
+                consume(at(13, 28)),
+                consume(at(13, 30)),
+                result(at(59, 0)),
+            ]),
+            Some(600),
+            Some(&recipe),
+            None,
+            None,
+            &mut dropped,
+            &bags
+        )
+        .is_some());
+        assert_eq!(
+            (inv.cursor.slots[0].id, inv.cursor.slots[0].count),
+            (600, 4)
+        );
+        assert!(inv.main.slots.iter().all(|s| s.is_empty()));
+
+        // Tailleur de pierre : la pierre sortie de sa case, le résultat posé à sa place
+        let stone = || {
+            let mut inv = PlayerWindows::new();
+            inv.craft.slots[3] = inventory::ItemStack::new(500, 1, 5);
+            inv
+        };
+        let cut = stations::StationCraft {
+            result: inventory::ItemStack::new(600, 2, 0),
+            consumed: vec![(3, 1, 1)],
+            levels: 0,
+            enchanted: false,
+            xp: 0,
+            map_job: None,
+        };
+        let mut inv = stone();
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(vec![
+                craft,
+                take(at(53, 3), at(12, 0)),
+                StackAction::Place {
+                    count: 2,
+                    from: at(60, 50),
+                    to: at(53, 3),
+                },
+            ]),
+            None,
+            None,
+            None,
+            Some(&cut),
+            &mut dropped,
+            &bags
+        )
+        .is_none());
+        assert_eq!(inv.craft.slots[3].id, 500);
+        assert!(inv.main.slots[0].is_empty());
+        let mut inv = stone();
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(vec![
+                craft,
+                consume(at(53, 3)),
+                StackAction::Take {
+                    count: 2,
+                    from: at(60, 50),
+                    to: at(12, 0),
+                },
+            ]),
+            None,
+            None,
+            None,
+            Some(&cut),
+            &mut dropped,
+            &bags
+        )
+        .is_some());
+        assert_eq!((inv.main.slots[0].id, inv.main.slots[0].count), (600, 2));
+        assert!(inv.craft.slots[3].is_empty());
+
+        // Villageois : les émeraudes reprises de sa case au lieu d'être payées
+        let deal = mobs::TradeDeal {
+            mob: 7,
+            index: 0,
+            times: 1,
+            xp: 2,
+            a: (500, 3),
+            b: None,
+            sell: (600, 1),
+        };
+        let mut inv = PlayerWindows::new();
+        inv.craft.slots[4] = inventory::ItemStack::new(500, 3, 6);
+        assert!(Server::run_stack_request(
+            &mut inv,
+            &request(vec![
+                craft,
+                StackAction::Take {
+                    count: 3,
+                    from: at(47, 4),
+                    to: at(12, 0),
+                },
+                StackAction::Take {
+                    count: 1,
+                    from: at(60, 50),
+                    to: at(59, 0),
+                },
+            ]),
+            Some(600),
+            None,
+            Some(&deal),
+            None,
+            &mut dropped,
+            &bags
+        )
+        .is_none());
+        assert_eq!(inv.craft.slots[4].count, 3);
+        assert!(inv.cursor.slots[0].is_empty());
+    }
+
     /// Ateliers : le résultat calculé par le serveur n'est donné que si les cases de l'atelier
     /// perdent ce qu'il consomme.
     /// L'objet qu'un plugin donne, avec ou sans nom et description.

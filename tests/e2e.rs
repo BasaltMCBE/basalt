@@ -11640,3 +11640,90 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Mort avec des objets à la souris et dans la grille de fabrication : ils tombent avec le
+/// reste. Avant, ils restaient dans la grille et revenaient au sac à la fermeture suivante :
+/// un joueur gardait ainsi ses objets malgré la mort. Un jeu en retard qui envoie encore des
+/// demandes d'inventaire pendant l'écran de mort est refusé.
+#[test]
+fn a_dying_player_drops_what_his_cursor_and_grid_held() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-mort-grille-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    command(&mut steve, "/gamemode survival");
+    steve.wait_for(62);
+    command(&mut steve, "/give Steve stone 5");
+    std::thread::sleep(Duration::from_millis(300));
+
+    let slot = |container: u8, slot: u8| vec![container, 0, slot, 0, 0, 0, 0];
+    let request = |id: u8, actions: Vec<Vec<u8>>| {
+        let mut r = vec![1, id * 2, actions.len() as u8];
+        for (i, a) in actions.into_iter().enumerate() {
+            r.push(i as u8);
+            r.extend(a);
+        }
+        r.extend_from_slice(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]); // textes, origine
+        r
+    };
+    let take = |count: u8, from: Vec<u8>, to: Vec<u8>| {
+        let mut a = vec![0, count];
+        a.extend(from);
+        a.extend(to);
+        a
+    };
+    let status = |steve: &mut Client| steve.wait_for(148)[1];
+
+    // Deux pierres dans la grille 2×2, une à la souris
+    steve.game(
+        147,
+        &request(
+            1,
+            vec![
+                take(2, slot(12, 0), slot(13, 28)),
+                take(1, slot(12, 0), slot(59, 0)),
+            ],
+        ),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 0, "pierres posées");
+
+    // Mort : écran de réapparition
+    command(&mut steve, "/kill");
+    let searching = steve.wait_for(45);
+    // (jeu en retard : il reprend les pierres de la grille pendant l'écran de mort)
+    steve.game(
+        147,
+        &request(2, vec![take(2, slot(13, 28), slot(12, 3))]),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 1, "demande d'un mort refusée");
+
+    // Réapparu : la grille est vide, ses pierres sont tombées avec le reste
+    let mut ready = searching.clone();
+    ready[12] = 2;
+    steve.game(45, &ready, Some(0xff));
+    steve.wait_for(45);
+    std::thread::sleep(Duration::from_millis(300));
+    steve.game(
+        147,
+        &request(3, vec![take(2, slot(13, 28), slot(12, 3))]),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 1, "grille vidée à la mort");
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
