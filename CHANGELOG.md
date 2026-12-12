@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : une potion jetable ou persistante lancée (par un joueur ou une sorcière) n'avait pas la couleur de sa potion en vol : la fiole porte maintenant sa variante (donnée 36) et, persistante, l'indicateur LINGER.
 - **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
 
 ## [0.4.2] — 2026-12-12
