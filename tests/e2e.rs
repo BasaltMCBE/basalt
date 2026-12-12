@@ -11018,21 +11018,20 @@ server.registerEvents(Feu)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
-/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
-/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
-/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
-#[test]
-fn a_fishing_hook_stops_on_the_ground() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
+/// Lance le bouchon d'une canne à pêche (plugin `extra` en plus) et rend la hauteur où il
+/// s'arrête, après avoir vérifié qu'il n'a ni disparu, ni été téléporté, ni bougé ensuite.
+fn cast_fishing_hook(name: &str, extra: &str) -> f32 {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Peche = {}
 function Peche:onPlayerJoin(event) event:getPlayer():give("minecraft:fishing_rod", 1) end
 server.registerEvents(Peche)
-"#;
-    write_plugin(&dir, "peche", plugin).unwrap();
+"#
+    .to_string()
+        + extra;
+    write_plugin(&dir, "peche", &plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -11089,16 +11088,61 @@ server.registerEvents(Peche)
     let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
     assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
     assert!(!teleported, "le bouchon a été téléporté");
-    assert_eq!(
-        stopped.fract(),
-        0.0,
-        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
-    );
     assert_eq!(moves_after, 0, "le bouchon arrêté a encore été déplacé");
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    stopped
+}
+
+/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
+/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
+/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
+#[test]
+fn a_fishing_hook_stops_on_the_ground() {
+    let stopped = cast_fishing_hook("hamecon", "");
+    assert_eq!(
+        stopped.fract(),
+        0.0,
+        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
+    );
+}
+
+/// Sur un plancher de dalles du bas, le bouchon se pose sur les dalles (à mi-hauteur du
+/// bloc), au lieu d'y entrer jusqu'au bloc d'en dessous, où on le voyait sous le plancher.
+#[test]
+fn a_fishing_hook_rests_on_slabs() {
+    let floor = r#"
+local Plancher = {}
+function Plancher:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  local world, cells = server.getWorld(), {}
+  local slab, air = server.blockState("minecraft:oak_slab"), server.blockState("minecraft:air")
+  for dx = -24, 24 do
+    for dz = -24, 24 do
+      if dx * dx + dz * dz > 4 then
+        for dy = 0, 6 do
+          cells[#cells + 1] = x + dx
+          cells[#cells + 1] = y + dy
+          cells[#cells + 1] = z + dz
+          cells[#cells + 1] = dy == 0 and slab or air
+        end
+      end
+    end
+  end
+  world:setBlocks(cells)
+end
+server.registerEvents(Plancher)
+"#;
+    let stopped = cast_fishing_hook("hamecon-dalles", floor);
+    assert_eq!(
+        stopped.rem_euclid(1.0),
+        0.5,
+        "le bouchon n'est pas posé sur la dalle (y = {stopped})"
+    );
 }
 
 /// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
@@ -11724,6 +11768,99 @@ fn a_dying_player_drops_what_his_cursor_and_grid_held() {
     assert_eq!(status(&mut steve), 1, "grille vidée à la mort");
 
     drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un joueur qui mange ou bande son arc : ceux qui le voient reçoivent son drapeau « se sert
+/// d'un objet » (4) au début du geste, puis sa fin au relâchement. Sans lui, personne ne
+/// voyait un autre joueur manger, boire ou bander son arc.
+#[test]
+fn others_see_a_player_eat_and_draw_a_bow() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Geste = {}
+function Geste:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:give("minecraft:bread", 1)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
+server.registerEvents(Geste)
+"#;
+    write_plugin(&dir, "geste", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    // (chacun voit l'autre, l'objet est en main)
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    fn uvar(b: &[u8], at: &mut usize) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..70).step_by(7) {
+            let x = *b.get(*at)?;
+            *at += 1;
+            v |= ((x & 0x7f) as u64) << shift;
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    // Indicateurs (donnée 0) d'un SetActorData, s'il en porte
+    fn flags(body: &[u8]) -> Option<i64> {
+        let mut at = 0;
+        uvar(body, &mut at)?;
+        if uvar(body, &mut at)? == 0 || uvar(body, &mut at)? != 0 || uvar(body, &mut at)? != 7 {
+            return None;
+        }
+        at += 1;
+        let z = uvar(body, &mut at)?;
+        Some((z >> 1) as i64 ^ -((z & 1) as i64))
+    }
+    // Le flag « se sert d'un objet » arrive (ou repart) chez celui qui regarde
+    fn sees_using(c: &mut Client, on: bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if let Some((39, body)) = c.poll_game(Duration::from_millis(200)) {
+                if flags(&body).is_some_and(|f| (f & (1 << 4) != 0) == on) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    // Steve mord dans son pain (clic dans le vide), puis relâche
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(sees_using(&mut alex, true), "Alex ne voit pas Steve manger");
+    steve.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut alex, false),
+        "Steve mange toujours chez Alex"
+    );
+    // Alex bande son arc (créatif : sans flèche), puis relâche
+    alex.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, true),
+        "Steve ne voit pas Alex bander son arc"
+    );
+    alex.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, false),
+        "l'arc d'Alex reste bandé chez Steve"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
