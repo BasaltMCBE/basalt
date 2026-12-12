@@ -527,7 +527,7 @@ mod voxel_shape_tests {
     fn the_game_shapes_are_sent_whole_to_1_26_70() {
         let d = super::voxel_shapes(2259);
         let mut i = 0;
-        let mut var = |d: &[u8], i: &mut usize| {
+        let var = |d: &[u8], i: &mut usize| {
             let (mut r, mut s) = (0usize, 0);
             loop {
                 let b = d[*i];
