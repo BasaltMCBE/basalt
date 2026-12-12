@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (créatures) : sur un serveur sans paquets relevés pour la version du joueur (Minecraft 1.26.70 sans `data/2259/packets/`, par exemple), les créatures des plugins dont un pack définit l'apparence (`ownModel`) ne s'affichaient pas : la liste des entités envoyée au jeu ne les portait pas. Elle les porte maintenant dans tous les cas.
+
 ## [0.4.2] — 2026-12-12
 
 - **Corrigé** (joueurs, 1.26.70) : avec Minecraft 1.26.70, on ne voyait plus le skin des autres joueurs, et les PNJ à skin n'apparaissaient plus du tout. La liste des joueurs (qui porte les skins) n'était envoyée qu'aux jeux 1.26.60 ; son format n'a pas changé en 1.26.70, elle y est maintenant envoyée aussi.

@@ -1088,6 +1088,14 @@ impl Server {
                 .and_then(|d| d.entity_identifiers.clone()),
             self.items_level,
         ) {
+            // (sans relevé pour la version du joueur, la liste tirée des données du jeu reçoit
+            // elle aussi les créatures des plugins : sans elles, le jeu n'affiche pas celles dont
+            // un pack définit l'apparence, comme les jeux 1.26.70 sans `data/2259/packets/`)
+            let ids = if own.is_empty() {
+                ids
+            } else {
+                bedrock::actor_identifiers_append(&ids, &own).unwrap_or(ids)
+            };
             list.push((bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS, Some(ids)));
         }
         // Propriété « état » du tatou : sans elle, le jeu le dessine toujours enroulé

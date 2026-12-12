@@ -12050,3 +12050,50 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Jeu sans paquets relevés pour sa version (1.26.70 sans `data/2259/packets/`) : la liste des
+/// entités tirée des données du jeu porte aussi les créatures des plugins. Sans elles, le jeu
+/// n'affichait pas celles dont un pack définit l'apparence (mascottes, titres en 3D).
+#[test]
+fn pack_creatures_are_listed_without_captured_packets() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-entites2259-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "mascotte",
+        r#"
+server.entities.create("e2e:mascotte", { looks = "minecraft:iron_golem", ownModel = true, width = 0.9, height = 2 })
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::new(addr);
+    c.handshake();
+    c.game(0xc1, &2259i32.to_be_bytes(), None);
+    assert_eq!(c.recv_game(false).0, 0x8f);
+    c.login(2259, "Steve", false);
+    c.wait_for(6);
+    c.game(8, &[3, 0, 0], Some(0xff));
+    c.wait_for(7);
+    c.game(8, &[4, 0, 0], Some(0xff));
+    let mut listed = None;
+    for _ in 0..2000 {
+        let (id, body) = c.recv_game(true);
+        if id == 119 {
+            listed = Some(body);
+            break;
+        }
+    }
+    let body = listed.expect("liste des entités jamais reçue");
+    let has = |text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    assert!(has(b"minecraft:cow"), "la liste du jeu manque");
+    assert!(
+        has(b"e2e:mascotte"),
+        "la créature du plugin manque à la liste des entités"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
