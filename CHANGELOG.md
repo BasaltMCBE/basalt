@@ -9,6 +9,12 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+### Corrigé
+
+- Les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète
+  et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du
+  geste, et retiré à sa fin.
+
 ## [0.4.0] — 2026-12-12
 
 - **Corrigé** (proxy) : un joueur relié par le proxy dont le jeu ne suit plus (téléphone en wifi, par exemple) n'était jamais compté « en retard » : le serveur lui envoyait le terrain à pleine vitesse, et le reste (objets ramassés, créatures, PNJ) arrivait des secondes plus tard, derrière des mégaoctets de chunks. Il est maintenant traité comme un joueur en retard en direct (terrain en pause, positions espacées) et apparaît dans `/timings report`.

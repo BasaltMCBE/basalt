@@ -11728,3 +11728,96 @@ fn a_dying_player_drops_what_his_cursor_and_grid_held() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un joueur qui mange ou bande son arc : ceux qui le voient reçoivent son drapeau « se sert
+/// d'un objet » (4) au début du geste, puis sa fin au relâchement. Sans lui, personne ne
+/// voyait un autre joueur manger, boire ou bander son arc.
+#[test]
+fn others_see_a_player_eat_and_draw_a_bow() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Geste = {}
+function Geste:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:give("minecraft:bread", 1)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
+server.registerEvents(Geste)
+"#;
+    write_plugin(&dir, "geste", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    // (chacun voit l'autre, l'objet est en main)
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    fn uvar(b: &[u8], at: &mut usize) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..70).step_by(7) {
+            let x = *b.get(*at)?;
+            *at += 1;
+            v |= ((x & 0x7f) as u64) << shift;
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    // Indicateurs (donnée 0) d'un SetActorData, s'il en porte
+    fn flags(body: &[u8]) -> Option<i64> {
+        let mut at = 0;
+        uvar(body, &mut at)?;
+        if uvar(body, &mut at)? == 0 || uvar(body, &mut at)? != 0 || uvar(body, &mut at)? != 7 {
+            return None;
+        }
+        at += 1;
+        let z = uvar(body, &mut at)?;
+        Some((z >> 1) as i64 ^ -((z & 1) as i64))
+    }
+    // Le flag « se sert d'un objet » arrive (ou repart) chez celui qui regarde
+    fn sees_using(c: &mut Client, on: bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if let Some((39, body)) = c.poll_game(Duration::from_millis(200)) {
+                if flags(&body).is_some_and(|f| (f & (1 << 4) != 0) == on) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    // Steve mord dans son pain (clic dans le vide), puis relâche
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(sees_using(&mut alex, true), "Alex ne voit pas Steve manger");
+    steve.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut alex, false),
+        "Steve mange toujours chez Alex"
+    );
+    // Alex bande son arc (créatif : sans flèche), puis relâche
+    alex.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, true),
+        "Steve ne voit pas Alex bander son arc"
+    );
+    alex.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, false),
+        "l'arc d'Alex reste bandé chez Steve"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
