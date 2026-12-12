@@ -450,16 +450,19 @@ impl CustomBlock {
                     ])
                 },
             ),
+            // Les deux réglages de lumière partent en entiers (Int), comme le jeu les attend
+            // aujourd'hui : écrite en octet, la lumière d'un bloc créé était ignorée en jeu
+            // (aucun bloc lumineux n'éclairait).
             (
                 "minecraft:light_dampening",
                 Tag::compound(vec![(
                     "lightLevel",
-                    Tag::Byte(if self.transparent { 0 } else { 15 }),
+                    Tag::Int(if self.transparent { 0 } else { 15 }),
                 )]),
             ),
             (
                 "minecraft:light_emission",
-                Tag::compound(vec![("emission", Tag::Byte(self.light as i8))]),
+                Tag::compound(vec![("emission", Tag::Int(self.light as i32))]),
             ),
             (
                 "minecraft:material_instances",
@@ -839,7 +842,13 @@ mod tests {
             components
                 .get("minecraft:light_emission")
                 .and_then(|l| l.get("emission")),
-            Some(&Tag::Byte(7))
+            Some(&Tag::Int(7))
+        );
+        assert_eq!(
+            components
+                .get("minecraft:light_dampening")
+                .and_then(|l| l.get("lightLevel")),
+            Some(&Tag::Int(15))
         );
         assert_eq!(
             tag.get("vanilla_block_data")
