@@ -10,7 +10,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 ## [Non publié]
 
 - **Ajouté** (plugins) : `joueur:getPing()`, le ping du joueur en millisecondes. Le serveur envoie toutes les 2 secondes au jeu une sonde (`NetworkStackLatency`) qui demande une réponse et mesure l'aller-retour, lissé sur les dernières mesures. Derrière `basalt proxy`, la sonde traverse le proxy : c'est le ping jusqu'au jeu du joueur, pas celui de la liaison entre le proxy et le serveur. `nil` tant que la première réponse n'est pas revenue.
-- **Corrigé** : les cœurs d'absorption ne marchaient pas (pomme dorée, pomme dorée enchantée, totem, `/effect`, plugins) : l'effet s'affichait mais ne donnait aucun point. Il donne maintenant 4 points (deux cœurs jaunes) par niveau, que le jeu affiche (attribut `minecraft:absorption`), que les coups usent avant la vie, et qui disparaissent à la fin de l'effet ou au lait. Ils sont gardés à la déconnexion (`AbsorptionAmount`). **Ajouté** (plugins) : `joueur:getAbsorption()`.
+
 ## [0.4.3] — 2026-12-12
 
 - **Corrigé** (joueurs) : depuis la 0.4.1, un joueur ne voyait plus son propre geste à la première personne (bras qui porte l'aliment à la bouche, boisson, arc qui se bande) : le serveur lui renvoyait ses indicateurs au début du geste, ce qui coupait l'animation de son jeu. Le geste n'est plus envoyé qu'à ceux qui le voient.
