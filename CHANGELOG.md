@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs, 1.26.70) : avec Minecraft 1.26.70, on ne voyait plus le skin des autres joueurs, et les PNJ à skin n'apparaissaient plus du tout. La liste des joueurs (qui porte les skins) n'était envoyée qu'aux jeux 1.26.60 ; son format n'a pas changé en 1.26.70, elle y est maintenant envoyée aussi.
 - **Corrigé** (créatures) : le marchand ambulant ne repartait jamais quand plusieurs mondes étaient ouverts (lobby, arènes, Nether) : sa visite était tenue pour tout le serveur, et un autre monde l'effaçait à chaque passage. Avec `spawn-animals` coupé, celui qui était là restait donc, et un marchand pouvait arriver dans chaque monde à la fois. Chaque monde tient maintenant sa visite, et le marchand ne vient plus jamais dans le Nether ni l'End.
 
 ## [0.4.1] — 2026-12-12

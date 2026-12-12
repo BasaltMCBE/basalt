@@ -235,11 +235,20 @@ impl Client {
 
     /// Connexion complète jusqu'à l'apparition dans le monde (sans authentification).
     fn join(addr: SocketAddr, name: &str) -> Client {
+        Self::join_with(addr, name, 2225, false)
+    }
+
+    /// Idem, avec le jeu d'une autre version (numéro de protocole), et un vrai skin si demandé.
+    fn join_with(addr: SocketAddr, name: &str, protocol: i32, skinned: bool) -> Client {
         let mut c = Client::new(addr);
         c.handshake();
-        c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.game(0xc1, &protocol.to_be_bytes(), None);
         assert_eq!(c.recv_game(false).0, 0x8f);
-        c.login(2225, name, false);
+        if skinned {
+            c.login_skinned(protocol, name);
+        } else {
+            c.login(protocol, name, false);
+        }
         c.wait_for(6);
         c.game(8, &[3, 0, 0], Some(0xff));
         c.wait_for(7);
@@ -276,6 +285,31 @@ impl Client {
             .as_bytes())
         );
         self.login_raw(protocol, &chain, &client, compressed);
+    }
+
+    /// Login avec un skin que le serveur accepte (image 64×64, forme ordinaire).
+    fn login_skinned(&mut self, protocol: i32, name: &str) {
+        let payload = format!(
+            r#"{{"extraData":{{"displayName":"{}","XUID":"42"}}}}"#,
+            name
+        );
+        let jwt = format!("e30.{}.sig", b64(payload.as_bytes()));
+        let cert = format!(r#"{{"chain":["{}"]}}"#, jwt).replace('"', "\\\"");
+        let chain = format!(
+            r#"{{"AuthenticationType":0,"Certificate":"{}","Token":""}}"#,
+            cert
+        );
+        let patch = b64(br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
+        let client = format!(
+            "e30.{}.sig",
+            b64(format!(
+                r#"{{"GameVersion":"1.26.70","LanguageCode":"fr_FR","SkinId":"essai.skin","SkinResourcePatch":"{}","SkinImageWidth":64,"SkinImageHeight":64,"SkinData":"{}","SkinGeometryData":"","SkinGeometryDataEngineVersion":"","SkinAnimationData":"","CapeData":""}}"#,
+                patch,
+                b64(&[0x77u8; 64 * 64 * 4])
+            )
+            .as_bytes())
+        );
+        self.login_raw(protocol, &chain, &client, false);
     }
 
     /// Envoie un login avec un JSON d'authentification et des données client fournis.
@@ -11927,6 +11961,91 @@ end)
     }
     assert!(gone, "le marchand repart, même avec deux mondes ouverts");
     drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Jeu 1.26.70 (protocole 2259) : la liste des joueurs, qui porte les skins, est envoyée comme
+/// en 1.26.60. Sans elle, les autres joueurs n'avaient plus leur skin et les PNJ (des joueurs
+/// pour le jeu) n'apparaissaient plus du tout.
+#[test]
+fn players_on_1_26_70_get_the_player_list_with_skins() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-liste2259-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Pnj",
+        r#"
+server.command("pnj", "test", function(args, joueur)
+  server.spawnNpc("Garde", 0.5, -60, 0.5)
+  server.setNpcSkin("Garde", "roi")
+end)
+"#,
+    )
+    .unwrap();
+    let skins = dir.join("Pnj").join("resources").join("skins");
+    std::fs::create_dir_all(&skins).unwrap();
+    std::fs::write(
+        skins.join("roi.png"),
+        basalt::utils::image::to_png(&basalt::utils::image::Image {
+            w: 64,
+            h: 64,
+            rgba: vec![0x5a; 64 * 64 * 4],
+        }),
+    )
+    .unwrap();
+    let npcs = PluginManager::new(&dir).available();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut a = Client::join_with(addr, "Steve", 2259, true);
+    let mut b = Client::join_with(addr, "Alex", 2259, true);
+    if npcs {
+        let mut body = vec![4u8];
+        body.extend_from_slice(b"/pnj");
+        body.extend_from_slice(&[0, 0, 0]);
+        a.game(77, &body, Some(0xff));
+    }
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let listed = |id: u32, body: &[u8], name: &[u8]| {
+        id == 63 && body.len() > 3 && body[1..3] == [1, 0] && has(body, name)
+    };
+    let (mut a_lists_b, mut b_lists_a, mut b_sees_a) = (false, false, false);
+    let (mut npc_listed, mut npc_seen) = (!npcs, !npcs);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until
+        && !(a_lists_b && b_lists_a && b_sees_a && npc_listed && npc_seen)
+    {
+        let (id, body) = a.recv_game(true);
+        a_lists_b |= listed(id, &body, b"Alex");
+        // (l'entrée de la liste arrive avant l'apparition)
+        npc_listed |= listed(id, &body, b"Garde");
+        npc_seen |= npc_listed && id == 12 && has(&body, b"Garde");
+        let (id, body) = b.recv_game(true);
+        b_lists_a |= listed(id, &body, b"Steve");
+        b_sees_a |= b_lists_a && id == 12 && has(&body, b"Steve");
+    }
+    assert!(
+        a_lists_b,
+        "Steve (1.26.70) ne reçoit pas Alex dans la liste des joueurs"
+    );
+    assert!(
+        b_lists_a,
+        "Alex (1.26.70) ne reçoit pas Steve dans la liste des joueurs"
+    );
+    assert!(
+        b_sees_a,
+        "Steve n'apparaît pas après son entrée dans la liste"
+    );
+    assert!(
+        npc_listed,
+        "le PNJ n'entre pas dans la liste des joueurs (1.26.70)"
+    );
+    assert!(
+        npc_seen,
+        "le PNJ n'apparaît pas après son entrée dans la liste"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
