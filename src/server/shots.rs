@@ -66,6 +66,25 @@ const MAX_SHOTS: usize = 512;
 /// Durée de vol au plus (dix secondes)
 const SHOT_LIFE: u32 = 200;
 
+/// Indicateur d'entité « persistante » (LINGER) d'une potion lancée
+const FLAG_LINGER: i64 = 1 << 47;
+/// Donnée d'entité : variante de la potion portée (POTION_AUX_VALUE, entier court)
+const META_POTION_AUX: u32 = 36;
+
+/// Données d'entité d'un projectile ; une potion y ajoute sa variante (qui colore la fiole
+/// en vol) et, persistante, l'indicateur LINGER.
+pub(super) fn shot_metadata(potion: Option<(u16, bool)>) -> Vec<(u32, bedrock::Meta)> {
+    let flags = match potion {
+        Some((_, true)) => FLAG_LINGER,
+        _ => 0,
+    };
+    let mut meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, flags);
+    if let Some((variant, _)) = potion {
+        meta.push((META_POTION_AUX, bedrock::Meta::Short(variant as i16)));
+    }
+    meta
+}
+
 /// Dégâts d'une explosion à cette distance, selon la formule du jeu (sans abri).
 pub(super) fn blast_damage(power: f32, distance: f32) -> f32 {
     let reach = power * 2.0;
@@ -90,6 +109,25 @@ impl Server {
         owner: Option<i64>,
         cause: &'static str,
     ) -> Option<i64> {
+        self.shoot_as(kind, from, vel, damage, gravity, power, owner, cause, None)
+    }
+
+    /// Comme `shoot`, avec la potion portée par le projectile : (variante, persistante).
+    /// Le jeu colore la fiole en vol d'après la variante (donnée 36, POTION_AUX_VALUE) et la
+    /// dessine persistante d'après l'indicateur 47 (LINGER), comme pmmp le fait.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn shoot_as(
+        &mut self,
+        kind: &str,
+        from: (f32, f32, f32),
+        vel: (f32, f32, f32),
+        damage: f32,
+        gravity: f32,
+        power: f32,
+        owner: Option<i64>,
+        cause: &'static str,
+        potion: Option<(u16, bool)>,
+    ) -> Option<i64> {
         if self.shots.len() >= MAX_SHOTS
             || ![from.0, from.1, from.2, vel.0, vel.1, vel.2]
                 .iter()
@@ -105,7 +143,7 @@ impl Server {
             format!("minecraft:{}", kind)
         };
         let (yaw, _) = heading(vel);
-        let meta = bedrock::mob_metadata(0.25, 0.25, 0, 0, 0);
+        let meta = shot_metadata(potion);
         self.send_near(
             from,
             bedrock::ID_ADD_ACTOR,
@@ -146,6 +184,19 @@ impl Server {
         at: (f32, f32, f32),
         damage: f32,
         cause: &'static str,
+    ) -> Option<i64> {
+        self.mob_shoots_as(m, kind, at, damage, cause, None)
+    }
+
+    /// Comme `mob_shoots`, avec la potion lancée (variante, persistante), pour sa couleur.
+    pub(super) fn mob_shoots_as(
+        &mut self,
+        m: &mobs::Mob,
+        kind: &str,
+        at: (f32, f32, f32),
+        damage: f32,
+        cause: &'static str,
+        potion: Option<(u16, bool)>,
     ) -> Option<i64> {
         let (_, h) = m.size();
         let from = (m.pos.0, m.pos.1 + h * 0.85, m.pos.2);
@@ -190,7 +241,7 @@ impl Server {
         } else {
             0.0
         };
-        let id = self.shoot(
+        let id = self.shoot_as(
             kind,
             start,
             vel,
@@ -199,6 +250,7 @@ impl Server {
             power,
             Some(m.id),
             cause,
+            potion,
         );
         // Le bruit du tir : celui de l'espèce pour une boule de feu (le souffle du blaze, le
         // cri du ghast), celui de l'arc ou du lancer sinon
@@ -778,7 +830,8 @@ impl Server {
             .max(0.01);
         let dir = (dir.0 / length, dir.1 / length, dir.2 / length);
         let from = (eye.0 + dir.0 * 0.5, eye.1 - 0.1, eye.2 + dir.2 * 0.5);
-        let Some(id) = self.shoot(
+        // (une persistante garde un quart de sa durée : elle est dessinée comme telle en vol)
+        let Some(id) = self.shoot_as(
             "minecraft:splash_potion",
             from,
             (dir.0 * 0.5, dir.1 * 0.5, dir.2 * 0.5),
@@ -787,6 +840,7 @@ impl Server {
             0.0,
             None,
             "une potion",
+            Some((variant, share <= 0.25)),
         ) else {
             return true;
         };
@@ -2512,6 +2566,33 @@ pub(super) fn pearl_feet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thrown_potion_carries_its_colour() {
+        use bedrock::Meta;
+        let flags = |m: &[(u32, Meta)]| match m.iter().find(|(k, _)| *k == 0) {
+            Some((_, Meta::Long(v))) => *v,
+            _ => panic!("pas d'indicateurs"),
+        };
+        let aux = |m: &[(u32, Meta)]| {
+            m.iter().find_map(|(k, v)| match (k, v) {
+                (36, Meta::Short(v)) => Some(*v),
+                _ => None,
+            })
+        };
+        // Flèche, boule de feu : ni potion ni persistance
+        let plain = shot_metadata(None);
+        assert_eq!(aux(&plain), None);
+        assert_eq!(flags(&plain) & (1 << 47), 0);
+        // Potion jetable de soin (21) : variante en donnée 36, pas persistante
+        let splash = shot_metadata(Some((21, false)));
+        assert_eq!(aux(&splash), Some(21));
+        assert_eq!(flags(&splash) & (1 << 47), 0);
+        // Persistante de poison (25) : variante et indicateur LINGER (47)
+        let lingering = shot_metadata(Some((25, true)));
+        assert_eq!(aux(&lingering), Some(25));
+        assert_ne!(flags(&lingering) & (1 << 47), 0);
+    }
 
     #[test]
     fn explosions_follow_the_game() {

@@ -6244,10 +6244,18 @@ server.registerEvents(Fiole)
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
     let (mut thrown, mut splashed, mut effect) = (false, false, None::<i32>);
+    let mut colored = false;
     let until = std::time::Instant::now() + Duration::from_secs(60);
     while std::time::Instant::now() < until && !(thrown && splashed && effect.is_some()) {
         let (id, body) = c.recv_game(true);
-        thrown |= id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion");
+        if id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion") {
+            thrown = true;
+            // La fiole porte sa potion (donnée 36, entier court) : le jeu la colore en vol.
+            // Clé 36, type 1 (court) répété, puis la variante d'une potion de sorcière.
+            colored |= [25u8, 17, 23, 34]
+                .iter()
+                .any(|v| body.windows(5).any(|w| w == [0x24, 0x01, 0x01, *v, 0x00]));
+        }
         // LevelEvent 2002 : les éclaboussures (varint signé : 4004)
         if id == 25 {
             let mut pos = 0;
@@ -6262,6 +6270,10 @@ server.registerEvents(Fiole)
         }
     }
     assert!(thrown, "la sorcière n'a pas lancé de potion");
+    assert!(
+        colored,
+        "la potion lancée ne porte pas sa variante (couleur en vol)"
+    );
     assert!(splashed, "la potion ne s'est pas brisée");
     // Poison (19), lenteur (2) ou faiblesse (18) : les potions à durée de la sorcière
     assert!(

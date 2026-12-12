@@ -8808,7 +8808,7 @@ impl Server {
         } else {
             at
         };
-        let shot = self.mob_shoots(m, kind, at, damage, name);
+        let shot = self.mob_shoots_as(m, kind, at, damage, name, potion.map(|v| (v, false)));
         if let (Some(id), Some(variant)) = (shot, potion) {
             if let Some(s) = self.shots.get_mut(&id) {
                 s.potion = Some((variant, 0.75));
