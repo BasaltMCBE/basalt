@@ -128,6 +128,27 @@ impl Item for GenericItem {
     }
 }
 
+/// Objet qui s'use sans être un outil ni une armure : arc, arbalète, canne à pêche, briquet…
+/// Chaque usage (un tir, un lancer, une étincelle) coûte un cran, quel qu'il soit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DurableItem {
+    pub base: BaseItem,
+    /// Nombre d'utilisations avant de casser
+    pub durability: u32,
+}
+
+impl Item for DurableItem {
+    fn base(&self) -> &BaseItem {
+        &self.base
+    }
+    fn max_durability(&self) -> u32 {
+        self.durability
+    }
+    fn wear(&self, _usage: Usage) -> u16 {
+        1
+    }
+}
+
 /// Objet qui pose un bloc (la plupart des blocs ont le leur, du même nom).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockItem {
