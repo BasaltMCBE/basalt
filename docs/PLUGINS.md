@@ -548,6 +548,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
 | | `joueur:sendTip(texte)` | astuce brève au-dessus de la barre d'objets ; ne remplace ni le titre ni la barre d'action, et un pack de ressources peut la redessiner (binding `#tip_text` du HUD) |
 | | `joueur:clearTitle()` | efface le titre affiché |
+| Heure | `joueur:setTime(ticks)` | heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ; ni le cycle du monde, ni `/time`, ni `monde:setTime` ne la remplacent chez lui ; `joueur:setTime(nil)` lui rend l'heure du monde |
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
 | Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |

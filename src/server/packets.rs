@@ -1632,6 +1632,7 @@ impl Server {
                         ping_next: 0,
                         ping_ms: None,
                         score_tag: String::new(),
+                        time_override: None,
                         player_props: Vec::new(),
                         contact_at: None,
                         in_wall: 0,

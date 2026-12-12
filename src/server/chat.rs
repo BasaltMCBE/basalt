@@ -409,7 +409,8 @@ impl Server {
             })
             .map(|(a, c)| (*a, c.compression))
             .collect();
-        if body.len() >= CACHE_FROM || self.cfg.debug {
+        // (l'heure passe par `send`, qui remplace celle du monde pour qui a la sienne)
+        if body.len() >= CACHE_FROM || self.cfg.debug || id == bedrock::ID_SET_TIME {
             for (addr, _) in targets {
                 self.send(&addr, id, body);
             }

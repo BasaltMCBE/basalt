@@ -2579,7 +2579,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" | "scoretag" => {
+        | "transfer" | "stopsound" | "immobile" | "scoretag" | "time" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()
