@@ -55,6 +55,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    ping: c.ping_now(),
                     score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()

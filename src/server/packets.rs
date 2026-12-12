@@ -134,6 +134,11 @@ impl Server {
                 }
                 continue;
             }
+            if id == super::latency::ID_NETWORK_STACK_LATENCY {
+                // Réponse du jeu à une sonde de ping
+                self.latency_reply(&addr, &body);
+                continue;
+            }
             if id == 156 {
                 // PacketViolationWarning : le jeu signale qu'il n'a pas pu lire un de nos paquets.
                 // C'est l'information la plus utile pour corriger le protocole : toujours journalisée.
@@ -1622,6 +1627,10 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        ping_probe: None,
+                        ping_seq: 0,
+                        ping_next: 0,
+                        ping_ms: None,
                         score_tag: String::new(),
                         player_props: Vec::new(),
                         contact_at: None,

@@ -10275,6 +10275,80 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `joueur:getPing()` : le serveur envoie au jeu une sonde NetworkStackLatency (115) qui
+/// demande une réponse ; le jeu la renvoie, et le plugin lit le temps d'aller-retour. Sans
+/// réponse, `getPing` reste `nil`.
+#[test]
+fn a_plugin_reads_the_ping_measured_by_the_server() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-ping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.command("monping", "Montre le ping", function(args, joueur)
+  joueur:sendMessage("ping=" .. tostring(joueur:getPing()))
+end)
+"#;
+    write_plugin(&dir, "ping", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let ask = |c: &mut Client| {
+        let text = "/monping";
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Avant toute réponse : pas de mesure (demandé une fois le joueur arrivé)
+    let (mut probe, mut none) = (None, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(none && probe.is_some()) {
+        let (id, body) = c.recv_game(true);
+        if id == 9 && has(&body, b"a rejoint") {
+            ask(&mut c);
+        }
+        none |= id == 9 && has(&body, b"ping=nil");
+        if id == 115 && probe.is_none() {
+            assert_eq!(body.len(), 9, "sonde mal formée");
+            assert_eq!(body[8], 1, "la sonde doit demander une réponse");
+            probe = Some(body);
+        }
+    }
+    assert!(none, "getPing doit valoir nil avant la première réponse");
+    let mut answer = probe.expect("aucune sonde de ping envoyée");
+    // Le jeu répond 150 ms plus tard, avec le même horodatage
+    std::thread::sleep(Duration::from_millis(150));
+    answer[8] = 0;
+    c.game(115, &answer, Some(0xff));
+    std::thread::sleep(Duration::from_millis(200));
+    ask(&mut c);
+    let mut ms = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && ms.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            if let Some(i) = body.windows(5).position(|w| w == b"ping=") {
+                let digits: String = body[i + 5..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .map(|b| *b as char)
+                    .collect();
+                ms = digits.parse::<u32>().ok();
+            }
+        }
+    }
+    let ms = ms.expect("getPing ne donne pas de mesure après la réponse");
+    assert!(
+        (150..1500).contains(&ms),
+        "ping mesuré improbable : {} ms",
+        ms
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Tomber dans l'eau (ou des plantes aquatiques, une colonne de bulles) ne fait pas mal, même
 /// de haut ; la même chute sur la pierre, si.
 #[test]
