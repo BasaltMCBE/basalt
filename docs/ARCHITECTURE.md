@@ -31,6 +31,7 @@ Il en va de même pour l'usure, la gravité, les cultures.
 | `Tool`, `TieredTool` | `Tool`, `ToolType`, `ToolTier` | `src/item/tool.rs` |
 | `Armor` | `Armor` | `src/item/armor.rs` |
 | `ItemBlock` | `BlockItem` | `src/item/item.rs` |
+| `Bow`, `FishingRod`, `FlintSteel`… | `DurableItem` | `src/item/item.rs` |
 | `VanillaItems` | `VanillaItems` | `src/item/vanilla_items.rs` |
 | `Item` (la pile : nombre, méta, dégâts) | `ItemStack` | `src/item/stack.rs` |
 | `Block` | trait `Block` + `BaseBlock` | `src/block/block.rs` |
@@ -56,8 +57,8 @@ défaut, qu'un gabarit redéfinit quand il a quelque chose à dire :
 | Méthode | Par défaut | Redéfinie par |
 |---|---|---|
 | `max_stack_size()` | celle de la fiche | — |
-| `max_durability()` | 0 (ne s'use pas) | `Tool`, `Armor` |
-| `wear(usage)` | 0 | `Tool` |
+| `max_durability()` | 0 (ne s'use pas) | `Tool`, `Armor`, `DurableItem` |
+| `wear(usage)` | 0 | `Tool`, `DurableItem` |
 | `tool_type()`, `tool_tier()`, `mining_efficiency()` | la main | `Tool` |
 | `attack_damage()` | 1 | `Tool` |
 | `armor_points()` | 0 | `Armor` |
@@ -69,6 +70,10 @@ défaut, qu'un gabarit redéfinit quand il a quelque chose à dire :
 `src/item/durable.rs`. Un objet est durable dès que `max_durability()` est positif.
 `wear(usage)` dit ce que coûte un usage : `Usage::Mine` (un bloc cassé) ou
 `Usage::Strike` (un coup porté). Une pioche répond 1 et 2, une épée 2 et 1.
+Les objets qui s'usent sans être des outils ni des armures (arc, arbalète, canne à pêche,
+briquet, trident, bouclier, élytres, carotte et champignon sur un bâton) sont des
+`DurableItem` : un cran par usage, quel qu'il soit, et la durabilité de Bedrock donnée par
+`durability_rule` (`src/item/vanilla_items.rs`).
 
 Le serveur appelle `apply_wear(pile, objet, usage)`, qui ajoute l'usure à la pile et la
 vide si l'objet casse.

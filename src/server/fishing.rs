@@ -225,28 +225,51 @@ impl Server {
         true
     }
 
-    /// Un bloc où le bouchon ne passe pas (ni air, ni eau, ni herbe, ni feu…). Sous le
-    /// monde, rien ne l'arrête : il tombe dans le vide.
-    fn hook_blocked(&self, (x, y, z): (i32, i32, i32)) -> bool {
+    /// Hauteur pleine d'un bloc pour le bouchon, en fraction de bloc : 1 pour un bloc plein,
+    /// la hauteur de son dessus pour un bloc bas (dalle du bas, tapis, neige, lit, trappe
+    /// fermée…), None s'il passe au travers (air, eau, herbe, feu…). Sous le monde, rien ne
+    /// l'arrête : il tombe dans le vide.
+    fn hook_solid(&self, (x, y, z): (i32, i32, i32)) -> Option<f32> {
         if !crate::world::World::in_bounds(y) {
-            return false;
+            return None;
         }
-        !self.mob_free(x, y, z) && !self.is_water(self.world.get(x, y, z))
+        let state = self.mob_get(x, y, z);
+        if self.is_water(state) {
+            return None;
+        }
+        // (un bloc bas n'est « libre » que pour une créature, qui y entre et se tient dessus :
+        // le bouchon, lui, se pose sur son dessus)
+        if let Some(top) = self.low_top(state) {
+            return Some(top);
+        }
+        (!self.mob_free(x, y, z)).then_some(1.0)
     }
 
-    /// Les blocs touchés par la boîte du bouchon (sa base en `pos`).
-    fn hook_hits(&self, pos: (f32, f32, f32)) -> bool {
+    /// Le dessus le plus haut des blocs que touche la boîte du bouchon (sa base en `pos`),
+    /// en hauteur absolue ; None s'il ne touche rien.
+    fn hook_touch(&self, pos: (f32, f32, f32)) -> Option<f32> {
         let cells = |lo: f32, hi: f32| (lo.floor() as i32)..=((hi - 1e-4).floor() as i32);
+        let mut top: Option<f32> = None;
         for x in cells(pos.0 - HOOK_HALF, pos.0 + HOOK_HALF) {
             for y in cells(pos.1, pos.1 + HOOK_HEIGHT) {
                 for z in cells(pos.2 - HOOK_HALF, pos.2 + HOOK_HALF) {
-                    if self.hook_blocked((x, y, z)) {
-                        return true;
+                    let Some(h) = self.hook_solid((x, y, z)) else {
+                        continue;
+                    };
+                    // (la boîte touche le bloc si elle descend sous son dessus)
+                    let surface = y as f32 + h;
+                    if pos.1 < surface - 1e-4 {
+                        top = Some(top.map_or(surface, |t: f32| t.max(surface)));
                     }
                 }
             }
         }
-        false
+        top
+    }
+
+    /// La boîte du bouchon touche-t-elle un bloc ?
+    fn hook_hits(&self, pos: (f32, f32, f32)) -> bool {
+        self.hook_touch(pos).is_some()
     }
 
     /// Le bouchon repose-t-il sur un bloc ?
@@ -285,7 +308,9 @@ impl Server {
                 // Contre le bloc : la face touchée, au plus près
                 match axis {
                     1 if step < 0.0 => {
-                        pos.1 = (next.1.floor() + 1.0).min(pos.1);
+                        // (sur le dessus du bloc touché, même bas : dalle, tapis, neige…)
+                        let top = self.hook_touch(next).unwrap_or(next.1.floor() + 1.0);
+                        pos.1 = top.min(pos.1);
                         ground = true;
                     }
                     1 => pos.1 = ((next.1 + HOOK_HEIGHT).floor() - HOOK_HEIGHT).max(pos.1),

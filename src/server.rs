@@ -29,6 +29,7 @@ mod growth;
 mod handwork;
 mod holding;
 mod inventories;
+mod latency;
 mod lodestone;
 mod login;
 mod map;
@@ -796,8 +797,17 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Ping mesuré (`latency.rs`) : sonde en attente (numéro, heure d'envoi), numéro de la
+    /// suivante, tick où l'envoyer, et ping lissé en millisecondes (None : pas encore mesuré)
+    ping_probe: Option<(i64, Instant)>,
+    ping_seq: i64,
+    ping_next: u64,
+    ping_ms: Option<u32>,
     /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
     score_tag: String,
+    /// Heure du jour propre à ce joueur (`joueur:setTime`) : envoyée à la place de celle du
+    /// monde ; None : il voit l'heure du monde
+    time_override: Option<i32>,
     /// Propriétés de joueur posées par les plugins (`joueur:setProperty`) : (numéro, valeur)
     player_props: Vec<(u32, i32)>,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
@@ -839,6 +849,9 @@ struct Client {
     drawing: Option<u64>,
     /// Effets en cours : (numéro, niveau à partir de 0, tick de fin)
     effects: Vec<effects::Effect>,
+    /// Points d'absorption (cœurs jaunes) que l'effet absorption lui a donnés : les coups les
+    /// usent avant la vie ; ils disparaissent à la fin de l'effet
+    absorption: f32,
     /// En feu jusqu'à ce tick (0 : non)
     burn_until: u64,
     /// Air qu'il lui reste, en ticks (300 : plein) ; négatif : il se noie
@@ -946,6 +959,9 @@ struct Client {
     /// Objet gardé enfoncé (réglage `hold` d'un objet de plugin) : tick du début de l'appui
     /// et objet tenu. Vidé au relâchement, ou quand l'objet quitte la main.
     holding: Option<(u64, i16)>,
+    /// Drapeau « se sert d'un objet » (manger, boire, bander l'arc…) tel que les autres joueurs
+    /// l'ont reçu en dernier : `using_tick` le renvoie dès qu'il change
+    using_shown: bool,
     /// Lits de couleur déjà annoncés à ce joueur
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données
@@ -2164,6 +2180,10 @@ impl Server {
         }
         let mut events = Vec::new();
         let mut next_tick = Instant::now() + TICK;
+        // La mesure de charge part du premier tick : le chargement (données, mondes, plugins)
+        // compté dans la première fenêtre de cinq secondes donnait un faux « 4.0 ticks/s ».
+        self.perf.window = Instant::now();
+        self.perf.ticks = 0;
         while self.running && !stop.load(Ordering::Relaxed) {
             let read = {
                 let mut read = {

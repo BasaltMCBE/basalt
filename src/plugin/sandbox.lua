@@ -395,6 +395,8 @@ local function creator(kind, keys, usage)
         lines[#lines + 1] = "stages\t" .. value
       elseif key == "_drops" then
         lines[#lines + 1] = "drops\t" .. value
+      elseif key == "_box" then
+        lines[#lines + 1] = "box\t" .. value
       else
         lines[#lines + 1] = key .. "\t" .. tostring(value):gsub("[\t\r\n]", " ")
       end
@@ -409,9 +411,9 @@ local NEW_BLOCK_KEYS = {
   name = "string", texture = "string", textureTop = "string", textureBottom = "string", textureFront = "string", rotation = "string", stages = "table",
   hardness = "number", light = "number", friction = "number",
   transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", culling = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
-  width = "number", height = "number",
+  width = "number", height = "number", box = "table",
   category = "string", group = "string", creative = "boolean", drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean",
-  _stages = "string",
+  _stages = "string", _box = "string",
 }
 local create_block = creator("new-block", NEW_BLOCK_KEYS, "server.blocks.create(\"monserveur:minerai\", { name = \"Minerai\", texture = \"minerai\" })")
 function server.blocks.create(name, values)
@@ -429,6 +431,19 @@ function server.blocks.create(name, values)
     end
     rest.stages = nil
     rest._stages = table.concat(stages, ",")
+  end
+  -- Boîte libre : { x1, y1, z1, x2, y2, z2 }, deux coins opposés, en blocs (0 à 1)
+  local box = rest.box
+  if type(box) == "table" then
+    local parts = {}
+    for i = 1, 6 do
+      if type(box[i]) ~= "number" or box[i] ~= box[i] then
+        error("box attend six nombres de 0 à 1, deux coins opposés : { x1, y1, z1, x2, y2, z2 }", 2)
+      end
+      parts[i] = string.format("%.4f", box[i])
+    end
+    rest.box = nil
+    rest._box = table.concat(parts, " ")
   end
   create_block(name, rest)
   if next(behaviour) then server.blocks.modify(name, behaviour) end
@@ -579,6 +594,8 @@ function Player:damage(amount)
   pset(self.name, "damage", amount)
 end
 function Player:getMaxHealth() return pget(self.name, "max_health") end
+-- Cœurs jaunes de l'effet absorption (4 points par niveau), usés par les coups avant la vie
+function Player:getAbsorption() return pget(self.name, "absorption") end
 function Player:setMaxHealth(value) pset(self.name, "max_health", value) end
 function Player:getFood() return pget(self.name, "food") end
 function Player:setFood(value) pset(self.name, "food", value) end
@@ -744,6 +761,12 @@ function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):
 -- Astuce au-dessus de la barre d'objets (TextPacket « tip ») : joueur:sendTip("+5 pièces").
 -- Elle ne remplace ni le titre ni la barre d'action ; un pack de ressources peut la redessiner
 -- (binding #tip_text du HUD).
+-- Heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ;
+-- joueur:setTime(nil) lui rend l'heure du monde. Les autres joueurs n'en voient rien.
+function Player:setTime(ticks)
+  local t = tonumber(ticks)
+  pdo(self.name, "time", t and tostring(math.floor(math.max(0, t))) or "")
+end
 function Player:sendTip(text) pdo(self.name, "tip", (tostring(text):gsub("[\t\r\n]", " "))) end
 -- Efface le titre affiché
 function Player:clearTitle() pdo(self.name, "cleartitle", "") end
@@ -823,6 +846,13 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Ping du joueur en millisecondes : aller-retour entre le serveur et son jeu (par le proxy
+-- s'il y en a un), lissé, mesuré toutes les 2 secondes. nil tant que la première mesure
+-- n'est pas revenue.
+function Player:getPing()
+  local ms = pget(self.name, "ping")
+  return ms
+end
 -- Skin annoncé par le jeu du joueur à sa connexion (pas celui qu'un plugin lui a donné) :
 -- { id, width, height, data = points de l'image, 4 octets RGBA par point, ligne par ligne,
 -- persona = skin de personnage créé dans le jeu }. nil s'il n'en a pas annoncé.

@@ -448,6 +448,8 @@ pub struct PlayerSnap {
     pub name_tag: String,
     pub health: f32,
     pub max_health: f32,
+    /// Points d'absorption (cœurs jaunes)
+    pub absorption: f32,
     pub food: f32,
     pub xp_level: i32,
     pub xp_progress: f32,
@@ -473,6 +475,9 @@ pub struct PlayerSnap {
     pub immobile: bool,
     /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
     pub score_tag: String,
+    /// Temps d'aller-retour entre le serveur et son jeu, en millisecondes (`joueur:getPing`) ;
+    /// None tant qu'aucune mesure n'est revenue
+    pub ping: Option<u32>,
     /// En selle ou dans un bateau
     pub riding: bool,
     /// En vol (créatif, spectateur, ou vol permis), et les pieds sur un bloc
@@ -1791,6 +1796,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "score_tag" => text(&p.score_tag),
         "health" => num(p.health as f64),
         "max_health" => num(p.max_health as f64),
+        "absorption" => num(p.absorption as f64),
         "food" => num(p.food as f64),
         "xp_level" => {
             (c.api.pushinteger)(l, p.xp_level as i64);
@@ -1813,6 +1819,13 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "hidden" => text(&p.hidden.join("\n")),
+        "ping" => match p.ping {
+            Some(ms) => {
+                (c.api.pushinteger)(l, ms as i64);
+                1
+            }
+            None => 0,
+        },
         "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
@@ -2566,7 +2579,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" | "scoretag" => {
+        | "transfer" | "stopsound" | "immobile" | "scoretag" | "time" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()

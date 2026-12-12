@@ -1396,3 +1396,131 @@ fn a_transfer_waits_for_the_end_of_a_swing() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Plugin du test de ping : répond au chat par le ping que le serveur a mesuré.
+const PLUGIN_PING: &str = r#"
+local P = {}
+function P:onPlayerChat(event)
+  local p = event:getPlayer()
+  event:cancel()
+  p:sendMessage("ping=" .. tostring(p:getPing()))
+end
+server.registerEvents(P)
+"#;
+
+/// `joueur:getPing()` derrière le proxy : la sonde du serveur (NetworkStackLatency) traverse
+/// le proxy jusqu'au jeu, et sa réponse revient par le même chemin. Le ping lu par le plugin
+/// est donc celui du joueur (ici, 150 ms de réponse), pas celui de la liaison proxy-serveur.
+#[test]
+fn the_ping_is_measured_up_to_the_player_through_the_proxy() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-ping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir_a = root.join("a");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::write(dir_a.join("proxy-secret.key"), SECRET).unwrap();
+    write_plugin(&dir_a, "test", PLUGIN_PING);
+    let stop_a = Arc::new(AtomicBool::new(false));
+    let (link_a, handle_a) = start_backend(&dir_a, stop_a.clone());
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![Backend {
+            name: "a".into(),
+            address: link_a.to_string(),
+            aliases: vec![],
+        }],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
+    };
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (_console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut p = Player {
+        link: NetherLink::connect(signal, 4545).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body("Pingueur"));
+    p.wait_for(2, "login accepté");
+    p.wait_for(6, "packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[4, 0, 0]);
+    p.wait_for(11, "StartGame");
+    p.send(69, &[6, 16]);
+    p.wait_spawn("apparition sur a");
+    p.send(113, &[2]);
+
+    // La sonde arrive par le proxy ; le « jeu » met 150 ms à répondre
+    let (mut probe, _) = p.wait_for(115, "sonde de ping");
+    assert_eq!(probe.len(), 9, "sonde mal formée");
+    assert_eq!(probe[8], 1, "la sonde doit demander une réponse");
+    std::thread::sleep(Duration::from_millis(150));
+    probe[8] = 0;
+    p.send(115, &probe);
+    std::thread::sleep(Duration::from_millis(200));
+    let text = "ping?";
+    let mut body = vec![0u8, 1, 1];
+    body.push(8);
+    body.extend_from_slice(b"Pingueur");
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    p.send(9, &body);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut ms = None;
+    while Instant::now() < deadline && ms.is_none() {
+        let (body, _) = p.wait_for(9, "réponse du plugin");
+        let s = String::from_utf8_lossy(&body).into_owned();
+        if let Some(i) = s.find("ping=") {
+            ms = Some(
+                s[i + 5..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>(),
+            );
+        }
+    }
+    let ms: u32 = ms
+        .expect("le plugin n'a pas répondu")
+        .parse()
+        .expect("getPing ne donne pas de mesure derrière le proxy");
+    assert!(
+        (150..1500).contains(&ms),
+        "ping mesuré improbable : {} ms",
+        ms
+    );
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    stop_a.store(true, Ordering::Relaxed);
+    handle_a.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

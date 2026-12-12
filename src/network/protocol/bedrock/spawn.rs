@@ -312,8 +312,21 @@ pub fn jigsaw_structure_data() -> Vec<u8> {
     out
 }
 
-/// VoxelShapes sans aucune forme : attendu par les jeux récents avant StartGame.
-pub fn voxel_shapes() -> Vec<u8> {
+/// Formes du jeu 1.26.70 (protocole 2259), telles que le serveur officiel 1.26.70.3 les envoie
+/// avant StartGame : 287 formes et leurs 220 noms (minecraft:empty, minecraft:unit_cube, marches,
+/// murs…). Le jeu y cherche la forme de chaque bloc : sans elles, il écrit « invalid voxel shape
+/// handle … Defaulting to minecraft:empty » pour chaque bloc créé par un plugin (forme
+/// `minecraft:geometry`) et pour les blocs du jeu qui en ont une (marches et dalles de calcite,
+/// briques de neige…), qui perdent alors leur collision.
+const VOXEL_SHAPES_2259: &[u8] = include_bytes!("../../../../data/voxel/2259.bin");
+
+/// VoxelShapes, attendu par les jeux récents avant StartGame : les formes du jeu quand on les
+/// connaît pour cette version (relevé `voxel_shapes` du serveur officiel, sinon 1.26.70 intégré),
+/// sinon une liste vide.
+pub fn voxel_shapes(protocol: i32) -> Vec<u8> {
+    if protocol == 2259 {
+        return VOXEL_SHAPES_2259.to_vec();
+    }
     vec![0, 0, 0, 0]
 }
 
@@ -503,5 +516,51 @@ mod pack_info_tests {
             (stack[0], stack[1], stack[2] as usize),
             (0, 1, pack.uuid.len())
         );
+    }
+}
+
+#[cfg(test)]
+mod voxel_shape_tests {
+    /// Les formes 1.26.70 se lisent en entier : 287 formes, 220 noms dont les deux formes de
+    /// base que le jeu prend par défaut pour les blocs créés.
+    #[test]
+    fn the_game_shapes_are_sent_whole_to_1_26_70() {
+        let d = super::voxel_shapes(2259);
+        let mut i = 0;
+        let var = |d: &[u8], i: &mut usize| {
+            let (mut r, mut s) = (0usize, 0);
+            loop {
+                let b = d[*i];
+                *i += 1;
+                r |= ((b & 0x7f) as usize) << s;
+                s += 7;
+                if b < 0x80 {
+                    return r;
+                }
+            }
+        };
+        let shapes = var(&d, &mut i);
+        assert_eq!(shapes, 287);
+        for _ in 0..shapes {
+            i += 3;
+            let cells = var(&d, &mut i);
+            i += cells;
+            for _ in 0..3 {
+                let n = var(&d, &mut i);
+                i += 4 * n;
+            }
+        }
+        let names = var(&d, &mut i);
+        assert_eq!(names, 220);
+        let mut seen = Vec::new();
+        for _ in 0..names {
+            let l = var(&d, &mut i);
+            seen.push(String::from_utf8(d[i..i + l].to_vec()).unwrap());
+            i += l + 2;
+        }
+        assert!(seen.iter().any(|n| n == "minecraft:empty"));
+        assert!(seen.iter().any(|n| n == "minecraft:unit_cube"));
+        assert_eq!(d.len(), i + 2, "nombre de formes de plugins, puis rien");
+        assert_eq!(super::voxel_shapes(2225), vec![0, 0, 0, 0]);
     }
 }

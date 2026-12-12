@@ -48,6 +48,8 @@ impl Server {
             /// Propriétés posées par les plugins (`joueur:setProperty`)
             props: Vec<(u32, i32)>,
             sneaking: bool,
+            /// Geste en cours (manger, boire, bander l'arc…) et vol plané : voir `using_flag`
+            using: i64,
             scale: f32,
             sprinting: bool,
             held: (i16, u8, u32),
@@ -99,6 +101,7 @@ impl Server {
                     score: c.score_tag.clone(),
                     props: c.player_props.clone(),
                     sneaking: c.sneaking,
+                    using: Self::using_flag(c),
                     scale: c.scale,
                     sprinting: c.sprinting,
                     skin: c.skin.clone(),
@@ -184,6 +187,7 @@ impl Server {
                 score: String::new(),
                 props: Vec::new(),
                 sneaking: false,
+                using: 0,
                 scale: 1.0,
                 sprinting: false,
                 // Sans skin donné par le plugin, pas d'entrée dans la liste des joueurs : le
@@ -397,7 +401,7 @@ impl Server {
                                             o.yaw,
                                             o.head_yaw,
                                             o.mode,
-                                            Self::remote_flags(o.sneaking, o.sprinting),
+                                            Self::remote_flags(o.sneaking, o.sprinting) | o.using,
                                             (0, 0, 0),
                                             &o.props,
                                         ),
@@ -475,6 +479,7 @@ impl Server {
                                             ),
                                         ));
                                         let flags = Self::remote_flags(o.sneaking, o.sprinting)
+                                            | o.using
                                             | bedrock::FLAG_RIDING;
                                         packets.push((
                                             bedrock::ID_SET_ACTOR_DATA,
@@ -917,6 +922,20 @@ impl Server {
                 }
             }
             "tip" => self.send(addr, bedrock::ID_TEXT, &bedrock::text_tip(text)),
+            // Heure du jour de ce joueur seul (texte vide : celle du monde, de nouveau)
+            "time" => {
+                let own = text
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .map(|t| t.clamp(0, i32::MAX as i64) as i32);
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                c.time_override = own;
+                let now = self.world_time().rem_euclid(i32::MAX as i64) as i32;
+                self.send(addr, bedrock::ID_SET_TIME, &bedrock::set_time(now));
+            }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {

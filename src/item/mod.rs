@@ -1,7 +1,7 @@
 //! Objets, organisés comme dans PocketMine et Altay.
 //!
 //! - `Item` : la base de tous les objets (nom, taille de pile, usure, minage, dégâts…) ;
-//! - `Tool`, `Armor`, `Food`, `BlockItem`, `GenericItem` : les objets vanilla, bâtis dessus ;
+//! - `Tool`, `Armor`, `Food`, `BlockItem`, `DurableItem`, `GenericItem` : les objets vanilla, bâtis dessus ;
 //! - `VanillaItems` : le registre des objets vanilla, comme dans PocketMine 5 —
 //!   `VanillaItems::diamond_pickaxe()`, ou `VanillaItems::get(nom)` d'après un nom ;
 //! - `ItemStack` : une pile d'objets dans un inventaire.
@@ -31,7 +31,7 @@ pub mod work;
 pub use self::armor::Armor;
 pub use self::consumable::{Food, EAT_TICKS};
 pub use self::durable::{apply_wear, Usage};
-pub use self::item::{BaseItem, BlockItem, FoodValues, GenericItem, Item};
+pub use self::item::{BaseItem, BlockItem, DurableItem, FoodValues, GenericItem, Item};
 pub use self::stack::{Ench, ItemStack, MAX_STACK};
 pub use self::tool::{Tool, ToolTier, ToolType};
 #[cfg(test)]

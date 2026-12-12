@@ -363,6 +363,7 @@ impl Server {
         let mut d = c.data.clone()?;
         d.selected = c.inv.selected.min(8);
         // Les effets en cours partent avec lui, pour le temps qu'il leur reste (la mort les efface)
+        d.absorption = if c.dead.is_some() { 0.0 } else { c.absorption };
         d.effects = if c.dead.is_some() {
             Vec::new()
         } else {
@@ -1072,10 +1073,22 @@ impl Server {
         // (avec, à la suite, les créatures des plugins : le jeu ne laisse taper dans
         // `/summon` que les noms de cette liste)
         let own = crate::entity::custom::declared();
+        // (une version du jeu sans relevé, comme 1.26.70 quand seul 2225 a été relevé : la
+        // liste des données du jeu, complétée elle aussi. Sans les créatures des plugins, le
+        // jeu ne les dessinait pas du tout.)
         let extended = if own.is_empty() {
             None
         } else {
             self.captured(addr, bedrock::ID_AVAILABLE_ACTOR_IDENTIFIERS)
+                .or_else(|| {
+                    if self.items_level == 2 {
+                        self.data
+                            .as_ref()
+                            .and_then(|d| d.entity_identifiers.clone())
+                    } else {
+                        None
+                    }
+                })
                 .and_then(|body| bedrock::actor_identifiers_append(&body, &own))
         };
         if let Some(ids) = extended {

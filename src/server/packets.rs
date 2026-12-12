@@ -134,6 +134,11 @@ impl Server {
                 }
                 continue;
             }
+            if id == super::latency::ID_NETWORK_STACK_LATENCY {
+                // Réponse du jeu à une sonde de ping
+                self.latency_reply(&addr, &body);
+                continue;
+            }
             if id == 156 {
                 // PacketViolationWarning : le jeu signale qu'il n'a pas pu lire un de nos paquets.
                 // C'est l'information la plus utile pour corriger le protocole : toujours journalisée.
@@ -581,8 +586,14 @@ impl Server {
                             &bedrock::jigsaw_structure_data(),
                         );
                     }
-                    if features.voxel_shapes {
-                        self.send(&addr, bedrock::ID_VOXEL_SHAPES, &bedrock::voxel_shapes());
+                    if features.voxel_shapes && !self.send_captured(&addr, bedrock::ID_VOXEL_SHAPES)
+                    {
+                        let protocol = self.clients.get(&addr).map(|c| c.protocol).unwrap_or(0);
+                        self.send(
+                            &addr,
+                            bedrock::ID_VOXEL_SHAPES,
+                            &bedrock::voxel_shapes(protocol),
+                        );
                     }
                     self.send(&addr, bedrock::ID_START_GAME, &start);
                     if self.cfg.debug {
@@ -1622,7 +1633,12 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        ping_probe: None,
+                        ping_seq: 0,
+                        ping_next: 0,
+                        ping_ms: None,
                         score_tag: String::new(),
+                        time_override: None,
                         player_props: Vec::new(),
                         contact_at: None,
                         in_wall: 0,
@@ -1685,10 +1701,12 @@ impl Server {
                         synced_far: 0,
                         ring_counts: (0, 0, 0),
                         saturation: 5.0,
+                        absorption: 0.0,
                         exhaustion: 0.0,
                         food_timer: 0,
                         eating: None,
                         eating_what: (0, 0),
+                        using_shown: false,
                         holding: None,
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),

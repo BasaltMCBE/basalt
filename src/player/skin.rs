@@ -10,6 +10,53 @@ const MAX_IMAGE: usize = 512 * 512 * 4;
 /// Taille maximale de la description de la forme du personnage.
 const MAX_GEOMETRY: usize = 512 * 1024;
 
+/// Au plus tant d'images animées par skin (le jeu en envoie une ou deux).
+const MAX_ANIMATIONS: usize = 8;
+
+/// Une image animée d'un skin : `frames` images de la même partie du corps, empilées.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkinAnimation {
+    pub width: u32,
+    pub height: u32,
+    /// Points de l'image, quatre octets par point
+    pub image: Vec<u8>,
+    /// Partie du corps : 1 visage, 2 corps en 32 × 32, 3 corps en 128 × 128
+    pub kind: u32,
+    pub frames: f32,
+    /// 0 : défilement continu, 1 : clignement des yeux
+    pub expression: u32,
+}
+
+impl SkinAnimation {
+    /// Une entrée de « AnimatedImageData » ; None si elle est incohérente.
+    fn from_client_data(doc: &Value) -> Option<SkinAnimation> {
+        let number = |key: &str, max: f64| -> Option<f64> {
+            doc.get(key)
+                .and_then(|v| v.as_f64())
+                .filter(|n| n.is_finite() && *n >= 0.0 && *n <= max)
+        };
+        let width = number("ImageWidth", 4096.0)? as u32;
+        let height = number("ImageHeight", 4096.0)? as u32;
+        let size = (width as usize) * (height as usize) * 4;
+        if size == 0 || size > MAX_IMAGE {
+            return None;
+        }
+        let text = doc.get("Image")?.as_str()?;
+        if text.len() > MAX_IMAGE * 4 / 3 + 8 {
+            return None;
+        }
+        let image = json::base64_decode(text).filter(|b| b.len() == size)?;
+        Some(SkinAnimation {
+            width,
+            height,
+            image,
+            kind: number("Type", 3.0)? as u32,
+            frames: number("Frames", 1024.0)? as f32,
+            expression: number("AnimationExpression", 16.0).unwrap_or(0.0) as u32,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skin {
     pub id: String,
@@ -27,6 +74,9 @@ pub struct Skin {
     pub geometry: Vec<u8>,
     pub engine_version: Vec<u8>,
     pub animation_data: Vec<u8>,
+    /// Images animées posées sur le skin (visage qui cligne des yeux, skins animés du
+    /// marché) : le jeu de ceux qui le voient les fait défiler lui-même
+    pub animations: Vec<SkinAnimation>,
     /// Bras larges (vrai) ou fins
     pub wide_arms: bool,
     /// Couleur de peau (AARRGGBB)
@@ -113,6 +163,15 @@ impl Skin {
             geometry: blob("SkinGeometryData", MAX_GEOMETRY)?,
             engine_version: blob("SkinGeometryDataEngineVersion", 32)?,
             animation_data: blob("SkinAnimationData", 64 * 1024)?,
+            // (une image animée incohérente est laissée de côté, pas le skin entier)
+            animations: doc
+                .get("AnimatedImageData")
+                .and_then(|v| v.as_arr())
+                .unwrap_or(&[])
+                .iter()
+                .take(MAX_ANIMATIONS)
+                .filter_map(SkinAnimation::from_client_data)
+                .collect(),
             wide_arms: doc.get("ArmSize").and_then(|v| v.as_str()) != Some("slim"),
             colour,
             premium: flag("PremiumSkin"),
@@ -141,6 +200,7 @@ impl Skin {
             geometry: b"null\n".to_vec(),
             engine_version: b"1.14.0".to_vec(),
             animation_data: Vec::new(),
+            animations: Vec::new(),
             wide_arms: true,
             colour: 0xffb0b0b0,
             premium: false,
@@ -231,6 +291,7 @@ impl Skin {
             geometry,
             engine_version: b"1.14.0".to_vec(),
             animation_data: Vec::new(),
+            animations: Vec::new(),
             wide_arms,
             premium: false,
             persona: false,
@@ -557,6 +618,7 @@ impl Skin {
             geometry,
             engine_version: b"1.14.0".to_vec(),
             animation_data: Vec::new(),
+            animations: Vec::new(),
             premium: false,
             profile_hash: String::new(),
             forced: true,
@@ -571,6 +633,7 @@ impl Skin {
             + self.geometry.len()
             + self.patch.len()
             + self.animation_data.len()
+            + self.animations.iter().map(|a| a.image.len()).sum::<usize>()
     }
 }
 
@@ -641,7 +704,7 @@ fn humanoid_bones(slim: bool) -> Vec<Value> {
 {{"name":"jacket","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,32],"inflate":0.25}}]}},
 {{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}}]}},
 {{"name":"hat","parent":"head","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[32,0],"inflate":0.5}}]}},
-{{"name":"cape","parent":"body","pivot":[0,24,3],"rotation":[0,180,0]}},
+{{"name":"cape","parent":"body","pivot":[0,24,3]}},
 {{"name":"leftArm","parent":"body","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[32,48]}}]}},
 {{"name":"leftSleeve","parent":"leftArm","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[48,48],"inflate":0.25}}]}},
 {{"name":"leftItem","parent":"leftArm","pivot":[6,15,1]}},
@@ -893,11 +956,11 @@ mod tests {
             bone("p0_bord").get("parent").unwrap().as_str(),
             Some("head")
         );
-        // (l'os de la cape est retourné, comme dans le jeu : ce qui s'y accroche se soulève vers l'arrière)
-        assert_eq!(
-            bone("cape").get("rotation").unwrap(),
-            &Value::Arr(vec![Value::Num(0.0), Value::Num(180.0), Value::Num(0.0)])
-        );
+        // L'os de la cape n'est pas tourné, comme dans geometry.humanoid.custom du jeu : la
+        // cape du joueur (geometry.cape) porte déjà son demi-tour, et l'animation du jeu
+        // (animation.player.cape) la soulève vers l'arrière. Tourné une 2e fois, l'os la
+        // retournait vers l'intérieur du corps : la cape ne se voyait pas.
+        assert!(bone("cape").get("rotation").is_none());
         assert_eq!(
             bone("p0_pointe").get("parent").unwrap().as_str(),
             Some("p0_bord")
@@ -1019,6 +1082,31 @@ mod tests {
             base64_encode(client_data(64, 32, 64 * 32).as_bytes(), true, false)
         );
         assert_eq!(Skin::from_client_jwt(&jwt).map(|s| s.height), Some(32));
+    }
+
+    #[test]
+    fn animated_images_of_a_skin_are_kept() {
+        // Visage qui cligne (3 images de 32 × 32 empilées), puis deux entrées incohérentes
+        let base = client_data(64, 64, 64 * 64);
+        let doc = format!(
+            r#"{},"AnimatedImageData":[{{"Frames":3.0,"Image":"{}","ImageHeight":96,"ImageWidth":32,"Type":1,"AnimationExpression":1}},{{"Frames":2.0,"Image":"{}","ImageHeight":64,"ImageWidth":32,"Type":2,"AnimationExpression":0}},{{"Frames":1.0,"Image":"","ImageHeight":32,"ImageWidth":32,"Type":9,"AnimationExpression":0}}]}}"#,
+            base.trim_end_matches('}'),
+            b64(&vec![5u8; 32 * 96 * 4]),
+            b64(&[1u8; 12]),
+        );
+        let skin = Skin::from_client_data(&json::parse(&doc).unwrap()).unwrap();
+        assert_eq!(skin.animations.len(), 1, "seule l'entrée cohérente reste");
+        let a = &skin.animations[0];
+        assert_eq!((a.width, a.height, a.image.len()), (32, 96, 32 * 96 * 4));
+        assert_eq!((a.kind, a.frames, a.expression), (1, 3.0, 1));
+        assert!(skin.size() >= 64 * 64 * 4 + 32 * 96 * 4);
+        // Un skin donné par un plugin ne garde pas les animations de celui du joueur
+        let image = crate::utils::image::Image {
+            w: 64,
+            h: 64,
+            rgba: vec![0; 64 * 64 * 4],
+        };
+        assert!(skin.with_image(image, false).unwrap().animations.is_empty());
     }
 
     #[test]

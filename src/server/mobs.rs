@@ -4813,7 +4813,7 @@ impl Server {
     /// Bloc à une position, sans jamais faire générer de terrain dans le tick : un chunk pas
     /// encore prêt compte comme un mur de pierre (la génération d'un chunk, surtout s'il
     /// contient une grande structure, prend jusqu'à plusieurs dixièmes de seconde).
-    fn mob_get(&self, x: i32, y: i32, z: i32) -> u32 {
+    pub(super) fn mob_get(&self, x: i32, y: i32, z: i32) -> u32 {
         if self.world.is_ready(x >> 4, z >> 4) {
             self.world.get(x, y, z)
         } else {
@@ -5694,8 +5694,9 @@ impl Server {
     }
 
     /// Le marchand ambulant : de temps en temps il arrive près d'un joueur avec deux lamas,
-    /// reste quarante minutes, puis repart. Un seul à la fois. Il ne vient que si les animaux
-    /// apparaissent (voir [`trader_comes`]) ; sinon celui qui est là repart dès que possible.
+    /// reste quarante minutes, puis repart. Un seul à la fois par monde (la visite est rangée
+    /// avec le monde : voir `Realm`). Il ne vient que si les animaux apparaissent (voir
+    /// [`trader_comes`]) et jamais dans le Nether ni l'End ; sinon celui qui est là repart.
     pub(super) fn trader_tick(&mut self) {
         let tick = self.tick;
         if !tick.is_multiple_of(200) {
@@ -5744,7 +5745,8 @@ impl Server {
             self.trader_visit = Some((ids, until));
             return;
         }
-        if !allowed {
+        // (dans le monde normal seulement : jamais dans le Nether ni dans l'End)
+        if !allowed || self.other_dimension() {
             return;
         }
         // Arrivée : une chance sur quatre toutes les vingt minutes
@@ -8806,7 +8808,7 @@ impl Server {
         } else {
             at
         };
-        let shot = self.mob_shoots(m, kind, at, damage, name);
+        let shot = self.mob_shoots_as(m, kind, at, damage, name, potion.map(|v| (v, false)));
         if let (Some(id), Some(variant)) = (shot, potion) {
             if let Some(s) = self.shots.get_mut(&id) {
                 s.potion = Some((variant, 0.75));
@@ -13900,7 +13902,7 @@ impl Server {
         let Some(c) = self.clients.get(addr) else {
             return;
         };
-        let (id, sneaking, sprinting) = (c.id, c.sneaking, c.sprinting);
+        let (id, sneaking, sprinting, using) = (c.id, c.sneaking, c.sprinting, Self::using_flag(c));
         let riding = if seat.is_some() {
             bedrock::FLAG_RIDING
         } else {
@@ -13944,7 +13946,7 @@ impl Server {
         entries.extend(extra);
         let packet = bedrock::set_actor_data(id, &entries);
         self.send(addr, bedrock::ID_SET_ACTOR_DATA, &packet);
-        let others = Self::remote_flags(sneaking, sprinting) | riding;
+        let others = Self::remote_flags(sneaking, sprinting) | riding | using;
         entries[0] = (0, bedrock::Meta::Long(others));
         let packet = bedrock::set_actor_data(id, &entries);
         let viewers: Vec<SocketAddr> = self

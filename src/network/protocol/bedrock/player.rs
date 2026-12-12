@@ -187,8 +187,8 @@ pub type ListedPlayer<'a> = (&'a [u8; 16], i64, &'a str, &'a crate::player::Skin
 
 /// Liste des joueurs avec leur apparence. C'est ce paquet qui donne son skin à un joueur
 /// (reconnu par son identifiant universel dans le paquet d'apparition) et son nom dans le menu.
-/// Disposition relevée auprès du serveur officiel 1.26.65 ; les pièces de personnage et les
-/// animations du visage, facultatives, ne sont pas transmises.
+/// Disposition relevée auprès du serveur officiel 1.26.65 ; les pièces de personnage,
+/// facultatives (la forme et l'image suffisent pour l'afficher), ne sont pas transmises.
 pub fn player_list_add(players: &[ListedPlayer]) -> Vec<u8> {
     let mut w = W::default();
     w.varu32(players.len() as u32);
@@ -218,7 +218,16 @@ fn write_skin(w: &mut W, skin: &crate::player::Skin) {
     w.u32(skin.width);
     w.u32(skin.height);
     bytes(w, &skin.data);
-    w.varu32(0); // animations du visage : aucune
+    // Images animées (visage, skins animés) : le jeu de ceux qui le voient les fait défiler
+    w.varu32(skin.animations.len() as u32);
+    for a in &skin.animations {
+        w.u32(a.width);
+        w.u32(a.height);
+        bytes(w, &a.image);
+        w.varu32(a.kind);
+        w.f32(a.frames);
+        w.varu32(a.expression);
+    }
     w.u32(skin.cape_width);
     w.u32(skin.cape_height);
     bytes(w, &skin.cape);
@@ -644,6 +653,7 @@ mod add_player_tests {
             geometry: b"g".to_vec(),
             engine_version: b"1.14.0".to_vec(),
             animation_data: Vec::new(),
+            animations: Vec::new(),
             wide_arms: true,
             colour: 0xff7e5337,
             premium: false,
@@ -665,6 +675,29 @@ mod add_player_tests {
         e.extend_from_slice(b"\x00\x00\x00\x01\x00\x00\x00\x04true\x01h");
         e.extend_from_slice(b"\x00\x00\x00\xed\xed\xed\xff");
         assert_eq!(p, e);
+    }
+
+    #[test]
+    fn animated_images_are_written_with_the_skin() {
+        let mut skin = crate::player::Skin::standard();
+        skin.animations.push(crate::player::SkinAnimation {
+            width: 1,
+            height: 2,
+            image: vec![7; 8],
+            kind: 1,
+            frames: 2.0,
+            expression: 1,
+        });
+        let mut w = W::default();
+        write_skin(&mut w, &skin);
+        let mut e: Vec<u8> = vec![1];
+        e.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0, 8, 7, 7, 7, 7, 7, 7, 7, 7, 1]);
+        e.extend_from_slice(&2.0f32.to_le_bytes());
+        e.push(1);
+        assert!(
+            w.0.windows(e.len()).any(|x| x == e.as_slice()),
+            "nombre d'animations puis largeur, hauteur, image, partie, images, expression"
+        );
     }
 
     #[test]
@@ -761,5 +794,30 @@ mod add_player_tests {
         );
         assert_eq!(&ours[n - 29..n - 7], base_layer);
         assert_eq!(&ours[n - 7..], &[0, 0, 0, 8, 0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    /// PlaySound d'après la documentation de Mojang (PlaySoundPacketPayload) : nom, position
+    /// (trois entiers compressés, en huitièmes de bloc), volume, hauteur, répétitions
+    /// (compressé), portée ignorée, puis quatre champs facultatifs (poignée, position de
+    /// lecture, délai, attache) : un octet nul chacun quand ils sont absents. Avant la 1.26.70,
+    /// seuls les deux premiers. Un octet de trop ou de moins et le jeu se déconnecte (« read()
+    /// overflow … packetId: 86 »).
+    #[test]
+    fn play_sound_has_the_documented_layout() {
+        let name = "random.orb";
+        let at = (1.0, 2.0, -1.0);
+        let old = super::play_sound(name, at, 1.0, 1.0, false);
+        let new = super::play_sound(name, at, 1.0, 1.0, true);
+        let mut head = vec![name.len() as u8];
+        head.extend_from_slice(name.as_bytes());
+        head.extend_from_slice(&[16, 32, 15]); // 8, 16, -8 en entiers signés compressés
+        head.extend_from_slice(&1.0f32.to_le_bytes());
+        head.extend_from_slice(&1.0f32.to_le_bytes());
+        head.extend_from_slice(&[0, 0]); // répétitions, portée
+        assert_eq!(old, [head.clone(), vec![0, 0]].concat());
+        assert_eq!(new, [head, vec![0, 0, 0, 0]].concat());
     }
 }

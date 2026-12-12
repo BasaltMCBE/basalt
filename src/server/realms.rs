@@ -97,6 +97,7 @@ pub(super) struct Realm {
     losses_told: usize,
     time_frozen: Option<i64>,
     do_weather: bool,
+    trader_visit: Option<(Vec<i64>, u64)>,
 }
 
 impl Realm {
@@ -144,6 +145,7 @@ impl Realm {
             losses_told: 0,
             time_frozen: None,
             do_weather: true,
+            trader_visit: None,
         }
     }
 }
@@ -202,7 +204,8 @@ impl Server {
             pistons,
             losses_told,
             time_frozen,
-            do_weather
+            do_weather,
+            trader_visit
         );
     }
 

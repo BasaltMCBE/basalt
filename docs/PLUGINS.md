@@ -455,6 +455,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
 | | `joueur:damage(n)` | blesse le joueur comme un coup : son armure, ses effets et les écouteurs de dégâts comptent |
 | `joueur:getMaxHealth()` | `joueur:setMaxHealth(n)` | vie maximale (20 par défaut) |
+| `joueur:getAbsorption()` | | cœurs jaunes de l'effet `absorption` (4 points par niveau) : les coups les usent avant la vie ; ils disparaissent à la fin de l'effet |
 | `joueur:getFood()` | `joueur:setFood(n)` | faim, de 0 à 20 |
 | `joueur:getXpLevel()` | `joueur:setXpLevel(n)` | niveau d'expérience |
 | `joueur:getXpProgress()` | `joueur:setXpProgress(n)` | progression vers le niveau suivant, de 0 à 1 |
@@ -547,9 +548,11 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
 | | `joueur:sendTip(texte)` | astuce brève au-dessus de la barre d'objets ; ne remplace ni le titre ni la barre d'action, et un pack de ressources peut la redessiner (binding `#tip_text` du HUD) |
 | | `joueur:clearTitle()` | efface le titre affiché |
+| Heure | `joueur:setTime(ticks)` | heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ; ni le cycle du monde, ni `/time`, ni `monde:setTime` ne la remplacent chez lui ; `joueur:setTime(nil)` lui rend l'heure du monde |
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
 | Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
+| Connexion | `joueur:getPing()` | ping du joueur en millisecondes (aller-retour entre le serveur et son jeu, lissé, mesuré toutes les 2 secondes) ; `nil` tant que la première mesure n'est pas revenue. Derrière `basalt proxy`, c'est le ping jusqu'au jeu du joueur, pas celui de la liaison avec le proxy |
 | Skin | `joueur:getSkin()` | skin annoncé par son jeu à la connexion : `{ id, width, height, data, persona }`, où `data` est l'image brute (4 octets RGBA par point, ligne par ligne, `width × height × 4` octets) ; `nil` s'il n'en a pas annoncé. Un skin donné par un plugin (`setSkin`) n'y change rien |
 
 Les noms de particules et de sons sont ceux des packs de ressources du jeu
@@ -604,8 +607,8 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 
 **Pièces de skin.** Une pièce est une petite forme (export Blockbench « Bedrock Entity ») et son
 image. Chaque os s'accroche à un os du personnage par son champ `parent` : `head`, `body`,
-`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (retourné d'un demi-tour ; il se
-soulève quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
+`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (l'os de la cape du jeu, sans rotation ; il se
+soulève vers l'arrière quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
 cube (le squelette que Blockbench exporte avec la pièce) sert seulement de repère. L'image de
 la pièce doit avoir la taille annoncée par sa forme (256 × 256 au plus).
 
@@ -2223,6 +2226,7 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `xp`, `xpMax` | nombre | expérience rendue quand il est cassé (un nombre tiré entre les deux ; `xp` seul : toujours ce nombre) | aucune |
 | `solid` | vrai ou faux | arrête les joueurs ; `false` pour une plante, qu'on traverse | vrai |
 | `width`, `height` | nombre (0,0625 à 1) | boîte du bloc, en blocs : centrée, posée au sol. C'est elle qu'on vise et elle qui arrête le joueur (`height = 0.5` pour une dalle) | 1 et 1 : le cube entier |
+| `box` | liste de six nombres (0 à 1) | boîte libre, en blocs : deux coins opposés `{ x1, y1, z1, x2, y2, z2 }`, au seizième près. Pour un modèle qui n'est ni centré ni posé au sol : accroché en haut, collé au fond du bloc… Elle tourne avec le bloc (`rotation`) et remplace `width` et `height` | aucune : `width` et `height` |
 | `friction` | nombre (0,1 à 1) | glissance (glace : 0,98) | 0,6 |
 | `drops`, `falls`, `needsFloor`, `breakable` | | butin et comportement, comme dans `server.blocks.modify` | se rend lui-même |
 | `category`, `group`, `creative` | | place dans le menu créatif, comme pour un objet | onglet `construction` |

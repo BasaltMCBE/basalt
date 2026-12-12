@@ -21,6 +21,7 @@ impl Server {
                     name_tag: d.name_tag.clone(),
                     health: d.health,
                     max_health: d.max_health,
+                    absorption: c.absorption,
                     food: d.food,
                     xp_level: d.xp_level,
                     xp_progress: d.xp_progress,
@@ -54,6 +55,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    ping: c.ping_now(),
                     score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()
@@ -315,6 +317,14 @@ impl Server {
                 }
                 Action::Modify(_, kind, n, _, _) if kind == "inv" => {
                     self.enter_player(n);
+                    true
+                }
+                // Un formulaire part vers le joueur, dans le monde où il est (sinon il n'est
+                // trouvé que s'il se trouve dans le monde où le serveur est entré en dernier)
+                Action::Modify(_, kind, _, _, sheet) if kind == "form" => {
+                    if let Some((player, _)) = sheet.split_once('\t') {
+                        self.enter_player(player);
+                    }
                     true
                 }
                 // Une créature est là où elle est : l'ordre la suit dans son monde

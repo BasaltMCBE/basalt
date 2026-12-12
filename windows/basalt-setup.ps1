@@ -130,6 +130,13 @@ $Translations = @(
     @('Mise à jour : {0} -> {1}', 'Updating: {0} -> {1}'),
     @('Mise à jour depuis le code source de {0}', 'Updating from the source code in {0}'),
     @('Basalt est à jour ({0}). La version précédente est gardée dans basalt.exe.bak.', 'Basalt is up to date ({0}). The previous version is kept as basalt.exe.bak.'),
+    @('Le serveur installé est en {0}, pas en {1} : il est remplacé.', 'The installed server is {0}, not {1}: replacing it.'),
+    @('Code source récupéré avec git (dernière version du dossier).', 'Source code fetched with git (latest version of the folder).'),
+    @('git n''a pas pu mettre à jour le code source de {0} : il est compilé tel quel.', 'git could not update the source code in {0}: building it as is.'),
+    @('Le code source de {0} est en {1}, plus ancien que la dernière version publiée ({2}).', 'The source code in {0} is {1}, older than the latest release ({2}).'),
+    @('Installer plutôt la version publiée {0} (recommandé) ?', 'Install the published release {0} instead (recommended)?'),
+    @('Serveur installé : {0}', 'Installed server: {0}'),
+    @('Lancez-le avec le raccourci "Basalt" ou {0} : un autre basalt.exe ailleurs ne change pas.', 'Start it with the "Basalt" shortcut or {0}: another basalt.exe elsewhere is not changed.'),
     @('server.properties, basalt.yml et vos plugins n''ont pas été modifiés.', 'server.properties, basalt.yml and your plugins were not changed.'),
     @('Basalt n''est pas installé.', 'Basalt is not installed.'),
     @('Supprimer aussi les réglages, le monde et les plugins de {0} ?', 'Also delete the settings, the world and the plugins in {0}?'),
@@ -693,6 +700,38 @@ function Do-Install {
     Say 'Dans Minecraft : Jouer > Serveurs > Ajouter un serveur, adresse 127.0.0.1, port 19132.'
 }
 
+# Version reellement installee : celle que donne basalt.exe --version (« basalt 0.4.3 ... »),
+# install.json pouvant ne plus correspondre (basalt.exe remplace a la main, ancien fichier...)
+function Get-InstalledVersion {
+    if (-not (Test-Path $ExePath)) { return $null }
+    try {
+        $out = & $ExePath --version 2>$null | Select-Object -First 1
+        if ("$out" -match '^basalt\s+(\S+)') { return $Matches[1] }
+    } catch { }
+    return $null
+}
+
+# Numero comparable d'une version (« v0.4.3 », « 0.4.3-dev.abc1234 » -> 0.4.3) ; $null sinon
+function ConvertTo-Version($text) {
+    if ("$text" -match '(\d+)\.(\d+)\.(\d+)') { return [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    return $null
+}
+
+# Code source a jour avant de le compiler : un dossier clone avec git est mis a jour
+# (git pull --ff-only). Sinon, ou si git echoue, le code est compile tel quel.
+function Update-SourceDir {
+    if (-not (Test-Path (Join-Path $SourceDir '.git'))) { return }
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { return }
+    $oldPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $git.Source -C $SourceDir pull --ff-only 2>&1 | ForEach-Object { "$_" } | Out-Host
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $oldPref
+    if ($code -eq 0) { Say 'Code source récupéré avec git (dernière version du dossier).' }
+    else { Warn "git n'a pas pu mettre à jour le code source de $SourceDir : il est compilé tel quel." }
+}
+
 function Do-Update {
     $state = Get-State
     if (-not $state) {
@@ -702,13 +741,39 @@ function Do-Update {
     }
     if (-not $Repo -and $state.repo) { $script:Repo = $state.repo }
 
+    if (-not $Repo) {
+        # Code source plus ancien que la derniere version publiee (dossier jamais mis a jour) :
+        # le recompiler redonnerait l'ancien serveur, en disant qu'il est « a jour »
+        Update-SourceDir
+        $latest = $null
+        try {
+            $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/BasaltMCBE/basalt/releases/latest' -Headers @{ 'User-Agent' = 'basalt-setup' }
+        } catch { }
+        $src = ConvertTo-Version (Get-SourceVersion)
+        $pub = if ($latest) { ConvertTo-Version $latest.tag_name } else { $null }
+        if ($src -and $pub -and $src -lt $pub) {
+            Warn "Le code source de $SourceDir est en $(Get-SourceVersion), plus ancien que la dernière version publiée ($($latest.tag_name))."
+            if (Confirm-Step "Installer plutôt la version publiée $($latest.tag_name) (recommandé) ?") {
+                $script:Repo = 'BasaltMCBE/basalt'
+            }
+        }
+    }
+
     if ($Repo) {
         $release = Get-LatestRelease
-        if ($release.tag_name -eq $state.version) {
+        # (comparee au serveur vraiment installe, pas seulement a install.json)
+        $installed = Get-InstalledVersion
+        $wanted = ConvertTo-Version $release.tag_name
+        $have = ConvertTo-Version $installed
+        if ($release.tag_name -eq $state.version -and $have -and $have -eq $wanted) {
             Say "Déjà à jour ($($state.version))."
+            Say "Serveur installé : $ExePath"
             return
         }
-        Say "Mise à jour : $($state.version) -> $($release.tag_name)"
+        if ($installed -and $have -ne $wanted -and $release.tag_name -eq $state.version) {
+            Warn "Le serveur installé est en $installed, pas en $($release.tag_name) : il est remplacé."
+        }
+        Say "Mise à jour : $(if ($installed) { $installed } else { $state.version }) -> $($release.tag_name)"
         Stop-Server
         $package = Get-FromGitHub $release
     } else {
@@ -722,7 +787,10 @@ function Do-Update {
     Install-Data
     Add-Firewall
     Save-Lang
-    Say "Basalt est à jour ($($package.Version)). La version précédente est gardée dans basalt.exe.bak."
+    $now = Get-InstalledVersion
+    Say "Basalt est à jour ($(if ($now) { $now } else { $package.Version })). La version précédente est gardée dans basalt.exe.bak."
+    Say "Serveur installé : $ExePath"
+    Say "Lancez-le avec le raccourci `"Basalt`" ou $(Join-Path $InstallDir 'Demarrer Basalt.cmd') : un autre basalt.exe ailleurs ne change pas."
     Say 'server.properties, basalt.yml et vos plugins n''ont pas été modifiés.'
 }
 
