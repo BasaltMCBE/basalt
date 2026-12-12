@@ -5290,6 +5290,10 @@ function Arc:onPlayerJoin(event)
   end
 end
 server.registerEvents(Arc)
+server.command("usure", "Usure de l'arc et flèches restantes", function(args, p)
+  local inv = p:getInventory()
+  p:sendMessage("usure=" .. inv:getItem(0):getDamage() .. " fleches=" .. inv:getItem(1):getCount())
+end)
 "#;
     write_plugin(&dir, "arc", plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
@@ -5341,6 +5345,20 @@ server.registerEvents(Arc)
         arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
     }
     assert!(arrow, "la flèche n'est pas partie en survie");
+    // L'arc s'est usé d'un cran et la flèche a été dépensée (l'arc restait neuf : il n'avait
+    // pas de durabilité côté serveur)
+    let text = "/usure";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    a.game(77, &body, Some(0xff));
+    let mut worn = false;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until && !worn {
+        let (id, body) = a.recv_game(true);
+        worn = id == 9 && body.windows(18).any(|w| w == b"usure=1 fleches=63");
+    }
+    assert!(worn, "l'arc ne s'use pas, ou la flèche n'est pas dépensée");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

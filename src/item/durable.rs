@@ -74,6 +74,31 @@ mod tests {
         ));
         assert_eq!((bread.count, bread.damage), (3, 0));
     }
+
+    #[test]
+    fn bows_and_other_gear_wear_out_too() {
+        // Arc, arbalète, canne à pêche… ne sont ni des outils ni des armures, mais s'usent
+        // d'un cran par usage, comme dans le jeu
+        for (name, max) in [
+            ("bow", 385),
+            ("minecraft:crossbow", 464),
+            ("fishing_rod", 384),
+            ("flint_and_steel", 65),
+        ] {
+            let item = VanillaItems::get(name);
+            assert_eq!(item.max_durability(), max, "{name}");
+            let mut stack = ItemStack::new(1, 1, 0);
+            assert!(!apply_wear(&mut stack, item.as_ref(), Usage::Strike));
+            assert!(!apply_wear(&mut stack, item.as_ref(), Usage::Mine));
+            assert_eq!(stack.damage, 2, "{name}");
+        }
+        // Un arc à un cran de casser casse au tir suivant
+        let bow = VanillaItems::get("bow");
+        let mut stack = ItemStack::new(1, 1, 0);
+        stack.damage = 384;
+        assert!(apply_wear(&mut stack, bow.as_ref(), Usage::Strike));
+        assert!(stack.is_empty());
+    }
 }
 
 #[cfg(test)]
