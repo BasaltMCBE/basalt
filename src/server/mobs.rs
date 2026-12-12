@@ -678,6 +678,55 @@ impl Species {
             Species::Llama | Species::Horse | Species::Donkey | Species::Mule
         ) || self.born_tame()
     }
+    /// Se laisse mener en laisse (« minecraft:leashable » des fiches du jeu) : les animaux et
+    /// les golems, pas les monstres, les villageois ni les boss. Sans cette liste, une laisse
+    /// tendue (par un client modifié) emmenait un warden, un wither ou le dragon.
+    fn leashable(self) -> bool {
+        use Species::*;
+        matches!(
+            self,
+            Cow | Pig
+                | Sheep
+                | Chicken
+                | Rabbit
+                | Mooshroom
+                | Goat
+                | Llama
+                | Horse
+                | Donkey
+                | Mule
+                | Wolf
+                | Cat
+                | IronGolem
+                | Fox
+                | Ocelot
+                | Panda
+                | PolarBear
+                | Frog
+                | Camel
+                | Sniffer
+                | Armadillo
+                | Strider
+                | SnowGolem
+                | SkeletonHorse
+                | ZombieHorse
+                | TraderLlama
+                | Bee
+                | Parrot
+                | Allay
+                | Squid
+                | GlowSquid
+                | Dolphin
+                | Axolotl
+                | Hoglin
+                | Zoglin
+                | CopperGolem
+                | HappyGhast
+                | Nautilus
+                | ZombieNautilus
+                | CamelHusk
+        )
+    }
     /// Monture apprivoisée d'emblée (« is_tamed » des fiches du jeu) : il suffit de la seller
     fn born_tame(self) -> bool {
         matches!(
@@ -1798,6 +1847,14 @@ const TRADER_JOB: i32 = 100;
 /// Durée de sa visite : quarante minutes, comme dans le jeu.
 const TRADER_STAY: u64 = 48_000;
 
+/// Le marchand ambulant et ses deux lamas viennent seulement si les animaux apparaissent
+/// (réglage `spawn-animals`, ou règle doMobSpawning qui le règle aussi) et si les échanges sont
+/// permis. Bedrock n'a pas de règle doTraderSpawning (elle n'existe que sur Java) : sans ce
+/// lien, couper les animaux laissait venir marchands et lamas.
+fn trader_comes(cfg: &crate::utils::config::Config) -> bool {
+    cfg.spawn_animals && cfg.vanilla.trading
+}
+
 /// Métier que donne un poste de travail (d'après le nom du bloc).
 fn station_job(block: &str) -> Option<i32> {
     Some(match block.trim_start_matches("minecraft:") {
@@ -2613,6 +2670,9 @@ pub(super) struct Mob {
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
     view: f32,
+    /// Joueurs (pseudo en minuscules) à qui elle est cachée (`creature:hideFrom(joueur)`) ;
+    /// pas enregistré : une créature rangée puis revenue est de nouveau vue de tous
+    hidden_from: std::collections::HashSet<String>,
     /// Texte du bouton d'interaction montré par le jeu quand on la vise (mobile, manette) ;
     /// vide : pas de bouton
     interact: String,
@@ -4864,26 +4924,31 @@ impl Server {
     pub(super) fn mob_free(&self, x: i32, y: i32, z: i32) -> bool {
         let s = self.mob_get(x, y, z);
         let p = &self.world.generator().blocks;
-        // (herbes marines et laminaires se traversent comme l'eau qui les contient ; un lit ou
-        // une dalle basse ne remplit pas son bloc : on y entre, et on se tient dessus)
-        s == p.water || p.aquatic.contains(&s) || self.npc_passable(s) || self.low_top(s).is_some()
+        // (herbes marines et laminaires se traversent comme l'eau qui les contient ; un tapis,
+        // un lit ou une dalle basse ne remplit pas son bloc : on y entre, et on se tient dessus)
+        s == p.water
+            || p.aquatic.contains(&s)
+            || self.npc_passable(s)
+            || self.low_top(s).is_some()
+            || self.no_collision(s)
     }
 
-    /// Hauteur du dessus d'un bloc bas (lit, dalle du bas), en fraction de bloc.
-    fn low_top(&self, state: u32) -> Option<f32> {
+    /// Bloc sans collision pour une créature (plaque de pression, panneau, bannière…).
+    pub(super) fn no_collision(&self, state: u32) -> bool {
+        self.data
+            .as_ref()
+            .and_then(|d| d.block_name(state))
+            .map(|n| crate::block::shape::no_collision(n.strip_prefix("minecraft:").unwrap_or(n)))
+            .unwrap_or(false)
+    }
+
+    /// Hauteur du dessus d'un bloc bas (tapis, neige, lit, dalle du bas, trappe fermée…), en
+    /// fraction de bloc : voir `block::shape::low_top`.
+    pub(super) fn low_top(&self, state: u32) -> Option<f32> {
         let d = self.data.as_ref()?;
         let name = d.block_name(state)?;
-        if name == "minecraft:bed" {
-            return Some(0.5625);
-        }
-        if name.ends_with("_slab")
-            && !name.contains("double")
-            && d.prop(state, "minecraft:vertical_half")
-                == Some(crate::data::Prop::Str("bottom".into()))
-        {
-            return Some(0.5);
-        }
-        None
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        crate::block::shape::low_top(short, &|k| d.prop(state, k))
     }
 
     /// Bloc sur lequel une créature ne grimpe pas d'un saut : barrières et murets (trop hauts
@@ -5203,6 +5268,7 @@ impl Server {
             fixed: false,
             hidden: false,
             view: 0.0,
+            hidden_from: std::collections::HashSet::new(),
             interact: String::new(),
             plugin_ridden: false,
             perched: None,
@@ -5538,7 +5604,12 @@ impl Server {
                 let chunk = ((m.pos.0.floor() as i32) >> 4, (m.pos.2.floor() as i32) >> 4);
                 let has_chunk = c.delivered.contains(&chunk);
                 let view = m.view_distance();
-                if far < view * view && m.dead.is_none() && has_chunk {
+                let cache = !m.hidden_from.is_empty()
+                    && c.name
+                        .as_ref()
+                        .map(|n| m.hidden_from.contains(&n.to_lowercase()))
+                        .unwrap_or(false);
+                if far < view * view && m.dead.is_none() && has_chunk && !cache {
                     if c.mobs_seen.insert(m.id) {
                         out.push((
                             *addr,
@@ -5587,7 +5658,7 @@ impl Server {
                             ));
                         }
                     }
-                } else if (far > (view + 16.0) * (view + 16.0) || !has_chunk)
+                } else if (far > (view + 16.0) * (view + 16.0) || !has_chunk || cache)
                     && c.mobs_seen.remove(&m.id)
                 {
                     out.push((*addr, bedrock::ID_REMOVE_ACTOR, bedrock::remove_actor(m.id)));
@@ -5623,19 +5694,21 @@ impl Server {
     }
 
     /// Le marchand ambulant : de temps en temps il arrive près d'un joueur avec deux lamas,
-    /// reste quarante minutes, puis repart. Un seul à la fois.
+    /// reste quarante minutes, puis repart. Un seul à la fois. Il ne vient que si les animaux
+    /// apparaissent (voir [`trader_comes`]) ; sinon celui qui est là repart dès que possible.
     pub(super) fn trader_tick(&mut self) {
         let tick = self.tick;
-        if !tick.is_multiple_of(200) || !self.cfg.vanilla.trading {
+        if !tick.is_multiple_of(200) {
             return;
         }
+        let allowed = trader_comes(&self.cfg);
         // Départ : lui et ses lamas disparaissent (pas pendant un échange)
         if let Some((ids, until)) = self.trader_visit.clone() {
             let busy = self
                 .clients
                 .values()
                 .any(|c| c.inv.trade_mob == Some(ids[0]));
-            if !self.mobs.contains_key(&ids[0]) || (tick >= until && !busy) {
+            if !self.mobs.contains_key(&ids[0]) || ((tick >= until || !allowed) && !busy) {
                 for id in ids {
                     if self.mobs.contains_key(&id) {
                         self.remove_mob(id);
@@ -5662,7 +5735,16 @@ impl Server {
                     })
                     .map(|m| m.id),
             );
-            self.trader_visit = Some((ids, tick + TRADER_STAY / 2));
+            // (apparition coupée : il repart au passage suivant)
+            let until = if allowed {
+                tick + TRADER_STAY / 2
+            } else {
+                tick
+            };
+            self.trader_visit = Some((ids, until));
+            return;
+        }
+        if !allowed {
             return;
         }
         // Arrivée : une chance sur quatre toutes les vingt minutes
@@ -10635,6 +10717,22 @@ impl Server {
                 self.mobs_dirty = true;
             }
             // Distance de vue en blocs (« 0 » : l'ordinaire)
+            // Cachée à un joueur (pseudo), ou de nouveau montrée
+            "hide" | "show" => {
+                let qui = value.trim().to_lowercase();
+                if qui.is_empty() {
+                    return Err("joueur manquant".to_string());
+                }
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if verb == "hide" {
+                        m.hidden_from.insert(qui);
+                    } else {
+                        m.hidden_from.remove(&qui);
+                    }
+                }
+                self.mobs_dirty = true;
+                return Ok(());
+            }
             "view" => {
                 let d = value.parse::<f32>().unwrap_or(0.0);
                 let d = if d.is_finite() {
@@ -10684,7 +10782,13 @@ impl Server {
                 }
             }
             "name" => {
-                let label: String = value.chars().filter(|c| !c.is_control()).take(64).collect();
+                // Retours à la ligne gardés (le jeu affiche le nom sur plusieurs lignes, sous
+                // un seul fond) ; 512 caractères au plus, assez pour un panneau d'une dizaine de lignes
+                let label: String = value
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .take(512)
+                    .collect();
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.label = label.clone();
                     m.label_always = true;
@@ -11382,8 +11486,13 @@ impl Server {
         let index = usize::try_from(recipe - TRADE_NET_BASE as i64).ok()?;
         let offers = self.villager_offers(mob, addr);
         let (o, xp) = offers.get(index)?;
-        // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus
-        let tier = self.mobs.get(&mob).map(|m| trade_tier(m.trade_xp))?;
+        // Épuisée, ou d'un niveau que le villageois n'a pas encore : refus (et plus d'échange
+        // avec un villageois mort pendant que l'écran restait ouvert chez un jeu en retard)
+        let tier = self
+            .mobs
+            .get(&mob)
+            .filter(|m| m.dead.is_none())
+            .map(|m| trade_tier(m.trade_xp))?;
         if o.uses + times > o.max_uses || o.tier > tier {
             return None;
         }
@@ -11538,7 +11647,7 @@ impl Server {
             return true;
         }
         // Une laisse en main : il est attaché au joueur
-        if held == "lead" && m.leash.is_none() && m.rider.is_none() {
+        if held == "lead" && m.leash.is_none() && m.rider.is_none() && m.species.leashable() {
             if let Some(mob) = self.mobs.get_mut(&id) {
                 mob.leash = Some(Leash::Player(*addr));
                 mob.target = None;
@@ -15056,6 +15165,20 @@ pub(crate) fn mount_fall_damage(distance: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trader_follows_spawn_animals() {
+        let mut cfg = crate::utils::config::Config::default();
+        assert!(trader_comes(&cfg), "vient par défaut");
+        cfg.spawn_animals = false;
+        assert!(
+            !trader_comes(&cfg),
+            "spawn-animals coupé : ni marchand ni lamas"
+        );
+        cfg.spawn_animals = true;
+        cfg.vanilla.trading = false;
+        assert!(!trader_comes(&cfg), "échanges coupés : pas de marchand");
+    }
 
     #[test]
     fn plugins_add_remove_and_clear_trades() {

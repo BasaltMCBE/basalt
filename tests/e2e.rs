@@ -335,6 +335,7 @@ fn start_with(
     start_opts(dir, max_per_ip, false)
 }
 
+#[allow(clippy::ptr_arg)]
 fn start_opts(
     dir: &PathBuf,
     max_per_ip: usize,
@@ -602,10 +603,10 @@ fn full_connection_flow() {
     assert_eq!(d.expect_disconnect(), "Un joueur porte déjà ce pseudo.");
 
     // 5 bis. Versions d'avant la 1.26.60 : refusées (« jeu trop ancien »)
-    for proto in [2168, 2193] {
+    for proto in [2168i32, 2193] {
         let mut v = Client::new(addr);
         v.handshake();
-        v.game(0xc1, &(proto as i32).to_be_bytes(), None);
+        v.game(0xc1, &proto.to_be_bytes(), None);
         assert_eq!(
             v.recv_game(false),
             (2, 1i32.to_be_bytes().to_vec()),
@@ -614,10 +615,10 @@ fn full_connection_flow() {
         );
     }
     // Autres versions : la suite de paquets s'adapte au protocole du client
-    for (proto, jigsaw, chunk_flag) in [(2259, true, true)] {
+    for (proto, jigsaw, chunk_flag) in [(2259i32, true, true)] {
         let mut v = Client::new(addr);
         v.handshake();
-        v.game(0xc1, &(proto as i32).to_be_bytes(), None);
+        v.game(0xc1, &proto.to_be_bytes(), None);
         let (id, body) = v.recv_game(false);
         // le profil SCTP n'existe qu'à partir de la préversion 1.26.70
         assert_eq!(
@@ -1423,9 +1424,14 @@ fn a_plugin_rewrites_death_messages_and_cancels_damage() {
         "regles",
         r#"
 local Regles = {}
+local bloque = true
 function Regles:onEntityDamage(event)
-  if event:getCause() == EntityDamageEvent.CAUSE_CUSTOM then event:cancel() end   -- les coups des plugins ne passent pas
+  if bloque and event:getCause() == EntityDamageEvent.CAUSE_CUSTOM then event:cancel() end   -- les coups des plugins ne passent pas
 end
+server.command("libre", "laisse passer les coups", function(args, joueur)
+  bloque = false
+  if joueur then joueur:setGamemode(0) end   -- (en créatif, rien ne blesse)
+end)
 function Regles:onPlayerDeath(event)
   event:setDeathMessage("FIN DE " .. event:getPlayer():getName())
 end
@@ -1462,6 +1468,10 @@ end)
     // Le coup du plugin est annulé par l'écouteur : la vie reste entière
     command(&mut steve, "/frappe");
     expect_text(&mut steve, "vie 20");
+    // Sans écouteur qui l'annule, joueur:damage blesse vraiment
+    command(&mut steve, "/libre");
+    command(&mut steve, "/frappe");
+    expect_text(&mut steve, "vie 15");
     // La mort, elle, a lieu, et son message est celui du plugin
     command(&mut steve, "/fin");
     expect_text(&mut steve, "FIN DE Steve");
@@ -5235,7 +5245,16 @@ fn players_shoot_arrows_with_a_bow() {
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Arc = {}
-function Arc:onPlayerJoin(event) event:getPlayer():give("minecraft:bow", 1) end
+function Arc:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Alex" then
+    p:setGamemode(0)
+    p:give("minecraft:bow", 1)
+    p:give("minecraft:arrow", 64)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
 server.registerEvents(Arc)
 "#;
     write_plugin(&dir, "arc", plugin).unwrap();
@@ -5261,6 +5280,33 @@ server.registerEvents(Arc)
         arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
     }
     assert!(arrow, "la flèche n'est pas partie");
+    // En survie, le jeu joint au relâchement la flèche qu'il compte déjà dépensée (une action
+    // d'inventaire) : la flèche doit partir quand même (elle restait invisible, jamais tirée)
+    let mut a = Client::join(addr, "Alex");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    a.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_millis(1300);
+    while std::time::Instant::now() < until {
+        a.recv_game(true);
+    }
+    // (une action : conteneur 0, fenêtre 0, case 1, 64 flèches → 63, abrégées)
+    a.game(
+        30,
+        &[
+            0, 0, 4, 1, 0, 0, 1, 1, 1, 0x40, 0, 1, 1, 0x3f, 0, 0, 0, 0, 0,
+        ],
+        Some(0xff),
+    );
+    let mut arrow = false;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until && !arrow {
+        let (id, body) = a.recv_game(true);
+        arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
+    }
+    assert!(arrow, "la flèche n'est pas partie en survie");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -6589,7 +6635,7 @@ fn the_management_api_answers_with_a_token_only() {
     let coord = |key: &str| -> i32 {
         let at = list.find(key).unwrap() + key.len();
         list[at..]
-            .split(|ch: char| ch == ',' || ch == '}')
+            .split([',', '}'])
             .next()
             .unwrap()
             .trim()
@@ -8648,7 +8694,7 @@ end)
             .collect()
     };
     let mut steve = Client::join(addr, "Steve");
-    let mut step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
+    let step = |steve: &mut Client, give: &str, block: &str, expected: &str| {
         // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
         std::thread::sleep(Duration::from_millis(5200));
         command(steve, "/gamemode creative");
@@ -10126,7 +10172,7 @@ end)
     // Indicateurs (donnée 0, entier 64 bits) d'un SetActorData
     let flags = |body: &[u8]| -> Option<i64> {
         let mut i = 0;
-        let mut varint = |i: &mut usize| -> u64 {
+        let varint = |i: &mut usize| -> u64 {
             let (mut v, mut shift) = (0u64, 0);
             while *i < body.len() {
                 let b = body[*i];
@@ -10932,6 +10978,751 @@ end)
         "la créature n'apparaît pas une fois à sa distance de vue"
     );
     assert!(refus, "setViewDistance accepte autre chose qu'un nombre");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un feu de camp allumé crépite près des joueurs, même posé par un plugin (sans données de
+/// bloc) : le jeu ne joue pas ce bruit de lui-même.
+#[test]
+fn a_lit_campfire_crackles() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-feu-camp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Feu = {}
+function Feu:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  server.getWorld():setBlock(math.floor(x) + 2, math.floor(y), math.floor(z), "minecraft:campfire")
+end
+server.registerEvents(Feu)
+"#;
+    write_plugin(&dir, "feu", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let mut crackle = false;
+    // (1,6 % par tick : trois secondes en moyenne ; 25 secondes sans bruit, une chance sur 10⁵)
+    let until = std::time::Instant::now() + Duration::from_secs(25);
+    while std::time::Instant::now() < until && !crackle {
+        if let Some((123, body)) = c.poll_game(Duration::from_millis(200)) {
+            crackle |= body.windows(22).any(|w| w == b"block.campfire.crackle");
+        }
+    }
+    assert!(crackle, "le feu de camp ne crépite pas");
+    drop(c);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
+/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
+/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
+#[test]
+fn a_fishing_hook_stops_on_the_ground() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Peche = {}
+function Peche:onPlayerJoin(event) event:getPlayer():give("minecraft:fishing_rod", 1) end
+server.registerEvents(Peche)
+"#;
+    write_plugin(&dir, "peche", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    // Clic dans le vide : la canne lance son bouchon
+    c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let f32_at = |b: &[u8], at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let mut hook: Option<u32> = None;
+    let mut last_y = f32::NAN;
+    let mut stopped_at: Option<f32> = None;
+    let mut moves_after = 0;
+    let mut teleported = false;
+    let mut removed = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until {
+        let Some((id, body)) = c.poll_game(Duration::from_millis(100)) else {
+            continue;
+        };
+        let mut pos = 0;
+        match id {
+            13 if body.windows(22).any(|w| w == b"minecraft:fishing_hook") => {
+                read_varu32(&body, &mut pos).unwrap();
+                hook = Some(read_varu32(&body, &mut pos).unwrap());
+            }
+            14 => {
+                let raw = read_varu32(&body, &mut pos).unwrap();
+                let unique = (raw >> 1) ^ (raw & 1).wrapping_neg();
+                removed |= hook == Some(unique);
+            }
+            40 => {
+                if hook == Some(read_varu32(&body, &mut pos).unwrap())
+                    && stopped_at.is_none()
+                    && (0..3).all(|i| f32_at(&body, pos + 4 * i) == 0.0)
+                {
+                    stopped_at = Some(last_y);
+                }
+            }
+            18 => {
+                if hook == Some(read_varu32(&body, &mut pos).unwrap()) {
+                    teleported |= body[pos] & 0x02 != 0;
+                    last_y = f32_at(&body, pos + 5);
+                    if stopped_at.is_some() {
+                        moves_after += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(hook.is_some(), "la canne n'a pas lancé de bouchon");
+    let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
+    assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
+    assert!(!teleported, "le bouchon a été téléporté");
+    assert_eq!(
+        stopped.fract(),
+        0.0,
+        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
+    );
+    assert_eq!(moves_after, 0, "le bouchon arrêté a encore été déplacé");
+    drop(c);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
+/// par lui (le jeu ne compte que le vrai sol). Ici il plonge dans l'eau au pied du mur, rien.
+#[test]
+fn falling_along_a_wall_does_not_hurt() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-mur-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "mur",
+        r#"
+local Mur = {}
+function Mur:onEntityDamage(event)
+  server.broadcast("degat " .. event:getCause())
+  event:cancel()
+end
+server.registerEvents(Mur)
+server.command("mur", "prépare une chute le long d'un mur", function(args, joueur)
+  joueur:setGamemode(0)
+  local w = server.getWorld()
+  local x, y, z = joueur:getPosition()
+  local ox, oy, oz = math.floor(x), math.floor(y + 0.01), math.floor(z)
+  for x = ox - 1, ox + 1 do
+    for z = oz - 1, oz + 1 do
+      for y = oy - 3, oy - 1 do w:setBlock(x, y, z, "minecraft:water") end
+    end
+  end
+  for y = oy - 3, oy + 24 do
+    for z = oz - 1, oz + 1 do w:setBlock(ox + 2, y, z, "minecraft:stone") end
+  end
+  joueur:teleport(ox + 0.5, oy + 20, oz + 0.5)
+  joueur:sendMessage("pret " .. ox .. " " .. oy .. " " .. oz)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let listen = |c: &mut Client, wait: Duration| -> String {
+        let until = std::time::Instant::now() + wait;
+        let mut seen = String::new();
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+            }
+        }
+        seen
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/mur");
+    let seen = listen(&mut steve, Duration::from_millis(1500));
+    let line = seen
+        .lines()
+        .find_map(|l| l.find("pret ").map(|i| l[i..].to_string()))
+        .unwrap_or_else(|| panic!("{}", seen));
+    let n: Vec<f32> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|v| {
+            v.trim_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    // Il tombe loin du mur, puis vient s'y coller à mi-hauteur (sa face est en x = ox + 2,
+    // le corps fait 0,6 de large)
+    let (top, z) = (n[1], n[2] + 0.5);
+    let floor = top - 3.0;
+    let (mut feet, mut v) = (top + 20.0, 0.0f32);
+    while feet > floor {
+        v = if feet < top {
+            v * 0.8 - 0.02
+        } else {
+            (v - 0.08) * 0.98
+        };
+        feet = (feet + v).max(floor);
+        let x = if feet < top + 10.0 {
+            n[0] + 2.0 - 0.3
+        } else {
+            n[0] + 0.5
+        };
+        steve.move_to(x, feet + 1.62, z);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let seen = listen(&mut steve, Duration::from_millis(1000));
+    assert!(
+        !seen.contains("degat FALL"),
+        "chute le long du mur : {}",
+        seen
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Objets qui servent : chacun respecte l'état du joueur et les règles du jeu. Le lait retire
+/// les effets et rend le seau ; un aliment glissé dans la main pendant un repas n'est pas mangé à
+/// la place du premier ; la malédiction du lien garde le casque ; un objet désactivé ne sert pas
+/// sur un bloc ; en aventure, la boule de feu n'amorce pas de TNT ; la houe passe par
+/// BlockPlaceEvent ; un joueur mort n'enfile rien.
+#[test]
+fn used_items_follow_the_rules_of_the_game() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-objets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("disabled.txt"), "flint_and_steel\n").unwrap();
+    write_plugin(
+        &dir,
+        "objets",
+        r#"
+local T = { refuse = true }
+function T:onBlockPlace(event)
+  if T.refuse and event:getBlock():getName() == "minecraft:farmland" then event:cancel() end
+end
+server.registerEvents(T)
+server.command("t", "essais d'objets", function(args, j)
+  local w = server.getWorld()
+  local a = args[1]
+  if a == "lait" then
+    j:setGamemode(0)
+    j:setItemInHand("minecraft:milk_bucket", 1)
+    j:addEffect("speed", 60, 1)
+  elseif a == "main" then
+    j:sendMessage("main " .. j:getItemInHand())
+  elseif a == "pomme" then
+    j:setItemInHand("minecraft:golden_apple", 1)
+  elseif a == "echange" then
+    j:setItemInHand("minecraft:enchanted_golden_apple", 1)
+  elseif a == "lien" then
+    j:setArmor("helmet", "minecraft:iron_helmet", { enchants = { binding = 1 } })
+    j:setItemInHand("minecraft:diamond_helmet", 1)
+  elseif a == "casque" then
+    j:sendMessage("casque " .. j:getArmor().helmet)
+  elseif a == "houe" then
+    w:setBlock(1, -59, 1, "minecraft:grass_block")
+    w:setBlock(1, -58, 1, "minecraft:air")
+    j:setItemInHand("minecraft:diamond_hoe", 1)
+  elseif a == "permis" then
+    T.refuse = false
+  elseif a == "tnt" then
+    w:setBlock(1, -59, 1, "minecraft:tnt")
+    j:setItemInHand(args[2], 1)
+    if args[3] then j:setGamemode(tonumber(args[3])) end
+  elseif a == "bloc" then
+    j:sendMessage("bloc " .. tostring(server.blockName(w:getBlock(1, -59, 1).state)))
+  elseif a == "mort" then
+    j:setGamemode(0)
+    j:setArmor("helmet", nil)
+    j:setItemInHand("minecraft:golden_helmet", 1)
+    j:setHealth(0)
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Ce que le serveur envoie pendant `wait` : textes du tchat, et effets retirés (MobEffect, 3)
+    let listen = |c: &mut Client, wait: Duration| -> (String, bool) {
+        let until = std::time::Instant::now() + wait;
+        let (mut seen, mut removed) = (String::new(), false);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 9 {
+                    seen.push_str(&String::from_utf8_lossy(&body));
+                    seen.push('\n');
+                }
+                if id == 28 {
+                    let mut pos = 0;
+                    if read_varu32(&body, &mut pos).is_some() && body.get(pos) == Some(&3) {
+                        removed = true;
+                    }
+                }
+            }
+        }
+        (seen, removed)
+    };
+    let ask = |c: &mut Client, text: &str, needle: &str| -> String {
+        command(c, text);
+        let (seen, _) = listen(c, Duration::from_millis(800));
+        seen.lines()
+            .find(|l| l.contains(needle))
+            .map(|l| {
+                l[l.find(needle).unwrap()..]
+                    .trim_end_matches(|c: char| c == '\0' || c.is_control())
+                    .to_string()
+            })
+            .unwrap_or_else(|| panic!("« {} » sans réponse : {}", text, seen))
+    };
+    let click_air =
+        |c: &mut Client| c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let release = |c: &mut Client| c.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+
+    // Le lait : bu, il retire les effets et laisse le seau
+    command(&mut steve, "/t lait");
+    listen(&mut steve, Duration::from_millis(500));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(1800));
+    release(&mut steve);
+    let (_, removed) = listen(&mut steve, Duration::from_millis(500));
+    assert!(removed, "le lait n'a pas retiré l'effet");
+    assert_eq!(ask(&mut steve, "/t main", "main "), "main minecraft:bucket");
+
+    // Repas commencé avec une pomme dorée, pomme enchantée glissée dans la main : pas mangée
+    command(&mut steve, "/t pomme");
+    listen(&mut steve, Duration::from_millis(400));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/t echange");
+    std::thread::sleep(Duration::from_millis(1500));
+    release(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t main", "main "),
+        "main minecraft:enchanted_golden_apple"
+    );
+
+    // Malédiction du lien : le casque porté ne s'échange pas contre celui tenu
+    command(&mut steve, "/t lien");
+    listen(&mut steve, Duration::from_millis(400));
+    click_air(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t casque", "casque "),
+        "casque minecraft:iron_helmet"
+    );
+
+    // Houe : refusée par BlockPlaceEvent, l'herbe reste ; permise, la terre est labourée
+    command(&mut steve, "/t houe");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t bloc", "bloc "),
+        "bloc minecraft:grass_block"
+    );
+    command(&mut steve, "/t permis");
+    listen(&mut steve, Duration::from_millis(300));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(
+        ask(&mut steve, "/t bloc", "bloc "),
+        "bloc minecraft:farmland"
+    );
+
+    // Briquet désactivé (disabled.txt) : la TNT n'est pas amorcée
+    command(&mut steve, "/t tnt minecraft:flint_and_steel 1");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t bloc", "bloc "), "bloc minecraft:tnt");
+
+    // Aventure : la boule de feu n'amorce pas la TNT
+    command(&mut steve, "/t tnt minecraft:fire_charge 2");
+    listen(&mut steve, Duration::from_millis(400));
+    steve.game(30, &click, Some(0xff));
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t bloc", "bloc "), "bloc minecraft:tnt");
+
+    // Mort, sur l'écran de réapparition : un clic n'enfile pas le casque tenu
+    command(&mut steve, "/t mort");
+    listen(&mut steve, Duration::from_millis(500));
+    click_air(&mut steve);
+    listen(&mut steve, Duration::from_millis(300));
+    assert_eq!(ask(&mut steve, "/t casque", "casque"), "casque ");
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Une perle de l'Ender ne fait pas entrer dans une zone interdite : son arrivée passe par
+/// `PlayerMoveEvent` (le plugin Area s'en sert), et un refus la perd sans téléporter.
+#[test]
+fn a_pearl_respects_a_refused_move() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-perle-zone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Zone = {}
+function Zone:onPlayerJoin(event) event:getPlayer():give("minecraft:ender_pearl", 4) end
+function Zone:onPlayerMove(event)
+  local fx, fy, fz = event:getFrom()
+  local tx, ty, tz = event:getTo()
+  if (tx - fx) ^ 2 + (tz - fz) ^ 2 > 4 then
+    event:cancel()
+    server.broadcast("zone interdite")
+  end
+end
+server.registerEvents(Zone)
+"#;
+    write_plugin(&dir, "zone", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let (mut pearl, mut refused, mut moved) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        pearl |= id == 13 && body.windows(21).any(|w| w == b"minecraft:ender_pearl");
+        refused |= id == 9 && body.windows(14).any(|w| w == b"zone interdite");
+        if pearl {
+            moved |= id == 19;
+        }
+    }
+    assert!(pearl, "la perle n'est pas partie");
+    assert!(
+        refused,
+        "l'arrivée de la perle n'est pas passée par PlayerMoveEvent"
+    );
+    assert!(!moved, "le lanceur a été téléporté malgré le refus");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un tapis ne fait qu'un seizième de bloc : une vache posée sur un sol de tapis s'y tient
+/// à 1/16 au-dessus du sol, pas un bloc plus haut comme sur un bloc plein.
+#[test]
+fn mobs_stand_on_carpets_not_above_them() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-tapis-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Le sol plat finit à y = -60 : un tapis de 9 × 9 posé dessus
+    command(&mut steve, "/fill 0 -60 0 8 -60 8 white_carpet");
+    std::thread::sleep(Duration::from_millis(1200));
+    command(&mut steve, "/summon cow 4.5 -59 4.5");
+    let mut cow = None;
+    let mut ys = Vec::new();
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(6) {
+        if let Some((id, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if id == 13 && body.windows(13).any(|w| w == b"minecraft:cow") {
+                cow = Some(body[1]);
+            }
+            if id == 18 && body.len() >= 14 && body.first() == cow.as_ref() {
+                let x = f32::from_le_bytes([body[2], body[3], body[4], body[5]]);
+                let z = f32::from_le_bytes([body[10], body[11], body[12], body[13]]);
+                // (sur le tapis seulement : elle peut s'en éloigner en se promenant)
+                if (0.4..8.6).contains(&x) && (0.4..8.6).contains(&z) {
+                    ys.push(f32::from_le_bytes([body[6], body[7], body[8], body[9]]));
+                }
+            }
+        }
+    }
+    assert!(cow.is_some(), "vache montrée");
+    let last = *ys.last().expect("positions de la vache sur le tapis");
+    assert!(
+        (last + 59.9375).abs() < 0.02,
+        "la vache se tient sur le tapis, à 1/16 du sol (y = {}, positions : {:?})",
+        last,
+        ys
+    );
+    assert!(
+        ys.iter().rev().take(5).all(|y| *y < -59.5),
+        "jamais un bloc au-dessus du tapis : {:?}",
+        ys
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Objet de plugin gardé enfoncé (`hold = true`, arme automatique) : PlayerItemUseEvent au
+/// début de l'appui seulement, PlayerItemHoldEvent à chaque tick jusqu'au relâchement, puis
+/// PlayerItemReleaseEvent. Un clic répété pendant l'appui ne le recommence pas, et changer
+/// d'objet en main l'arrête.
+#[test]
+fn an_item_held_down_is_reported_every_tick() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-appui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "appui",
+        r#"
+server.items.create("essai:mitraille", { name = "Mitraille", icon = "iron_spear", hold = true, creative = false })
+local T = { uses = 0, holds = 0, released = -1, last = -1, wrong = 0 }
+function T:onPlayerItemUse(event) T.uses = T.uses + 1 end
+function T:onPlayerItemHold(event)
+  T.holds = T.holds + 1
+  if event:getItem().name ~= "essai:mitraille" then T.wrong = T.wrong + 1 end
+  T.last = event:getTicks()
+end
+function T:onPlayerItemRelease(event) T.released = event:getTicks() end
+server.registerEvents(T)
+server.command("t", "essais d'appui", function(args, j)
+  local a = args[1]
+  if a == "arme" then
+    j:setItemInHand("essai:mitraille", 1)
+  elseif a == "baton" then
+    j:setItemInHand("minecraft:stick", 1)
+  elseif a == "bilan" then
+    j:sendMessage("bilan " .. T.uses .. " " .. T.holds .. " " .. T.released .. " " .. T.last .. " " .. T.wrong)
+    T.uses, T.holds, T.released, T.last = 0, 0, -1, -1
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let bilan = |c: &mut Client| -> Vec<i64> {
+        command(c, "/t bilan");
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                let text = String::from_utf8_lossy(&body).to_string();
+                if id == 9 {
+                    if let Some(at) = text.find("bilan ") {
+                        return text[at + 6..]
+                            .split(|ch: char| ch != '-' && !ch.is_ascii_digit())
+                            .filter(|s| !s.is_empty())
+                            .take(5)
+                            .map(|s| s.parse().unwrap())
+                            .collect();
+                    }
+                }
+            }
+        }
+        panic!("pas de bilan");
+    };
+    let click_air =
+        |c: &mut Client| c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let release = |c: &mut Client| c.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+
+    // Appui d'une seconde et demie, avec un clic répété au milieu (comme le jeu pour un
+    // objet ordinaire) : un seul usage, un événement par tick, puis le relâchement
+    command(&mut steve, "/t arme");
+    std::thread::sleep(Duration::from_millis(400));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(800));
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(700));
+    release(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    let b = bilan(&mut steve);
+    assert_eq!(b[0], 1, "un seul PlayerItemUseEvent : {:?}", b);
+    assert!(
+        b[1] >= 20 && b[1] <= 40,
+        "un appel par tick pendant 1,5 s : {:?}",
+        b
+    );
+    assert!(
+        b[2] >= 20 && b[2] <= 40,
+        "relâchement après ~30 ticks : {:?}",
+        b
+    );
+    assert!(b[3] <= b[2], "{:?}", b);
+    assert_eq!(b[4], 0, "objet de l'appui : {:?}", b);
+
+    // L'objet quitte la main pendant l'appui : l'appui s'arrête de lui-même
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/t baton");
+    std::thread::sleep(Duration::from_millis(1000));
+    let b = bilan(&mut steve);
+    assert!(
+        b[2] >= 0,
+        "relâchement annoncé au changement d'objet : {:?}",
+        b
+    );
+    assert!(
+        b[1] <= 30,
+        "l'appui a continué après le changement : {:?}",
+        b
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let b = bilan(&mut steve);
+    assert_eq!(b[1], 0, "plus d'appui avec un bâton : {:?}", b);
+
+    // Un objet ordinaire : aucun appui
+    click_air(&mut steve);
+    std::thread::sleep(Duration::from_millis(500));
+    release(&mut steve);
+    let b = bilan(&mut steve);
+    assert_eq!((b[0], b[1], b[2]), (1, 0, -1), "{:?}", b);
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Mort avec des objets à la souris et dans la grille de fabrication : ils tombent avec le
+/// reste. Avant, ils restaient dans la grille et revenaient au sac à la fermeture suivante :
+/// un joueur gardait ainsi ses objets malgré la mort. Un jeu en retard qui envoie encore des
+/// demandes d'inventaire pendant l'écran de mort est refusé.
+#[test]
+fn a_dying_player_drops_what_his_cursor_and_grid_held() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-mort-grille-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    command(&mut steve, "/gamemode survival");
+    steve.wait_for(62);
+    command(&mut steve, "/give Steve stone 5");
+    std::thread::sleep(Duration::from_millis(300));
+
+    let slot = |container: u8, slot: u8| vec![container, 0, slot, 0, 0, 0, 0];
+    let request = |id: u8, actions: Vec<Vec<u8>>| {
+        let mut r = vec![1, id * 2, actions.len() as u8];
+        for (i, a) in actions.into_iter().enumerate() {
+            r.push(i as u8);
+            r.extend(a);
+        }
+        r.extend_from_slice(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]); // textes, origine
+        r
+    };
+    let take = |count: u8, from: Vec<u8>, to: Vec<u8>| {
+        let mut a = vec![0, count];
+        a.extend(from);
+        a.extend(to);
+        a
+    };
+    let status = |steve: &mut Client| steve.wait_for(148)[1];
+
+    // Deux pierres dans la grille 2×2, une à la souris
+    steve.game(
+        147,
+        &request(
+            1,
+            vec![
+                take(2, slot(12, 0), slot(13, 28)),
+                take(1, slot(12, 0), slot(59, 0)),
+            ],
+        ),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 0, "pierres posées");
+
+    // Mort : écran de réapparition
+    command(&mut steve, "/kill");
+    let searching = steve.wait_for(45);
+    // (jeu en retard : il reprend les pierres de la grille pendant l'écran de mort)
+    steve.game(
+        147,
+        &request(2, vec![take(2, slot(13, 28), slot(12, 3))]),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 1, "demande d'un mort refusée");
+
+    // Réapparu : la grille est vide, ses pierres sont tombées avec le reste
+    let mut ready = searching.clone();
+    ready[12] = 2;
+    steve.game(45, &ready, Some(0xff));
+    steve.wait_for(45);
+    std::thread::sleep(Duration::from_millis(300));
+    steve.game(
+        147,
+        &request(3, vec![take(2, slot(13, 28), slot(12, 3))]),
+        Some(0xff),
+    );
+    assert_eq!(status(&mut steve), 1, "grille vidée à la mort");
+
     drop(steve);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();

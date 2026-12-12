@@ -193,6 +193,12 @@ pub fn read_item_gesture(body: &[u8]) -> Option<ItemGesture> {
             _ => None,
         };
     }
+    // Objet relâché (arc détendu, repas abandonné) : en survie, le jeu joint la flèche qu'il
+    // compte déjà dépensée et l'usure de l'arc. Le geste reste un relâchement : sans cela,
+    // la flèche ne partait jamais en survie (le créatif n'envoie aucun objet déplacé).
+    if kind == 4 {
+        return (actions <= 16).then_some(ItemGesture::Release);
+    }
     // Le geste arrive avec les objets qu'il déplace (la pièce d'armure qui quitte la main),
     // dont la disposition exacte n'est pas connue. Le geste lui-même se reconnaît : clic dans
     // le vide (1), origine, aucun bloc visé (0, 0, 0, face 255), puis la case tenue.
@@ -250,6 +256,20 @@ mod chat_tests {
         assert_eq!(
             read_item_gesture(&hex("000002000001bb747cf503010a00")),
             None
+        );
+    }
+
+    /// Arc relâché en survie : le jeu joint à la transaction la flèche retirée de
+    /// l'inventaire (case 9 : 64 flèches → 63). C'est toujours un relâchement.
+    #[test]
+    fn a_bow_released_in_survival_is_a_release() {
+        // identifiant 0, aucune case jointe, type 4 (objet relâché), une action : conteneur
+        // (0), fenêtre 0, case 9, objet avant puis après (abrégés), puis le relâchement
+        let body = hex("000004010000090101400001013f00000000");
+        assert_eq!(read_item_gesture(&body), Some(ItemGesture::Release));
+        assert_eq!(
+            read_item_gesture(&hex("00000400")),
+            Some(ItemGesture::Release)
         );
     }
 

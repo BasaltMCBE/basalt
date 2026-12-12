@@ -77,9 +77,7 @@ pub fn teleport_player(
     yaw: f32,
     head_yaw: f32,
 ) -> Vec<u8> {
-    if protocol < 2225 {
-        return move_player(id, pos, pitch, yaw, head_yaw, true);
-    }
+    let _ = protocol; // (une seule disposition depuis la 1.26.60 : voir `versions::features`)
     let mut w = W::default();
     w.varu64(id as u64);
     w.f32(pos.0);
@@ -409,7 +407,13 @@ pub const ID_PLAY_SOUND: u32 = 86;
 /// StopSound : coupe un bruit (ou tous) chez le client
 pub const ID_STOP_SOUND: u32 = 0x57;
 /// `newer` : client 1.26.70 et plus (`Features::sound_delay_and_attach`).
-pub fn play_sound(name: &str, pos: (f32, f32, f32), volume: f32, pitch: f32, newer: bool) -> Vec<u8> {
+pub fn play_sound(
+    name: &str,
+    pos: (f32, f32, f32),
+    volume: f32,
+    pitch: f32,
+    newer: bool,
+) -> Vec<u8> {
     let mut w = W::default();
     w.string(name);
     for v in [pos.0, pos.1, pos.2] {

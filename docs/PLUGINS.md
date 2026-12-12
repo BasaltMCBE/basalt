@@ -176,10 +176,14 @@ le nom :
 | `item` | un objet du jeu, proposé de la même façon |
 | `biomes` | un biome du terrain vanilla, proposé pendant la frappe |
 | `a\|b\|c` | un choix parmi ces mots : `<mode:on\|off>` |
+| un seul mot | ce mot imposé : `<action:set>` ; entre guillemets s'il s'écrit comme un type (`<action:"item">`) |
 
 Plusieurs formes d'une même commande se séparent par ` | ` :
-`usage: "/set <bloc:block> | /set <motif:text>"`. Ce qui suit une parenthèse est une simple
-remarque. Une commande enregistrée sans `usage` dans le `plugin.yml` reçoit un texte libre.
+`usage: "/set <bloc:block> | /set <motif:text>"`, sans limite pratique (64 formes au plus).
+Un paramètre qui est une liste de mots dans une forme (`<action:create|delete>`) reste un mot
+imposé dans les autres, même s'il s'écrit comme un type (`<action:item>`). Le jeu affiche une
+longue liste sous le nom `<Commande><Paramètre>` (`NexusAction`) : chaque commande a ses
+propres listes. Ce qui suit une parenthèse est une simple remarque. Une commande enregistrée sans `usage` dans le `plugin.yml` reçoit un texte libre.
 Le plugin reçoit toujours ses arguments sous forme de mots, comme avant.
 
 | Clé | Rôle |
@@ -354,7 +358,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerCommandPreprocessEvent` | oui | `getPlayer()`, `getMessage()` (`"/commande arguments"`) | `setMessage(texte)` |
 | `ServerCommandEvent` | oui | `getCommand()` (commande tapée dans la console) | `setCommand(texte)` |
 | `BlockBreakEvent` | oui | `getPlayer()`, `getBlock()`, `getDrops()` | `setDrops({ { name = "minecraft:dirt", count = 2 } })` |
-| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé) | — |
+| `BlockPlaceEvent` | oui | `getPlayer()`, `getBlock()` (bloc qui va être posé ; aussi le bloc changé par une houe, une hache, une pelle ou un rayon de miel, le feu d'un briquet, et l'eau ou la lave d'un seau) | — |
 | `SignChangeEvent` | oui | `getPlayer()`, `getBlock()` (le panneau), `getText()` (une ligne par `\n`) — annulé, le panneau garde son ancien texte | `setText(texte)` |
 | `PlayerInteractEvent` | oui | `getPlayer()`, `getBlock()`, `getAction()` (`PlayerInteractEvent.LEFT_CLICK_BLOCK`, `RIGHT_CLICK_BLOCK`) | — |
 | `EntityDamageEvent` | oui | `getEntity()` (ou `getPlayer()`), `getCause()`, `getBaseDamage()` (ou `getDamage()`), `getDamager()` | `setBaseDamage(n)` |
@@ -365,6 +369,8 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `EntityItemPickupEvent` | oui (l'objet reste au sol) | `getEntity()` (ou `getPlayer()`), `getItem()` | — |
 | `PlayerGameModeChangeEvent` | oui | `getPlayer()`, `getNewGamemode()` (`GameMode.SURVIVAL` 0, `CREATIVE` 1, `ADVENTURE` 2, `SPECTATOR` 3) | — |
 | `PlayerItemUseEvent` | oui (l'objet ne fait rien) | `getPlayer()`, `getItem()` | — |
+| `PlayerItemHoldEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (ticks depuis le début de l'appui) : à chaque tick tant qu'un objet créé avec `hold = true` est gardé enfoncé | — |
+| `PlayerItemReleaseEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (durée de l'appui) : le clic est relâché, ou l'objet a quitté la main | — |
 | `PlayerItemConsumeEvent` | oui (l'aliment n'est pas mangé) | `getPlayer()`, `getItem()` | — |
 | `PlayerExhaustEvent` | oui (le point de faim n'est pas perdu) | `getPlayer()`, `getAmount()` (fatigue qui va coûter un point) | — |
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |
@@ -544,6 +550,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
 | Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
+| Skin | `joueur:getSkin()` | skin annoncé par son jeu à la connexion : `{ id, width, height, data, persona }`, où `data` est l'image brute (4 octets RGBA par point, ligne par ligne, `width × height × 4` octets) ; `nil` s'il n'en a pas annoncé. Un skin donné par un plugin (`setSkin`) n'y change rien |
 
 Les noms de particules et de sons sont ceux des packs de ressources du jeu
 (`minecraft:heart_particle`, `minecraft:villager_happy`, `random.orb`, `random.levelup`,
@@ -636,7 +643,7 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
 | `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
 
-| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas |
+| `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas. Part aussi à l'arrivée d'une perle de l'Ender et au saut d'un fruit de chorus (annulé : le joueur ne bouge pas) |
 
 **Un plugin comme une classe (à la façon de PocketMine).** Le fichier principal peut rendre
 une classe héritée de `PluginBase` ; Basalt en crée l'objet et appelle `onLoad`, puis
@@ -2013,6 +2020,8 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `handEquipped` | vrai ou faux | tenu en main comme un outil | faux |
 | `cooldown` | texte | catégorie de recharge (minuscules, chiffres, `_`) : l'icône montre le voile qui se retire quand le plugin lance la recharge avec `joueur:startCooldown` | aucune |
 | `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
+| `hold` | vrai ou faux | se garde enfoncé (arme automatique, objet qu'on charge) : `PlayerItemHoldEvent` à chaque tick tant que le clic reste tenu, voir « Garder le clic enfoncé » | faux |
+| `holdSpeed` | nombre (0 à 1) | vitesse de marche pendant l'appui (0,35 : comme en mangeant) | 1 |
 
 ### Temps de recharge
 
@@ -2106,8 +2115,45 @@ server.registerEvents(Baguette)
 
 Annuler l'événement empêche l'usage normal de l'objet (un aliment n'est pas mangé).
 Tant que le joueur garde le clic appuyé, le jeu renvoie le geste toutes les 1,6 seconde :
-l'événement est alors appelé de nouveau. Pour un clic sur un bloc, c'est
-`PlayerInteractEvent` ; pour un coup porté, `EntityDamageByEntityEvent`.
+l'événement est alors appelé de nouveau. Pour un tir continu, voir « Garder le clic
+enfoncé » juste après. Pour un clic sur un bloc, c'est `PlayerInteractEvent` ; pour un
+coup porté, `EntityDamageByEntityEvent`.
+
+### Garder le clic enfoncé (armes automatiques)
+
+Un objet créé avec `hold = true` se garde enfoncé : le jeu annonce au serveur le début de
+l'appui puis le relâchement (il le déclare comme une lance, sans l'animation). Entre les
+deux, `PlayerItemHoldEvent` est appelé **à chaque tick** (20 fois par seconde), et
+`PlayerItemReleaseEvent` à la fin. `PlayerItemUseEvent` n'est appelé qu'une fois, au début
+de l'appui ; l'annuler empêche l'appui de commencer.
+
+```lua
+server.items.create("monserveur:mitraillette", { name = "Mitraillette", icon = "iron_spear", hold = true })
+
+local Arme = {}
+
+function Arme:onPlayerItemHold(event)
+  -- Une balle tous les 3 ticks (un peu moins de 7 par seconde), dès le premier tick
+  if event:getItem().name == "monserveur:mitraillette" and event:getTicks() % 3 == 0 then
+    local joueur = event:getPlayer()
+    local x, y, z = joueur:getPosition()
+    local yaw, pitch = math.rad(joueur:getYaw()), math.rad(joueur:getPitch())
+    local dx, dy, dz = -math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+    server.entities.shoot("minecraft:snowball", x, y + 1.5, z, dx, dy, dz, { speed = 3, damage = 4 })
+  end
+end
+
+function Arme:onPlayerItemRelease(event)
+  event:getPlayer():sendTip("Rafale de " .. event:getTicks() .. " ticks")
+end
+
+server.registerEvents(Arme)
+```
+
+L'appui s'arrête aussi quand l'objet quitte la main (changement de case, objet retiré), à la
+mort ou en spectateur : `PlayerItemReleaseEvent` est alors appelé. Sur écran tactile, c'est
+l'appui long. `holdSpeed` règle la vitesse de marche pendant l'appui (1 : normale). Un objet
+`hold` ne peut pas se manger (`food`).
 
 ### À savoir
 
@@ -2721,6 +2767,14 @@ Quatre événements concernent toutes les créatures, celles du jeu comme celles
 
 et permet d'agir sur elle : `setHealth(n)`, `setNameTag(texte)`, `kill()` (elle meurt et
 rend son butin), `remove()` (elle disparaît sans rien rendre).
+
+`setNameTag(texte)` accepte les couleurs `§` et `\n` pour écrire sur plusieurs lignes, sous
+un seul fond (512 caractères au plus) : une créature invisible et immobile fait ainsi un
+panneau de texte flottant (classement, informations…).
+
+`hideFrom(joueur)` la cache à ce seul joueur (objet joueur ou pseudo), `showTo(joueur)` la lui
+rend : les autres la voient toujours. Pas gardé si la créature est rangée (chunk quitté) puis
+revient.
 
 Exemple : un boss qui annonce sa mort, récompense celui qui l'a tué, et ne craint pas les
 coups à main nue.

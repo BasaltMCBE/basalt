@@ -15,6 +15,13 @@ const WAIT: (u32, u32) = (100, 600);
 const BITE: u64 = 30;
 /// Au-delà (en blocs), la ligne casse.
 const REACH: f32 = 32.0;
+/// Le bouchon en l'air, comme dans le jeu : gravité et freinage par tick.
+const HOOK_GRAVITY: f32 = 0.03;
+const HOOK_DRAG: f32 = 0.92;
+/// Sa boîte : demi-largeur et hauteur (0,15 bloc de côté dans le jeu ; un peu moins ici pour
+/// ne pas accrocher les coins en passant tout près).
+const HOOK_HALF: f32 = 0.06;
+const HOOK_HEIGHT: f32 = 0.12;
 
 pub(super) struct Hook {
     pub(super) id: i64,
@@ -218,6 +225,97 @@ impl Server {
         true
     }
 
+    /// Un bloc où le bouchon ne passe pas (ni air, ni eau, ni herbe, ni feu…). Sous le
+    /// monde, rien ne l'arrête : il tombe dans le vide.
+    fn hook_blocked(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        if !crate::world::World::in_bounds(y) {
+            return false;
+        }
+        !self.mob_free(x, y, z) && !self.is_water(self.world.get(x, y, z))
+    }
+
+    /// Les blocs touchés par la boîte du bouchon (sa base en `pos`).
+    fn hook_hits(&self, pos: (f32, f32, f32)) -> bool {
+        let cells = |lo: f32, hi: f32| (lo.floor() as i32)..=((hi - 1e-4).floor() as i32);
+        for x in cells(pos.0 - HOOK_HALF, pos.0 + HOOK_HALF) {
+            for y in cells(pos.1, pos.1 + HOOK_HEIGHT) {
+                for z in cells(pos.2 - HOOK_HALF, pos.2 + HOOK_HALF) {
+                    if self.hook_blocked((x, y, z)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Le bouchon repose-t-il sur un bloc ?
+    fn hook_on_ground(&self, pos: (f32, f32, f32)) -> bool {
+        self.hook_hits((pos.0, pos.1 - 0.01, pos.2))
+    }
+
+    /// Déplace la boîte du bouchon, axe par axe (hauteur d'abord, comme le jeu) et par petits
+    /// pas : il s'arrête juste contre le bloc touché, sans y entrer ni sauter par-dessus.
+    /// Rend (place atteinte, posé sur un bloc, arrêté par un mur).
+    fn hook_move(
+        &self,
+        from: (f32, f32, f32),
+        vel: (f32, f32, f32),
+    ) -> ((f32, f32, f32), bool, bool) {
+        let mut pos = from;
+        let (mut ground, mut wall) = (false, false);
+        for axis in [1usize, 0, 2] {
+            let d = [vel.0, vel.1, vel.2][axis];
+            if d == 0.0 {
+                continue;
+            }
+            let steps = (d.abs() / 0.1).ceil().max(1.0) as i32;
+            let step = d / steps as f32;
+            for _ in 0..steps {
+                let mut next = pos;
+                match axis {
+                    0 => next.0 += step,
+                    1 => next.1 += step,
+                    _ => next.2 += step,
+                }
+                if !self.hook_hits(next) {
+                    pos = next;
+                    continue;
+                }
+                // Contre le bloc : la face touchée, au plus près
+                match axis {
+                    1 if step < 0.0 => {
+                        pos.1 = (next.1.floor() + 1.0).min(pos.1);
+                        ground = true;
+                    }
+                    1 => pos.1 = ((next.1 + HOOK_HEIGHT).floor() - HOOK_HEIGHT).max(pos.1),
+                    0 => {
+                        pos.0 = if step > 0.0 {
+                            ((next.0 + HOOK_HALF).floor() - HOOK_HALF - 1e-3).max(pos.0)
+                        } else {
+                            ((next.0 - HOOK_HALF).floor() + 1.0 + HOOK_HALF + 1e-3).min(pos.0)
+                        };
+                        wall = true;
+                    }
+                    _ => {
+                        pos.2 = if step > 0.0 {
+                            ((next.2 + HOOK_HALF).floor() - HOOK_HALF - 1e-3).max(pos.2)
+                        } else {
+                            ((next.2 - HOOK_HALF).floor() + 1.0 + HOOK_HALF + 1e-3).min(pos.2)
+                        };
+                        wall = true;
+                    }
+                }
+                break;
+            }
+        }
+        // (posé : exactement sur le dessus du bloc, la place que le jeu lui donne aussi)
+        if !ground && vel.1 <= 0.0 && self.hook_on_ground(pos) {
+            ground = true;
+        }
+        (pos, ground, wall)
+    }
+
     /// Retire le bouchon d'un joueur (ligne relevée, canne rangée, joueur parti).
     pub(super) fn drop_hook(&mut self, addr: &SocketAddr) {
         if let Some(h) = self.hooks.remove(addr) {
@@ -326,7 +424,9 @@ impl Server {
                 self.drop_hook(&addr);
                 continue;
             }
-            let (mut pos, mut vel, mut afloat, mut stuck) = (h.pos, h.vel, h.afloat, h.stuck);
+            let (mut pos, mut vel, mut stuck) = (h.pos, h.vel, h.stuck);
+            let afloat;
+            let was_still = h.stuck || h.afloat;
             let (bx, by, bz) = (
                 pos.0.floor() as i32,
                 pos.1.floor() as i32,
@@ -341,53 +441,43 @@ impl Server {
                 self.world.air
             };
             let wet = self.is_water(state);
-            if !stuck {
-                if wet {
-                    // Dans l'eau : il ralentit et remonte jusqu'à la surface
-                    let above = if crate::world::World::in_bounds(by + 1) {
-                        self.world.get(bx, by + 1, bz)
+            if wet {
+                // Dans l'eau : il ralentit et remonte jusqu'à la surface
+                let above = if crate::world::World::in_bounds(by + 1) {
+                    self.world.get(bx, by + 1, bz)
+                } else {
+                    self.world.air
+                };
+                let surface = !self.is_water(above) && pos.1 - by as f32 > 0.7;
+                vel = (
+                    vel.0 * 0.6,
+                    if surface {
+                        0.0
                     } else {
-                        self.world.air
-                    };
-                    let surface = !self.is_water(above) && pos.1 - by as f32 > 0.7;
-                    vel = (
-                        vel.0 * 0.6,
-                        if surface {
-                            0.0
-                        } else {
-                            (vel.1 * 0.6 + 0.04).min(0.1)
-                        },
-                        vel.2 * 0.6,
-                    );
-                    afloat = surface;
-                } else {
-                    afloat = false;
-                    vel = (vel.0 * 0.98, vel.1 * 0.98 - 0.05, vel.2 * 0.98);
+                        (vel.1 * 0.6 + 0.04).min(0.1)
+                    },
+                    vel.2 * 0.6,
+                );
+                afloat = surface;
+                stuck = false;
+            } else {
+                // En l'air, comme le bouchon du jeu : 0,03 de gravité, 8 % de freinage. Posé
+                // sur un bloc, il y reste ; contre un mur, il s'arrête et glisse jusqu'au sol.
+                afloat = false;
+                if !self.hook_on_ground(pos) {
+                    vel.1 -= HOOK_GRAVITY;
                 }
-                let next = (pos.0 + vel.0, pos.1 + vel.1, pos.2 + vel.2);
-                // (un bloc plein l'arrête)
-                if !wet
-                    && !self.mob_free(
-                        next.0.floor() as i32,
-                        next.1.floor() as i32,
-                        next.2.floor() as i32,
-                    )
-                    && !self.is_water(
-                        self.world.get(
-                            next.0.floor() as i32,
-                            next.1
-                                .floor()
-                                .clamp(crate::world::MIN_Y as f32, crate::world::MAX_Y as f32 - 1.0)
-                                as i32,
-                            next.2.floor() as i32,
-                        ),
-                    )
-                {
-                    stuck = true;
+            }
+            let (next, ground, wall) = self.hook_move(pos, vel);
+            pos = next;
+            if !wet {
+                if ground || wall {
                     vel = (0.0, 0.0, 0.0);
-                } else {
-                    pos = next;
                 }
+                vel = (vel.0 * HOOK_DRAG, vel.1 * HOOK_DRAG, vel.2 * HOOK_DRAG);
+                stuck = ground && vel == (0.0, 0.0, 0.0);
+            } else if ground && vel.1 < 0.0 {
+                vel.1 = 0.0;
             }
             // Sur l'eau : l'attente, les bulles, la touche
             let mut event = None;
@@ -415,18 +505,30 @@ impl Server {
                     }
                 }
             }
-            let (id, at) = (h.id, h.pos);
+            let (id, at, motion) = (h.id, h.pos, h.vel);
+            let still = stuck || afloat;
             let moved =
-                (at.0 - h.sent.0).abs() + (at.1 - h.sent.1).abs() + (at.2 - h.sent.2).abs() > 0.02;
-            if moved {
+                (at.0 - h.sent.0).abs() + (at.1 - h.sent.1).abs() + (at.2 - h.sent.2).abs() > 0.001;
+            // Le jeu fait avancer le bouchon de lui-même avec son élan : il reçoit sa place et
+            // sa vitesse à chaque pas, puis une vitesse nulle quand il s'arrête (posé sur un bloc
+            // ou sur l'eau). Jamais de téléportation : posé à la bonne hauteur, le bouchon n'a
+            // pas à être replacé, et une place renvoyée sans cesse le faisait sauter.
+            let stops = still && !was_still;
+            if moved || stops {
                 h.sent = at;
-            }
-            if moved {
                 self.send_near(
                     at,
                     bedrock::ID_MOVE_ACTOR_ABSOLUTE,
-                    &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, false),
+                    &bedrock::move_actor_absolute(id, at, 0.0, 0.0, 0.0, stuck),
                 );
+                if !self.refused_extras.contains(&bedrock::ID_SET_ACTOR_MOTION) {
+                    let motion = if still { (0.0, 0.0, 0.0) } else { motion };
+                    self.send_near(
+                        at,
+                        bedrock::ID_SET_ACTOR_MOTION,
+                        &bedrock::set_actor_motion(id, motion),
+                    );
+                }
             }
             if let Some(e) = event {
                 self.send_near(at, bedrock::ID_ACTOR_EVENT, &bedrock::actor_event(id, e, 0));

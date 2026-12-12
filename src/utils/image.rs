@@ -260,7 +260,6 @@ fn tga(data: &[u8]) -> Option<Image> {
             left -= count;
         }
     }
-    drop(point);
     let mut image = mean.done(w, h)?;
     // (un TGA commence par la ligne du bas, sauf mention contraire)
     if data[17] & 0x20 == 0 {

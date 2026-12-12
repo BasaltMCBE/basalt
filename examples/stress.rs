@@ -223,7 +223,7 @@ mod stress {
         let reader = std::thread::spawn(move || {
             BufReader::new(stdout)
                 .lines()
-                .filter_map(|l| l.ok())
+                .map_while(Result::ok)
                 .collect::<Vec<String>>()
         });
         std::thread::sleep(Duration::from_millis(500));

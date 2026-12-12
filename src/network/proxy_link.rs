@@ -627,6 +627,16 @@ impl LinkServer {
         self.conns.get(addr).map(|c| c.outbuf.len()).unwrap_or(0)
     }
 
+    /// Joueurs reliés par le proxy dont la file d'envoi dépasse `floor` octets, avec sa taille.
+    /// Le proxy cesse de lire la liaison d'un jeu qui ne suit plus (sa file NetherNet est
+    /// pleine) : c'est donc ici, côté serveur, que s'entasse ce qui attend ce jeu.
+    pub fn slow_sessions(&self, floor: usize) -> impl Iterator<Item = (SocketAddr, usize)> + '_ {
+        self.conns
+            .iter()
+            .filter(move |(_, c)| c.outbuf.len() > floor)
+            .map(|(a, c)| (*a, c.outbuf.len()))
+    }
+
     /// Opérateur du réseau : un joueur de ce pseudo, relié par le proxy, en a le rang.
     pub fn is_network_op(&self, name: &str) -> bool {
         self.conns

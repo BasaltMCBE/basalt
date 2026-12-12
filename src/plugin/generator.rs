@@ -406,7 +406,7 @@ impl LuaGenerator {
             biomes: [B::Plains.id(); 256],
             biome_set: false,
             biome_ids: None,
-            rng: Rng::new(mix(self.seed, cx as i64, cz as i64, 0x6765_6e)),
+            rng: Rng::new(mix(self.seed, cx as i64, cz as i64, 0x0067_656e)),
             sx: 0,
             sz: 0,
             srng: Rng::new(0),

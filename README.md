@@ -23,8 +23,8 @@ modifiable par des plugins.
 
 | | Version de Bedrock | Protocole |
 |---|---|---|
-| **Dernière version prise en charge** | 1.26.70 (préversion) | 2259 |
-| Dernière version stable | 1.26.60 à 1.26.66 | 2225 |
+| **Dernière version prise en charge** | 1.26.70 | 2259 |
+| Version précédente | 1.26.60 à 1.26.66 | 2225 |
 
 Les joueurs de ces versions peuvent être connectés en même temps ; les versions antérieures
 à la 1.26.60 sont refusées. Une version plus récente du jeu (préversions 1.27 comprises) est

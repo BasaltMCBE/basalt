@@ -8,7 +8,11 @@
 /// Les versions d'avant la 1.26.60 (2168 = 1.26.40, 2169 = 1.26.45, 2193 = 1.26.50) ne sont
 /// plus acceptées : la 1.26.60 a changé l'écriture des objets, des données d'entité et de
 /// plusieurs paquets, et seuls les formats 1.26.60 et plus ont été relevés.
-pub const KNOWN: &[(i32, &str)] = &[(2225, "1.26.60"), (2259, "1.26.70 (préversion)")];
+///
+/// Nouvelle version du jeu : voir `docs/MISE-A-JOUR.md`. Tout ce qui change d'un protocole à
+/// l'autre se décide dans `features` (plus bas) ; ailleurs, on ne compare jamais un numéro de
+/// protocole écrit en dur.
+pub const KNOWN: &[(i32, &str)] = &[(2225, "1.26.60"), (2259, "1.26.70")];
 
 /// Plus ancien et plus récent protocole dont l'encodage est connu.
 pub const MIN_PROTOCOL: i32 = 2225;
@@ -151,6 +155,15 @@ pub struct Features {
     /// « délai avant lecture » et « attache à une entité » (un octet nul chacun quand ils
     /// sont absents). Sans eux, le jeu 1.26.70 ne lit pas le paquet et se déconnecte.
     pub sound_delay_and_attach: bool,
+    /// Liste des commandes (AvailableCommands) : disposition relevée auprès du serveur
+    /// officiel 1.26.66 et 1.26.70 (identique), écrite par `bedrock::available_commands`.
+    /// Sans elle, le jeu n'affiche ni n'envoie aucune commande en « / ».
+    pub available_commands: bool,
+    /// Liste des joueurs (PlayerList, avec les skins) : disposition relevée pour le seul
+    /// protocole 2225. Le serveur officiel ne l'envoie pas à l'outil de capture : à relever en
+    /// jeu avant de l'ouvrir à un autre protocole. Sans elle, les autres joueurs ont le skin par
+    /// défaut et « @ » ne propose pas leur nom.
+    pub player_list: bool,
 }
 
 /// Ce que gère une version du jeu, d'après son numéro de protocole.
@@ -163,6 +176,8 @@ pub fn features(protocol: i32) -> Features {
         voxel_shapes: protocol >= 2193,
         passenger_block_data: protocol >= 2223,
         sound_delay_and_attach: protocol >= 2259,
+        available_commands: protocol >= 2225,
+        player_list: protocol == 2225,
     }
 }
 
@@ -183,6 +198,8 @@ mod tests {
         assert!(!f.sctp_recovery_profile && features(2259).sctp_recovery_profile);
         assert!(f.passenger_block_data && !features(2168).passenger_block_data);
         assert!(!f.sound_delay_and_attach && features(2259).sound_delay_and_attach);
+        assert!(f.available_commands && features(2259).available_commands);
+        assert!(f.player_list && !features(2259).player_list);
     }
 
     #[test]
@@ -213,7 +230,7 @@ mod tests {
         assert!(found[2].preview && !found[1].preview);
         // Le nom du code l'emporte pour un protocole qu'il connaît
         assert_eq!(name_in(found, 2225), "1.26.60");
-        assert_eq!(name_in(found, 2259), "1.26.70 (préversion)");
+        assert_eq!(name_in(found, 2259), "1.26.70");
         assert_eq!(name_in(found, 2290), "1.26.80");
         assert_eq!(name_in(found, 2295), "1.26.80");
         assert_eq!(name_in(found, 2400), "1.26.90 (préversion)");

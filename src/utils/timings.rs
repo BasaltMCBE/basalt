@@ -202,6 +202,7 @@ thread_local! {
     static OPEN: std::cell::RefCell<Vec<Cow<'static, str>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+#[allow(clippy::ptr_arg)] // (cloner le Cow garde un nom statique sans allocation)
 fn opened(name: &Cow<'static, str>) {
     let _ = OPEN.try_with(|o| {
         if let Ok(mut o) = o.try_borrow_mut() {

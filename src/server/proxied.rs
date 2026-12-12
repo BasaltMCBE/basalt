@@ -93,6 +93,15 @@ pub(super) fn open_link(cfg: &Config) -> LinkServer {
     }
 }
 
+/// Ticks sans geste (coup, bras) avant qu'un transfert par le proxy parte. Le jeu reste
+/// connecté au proxy : un transfert parti pendant qu'il appuie encore (un coup sur un PNJ qui
+/// envoie ailleurs) ouvre l'écran de changement de dimension avant le relâchement, que le jeu
+/// ne voit alors jamais. Il croit le bouton (ou le doigt) toujours enfoncé et frappe en boucle
+/// sur le serveur d'arrivée. Un clic dure bien moins de 0,4 s.
+pub(super) const GESTURE_SETTLE: u64 = 8;
+/// Attente la plus longue (3 s) : un joueur qui frappe sans arrêt part quand même.
+pub(super) const GESTURE_WAIT_MAX: u64 = 60;
+
 /// Numéro de l'écran de changement de dimension (le jeu attend un numéro nouveau à chaque fois).
 static SCREEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1 << 20);
 
@@ -342,6 +351,46 @@ impl Server {
         }
     }
 
+    /// Le joueur est-il en plein geste (coup ou bras levé il y a moins de `GESTURE_SETTLE`) ?
+    pub(super) fn gesture_held(&self, c: &Client) -> bool {
+        c.last_gesture > 0 && self.tick.saturating_sub(c.last_gesture) < GESTURE_SETTLE
+    }
+
+    /// Transferts retenus pendant un geste : ils partent une fois le geste fini (ou au bout
+    /// de `GESTURE_WAIT_MAX`).
+    pub(super) fn pending_transfers(&mut self) {
+        let tick = self.tick;
+        let ready: Vec<(SocketAddr, String, i64)> = self
+            .clients
+            .iter()
+            .filter_map(|(a, c)| {
+                let (host, port, until) = c.transfer_pending.as_ref()?;
+                (tick >= *until || !self.gesture_held(c)).then(|| (*a, host.clone(), *port))
+            })
+            .collect();
+        for (addr, host, port) in ready {
+            let live = match self.clients.get_mut(&addr) {
+                Some(c) => {
+                    c.transfer_pending = None;
+                    // (attente écoulée : il part même s'il frappe encore)
+                    c.last_gesture = 0;
+                    c.stage == Stage::InGame
+                }
+                None => false,
+            };
+            if !live {
+                continue;
+            }
+            if let Err(e) = self.transfer_player(&addr, &host, port) {
+                warn!(
+                    "{} : transfert retenu impossible ({})",
+                    self.name_at(&addr),
+                    e
+                );
+            }
+        }
+    }
+
     /// Transfert par le proxy : l'écran du joueur est vidé, puis le proxy l'emmène.
     /// `host` est le nom d'un serveur du proxy (« survie ») ou son adresse.
     pub(super) fn transfer_by_proxy(
@@ -441,7 +490,7 @@ impl Server {
         );
         // Inventaire, armure et seconde main vidés : le serveur suivant n'envoie que ce qu'il a
         if let Some(protocol) = self.clients.get(addr).map(|c| c.protocol) {
-            if protocol >= 2225 {
+            if protocol >= crate::versions::MIN_PROTOCOL {
                 for window in [0u32, 119, 120] {
                     let pk = bedrock::container_items(
                         window,

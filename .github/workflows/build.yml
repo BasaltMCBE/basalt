@@ -28,6 +28,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Mise en forme (cargo fmt) et relecture automatique du code (clippy). La version de Rust est
+  # figée ici pour qu'une nouvelle version de clippy ne rende pas la CI rouge du jour au
+  # lendemain : la monter à la main (et corriger ses nouveaux avertissements) de temps en temps.
+  # Les avertissements tolérés sont listés dans Cargo.toml ([lints.clippy]). Ne bloque pas la
+  # publication d'une version.
+  lint:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lint
+      - name: Mise en forme (cargo fmt)
+        run: cargo fmt --check
+      - name: Relecture (clippy)
+        run: cargo clippy --release --all-targets --locked -- -D warnings
+
   tests:
     runs-on: ubuntu-22.04
     steps:

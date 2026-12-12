@@ -67,6 +67,7 @@ fn start_backend(
 }
 
 /// Comme [`start_backend`], avec des réglages en plus.
+#[allow(clippy::ptr_arg)]
 fn start_backend_with(
     dir: &PathBuf,
     stop: Arc<AtomicBool>,
@@ -1220,5 +1221,178 @@ fn the_proxy_closes_a_player_who_floods_before_login() {
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Plugin de « a » pour le test du geste : « go » dans la discussion envoie sur « b ».
+const PLUGIN_GESTE: &str = r#"
+local G = {}
+function G:onPlayerChat(event)
+  if event:getMessage() == "go" then
+    event:cancel()
+    event:getPlayer():transfer("b", 19132)
+  end
+end
+server.registerEvents(G)
+"#;
+
+/// Un coup qui transfère (un PNJ qui envoie ailleurs) : le jeu reste relié au proxy, et un
+/// transfert parti pendant que le joueur appuie encore ouvrait l'écran de changement de
+/// dimension avant le relâchement. Le jeu ne le voyait jamais, croyait le bouton toujours
+/// enfoncé et frappait en boucle sur « b ». Le transfert attend désormais la fin du geste.
+#[test]
+fn a_transfer_waits_for_the_end_of_a_swing() {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-geste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_b) = (root.join("a"), root.join("b"));
+    for (dir, code) in [(&dir_a, PLUGIN_GESTE), (&dir_b, PLUGIN_B)] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("proxy-secret.key"), SECRET).unwrap();
+        write_plugin(dir, "test", code);
+    }
+    let (stop_a, stop_b) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (link_a, handle_a) = start_backend(&dir_a, stop_a.clone());
+    let (link_b, handle_b) = start_backend(&dir_b, stop_b.clone());
+    let secret_file = root.join("proxy-secret.key");
+    std::fs::write(&secret_file, SECRET).unwrap();
+    let cfg = ProxyConfig {
+        ip: "127.0.0.1".into(),
+        port: 0,
+        udp_port: 0,
+        public_ip: String::new(),
+        threads: 1,
+        motd: "Serveur de test".into(),
+        max_players: 20,
+        xbox_auth: false,
+        secret_file: secret_file.to_string_lossy().into_owned(),
+        proxy_id: 0,
+        max_per_ip: 10,
+        joins_per_ip: 10,
+        servers: vec![
+            Backend {
+                name: "a".into(),
+                address: link_a.to_string(),
+                aliases: vec![],
+            },
+            Backend {
+                name: "b".into(),
+                address: link_b.to_string(),
+                aliases: vec![],
+            },
+        ],
+        default: "a".into(),
+        fallback: "a".into(),
+        white_list: false,
+        white_list_file: root.join("white-list.txt").to_string_lossy().into_owned(),
+        ops_file: root.join("ops.txt").to_string_lossy().into_owned(),
+    };
+    let stop_p = Arc::new(AtomicBool::new(false));
+    let (ptx, prx) = mpsc::channel();
+    let (_console, crx) = mpsc::channel::<String>();
+    let stop_p2 = stop_p.clone();
+    let handle_p = std::thread::spawn(move || {
+        let mut proxy = Proxy::start(cfg).unwrap();
+        ptx.send(proxy.signal_addr().unwrap()).unwrap();
+        proxy.run_until(&stop_p2, &crx);
+    });
+    let signal = prx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut p = Player {
+        link: NetherLink::connect(signal, 4343).unwrap(),
+        games: Default::default(),
+        compressed: false,
+    };
+    p.send(0xc1, &2225i32.to_be_bytes());
+    p.wait_for(0x8f, "réglages réseau");
+    p.compressed = true;
+    p.send(1, &login_body("Frappeur"));
+    p.wait_for(2, "login accepté");
+    p.wait_for(6, "packs");
+    p.send(8, &[3, 0, 0]);
+    p.wait_for(7, "pile de packs");
+    p.send(8, &[4, 0, 0]);
+    let (start, _) = p.wait_for(11, "StartGame");
+    // (numéro d'entité : le premier nombre de StartGame, signé en zigzag)
+    let entity = {
+        let mut pos = 0;
+        let mut v = 0u64;
+        for shift in (0..70).step_by(7) {
+            let b = start[pos];
+            pos += 1;
+            v |= ((b & 0x7f) as u64) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        (v >> 1) ^ (v & 1).wrapping_neg()
+    };
+    p.send(69, &[6, 16]);
+    p.wait_spawn("apparition sur a");
+    p.send(113, &[2]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Geste du bras comme le jeu l'envoie : [1][entité][nombre][pas de précision][main]
+    let swing = {
+        let mut b = vec![1u8];
+        let mut v = entity;
+        loop {
+            let x = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                b.push(x);
+                break;
+            }
+            b.push(x | 0x80);
+        }
+        b.extend_from_slice(&0f32.to_le_bytes());
+        b.extend_from_slice(&[0, 0]);
+        b
+    };
+    let chat = |p: &mut Player, text: &str| {
+        let mut body = vec![0u8, 1, 1];
+        body.push(8);
+        body.extend_from_slice(b"Frappeur");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        p.send(9, &body);
+    };
+    let changed = |p: &mut Player| {
+        p.pump();
+        p.games.iter().any(|(id, _)| *id == 61)
+    };
+
+    // Il frappe, et le transfert est demandé pendant le geste : il ne part pas tant que le
+    // bras bouge (un geste tous les dixièmes de seconde, pendant une seconde)
+    p.send(44, &swing);
+    chat(&mut p, "go");
+    let mut last = Instant::now();
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!changed(&mut p), "transfert parti en plein geste");
+        p.send(44, &swing);
+        last = Instant::now();
+    }
+    // Bras au repos : il part, pas avant 0,3 s environ, et bien avant la limite de 3 s
+    let (_, _) = p.wait_for(61, "transfert après le geste");
+    let waited = last.elapsed();
+    assert!(
+        waited >= Duration::from_millis(250) && waited < Duration::from_millis(2500),
+        "transfert {:?} après le dernier geste",
+        waited
+    );
+    p.send(36, &[1, 28, 0, 0, 0, 0, 0, 0, 0]);
+    p.wait_text("Bienvenue sur B, Frappeur");
+
+    stop_p.store(true, Ordering::Relaxed);
+    handle_p.join().unwrap();
+    for (stop, handle) in [(stop_a, handle_a), (stop_b, handle_b)] {
+        stop.store(true, Ordering::Relaxed);
+        handle.join().unwrap();
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

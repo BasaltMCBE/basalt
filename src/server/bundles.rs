@@ -218,7 +218,7 @@ impl Server {
         let Some(c) = self.clients.get(addr) else {
             return;
         };
-        if c.protocol < 2225 {
+        if c.protocol < crate::versions::MIN_PROTOCOL {
             return;
         }
         let mut held: Vec<inventory::ItemStack> = c

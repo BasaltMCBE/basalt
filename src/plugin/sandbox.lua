@@ -501,7 +501,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
-  cooldown = "string", cooldownTime = "number",
+  cooldown = "string", cooldownTime = "number", hold = "boolean", holdSpeed = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"
@@ -823,6 +823,10 @@ function Player:canWearSkinParts() return pget(self.name, "parts_ok") == true en
 -- Identifiant Xbox du joueur : il ne change pas quand le joueur change de pseudo. Texte vide
 -- si le compte n'est pas vérifié (serveur sans authentification, joueur simulé).
 function Player:getXuid() return pget(self.name, "xuid") or "" end
+-- Skin annoncé par le jeu du joueur à sa connexion (pas celui qu'un plugin lui a donné) :
+-- { id, width, height, data = points de l'image, 4 octets RGBA par point, ligne par ligne,
+-- persona = skin de personnage créé dans le jeu }. nil s'il n'en a pas annoncé.
+function Player:getSkin() return pget(self.name, "skin") end
 -- Cacher un joueur à celui-ci (Hide and Seek, spectateurs), le lui remontrer
 local function pname(p, usage)
   if type(p) == "table" and p.name then return p.name end
@@ -2039,6 +2043,8 @@ local EVENTS = {
   PlayerGameModeChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "newGamemode", "number" } } },
   PlayerItemUseEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
   PlayerItemConsumeEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
+  PlayerItemHoldEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
+  PlayerItemReleaseEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },
@@ -2265,7 +2271,7 @@ list_entities = function(world, kind)
       list[#list + 1] = setmetatable({
         id = math.tointeger(tonumber(id)) or tonumber(id), type = sort, looks = looks, custom = custom == "1",
         x = tonumber(x), y = tonumber(y), z = tonumber(z), health = tonumber(health), maxHealth = tonumber(max),
-        baby = baby == "1", name = name, world = world ~= "" and world or nil,
+        baby = baby == "1", name = (name:gsub("\31", "\n")), world = world ~= "" and world or nil,
       }, Creature)
     end
   end
@@ -2383,6 +2389,14 @@ function Creature:setViewDistance(blocks)
   modify("mob-act", string.format("%d", self.id), "view", string.format("%g", math.max(0, math.min(512, d))))
 end
 function Creature:getViewDistance() return self.viewDistance or 0 end
+-- Cachée à un seul joueur : creature:hideFrom(joueur) (objet joueur ou pseudo) ; showTo la lui
+-- rend. Les autres la voient toujours. Pour une icône, un repère, un PNJ propres à chacun.
+function Creature:hideFrom(player)
+  modify("mob-act", string.format("%d", self.id), "hide", pname(player, "creature:hideFrom(joueur)"))
+end
+function Creature:showTo(player)
+  modify("mob-act", string.format("%d", self.id), "show", pname(player, "creature:showTo(joueur)"))
+end
 -- Bouton d'interaction : creature:setInteractText("Ouvrir") montre ce bouton au joueur qui la
 -- vise au doigt ou à la manette (au clavier, c'est le clic droit). Il déclenche
 -- CreatureInteractEvent. creature:setInteractText("") le retire.
@@ -2393,7 +2407,8 @@ end
 function Creature:getInteractText() return self.interact or "" end
 function Creature:setNameTag(text)
   if type(text) ~= "string" then error("creature:setNameTag(texte)", 2) end
-  modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r\n]", " ")))
+  -- les retours à la ligne sont gardés : le jeu affiche un nom sur plusieurs lignes, comme pour un joueur
+  modify("mob-act", string.format("%d", self.id), "name", (text:gsub("[\t\r]", " ")))
 end
 
 local Event = {}

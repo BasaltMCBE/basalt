@@ -547,6 +547,9 @@ function Event:setRespawnPosition(x, y, z) end
 function Event:getNewGamemode() end
 ---@return number
 function Event:getAmount() end
+--- PlayerItemHoldEvent, PlayerItemReleaseEvent : ticks écoulés depuis le début de l'appui.
+---@return integer
+function Event:getTicks() end
 ---@param n number
 function Event:setAmount(n) end
 --- PluginEnableEvent, PluginDisableEvent : la fiche du plugin (name, version, authors…).
@@ -617,7 +620,7 @@ function Form:send(joueur) end
 ---| "SignChangeEvent" | "PlayerInteractEvent" | "EntityDamageEvent" | "EntityDamageByEntityEvent" | "PlayerDeathEvent"
 ---| "PlayerRespawnEvent" | "PlayerDropItemEvent" | "EntityItemPickupEvent" | "PlayerGameModeChangeEvent"
 ---| "ProjectileHitEvent" | "ExplosionEvent"
----| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "CreatureInteractEvent" | "PlayerItemUseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
+---| "CreatureSpawnEvent" | "CreatureDamageEvent" | "CreatureDeathEvent" | "CreatureInteractEvent" | "PlayerItemUseEvent" | "PlayerItemHoldEvent" | "PlayerItemReleaseEvent" | "PlayerItemConsumeEvent" | "PlayerExhaustEvent" | "PlayerExperienceChangeEvent"
 ---| "PlayerBedEnterEvent" | "PlayerBedLeaveEvent" | "LeavesDecayEvent" | "BlockFallEvent" | "BlockGrowEvent"
 ---| "InventoryOpenEvent" | "InventoryCloseEvent" | "BlockRedstoneEvent" | "BlockPistonExtendEvent" | "BlockPistonRetractEvent"
 ---| "CommandBlockExecuteEvent" | "BlockUpdateEvent" | "EntityExplodeEvent" | "BlockBurnEvent" | "BlockSpreadEvent" | "LootGenerateEvent" | "CreatureTickEvent" | "WorldLoadEvent" | "WorldUnloadEvent"
@@ -664,6 +667,10 @@ function Form:send(joueur) end
 ---@field durability? number utilisations avant de casser
 ---@field attackDamage? number dégâts d'un coup
 ---@field handEquipped? boolean tenu en main comme un outil
+---@field cooldown? string catégorie de recharge (joueur:startCooldown)
+---@field cooldownTime? number durée de recharge déclarée au jeu, en secondes
+---@field hold? boolean se garde enfoncé (arme automatique) : PlayerItemHoldEvent à chaque tick tant que le clic est tenu
+---@field holdSpeed? number vitesse de marche pendant l'appui (0 à 1 ; 1 par défaut)
 
 ---@class ItemModifier
 local ItemModifier = {}

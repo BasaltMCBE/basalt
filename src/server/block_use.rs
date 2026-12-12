@@ -7,11 +7,8 @@ use std::net::SocketAddr;
 use super::*;
 use crate::tile::Tile;
 
-/// Bruit qui arrête la musique d'un juke-box
 /// Arrêt de la musique d'un juke-box (RECORD_NULL de pmmp/BedrockProtocol ; « stop.record »
 /// n'existe pas : vu en jeu, la musique continuait).
-/// StopSound.
-
 pub(super) const SOUND_STOP_RECORD: &str = "record.null";
 
 /// Chances (sur 100) qu'un objet fasse monter le composteur d'un niveau, comme dans le jeu.
@@ -838,6 +835,45 @@ impl Server {
         }
     }
 
+    /// Bruit d'ambiance des feux allumés autour des joueurs : un feu de camp crépite, un
+    /// four ronfle, à peu près toutes les trois secondes (1,6 % par tick, comme Dragonfly).
+    /// Le jeu ne les joue pas de lui-même : c'est le serveur qui les envoie. Les blocs sont
+    /// cherchés tous les 5 ticks dans les chunks voisins des joueurs (un sous-chunk dont la
+    /// palette n'a aucun feu est sauté), feux de village et blocs posés par plugin compris.
+    pub(super) fn crackle_tick(&mut self) {
+        if !self.tick.is_multiple_of(5) || self.clients.is_empty() {
+            return;
+        }
+        let Some(d) = self.data.clone() else {
+            return;
+        };
+        let mut chunks = std::collections::BTreeSet::new();
+        for c in self.clients.values().filter(|c| c.joined) {
+            let (cx, cz) = ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4);
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    chunks.insert((cx + dx, cz + dz));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (cx, cz) in chunks {
+            found.extend(
+                self.world
+                    .find_blocks(cx, cz, &|st| crackle_sound(&d, st).is_some()),
+            );
+        }
+        for pos in found {
+            // (5 ticks à 1,6 % : 8 %)
+            if self.mob_rng.below(1000) >= 80 {
+                continue;
+            }
+            if let Some(sound) = crackle_sound(&d, self.world.get(pos.0, pos.1, pos.2)) {
+                self.sound_at(pos, sound, -1);
+            }
+        }
+    }
+
     /// Briquet ou boule de feu sur un feu de camp éteint, une bougie ou un gâteau à bougie :
     /// ils s'allument. Vrai si c'était le cas.
     pub(super) fn light_block(&mut self, addr: &SocketAddr, pos: (i32, i32, i32)) -> bool {
@@ -1328,6 +1364,20 @@ fn pottable(block: &str) -> bool {
                 | "red_flower"
                 | "yellow_flower"
         )
+}
+
+/// Le bruit d'ambiance d'un bloc allumé (noms de LevelSoundEvent, d'après pmmp/BedrockProtocol) :
+/// feu de camp non éteint, four, haut fourneau ou fumoir allumés.
+pub(super) fn crackle_sound(d: &crate::data::GameData, state: u32) -> Option<&'static str> {
+    let name = d.block_name(state)?.trim_start_matches("minecraft:");
+    match name {
+        "campfire" | "soul_campfire" => (d.prop(state, "extinguished") != Some(Prop::Int(1)))
+            .then_some("block.campfire.crackle"),
+        "lit_furnace" => Some("block.furnace.lit"),
+        "lit_blast_furnace" => Some("block.blastfurnace.fire_crackle"),
+        "lit_smoker" => Some("block.smoker.smoke"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -17,7 +17,6 @@ const MAX_TITLE: usize = 64;
 /// reçu le bloc et son nom (et, pour un grand coffre, uni ses deux moitiés).
 const SETTLE: u64 = 5;
 /// Conteneurs du jeu qui désignent le bloc ouvert dans une demande d'inventaire.
-
 pub(super) struct Menu {
     title: String,
     slots: Vec<inventory::ItemStack>,
@@ -160,7 +159,8 @@ impl Server {
             stack.ench = ench;
             // Dans un inventaire libre, l'objet peut partir chez le joueur : son nom et sa
             // description voyagent avec lui (ceux par numéro de pile ne valent qu'ici)
-            if self.menus.get(key).is_some_and(|m| m.free) && (!name.is_empty() || !lore.is_empty()) {
+            if self.menus.get(key).is_some_and(|m| m.free) && (!name.is_empty() || !lore.is_empty())
+            {
                 stack.label = crate::item::label::intern(name, lore);
             }
             stack
@@ -504,10 +504,11 @@ impl Server {
             // coffre : un jeu modifié peut viser l'inventaire par les numéros d'un four ou
             // d'un crafter, et sans cela il prenait dans un inventaire verrouillé un objet
             // qui y restait : une copie gratuite)
-            refs.into_iter().find_map(|r| match inventory::resolve(r.container, r.slot) {
-                Some((inventory::Target::Block, slot)) => Some(slot),
-                _ => None,
-            })
+            refs.into_iter()
+                .find_map(|r| match inventory::resolve(r.container, r.slot) {
+                    Some((inventory::Target::Block, slot)) => Some(slot),
+                    _ => None,
+                })
         });
         let Some(slot) = touched else { return false };
         let stack = self
@@ -624,7 +625,14 @@ mod tests {
         // Les cases se comptent à partir de 1
         let none = || (String::new(), Vec::<String>::new());
         let with = |slot, item: &str, count, (name, lore): (String, Vec<String>)| {
-            Some((slot, item.to_string(), count, name, lore, crate::item::Ench(0)))
+            Some((
+                slot,
+                item.to_string(),
+                count,
+                name,
+                lore,
+                crate::item::Ench(0),
+            ))
         };
         assert_eq!(
             parse_slot("1\tminecraft:diamond\t3"),
@@ -646,7 +654,8 @@ mod tests {
             )
         );
         // Enchantements (sixième champ) ; un nom inconnu est ignoré
-        let (.., ench) = parse_slot("3\tdiamond_sword\t1\t\t\tsharpness=2,inconnu=4,knockback=1").unwrap();
+        let (.., ench) =
+            parse_slot("3\tdiamond_sword\t1\t\t\tsharpness=2,inconnu=4,knockback=1").unwrap();
         let mut list = ench.list();
         list.sort();
         let id = |n| crate::item::enchant::enchant_of(n).unwrap().0;

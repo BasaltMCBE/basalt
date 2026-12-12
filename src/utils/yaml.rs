@@ -359,7 +359,7 @@ mod tests {
             .contains("ligne 2"));
         assert!(parse("a: 1\na: 2\n").unwrap_err().contains("deux fois"));
         assert!(parse("a: 1\n    b: 2\n").unwrap_err().contains("ligne 2"));
-        assert!(parse(&"a: [".to_string()).is_ok());
+        assert!(parse("a: [").is_ok());
         assert!(parse(&format!("a: {}{}", "[".repeat(100), "]".repeat(100))).is_err());
         assert_eq!(parse("").unwrap(), Value::Obj(vec![]));
     }
