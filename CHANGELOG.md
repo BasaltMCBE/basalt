@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs) : le geste d'un joueur qui mange, boit ou bande son arc disparaissait chez les autres dès qu'il prenait feu ou montait sur une monture, et un joueur qui apparaissait chez un autre en plein repas (il arrive près de lui, ou un plugin le lui montre de nouveau avec `showPlayer`) n'y était pas vu en train de manger. Le drapeau « se sert d'un objet » part maintenant avec tous les indicateurs envoyés aux autres.
+
 ## [0.4.2] — 2026-12-12
 
 - **Corrigé** (joueurs, 1.26.70) : avec Minecraft 1.26.70, on ne voyait plus le skin des autres joueurs, et les PNJ à skin n'apparaissaient plus du tout. La liste des joueurs (qui porte les skins) n'était envoyée qu'aux jeux 1.26.60 ; son format n'a pas changé en 1.26.70, elle y est maintenant envoyée aussi.
