@@ -2177,6 +2177,10 @@ impl Server {
         }
         let mut events = Vec::new();
         let mut next_tick = Instant::now() + TICK;
+        // La mesure de charge part du premier tick : le chargement (données, mondes, plugins)
+        // compté dans la première fenêtre de cinq secondes donnait un faux « 4.0 ticks/s ».
+        self.perf.window = Instant::now();
+        self.perf.ticks = 0;
         while self.running && !stop.load(Ordering::Relaxed) {
             let read = {
                 let mut read = {
