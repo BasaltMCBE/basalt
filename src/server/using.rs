@@ -184,7 +184,9 @@ impl Server {
         }
         // Repas, arc, arbalète, trident : le jeu du joueur anime son propre geste, mais les
         // autres ne le voient que par le drapeau 4 de ses indicateurs. Sans cet envoi, personne
-        // ne voyait un joueur manger, boire ou bander son arc.
+        // ne voyait un joueur manger, boire ou bander son arc. Il ne part qu'à eux : renvoyés
+        // au joueur en plein geste, ses propres indicateurs coupaient chez lui l'animation à
+        // la première personne (bras qui porte l'aliment à la bouche, arc qui se bande).
         let changed: Vec<SocketAddr> = self
             .clients
             .iter()
@@ -192,12 +194,17 @@ impl Server {
             .map(|(a, _)| *a)
             .collect();
         for addr in changed {
-            self.show_using(&addr);
+            self.send_using(&addr, false);
         }
     }
 
     /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
     pub(super) fn show_using(&mut self, addr: &SocketAddr) {
+        self.send_using(addr, true);
+    }
+
+    /// Envoie les indicateurs du joueur à ceux qui le voient, et à lui-même si `own_too`.
+    fn send_using(&mut self, addr: &SocketAddr, own_too: bool) {
         let Some(c) = self.clients.get_mut(addr) else {
             return;
         };
@@ -212,11 +219,13 @@ impl Server {
             };
         let own = Self::own_flags(c) | extra;
         let others = Self::remote_flags(c.sneaking, c.sprinting) | extra | Self::using_flag(c);
-        self.send(
-            addr,
-            bedrock::ID_SET_ACTOR_DATA,
-            &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]),
-        );
+        if own_too {
+            self.send(
+                addr,
+                bedrock::ID_SET_ACTOR_DATA,
+                &bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(own))]),
+            );
+        }
         let packet = bedrock::set_actor_data(id, &[(0, bedrock::Meta::Long(others))]);
         let viewers: Vec<SocketAddr> = self
             .clients

@@ -20,6 +20,7 @@ impl Server {
                     d.food,
                     d.xp_level,
                     d.xp_progress,
+                    c.absorption,
                 ),
                 Some(d) => bedrock::update_vitals(
                     c.id as u64,
@@ -28,6 +29,7 @@ impl Server {
                     d.food,
                     d.xp_level,
                     d.xp_progress,
+                    c.absorption,
                 ),
                 None => return,
             },

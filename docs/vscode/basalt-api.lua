@@ -324,6 +324,8 @@ function Player:clearEffects() end
 function Player:getMaxHealth() end
 ---@param n number
 function Player:setMaxHealth(n) end
+---@return number cœurs jaunes de l'effet absorption (4 points par niveau), usés avant la vie
+function Player:getAbsorption() end
 ---@return number faim, de 0 à 20
 function Player:getFood() end
 ---@param n number
@@ -439,6 +441,10 @@ function Player:getArmor() end
 function Player:setArmor(case, objet, options) end
 ---@return string identifiant Xbox ("" si le compte n'est pas vérifié)
 function Player:getXuid() end
+--- Ping du joueur en millisecondes : aller-retour entre le serveur et son jeu (par le
+--- proxy s'il y en a un), lissé, mesuré toutes les 2 secondes.
+---@return integer|nil ms (nil tant que la première mesure n'est pas revenue)
+function Player:getPing() end
 --- Taille du joueur à l'écran (1 : normale).
 ---@param taille number de 0.1 à 10
 function Player:setScale(taille) end

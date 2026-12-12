@@ -21,6 +21,7 @@ impl Server {
                     name_tag: d.name_tag.clone(),
                     health: d.health,
                     max_health: d.max_health,
+                    absorption: c.absorption,
                     food: d.food,
                     xp_level: d.xp_level,
                     xp_progress: d.xp_progress,
@@ -54,6 +55,7 @@ impl Server {
                         .as_ref()
                         .is_some_and(|n| self.vanished.contains(&n.to_lowercase())),
                     immobile: c.immobile,
+                    ping: c.ping_now(),
                     score_tag: c.score_tag.clone(),
                     riding: c.riding.is_some(),
                     flying: c.mode.is_spectator()

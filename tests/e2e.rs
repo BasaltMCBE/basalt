@@ -6244,10 +6244,18 @@ server.registerEvents(Fiole)
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
     let (mut thrown, mut splashed, mut effect) = (false, false, None::<i32>);
+    let mut colored = false;
     let until = std::time::Instant::now() + Duration::from_secs(60);
     while std::time::Instant::now() < until && !(thrown && splashed && effect.is_some()) {
         let (id, body) = c.recv_game(true);
-        thrown |= id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion");
+        if id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion") {
+            thrown = true;
+            // La fiole porte sa potion (donnée 36, entier court) : le jeu la colore en vol.
+            // Clé 36, type 1 (court) répété, puis la variante d'une potion de sorcière.
+            colored |= [25u8, 17, 23, 34]
+                .iter()
+                .any(|v| body.windows(5).any(|w| w == [0x24, 0x01, 0x01, *v, 0x00]));
+        }
         // LevelEvent 2002 : les éclaboussures (varint signé : 4004)
         if id == 25 {
             let mut pos = 0;
@@ -6262,6 +6270,10 @@ server.registerEvents(Fiole)
         }
     }
     assert!(thrown, "la sorcière n'a pas lancé de potion");
+    assert!(
+        colored,
+        "la potion lancée ne porte pas sa variante (couleur en vol)"
+    );
     assert!(splashed, "la potion ne s'est pas brisée");
     // Poison (19), lenteur (2) ou faiblesse (18) : les potions à durée de la sorcière
     assert!(
@@ -7250,6 +7262,10 @@ fn fish_swim_bats_fly_and_foxes_walk() {
     std::thread::sleep(Duration::from_millis(600));
     command(&mut steve, "/fill 3 -60 3 11 -55 11 water");
     std::thread::sleep(Duration::from_millis(600));
+    // (en plein jour, le renard loin d'un joueur s'endort au hasard, comme dans le jeu, et ne
+    // bouge plus : la nuit, il ne dort pas)
+    command(&mut steve, "/time set midnight");
+    std::thread::sleep(Duration::from_millis(300));
     command(&mut steve, "/summon cod 7.5 -58 7.5");
     command(&mut steve, "/summon bat -8.5 -58 -8.5");
     command(&mut steve, "/summon fox -8.5 -60 6.5");
@@ -10259,6 +10275,80 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `joueur:getPing()` : le serveur envoie au jeu une sonde NetworkStackLatency (115) qui
+/// demande une réponse ; le jeu la renvoie, et le plugin lit le temps d'aller-retour. Sans
+/// réponse, `getPing` reste `nil`.
+#[test]
+fn a_plugin_reads_the_ping_measured_by_the_server() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-ping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.command("monping", "Montre le ping", function(args, joueur)
+  joueur:sendMessage("ping=" .. tostring(joueur:getPing()))
+end)
+"#;
+    write_plugin(&dir, "ping", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let ask = |c: &mut Client| {
+        let text = "/monping";
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Avant toute réponse : pas de mesure (demandé une fois le joueur arrivé)
+    let (mut probe, mut none) = (None, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(none && probe.is_some()) {
+        let (id, body) = c.recv_game(true);
+        if id == 9 && has(&body, b"a rejoint") {
+            ask(&mut c);
+        }
+        none |= id == 9 && has(&body, b"ping=nil");
+        if id == 115 && probe.is_none() {
+            assert_eq!(body.len(), 9, "sonde mal formée");
+            assert_eq!(body[8], 1, "la sonde doit demander une réponse");
+            probe = Some(body);
+        }
+    }
+    assert!(none, "getPing doit valoir nil avant la première réponse");
+    let mut answer = probe.expect("aucune sonde de ping envoyée");
+    // Le jeu répond 150 ms plus tard, avec le même horodatage
+    std::thread::sleep(Duration::from_millis(150));
+    answer[8] = 0;
+    c.game(115, &answer, Some(0xff));
+    std::thread::sleep(Duration::from_millis(200));
+    ask(&mut c);
+    let mut ms = None;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && ms.is_none() {
+        let (id, body) = c.recv_game(true);
+        if id == 9 {
+            if let Some(i) = body.windows(5).position(|w| w == b"ping=") {
+                let digits: String = body[i + 5..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .map(|b| *b as char)
+                    .collect();
+                ms = digits.parse::<u32>().ok();
+            }
+        }
+    }
+    let ms = ms.expect("getPing ne donne pas de mesure après la réponse");
+    assert!(
+        (150..1500).contains(&ms),
+        "ping mesuré improbable : {} ms",
+        ms
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Tomber dans l'eau (ou des plantes aquatiques, une colonne de bulles) ne fait pas mal, même
 /// de haut ; la même chute sur la pierre, si.
 #[test]
@@ -11326,6 +11416,9 @@ server.command("t", "essais d'objets", function(args, j)
   elseif a == "houe" then
     w:setBlock(1, -59, 1, "minecraft:grass_block")
     w:setBlock(1, -58, 1, "minecraft:air")
+    -- (de l'eau à côté : sans elle, la terre labourée sèche redevient de la terre au
+    -- premier tick aléatoire qui tombe dessus, comme dans le jeu)
+    w:setBlock(3, -59, 1, "minecraft:water")
     j:setItemInHand("minecraft:diamond_hoe", 1)
   elseif a == "permis" then
     T.refuse = false
@@ -12046,6 +12139,298 @@ end)
         npc_seen,
         "le PNJ n'apparaît pas après son entrée dans la liste"
     );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un joueur qui apparaît chez un autre en plein repas (il arrive près de lui, ou un plugin le
+/// lui montre de nouveau) arrive avec son drapeau « se sert d'un objet » (4) : sans lui, celui
+/// qui regarde ne le voyait pas manger avant le repas suivant.
+#[test]
+fn a_player_shown_while_eating_is_seen_eating() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-repas-vu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    // Steve mange (pomme dorée : même le ventre plein) ; un tick plus tard, il est caché à
+    // Alex, puis montré de nouveau cinq ticks après, toujours en plein repas
+    let plugin = r#"
+local Repas = {}
+function Repas:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:setGamemode(0)
+    p:give("minecraft:golden_apple", 4)
+  end
+end
+function Repas:onPlayerItemUse(event)
+  if event:getPlayer():getName() ~= "Steve" then return end
+  local s = server.getScheduler()
+  s:scheduleDelayedTask(function()
+    local alex, steve = server.getPlayer("Alex"), server.getPlayer("Steve")
+    alex:hidePlayer(steve)
+    s:scheduleDelayedTask(function() alex:showPlayer(steve) end, 5)
+  end, 1)
+end
+server.registerEvents(Repas)
+"#;
+    write_plugin(&dir, "repas", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    // Indicateurs (donnée 0, entier long) tels qu'écrits dans les données d'entité (comme
+    // les lit `others_see_a_player_eat_and_draw_a_bow`)
+    fn flags_entry(flags: i64) -> Vec<u8> {
+        let mut out = vec![0u8, 7, 7];
+        let mut v = ((flags << 1) ^ (flags >> 63)) as u64;
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                break;
+            }
+            out.push(b | 0x80);
+        }
+        out
+    }
+    let eating = flags_entry(basalt::bedrock::REMOTE_PLAYER_FLAGS | (1 << 4));
+    // Steve mord dans sa pomme : Alex le revoit apparaître (AddPlayer, 12) en train de manger
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    let mut shown = None;
+    while std::time::Instant::now() < until && shown.is_none() {
+        if let Some((12, body)) = alex.poll_game(Duration::from_millis(100)) {
+            shown = Some(body);
+        }
+    }
+    let body = shown.expect("Steve n'est pas réapparu chez Alex");
+    assert!(
+        body.windows(eating.len()).any(|w| w == eating.as_slice()),
+        "Steve réapparaît chez Alex sans son geste de repas"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Les créatures des plugins figurent dans la liste des entités (AvailableActorIdentifiers)
+/// pour toutes les versions du jeu, y compris une version sans relevé du serveur officiel
+/// (1.26.70 quand seul 2225 a été relevé) : sans elles, le jeu ne les dessine pas.
+#[test]
+fn plugin_creatures_are_announced_to_every_game_version() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-annonce-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Annonce",
+        r#"
+server.entities.create("essai:annoncee", { looks = "minecraft:pig", ownModel = true, health = 10 })
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    for proto in [2225i32, 2259] {
+        let mut v = Client::new(addr);
+        v.handshake();
+        v.game(0xc1, &proto.to_be_bytes(), None);
+        v.recv_game(false);
+        v.login(proto, &format!("Annonce{}", proto), false);
+        assert_eq!(v.recv_game(true).0, 2);
+        assert_eq!(v.recv_game(true).0, 6);
+        v.game(8, &[3, 0, 0], Some(0xff));
+        assert_eq!(v.recv_game(true).0, 7);
+        v.game(8, &[4, 0, 0], Some(0xff));
+        let mut found = None;
+        for _ in 0..200 {
+            let (id, body) = v.recv_game(true);
+            if id == 119 {
+                found = Some(body);
+                break;
+            }
+        }
+        let body = found.unwrap_or_else(|| panic!("liste des entités jamais reçue ({})", proto));
+        let has = |s: &[u8]| body.windows(s.len()).any(|w| w == s);
+        assert!(
+            has(b"essai:annoncee"),
+            "créature du plugin absente pour le protocole {}",
+            proto
+        );
+        assert!(
+            has(b"minecraft:pig"),
+            "créatures du jeu absentes pour le protocole {}",
+            proto
+        );
+    }
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+}
+
+/// L'effet absorption donne des cœurs jaunes : le jeu les reçoit (attribut
+/// minecraft:absorption), les coups les usent avant la vie, et ils disparaissent quand
+/// l'effet est retiré. Les plugins les lisent avec joueur:getAbsorption().
+#[test]
+fn absorption_hearts_soak_damage_before_health() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-absorption-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    write_plugin(
+        &dir,
+        "absorption",
+        r#"
+local A = {}
+function A:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:setGamemode(0)
+  p:addEffect("absorption", 60, 1)
+end
+function A:onPlayerChat(event)
+  local p, m = event:getPlayer(), event:getMessage()
+  if m == "coup" then p:damage(3) end
+  if m == "pomme" then p:addEffect("absorption", 60, 4) end
+  if m == "dis" then server.broadcast("abs " .. p:getAbsorption()) end
+  if m == "fin" then p:removeEffect("absorption") end
+  event:cancel()
+end
+server.registerEvents(A)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    // Valeur d'un attribut dans un UpdateAttributes : six flottants, puis la longueur du nom
+    // (un octet) et le nom ; la valeur est le troisième flottant
+    let value = |body: &[u8], name: &str| -> Option<f32> {
+        let at = body
+            .windows(name.len())
+            .position(|w| w == name.as_bytes())?;
+        let start = at.checked_sub(1 + 24)?;
+        Some(f32::from_le_bytes(
+            body[start + 8..start + 12].try_into().unwrap(),
+        ))
+    };
+    // Attend des attributs où l'absorption (et la vie, si donnée) valent ce qui est attendu
+    let expect = |c: &mut Client, absorption: f32, health: Option<f32>| {
+        let mut last = (None, None);
+        for _ in 0..400 {
+            let (id, body) = c.recv_game(true);
+            if id != 29 {
+                continue;
+            }
+            let (a, h) = (
+                value(&body, "minecraft:absorption"),
+                value(&body, "minecraft:health"),
+            );
+            last = (a, h);
+            if a == Some(absorption) && health.map(|v| h == Some(v)).unwrap_or(true) {
+                return;
+            }
+        }
+        panic!(
+            "absorption {} (vie {:?}) jamais reçue ; dernière : {:?}",
+            absorption, health, last
+        );
+    };
+    let chat = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1];
+        body.push(5);
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    // Absorption I : deux cœurs jaunes (4 points)
+    expect(&mut steve, 4.0, Some(20.0));
+    // Un coup de 3 n'entame que les cœurs jaunes
+    chat(&mut steve, "coup");
+    expect(&mut steve, 1.0, Some(20.0));
+    // Le suivant use le dernier point d'absorption, puis 2 points de vie
+    std::thread::sleep(Duration::from_millis(600));
+    chat(&mut steve, "coup");
+    expect(&mut steve, 0.0, Some(18.0));
+    // Absorption IV (pomme dorée enchantée) : 16 points, lus par les plugins
+    chat(&mut steve, "pomme");
+    expect(&mut steve, 16.0, None);
+    chat(&mut steve, "dis");
+    let mut said = false;
+    for _ in 0..400 {
+        let body = steve.wait_for(9);
+        if body.windows(6).any(|w| w == b"abs 16") {
+            said = true;
+            break;
+        }
+    }
+    assert!(said, "joueur:getAbsorption() ne donne pas 16");
+    // L'effet retiré, les cœurs jaunes s'en vont
+    chat(&mut steve, "fin");
+    expect(&mut steve, 0.0, None);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un joueur qui mange ne reçoit pas ses propres indicateurs au début du repas : son jeu
+/// anime lui-même le geste à la première personne, et ce renvoi le coupait (bras qui porte
+/// l'aliment à la bouche, arc qui se bande). Ceux qui le voient, eux, reçoivent le geste.
+#[test]
+fn an_eating_player_keeps_his_own_first_person_gesture() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-soi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Repas = {}
+function Repas:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:setGamemode(0)
+    p:give("minecraft:golden_apple", 4)
+  end
+end
+server.registerEvents(Repas)
+"#;
+    write_plugin(&dir, "repas", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    // Indicateurs (donnée 0) dans un SetActorData : identifiant, nombre, clé 0, type 7
+    fn has_flags(body: &[u8]) -> bool {
+        body.len() > 4 && body[2..5] == [0, 7, 7]
+    }
+    // Steve mord dans sa pomme : pendant une seconde, Alex reçoit le geste, Steve rien
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    let (mut to_steve, mut to_alex) = (0, 0);
+    while std::time::Instant::now() < until {
+        if let Some((39, body)) = steve.poll_game(Duration::from_millis(20)) {
+            to_steve += has_flags(&body) as u32;
+        }
+        if let Some((39, body)) = alex.poll_game(Duration::from_millis(20)) {
+            to_alex += has_flags(&body) as u32;
+        }
+    }
+    assert!(to_alex > 0, "Alex ne voit pas Steve manger");
+    assert_eq!(to_steve, 0, "Steve reçoit ses indicateurs en plein repas");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
