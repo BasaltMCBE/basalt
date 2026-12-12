@@ -570,6 +570,13 @@ pub const LEVEL_EVENT_START_BREAK: i32 = 3600;
 pub const LEVEL_EVENT_STOP_BREAK: i32 = 3601;
 /// Éclaboussures colorées d'une potion qui se brise (la couleur est donnée avec)
 pub const LEVEL_EVENT_PARTICLE_SPLASH: i32 = 2002;
+/// Particule « ancienne » : 0x4000 | numéro de particule (ParticleIds de pmmp/BedrockProtocol,
+/// LevelEventParticleLegacyEvent de gophertunnel). Boule de neige qui se brise (« poof »).
+pub const LEVEL_EVENT_PARTICLE_SNOWBALL_POOF: i32 = 0x4000 | 15;
+/// Débris d'un objet qui se brise (œuf) ; donnée = identifiant de l'objet << 16 | méta.
+pub const LEVEL_EVENT_PARTICLE_ITEM_BREAK: i32 = 0x4000 | 14;
+/// Nuage violet d'une téléportation (perle de l'Ender, enderman, fruit de chorus).
+pub const LEVEL_EVENT_PARTICLE_TELEPORT: i32 = 2013;
 /// Nuage d'une explosion (particule « huge_explode_seed » ; numéro non vérifié en jeu)
 pub const LEVEL_EVENT_PARTICLE_EXPLOSION: i32 = 0x4000 | 17;
 /// Sifflement d'une mèche de TNT qui s'allume
