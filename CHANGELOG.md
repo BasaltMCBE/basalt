@@ -9,10 +9,9 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
-- **Ajouté** (plugins) : `joueur:getPing()`, le ping du joueur en millisecondes. Le serveur envoie toutes les 2 secondes au jeu une sonde (`NetworkStackLatency`) qui demande une réponse et mesure l'aller-retour, lissé sur les dernières mesures. Derrière `basalt proxy`, la sonde traverse le proxy : c'est le ping jusqu'au jeu du joueur, pas celui de la liaison entre le proxy et le serveur. `nil` tant que la première réponse n'est pas revenue.
-
 ## [0.4.3] — 2026-12-12
 
+- **Ajouté** (plugins) : `joueur:getPing()`, le ping du joueur en millisecondes. Le serveur envoie toutes les 2 secondes au jeu une sonde (`NetworkStackLatency`) qui demande une réponse et mesure l'aller-retour, lissé sur les dernières mesures. Derrière `basalt proxy`, la sonde traverse le proxy : c'est le ping jusqu'au jeu du joueur, pas celui de la liaison entre le proxy et le serveur. `nil` tant que la première réponse n'est pas revenue.
 - **Corrigé** (joueurs) : depuis la 0.4.1, un joueur ne voyait plus son propre geste à la première personne (bras qui porte l'aliment à la bouche, boisson, arc qui se bande) : le serveur lui renvoyait ses indicateurs au début du geste, ce qui coupait l'animation de son jeu. Le geste n'est plus envoyé qu'à ceux qui le voient.
 - **Corrigé** (joueurs) : le geste d'un joueur qui mange, boit ou bande son arc disparaissait chez les autres dès qu'il prenait feu ou montait sur une monture, et un joueur qui apparaissait chez un autre en plein repas (il arrive près de lui, ou un plugin le lui montre de nouveau avec `showPlayer`) n'y était pas vu en train de manger. Le drapeau « se sert d'un objet » part maintenant avec tous les indicateurs envoyés aux autres.
 - **Corrigé** : une potion jetable ou persistante lancée (par un joueur ou une sorcière) n'avait pas la couleur de sa potion en vol : la fiole porte maintenant sa variante (donnée 36) et, persistante, l'indicateur LINGER.
