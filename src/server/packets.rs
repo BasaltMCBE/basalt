@@ -586,8 +586,14 @@ impl Server {
                             &bedrock::jigsaw_structure_data(),
                         );
                     }
-                    if features.voxel_shapes {
-                        self.send(&addr, bedrock::ID_VOXEL_SHAPES, &bedrock::voxel_shapes());
+                    if features.voxel_shapes && !self.send_captured(&addr, bedrock::ID_VOXEL_SHAPES)
+                    {
+                        let protocol = self.clients.get(&addr).map(|c| c.protocol).unwrap_or(0);
+                        self.send(
+                            &addr,
+                            bedrock::ID_VOXEL_SHAPES,
+                            &bedrock::voxel_shapes(protocol),
+                        );
                     }
                     self.send(&addr, bedrock::ID_START_GAME, &start);
                     if self.cfg.debug {
