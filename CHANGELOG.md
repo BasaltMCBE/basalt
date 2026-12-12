@@ -9,11 +9,10 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
-### Corrigé
+## [0.4.1] — 2026-12-12
 
-- Les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète
-  et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du
-  geste, et retiré à sa fin.
+- **Corrigé** (joueurs) : les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du geste, et retiré à sa fin.
+- **Corrigé** (pêche) : le bouchon de la canne à pêche entrait dans les blocs bas (dalles du bas, tapis, neige, lits, trappes fermées…) et se posait sur le bloc d'en dessous : sur un plancher ou un toit en dalles, on le voyait sous les blocs. Il se pose maintenant sur leur dessus, à leur vraie hauteur.
 
 ## [0.4.0] — 2026-12-12
 

@@ -4813,7 +4813,7 @@ impl Server {
     /// Bloc à une position, sans jamais faire générer de terrain dans le tick : un chunk pas
     /// encore prêt compte comme un mur de pierre (la génération d'un chunk, surtout s'il
     /// contient une grande structure, prend jusqu'à plusieurs dixièmes de seconde).
-    fn mob_get(&self, x: i32, y: i32, z: i32) -> u32 {
+    pub(super) fn mob_get(&self, x: i32, y: i32, z: i32) -> u32 {
         if self.world.is_ready(x >> 4, z >> 4) {
             self.world.get(x, y, z)
         } else {

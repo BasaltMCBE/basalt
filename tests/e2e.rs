@@ -11018,21 +11018,20 @@ server.registerEvents(Feu)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
-/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
-/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
-/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
-#[test]
-fn a_fishing_hook_stops_on_the_ground() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
+/// Lance le bouchon d'une canne à pêche (plugin `extra` en plus) et rend la hauteur où il
+/// s'arrête, après avoir vérifié qu'il n'a ni disparu, ni été téléporté, ni bougé ensuite.
+fn cast_fishing_hook(name: &str, extra: &str) -> f32 {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Peche = {}
 function Peche:onPlayerJoin(event) event:getPlayer():give("minecraft:fishing_rod", 1) end
 server.registerEvents(Peche)
-"#;
-    write_plugin(&dir, "peche", plugin).unwrap();
+"#
+    .to_string()
+        + extra;
+    write_plugin(&dir, "peche", &plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -11089,16 +11088,61 @@ server.registerEvents(Peche)
     let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
     assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
     assert!(!teleported, "le bouchon a été téléporté");
-    assert_eq!(
-        stopped.fract(),
-        0.0,
-        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
-    );
     assert_eq!(moves_after, 0, "le bouchon arrêté a encore été déplacé");
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    stopped
+}
+
+/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
+/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
+/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
+#[test]
+fn a_fishing_hook_stops_on_the_ground() {
+    let stopped = cast_fishing_hook("hamecon", "");
+    assert_eq!(
+        stopped.fract(),
+        0.0,
+        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
+    );
+}
+
+/// Sur un plancher de dalles du bas, le bouchon se pose sur les dalles (à mi-hauteur du
+/// bloc), au lieu d'y entrer jusqu'au bloc d'en dessous, où on le voyait sous le plancher.
+#[test]
+fn a_fishing_hook_rests_on_slabs() {
+    let floor = r#"
+local Plancher = {}
+function Plancher:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  local world, cells = server.getWorld(), {}
+  local slab, air = server.blockState("minecraft:oak_slab"), server.blockState("minecraft:air")
+  for dx = -24, 24 do
+    for dz = -24, 24 do
+      if dx * dx + dz * dz > 4 then
+        for dy = 0, 6 do
+          cells[#cells + 1] = x + dx
+          cells[#cells + 1] = y + dy
+          cells[#cells + 1] = z + dz
+          cells[#cells + 1] = dy == 0 and slab or air
+        end
+      end
+    end
+  end
+  world:setBlocks(cells)
+end
+server.registerEvents(Plancher)
+"#;
+    let stopped = cast_fishing_hook("hamecon-dalles", floor);
+    assert_eq!(
+        stopped.rem_euclid(1.0),
+        0.5,
+        "le bouchon n'est pas posé sur la dalle (y = {stopped})"
+    );
 }
 
 /// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
