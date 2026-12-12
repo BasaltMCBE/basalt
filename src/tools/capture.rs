@@ -22,7 +22,7 @@ use crate::json::base64_encode;
 pub const REMOVAL_FILE: &str = "player_list_remove";
 
 /// Paquets à conserver : (identifiant, nom du fichier).
-pub const WANTED: [(u32, &str); 15] = [
+pub const WANTED: [(u32, &str); 16] = [
     (11, "start_game"),
     // Apparition d'un autre joueur : relevée pour connaître son format (jamais renvoyée telle
     // quelle). Elle n'arrive que si un second joueur est présent : voir le « témoin ».
@@ -51,6 +51,8 @@ pub const WANTED: [(u32, &str); 15] = [
     (145, "creative_content"),
     (162, "item_registry"),
     (302, "trim_data"),
+    // Formes des blocs (1.26.50 et plus), envoyées avant StartGame : renvoyées telles quelles
+    (337, "voxel_shapes"),
 ];
 
 /// Réponses du jeu 1.26.65 à l'échange des packs de ressources, relevées telles quelles.
