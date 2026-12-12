@@ -1689,6 +1689,7 @@ impl Server {
                         food_timer: 0,
                         eating: None,
                         eating_what: (0, 0),
+                        using_shown: false,
                         holding: None,
                         beds_seen: HashSet::new(),
                         decor_seen: HashSet::new(),
