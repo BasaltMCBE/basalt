@@ -511,6 +511,12 @@ impl Server {
             }
             _ => return,
         };
+        // L'écran ouvert se ferme d'abord : ce que tenait la souris et ce qui restait dans la
+        // grille de fabrication ou un atelier retourne dans le sac, et tombe avec le reste.
+        // Sans cela, ces objets échappaient à la mort (rendus au sac à la fermeture suivante),
+        // et un jeu en retard pouvait encore vider un coffre resté ouvert après sa mort.
+        self.force_close(addr);
+        self.reset_screen(addr);
         // Message de mort : une clé des fichiers de langue (lang/), et le tueur
         let (key, other, mob) = match &cause {
             Cause::Fall => ("death.fall", None, false),

@@ -105,7 +105,10 @@ Autres protections :
 - **Fabrication vérifiée.** Le résultat annoncé par le jeu doit venir d'une vraie recette
   (`data/recipes.json`) qui correspond exactement à la grille, et chaque case doit perdre
   ce que la recette consomme. Les recettes de l'établi et de la grille d'inventaire sont
-  couvertes.
+  couvertes. Ce qu'une case perd doit être consommé : un ingrédient déplacé, jeté ou échangé
+  pendant la fabrication fait refuser la demande (de même devant un atelier ou un villageois).
+- **Mort et retard.** À la mort, l'écran ouvert se ferme d'abord : la souris et la grille
+  tombent avec le reste. Les demandes d'inventaire d'un joueur mort sont refusées.
 
 Ce qu'elles ne couvrent pas :
 

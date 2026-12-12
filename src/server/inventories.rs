@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Grille de fabrication du jeu : 2×2 de l'inventaire (28 à 31) et 3×3 de l'établi (32 à 40).
+const CRAFT_GRID: [usize; 13] = [28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+
 impl Server {
     pub(super) fn add_item(&mut self, addr: &SocketAddr, id: i16, count: u16) -> bool {
         let left = match self.clients.get_mut(addr) {
@@ -342,6 +345,17 @@ impl Server {
             debug!("{} : demande d'inventaire {:?} — {}", addr, requests, hex);
         }
         for request in requests {
+            // Mort (écran de réapparition) : rien ne bouge. Un jeu en retard envoie encore les
+            // gestes d'avant sa mort ; ils arrivent après que son sac est tombé au sol.
+            if self.clients.get(addr).is_some_and(|c| c.dead.is_some()) {
+                self.send(
+                    addr,
+                    bedrock::ID_ITEM_STACK_RESPONSE,
+                    &bedrock::item_stack_response(request.id, None),
+                );
+                self.send_inventory_with(addr, true);
+                continue;
+            }
             // Inventaire d'un plugin : les clics lui sont rapportés, et rien n'en sort s'il est verrouillé
             if self.menu_request(addr, &request) {
                 continue;
@@ -502,6 +516,12 @@ impl Server {
                 ),
                 _ => return,
             };
+            // Le bloc ouvert reçoit aussitôt ce qui a changé, avant tout écouteur : un plugin
+            // qui, pendant PlayerDropItemEvent, emmène le joueur ailleurs (autre monde, autre
+            // écran) laissait sinon le coffre intact alors que le sac avait déjà reçu ses objets.
+            if outcome.is_some() {
+                self.store_block_view(addr);
+            }
             // (lâcher annulé : l'inventaire est renvoyé après la réponse, qui montre la case vidée)
             let mut put_back = false;
             if !dropped.is_empty() {
@@ -556,7 +576,10 @@ impl Server {
                 }
             }
             if outcome.is_some() {
-                self.store_block_view(addr);
+                // (un lâcher annulé a pu rendre un objet à une case du bloc)
+                if put_back {
+                    self.store_block_view(addr);
+                }
                 self.sync_block_viewers(addr);
                 // L'objet en main a pu changer (pile déplacée dans la barre)
                 self.show_held(addr);
@@ -1270,8 +1293,35 @@ impl Server {
             (true, 7) => Some((Target::Block, 0)),
             _ => inventory::resolve(r.container, r.slot),
         };
+        // Cases dont la perte est vérifiée à la fin (grille, atelier, prix du villageois) : ce
+        // qu'elles perdent doit être consommé, jamais déplacé. La vérification ne compare que
+        // l'avant et l'après de chaque case : un objet « pris » de la grille vers le sac au lieu
+        // d'être consommé passait pour payé, et le joueur gardait l'ingrédient et le résultat
+        // (fabrication, tailleur de pierre, échange : objets dupliqués à chaque demande).
+        let paid: &[usize] = if craft.is_some() {
+            &CRAFT_GRID
+        } else if station.is_some() {
+            &stations::STATION_SLOTS
+        } else if trade.is_some() {
+            &[4, 5]
+        } else {
+            &[]
+        };
+        let leaves_paid = |s: (Target, usize)| s.0 == Target::Craft && paid.contains(&s.1);
         for action in &request.actions {
             let step = match action {
+                bedrock::StackAction::Take { from, .. }
+                | bedrock::StackAction::Place { from, .. }
+                | bedrock::StackAction::Drop { from, .. }
+                    if leaves_paid(at(from)?) =>
+                {
+                    return None;
+                }
+                bedrock::StackAction::Swap { a, b }
+                    if leaves_paid(at(a)?) || leaves_paid(at(b)?) =>
+                {
+                    return None;
+                }
                 bedrock::StackAction::Take { count, from, to }
                 | bedrock::StackAction::Place { count, from, to } => inventory::Action::Move {
                     count: *count,
