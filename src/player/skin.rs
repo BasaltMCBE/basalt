@@ -641,7 +641,7 @@ fn humanoid_bones(slim: bool) -> Vec<Value> {
 {{"name":"jacket","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,32],"inflate":0.25}}]}},
 {{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}}]}},
 {{"name":"hat","parent":"head","pivot":[0,24,0],"cubes":[{{"origin":[-4,24,-4],"size":[8,8,8],"uv":[32,0],"inflate":0.5}}]}},
-{{"name":"cape","parent":"body","pivot":[0,24,3],"rotation":[0,180,0]}},
+{{"name":"cape","parent":"body","pivot":[0,24,3]}},
 {{"name":"leftArm","parent":"body","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[32,48]}}]}},
 {{"name":"leftSleeve","parent":"leftArm","pivot":[5,{shoulder},0],"cubes":[{{"origin":[4,{top},-2],"size":[{arm},12,4],"uv":[48,48],"inflate":0.25}}]}},
 {{"name":"leftItem","parent":"leftArm","pivot":[6,15,1]}},
@@ -893,11 +893,11 @@ mod tests {
             bone("p0_bord").get("parent").unwrap().as_str(),
             Some("head")
         );
-        // (l'os de la cape est retourné, comme dans le jeu : ce qui s'y accroche se soulève vers l'arrière)
-        assert_eq!(
-            bone("cape").get("rotation").unwrap(),
-            &Value::Arr(vec![Value::Num(0.0), Value::Num(180.0), Value::Num(0.0)])
-        );
+        // L'os de la cape n'est pas tourné, comme dans geometry.humanoid.custom du jeu : la
+        // cape du joueur (geometry.cape) porte déjà son demi-tour, et l'animation du jeu
+        // (animation.player.cape) la soulève vers l'arrière. Tourné une 2e fois, l'os la
+        // retournait vers l'intérieur du corps : la cape ne se voyait pas.
+        assert!(bone("cape").get("rotation").is_none());
         assert_eq!(
             bone("p0_pointe").get("parent").unwrap().as_str(),
             Some("p0_bord")

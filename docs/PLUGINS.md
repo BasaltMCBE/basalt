@@ -606,8 +606,8 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 
 **Pièces de skin.** Une pièce est une petite forme (export Blockbench « Bedrock Entity ») et son
 image. Chaque os s'accroche à un os du personnage par son champ `parent` : `head`, `body`,
-`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (retourné d'un demi-tour ; il se
-soulève quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
+`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (l'os de la cape du jeu, sans rotation ; il se
+soulève vers l'arrière quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
 cube (le squelette que Blockbench exporte avec la pièce) sert seulement de repère. L'image de
 la pièce doit avoir la taille annoncée par sa forme (256 × 256 au plus).
 
