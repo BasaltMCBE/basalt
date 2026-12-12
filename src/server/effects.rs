@@ -166,6 +166,26 @@ impl Server {
         if effect == SPEED || effect == SLOWNESS {
             self.sync_speed(addr);
         }
+        // Absorption : quatre points (deux cœurs jaunes) par niveau, comme dans le jeu ; un
+        // effet redonné remplit de nouveau les cœurs, sans retirer ceux d'un effet plus fort
+        if effect == ABSORPTION {
+            if let Some(c) = self.clients.get_mut(addr) {
+                c.absorption = c.absorption.max(4.0 * (level + 1) as f32);
+            }
+            self.sync_attributes(addr);
+        }
+    }
+
+    /// Retire les cœurs jaunes d'un joueur dont l'effet absorption a pris fin.
+    fn drop_absorption(&mut self, addr: &SocketAddr) {
+        let had = self
+            .clients
+            .get_mut(addr)
+            .map(|c| std::mem::take(&mut c.absorption) > 0.0)
+            .unwrap_or(false);
+        if had {
+            self.sync_attributes(addr);
+        }
     }
 
     /// Ce que les effets font à la vitesse de marche : +20 % par niveau de rapidité, -15 % par
@@ -222,6 +242,9 @@ impl Server {
         }
         if gone.contains(&SPEED) || gone.contains(&SLOWNESS) {
             self.sync_speed(addr);
+        }
+        if gone.contains(&ABSORPTION) {
+            self.drop_absorption(addr);
         }
         gone.len()
     }
@@ -405,14 +428,29 @@ impl Server {
             .map(|(a, c)| (*a, std::mem::take(&mut c.returning)))
             .collect();
         for (addr, kept) in back {
+            // (les cœurs jaunes déjà perdus avant de partir ne reviennent pas avec l'effet)
+            let left = self
+                .clients
+                .get_mut(&addr)
+                .and_then(|c| c.data.as_mut())
+                .map(|d| std::mem::take(&mut d.absorption))
+                .unwrap_or(0.0);
             for e in kept.chunks_exact(3).filter(|e| e[2] > 0) {
                 self.give_effect(&addr, e[0], e[1], e[2] as u64, true);
+            }
+            if let Some(c) = self.clients.get_mut(&addr) {
+                if c.absorption > left {
+                    c.absorption = left;
+                    self.sync_attributes(&addr);
+                }
             }
             self.sync_speed(&addr);
         }
         let mut beats: Vec<(SocketAddr, i32, i32)> = Vec::new();
         // Ceux dont la rapidité ou la lenteur vient de finir : leur vitesse redevient normale
         let mut slowed: Vec<SocketAddr> = Vec::new();
+        // Ceux dont l'absorption vient de finir : leurs cœurs jaunes s'en vont
+        let mut unshielded: Vec<SocketAddr> = Vec::new();
         for (addr, c) in self.clients.iter_mut() {
             if c.effects.is_empty() {
                 continue;
@@ -423,6 +461,9 @@ impl Server {
                 .any(|e| e.2 <= tick && (e.0 == SPEED || e.0 == SLOWNESS))
             {
                 slowed.push(*addr);
+            }
+            if c.effects.iter().any(|e| e.2 <= tick && e.0 == ABSORPTION) {
+                unshielded.push(*addr);
             }
             c.effects.retain(|e| e.2 > tick);
             if !c.joined || c.dead.is_some() {
@@ -437,6 +478,9 @@ impl Server {
         }
         for addr in slowed {
             self.sync_speed(&addr);
+        }
+        for addr in unshielded {
+            self.drop_absorption(&addr);
         }
         for (addr, effect, level) in beats {
             let health = self

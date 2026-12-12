@@ -448,6 +448,8 @@ pub struct PlayerSnap {
     pub name_tag: String,
     pub health: f32,
     pub max_health: f32,
+    /// Points d'absorption (cœurs jaunes)
+    pub absorption: f32,
     pub food: f32,
     pub xp_level: i32,
     pub xp_progress: f32,
@@ -1791,6 +1793,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
         "score_tag" => text(&p.score_tag),
         "health" => num(p.health as f64),
         "max_health" => num(p.max_health as f64),
+        "absorption" => num(p.absorption as f64),
         "food" => num(p.food as f64),
         "xp_level" => {
             (c.api.pushinteger)(l, p.xp_level as i64);

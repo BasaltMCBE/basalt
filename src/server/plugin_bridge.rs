@@ -21,6 +21,7 @@ impl Server {
                     name_tag: d.name_tag.clone(),
                     health: d.health,
                     max_health: d.max_health,
+                    absorption: c.absorption,
                     food: d.food,
                     xp_level: d.xp_level,
                     xp_progress: d.xp_progress,

@@ -455,6 +455,7 @@ ne comptent pas) et `server.getOnlinePlayers()` (la liste de tous les joueurs en
 | `joueur:getHealth()` | `joueur:setHealth(n)` | vie (de 0 à la vie maximale ; à 0, le joueur meurt) |
 | | `joueur:damage(n)` | blesse le joueur comme un coup : son armure, ses effets et les écouteurs de dégâts comptent |
 | `joueur:getMaxHealth()` | `joueur:setMaxHealth(n)` | vie maximale (20 par défaut) |
+| `joueur:getAbsorption()` | | cœurs jaunes de l'effet `absorption` (4 points par niveau) : les coups les usent avant la vie ; ils disparaissent à la fin de l'effet |
 | `joueur:getFood()` | `joueur:setFood(n)` | faim, de 0 à 20 |
 | `joueur:getXpLevel()` | `joueur:setXpLevel(n)` | niveau d'expérience |
 | `joueur:getXpProgress()` | `joueur:setXpProgress(n)` | progression vers le niveau suivant, de 0 à 1 |

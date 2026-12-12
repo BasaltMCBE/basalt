@@ -450,8 +450,12 @@ impl Server {
                 };
                 if unstoppable {
                     d.health = 0.0;
+                    c.absorption = 0.0;
                 } else {
-                    d.damage(amount);
+                    // Les cœurs jaunes de l'absorption partent avant la vie
+                    let soaked = amount.min(c.absorption).max(0.0);
+                    c.absorption -= soaked;
+                    d.damage(amount - soaked);
                 }
                 (c.id, d.is_dead())
             }

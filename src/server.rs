@@ -839,6 +839,9 @@ struct Client {
     drawing: Option<u64>,
     /// Effets en cours : (numéro, niveau à partir de 0, tick de fin)
     effects: Vec<effects::Effect>,
+    /// Points d'absorption (cœurs jaunes) que l'effet absorption lui a donnés : les coups les
+    /// usent avant la vie ; ils disparaissent à la fin de l'effet
+    absorption: f32,
     /// En feu jusqu'à ce tick (0 : non)
     burn_until: u64,
     /// Air qu'il lui reste, en ticks (300 : plein) ; négatif : il se noie

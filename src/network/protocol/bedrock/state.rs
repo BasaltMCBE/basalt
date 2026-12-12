@@ -44,7 +44,7 @@ pub fn creative_content_empty() -> Vec<u8> {
 
 /// Attributs d'un joueur neuf.
 pub fn update_attributes(runtime_id: u64) -> Vec<u8> {
-    update_attributes_with(runtime_id, 20.0, 20.0, 20.0, 0, 0.0)
+    update_attributes_with(runtime_id, 20.0, 20.0, 20.0, 0, 0.0, 0.0)
 }
 
 /// Attributs du joueur à l'apparition : vie, faim, expérience, et aussi vitesses, attaque…
@@ -55,11 +55,14 @@ pub fn update_attributes_with(
     food: f32,
     level: i32,
     progress: f32,
+    absorption: f32,
 ) -> Vec<u8> {
-    attributes(runtime_id, health, max_health, food, level, progress, true)
+    attributes(
+        runtime_id, health, max_health, food, level, progress, absorption, true,
+    )
 }
 
-/// Mise à jour en cours de partie : seulement la vie, la faim et l'expérience. Renvoyer la
+/// Mise à jour en cours de partie : seulement la vie, l'absorption, la faim et l'expérience. Renvoyer la
 /// vitesse de marche annulerait le sprint du joueur (le client remet sa vitesse à 0,1).
 pub fn update_vitals(
     runtime_id: u64,
@@ -68,12 +71,16 @@ pub fn update_vitals(
     food: f32,
     level: i32,
     progress: f32,
+    absorption: f32,
 ) -> Vec<u8> {
-    attributes(runtime_id, health, max_health, food, level, progress, false)
+    attributes(
+        runtime_id, health, max_health, food, level, progress, absorption, false,
+    )
 }
 
-const VITALS: [&str; 4] = [
+const VITALS: [&str; 5] = [
     "minecraft:health",
+    "minecraft:absorption",
     "minecraft:player.hunger",
     "minecraft:player.level",
     "minecraft:player.experience",
@@ -87,6 +94,7 @@ fn attributes(
     food: f32,
     level: i32,
     progress: f32,
+    absorption: f32,
     full: bool,
 ) -> Vec<u8> {
     const BIG: f32 = 3.402_823_5e38;
@@ -107,7 +115,15 @@ fn attributes(
         ("minecraft:movement", 0.0, BIG, 0.1, 0.1),
         ("minecraft:underwater_movement", 0.0, BIG, 0.02, 0.02),
         ("minecraft:attack_damage", 0.0, BIG, 1.0, 1.0),
-        ("minecraft:absorption", 0.0, 16.0, 0.0, 0.0),
+        // Cœurs jaunes : le jeu les affiche d'après cette valeur (16 au plus d'ordinaire, la
+        // pomme dorée enchantée ; plus avec un effet plus fort donné par commande)
+        (
+            "minecraft:absorption",
+            0.0,
+            absorption.max(16.0),
+            absorption.max(0.0),
+            0.0,
+        ),
     ];
     let list: Vec<_> = list
         .iter()
@@ -378,13 +394,45 @@ mod attribute_tests {
     /// Le sprint ne doit pas être annulé : une mise à jour de la vie ne contient pas la vitesse.
     #[test]
     fn vitals_update_leaves_movement_alone() {
-        let p = super::update_vitals(1, 15.0, 20.0, 18.0, 0, 0.0);
+        let p = super::update_vitals(1, 15.0, 20.0, 18.0, 0, 0.0, 4.0);
         let text = String::from_utf8_lossy(&p);
         assert!(text.contains("minecraft:health") && text.contains("minecraft:player.hunger"));
+        assert!(
+            text.contains("minecraft:absorption"),
+            "les cœurs jaunes suivent les coups"
+        );
         assert!(!text.contains("minecraft:movement"));
-        assert_eq!(p[1], 4);
-        let full = super::update_attributes_with(1, 15.0, 20.0, 18.0, 0, 0.0);
+        assert_eq!(p[1], 5);
+        let full = super::update_attributes_with(1, 15.0, 20.0, 18.0, 0, 0.0, 0.0);
         assert!(String::from_utf8_lossy(&full).contains("minecraft:movement"));
+    }
+}
+
+#[cfg(test)]
+mod absorption_tests {
+    /// Les cœurs jaunes : (minimum, maximum, valeur) de l'attribut minecraft:absorption.
+    fn absorption(p: &[u8]) -> (f32, f32, f32) {
+        let name = b"minecraft:absorption";
+        let at = p.windows(name.len()).position(|w| w == name).unwrap();
+        // six flottants puis la longueur du nom (un octet) avant le nom
+        let start = at - 1 - 24;
+        let f =
+            |i: usize| f32::from_le_bytes(p[start + 4 * i..start + 4 * i + 4].try_into().unwrap());
+        (f(0), f(1), f(2))
+    }
+
+    #[test]
+    fn absorption_hearts_are_sent_with_room_for_them() {
+        let apple = super::update_vitals(1, 20.0, 20.0, 20.0, 0, 0.0, 4.0);
+        assert_eq!(absorption(&apple), (0.0, 16.0, 4.0));
+        let strong = super::update_vitals(1, 20.0, 20.0, 20.0, 0, 0.0, 40.0);
+        assert_eq!(
+            absorption(&strong),
+            (0.0, 40.0, 40.0),
+            "le maximum suit la valeur"
+        );
+        let none = super::update_vitals(1, 20.0, 20.0, 20.0, 0, 0.0, 0.0);
+        assert_eq!(absorption(&none).2, 0.0);
     }
 }
 
