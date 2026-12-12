@@ -7250,6 +7250,10 @@ fn fish_swim_bats_fly_and_foxes_walk() {
     std::thread::sleep(Duration::from_millis(600));
     command(&mut steve, "/fill 3 -60 3 11 -55 11 water");
     std::thread::sleep(Duration::from_millis(600));
+    // (en plein jour, le renard loin d'un joueur s'endort au hasard, comme dans le jeu, et ne
+    // bouge plus : la nuit, il ne dort pas)
+    command(&mut steve, "/time set midnight");
+    std::thread::sleep(Duration::from_millis(300));
     command(&mut steve, "/summon cod 7.5 -58 7.5");
     command(&mut steve, "/summon bat -8.5 -58 -8.5");
     command(&mut steve, "/summon fox -8.5 -60 6.5");
@@ -11326,6 +11330,9 @@ server.command("t", "essais d'objets", function(args, j)
   elseif a == "houe" then
     w:setBlock(1, -59, 1, "minecraft:grass_block")
     w:setBlock(1, -58, 1, "minecraft:air")
+    -- (de l'eau à côté : sans elle, la terre labourée sèche redevient de la terre au
+    -- premier tick aléatoire qui tombe dessus, comme dans le jeu)
+    w:setBlock(3, -59, 1, "minecraft:water")
     j:setItemInHand("minecraft:diamond_hoe", 1)
   elseif a == "permis" then
     T.refuse = false
