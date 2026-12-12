@@ -319,6 +319,14 @@ impl Server {
                     self.enter_player(n);
                     true
                 }
+                // Un formulaire part vers le joueur, dans le monde où il est (sinon il n'est
+                // trouvé que s'il se trouve dans le monde où le serveur est entré en dernier)
+                Action::Modify(_, kind, _, _, sheet) if kind == "form" => {
+                    if let Some((player, _)) = sheet.split_once('\t') {
+                        self.enter_player(player);
+                    }
+                    true
+                }
                 // Une créature est là où elle est : l'ordre la suit dans son monde
                 Action::Modify(plugin, kind, id, _, _) if kind == "mob-act" => {
                     if let Ok(id) = id.parse::<i64>() {
