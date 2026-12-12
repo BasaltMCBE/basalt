@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
+
 ## [0.4.2] — 2026-12-12
 
 - **Corrigé** (joueurs, 1.26.70) : avec Minecraft 1.26.70, on ne voyait plus le skin des autres joueurs, et les PNJ à skin n'apparaissaient plus du tout. La liste des joueurs (qui porte les skins) n'était envoyée qu'aux jeux 1.26.60 ; son format n'a pas changé en 1.26.70, elle y est maintenant envoyée aussi.
