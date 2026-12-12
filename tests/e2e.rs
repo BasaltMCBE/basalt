@@ -12306,3 +12306,58 @@ server.registerEvents(A)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un joueur qui mange ne reçoit pas ses propres indicateurs au début du repas : son jeu
+/// anime lui-même le geste à la première personne, et ce renvoi le coupait (bras qui porte
+/// l'aliment à la bouche, arc qui se bande). Ceux qui le voient, eux, reçoivent le geste.
+#[test]
+fn an_eating_player_keeps_his_own_first_person_gesture() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-soi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Repas = {}
+function Repas:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:setGamemode(0)
+    p:give("minecraft:golden_apple", 4)
+  end
+end
+server.registerEvents(Repas)
+"#;
+    write_plugin(&dir, "repas", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    // Indicateurs (donnée 0) dans un SetActorData : identifiant, nombre, clé 0, type 7
+    fn has_flags(body: &[u8]) -> bool {
+        body.len() > 4 && body[2..5] == [0, 7, 7]
+    }
+    // Steve mord dans sa pomme : pendant une seconde, Alex reçoit le geste, Steve rien
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    let (mut to_steve, mut to_alex) = (0, 0);
+    while std::time::Instant::now() < until {
+        if let Some((39, body)) = steve.poll_game(Duration::from_millis(20)) {
+            to_steve += has_flags(&body) as u32;
+        }
+        if let Some((39, body)) = alex.poll_game(Duration::from_millis(20)) {
+            to_alex += has_flags(&body) as u32;
+        }
+    }
+    assert!(to_alex > 0, "Alex ne voit pas Steve manger");
+    assert_eq!(to_steve, 0, "Steve reçoit ses indicateurs en plein repas");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
