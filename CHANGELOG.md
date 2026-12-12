@@ -9,16 +9,12 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
-### Corrigé
+- **Corrigé** (créatures) : le marchand ambulant ne repartait jamais quand plusieurs mondes étaient ouverts (lobby, arènes, Nether) : sa visite était tenue pour tout le serveur, et un autre monde l'effaçait à chaque passage. Avec `spawn-animals` coupé, celui qui était là restait donc, et un marchand pouvait arriver dans chaque monde à la fois. Chaque monde tient maintenant sa visite, et le marchand ne vient plus jamais dans le Nether ni l'End.
 
-- Les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète
-  et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du
-  geste, et retiré à sa fin.
-- Le marchand ambulant ne restait plus jamais parti quand plusieurs mondes étaient ouverts (lobby,
-  arènes, Nether) : sa visite était tenue pour tout le serveur, et un autre monde l'effaçait à
-  chaque passage. Avec `spawn-animals` coupé, celui qui était là ne repartait donc pas, et un
-  marchand pouvait arriver dans chaque monde à la fois. Chaque monde tient maintenant sa visite,
-  et le marchand ne vient plus jamais dans le Nether ni l'End.
+## [0.4.1] — 2026-12-12
+
+- **Corrigé** (joueurs) : les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du geste, et retiré à sa fin.
+- **Corrigé** (pêche) : le bouchon de la canne à pêche entrait dans les blocs bas (dalles du bas, tapis, neige, lits, trappes fermées…) et se posait sur le bloc d'en dessous : sur un plancher ou un toit en dalles, on le voyait sous les blocs. Il se pose maintenant sur leur dessus, à leur vraie hauteur.
 
 ## [0.4.0] — 2026-12-12
 
