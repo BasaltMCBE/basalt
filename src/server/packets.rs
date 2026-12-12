@@ -1685,6 +1685,7 @@ impl Server {
                         synced_far: 0,
                         ring_counts: (0, 0, 0),
                         saturation: 5.0,
+                        absorption: 0.0,
                         exhaustion: 0.0,
                         food_timer: 0,
                         eating: None,
