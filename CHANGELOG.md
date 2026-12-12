@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs, 1.26.70) : avec Minecraft 1.26.70, on ne voyait plus le skin des autres joueurs, et les PNJ à skin n'apparaissaient plus du tout. La liste des joueurs (qui porte les skins) n'était envoyée qu'aux jeux 1.26.60 ; son format n'a pas changé en 1.26.70, elle y est maintenant envoyée aussi.
+
 ## [0.4.1] — 2026-12-12
 
 - **Corrigé** (joueurs) : les autres joueurs voient de nouveau un joueur manger, boire, bander son arc ou son arbalète et brandir son trident : le drapeau « se sert d'un objet » leur est envoyé dès le début du geste, et retiré à sa fin.
