@@ -5372,7 +5372,8 @@ end)
         times
     );
     assert!(bar, "pas de barre d'action");
-    // Le plugin relit l'armure posée et l'identifiant Xbox (42 : celui du joueur de test)
+    // Le plugin relit l'armure posée et l'identifiant Xbox : vide, car le joueur de test n'est
+    // pas vérifié (xbox-auth éteint) et le XUID qu'il prétend (42) n'est pas gardé
     let text = "/tenue";
     let mut body = vec![text.len() as u8];
     body.extend_from_slice(text.as_bytes());
@@ -5382,7 +5383,7 @@ end)
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < until && !(worn && again && custom.is_some()) {
         let (id, body) = c.recv_game(true);
-        worn |= id == 9 && has(&body, b"casque=minecraft:iron_helmet bottes=[] xuid=[42]");
+        worn |= id == 9 && has(&body, b"casque=minecraft:iron_helmet bottes=[] xuid=[]");
         again |= id == 118 && has(&body, b"minecraft:heart_particle");
         if id == 118 && has(&body, b"monserveur:etincelle") {
             custom = Some(body);
