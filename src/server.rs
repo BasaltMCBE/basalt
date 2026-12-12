@@ -946,6 +946,9 @@ struct Client {
     /// Objet gardé enfoncé (réglage `hold` d'un objet de plugin) : tick du début de l'appui
     /// et objet tenu. Vidé au relâchement, ou quand l'objet quitte la main.
     holding: Option<(u64, i16)>,
+    /// Drapeau « se sert d'un objet » (manger, boire, bander l'arc…) tel que les autres joueurs
+    /// l'ont reçu en dernier : `using_tick` le renvoie dès qu'il change
+    using_shown: bool,
     /// Lits de couleur déjà annoncés à ce joueur
     beds_seen: HashSet<(i32, i32, i32)>,
     /// Têtes et bannières dont le joueur a reçu les données

@@ -182,13 +182,27 @@ impl Server {
         for addr in over {
             self.stop_using(&addr);
         }
+        // Repas, arc, arbalète, trident : le jeu du joueur anime son propre geste, mais les
+        // autres ne le voient que par le drapeau 4 de ses indicateurs. Sans cet envoi, personne
+        // ne voyait un joueur manger, boire ou bander son arc.
+        let changed: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.joined && (Self::using_flag(c) & FLAG_USING != 0) != c.using_shown)
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in changed {
+            self.show_using(&addr);
+        }
     }
 
     /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
     pub(super) fn show_using(&mut self, addr: &SocketAddr) {
-        let Some(c) = self.clients.get(addr) else {
+        let Some(c) = self.clients.get_mut(addr) else {
             return;
         };
+        c.using_shown = Self::using_flag(c) & FLAG_USING != 0;
+        let c = &*c;
         let id = c.id;
         let extra = ((c.burn_until > 0) as i64)
             | if c.riding.is_some() {

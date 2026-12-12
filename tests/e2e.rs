@@ -235,11 +235,20 @@ impl Client {
 
     /// Connexion complète jusqu'à l'apparition dans le monde (sans authentification).
     fn join(addr: SocketAddr, name: &str) -> Client {
+        Self::join_with(addr, name, 2225, false)
+    }
+
+    /// Idem, avec le jeu d'une autre version (numéro de protocole), et un vrai skin si demandé.
+    fn join_with(addr: SocketAddr, name: &str, protocol: i32, skinned: bool) -> Client {
         let mut c = Client::new(addr);
         c.handshake();
-        c.game(0xc1, &2225i32.to_be_bytes(), None);
+        c.game(0xc1, &protocol.to_be_bytes(), None);
         assert_eq!(c.recv_game(false).0, 0x8f);
-        c.login(2225, name, false);
+        if skinned {
+            c.login_skinned(protocol, name);
+        } else {
+            c.login(protocol, name, false);
+        }
         c.wait_for(6);
         c.game(8, &[3, 0, 0], Some(0xff));
         c.wait_for(7);
@@ -276,6 +285,31 @@ impl Client {
             .as_bytes())
         );
         self.login_raw(protocol, &chain, &client, compressed);
+    }
+
+    /// Login avec un skin que le serveur accepte (image 64×64, forme ordinaire).
+    fn login_skinned(&mut self, protocol: i32, name: &str) {
+        let payload = format!(
+            r#"{{"extraData":{{"displayName":"{}","XUID":"42"}}}}"#,
+            name
+        );
+        let jwt = format!("e30.{}.sig", b64(payload.as_bytes()));
+        let cert = format!(r#"{{"chain":["{}"]}}"#, jwt).replace('"', "\\\"");
+        let chain = format!(
+            r#"{{"AuthenticationType":0,"Certificate":"{}","Token":""}}"#,
+            cert
+        );
+        let patch = b64(br#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
+        let client = format!(
+            "e30.{}.sig",
+            b64(format!(
+                r#"{{"GameVersion":"1.26.70","LanguageCode":"fr_FR","SkinId":"essai.skin","SkinResourcePatch":"{}","SkinImageWidth":64,"SkinImageHeight":64,"SkinData":"{}","SkinGeometryData":"","SkinGeometryDataEngineVersion":"","SkinAnimationData":"","CapeData":""}}"#,
+                patch,
+                b64(&[0x77u8; 64 * 64 * 4])
+            )
+            .as_bytes())
+        );
+        self.login_raw(protocol, &chain, &client, false);
     }
 
     /// Envoie un login avec un JSON d'authentification et des données client fournis.
@@ -11018,21 +11052,20 @@ server.registerEvents(Feu)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
-/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
-/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
-/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
-#[test]
-fn a_fishing_hook_stops_on_the_ground() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-hamecon-{}", std::process::id()));
+/// Lance le bouchon d'une canne à pêche (plugin `extra` en plus) et rend la hauteur où il
+/// s'arrête, après avoir vérifié qu'il n'a ni disparu, ni été téléporté, ni bougé ensuite.
+fn cast_fishing_hook(name: &str, extra: &str) -> f32 {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Peche = {}
 function Peche:onPlayerJoin(event) event:getPlayer():give("minecraft:fishing_rod", 1) end
 server.registerEvents(Peche)
-"#;
-    write_plugin(&dir, "peche", plugin).unwrap();
+"#
+    .to_string()
+        + extra;
+    write_plugin(&dir, "peche", &plugin).unwrap();
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
@@ -11089,16 +11122,61 @@ server.registerEvents(Peche)
     let stopped = stopped_at.expect("le jeu n'a jamais reçu l'arrêt du bouchon");
     assert!(!removed, "le bouchon a disparu (tombé dans le vide ?)");
     assert!(!teleported, "le bouchon a été téléporté");
-    assert_eq!(
-        stopped.fract(),
-        0.0,
-        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
-    );
     assert_eq!(moves_after, 0, "le bouchon arrêté a encore été déplacé");
     drop(c);
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    stopped
+}
+
+/// Le bouchon d'une canne à pêche qui touche le sol s'y arrête : le jeu reçoit une vitesse
+/// nulle (sinon il le fait continuer de lui-même, à travers les blocs, jusqu'au vide), le
+/// bouchon est posé pile sur le dessus du bloc, et il n'est plus jamais replacé ni téléporté
+/// (une place renvoyée sans cesse le faisait sauter chez le joueur).
+#[test]
+fn a_fishing_hook_stops_on_the_ground() {
+    let stopped = cast_fishing_hook("hamecon", "");
+    assert_eq!(
+        stopped.fract(),
+        0.0,
+        "le bouchon ne repose pas sur le dessus d'un bloc (y = {stopped})"
+    );
+}
+
+/// Sur un plancher de dalles du bas, le bouchon se pose sur les dalles (à mi-hauteur du
+/// bloc), au lieu d'y entrer jusqu'au bloc d'en dessous, où on le voyait sous le plancher.
+#[test]
+fn a_fishing_hook_rests_on_slabs() {
+    let floor = r#"
+local Plancher = {}
+function Plancher:onPlayerJoin(event)
+  local x, y, z = event:getPlayer():getPosition()
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  local world, cells = server.getWorld(), {}
+  local slab, air = server.blockState("minecraft:oak_slab"), server.blockState("minecraft:air")
+  for dx = -24, 24 do
+    for dz = -24, 24 do
+      if dx * dx + dz * dz > 4 then
+        for dy = 0, 6 do
+          cells[#cells + 1] = x + dx
+          cells[#cells + 1] = y + dy
+          cells[#cells + 1] = z + dz
+          cells[#cells + 1] = dy == 0 and slab or air
+        end
+      end
+    end
+  end
+  world:setBlocks(cells)
+end
+server.registerEvents(Plancher)
+"#;
+    let stopped = cast_fishing_hook("hamecon-dalles", floor);
+    assert_eq!(
+        stopped.rem_euclid(1.0),
+        0.5,
+        "le bouchon n'est pas posé sur la dalle (y = {stopped})"
+    );
 }
 
 /// Tomber de haut en frôlant un mur ne fait pas mal : collé au mur, le joueur n'est pas porté
@@ -11724,6 +11802,250 @@ fn a_dying_player_drops_what_his_cursor_and_grid_held() {
     assert_eq!(status(&mut steve), 1, "grille vidée à la mort");
 
     drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un joueur qui mange ou bande son arc : ceux qui le voient reçoivent son drapeau « se sert
+/// d'un objet » (4) au début du geste, puis sa fin au relâchement. Sans lui, personne ne
+/// voyait un autre joueur manger, boire ou bander son arc.
+#[test]
+fn others_see_a_player_eat_and_draw_a_bow() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Geste = {}
+function Geste:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:give("minecraft:bread", 1)
+  else
+    p:give("minecraft:bow", 1)
+  end
+end
+server.registerEvents(Geste)
+"#;
+    write_plugin(&dir, "geste", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    // (chacun voit l'autre, l'objet est en main)
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    fn uvar(b: &[u8], at: &mut usize) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..70).step_by(7) {
+            let x = *b.get(*at)?;
+            *at += 1;
+            v |= ((x & 0x7f) as u64) << shift;
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    // Indicateurs (donnée 0) d'un SetActorData, s'il en porte
+    fn flags(body: &[u8]) -> Option<i64> {
+        let mut at = 0;
+        uvar(body, &mut at)?;
+        if uvar(body, &mut at)? == 0 || uvar(body, &mut at)? != 0 || uvar(body, &mut at)? != 7 {
+            return None;
+        }
+        at += 1;
+        let z = uvar(body, &mut at)?;
+        Some((z >> 1) as i64 ^ -((z & 1) as i64))
+    }
+    // Le flag « se sert d'un objet » arrive (ou repart) chez celui qui regarde
+    fn sees_using(c: &mut Client, on: bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if let Some((39, body)) = c.poll_game(Duration::from_millis(200)) {
+                if flags(&body).is_some_and(|f| (f & (1 << 4) != 0) == on) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    // Steve mord dans son pain (clic dans le vide), puis relâche
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(sees_using(&mut alex, true), "Alex ne voit pas Steve manger");
+    steve.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut alex, false),
+        "Steve mange toujours chez Alex"
+    );
+    // Alex bande son arc (créatif : sans flèche), puis relâche
+    alex.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, true),
+        "Steve ne voit pas Alex bander son arc"
+    );
+    alex.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    assert!(
+        sees_using(&mut steve, false),
+        "l'arc d'Alex reste bandé chez Steve"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Apparition des animaux coupée, deux mondes ouverts : le marchand ambulant déjà là repart
+/// quand même. Sa visite était tenue pour tout le serveur et pas pour chaque monde : l'autre
+/// monde l'effaçait à chaque passage, et le marchand restait pour toujours.
+#[test]
+fn wandering_trader_leaves_with_several_worlds() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-marchand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "mondes",
+        r#"
+server.command("creer", "crée un second monde", function(args, joueur)
+  server.worlds.load("autre", "flat", "7")
+  if joueur then joueur:sendMessage("monde-ouvert") end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    command(&mut steve, "/creer");
+    let started = std::time::Instant::now();
+    let mut opened = false;
+    while !opened && started.elapsed() < Duration::from_secs(10) {
+        if let Some((9, body)) = steve.poll_game(Duration::from_millis(300)) {
+            opened = String::from_utf8_lossy(&body).contains("monde-ouvert");
+        }
+    }
+    assert!(opened, "le second monde s'ouvre");
+    command(&mut steve, "/summon wandering_trader ~3 ~ ~3");
+    // (identifiant unique du marchand : le premier varint de AddActor, celui de RemoveActor)
+    let mut trader: Option<Vec<u8>> = None;
+    let started = std::time::Instant::now();
+    while trader.is_none() && started.elapsed() < Duration::from_secs(10) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(300)) {
+            if body.windows(26).any(|w| w == b"minecraft:wandering_trader") {
+                let end = body.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+                trader = Some(body[..end].to_vec());
+            }
+        }
+    }
+    let trader = trader.expect("le marchand invoqué apparaît");
+    // Animaux coupés (témoin absent) : il repart au plus tard deux passages plus tard (200 ticks)
+    let mut gone = false;
+    let started = std::time::Instant::now();
+    while !gone && started.elapsed() < Duration::from_secs(40) {
+        if let Some((14, body)) = steve.poll_game(Duration::from_millis(300)) {
+            gone = body == trader;
+        }
+    }
+    assert!(gone, "le marchand repart, même avec deux mondes ouverts");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Jeu 1.26.70 (protocole 2259) : la liste des joueurs, qui porte les skins, est envoyée comme
+/// en 1.26.60. Sans elle, les autres joueurs n'avaient plus leur skin et les PNJ (des joueurs
+/// pour le jeu) n'apparaissaient plus du tout.
+#[test]
+fn players_on_1_26_70_get_the_player_list_with_skins() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-liste2259-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Pnj",
+        r#"
+server.command("pnj", "test", function(args, joueur)
+  server.spawnNpc("Garde", 0.5, -60, 0.5)
+  server.setNpcSkin("Garde", "roi")
+end)
+"#,
+    )
+    .unwrap();
+    let skins = dir.join("Pnj").join("resources").join("skins");
+    std::fs::create_dir_all(&skins).unwrap();
+    std::fs::write(
+        skins.join("roi.png"),
+        basalt::utils::image::to_png(&basalt::utils::image::Image {
+            w: 64,
+            h: 64,
+            rgba: vec![0x5a; 64 * 64 * 4],
+        }),
+    )
+    .unwrap();
+    let npcs = PluginManager::new(&dir).available();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut a = Client::join_with(addr, "Steve", 2259, true);
+    let mut b = Client::join_with(addr, "Alex", 2259, true);
+    if npcs {
+        let mut body = vec![4u8];
+        body.extend_from_slice(b"/pnj");
+        body.extend_from_slice(&[0, 0, 0]);
+        a.game(77, &body, Some(0xff));
+    }
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let listed = |id: u32, body: &[u8], name: &[u8]| {
+        id == 63 && body.len() > 3 && body[1..3] == [1, 0] && has(body, name)
+    };
+    let (mut a_lists_b, mut b_lists_a, mut b_sees_a) = (false, false, false);
+    let (mut npc_listed, mut npc_seen) = (!npcs, !npcs);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until
+        && !(a_lists_b && b_lists_a && b_sees_a && npc_listed && npc_seen)
+    {
+        let (id, body) = a.recv_game(true);
+        a_lists_b |= listed(id, &body, b"Alex");
+        // (l'entrée de la liste arrive avant l'apparition)
+        npc_listed |= listed(id, &body, b"Garde");
+        npc_seen |= npc_listed && id == 12 && has(&body, b"Garde");
+        let (id, body) = b.recv_game(true);
+        b_lists_a |= listed(id, &body, b"Steve");
+        b_sees_a |= b_lists_a && id == 12 && has(&body, b"Steve");
+    }
+    assert!(
+        a_lists_b,
+        "Steve (1.26.70) ne reçoit pas Alex dans la liste des joueurs"
+    );
+    assert!(
+        b_lists_a,
+        "Alex (1.26.70) ne reçoit pas Steve dans la liste des joueurs"
+    );
+    assert!(
+        b_sees_a,
+        "Steve n'apparaît pas après son entrée dans la liste"
+    );
+    assert!(
+        npc_listed,
+        "le PNJ n'entre pas dans la liste des joueurs (1.26.70)"
+    );
+    assert!(
+        npc_seen,
+        "le PNJ n'apparaît pas après son entrée dans la liste"
+    );
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
