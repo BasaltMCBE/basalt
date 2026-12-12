@@ -56,6 +56,8 @@ pub struct Player {
     pub spawn_world: String,
     /// Effets en cours au départ : (effet, niveau, ticks restants) à la suite
     pub effects: Vec<i32>,
+    /// Points d'absorption (cœurs jaunes) qu'il lui restait en partant
+    pub absorption: f32,
     /// Case de la barre d'objets qu'il avait en main (0 à 8)
     pub selected: u8,
     /// Recettes débloquées dans son livre de recettes (règle recipesUnlock), triées
@@ -144,6 +146,7 @@ impl Player {
             kinds: Vec::new(),
             labels: Vec::new(),
             effects: Vec::new(),
+            absorption: 0.0,
             selected: 0,
             recipes: Vec::new(),
         }
@@ -303,6 +306,10 @@ impl Player {
         p.xp_level = int(&["XpLevel"]).unwrap_or(0).clamp(0, i32::MAX as i64) as i32;
         p.xp_progress = num(&["XpP", "XpProgress"]).unwrap_or(0.0);
         p.selected = int(&["SelectedInventorySlot"]).unwrap_or(0).clamp(0, 8) as u8;
+        p.absorption = num(&["AbsorptionAmount"])
+            .filter(|a| a.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1024.0);
         if let Some(Tag::IntArray(list)) = doc.get("BasaltEffects") {
             p.effects = list.iter().copied().take(96).collect();
         }
@@ -617,6 +624,7 @@ impl Player {
             ("XpTotal", Tag::Int(0)),
             ("XpSeed", Tag::Int(0)),
             ("BasaltEffects", Tag::IntArray(self.effects.clone())),
+            ("AbsorptionAmount", Tag::Float(self.absorption)),
             (
                 "BasaltRecipes",
                 Tag::List(8, self.recipes.iter().map(|r| Tag::string(r)).collect()),

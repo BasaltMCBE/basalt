@@ -363,6 +363,7 @@ impl Server {
         let mut d = c.data.clone()?;
         d.selected = c.inv.selected.min(8);
         // Les effets en cours partent avec lui, pour le temps qu'il leur reste (la mort les efface)
+        d.absorption = if c.dead.is_some() { 0.0 } else { c.absorption };
         d.effects = if c.dead.is_some() {
             Vec::new()
         } else {

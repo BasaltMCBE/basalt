@@ -324,6 +324,8 @@ function Player:clearEffects() end
 function Player:getMaxHealth() end
 ---@param n number
 function Player:setMaxHealth(n) end
+---@return number cœurs jaunes de l'effet absorption (4 points par niveau), usés avant la vie
+function Player:getAbsorption() end
 ---@return number faim, de 0 à 20
 function Player:getFood() end
 ---@param n number
