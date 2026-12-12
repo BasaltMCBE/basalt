@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
+
 ## [0.4.0] — 2026-12-12
 
 - **Corrigé** (proxy) : un joueur relié par le proxy dont le jeu ne suit plus (téléphone en wifi, par exemple) n'était jamais compté « en retard » : le serveur lui envoyait le terrain à pleine vitesse, et le reste (objets ramassés, créatures, PNJ) arrivait des secondes plus tard, derrière des mégaoctets de chunks. Il est maintenant traité comme un joueur en retard en direct (terrain en pause, positions espacées) et apparaît dans `/timings report`.
