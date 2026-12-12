@@ -12058,6 +12058,85 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Un joueur qui apparaît chez un autre en plein repas (il arrive près de lui, ou un plugin le
+/// lui montre de nouveau) arrive avec son drapeau « se sert d'un objet » (4) : sans lui, celui
+/// qui regarde ne le voyait pas manger avant le repas suivant.
+#[test]
+fn a_player_shown_while_eating_is_seen_eating() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-repas-vu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    // Steve mange (pomme dorée : même le ventre plein) ; un tick plus tard, il est caché à
+    // Alex, puis montré de nouveau cinq ticks après, toujours en plein repas
+    let plugin = r#"
+local Repas = {}
+function Repas:onPlayerJoin(event)
+  local p = event:getPlayer()
+  if p:getName() == "Steve" then
+    p:setGamemode(0)
+    p:give("minecraft:golden_apple", 4)
+  end
+end
+function Repas:onPlayerItemUse(event)
+  if event:getPlayer():getName() ~= "Steve" then return end
+  local s = server.getScheduler()
+  s:scheduleDelayedTask(function()
+    local alex, steve = server.getPlayer("Alex"), server.getPlayer("Steve")
+    alex:hidePlayer(steve)
+    s:scheduleDelayedTask(function() alex:showPlayer(steve) end, 5)
+  end, 1)
+end
+server.registerEvents(Repas)
+"#;
+    write_plugin(&dir, "repas", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    alex.wait_for(12);
+    steve.wait_for(12);
+    for c in [&mut steve, &mut alex] {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    }
+    // Indicateurs (donnée 0, entier long) tels qu'écrits dans les données d'entité (comme
+    // les lit `others_see_a_player_eat_and_draw_a_bow`)
+    fn flags_entry(flags: i64) -> Vec<u8> {
+        let mut out = vec![0u8, 7, 7];
+        let mut v = ((flags << 1) ^ (flags >> 63)) as u64;
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                break;
+            }
+            out.push(b | 0x80);
+        }
+        out
+    }
+    let eating = flags_entry(basalt::bedrock::REMOTE_PLAYER_FLAGS | (1 << 4));
+    // Steve mord dans sa pomme : Alex le revoit apparaître (AddPlayer, 12) en train de manger
+    steve.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    let mut shown = None;
+    while std::time::Instant::now() < until && shown.is_none() {
+        if let Some((12, body)) = alex.poll_game(Duration::from_millis(100)) {
+            shown = Some(body);
+        }
+    }
+    let body = shown.expect("Steve n'est pas réapparu chez Alex");
+    assert!(
+        body.windows(eating.len()).any(|w| w == eating.as_slice()),
+        "Steve réapparaît chez Alex sans son geste de repas"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Les créatures des plugins figurent dans la liste des entités (AvailableActorIdentifiers)
 /// pour toutes les versions du jeu, y compris une version sans relevé du serveur officiel
 /// (1.26.70 quand seul 2225 a été relevé) : sans elles, le jeu ne les dessine pas.
