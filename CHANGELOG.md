@@ -11,6 +11,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 - **Corrigé** (Windows) : `Mettre-a-jour.cmd` pouvait dire « Basalt est à jour » en réinstallant un ancien serveur. Lancé depuis un dossier de code source jamais mis à jour, il recompilait ce vieux code (0.1.1 chez un utilisateur). Il récupère maintenant le code avec `git pull` quand le dossier est un clone, et propose la dernière version publiée quand le code reste plus ancien qu'elle. Avec une version publiée, il compare la version que donne vraiment `basalt.exe --version` (et non plus seulement `install.json`), et affiche à la fin le chemin du serveur installé et la façon de le lancer.
 - **Corrigé** : faux avertissement « Serveur en surcharge : 4.0 ticks/s » juste après le démarrage, avec 0 session. La première mesure de charge comptait le temps de chargement (données, mondes, plugins) ; elle part maintenant du premier tick.
+- **Ajouté** (plugins) : `joueur:setTime(ticks)`, une heure du jour pour ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit). Les autres joueurs et le monde n'en voient rien ; le battement de l'heure du monde (une fois par seconde), `/time` et les plugins qui changent l'heure du monde ne la remplacent pas chez lui. `joueur:setTime(nil)` lui rend l'heure du monde. Sert par exemple à laisser chaque joueur choisir le jour ou la nuit dans un lobby.
 
 ## [0.4.3] — 2026-12-12
 

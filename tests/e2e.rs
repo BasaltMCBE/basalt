@@ -12435,3 +12435,88 @@ server.registerEvents(Repas)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// joueur:setTime : une heure du jour pour un seul joueur, que le battement du monde ne remplace pas
+#[test]
+fn plugin_player_own_time_of_day() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-own-time-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Heure",
+        r#"
+local E = {}
+function E:onPlayerChat(event)
+  local m, j = event:getMessage(), event:getPlayer()
+  if m == "!nuit" then j:setTime(18000); event:cancel() end
+  if m == "!monde" then j:setTime(nil); event:cancel() end
+end
+server.registerEvents(E)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let chat = |c: &mut Client, who: &str, text: &str| {
+        let mut body = vec![0u8, 1, 1];
+        body.push(who.len() as u8);
+        body.extend_from_slice(who.as_bytes());
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let heure = |b: &[u8]| {
+        let mut pos = 0;
+        basalt::network::protocol::bedrock::read_vari32(b, &mut pos).unwrap()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    let mut alex = Client::join(addr, "Alex");
+    std::thread::sleep(Duration::from_millis(500));
+    chat(&mut steve, "Steve", "!nuit");
+    // (un battement du monde peut être parti juste avant)
+    let mut ok = false;
+    for _ in 0..3 {
+        if heure(&steve.wait_for(10)) == 18000 {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "Steve reçoit son heure");
+    // le battement du monde (une fois par seconde) ne la remplace pas chez lui…
+    let mut vus = 0;
+    let debut = std::time::Instant::now();
+    while debut.elapsed() < Duration::from_millis(2500) {
+        let Some((id, b)) = steve.poll_game(Duration::from_millis(300)) else {
+            continue;
+        };
+        if id == 10 {
+            assert_eq!(heure(&b), 18000, "battement du monde chez Steve");
+            vus += 1;
+        }
+    }
+    assert!(vus >= 1, "aucun battement de l'heure reçu");
+    // … et Alex garde celle du monde
+    let debut = std::time::Instant::now();
+    while debut.elapsed() < Duration::from_millis(1500) {
+        let Some((id, b)) = alex.poll_game(Duration::from_millis(300)) else {
+            continue;
+        };
+        if id == 10 {
+            assert_ne!(heure(&b), 18000, "Alex ne doit pas voir l'heure de Steve");
+        }
+    }
+    chat(&mut steve, "Steve", "!monde");
+    let mut ok = false;
+    for _ in 0..3 {
+        if heure(&steve.wait_for(10)) != 18000 {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "l'heure du monde revient");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

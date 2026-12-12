@@ -922,6 +922,20 @@ impl Server {
                 }
             }
             "tip" => self.send(addr, bedrock::ID_TEXT, &bedrock::text_tip(text)),
+            // Heure du jour de ce joueur seul (texte vide : celle du monde, de nouveau)
+            "time" => {
+                let own = text
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .map(|t| t.clamp(0, i32::MAX as i64) as i32);
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                c.time_override = own;
+                let now = self.world_time().rem_euclid(i32::MAX as i64) as i32;
+                self.send(addr, bedrock::ID_SET_TIME, &bedrock::set_time(now));
+            }
             "title" | "actionbar" | "cleartitle"
                 if !self.refused_extras.contains(&bedrock::ID_SET_TITLE) =>
             {

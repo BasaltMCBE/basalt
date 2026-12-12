@@ -432,6 +432,11 @@ function Player:sendActionBar(texte) end
 function Player:sendTip(texte) end
 --- Efface le titre affiché.
 function Player:clearTitle() end
+--- Heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir,
+--- 18000 minuit). Le cycle du monde, `/time` et `monde:setTime` ne la remplacent pas chez lui.
+--- `nil` : il revoit l'heure du monde.
+---@param ticks integer|nil
+function Player:setTime(ticks) end
 ---@return { helmet: string, chestplate: string, leggings: string, boots: string } noms des pièces portées ("" : rien)
 function Player:getArmor() end
 --- Pose une pièce d'armure ; sans objet, la case se vide.

@@ -746,6 +746,12 @@ function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):
 -- Astuce au-dessus de la barre d'objets (TextPacket « tip ») : joueur:sendTip("+5 pièces").
 -- Elle ne remplace ni le titre ni la barre d'action ; un pack de ressources peut la redessiner
 -- (binding #tip_text du HUD).
+-- Heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ;
+-- joueur:setTime(nil) lui rend l'heure du monde. Les autres joueurs n'en voient rien.
+function Player:setTime(ticks)
+  local t = tonumber(ticks)
+  pdo(self.name, "time", t and tostring(math.floor(math.max(0, t))) or "")
+end
 function Player:sendTip(text) pdo(self.name, "tip", (tostring(text):gsub("[\t\r\n]", " "))) end
 -- Efface le titre affiché
 function Player:clearTitle() pdo(self.name, "cleartitle", "") end

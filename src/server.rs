@@ -805,6 +805,9 @@ struct Client {
     ping_ms: Option<u32>,
     /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
     score_tag: String,
+    /// Heure du jour propre à ce joueur (`joueur:setTime`) : envoyée à la place de celle du
+    /// monde ; None : il voit l'heure du monde
+    time_override: Option<i32>,
     /// Propriétés de joueur posées par les plugins (`joueur:setProperty`) : (numéro, valeur)
     player_props: Vec<(u32, i32)>,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
