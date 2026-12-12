@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (pêche) : le bouchon de la canne à pêche entrait dans les blocs bas (dalles du bas, tapis, neige, lits, trappes fermées…) et se posait sur le bloc d'en dessous : sur un plancher ou un toit en dalles, on le voyait sous les blocs. Il se pose maintenant sur leur dessus, à leur vraie hauteur.
+
 ## [0.4.0] — 2026-12-12
 
 - **Corrigé** (proxy) : un joueur relié par le proxy dont le jeu ne suit plus (téléphone en wifi, par exemple) n'était jamais compté « en retard » : le serveur lui envoyait le terrain à pleine vitesse, et le reste (objets ramassés, créatures, PNJ) arrivait des secondes plus tard, derrière des mégaoctets de chunks. Il est maintenant traité comme un joueur en retard en direct (terrain en pause, positions espacées) et apparaît dans `/timings report`.
