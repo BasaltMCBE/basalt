@@ -2226,6 +2226,7 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `xp`, `xpMax` | nombre | expérience rendue quand il est cassé (un nombre tiré entre les deux ; `xp` seul : toujours ce nombre) | aucune |
 | `solid` | vrai ou faux | arrête les joueurs ; `false` pour une plante, qu'on traverse | vrai |
 | `width`, `height` | nombre (0,0625 à 1) | boîte du bloc, en blocs : centrée, posée au sol. C'est elle qu'on vise et elle qui arrête le joueur (`height = 0.5` pour une dalle) | 1 et 1 : le cube entier |
+| `box` | liste de six nombres (0 à 1) | boîte libre, en blocs : deux coins opposés `{ x1, y1, z1, x2, y2, z2 }`, au seizième près. Pour un modèle qui n'est ni centré ni posé au sol : accroché en haut, collé au fond du bloc… Elle tourne avec le bloc (`rotation`) et remplace `width` et `height` | aucune : `width` et `height` |
 | `friction` | nombre (0,1 à 1) | glissance (glace : 0,98) | 0,6 |
 | `drops`, `falls`, `needsFloor`, `breakable` | | butin et comportement, comme dans `server.blocks.modify` | se rend lui-même |
 | `category`, `group`, `creative` | | place dans le menu créatif, comme pour un objet | onglet `construction` |
