@@ -449,6 +449,9 @@ const MAX_STEP_VERTICAL: f32 = 8.0;
 /// nouveaux objets en pause, positions deux fois par seconde), puis bloqué (une fois par seconde).
 const SLOW_HEAVY: usize = 1024 * 1024;
 const SLOW_STUCK: usize = 3 * 1024 * 1024;
+/// File de la liaison du proxy à partir de laquelle un joueur relié est compté en retard
+/// (comme SLOW_FLOOR pour NetherNet)
+const SLOW_LINK_FLOOR: usize = 256 * 1024;
 /// Morceaux de packs envoyés au plus par joueur et par tick (128 Ko chacun)
 const PACK_CHUNKS_PER_TICK: usize = 4;
 /// Au-delà de ce qui attend encore d'être envoyé à un joueur, ses morceaux de packs

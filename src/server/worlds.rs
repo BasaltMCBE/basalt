@@ -857,6 +857,14 @@ impl Server {
                 .as_ref()
                 .map(|n| n.slow_sessions())
                 .unwrap_or_default();
+            // Joueurs venus par le proxy : leur retard s'entasse dans la liaison (le proxy ne
+            // la lit plus tant que le jeu n'a pas rattrapé). Sans eux ici, le serveur leur
+            // envoyait tout le terrain à pleine vitesse, et le reste (objets ramassés,
+            // créatures, réponses) arrivait des secondes plus tard derrière des Mo de chunks.
+            for (addr, n) in self.link.slow_sessions(SLOW_LINK_FLOOR) {
+                let e = self.slow.entry(addr).or_insert(0);
+                *e = (*e).max(n);
+            }
         }
         if !self.ground.is_empty() {
             let _t = timings::scope("Tick — objets au sol (physique)");
