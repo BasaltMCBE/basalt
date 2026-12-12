@@ -763,3 +763,28 @@ mod add_player_tests {
         assert_eq!(&ours[n - 7..], &[0, 0, 0, 8, 0, 0, 0]);
     }
 }
+
+#[cfg(test)]
+mod sound_tests {
+    /// PlaySound d'après la documentation de Mojang (PlaySoundPacketPayload) : nom, position
+    /// (trois entiers compressés, en huitièmes de bloc), volume, hauteur, répétitions
+    /// (compressé), portée ignorée, puis quatre champs facultatifs (poignée, position de
+    /// lecture, délai, attache) : un octet nul chacun quand ils sont absents. Avant la 1.26.70,
+    /// seuls les deux premiers. Un octet de trop ou de moins et le jeu se déconnecte (« read()
+    /// overflow … packetId: 86 »).
+    #[test]
+    fn play_sound_has_the_documented_layout() {
+        let name = "random.orb";
+        let at = (1.0, 2.0, -1.0);
+        let old = super::play_sound(name, at, 1.0, 1.0, false);
+        let new = super::play_sound(name, at, 1.0, 1.0, true);
+        let mut head = vec![name.len() as u8];
+        head.extend_from_slice(name.as_bytes());
+        head.extend_from_slice(&[16, 32, 15]); // 8, 16, -8 en entiers signés compressés
+        head.extend_from_slice(&1.0f32.to_le_bytes());
+        head.extend_from_slice(&1.0f32.to_le_bytes());
+        head.extend_from_slice(&[0, 0]); // répétitions, portée
+        assert_eq!(old, [head.clone(), vec![0, 0]].concat());
+        assert_eq!(new, [head, vec![0, 0, 0, 0]].concat());
+    }
+}
