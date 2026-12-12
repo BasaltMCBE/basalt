@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (joueurs) : depuis la 0.4.1, un joueur ne voyait plus son propre geste à la première personne (bras qui porte l'aliment à la bouche, boisson, arc qui se bande) : le serveur lui renvoyait ses indicateurs au début du geste, ce qui coupait l'animation de son jeu. Le geste n'est plus envoyé qu'à ceux qui le voient.
 - **Corrigé** (joueurs) : le geste d'un joueur qui mange, boit ou bande son arc disparaissait chez les autres dès qu'il prenait feu ou montait sur une monture, et un joueur qui apparaissait chez un autre en plein repas (il arrive près de lui, ou un plugin le lui montre de nouveau avec `showPlayer`) n'y était pas vu en train de manger. Le drapeau « se sert d'un objet » part maintenant avec tous les indicateurs envoyés aux autres.
 - **Corrigé** (plugins) : les créatures des plugins (`server.entities.create`) étaient invisibles pour un jeu dont la version n'a pas de relevé du serveur officiel (1.26.70 quand seul 2225 a été relevé) : la liste des entités envoyée au jeu ne les contenait pas. La liste tirée des données du jeu est maintenant complétée comme le relevé.
 
