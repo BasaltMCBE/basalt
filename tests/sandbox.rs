@@ -2549,6 +2549,7 @@ server.registerEvents(Accueil)
         geometry: Vec::new(),
         engine_version: Vec::new(),
         animation_data: Vec::new(),
+        animations: Vec::new(),
         wide_arms: true,
         colour: 0,
         premium: false,

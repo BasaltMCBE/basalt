@@ -9,7 +9,7 @@ pub mod gamemode;
 pub mod properties;
 pub mod skin;
 pub use gamemode::GameMode;
-pub use skin::Skin;
+pub use skin::{Skin, SkinAnimation};
 
 use std::path::{Path, PathBuf};
 
