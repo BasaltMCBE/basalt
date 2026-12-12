@@ -112,6 +112,9 @@ pub struct CustomBlock {
     /// Boîte du bloc chez le joueur, en blocs : (largeur, hauteur), centrée, posée au sol.
     /// (1, 1) : le cube entier. C'est elle qu'on vise, et elle qui arrête le joueur.
     pub hitbox: (f32, f32),
+    /// Boîte libre, en blocs : coins (x, y, z) le plus bas et le plus haut, de 0 à 1.
+    /// Remplace `hitbox` quand elle est donnée (un modèle accroché en haut, collé à un mur…).
+    pub boxed: Option<[f32; 6]>,
 }
 
 impl CustomBlock {
@@ -156,6 +159,7 @@ impl CustomBlock {
             variants: Variants::None,
             texture_front: String::new(),
             hitbox: (1.0, 1.0),
+            boxed: None,
         };
         let mut listed = true;
         let flag = |key: &str, value: &str| match value {
@@ -187,6 +191,28 @@ impl CustomBlock {
                 // (le jeu compte en seizièmes de bloc : au moins un)
                 "width" => def.hitbox.0 = (number()? as f32).clamp(0.0625, 1.0),
                 "height" => def.hitbox.1 = (number()? as f32).clamp(0.0625, 1.0),
+                "box" => {
+                    let v = value
+                        .split(' ')
+                        .map(|n| n.parse::<f32>().ok().filter(|v| v.is_finite()))
+                        .collect::<Option<Vec<f32>>>()
+                        .filter(|v| v.len() == 6)
+                        .ok_or_else(|| format!("box attend six nombres (x, y, z du coin bas puis du coin haut), reçu « {} »", value))?;
+                    // Au seizième près, dans le bloc, au moins un seizième d'épaisseur
+                    let mut b = [0f32; 6];
+                    for (i, n) in v.iter().enumerate() {
+                        b[i] = (n.clamp(0.0, 1.0) * 16.0).round() / 16.0;
+                    }
+                    for i in 0..3 {
+                        if b[i + 3] < b[i] {
+                            b.swap(i, i + 3);
+                        }
+                        if b[i + 3] - b[i] < 0.0625 {
+                            if b[i] + 0.0625 <= 1.0 { b[i + 3] = b[i] + 0.0625 } else { b[i] = b[i + 3] - 0.0625 }
+                        }
+                    }
+                    def.boxed = Some(b);
+                }
                 "rotation" => {
                     def.variants = match (value, &def.variants) {
                         (_, Variants::Stages(_)) => return Err("un bloc a soit une orientation (rotation), soit des stades (stages), pas les deux".into()),
@@ -392,26 +418,28 @@ impl CustomBlock {
             (self.hitbox.0 * 16.0).round(),
             (self.hitbox.1 * 16.0).round(),
         );
+        // Boîte libre : le jeu compte depuis le centre du bloc en x et z, depuis le sol en y
+        let (origin, size) = match self.boxed {
+            Some(b) => (
+                [b[0] * 16.0 - 8.0, b[1] * 16.0, b[2] * 16.0 - 8.0],
+                [
+                    (b[3] - b[0]) * 16.0,
+                    (b[4] - b[1]) * 16.0,
+                    (b[5] - b[2]) * 16.0,
+                ],
+            ),
+            None => ([-wide / 2.0, 0.0, -wide / 2.0], [wide, high, wide]),
+        };
         let cube = |enabled: bool| {
             Tag::compound(vec![
                 ("enabled", Tag::Byte(enabled as i8)),
                 (
                     "origin",
-                    Tag::List(
-                        5,
-                        vec![
-                            Tag::Float(-wide / 2.0),
-                            Tag::Float(0.0),
-                            Tag::Float(-wide / 2.0),
-                        ],
-                    ),
+                    Tag::List(5, origin.iter().map(|v| Tag::Float(*v)).collect()),
                 ),
                 (
                     "size",
-                    Tag::List(
-                        5,
-                        vec![Tag::Float(wide), Tag::Float(high), Tag::Float(wide)],
-                    ),
+                    Tag::List(5, size.iter().map(|v| Tag::Float(*v)).collect()),
                 ),
             ])
         };
@@ -997,6 +1025,32 @@ mod tests {
                 vec![Tag::Float(-6.0), Tag::Float(0.0), Tag::Float(-6.0)]
             ))
         );
+        // Boîte libre : une guirlande accrochée en haut, plate, contre le fond du bloc
+        let garland = CustomBlock::parse(
+            "essai:guirlande",
+            "box\t0 0.5 0.75 1 0.9375 0.25\nwidth\t0.5",
+        )
+        .unwrap()
+        .definition(10004);
+        let selection = garland
+            .get("components")
+            .and_then(|c| c.get("minecraft:selection_box"))
+            .unwrap();
+        assert_eq!(
+            selection.get("origin"),
+            Some(&Tag::List(
+                5,
+                vec![Tag::Float(-8.0), Tag::Float(8.0), Tag::Float(-4.0)]
+            ))
+        );
+        assert_eq!(
+            selection.get("size"),
+            Some(&Tag::List(
+                5,
+                vec![Tag::Float(16.0), Tag::Float(7.0), Tag::Float(8.0)]
+            ))
+        );
+        assert!(CustomBlock::parse("essai:x", "box\t0 0 0 1 1").is_err());
         // Côté serveur : un minerai qui demande une pioche en fer
         define(
             CustomBlock::parse("essai:titane", "hardness\t4\ntool\tpickaxe\ntier\tiron").unwrap(),

@@ -395,6 +395,8 @@ local function creator(kind, keys, usage)
         lines[#lines + 1] = "stages\t" .. value
       elseif key == "_drops" then
         lines[#lines + 1] = "drops\t" .. value
+      elseif key == "_box" then
+        lines[#lines + 1] = "box\t" .. value
       else
         lines[#lines + 1] = key .. "\t" .. tostring(value):gsub("[\t\r\n]", " ")
       end
@@ -409,9 +411,9 @@ local NEW_BLOCK_KEYS = {
   name = "string", texture = "string", textureTop = "string", textureBottom = "string", textureFront = "string", rotation = "string", stages = "table",
   hardness = "number", light = "number", friction = "number",
   transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", culling = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
-  width = "number", height = "number",
+  width = "number", height = "number", box = "table",
   category = "string", group = "string", creative = "boolean", drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean",
-  _stages = "string",
+  _stages = "string", _box = "string",
 }
 local create_block = creator("new-block", NEW_BLOCK_KEYS, "server.blocks.create(\"monserveur:minerai\", { name = \"Minerai\", texture = \"minerai\" })")
 function server.blocks.create(name, values)
@@ -429,6 +431,19 @@ function server.blocks.create(name, values)
     end
     rest.stages = nil
     rest._stages = table.concat(stages, ",")
+  end
+  -- Boîte libre : { x1, y1, z1, x2, y2, z2 }, deux coins opposés, en blocs (0 à 1)
+  local box = rest.box
+  if type(box) == "table" then
+    local parts = {}
+    for i = 1, 6 do
+      if type(box[i]) ~= "number" or box[i] ~= box[i] then
+        error("box attend six nombres de 0 à 1, deux coins opposés : { x1, y1, z1, x2, y2, z2 }", 2)
+      end
+      parts[i] = string.format("%.4f", box[i])
+    end
+    rest.box = nil
+    rest._box = table.concat(parts, " ")
   end
   create_block(name, rest)
   if next(behaviour) then server.blocks.modify(name, behaviour) end
