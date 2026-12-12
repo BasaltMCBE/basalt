@@ -12059,6 +12059,48 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Apparition des animaux coupée : un lama de marchand seul (relu du disque, ou ici invoqué) ne
+/// reste pas. Rangés avec leur chunk pendant une visite, ils revenaient sans leur marchand.
+#[test]
+fn trader_llama_without_trader_leaves() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-lama-marchand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut body = Vec::new();
+    let text = "/summon trader_llama ~3 ~ ~3";
+    body.push(text.len() as u8);
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    let mut llama: Option<Vec<u8>> = None;
+    let started = std::time::Instant::now();
+    while llama.is_none() && started.elapsed() < Duration::from_secs(10) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(300)) {
+            if body.windows(20).any(|w| w == b"minecraft:trader_lla") {
+                let end = body.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+                llama = Some(body[..end].to_vec());
+            }
+        }
+    }
+    let llama = llama.expect("le lama invoqué apparaît");
+    let mut gone = false;
+    let started = std::time::Instant::now();
+    while !gone && started.elapsed() < Duration::from_secs(30) {
+        if let Some((14, body)) = steve.poll_game(Duration::from_millis(300)) {
+            gone = body == llama;
+        }
+    }
+    assert!(gone, "le lama sans marchand repart");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Jeu 1.26.70 (protocole 2259) : la liste des joueurs, qui porte les skins, est envoyée comme
 /// en 1.26.60. Sans elle, les autres joueurs n'avaient plus leur skin et les PNJ (des joueurs
 /// pour le jeu) n'apparaissaient plus du tout.
