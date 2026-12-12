@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : `joueur:getPing()` restait à `nil` en vrai jeu (Bedrock 1.26.70) : le jeu répond à la sonde de ping en multipliant son horodatage par 1 000 000, et la réponse n'était pas reconnue. Le numéro de la sonde est maintenant reconnu à une puissance de dix près.
 - **Ajouté** (plugins) : `box` dans `server.blocks.create`, une boîte libre de bloc (deux coins opposés, en blocs de 0 à 1) pour les modèles qui ne sont ni centrés ni posés au sol : une guirlande accrochée en haut, un tableau contre un mur… C'est elle qu'on vise et qui arrête le joueur ; elle tourne avec le bloc. Sans `box`, `width` et `height` font comme avant.
 - **Corrigé** (plugins) : les blocs créés avec `light` (`server.blocks.create`) n'éclairaient pas en jeu : leur lumière (`minecraft:light_emission`) et leur opacité à la lumière (`minecraft:light_dampening`) étaient écrites en octets dans la déclaration envoyée au jeu, qui les attend en entiers (Int). Elles partent maintenant en entiers.
 - **Corrigé** (joueurs) : les skins animés (visage qui cligne des yeux, skins animés du marché) restaient figés chez les autres joueurs : le serveur ne transmettait pas leurs images animées (`AnimatedImageData` du login). Elles partent maintenant avec le skin (liste des joueurs, changement de skin), bornées à 8 images de 512 × 512 points ; un skin imposé par un plugin (`setSkin`, pièces) n'en a pas.
