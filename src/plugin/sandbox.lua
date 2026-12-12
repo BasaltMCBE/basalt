@@ -579,6 +579,8 @@ function Player:damage(amount)
   pset(self.name, "damage", amount)
 end
 function Player:getMaxHealth() return pget(self.name, "max_health") end
+-- Cœurs jaunes de l'effet absorption (4 points par niveau), usés par les coups avant la vie
+function Player:getAbsorption() return pget(self.name, "absorption") end
 function Player:setMaxHealth(value) pset(self.name, "max_health", value) end
 function Player:getFood() return pget(self.name, "food") end
 function Player:setFood(value) pset(self.name, "food", value) end

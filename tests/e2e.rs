@@ -6244,10 +6244,18 @@ server.registerEvents(Fiole)
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
     let (mut thrown, mut splashed, mut effect) = (false, false, None::<i32>);
+    let mut colored = false;
     let until = std::time::Instant::now() + Duration::from_secs(60);
     while std::time::Instant::now() < until && !(thrown && splashed && effect.is_some()) {
         let (id, body) = c.recv_game(true);
-        thrown |= id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion");
+        if id == 13 && body.windows(23).any(|w| w == b"minecraft:splash_potion") {
+            thrown = true;
+            // La fiole porte sa potion (donnée 36, entier court) : le jeu la colore en vol.
+            // Clé 36, type 1 (court) répété, puis la variante d'une potion de sorcière.
+            colored |= [25u8, 17, 23, 34]
+                .iter()
+                .any(|v| body.windows(5).any(|w| w == [0x24, 0x01, 0x01, *v, 0x00]));
+        }
         // LevelEvent 2002 : les éclaboussures (varint signé : 4004)
         if id == 25 {
             let mut pos = 0;
@@ -6262,6 +6270,10 @@ server.registerEvents(Fiole)
         }
     }
     assert!(thrown, "la sorcière n'a pas lancé de potion");
+    assert!(
+        colored,
+        "la potion lancée ne porte pas sa variante (couleur en vol)"
+    );
     assert!(splashed, "la potion ne s'est pas brisée");
     // Poison (19), lenteur (2) ou faiblesse (18) : les potions à durée de la sorcière
     assert!(
@@ -12188,4 +12200,109 @@ server.entities.create("essai:annoncee", { looks = "minecraft:pig", ownModel = t
     }
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
+}
+
+/// L'effet absorption donne des cœurs jaunes : le jeu les reçoit (attribut
+/// minecraft:absorption), les coups les usent avant la vie, et ils disparaissent quand
+/// l'effet est retiré. Les plugins les lisent avec joueur:getAbsorption().
+#[test]
+fn absorption_hearts_soak_damage_before_health() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-absorption-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    write_plugin(
+        &dir,
+        "absorption",
+        r#"
+local A = {}
+function A:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:setGamemode(0)
+  p:addEffect("absorption", 60, 1)
+end
+function A:onPlayerChat(event)
+  local p, m = event:getPlayer(), event:getMessage()
+  if m == "coup" then p:damage(3) end
+  if m == "pomme" then p:addEffect("absorption", 60, 4) end
+  if m == "dis" then server.broadcast("abs " .. p:getAbsorption()) end
+  if m == "fin" then p:removeEffect("absorption") end
+  event:cancel()
+end
+server.registerEvents(A)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    // Valeur d'un attribut dans un UpdateAttributes : six flottants, puis la longueur du nom
+    // (un octet) et le nom ; la valeur est le troisième flottant
+    let value = |body: &[u8], name: &str| -> Option<f32> {
+        let at = body
+            .windows(name.len())
+            .position(|w| w == name.as_bytes())?;
+        let start = at.checked_sub(1 + 24)?;
+        Some(f32::from_le_bytes(
+            body[start + 8..start + 12].try_into().unwrap(),
+        ))
+    };
+    // Attend des attributs où l'absorption (et la vie, si donnée) valent ce qui est attendu
+    let expect = |c: &mut Client, absorption: f32, health: Option<f32>| {
+        let mut last = (None, None);
+        for _ in 0..400 {
+            let (id, body) = c.recv_game(true);
+            if id != 29 {
+                continue;
+            }
+            let (a, h) = (
+                value(&body, "minecraft:absorption"),
+                value(&body, "minecraft:health"),
+            );
+            last = (a, h);
+            if a == Some(absorption) && health.map(|v| h == Some(v)).unwrap_or(true) {
+                return;
+            }
+        }
+        panic!(
+            "absorption {} (vie {:?}) jamais reçue ; dernière : {:?}",
+            absorption, health, last
+        );
+    };
+    let chat = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1];
+        body.push(5);
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    // Absorption I : deux cœurs jaunes (4 points)
+    expect(&mut steve, 4.0, Some(20.0));
+    // Un coup de 3 n'entame que les cœurs jaunes
+    chat(&mut steve, "coup");
+    expect(&mut steve, 1.0, Some(20.0));
+    // Le suivant use le dernier point d'absorption, puis 2 points de vie
+    std::thread::sleep(Duration::from_millis(600));
+    chat(&mut steve, "coup");
+    expect(&mut steve, 0.0, Some(18.0));
+    // Absorption IV (pomme dorée enchantée) : 16 points, lus par les plugins
+    chat(&mut steve, "pomme");
+    expect(&mut steve, 16.0, None);
+    chat(&mut steve, "dis");
+    let mut said = false;
+    for _ in 0..400 {
+        let body = steve.wait_for(9);
+        if body.windows(6).any(|w| w == b"abs 16") {
+            said = true;
+            break;
+        }
+    }
+    assert!(said, "joueur:getAbsorption() ne donne pas 16");
+    // L'effet retiré, les cœurs jaunes s'en vont
+    chat(&mut steve, "fin");
+    expect(&mut steve, 0.0, None);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
