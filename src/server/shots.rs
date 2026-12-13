@@ -49,6 +49,21 @@ pub(super) struct Shot {
     age: u32,
 }
 
+/// Chute d'une perle de l'Ender par tick : `gravity` de la fiche ender_pearl du jeu (0,025,
+/// pas 0,03 comme la boule de neige).
+const PEARL_GRAVITY: f32 = 0.025;
+
+/// Part de sa vitesse qu'un projectile garde à chaque tick dans l'air (`inertia` des fiches
+/// du jeu) : 0,99 par défaut, 1 pour la perle de l'Ender, que rien ne freine. Avec 0,99, la
+/// perle du serveur tombait bien avant celle que le jeu dessine (52 blocs au lieu de 93 à 45°).
+pub(super) fn inertia(kind: &str) -> f32 {
+    if kind.ends_with(":ender_pearl") {
+        1.0
+    } else {
+        0.99
+    }
+}
+
 /// Durée de vol d'un œil de l'Ender lancé (quatre secondes), et sa vitesse.
 const EYE_FLIGHT: u32 = 80;
 const EYE_SPEED: f32 = 0.3;
@@ -942,8 +957,10 @@ impl Server {
             // (boule de neige, œuf, perle : même lancer que dans le jeu, 1,5 bloc par tick)
             "snowball" => ("minecraft:snowball", 1.5, 0.03, 0.0, 4),
             "egg" => ("minecraft:egg", 1.5, 0.03, 0.0, 4),
-            // (une seconde entre deux perles : le voile d'attente du jeu)
-            "ender_pearl" => ("minecraft:ender_pearl", 1.5, 0.03, 0.0, 20),
+            // (une seconde entre deux perles : le voile d'attente du jeu ; chute de 0,025 par
+            // tick et aucun freinage dans l'air, comme la fiche ender_pearl du jeu : voir
+            // `inertia`)
+            "ender_pearl" => ("minecraft:ender_pearl", 1.5, PEARL_GRAVITY, 0.0, 20),
             _ => return false,
         };
         // (le jeu répète le clic tant que le bouton est tenu)
@@ -1538,7 +1555,16 @@ impl Server {
                     .shots
                     .get(&id)
                     .and_then(|s| s.trident.map(|t| (t, s.archer)));
+                // (une perle qui sort du terrain chargé ne pose personne : elle est rendue)
+                let pearl = self
+                    .shots
+                    .get(&id)
+                    .filter(|s| s.kind.ends_with(":ender_pearl"))
+                    .and_then(|s| s.archer.zip(s.refund));
                 self.end_shot(id);
+                if let Some((addr, stack)) = pearl {
+                    self.refund_pearl(&addr, Some(stack));
+                }
                 // (lanceur parti : il reste là où il s'est perdu, au lieu de disparaître)
                 if let Some((stack, home)) = lost.map(|(t, a)| {
                     (
@@ -1615,13 +1641,14 @@ impl Server {
             };
             s.pos = pos;
             if s.homing.is_none() {
-                s.vel = (s.vel.0 * 0.99, s.vel.1 * 0.99 - s.gravity, s.vel.2 * 0.99);
+                let keep = inertia(&s.kind);
+                s.vel = (s.vel.0 * keep, s.vel.1 * keep - s.gravity, s.vel.2 * keep);
             }
             let (yaw, pitch) = heading(s.vel);
             let packet = bedrock::move_actor_absolute(id, pos, pitch, yaw, yaw, false);
-            let motion = s
-                .kind
-                .contains("thrown_trident")
+            // (le trident et la perle : leur vitesse avec leur position, pour que le jeu
+            // prolonge entre deux positions la même course que le serveur)
+            let motion = (s.kind.contains("thrown_trident") || s.kind.ends_with(":ender_pearl"))
                 .then(|| bedrock::set_actor_motion(id, s.vel));
             // (au-delà de 200 joueurs, une position sur deux)
             if self.clients.len() > 200 && !(self.tick.wrapping_add(id as u64)).is_multiple_of(2) {
@@ -2727,6 +2754,28 @@ mod tests {
     /// Un petit monde de blocs pleins pour les tests de la perle.
     fn solid(cells: &[(i32, i32, i32)]) -> impl Fn(i32, i32, i32) -> bool + '_ {
         move |x, y, z| cells.contains(&(x, y, z))
+    }
+
+    #[test]
+    fn a_pearl_flies_as_far_as_the_game_draws_it() {
+        // Lancée à 45° depuis les yeux (1,5 bloc au-dessus du sol plat), à 1,5 bloc par tick :
+        // la fiche du jeu (chute 0,025, aucun freinage) la pose vers 93 blocs ; avec le
+        // freinage des autres projectiles (0,99) et une chute de 0,03, elle tombait à 52
+        let range = |kind: &str, gravity: f32| {
+            let a = 45f32.to_radians();
+            let (mut x, mut y, mut vx, mut vy) = (0.0f32, 1.5f32, 1.5 * a.cos(), 1.5 * a.sin());
+            let keep = inertia(kind);
+            while y > 0.0 {
+                x += vx;
+                y += vy;
+                vx *= keep;
+                vy = vy * keep - gravity;
+            }
+            x
+        };
+        let pearl = range("minecraft:ender_pearl", PEARL_GRAVITY);
+        assert!((90.0..96.0).contains(&pearl), "perle à {pearl} blocs");
+        assert!(range("minecraft:snowball", 0.03) < 55.0);
     }
 
     #[test]
