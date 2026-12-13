@@ -73,6 +73,8 @@ const SHOT_LIFE: u32 = 200;
 const FLAG_LINGER: i64 = 1 << 47;
 /// Donnée d'entité : variante de la potion portée (POTION_AUX_VALUE, entier court)
 const META_POTION_AUX: u32 = 36;
+/// Événement d'entité « objet fini de charger » (ActorEvent 74, arbalète), envoyé au joueur.
+const CHARGED_ITEM: u8 = 74;
 
 /// Données d'entité d'un projectile ; une potion y ajoute sa variante (qui colore la fiole
 /// en vol) et, persistante, l'indicateur LINGER.
@@ -462,9 +464,12 @@ impl Server {
         true
     }
 
-    /// Clic avec une arbalète : chargée, elle tire ; sinon elle commence à se charger, s'il y
-    /// a une flèche (ou en créatif). Le chargement s'achève tout seul après 1,25 seconde de
-    /// clic maintenu (voir `crossbows_tick`).
+    /// Clic avec une arbalète, comme le jeu les envoie : un premier clic commence le
+    /// chargement ; le jeu en renvoie un second quand il a fini de la charger de son côté
+    /// (bouton toujours tenu), et c'est lui qui la charge ; chargée, un nouveau clic tire.
+    /// Avant, le serveur la chargeait seul après 25 ticks et attendait un relâchement que le
+    /// jeu n'envoie plus : arbalète qui se rechargeait sous les yeux du joueur, tir manqué.
+    /// (même déroulé que dragonfly et Nukkit)
     fn use_crossbow(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
         let arrow = self.item_id("arrow");
@@ -477,9 +482,24 @@ impl Server {
         };
         let (held, eye) = (c.inv.held(), c.pos);
         if held.ench.charged() {
-            // (le jeu répète le clic tant que le bouton est tenu : il faut l'avoir relâché depuis le chargement)
-            if c.drawing.is_none() && tick.saturating_sub(c.threw_at) >= 5 {
+            // (pas dans les ticks qui suivent le chargement : le même appui ne tire pas)
+            if tick.saturating_sub(c.threw_at) >= 5 {
                 self.fire_crossbow(addr);
+            }
+            return true;
+        }
+        let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE);
+        if let Some(since) = c.drawing {
+            // Second clic : le jeu a fini de la charger. Accepté avec un peu d'avance (le
+            // temps du trajet), sinon le chargement est annulé et l'arbalète rendue vide.
+            let need = Self::crossbow_charge_ticks(quick);
+            if tick.saturating_sub(since) + 5 >= need {
+                self.load_crossbow(addr);
+            } else {
+                if let Some(c) = self.clients.get_mut(addr) {
+                    c.drawing = None;
+                }
+                self.send_inventory(addr);
             }
             return true;
         }
@@ -490,12 +510,11 @@ impl Server {
                 .iter()
                 .chain(c.inv.offhand.slots.iter())
                 .any(|s| !s.is_empty() && Some(s.id) == arrow);
-        if has_arrow && c.drawing.is_none() && tick.saturating_sub(c.threw_at) >= 5 {
-            let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE) > 0;
+        if has_arrow && tick.saturating_sub(c.threw_at) >= 5 {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = Some(tick);
             }
-            let sound = if quick {
+            let sound = if quick > 0 {
                 "crossbow.quick_charge.start"
             } else {
                 "crossbow.loading.start"
@@ -509,76 +528,100 @@ impl Server {
         true
     }
 
-    /// Chaque tick : les arbalètes dont le clic est maintenu assez longtemps se chargent
-    /// (25 ticks, 5 de moins par niveau de charge rapide). Une flèche est dépensée.
+    /// Durée du chargement : 25 ticks, 5 de moins par niveau de charge rapide.
+    fn crossbow_charge_ticks(quick: u8) -> u64 {
+        25u64.saturating_sub(5 * quick as u64).max(5)
+    }
+
+    /// Chaque tick : le son du milieu du chargement, à mi-course, chez ceux qui sont près.
     pub(super) fn crossbows_tick(&mut self) {
         let tick = self.tick;
-        let arrow = self.item_id("arrow");
-        let ready: Vec<SocketAddr> = self
+        let middle: Vec<((f32, f32, f32), bool)> = self
             .clients
-            .iter()
-            .filter(|(_, c)| {
-                c.drawing.map(|since| since != u64::MAX).unwrap_or(false)
-                    && c.joined
-                    && c.dead.is_none()
-            })
-            .filter(|(_, c)| {
+            .values()
+            .filter(|c| c.joined && c.dead.is_none() && self.held_name(c) == "crossbow")
+            .filter_map(|c| {
+                let since = c.drawing?;
                 let held = c.inv.held();
-                let need = 25u64
-                    .saturating_sub(5 * held.ench.level(crate::item::enchant::QUICK_CHARGE) as u64)
-                    .max(5);
-                !held.ench.charged()
-                    && self.held_name(c) == "crossbow"
-                    && tick.saturating_sub(c.drawing.unwrap_or(tick)) >= need
+                let need = Self::crossbow_charge_ticks(
+                    held.ench.level(crate::item::enchant::QUICK_CHARGE),
+                );
+                let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE) > 0;
+                (!held.ench.charged() && tick.saturating_sub(since) == need / 2)
+                    .then_some((c.pos, quick))
             })
-            .map(|(a, _)| *a)
             .collect();
-        for addr in ready {
-            let Some(c) = self.clients.get_mut(&addr) else {
-                continue;
-            };
-            if c.mode.takes_damage() {
-                let Some(s) = c
-                    .inv
-                    .offhand
-                    .slots
-                    .iter_mut()
-                    .chain(c.inv.main.slots.iter_mut())
-                    .find(|s| !s.is_empty() && Some(s.id) == arrow)
-                else {
-                    c.drawing = None;
-                    continue;
-                };
-                s.count -= 1;
-                if s.count == 0 {
-                    *s = inventory::ItemStack::EMPTY;
-                }
-            }
-            let slot = (c.inv.selected as usize).min(8);
-            c.inv.main.slots[slot].ench = c.inv.main.slots[slot].ench.with_charged(true);
-            // (chargée : elle attend que le bouton soit relâché, puis un nouveau clic)
-            c.drawing = Some(u64::MAX);
-            c.inv_touched = true;
-            let (eye, quick) = (
-                c.pos,
-                c.inv.main.slots[slot]
-                    .ench
-                    .level(crate::item::enchant::QUICK_CHARGE)
-                    > 0,
-            );
+        for (at, quick) in middle {
             let sound = if quick {
-                "crossbow.quick_charge.end"
+                "crossbow.quick_charge.middle"
             } else {
-                "crossbow.loading.end"
+                "crossbow.loading.middle"
             };
             self.send_near(
-                eye,
+                at,
                 bedrock::ID_LEVEL_SOUND_EVENT,
-                &bedrock::level_sound(sound, eye, "", false, -1),
+                &bedrock::level_sound(sound, at, "", false, -1),
             );
-            self.send_inventory(&addr);
-            self.show_held(&addr);
         }
+    }
+
+    /// Le chargement s'achève : une flèche est dépensée (sauf en créatif), l'arbalète porte
+    /// sa flèche, et le jeu du joueur apprend que c'est fini (événement 74, comme dragonfly).
+    fn load_crossbow(&mut self, addr: &SocketAddr) {
+        let tick = self.tick;
+        let arrow = self.item_id("arrow");
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        c.drawing = None;
+        if c.mode.takes_damage() {
+            let Some(s) = c
+                .inv
+                .offhand
+                .slots
+                .iter_mut()
+                .chain(c.inv.main.slots.iter_mut())
+                .find(|s| !s.is_empty() && Some(s.id) == arrow)
+            else {
+                self.send_inventory(addr);
+                return;
+            };
+            s.count -= 1;
+            if s.count == 0 {
+                *s = inventory::ItemStack::EMPTY;
+            }
+        }
+        let slot = (c.inv.selected as usize).min(8);
+        c.inv.main.slots[slot].ench = c.inv.main.slots[slot].ench.with_charged(true);
+        c.threw_at = tick;
+        c.inv_touched = true;
+        let (eye, id, quick) = (
+            c.pos,
+            c.id,
+            c.inv.main.slots[slot]
+                .ench
+                .level(crate::item::enchant::QUICK_CHARGE)
+                > 0,
+        );
+        let sound = if quick {
+            "crossbow.quick_charge.end"
+        } else {
+            "crossbow.loading.end"
+        };
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(sound, eye, "", false, -1),
+        );
+        if !self.refused_extras.contains(&bedrock::ID_ACTOR_EVENT) {
+            self.send(
+                addr,
+                bedrock::ID_ACTOR_EVENT,
+                &bedrock::actor_event(id, CHARGED_ITEM, 0),
+            );
+        }
+        self.send_inventory(addr);
+        self.show_held(addr);
     }
 
     /// L'arbalète chargée tire : une flèche plus rapide et plus forte que celle de l'arc (9 de
