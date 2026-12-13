@@ -11877,8 +11877,9 @@ fn an_arm_swing_is_reported_to_plugins() {
         &dir,
         "geste",
         r#"
-local T = { n = 0, nom = "aucun" }
+local T = { n = 0, nom = "aucun", inter = 0 }
 function T:onPlayerArmSwing(event)
+  if event:getAction() == "interact" then T.inter = T.inter + 1 return end
   T.n = T.n + 1
   local it = event:getItem()
   T.nom = it and it.name or "vide"
@@ -11886,7 +11887,7 @@ end
 server.registerEvents(T)
 server.command("t", "essais de geste", function(args, j)
   if args[1] == "baton" then j:setItemInHand("minecraft:stick", 1)
-  elseif args[1] == "bilan" then j:sendMessage("bilan " .. T.n .. " " .. T.nom) T.n = 0 end
+  elseif args[1] == "bilan" then j:sendMessage("bilan " .. T.n .. " " .. T.nom .. " " .. T.inter) T.n = 0 end
 end)
 "#,
     )
@@ -11933,8 +11934,16 @@ end)
         std::thread::sleep(Duration::from_millis(100));
     }
     steve.game(44, &[1, 5, 0, 0, 0, 0, 7, 9, 9], Some(0xff));
+    // geste d'une interaction (ouvrir un coffre) : action « interact »
+    steve.game(
+        44,
+        &[
+            1, 5, 0, 0, 0, 0, 1, 8, b'i', b'n', b't', b'e', b'r', b'a', b'c', b't', 0,
+        ],
+        Some(0xff),
+    );
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(bilan(&mut steve), "3 minecraft:stick");
+    assert_eq!(bilan(&mut steve), "3 minecraft:stick 1");
 
     drop(steve);
     stop.store(true, Ordering::Relaxed);

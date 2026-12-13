@@ -2075,7 +2075,7 @@ local EVENTS = {
   PlayerItemConsumeEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
   PlayerItemHoldEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
   PlayerItemReleaseEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
-  PlayerArmSwingEvent = { fields = { { "player", "player" }, { "item", "item" } } },
+  PlayerArmSwingEvent = { fields = { { "player", "player" }, { "item", "item" }, { "action", "string" } } },
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },

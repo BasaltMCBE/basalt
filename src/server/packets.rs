@@ -1100,11 +1100,10 @@ impl Server {
                     // au plus quatre fois par seconde
                     let now = self.tick;
                     // PlayerArmSwingEvent : chaque geste du bras (clic gauche, même dans le vide)
-                    if body.first() == Some(&1)
-                        && bedrock::animate_tail(&body).is_some()
-                        && self.plugins.listens("PlayerArmSwingEvent")
-                    {
-                        self.arm_swing_event(&addr);
+                    if body.first() == Some(&1) && self.plugins.listens("PlayerArmSwingEvent") {
+                        if let Some(action) = bedrock::swing_action(&body) {
+                            self.arm_swing_event(&addr, action);
+                        }
                     }
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.last_gesture = now;
