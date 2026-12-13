@@ -315,7 +315,8 @@ impl Server {
                         || kind == "schedule"
                         || kind == "drop-item"
                         || kind == "ground-remove"
-                        || kind == "lid" =>
+                        || kind == "lid"
+                        || kind == "item-life" =>
                 {
                     go(self)
                 }
@@ -554,6 +555,10 @@ impl Server {
                     if let &[x, y, z] = &v[..] {
                         self.hold_lid((x, y, z), open == "1");
                     }
+                }
+                // monde:setItemLifetime : durée de vie des objets au sol (0 : jamais)
+                Action::Modify(_, kind, _, _, ticks) if kind == "item-life" => {
+                    self.item_lifetime = ticks.parse::<u64>().unwrap_or(ITEM_LIFETIME);
                 }
                 // monde:dropItem : un objet tombe au sol
                 Action::Modify(plugin, kind, at, delay, value) if kind == "drop-item" => {
