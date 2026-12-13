@@ -120,7 +120,7 @@ impl Server {
     /// Le joueur balance le bras (clic gauche : frapper, miner, ou cliquer dans le vide) :
     /// PlayerArmSwingEvent, avec l'objet tenu. Le jeu répète le geste tant que le clic reste
     /// enfoncé, ce qui permet d'en faire une arme qui tire au clic gauche.
-    pub(super) fn arm_swing_event(&mut self, addr: &SocketAddr) {
+    pub(super) fn arm_swing_event(&mut self, addr: &SocketAddr, action: String) {
         let Some(item) = self.clients.get(addr).map(|c| {
             let h = c.inv.held();
             if h.is_empty() {
@@ -133,7 +133,11 @@ impl Server {
         };
         self.fire(
             "PlayerArmSwingEvent",
-            vec![("player", self.name_json(addr)), ("item", item)],
+            vec![
+                ("player", self.name_json(addr)),
+                ("item", item),
+                ("action", Json::Str(action)),
+            ],
         );
     }
 }

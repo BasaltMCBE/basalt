@@ -382,6 +382,18 @@ pub fn swing_tail_ok(tail: &[u8]) -> bool {
     }
 }
 
+/// Le mot qui précise un geste du bras (« interact » en ouvrant un coffre, « build » en posant
+/// un bloc), vide pour un simple coup ou un clic dans le vide. None si le paquet est anormal.
+pub fn swing_action(body: &[u8]) -> Option<String> {
+    let tail = animate_tail(body)?;
+    if tail.get(4) == Some(&1) {
+        let len = *tail.get(5)? as usize;
+        Some(String::from_utf8_lossy(tail.get(6..6 + len)?).into_owned())
+    } else {
+        Some(String::new())
+    }
+}
+
 /// Ce qui suit l'identifiant dans un paquet d'animation reçu du jeu (None si anormal).
 pub fn animate_tail(body: &[u8]) -> Option<Vec<u8>> {
     if body.is_empty() || body.len() > 48 {
