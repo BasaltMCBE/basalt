@@ -508,6 +508,7 @@ impl Server {
                 }
             }
             let mut expired = Vec::new();
+            let lifetime = self.item_lifetime;
             for (id, g) in self.ground.iter_mut() {
                 if near.contains(&(
                     (g.body.pos.0.floor() as i32) >> 7,
@@ -515,7 +516,7 @@ impl Server {
                 )) {
                     g.age += 20;
                 }
-                if g.age > ITEM_LIFETIME {
+                if lifetime > 0 && g.age > lifetime {
                     expired.push(*id);
                 }
             }
