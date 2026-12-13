@@ -344,14 +344,27 @@ impl Server {
         {
             return self.throw_trident(addr);
         }
-        // (arbalète : relâcher avant la fin annule le chargement ; après, elle reste chargée)
-        if self
+        // Arbalète : relâcher avant la fin annule le chargement. Relâcher après la charge : le
+        // jeu n'envoie pas toujours de clic de fin de chargement, il relâche seulement ; il
+        // la tient alors pour chargée. Sans cela, le serveur la croyait vide, le clic de tir
+        // relançait un chargement, et l'arbalète ne marchait qu'une fois sur deux.
+        if let Some(c) = self
             .clients
             .get(addr)
-            .map(|c| self.held_name(c) == "crossbow")
-            .unwrap_or(false)
+            .filter(|c| self.held_name(c) == "crossbow")
         {
-            if let Some(c) = self.clients.get_mut(addr) {
+            let held = c.inv.held();
+            let need =
+                Self::crossbow_charge_ticks(held.ench.level(crate::item::enchant::QUICK_CHARGE));
+            let ready = c
+                .drawing
+                .is_some_and(|since| tick.saturating_sub(since) + 5 >= need)
+                && !held.ench.charged()
+                && c.dead.is_none()
+                && !c.mode.is_spectator();
+            if ready {
+                self.load_crossbow(addr);
+            } else if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = None;
             }
             return true;

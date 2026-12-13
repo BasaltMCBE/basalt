@@ -5459,6 +5459,31 @@ end)
         count = id == 9 && body.windows(10).any(|w| w == b"fleches=63");
     }
     assert!(count, "il fallait une seule flèche dépensée");
+    // Le jeu peut aussi achever le chargement en relâchant le bouton, sans clic de fin :
+    // l'arbalète est chargée, et le clic suivant tire (elle ne marchait qu'une fois sur deux)
+    drain(&mut c, 400);
+    click(&mut c);
+    drain(&mut c, 1300);
+    c.game(30, &[0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    let mut event = false;
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && !event {
+        let (id, body) = c.recv_game(true);
+        event = charged_event(id, &body);
+    }
+    assert!(
+        event,
+        "relâchée après la charge, l'arbalète n'est pas chargée"
+    );
+    drain(&mut c, 400);
+    click(&mut c);
+    let mut arrow = false;
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && !arrow {
+        let (id, body) = c.recv_game(true);
+        arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
+    }
+    assert!(arrow, "chargée au relâchement, l'arbalète ne tire pas");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
