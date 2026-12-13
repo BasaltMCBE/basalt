@@ -4809,6 +4809,30 @@ server.registerEvents(Garde)
     attack.push(0x01);
     attack.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
     c.game(30, &attack, Some(0xff));
+    // Indicateurs (donnée 0) en tête d'un SetActorData : le nom n'est montré de loin que si
+    // le jeu reçoit les indicateurs 14 (nom affichable) et 15 (toujours affiché)
+    fn first_flags(body: &[u8]) -> Option<i64> {
+        fn uvar(b: &[u8], at: &mut usize) -> Option<u64> {
+            let mut v = 0u64;
+            for shift in (0..70).step_by(7) {
+                let x = *b.get(*at)?;
+                *at += 1;
+                v |= ((x & 0x7f) as u64) << shift;
+                if x & 0x80 == 0 {
+                    return Some(v);
+                }
+            }
+            None
+        }
+        let mut at = 0;
+        uvar(body, &mut at)?;
+        if uvar(body, &mut at)? == 0 || uvar(body, &mut at)? != 0 || uvar(body, &mut at)? != 7 {
+            return None;
+        }
+        at += 1;
+        let z = uvar(body, &mut at)?;
+        Some((z >> 1) as i64 ^ -((z & 1) as i64))
+    }
     let mut told = false;
     for _ in 0..3000 {
         let (id, body) = c.recv_game(true);
@@ -4817,6 +4841,11 @@ server.registerEvents(Garde)
                 .windows(18)
                 .any(|w| w == "Touchée, reste 37".as_bytes())
         {
+            let f = first_flags(&body).expect("le nouveau nom arrive sans les indicateurs");
+            assert!(
+                f & (1 << 14) != 0 && f & (1 << 15) != 0,
+                "nom de créature pas montré de loin (indicateurs {f:#x})"
+            );
             told = true;
             break;
         }

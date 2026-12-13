@@ -2804,6 +2804,14 @@ impl Mob {
         if self.baby() {
             f |= bedrock::FLAG_BABY;
         }
+        // Créature nommée : son nom se montre quand on la vise ; toujours, même de loin, si son
+        // nom vient d'un plugin (setNameTag, réglage nameVisible) et pas d'une étiquette
+        if !self.label.is_empty() {
+            f |= bedrock::FLAG_CAN_SHOW_NAME;
+            if self.label_always {
+                f |= bedrock::FLAG_ALWAYS_SHOW_NAME;
+            }
+        }
         if self.love > 0 {
             f |= bedrock::FLAG_IN_LOVE;
         }
@@ -10964,17 +10972,26 @@ impl Server {
                     .filter(|c| *c == '\n' || !c.is_control())
                     .take(512)
                     .collect();
-                if let Some(m) = self.mobs.get_mut(&id) {
-                    m.label = label.clone();
+                let Some(m) = self.mobs.get_mut(&id) else {
+                    return Ok(());
+                };
+                m.label = label.clone();
+                // Toujours visible, sauf pour une créature de plugin créée avec nameVisible = false
+                // (nom montré seulement quand on la vise)
+                if m.custom.is_none() {
                     m.label_always = true;
                 }
-                // Ceux qui la voient déjà reçoivent le nouveau nom (données 4 et 81) ; les
-                // autres l'auront avec la créature
+                let flags = m.flags();
+                let always = m.label_always;
+                // Ceux qui la voient déjà reçoivent le nouveau nom (données 4 et 81, et les
+                // indicateurs 14 et 15 qui le montrent même de loin) ; les autres l'auront avec
+                // la créature
                 let packet = bedrock::set_actor_data(
                     id,
                     &[
+                        (0u32, bedrock::Meta::Long(flags)),
                         (4u32, bedrock::Meta::Text(label)),
-                        (81, bedrock::Meta::Byte(1)),
+                        (81, bedrock::Meta::Byte(always as u8)),
                     ],
                 );
                 self.send_to_viewers(id, bedrock::ID_SET_ACTOR_DATA, &packet);
@@ -11011,9 +11028,11 @@ impl Server {
             }
             _ => return false,
         }
+        let flags = self.mobs.get(&id).map(|m| m.flags()).unwrap_or(0);
         let packet = bedrock::set_actor_data(
             id,
             &[
+                (0u32, bedrock::Meta::Long(flags)),
                 (4u32, bedrock::Meta::Text(label)),
                 (81, bedrock::Meta::Byte(0)),
             ],
