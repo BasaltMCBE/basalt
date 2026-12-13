@@ -5717,6 +5717,7 @@ impl Server {
                 }
                 self.trader_visit = None;
             }
+            self.stray_trader_llamas();
             return;
         }
         // Un marchand resté d'avant un redémarrage : sa visite reprend, puis il repartira
@@ -5736,6 +5737,11 @@ impl Server {
                     })
                     .map(|m| m.id),
             );
+            for id in &ids {
+                if let Some(m) = self.mobs.get_mut(id) {
+                    m.transient = true;
+                }
+            }
             // (apparition coupée : il repart au passage suivant)
             let until = if allowed {
                 tick + TRADER_STAY / 2
@@ -5743,8 +5749,10 @@ impl Server {
                 tick
             };
             self.trader_visit = Some((ids, until));
+            self.stray_trader_llamas();
             return;
         }
+        self.stray_trader_llamas();
         // (dans le monde normal seulement : jamais dans le Nether ni dans l'End)
         if !allowed || self.other_dimension() {
             return;
@@ -5787,8 +5795,45 @@ impl Server {
                 self.add_mob(Species::TraderLlama, (at.0 + 1.0, at.1, at.2)),
                 self.add_mob(Species::TraderLlama, (at.0, at.1, at.2 + 1.0)),
             ];
+            // (de passage : jamais rangés sur le disque, ils ne reviennent pas sans leur visite)
+            for id in [trader, llamas[0], llamas[1]] {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.transient = true;
+                }
+            }
             self.trader_visit = Some((vec![trader, llamas[0], llamas[1]], tick + TRADER_STAY));
             return;
+        }
+    }
+
+    /// Les lamas du marchand n'existent qu'avec lui : un lama de marchand qui n'est pas dans la
+    /// visite en cours disparaît. C'étaient ceux rangés sur le disque avec un chunk quitté
+    /// pendant la visite, ou trop loin du marchand pour repartir avec lui : relus plus tard, ils
+    /// restaient seuls, même apparition des animaux coupée. Restent ceux qu'un joueur a gardés
+    /// (apprivoisé, attaché, nommé) et ceux d'un plugin.
+    fn stray_trader_llamas(&mut self) {
+        let visit: &[i64] = self
+            .trader_visit
+            .as_ref()
+            .map(|(ids, _)| ids.as_slice())
+            .unwrap_or(&[]);
+        let stray: Vec<i64> = self
+            .mobs
+            .values()
+            .filter(|m| {
+                m.species == Species::TraderLlama
+                    && m.dead.is_none()
+                    && !visit.contains(&m.id)
+                    && !m.tamed
+                    && m.owner.is_none()
+                    && m.leash.is_none()
+                    && m.label.is_empty()
+                    && m.custom.is_none()
+            })
+            .map(|m| m.id)
+            .collect();
+        for id in stray {
+            self.remove_mob(id);
         }
     }
 
