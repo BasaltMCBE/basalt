@@ -1229,8 +1229,21 @@ impl Server {
         for (addr, strength) in near {
             for (effect, level, ticks) in doses {
                 if *ticks <= 1 {
-                    // Instantané : il agit à partir d'une demi-portée
-                    if strength >= 0.5 {
+                    // Soin et dégâts instantanés : comme dans le jeu, leur force baisse avec la
+                    // distance (jusqu'à 4 blocs), au lieu de ne rien faire au-delà de 2 blocs
+                    let lvl = (*level).clamp(0, 5);
+                    if *effect == super::effects::INSTANT_HEALTH {
+                        let soin = (strength * (4i32 << lvl) as f32).round();
+                        if soin >= 1.0 {
+                            self.heal(&addr, soin);
+                        }
+                    } else if *effect == super::effects::INSTANT_DAMAGE {
+                        let coup = (strength * (6i32 << lvl) as f32).round();
+                        if coup >= 1.0 {
+                            self.hurt(&addr, coup, Cause::Magic);
+                        }
+                    } else if strength >= 0.5 {
+                        // Les autres instantanés agissent à partir d'une demi-portée
                         self.give_effect(&addr, *effect, *level, 1, true);
                     }
                 } else {
