@@ -13361,3 +13361,161 @@ fn a_book_edited_without_end_does_not_eat_the_memory() {
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
 }
+
+/// creature:setEquipment : ceux qui voient la créature reçoivent ce qu'elle tient
+/// (MobEquipment, 31) et son armure (MobArmorEquipment, 32) ; une case inconnue est refusée.
+#[test]
+fn a_plugin_dresses_a_creature() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-equip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "equip",
+        r#"
+server.entities.create("essai:garde", { looks = "minecraft:iron_golem", ownModel = true, width = 2, height = 3 })
+local garde
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  garde = server.entities.spawn("essai:garde", x + 3, y, z)
+  garde:setStatic(true)
+end)
+server.command("habiller", "", function(args, joueur)
+  garde:setEquipment("head", server.item("minecraft:diamond_helmet"))
+  garde:setEquipment("hand", "minecraft:iron_sword")
+  local ok = pcall(garde.setEquipment, garde, "dos", "minecraft:stick")
+  joueur:sendMessage("case refusée " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    command(&mut steve, "/poser");
+    let mut id = None;
+    let started = std::time::Instant::now();
+    while id.is_none() && started.elapsed() < Duration::from_secs(8) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(11).any(|w| w == b"essai:garde") {
+                let mut pos = 0;
+                read_varu32(&body, &mut pos).unwrap();
+                id = read_varu32(&body, &mut pos);
+            }
+        }
+    }
+    let id = id.expect("le garde n'est jamais apparu");
+    command(&mut steve, "/habiller");
+    let (mut armure, mut main, mut refus) = (false, false, false);
+    let started = std::time::Instant::now();
+    while !(armure && main && refus) && started.elapsed() < Duration::from_secs(8) {
+        if let Some((p, body)) = steve.poll_game(Duration::from_millis(200)) {
+            let mut pos = 0;
+            let quoi = if p == 31 || p == 32 {
+                read_varu32(&body, &mut pos)
+            } else {
+                None
+            };
+            if quoi == Some(id) {
+                // un objet non vide : son numéro (varint signé) n'est pas 0
+                if p == 32 && body[pos] != 0 {
+                    armure = true;
+                }
+                if p == 31 && body[pos] != 0 {
+                    main = true;
+                }
+            }
+            if p == 9
+                && body
+                    .windows("case refusée true".len())
+                    .any(|w| w == "case refusée true".as_bytes())
+            {
+                refus = true;
+            }
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    assert!(armure, "le casque est envoyé (MobArmorEquipment)");
+    assert!(main, "l'épée est envoyée (MobEquipment)");
+    assert!(refus, "une case inconnue est refusée");
+}
+
+#[test]
+fn a_late_plugin_answer_still_formats_chat() {
+    // Le fil des plugins répond après le délai d'attente du serveur (150 ms) : le message ne part
+    // pas brut (« <Steve> … »), il attend la réponse et suit la mise en forme ou l'annulation.
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-chat-tardif-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    // Un plugin occupe le fil à chaque tick (calcul d'environ 100 ms, sous la limite de 250 ms
+    // d'un appel) : l'événement de chat attend derrière lui, au-delà de l'attente du serveur.
+    let occupe = r#"
+server.getScheduler():scheduleRepeatingTask(function()
+  local x = 0
+  for i = 1, 8000000 do x = x + i end
+end, 1)
+"#;
+    let plugin = r#"
+local E = {}
+function E:onPlayerChat(event)
+  if event:getMessage() == "annule" then
+    event:cancel()
+    server.broadcast("ANNULE PAR LE PLUGIN")
+  else
+    event:setFormat("[Lent] {name}: {message}")
+  end
+end
+server.registerEvents(E)
+"#;
+    write_plugin(&dir, "occupe", occupe).unwrap();
+    write_plugin(&dir, "lent", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "bonjour");
+    say(&mut c, "annule");
+    let (mut formatted, mut cancelled, mut raw) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        if id != 9 {
+            continue;
+        }
+        formatted |= has(&body, b"[Lent] Steve: bonjour");
+        cancelled |= has(&body, b"ANNULE PAR LE PLUGIN");
+        raw |= has(&body, b"<Steve>") || has(&body, b"Steve: annule");
+    }
+    assert!(
+        formatted,
+        "le message en retard n'a pas reçu la mise en forme du plugin"
+    );
+    assert!(cancelled, "le plugin n'a pas vu le second message");
+    assert!(
+        !raw,
+        "un message est parti sans attendre la réponse du plugin"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

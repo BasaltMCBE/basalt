@@ -511,7 +511,9 @@ impl Server {
         if clean.is_empty() {
             return;
         }
-        let out = self.fire(
+        // Un plugin qui répond en retard (fil occupé) ne fait pas partir le message brut : il
+        // attend sa réponse (`finish_late_events`), puis suit sa mise en forme ou son annulation.
+        let fired = self.fire_or_later(
             "PlayerChatEvent",
             vec![
                 ("player", Json::Str(name.clone())),
@@ -519,6 +521,21 @@ impl Server {
                 ("format", Json::Str(CHAT_FORMAT.to_string())),
             ],
         );
+        let out = match fired {
+            crate::plugin::host::Fired::Unheard => None,
+            crate::plugin::host::Fired::Now(out) => out,
+            crate::plugin::host::Fired::Later(id) => {
+                self.late_chats.insert(id, (name, clean, Instant::now()));
+                return;
+            }
+        };
+        self.finish_chat(&name, &clean, out);
+    }
+
+    /// Fin d'un message de chat, une fois connue la réponse des plugins (`out`).
+    pub(super) fn finish_chat(&mut self, name: &str, clean: &str, out: Option<Json>) {
+        let name = name.to_string();
+        let clean = clean.to_string();
         if cancelled(&out) {
             return;
         }
