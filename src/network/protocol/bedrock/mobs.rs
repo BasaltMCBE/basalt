@@ -284,6 +284,10 @@ pub fn boat_metadata(wood: i32) -> Vec<(u32, Meta)> {
 
 /// Indicateurs (numéros du jeu) : bébé, amoureux, tondu.
 pub const FLAG_BABY: i64 = 1 << 11;
+/// Nom affiché quand on vise l'entité (14), ou toujours, même de loin (15). Le jeu lit ces
+/// indicateurs : la donnée 81 seule ne suffit pas à montrer le nom sans viser.
+pub const FLAG_CAN_SHOW_NAME: i64 = 1 << 14;
+pub const FLAG_ALWAYS_SHOW_NAME: i64 = 1 << 15;
 pub const FLAG_IN_LOVE: i64 = 1 << 7;
 pub const FLAG_SHEARED: i64 = 1 << 31;
 /// Montures : sellée, apprivoisée, dirigée au clavier par son cavalier, saut chargé
