@@ -110,30 +110,6 @@ impl Server {
                     debug!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
                 }
             }
-            // Faux passage d'un transfert : le jeu confirme qu'il est dans l'autre dimension
-            // (PlayerAction « changement terminé », ou fin de l'écran de chargement)
-            if (id == bedrock::ID_PLAYER_ACTION || id == bedrock::ID_SERVERBOUND_LOADING_SCREEN)
-                && self
-                    .clients
-                    .get(&addr)
-                    .map(|c| c.transfer_wait.is_some())
-                    .unwrap_or(false)
-            {
-                let done = if id == bedrock::ID_PLAYER_ACTION {
-                    matches!(
-                        bedrock::read_player_action(&body),
-                        Some((_, bedrock::ACTION_DIMENSION_CHANGE_DONE))
-                    )
-                } else {
-                    // (type 2 : fin de l'écran)
-                    let mut pos = 0;
-                    bedrock::read_vari32(&body, &mut pos) == Some(2)
-                };
-                if done {
-                    self.transfer_settle(&addr);
-                }
-                continue;
-            }
             if id == super::latency::ID_NETWORK_STACK_LATENCY {
                 // Réponse du jeu à une sonde de ping
                 self.latency_reply(&addr, &body);
@@ -1697,7 +1673,7 @@ impl Server {
                         last_input: Instant::now(),
                         spawn_pending: false,
                         spawn_quick: 0,
-                        transfer_wait: None,
+                        spawn_dimension: false,
                         in_portal: 0,
                         chunk_next: 0,
                         chunk_sent: 0,

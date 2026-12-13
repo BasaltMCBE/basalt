@@ -483,8 +483,7 @@ impl Server {
                     || (c.spawn_quick != 0 && c.chunk_sent >= c.spawn_quick))
             {
                 c.spawn_pending = false;
-                // (spawn_quick n'est posé que pour un changement de dimension)
-                spawn.push((*addr, c.spawn_quick != 0, c.id));
+                spawn.push((*addr, c.spawn_quick != 0 && c.spawn_dimension, c.id));
                 c.spawn_quick = 0;
             }
             // Comme le serveur officiel (relevé par capture) : la zone servie suit la position
