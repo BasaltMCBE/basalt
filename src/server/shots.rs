@@ -40,6 +40,9 @@ pub(super) struct Shot {
     pub tipped: Option<(i32, i32, u64)>,
     /// Œil de l'Ender lancé : le point vers lequel il vole (vers le fort le plus proche)
     pub eye: Option<(f32, f32, f32)>,
+    /// Perle de l'Ender prise dans le sac du lanceur (survie, aventure) : l'objet, rendu si
+    /// la téléportation est refusée à l'arrivée (pas de place, déplacement annulé)
+    refund: Option<inventory::ItemStack>,
     /// Dernière position où il volait sans rien toucher (le pas d'avant l'impact) : c'est là,
     /// et jamais dans le bloc touché, qu'une perle de l'Ender pose son lanceur
     free: (f32, f32, f32),
@@ -174,6 +177,7 @@ impl Server {
                 homing: None,
                 tipped: None,
                 eye: None,
+                refund: None,
                 free: from,
                 age: 0,
             },
@@ -953,8 +957,18 @@ impl Server {
         ) else {
             return true;
         };
+        // (la perle prise du sac : rendue si sa téléportation est refusée)
+        let refund = (survival && kind.ends_with(":ender_pearl"))
+            .then(|| self.clients.get(addr).map(|c| c.inv.held()))
+            .flatten()
+            .filter(|h| !h.is_empty())
+            .map(|mut h| {
+                h.count = 1;
+                h
+            });
         if let Some(s) = self.shots.get_mut(&id) {
             s.archer = Some(*addr);
+            s.refund = refund;
         }
         self.send_near(
             eye,
@@ -1647,7 +1661,7 @@ impl Server {
             s.punch,
             s.trident,
         );
-        let (homing, tipped, free) = (s.homing.is_some(), s.tipped, s.free);
+        let (homing, tipped, free, refund) = (s.homing.is_some(), s.tipped, s.free, s.refund);
         // Le breeze ne se laisse pas toucher par les projectiles (sauf les charges de vent)
         if let Touched::Mob(m) = target {
             if !kind.contains("wind_charge")
@@ -1761,7 +1775,7 @@ impl Server {
         }
         // Perle de l'Ender : celui qui l'a lancée arrive là où elle tombe
         if kind.ends_with(":ender_pearl") {
-            return self.pearl_lands(at, free, archer);
+            return self.pearl_lands(at, free, archer, refund);
         }
         // Boule de neige et œuf : aucun dégât (sauf au blaze, qui craint la neige), mais le
         // coup se sent — la créature réagit, le joueur est un peu repoussé
@@ -2007,13 +2021,16 @@ impl Server {
     /// Le lanceur est posé au dernier point que la perle a traversé librement (`free`), là où
     /// son corps tient entier, en reculant dans cette case ou en descendant, jamais en montant
     /// ni dans le bloc touché : une perle ne fait passer ni un mur, ni un plafond. Pas de place
-    /// (fente d'un bloc), perle tombée dans le vide, ou déplacement refusé par un plugin (zone
-    /// interdite, par `PlayerMoveEvent`) : la perle se perd, sans téléportation.
+    /// (fente d'un bloc) ou déplacement refusé par un plugin (zone interdite, par
+    /// `PlayerMoveEvent`) : pas de téléportation, et la perle (`refund`, prise du sac en survie)
+    /// est rendue au lanceur, dans son sac ou à ses pieds s'il est plein. Tombée dans le vide,
+    /// elle se perd, comme dans le jeu.
     fn pearl_lands(
         &mut self,
         at: (f32, f32, f32),
         free: (f32, f32, f32),
         archer: Option<SocketAddr>,
+        refund: Option<inventory::ItemStack>,
     ) {
         let Some(addr) = archer else { return };
         let Some(old) = self
@@ -2045,11 +2062,11 @@ impl Server {
             return;
         }
         let Some(feet) = pearl_feet(free, &|x, y, z| self.shot_blocked(x, y, z)) else {
-            return;
+            return self.refund_pearl(&addr, refund);
         };
         let from = (old.0, old.1 - EYE, old.2);
         if !self.plugins_allow_move(&addr, from, feet) {
-            return;
+            return self.refund_pearl(&addr, refund);
         }
         // (monté sur une créature ou dans un bateau : la perle l'en fait descendre)
         self.dismount(&addr);
@@ -2073,6 +2090,14 @@ impl Server {
         if self.mob_rng.below(20) == 0 {
             self.add_mob(mobs::Species::Endermite, feet);
         }
+    }
+
+    /// Rend au lanceur la perle dont la téléportation a été refusée : dans son sac, ou à ses
+    /// pieds s'il est plein. Rien en créatif (la perle n'avait pas été prise).
+    fn refund_pearl(&mut self, addr: &SocketAddr, refund: Option<inventory::ItemStack>) {
+        let Some(stack) = refund else { return };
+        self.give_or_drop(addr, stack);
+        self.show_held(addr);
     }
 
     /// Un déplacement que le serveur impose au joueur (perle, fruit de chorus) passe par les
