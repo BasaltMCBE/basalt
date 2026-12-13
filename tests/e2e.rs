@@ -12852,3 +12852,57 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// monde:setLidOpen : le couvercle reste ouvert, aussi pour un joueur arrivé après
+#[test]
+fn a_plugin_holds_a_chest_lid_open() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-lid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "couvercle",
+        r#"
+server.command("t", "essai de couvercle", function(args, j)
+  local x, y, z = j:getPosition()
+  local w = server.getWorld()
+  w:setBlock(math.floor(x) + 2, math.floor(y), math.floor(z), "minecraft:chest")
+  w:setLidOpen(math.floor(x) + 2, math.floor(y), math.floor(z))
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(700));
+    let text = "/t";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    // BlockEvent (26), sorte 1 donnée 1 : le couvercle s'ouvre
+    let lid_open = |c: &mut Client, ms: u64| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 26 && body.len() >= 2 && body[body.len() - 2..] == [2, 2] {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    assert!(lid_open(&mut steve, 2000), "le couvercle ne s'ouvre pas");
+    // un joueur arrivé ensuite le voit ouvert lui aussi, et il ne se referme pas tout seul
+    let mut alex = Client::join(addr, "Alex");
+    assert!(
+        lid_open(&mut alex, 3500),
+        "le couvercle n'est pas redit au nouveau venu"
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1256,6 +1256,8 @@ pub struct Server {
     )>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
+    /// Couvercles tenus ouverts par un plugin (monde:setLidOpen)
+    held_lids: HashSet<(i32, i32, i32)>,
     /// Joueurs qui passent le pinceau sur un bloc suspect
     brushing: HashMap<SocketAddr, archaeology::Brushing>,
     /// Coffres-forts : les joueurs déjà servis (`vaults.txt`)
@@ -1880,6 +1882,7 @@ impl Server {
             crafters_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
+            held_lids: HashSet::new(),
             brushing: HashMap::new(),
             vaults: HashMap::new(),
             vaults_dirty: false,

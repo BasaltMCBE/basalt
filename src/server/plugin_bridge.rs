@@ -312,7 +312,8 @@ impl Server {
                         || kind == "tile"
                         || kind == "game"
                         || kind == "schedule"
-                        || kind == "drop-item" =>
+                        || kind == "drop-item"
+                        || kind == "lid" =>
                 {
                     go(self)
                 }
@@ -539,6 +540,13 @@ impl Server {
                         }
                     }
                     crate::block::custom::set_behaviour(&name, b);
+                }
+                // monde:setLidOpen : couvercle tenu ouvert (ou refermé)
+                Action::Modify(_, kind, at, _, open) if kind == "lid" => {
+                    let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    if let &[x, y, z] = &v[..] {
+                        self.hold_lid((x, y, z), open == "1");
+                    }
                 }
                 // monde:dropItem : un objet tombe au sol
                 Action::Modify(plugin, kind, at, delay, value) if kind == "drop-item" => {

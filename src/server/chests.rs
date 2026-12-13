@@ -184,6 +184,9 @@ impl Server {
 
     /// Referme les couvercles que plus personne ne regarde (écran fermé, joueur parti).
     pub(super) fn lids_tick(&mut self) {
+        if !self.held_lids.is_empty() && self.tick.is_multiple_of(40) {
+            self.held_lids_tick();
+        }
         if self.lids.is_empty() {
             return;
         }
@@ -196,11 +199,53 @@ impl Server {
         let idle: Vec<Pos> = self
             .lids
             .iter()
-            .filter(|p| !watched.contains(p))
+            .filter(|p| !watched.contains(p) && !self.held_lids.contains(p))
             .copied()
             .collect();
         for pos in idle {
             self.lid(pos, false);
+        }
+    }
+
+    /// monde:setLidOpen : un plugin ouvre ou referme le couvercle d'un coffre (ou d'un tonneau,
+    /// d'une boîte de Shulker) sans que personne ne le regarde ; ouvert, il le reste.
+    pub(super) fn hold_lid(&mut self, pos: Pos, open: bool) {
+        if open {
+            self.held_lids.insert(pos);
+            self.lid(pos, true);
+        } else if self.held_lids.remove(&pos) {
+            self.lid(pos, false);
+        }
+    }
+
+    /// Les couvercles tenus ouverts : redits à ceux qui viennent d'arriver près d'eux (le jeu
+    /// ne garde pas l'animation du couvercle dans le chunk) ; oubliés si le bloc a changé.
+    fn held_lids_tick(&mut self) {
+        let held: Vec<Pos> = self.held_lids.iter().copied().collect();
+        for pos in held {
+            let state = self.world.get(pos.0, pos.1, pos.2);
+            let short = self.short_name(state);
+            match lid_sound(&short, true) {
+                Some((_, true)) => {
+                    for half in self.halves(pos) {
+                        let centre = (
+                            half.0 as f32 + 0.5,
+                            half.1 as f32 + 0.5,
+                            half.2 as f32 + 0.5,
+                        );
+                        self.send_near(
+                            centre,
+                            bedrock::ID_BLOCK_EVENT,
+                            &bedrock::block_event(half, 1, 1),
+                        );
+                    }
+                }
+                Some((_, false)) => {}
+                None => {
+                    self.held_lids.remove(&pos);
+                    self.lids.remove(&pos);
+                }
+            }
         }
     }
 
