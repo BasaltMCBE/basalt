@@ -1490,6 +1490,24 @@ server.registerEvents(Monde)
 - `monde:scheduleBlockUpdate(x, y, z, ticks)` programme un `BlockUpdateEvent` (cause
   `"scheduled"`) sur ce bloc dans `ticks` ticks.
 
+### Objets au sol
+
+`monde:dropItem(objet, x, y, z, options)` fait tomber un objet à cette position, comme un objet
+jeté : il tombe, se pose, et un joueur le ramasse en passant dessus (`EntityItemPickupEvent`,
+annulable). L'objet garde son nom propre, sa description et ses enchantements.
+
+```lua
+local w = server.getWorld()
+w:dropItem(server.item("minecraft:diamond", 3), 10.5, 70, -4.5)
+-- ramassable au bout de 2 s, lancé vers le haut
+w:dropItem("minecraft:apple", 0.5, 65, 0.5, { delay = 40, motion = { 0, 0.3, 0 } })
+```
+
+| Option | Défaut | |
+|---|---|---|
+| `delay` | 10 | ticks avant de pouvoir être ramassé (20 min au plus) |
+| `motion` | `{ 0, 0, 0 }` | vitesse de départ `{ x, y, z }` en blocs par tick |
+
 ## Recettes
 
 Comme le `CraftingManager` de PocketMine, `server.getCraftingManager()` ajoute et retire des

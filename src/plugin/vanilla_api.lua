@@ -760,6 +760,21 @@ function server.blocks.setBehaviour(name, values)
   if s_match(name, "^minecraft:") then error("server.blocks.setBehaviour : seulement pour les blocs créés par un plugin", 2) end
   set_behaviour(name, values, 2)
 end
+-- Fait tomber un objet au sol à cette position, comme un objet jeté : il tombe, se pose et se
+-- ramasse en passant dessus (EntityItemPickupEvent). `options` : `delay` (ticks avant de pouvoir
+-- le ramasser, 10 par défaut), `motion` ({ x, y, z } : vitesse de départ, en blocs par tick).
+function World:dropItem(item, x, y, z, options)
+  local usage = "monde:dropItem(objet, x, y, z, options)"
+  item = as_item(item, nil, usage)
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error(usage, 2) end
+  if item:isNull() then return end
+  options = options or {}
+  local m = type(options.motion) == "table" and options.motion or {}
+  local delay = math.max(0, math.min(20 * 60, math.floor(tonumber(options.delay) or 10)))
+  use_world(self.name)
+  modify("drop-item", x .. " " .. y .. " " .. z .. " " .. (tonumber(m.x or m[1]) or 0) .. " " .. (tonumber(m.y or m[2]) or 0) .. " " .. (tonumber(m.z or m[3]) or 0),
+    tostring(delay), item.count .. "\t" .. sheet_of(item))
+end
 -- Programme une mise à jour de ce bloc dans `ticks` ticks (20 par seconde) : BlockUpdateEvent
 -- (cause « scheduled »), et onScheduledUpdate d'un bloc créé
 function World:scheduleBlockUpdate(x, y, z, ticks)
