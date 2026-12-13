@@ -13307,3 +13307,89 @@ fn a_book_edited_without_end_does_not_eat_the_memory() {
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
 }
+
+/// creature:setEquipment : ceux qui voient la créature reçoivent ce qu'elle tient
+/// (MobEquipment, 31) et son armure (MobArmorEquipment, 32) ; une case inconnue est refusée.
+#[test]
+fn a_plugin_dresses_a_creature() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-equip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "equip",
+        r#"
+server.entities.create("essai:garde", { looks = "minecraft:iron_golem", ownModel = true, width = 2, height = 3 })
+local garde
+server.command("poser", "", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  garde = server.entities.spawn("essai:garde", x + 3, y, z)
+  garde:setStatic(true)
+end)
+server.command("habiller", "", function(args, joueur)
+  garde:setEquipment("head", server.item("minecraft:diamond_helmet"))
+  garde:setEquipment("hand", "minecraft:iron_sword")
+  local ok = pcall(garde.setEquipment, garde, "dos", "minecraft:stick")
+  joueur:sendMessage("case refusée " .. tostring(not ok))
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    command(&mut steve, "/poser");
+    let mut id = None;
+    let started = std::time::Instant::now();
+    while id.is_none() && started.elapsed() < Duration::from_secs(8) {
+        if let Some((13, body)) = steve.poll_game(Duration::from_millis(200)) {
+            if body.windows(11).any(|w| w == b"essai:garde") {
+                let mut pos = 0;
+                read_varu32(&body, &mut pos).unwrap();
+                id = read_varu32(&body, &mut pos);
+            }
+        }
+    }
+    let id = id.expect("le garde n'est jamais apparu");
+    command(&mut steve, "/habiller");
+    let (mut armure, mut main, mut refus) = (false, false, false);
+    let started = std::time::Instant::now();
+    while !(armure && main && refus) && started.elapsed() < Duration::from_secs(8) {
+        if let Some((p, body)) = steve.poll_game(Duration::from_millis(200)) {
+            let mut pos = 0;
+            let quoi = if p == 31 || p == 32 {
+                read_varu32(&body, &mut pos)
+            } else {
+                None
+            };
+            if quoi == Some(id) {
+                // un objet non vide : son numéro (varint signé) n'est pas 0
+                if p == 32 && body[pos] != 0 {
+                    armure = true;
+                }
+                if p == 31 && body[pos] != 0 {
+                    main = true;
+                }
+            }
+            if p == 9
+                && body
+                    .windows("case refusée true".len())
+                    .any(|w| w == "case refusée true".as_bytes())
+            {
+                refus = true;
+            }
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    assert!(armure, "le casque est envoyé (MobArmorEquipment)");
+    assert!(main, "l'épée est envoyée (MobEquipment)");
+    assert!(refus, "une case inconnue est refusée");
+}
