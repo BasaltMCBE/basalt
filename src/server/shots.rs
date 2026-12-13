@@ -145,12 +145,18 @@ impl Server {
         } else {
             format!("minecraft:{}", kind)
         };
-        let (yaw, _) = heading(vel);
+        let (yaw, pitch) = heading(vel);
         let meta = shot_metadata(potion);
         self.send_near(
             from,
             bedrock::ID_ADD_ACTOR,
             &bedrock::add_actor(id, &kind, from, vel, yaw, (1.0, 1.0), None, None, &meta),
+        );
+        // (inclinée dès son apparition : AddActor ne porte pas de tangage)
+        self.send_near(
+            from,
+            bedrock::ID_MOVE_ACTOR_ABSOLUTE,
+            &bedrock::move_actor_absolute(id, from, pitch, yaw, yaw, false),
         );
         self.shots.insert(
             id,
@@ -2508,11 +2514,12 @@ fn keeps_things(name: &str) -> bool {
 /// Orientation d'un projectile d'après sa vitesse : (lacet, tangage), en degrés.
 pub(super) fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
     let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt();
-    // (convention du jeu pour un projectile : à l'inverse de celle d'une créature, sans quoi
-    // la flèche vole la pointe en arrière)
+    // (lacet : à l'inverse de celui d'une créature, sans quoi la flèche vole la pointe en
+    // arrière ; tangage : comme celui d'une créature, négatif vers le haut, sans quoi la
+    // flèche tirée en l'air monte la pointe en bas)
     (
         vel.0.atan2(vel.2).to_degrees(),
-        vel.1.atan2(flat).to_degrees(),
+        -vel.1.atan2(flat).to_degrees(),
     )
 }
 
@@ -2646,8 +2653,11 @@ mod tests {
         assert!(yaw.abs() < 0.01 && pitch.abs() < 0.01);
         let (yaw, _) = heading((1.0, 0.0, 0.0));
         assert!((yaw - 90.0).abs() < 0.01);
-        // Une flèche qui retombe pique du nez : tangage négatif
+        // Une flèche qui retombe pique du nez : tangage positif, comme un regard vers le bas
         let (_, pitch) = heading((0.0, -1.0, 1.0));
+        assert!((pitch - 45.0).abs() < 0.01);
+        // Tirée vers le haut, la pointe en haut : tangage négatif, comme un regard vers le haut
+        let (_, pitch) = heading((0.0, 1.0, 1.0));
         assert!((pitch + 45.0).abs() < 0.01);
     }
 
