@@ -1076,6 +1076,8 @@ impl Server {
                 // PlayerToggleCrafterSlotRequest
                 (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
+                // SettingsCommand : un réglage du monde changé dans les paramètres du jeu
+                (Stage::InGame, 140) => self.on_settings_command(&addr, &body),
                 (Stage::InGame, command_blocks::ID_COMMAND_BLOCK_UPDATE) => {
                     self.on_command_block_update(&addr, &body)
                 }

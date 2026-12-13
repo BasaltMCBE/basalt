@@ -10944,6 +10944,22 @@ fn game_rules_are_sent_to_the_game_and_take_effect() {
     texts_until(&mut steve, "1 commande(s) de la fonction essai");
     command(&mut steve, "/function ../ops");
     texts_until(&mut steve, "invalide");
+    // Interrupteur des paramètres du monde : SettingsCommand (140), réponse tue
+    let mut body = Vec::new();
+    let line = "/gamerule naturalregeneration false";
+    body.push(line.len() as u8);
+    body.extend_from_slice(line.as_bytes());
+    body.push(1);
+    steve.game(140, &body, Some(0xff));
+    assert_eq!(steve.wait_for(72), rule("naturalregeneration", 1, &[0]));
+    command(&mut steve, "/gamerule naturalRegeneration");
+    let seen = texts_until(&mut steve, "naturalRegeneration = false");
+    assert!(
+        !seen.iter().any(|t| t.contains("mise à jour")),
+        "réponse envoyée malgré suppressOutput : {:?}",
+        seen
+    );
+    std::thread::sleep(Duration::from_millis(5200));
     // doImmediateRespawn : de retour sans passer par l'écran de mort (aucune réponse du jeu)
     command(&mut steve, "/gamerule doImmediateRespawn true");
     steve.wait_for(72);

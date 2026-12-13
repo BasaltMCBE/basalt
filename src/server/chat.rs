@@ -32,7 +32,8 @@ impl Server {
             let words = crate::command::tokens(line.trim().trim_start_matches('/'));
             // Règle sendCommandFeedback coupée : seules les erreurs lui reviennent
             let feedback = self.rule_on("sendCommandFeedback");
-            let quiet = std::mem::replace(&mut self.quiet_feedback, !feedback);
+            let quiet =
+                std::mem::replace(&mut self.quiet_feedback, !feedback || self.quiet_suppressed);
             self.run_vanilla(Some(*addr), &command, &words[1.min(words.len())..]);
             self.quiet_feedback = quiet;
             return;
@@ -360,6 +361,42 @@ impl Server {
             Some(l) if allowed && (1..=256).contains(&len) => l,
             _ => return,
         };
+        self.player_command_line(addr, &line, false);
+    }
+
+    /// SettingsCommand (140) : le jeu l'envoie quand un opérateur change un réglage du monde
+    /// dans ses paramètres (règles du jeu, difficulté…) : la commande correspondante
+    /// (« /gamerule naturalregeneration false »), puis s'il faut taire sa réponse. Sans lui,
+    /// les interrupteurs bougeaient dans le menu du joueur sans rien changer au serveur.
+    pub(super) fn on_settings_command(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let allowed = match self.clients.get_mut(addr) {
+            Some(c) => {
+                if c.chat_window.elapsed() > Duration::from_secs(5) {
+                    c.chat_window = Instant::now();
+                    c.chat_count = 0;
+                }
+                c.chat_count += 1;
+                // (un menu envoie un réglage par interrupteur touché, parfois plusieurs d'un coup)
+                c.chat_count <= 24
+            }
+            None => return,
+        };
+        let mut pos = 0;
+        let len = bedrock::read_varu32(body, &mut pos).unwrap_or(0) as usize;
+        let Some(line) = body
+            .get(pos..pos + len)
+            .filter(|_| allowed && (1..=256).contains(&len))
+            .map(|b| String::from_utf8_lossy(b).to_string())
+        else {
+            return;
+        };
+        let suppress = body.get(pos + len).is_some_and(|b| *b != 0);
+        self.player_command_line(addr, &line, suppress);
+    }
+
+    /// Une commande venue du jeu d'un joueur (tapée, ou réglage de ses paramètres), après
+    /// PlayerCommandPreprocessEvent. `suppress` : sans réponse, sauf les erreurs.
+    fn player_command_line(&mut self, addr: &SocketAddr, line: &str, suppress: bool) {
         let line: String = line.chars().filter(|c| !c.is_control()).collect();
         let out = self.fire(
             "PlayerCommandPreprocessEvent",
@@ -372,7 +409,9 @@ impl Server {
             return;
         }
         let line = text_of(&out, "message", 256).unwrap_or(line);
+        let quiet = std::mem::replace(&mut self.quiet_suppressed, suppress);
         self.run_player_command(addr, &line);
+        self.quiet_suppressed = quiet;
     }
 
     /// Envoie un paquet à tous les joueurs en jeu, sauf éventuellement un.
