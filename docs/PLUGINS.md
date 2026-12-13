@@ -1508,6 +1508,18 @@ w:dropItem("minecraft:apple", 0.5, 65, 0.5, { delay = 40, motion = { 0, 0.3, 0 }
 | `delay` | 10 | ticks avant de pouvoir être ramassé (20 min au plus) |
 | `motion` | `{ 0, 0, 0 }` | vitesse de départ `{ x, y, z }` en blocs par tick |
 
+### Couvercles
+
+`monde:setLidOpen(x, y, z, ouvert)` ouvre le couvercle d'un coffre (ou coffre piégé, boîte de
+Shulker, tonneau) sans que personne ne regarde dedans, avec son bruit. Il reste ouvert, aussi pour
+les joueurs qui arrivent ensuite, jusqu'à `monde:setLidOpen(x, y, z, false)` ou jusqu'à ce que le
+bloc change. Pratique pour montrer qu'un coffre a déjà été fouillé.
+
+```lua
+server.getWorld():setLidOpen(10, 64, -4)          -- ouvert
+server.getWorld():setLidOpen(10, 64, -4, false)   -- refermé
+```
+
 ## Recettes
 
 Comme le `CraftingManager` de PocketMine, `server.getCraftingManager()` ajoute et retire des

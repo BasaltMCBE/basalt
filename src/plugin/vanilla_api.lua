@@ -775,6 +775,14 @@ function World:dropItem(item, x, y, z, options)
   modify("drop-item", x .. " " .. y .. " " .. z .. " " .. (tonumber(m.x or m[1]) or 0) .. " " .. (tonumber(m.y or m[2]) or 0) .. " " .. (tonumber(m.z or m[3]) or 0),
     tostring(delay), item.count .. "\t" .. sheet_of(item))
 end
+-- Ouvre (ou referme) le couvercle d'un coffre, d'un coffre piégé, d'une boîte de Shulker ou d'un
+-- tonneau, sans que personne ne regarde dedans : ouvert, il le reste jusqu'à setLidOpen(..., false)
+-- ou jusqu'à ce que le bloc change.
+function World:setLidOpen(x, y, z, open)
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error("monde:setLidOpen(x, y, z, ouvert)", 2) end
+  use_world(self.name)
+  modify("lid", math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z), "", open == false and "0" or "1")
+end
 -- Programme une mise à jour de ce bloc dans `ticks` ticks (20 par seconde) : BlockUpdateEvent
 -- (cause « scheduled »), et onScheduledUpdate d'un bloc créé
 function World:scheduleBlockUpdate(x, y, z, ticks)
