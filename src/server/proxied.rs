@@ -12,9 +12,9 @@
 //!    au proxy de l'emmener ailleurs ;
 //! 2. le serveur d'arrivée ne renvoie ni packs, ni StartGame : il fait comme un changement de
 //!    monde (téléportation, état du joueur, terrain), le même numéro d'entité étant gardé.
-//!    Le jeu passe toujours par un changement de dimension (court écran), seul moyen de lui
-//!    faire oublier les chunks du serveur précédent ; vers la même dimension, il passe
-//!    d'abord par une autre, vide (voir `transfer_in`).
+//!    Vers la même dimension, aucun écran : les chunks gardés du serveur précédent sont
+//!    effacés par des chunks vides (voir `wipe_old_chunks`). Vers une autre dimension, le jeu
+//!    montre son court écran de dimension.
 //!
 //! Les plugins, les bans et la modération restent ceux de chaque serveur : tout ce que fait
 //! le joueur passe par eux comme s'il était connecté en direct.
@@ -150,11 +150,11 @@ impl Server {
 
     /// Arrivée par transfert, une fois le login vérifié : comme un changement de monde.
     ///
-    /// Le jeu garde tous les chunks du serveur précédent tant qu'il ne change pas de
-    /// dimension, et il refuse un « changement » vers celle où il est déjà : ils restaient à
-    /// l'écran (terrain de l'ancien monde, mélangé au nouveau). D'une dimension à la même, il
-    /// passe donc d'abord par une autre, vide (comme le fait WaterdogPE), puis revient : deux
-    /// courts écrans de dimension, et un terrain propre.
+    /// Vers la même dimension, aucun changement de dimension (donc aucun écran de chargement) :
+    /// le joueur est déplacé, les chunks qu'il garde du serveur précédent sont effacés par des
+    /// chunks vides, et le vrai terrain les remplace, du centre vers l'extérieur. Vers une autre
+    /// dimension, le jeu montre son court écran de dimension (inévitable), qui jette aussi les
+    /// anciens chunks.
     pub(super) fn transfer_in(&mut self, addr: &SocketAddr) {
         let Some(hello) = self.link.hello(addr).cloned() else {
             return;
@@ -164,108 +164,54 @@ impl Server {
         }
         let (spawn, yaw, pitch) = self.place_for_spawn(addr);
         let dimension = self.world.generator().kind.dimension();
-        if dimension != hello.dimension {
-            self.transfer_land(addr, spawn, yaw, pitch);
-            return;
-        }
-        let fake = if dimension == 0 { 1 } else { 0 };
-        self.fake_dimension(addr, fake, spawn);
-        if let Some(c) = self.clients.get_mut(addr) {
-            // (3 s au plus : sans confirmation du jeu, la suite part quand même)
-            c.transfer_wait = Some((self.tick + 60, spawn, yaw, pitch));
-        }
+        self.transfer_land(addr, spawn, yaw, pitch, dimension != hello.dimension);
     }
 
-    /// Passage par une dimension vide : le jeu y jette tous les chunks qu'il avait. Quelques
-    /// chunks vides autour du joueur, sans quoi l'écran de dimension ne se referme pas.
-    fn fake_dimension(&mut self, addr: &SocketAddr, fake: i32, at: (f32, f32, f32)) {
-        let Some((id, protocol)) = self.clients.get(addr).map(|c| (c.id, c.protocol)) else {
+    /// Efface les chunks que le jeu garde du serveur précédent, dans la même dimension.
+    ///
+    /// Le jeu ne jette pas ses chunks d'un serveur à l'autre : sans ce ménage, les bâtiments
+    /// du serveur précédent restaient à l'écran tant que le vrai terrain ne les avait pas
+    /// remplacés (quelques secondes au loin). La zone servie est annoncée autour du point
+    /// d'arrivée (le jeu oublie ce qui est hors de cette zone), puis chaque chunk de la zone
+    /// reçoit un chunk vide, sauf les neuf du centre, que le vrai terrain remplace aussitôt.
+    fn wipe_old_chunks(&mut self, addr: &SocketAddr, at: (f32, f32, f32)) {
+        let Some(protocol) = self.clients.get(addr).map(|c| c.protocol) else {
             return;
         };
         let features = crate::versions::features(protocol);
-        let screen = SCREEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.send(
-            addr,
-            bedrock::ID_CHANGE_DIMENSION,
-            &bedrock::change_dimension(fake, at, screen),
-        );
-        // (le jeu joue le bruit du portail à chaque changement de dimension)
-        if !self.refused_extras.contains(&bedrock::ID_STOP_SOUND) {
-            self.send(addr, bedrock::ID_STOP_SOUND, &bedrock::stop_sound("", true));
-        }
+        let dimension = self.world.generator().kind.dimension();
+        let radius = self.cfg.view_distance.max(2) + 1;
         let (bx, by, bz) = (
             at.0.floor() as i32,
             at.1.floor() as i32,
             at.2.floor() as i32,
         );
-        const RADIUS: i32 = 3;
         self.send(
             addr,
             bedrock::ID_CHUNK_PUBLISHER_UPDATE,
-            &bedrock::chunk_publisher_update(bx, by, bz, (RADIUS as u32) * 16),
+            &bedrock::chunk_publisher_update(bx, by, bz, (radius as u32) * 16),
         );
-        let payload = empty_chunk(fake);
-        for dx in -RADIUS..=RADIUS {
-            for dz in -RADIUS..=RADIUS {
-                let pk = bedrock::level_chunk_in(
-                    fake,
-                    (bx >> 4) + dx,
-                    (bz >> 4) + dz,
-                    1,
-                    &payload,
-                    features,
-                );
-                self.send(addr, bedrock::ID_LEVEL_CHUNK, &pk);
+        let payload = empty_chunk(dimension);
+        let center = (bx >> 4, bz >> 4);
+        for (x, z) in Self::chunks_around(center, radius) {
+            if (x - center.0).abs() <= 1 && (z - center.1).abs() <= 1 {
+                continue;
             }
-        }
-        self.send(
-            addr,
-            bedrock::ID_PLAY_STATUS,
-            &bedrock::play_status(bedrock::STATUS_PLAYER_SPAWN),
-        );
-        // (depuis la 1.19.50, le jeu attend du serveur « changement terminé » avant de
-        // confirmer lui-même)
-        self.send(
-            addr,
-            bedrock::ID_PLAYER_ACTION,
-            &bedrock::player_action(id as u64, bedrock::ACTION_DIMENSION_CHANGE_DONE),
-        );
-    }
-
-    /// Le jeu est passé par la dimension vide (ou ne l'a pas confirmé à temps) : il revient
-    /// dans la vraie, à sa place.
-    pub(super) fn transfer_settle(&mut self, addr: &SocketAddr) {
-        let Some((_, spawn, yaw, pitch)) = self
-            .clients
-            .get_mut(addr)
-            .and_then(|c| c.transfer_wait.take())
-        else {
-            return;
-        };
-        self.transfer_land(addr, spawn, yaw, pitch);
-    }
-
-    /// Faux passages restés sans confirmation du jeu : la suite part quand même.
-    pub(super) fn transfer_timeouts(&mut self) {
-        let tick = self.tick;
-        let late: Vec<SocketAddr> = self
-            .clients
-            .iter()
-            .filter(|(_, c)| c.transfer_wait.map(|w| tick >= w.0).unwrap_or(false))
-            .map(|(a, _)| *a)
-            .collect();
-        for addr in late {
-            debug!(
-                "{} : faux changement de dimension non confirmé, suite du transfert",
-                addr
-            );
-            self.transfer_settle(&addr);
+            let pk = bedrock::level_chunk_in(dimension, x, z, 1, &payload, features);
+            self.send(addr, bedrock::ID_LEVEL_CHUNK, &pk);
         }
     }
 
-    /// Arrivée dans la dimension de ce serveur (toujours un changement de dimension pour le
-    /// jeu) : téléportation, état du joueur, terrain.
-    fn transfer_land(&mut self, addr: &SocketAddr, spawn: (f32, f32, f32), yaw: f32, pitch: f32) {
+    /// Arrivée sur ce serveur : changement de dimension si `new_dimension`, téléportation, état
+    /// du joueur, terrain.
+    fn transfer_land(
+        &mut self,
+        addr: &SocketAddr,
+        spawn: (f32, f32, f32),
+        yaw: f32,
+        pitch: f32,
+        new_dimension: bool,
+    ) {
         let Some(hello) = self.link.hello(addr).cloned() else {
             return;
         };
@@ -278,20 +224,26 @@ impl Server {
         };
         let features = crate::versions::features(protocol);
         let dimension = self.world.generator().kind.dimension();
-        let screen = SCREEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.send(
-            addr,
-            bedrock::ID_CHANGE_DIMENSION,
-            &bedrock::change_dimension(dimension, spawn, screen),
-        );
-        if !self.refused_extras.contains(&bedrock::ID_STOP_SOUND) {
-            self.send(addr, bedrock::ID_STOP_SOUND, &bedrock::stop_sound("", true));
+        if new_dimension {
+            let screen = SCREEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.send(
+                addr,
+                bedrock::ID_CHANGE_DIMENSION,
+                &bedrock::change_dimension(dimension, spawn, screen),
+            );
+            // (le jeu joue le bruit du portail à chaque changement de dimension)
+            if !self.refused_extras.contains(&bedrock::ID_STOP_SOUND) {
+                self.send(addr, bedrock::ID_STOP_SOUND, &bedrock::stop_sound("", true));
+            }
         }
         self.send(
             addr,
             bedrock::ID_MOVE_PLAYER,
             &bedrock::teleport_player(protocol, id, spawn, pitch, yaw, yaw),
         );
+        if !new_dimension {
+            self.wipe_old_chunks(addr, spawn);
+        }
         // Mode de jeu, capacités, inventaire, commandes autorisées, entités connues…
         self.send_player_state(addr, features, true);
         for packet in weather::packets(weather::Sky::Clear, self.weather.sky) {
@@ -307,9 +259,11 @@ impl Server {
         body.push(self.cfg.view_distance.clamp(0, 255) as u8);
         let batch = bedrock::encode_packet(bedrock::ID_REQUEST_CHUNK_RADIUS, &body, compression);
         self.on_packet(*addr, batch);
-        // L'écran de dimension se referme dès les neuf chunks autour du joueur partis
+        // Le joueur est déclaré arrivé dès les neuf chunks autour de lui partis ; l'écran de
+        // dimension, s'il y en a un, se referme alors
         if let Some(c) = self.clients.get_mut(addr) {
             c.spawn_quick = c.chunk_next + 9;
+            c.spawn_dimension = new_dimension;
         }
         info!(
             "{} arrive par transfert (dimension {} ; depuis la dimension {})",

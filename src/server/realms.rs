@@ -819,6 +819,7 @@ impl Server {
             // refermé dès que les neuf chunks autour du joueur sont partis, pas à la fin)
             c.spawn_pending = true;
             c.spawn_quick = c.chunk_next + 9;
+            c.spawn_dimension = true;
         }
         self.clients.insert(*addr, c);
         if dimension != old_dimension {

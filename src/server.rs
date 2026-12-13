@@ -930,10 +930,9 @@ struct Client {
     /// Changement de dimension : le signal « apparu » part dès ce numéro de chunk envoyé (les
     /// neuf autour du joueur), sans attendre tout le terrain. 0 : pas de raccourci.
     spawn_quick: u64,
-    /// Arrivée par transfert dans la même dimension : faux passage par une autre dimension
-    /// en cours (le jeu y jette tous les chunks du serveur précédent). Tick limite, puis
-    /// place, lacet et tangage d'arrivée ; la suite part quand le jeu confirme ce passage.
-    transfer_wait: Option<(u64, (f32, f32, f32), f32, f32)>,
+    /// Le raccourci `spawn_quick` suit un changement de dimension : le jeu attend aussi
+    /// « changement terminé ». (Faux pour une arrivée par transfert dans la même dimension.)
+    spawn_dimension: bool,
     /// Ticks passés dans un portail (65535 : déjà franchi, tant qu'il n'en sort pas)
     in_portal: u16,
     /// Chunks confiés aux fils d'encodage : numéro du prochain, du prochain à envoyer, et
