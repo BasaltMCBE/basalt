@@ -15783,7 +15783,6 @@ mod tests {
             fixed: true,
             hidden: true,
             view: 200.0,
-            rider_look: 0.0,
             interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
