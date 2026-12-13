@@ -2669,6 +2669,9 @@ pub(super) struct Mob {
     fixed: bool,
     /// Invisible pour les joueurs (`creature:setInvisible(true)`) : son cavalier, lui, se voit
     hidden: bool,
+    /// Équipement posé par un plugin (`creature:setEquipment`) : main, casque, plastron,
+    /// jambières, bottes (nom d'objet, vide : rien). Sans lui, ce que l'espèce tient d'habitude.
+    equipment: Option<Box<[String; 5]>>,
     /// Distance (en blocs) jusqu'à laquelle les joueurs la voient, réglée par un plugin
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
@@ -5275,6 +5278,7 @@ impl Server {
             leader: None,
             fixed: false,
             hidden: false,
+            equipment: None,
             view: 0.0,
             rider_look: 0.0,
             hidden_from: std::collections::HashSet::new(),
@@ -5561,6 +5565,15 @@ impl Server {
             .filter_map(|m| m.body_item())
             .filter_map(|n| self.item_id(n).map(|id| (n.to_string(), id)))
             .collect();
+        // Équipement posé par les plugins
+        let equip_ids: HashMap<String, i16> = self
+            .mobs
+            .values()
+            .filter_map(|m| m.equipment.as_ref())
+            .flat_map(|e| e.iter())
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| self.item_id(n).map(|id| (n.clone(), id)))
+            .collect();
         // Ce que les monstres tiennent en main (arc, épée, hache)
         let held_ids: HashMap<&'static str, i16> = Species::ALL
             .into_iter()
@@ -5637,7 +5650,25 @@ impl Server {
                                 bedrock::mount_attributes(m.id, m.movement(), m.jump),
                             ));
                         }
-                        if let Some(held) = (if m.trident {
+                        if let Some(eq) = m.equipment.as_ref() {
+                            let id = |n: &String| equip_ids.get(n).copied().unwrap_or(0);
+                            let n = |i: i16| if i == 0 { 0 } else { 1 };
+                            let main = id(&eq[0]);
+                            out.push((
+                                *addr,
+                                bedrock::ID_MOB_EQUIPMENT,
+                                bedrock::mob_equipment(m.id, (main, n(main), 0), 0),
+                            ));
+                            let p = |k: usize| {
+                                let i = id(&eq[k]);
+                                (i, n(i), 0u16)
+                            };
+                            out.push((
+                                *addr,
+                                bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                                bedrock::player_armor(m.id, [p(1), p(2), p(3), p(4)]),
+                            ));
+                        } else if let Some(held) = (if m.trident {
                             Some("minecraft:trident")
                         } else {
                             m.species.held()
@@ -10827,6 +10858,68 @@ impl Server {
                 }
                 self.mobs_dirty = true;
                 return Ok(());
+            }
+            // Équipement : « case\tobjet » (case : main, casque, plastron, jambières, bottes ;
+            // objet vide : rien)
+            "equip" => {
+                let (slot, item) = value.split_once('\t').unwrap_or((value, ""));
+                let k = match slot {
+                    "hand" => 0,
+                    "head" => 1,
+                    "chest" => 2,
+                    "legs" => 3,
+                    "feet" => 4,
+                    _ => {
+                        return Err(format!(
+                            "case d'équipement inconnue : {}",
+                            crate::log::clean(slot, 16)
+                        ))
+                    }
+                };
+                let item = item.trim().to_string();
+                let item_id = if item.is_empty() {
+                    0
+                } else {
+                    match self.item_id(&item) {
+                        Some(i) => i,
+                        None => {
+                            return Err(format!("objet inconnu : {}", crate::log::clean(&item, 64)))
+                        }
+                    }
+                };
+                let Some(m) = self.mobs.get_mut(&id) else {
+                    return Ok(());
+                };
+                let eq = m.equipment.get_or_insert_with(Default::default);
+                eq[k] = item;
+                let eq: Vec<String> = eq.to_vec();
+                let ids: Vec<i16> = eq
+                    .iter()
+                    .map(|n| {
+                        if n.is_empty() {
+                            0
+                        } else {
+                            self.item_id(n).unwrap_or(0)
+                        }
+                    })
+                    .collect();
+                let _ = item_id;
+                let n = |i: i16| if i == 0 { 0 } else { 1 };
+                if k == 0 {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_EQUIPMENT,
+                        &bedrock::mob_equipment(id, (ids[0], n(ids[0]), 0), 0),
+                    );
+                } else {
+                    let p = |k: usize| (ids[k], n(ids[k]), 0u16);
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                        &bedrock::player_armor(id, [p(1), p(2), p(3), p(4)]),
+                    );
+                }
+                self.mobs_dirty = true;
             }
             // Invisible (« 1 ») ou visible (« 0 »)
             "invisible" => {
