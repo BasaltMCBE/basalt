@@ -2670,6 +2670,10 @@ pub(super) struct Mob {
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
     view: f32,
+    /// Créature immobile montée : jusqu'où son cavalier tourne la tête, en degrés de chaque
+    /// côté (`creature:setRiderLook`) ; 0 : un quart de tour (90). 180 : sans limite. Pas
+    /// enregistré
+    rider_look: f32,
     /// Joueurs (pseudo en minuscules) à qui elle est cachée (`creature:hideFrom(joueur)`) ;
     /// pas enregistré : une créature rangée puis revenue est de nouveau vue de tous
     hidden_from: std::collections::HashSet<String>,
@@ -5268,6 +5272,7 @@ impl Server {
             fixed: false,
             hidden: false,
             view: 0.0,
+            rider_look: 0.0,
             hidden_from: std::collections::HashSet::new(),
             interact: String::new(),
             plugin_ridden: false,
@@ -10763,6 +10768,25 @@ impl Server {
                 self.mob_changed(id);
                 self.mobs_dirty = true;
             }
+            // Regard du cavalier d'une créature immobile, en degrés de chaque côté
+            "rider-look" => {
+                let d = value.parse::<f32>().unwrap_or(0.0);
+                let d = if d.is_finite() {
+                    d.clamp(0.0, 180.0)
+                } else {
+                    0.0
+                };
+                let rider = self.mobs.get_mut(&id).and_then(|m| {
+                    m.rider_look = d;
+                    m.rider
+                });
+                // déjà en selle : le verrou change tout de suite
+                if let Some(addr) = rider {
+                    let seat = self.mob_seat(id).map(|(s, _)| s);
+                    self.rider_data(&addr, seat);
+                }
+                return Ok(());
+            }
             // Distance de vue en blocs (« 0 » : l'ordinaire)
             // Cachée à un joueur (pseudo), ou de nouveau montrée
             "hide" | "show" => {
@@ -13963,18 +13987,29 @@ impl Server {
         // Sur une créature immobile (un siège posé par un plugin), même verrou mais face à
         // la créature : le corps et les jambes du cavalier restent dans son sens, seule la
         // tête tourne d'un quart de tour de chaque côté.
-        let seated = seat.is_some()
-            && c.riding
-                .and_then(|r| self.mobs.get(&r))
-                .map(|m| m.fixed)
-                .unwrap_or(false);
+        let seated_mob = c
+            .riding
+            .and_then(|r| self.mobs.get(&r))
+            .filter(|m| seat.is_some() && m.fixed);
+        let seated = seated_mob.is_some();
+        // (un plugin peut desserrer ce verrou : creature:setRiderLook ; 180 = regard libre)
+        let look = seated_mob
+            .map(|m| {
+                if m.rider_look > 0.0 {
+                    m.rider_look
+                } else {
+                    90.0
+                }
+            })
+            .unwrap_or(90.0);
         let mut extra: Vec<(u32, bedrock::Meta)> = Vec::new();
         if aboard || seated || seat.is_none() {
-            let on = (aboard || seated) as u8;
+            let on = ((aboard || seated) && (aboard || look < 180.0)) as u8;
             let offset = if aboard { -90.0 } else { 0.0 };
+            let degrees = if aboard { 90.0 } else { look };
             extra = vec![
                 (57, bedrock::Meta::Byte(on)),
-                (58, bedrock::Meta::Float(90.0 * on as f32)),
+                (58, bedrock::Meta::Float(degrees * on as f32)),
                 (59, bedrock::Meta::Byte(on)),
                 (60, bedrock::Meta::Float(offset * on as f32)),
             ];
@@ -15748,6 +15783,7 @@ mod tests {
             fixed: true,
             hidden: true,
             view: 200.0,
+            rider_look: 0.0,
             interact: "Ouvrir".into(),
             sitting: false,
             home: Some((10.5, 70.0, -3.5)),
