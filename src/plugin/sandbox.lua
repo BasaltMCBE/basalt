@@ -2406,6 +2406,12 @@ function Creature:setStatic(fixed)
   modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
 end
 function Creature:isStatic() return self.static == true end
+-- Créature immobile montée : jusqu'où le cavalier tourne la tête, en degrés de chaque côté
+-- (90 par défaut, 180 : regard libre tout autour)
+function Creature:setRiderLook(degres)
+  degres = tonumber(degres) or 90
+  modify("mob-act", string.format("%d", self.id), "rider-look", tostring(math.max(1, math.min(180, degres))))
+end
 -- Créature invisible : creature:setInvisible(true). Avec setStatic(true) et setRider(joueur),
 -- elle fait un siège (le joueur s'assoit, rien ne se voit sous lui).
 function Creature:setInvisible(hidden)

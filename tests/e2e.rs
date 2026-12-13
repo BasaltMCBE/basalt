@@ -12906,3 +12906,79 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `creature:setRiderLook(180)` : sur un siège (créature immobile), le cavalier regarde tout
+/// autour ; le verrou du regard est levé tout de suite s'il est déjà assis
+#[test]
+fn a_seat_can_free_the_riders_look() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-regard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Siege = { c = nil }
+local attendue = false
+function Siege:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  local m = event:getMessage()
+  if m == "assis" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif m == "libre" and Siege.c then
+    Siege.c:setRiderLook(180)
+  end
+end
+function Siege:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    c:setInvisible(true)
+    c:setRider("Steve")
+    Siege.c = c
+  end
+end
+server.registerEvents(Siege)
+"#;
+    write_plugin(&dir, "siege", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let lock: &[u8] = &[57, 0, 0, 1, 58, 3, 3, 0, 0, 0xb4, 0x42];
+    let free: &[u8] = &[57, 0, 0, 0, 58, 3, 3, 0, 0, 0, 0];
+    let wait = |c: &mut Client, pat: &[u8], secs: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < until {
+            let (id, body) = c.recv_game(true);
+            if id == 39 && body.windows(pat.len()).any(|w| w == pat) {
+                return true;
+            }
+        }
+        false
+    };
+    say(&mut c, "assis");
+    assert!(
+        wait(&mut c, lock, 8),
+        "assis : regard d'abord verrouillé (un quart de tour)"
+    );
+    say(&mut c, "libre");
+    assert!(
+        wait(&mut c, free, 5),
+        "setRiderLook(180) ne libère pas le regard"
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
