@@ -475,7 +475,11 @@ impl Server {
             };
             let created = trade.as_ref().map(|t| t.sell.0).or(created);
             // (devant un atelier : tailleur de pierre, table de forgeron ou d'enchantement)
-            let station = if crafting && trade.is_none() {
+            // Renommage (enclume, table de cartographie) : chaque nom tapé devient une étiquette
+            // gardée jusqu'à l'arrêt du serveur ; un flot de renommages remplirait la table des
+            // étiquettes et les nouveaux noms, livres et cartes ne marcheraient plus
+            let renames_left = !crafting || request.texts.is_empty() || self.rename_allowed(addr);
+            let station = if crafting && trade.is_none() && renames_left {
                 self.check_station(addr, &request)
             } else {
                 None
@@ -642,6 +646,23 @@ impl Server {
                 }
             }
         }
+    }
+
+    /// Un renommage de plus pour ce joueur : au plus `RENAMES_PER_WINDOW` par tranche de
+    /// 5 secondes.
+    pub(super) fn rename_allowed(&mut self, addr: &SocketAddr) -> bool {
+        const WINDOW: u64 = 100;
+        const RENAMES_PER_WINDOW: u32 = 20;
+        let tick = self.tick;
+        let Some(c) = self.clients.get_mut(addr) else {
+            return false;
+        };
+        if tick.saturating_sub(c.rename_window) >= WINDOW {
+            c.rename_window = tick;
+            c.rename_count = 0;
+        }
+        c.rename_count += 1;
+        c.rename_count <= RENAMES_PER_WINDOW
     }
 
     /// Point de départ et élan d'un objet lancé par un joueur : juste devant ses yeux, un peu

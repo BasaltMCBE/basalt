@@ -13260,3 +13260,50 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un livre et plume modifié sans fin (un paquet BookEdit par page, des milliers par
+/// seconde) ne fait plus grimper la mémoire du serveur : avant, chaque modification gardait
+/// une copie du livre entier (plusieurs Go en dix secondes, serveur à 7 ticks/s).
+#[test]
+fn a_book_edited_without_end_does_not_eat_the_memory() {
+    let dir = std::env::temp_dir().join(format!("basalt-test-livre-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "Livre",
+        "local T = {}\nfunction T:onPlayerJoin(e) e:getPlayer():give(\"minecraft:writable_book\", 1) end\nserver.registerEvents(T)\n",
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    let mut c = Client::join(addr, "Ecrivain");
+    c.drain_games(Duration::from_millis(300));
+    let before = basalt::item::label::memory();
+    // Les 50 pages remplies, puis la dernière réécrite 3 000 fois
+    let mut n = 0u32;
+    for _ in 0..15 {
+        let mut batch = Vec::new();
+        for _ in 0..200 {
+            let page = n.min(49) as u8;
+            n += 1;
+            let mut inner = Vec::new();
+            write_varu32(&mut inner, 97);
+            inner.extend_from_slice(&[0, 0, page * 2]);
+            let text = format!("{:0>255}", n);
+            write_varu32(&mut inner, text.len() as u32);
+            inner.extend_from_slice(text.as_bytes());
+            write_varu32(&mut batch, inner.len() as u32);
+            batch.extend_from_slice(&inner);
+        }
+        let mut p = vec![0xfe, 0xff];
+        p.extend_from_slice(&batch);
+        c.send(&p);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Le serveur répond toujours, et n'a gardé que quelques modifications
+    assert!(c.ping().contains("MCPE"));
+    let grew = basalt::item::label::memory().saturating_sub(before);
+    assert!(grew < 4 * 1024 * 1024, "{} octets gardés", grew);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+}

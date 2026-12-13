@@ -8,6 +8,10 @@ use crate::item::label::{self, Book};
 /// BookEdit (BedrockProtocol) : case de l'inventaire, action, puis selon l'action.
 pub(super) const ID_BOOK_EDIT: u32 = 97;
 
+/// Modifications de livre acceptées par joueur sur une fenêtre de 5 secondes (100 ticks).
+const BOOK_WINDOW: u64 = 100;
+const BOOK_EDITS_PER_WINDOW: u32 = 40;
+
 #[derive(Debug, PartialEq)]
 pub(super) enum BookEdit {
     Replace(usize, String),
@@ -96,9 +100,24 @@ impl Server {
         let Some(written) = self.item_id("written_book") else {
             return;
         };
+        let tick = self.tick;
         let Some(c) = self.clients.get_mut(addr) else {
             return;
         };
+        // Le jeu envoie une modification par page tournée ou changée : un flot ininterrompu
+        // ne vient pas d'un joueur qui écrit
+        if tick.saturating_sub(c.book_window) >= BOOK_WINDOW {
+            c.book_window = tick;
+            c.book_count = 0;
+        }
+        c.book_count += 1;
+        if c.book_count > BOOK_EDITS_PER_WINDOW {
+            if c.book_count == BOOK_EDITS_PER_WINDOW + 1 {
+                // (le jeu a déjà affiché sa modification : il retrouve le livre du serveur)
+                self.send_inventory(addr);
+            }
+            return;
+        }
         let Some(stack) = c.inv.main.slots.get(slot).copied() else {
             return;
         };
