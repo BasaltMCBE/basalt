@@ -12780,3 +12780,75 @@ end, 1)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// monde:dropItem : l'objet tombe au sol, le joueur le voit et le ramasse
+#[test]
+fn a_plugin_drops_an_item_on_the_ground() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-dropitem-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "lacher",
+        r#"
+local T = { pris = "rien" }
+function T:onEntityItemPickup(event)
+  local it = event:getItem()
+  T.pris = it.name .. ":" .. it.count .. ":" .. (it.customName or "")
+end
+server.registerEvents(T)
+server.command("t", "essais d'objets au sol", function(args, j)
+  if args[1] == "lache" then
+    local x, y, z = j:getPosition()
+    server.getWorld():dropItem(server.item("minecraft:stick", 3, { name = "Baton" }), x, y + 1, z, { delay = 0 })
+  elseif args[1] == "bilan" then j:sendMessage("bilan " .. T.pris) end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/t lache");
+    // l'objet apparaît (AddItemActor, 15) pour le joueur qui est là
+    let mut vu = false;
+    let until = std::time::Instant::now() + Duration::from_millis(2500);
+    while std::time::Instant::now() < until && !vu {
+        vu = steve
+            .drain_games(Duration::from_millis(100))
+            .iter()
+            .any(|(id, _)| *id == 15);
+    }
+    assert!(vu, "l'objet lâché n'est pas apparu");
+    // il tombe sur le joueur, qui le ramasse
+    std::thread::sleep(Duration::from_millis(2500));
+    command(&mut steve, "/t bilan");
+    let mut bilan = String::new();
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    while std::time::Instant::now() < until && bilan.is_empty() {
+        for (id, body) in steve.drain_games(Duration::from_millis(100)) {
+            let text = String::from_utf8_lossy(&body).to_string();
+            if id == 9 {
+                if let Some(at) = text.find("bilan ") {
+                    bilan = text[at + 6..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_graphic())
+                        .collect();
+                }
+            }
+        }
+    }
+    assert_eq!(bilan, "minecraft:stick:3:Baton");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

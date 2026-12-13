@@ -311,7 +311,8 @@ impl Server {
                         || kind == "shoot"
                         || kind == "tile"
                         || kind == "game"
-                        || kind == "schedule" =>
+                        || kind == "schedule"
+                        || kind == "drop-item" =>
                 {
                     go(self)
                 }
@@ -538,6 +539,31 @@ impl Server {
                         }
                     }
                     crate::block::custom::set_behaviour(&name, b);
+                }
+                // monde:dropItem : un objet tombe au sol
+                Action::Modify(plugin, kind, at, delay, value) if kind == "drop-item" => {
+                    let v: Vec<f32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    let (count, sheet) = value.split_once('\t').unwrap_or(("0", ""));
+                    let count = count.parse::<u8>().unwrap_or(0).min(64);
+                    let delay = delay.parse::<u64>().unwrap_or(10).min(20 * 60);
+                    match (&v[..], self.plugin_stack(sheet, count)) {
+                        (&[x, y, z, vx, vy, vz], Some(stack))
+                            if v.iter().all(|n| n.is_finite()) =>
+                        {
+                            let clamp = |n: f32| n.clamp(-4.0, 4.0);
+                            self.drop_stack(
+                                (x, y, z),
+                                (clamp(vx), clamp(vy), clamp(vz)),
+                                stack,
+                                delay,
+                            );
+                        }
+                        _ => warn!(
+                            "[{}] monde:dropItem : objet inconnu « {} »",
+                            plugin,
+                            crate::log::clean(sheet.split('\t').next().unwrap_or(""), 64)
+                        ),
+                    }
                 }
                 Action::Modify(plugin, kind, at, _, ticks) if kind == "schedule" => {
                     let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();

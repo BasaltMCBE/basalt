@@ -2483,7 +2483,12 @@ for name, spec in pairs(EVENTS) do
       if kind == "drops" or kind == "item" then
         -- copie : la modifier ne change rien tant qu'elle n'est pas rendue par set…
         local copy = {}
-        if kind == "item" then return { name = v.name, count = v.count } end
+        if kind == "item" then
+          -- (avec son nom propre et sa description, comme le dit la doc « Reconnaître un objet nommé »)
+          local lore = {}
+          for i, l in ipairs(type(v.lore) == "table" and v.lore or {}) do lore[i] = l end
+          return { name = v.name, count = v.count, customName = v.customName or "", lore = lore }
+        end
         for i, d in ipairs(v) do copy[i] = { name = d.name, count = d.count } end
         return copy
       end
