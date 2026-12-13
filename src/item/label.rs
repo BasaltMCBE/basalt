@@ -4,18 +4,36 @@
 //! désigne ici son nom et ses lignes de description. Le numéro ne vaut que pour la durée du
 //! serveur : les sauvegardes écrivent le texte lui-même, jamais le numéro.
 
-use std::collections::HashMap;
-use std::sync::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, RwLock};
 
-type Label = (String, Vec<String>);
+/// Un texte gardé une seule fois, partagé par toutes les étiquettes qui le portent.
+type Shared = Arc<str>;
+type Label = (Shared, Vec<Shared>);
 
 /// (nom, lignes de description) ; le numéro d'une étiquette est son rang plus un. À côté, le
 /// numéro de chaque étiquette déjà connue : sans lui, chaque nouveau nom obligeait à relire
 /// toute la table, et un joueur renommant sans fin aurait ralenti le serveur.
-static TABLE: RwLock<(Vec<Label>, Option<HashMap<Label, u32>>)> = RwLock::new((Vec::new(), None));
+///
+/// Chaque texte (nom, ligne, page de livre) n'est gardé qu'une fois : un livre de 50 pages
+/// dont on change une page ne coûte que la page changée. Avant, chaque modification d'un
+/// livre et plume recopiait le livre entier dans une nouvelle étiquette, jamais libérée : un
+/// joueur faisait grimper la mémoire du serveur de plusieurs Go en quelques secondes.
+#[derive(Default)]
+struct Table {
+    labels: Vec<Label>,
+    index: HashMap<Label, u32>,
+    texts: HashSet<Shared>,
+    /// Mémoire occupée (approximative), pour la plafonner
+    bytes: usize,
+}
+
+static TABLE: RwLock<Option<Table>> = RwLock::new(None);
 
 /// Étiquettes différentes gardées au plus (au-delà, l'objet reste sans nom).
 const LIMIT: usize = 1_000_000;
+/// Mémoire occupée par les étiquettes, au plus (au-delà, plus de nouvelle étiquette).
+const BYTES_LIMIT: usize = 256 * 1024 * 1024;
 /// Longueur d'un nom ou d'une ligne, et nombre de lignes, au plus.
 pub const NAME_MAX: usize = 50;
 pub const LORE_MAX: usize = 16;
@@ -100,9 +118,14 @@ pub fn book(id: u32) -> Option<Book> {
 }
 
 /// L'étiquette d'un objet qui garde son nom et porte désormais ce livre.
+/// Table des étiquettes pleine : l'objet garde son étiquette d'avant (le livre ne perd pas
+/// ses pages).
 pub fn with_book(id: u32, b: &Book) -> u32 {
     let name = get(id).map(|l| l.0).unwrap_or_default();
-    intern(&name, &book_lore(b))
+    match intern(&name, &book_lore(b)) {
+        0 => id,
+        n => n,
+    }
 }
 
 /// Couleur d'une armure de cuir teinte : une ligne de description que seul Basalt lit
@@ -335,18 +358,37 @@ pub fn intern(name: &str, lore: &[String]) -> u32 {
     let Ok(mut guard) = TABLE.write() else {
         return 0;
     };
-    let (table, index) = &mut *guard;
-    let index = index.get_or_insert_with(HashMap::new);
+    let table = guard.get_or_insert_with(Table::default);
+    // Les textes déjà connus sont repris tels quels ; les nouveaux ne sont comptés (et
+    // gardés) que si l'étiquette est vraiment nouvelle
+    let mut fresh = 0;
+    let mut share = |t: String| match table.texts.get(t.as_str()) {
+        Some(known) => known.clone(),
+        None => {
+            fresh += t.len() + 32;
+            Shared::from(t)
+        }
+    };
+    let name = share(name);
+    let lore: Vec<Shared> = lore.into_iter().map(&mut share).collect();
     let key = (name, lore);
-    if let Some(id) = index.get(&key) {
+    if let Some(id) = table.index.get(&key) {
         return *id;
     }
-    if table.len() >= LIMIT {
+    // (le nom, la liste des lignes, et l'entrée de l'index)
+    let cost = fresh + 96 + key.1.len() * 32;
+    if table.labels.len() >= LIMIT || table.bytes + cost > BYTES_LIMIT {
         return 0;
     }
-    table.push(key.clone());
-    let id = table.len() as u32;
-    index.insert(key, id);
+    table.bytes += cost;
+    for t in std::iter::once(&key.0).chain(key.1.iter()) {
+        if !table.texts.contains(t) {
+            table.texts.insert(t.clone());
+        }
+    }
+    table.labels.push(key.clone());
+    let id = table.labels.len() as u32;
+    table.index.insert(key, id);
     id
 }
 
@@ -355,11 +397,52 @@ pub fn get(id: u32) -> Option<(String, Vec<String>)> {
     if id == 0 {
         return None;
     }
-    TABLE.read().ok()?.0.get(id as usize - 1).cloned()
+    let guard = TABLE.read().ok()?;
+    let (name, lore) = guard.as_ref()?.labels.get(id as usize - 1)?;
+    Some((
+        name.to_string(),
+        lore.iter().map(|l| l.to_string()).collect(),
+    ))
+}
+
+/// Mémoire occupée par les étiquettes (approximative, en octets).
+pub fn memory() -> usize {
+    TABLE
+        .read()
+        .ok()
+        .and_then(|g| g.as_ref().map(|t| t.bytes))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editing_one_page_of_a_long_book_only_costs_that_page() {
+        let mut b = super::Book::default();
+        b.pages = (0..super::PAGES_MAX)
+            .map(|i| format!("{:x<255}", format!("page partagée {} ", i)))
+            .collect();
+        let first = super::with_book(0, &b);
+        assert!(first != 0);
+        let before = super::memory();
+        for n in 0..1000 {
+            b.pages[49] = format!("{:y<255}", n);
+            assert!(super::with_book(first, &b) != 0);
+        }
+        // (avant : chaque modification gardait une copie du livre entier, plus de 25 Ko)
+        let grew = super::memory() - before;
+        assert!(
+            grew < 1000 * 2500,
+            "{} octets pour 1000 modifications",
+            grew
+        );
+        // Le livre se relit en entier
+        assert_eq!(
+            super::book(super::with_book(first, &b)).unwrap().pages,
+            b.pages
+        );
+    }
+
     #[test]
     fn a_label_keeps_its_number_and_its_text() {
         let a = super::intern("  Lame de test 91  ", &[]);

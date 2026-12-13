@@ -916,6 +916,9 @@ struct Client {
     /// Anti-abus du chat : début de la fenêtre et messages envoyés dedans
     chat_window: Instant,
     chat_count: u32,
+    /// Modifications de livre : début de la fenêtre (tick) et modifications reçues dedans
+    book_window: u64,
+    book_count: u32,
     /// Diagnostic : interactions déjà journalisées
     interactions_logged: u8,
     /// Diagnostic : interactions illisibles déjà journalisées

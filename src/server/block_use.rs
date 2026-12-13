@@ -1108,6 +1108,13 @@ impl Server {
         {
             return;
         }
+        // Tourner la page change le signal d'un comparateur : un spectateur, un mort ou un
+        // joueur qu'un plugin de protection arrête (PlayerInteractEvent) ne le peut pas.
+        // Son jeu retrouve la page du serveur.
+        if self.interact_cancelled(addr, pos) {
+            self.refresh_decor(pos);
+            return;
+        }
         if let Some(t) = self.holder_at(pos, crate::block::TileType::Lectern) {
             t.number = page.min(50) as i32;
         }

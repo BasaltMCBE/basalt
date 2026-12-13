@@ -1668,6 +1668,8 @@ impl Server {
                         hurt_amount: 0.0,
                         chat_window: Instant::now(),
                         chat_count: 0,
+                        book_window: 0,
+                        book_count: 0,
                         interactions_logged: 0,
                         unread_logged: 0,
                         gesture_logged: 0,
