@@ -11594,7 +11594,8 @@ end)
 }
 
 /// Une perle de l'Ender ne fait pas entrer dans une zone interdite : son arrivée passe par
-/// `PlayerMoveEvent` (le plugin Area s'en sert), et un refus la perd sans téléporter.
+/// `PlayerMoveEvent` (le plugin Area s'en sert), et un refus annule la téléportation et rend
+/// la perle au lanceur (4 perles de nouveau dans le sac).
 #[test]
 fn a_pearl_respects_a_refused_move() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-perle-zone-{}", std::process::id()));
@@ -11602,13 +11603,23 @@ fn a_pearl_respects_a_refused_move() {
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
 local Zone = {}
-function Zone:onPlayerJoin(event) event:getPlayer():give("minecraft:ender_pearl", 4) end
+function Zone:onPlayerJoin(event)
+  -- (en survie : la perle lancée est prise du sac)
+  event:getPlayer():setGamemode(0)
+  event:getPlayer():give("minecraft:ender_pearl", 4)
+end
 function Zone:onPlayerMove(event)
   local fx, fy, fz = event:getFrom()
   local tx, ty, tz = event:getTo()
   if (tx - fx) ^ 2 + (tz - fz) ^ 2 > 4 then
     event:cancel()
     server.broadcast("zone interdite")
+    local joueur = event:getPlayer()
+    server.getScheduler():scheduleDelayedTask(function()
+      if joueur:getInventory():contains("minecraft:ender_pearl", 4) then
+        server.broadcast("perle rendue")
+      end
+    end, 2)
   end
 end
 server.registerEvents(Zone)
@@ -11622,12 +11633,13 @@ server.registerEvents(Zone)
         c.recv_game(true);
     }
     c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
-    let (mut pearl, mut refused, mut moved) = (false, false, false);
+    let (mut pearl, mut refused, mut moved, mut refunded) = (false, false, false, false);
     let until = std::time::Instant::now() + Duration::from_secs(8);
     while std::time::Instant::now() < until {
         let (id, body) = c.recv_game(true);
         pearl |= id == 13 && body.windows(21).any(|w| w == b"minecraft:ender_pearl");
         refused |= id == 9 && body.windows(14).any(|w| w == b"zone interdite");
+        refunded |= id == 9 && body.windows(12).any(|w| w == b"perle rendue");
         if pearl {
             moved |= id == 19;
         }
@@ -11638,6 +11650,7 @@ server.registerEvents(Zone)
         "l'arrivée de la perle n'est pas passée par PlayerMoveEvent"
     );
     assert!(!moved, "le lanceur a été téléporté malgré le refus");
+    assert!(refunded, "la perle n'a pas été rendue après le refus");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
