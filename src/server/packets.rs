@@ -1535,6 +1535,7 @@ impl Server {
                     } else if !message.is_empty() {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
+                    self.send_camera_presets(&addr);
                     self.send_commands(&addr);
                 }
                 _ => {}

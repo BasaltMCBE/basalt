@@ -291,10 +291,15 @@ impl Server {
                 .iter()
                 .filter(|c| self.may_run(&name, c))
                 .map(|c| {
+                    // (les préréglages de caméra des plugins s'ajoutent à ceux du jeu)
+                    let usage = match c.name {
+                        "camera" => self.camera_usage(),
+                        _ => c.usage.to_string(),
+                    };
                     (
                         c.name.to_string(),
                         c.description.to_string(),
-                        Some(bedrock::command_overloads(c.usage)),
+                        Some(bedrock::command_overloads(&usage)),
                     )
                 })
                 .collect();
