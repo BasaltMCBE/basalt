@@ -1047,6 +1047,24 @@ mod property_tests {
     }
 
     #[test]
+    fn a_projectile_appears_already_tilted() {
+        // (identifiants 5 sur un octet, nom de 15 lettres précédé de sa longueur, puis
+        // position et vitesse : le tangage suit, puis le lacet)
+        let p = super::add_projectile(
+            5,
+            "minecraft:arrow",
+            (0.0, 70.0, 0.0),
+            (0.0, 1.0, 1.0),
+            45.0,
+            30.0,
+            &[],
+        );
+        let at = 1 + 1 + 1 + 15 + 6 * 4;
+        let f = |i: usize| f32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
+        assert_eq!((f(at), f(at + 4)), (45.0, 30.0));
+    }
+
+    #[test]
     fn the_armadillo_property_matches_the_official_server() {
         let hex: String = super::actor_property_armadillo()
             .iter()
@@ -1098,6 +1116,51 @@ pub fn add_actor_with(
     metadata: &[(u32, Meta)],
     properties: &[(u32, i32)],
 ) -> Vec<u8> {
+    add_actor_full(
+        id, kind, pos, motion, 0.0, yaw, health, mount, rider, metadata, properties,
+    )
+}
+
+/// AddActor d'un projectile : il apparaît déjà incliné (tangage, positif vers le haut). Le jeu
+/// garde l'inclinaison de l'apparition : sans elle, une flèche tirée en l'air vole à plat.
+pub fn add_projectile(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    metadata: &[(u32, Meta)],
+) -> Vec<u8> {
+    add_actor_full(
+        id,
+        kind,
+        pos,
+        motion,
+        pitch,
+        yaw,
+        (1.0, 1.0),
+        None,
+        None,
+        metadata,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_actor_full(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    health: (f32, f32),
+    mount: Option<(f32, f32)>,
+    rider: Option<i64>,
+    metadata: &[(u32, Meta)],
+    properties: &[(u32, i32)],
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari64(id); // identifiant unique
     w.varu64(id as u64); // identifiant d'exécution
@@ -1105,7 +1168,7 @@ pub fn add_actor_with(
     for v in [pos.0, pos.1, pos.2, motion.0, motion.1, motion.2] {
         w.f32(v);
     }
-    w.f32(0.0); // tangage
+    w.f32(pitch); // tangage
     w.f32(yaw);
     w.f32(yaw); // tête
     w.f32(yaw); // corps
