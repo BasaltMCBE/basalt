@@ -13076,3 +13076,110 @@ server.registerEvents(Siege)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `/camera` : les préréglages arrivent avec le joueur (CameraPresets, 198), la commande est
+/// annoncée et envoie CameraInstruction (300) au joueur visé ; un plugin fait de même
+/// (`joueur:setCamera`, `joueur:fadeCamera`), avec ses propres préréglages
+#[test]
+fn camera_command_and_plugin_camera() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-camera-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "camera",
+        r#"
+server.camera.addPreset("essai:vue", { parent = "minecraft:free", pos = {0, 100, 0}, rot = {90, 0} })
+server.command("vue", "essai de caméra", function(args, j)
+  if args[1] == "fondu" then
+    j:fadeCamera({ fadeIn = 1, hold = 2, fadeOut = 1, color = {255, 0, 0} })
+  else
+    j:setCamera("essai:vue", { ease = {2, "in_out_sine"}, default = true })
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let mut presets = None;
+    let mut announced = false;
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && (presets.is_none() || !announced) {
+        for (id, body) in steve.drain_games(Duration::from_millis(100)) {
+            if id == 198 {
+                presets = Some(body);
+            } else if id == 76 && body.windows(6).any(|w| w == b"camera") {
+                announced = true;
+            }
+        }
+    }
+    let presets = presets.expect("CameraPresets (198) n'arrive pas à l'entrée");
+    // les six préréglages du jeu, puis celui du plugin
+    assert_eq!(presets[0], 7);
+    assert!(presets.windows(18).any(|w| w == b"minecraft:fixed_bo"));
+    assert!(presets.windows(9).any(|w| w == b"essai:vue"));
+    assert!(announced, "/camera absente de la liste des commandes");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let instruction = |c: &mut Client| {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                if id == 300 {
+                    return Some(body);
+                }
+            }
+        }
+        None
+    };
+    // `set minecraft:free pos ~ ~10 ~ rot 30 0` : préréglage n° 3, position, regard
+    command(
+        &mut steve,
+        "/camera @s set minecraft:free pos 1 80 2 rot 30 0",
+    );
+    let p = instruction(&mut steve).expect("/camera set n'envoie rien");
+    let mut want = vec![1];
+    want.extend_from_slice(&3u32.to_le_bytes());
+    want.extend_from_slice(&[0, 1]); // sans adoucissement ; position
+    for v in [1.0f32, 80.0, 2.0, 30.0, 0.0] {
+        if v == 30.0 {
+            want.push(1);
+        }
+        want.extend_from_slice(&v.to_le_bytes());
+    }
+    assert_eq!(&p[..want.len()], &want[..]);
+    command(&mut steve, "/camera Steve clear");
+    let p = instruction(&mut steve).expect("/camera clear n'envoie rien");
+    assert_eq!(&p[..3], &[0, 1, 1]);
+    // le plugin : préréglage ajouté (n° 6), adoucissement 16 (in_out_sine) sur 2 s, défaut
+    command(&mut steve, "/vue");
+    let p = instruction(&mut steve).expect("joueur:setCamera n'envoie rien");
+    let mut want = vec![1];
+    want.extend_from_slice(&6u32.to_le_bytes());
+    want.extend_from_slice(&[1, 16]);
+    want.extend_from_slice(&2.0f32.to_le_bytes());
+    want.extend_from_slice(&[0, 0, 0, 0, 0, 1, 1, 0]);
+    assert_eq!(&p[..want.len()], &want[..]);
+    command(&mut steve, "/vue fondu");
+    let p = instruction(&mut steve).expect("joueur:fadeCamera n'envoie rien");
+    // set et clear absents, fondu : temps (1, 2, 1) et rouge
+    let mut want = vec![0, 0, 1, 1];
+    for v in [1.0f32, 2.0, 1.0] {
+        want.extend_from_slice(&v.to_le_bytes());
+    }
+    want.push(1);
+    for v in [1.0f32, 0.0, 0.0] {
+        want.extend_from_slice(&v.to_le_bytes());
+    }
+    assert_eq!(&p[..want.len()], &want[..]);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

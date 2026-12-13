@@ -4,6 +4,7 @@
 //! sans se soucier du fichier où le paquet est défini.
 
 mod blocks;
+mod camera;
 mod chat;
 mod chunk;
 mod codec;
@@ -19,6 +20,7 @@ mod spawn;
 mod state;
 
 pub use blocks::*;
+pub use camera::*;
 pub use chat::*;
 pub use chunk::*;
 pub use codec::*;

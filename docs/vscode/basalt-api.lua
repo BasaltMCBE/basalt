@@ -437,6 +437,38 @@ function Player:clearTitle() end
 --- `nil` : il revoit l'heure du monde.
 ---@param ticks integer|nil
 function Player:setTime(ticks) end
+--- Caméra : une ligne de `/camera` sans les joueurs visés (`"set minecraft:free pos ~ ~10 ~"`).
+---@param ligne string
+function Player:camera(ligne) end
+--- Caméra sur un préréglage (`minecraft:free`, `minecraft:third_person`… ou d'un plugin).
+---@param preset string
+---@param options? { pos?: number[], rot?: number[], facing?: number[]|Creature|Player, ease?: { [1]: number, [2]: string }, viewOffset?: number[], entityOffset?: number[], default?: boolean }
+function Player:setCamera(preset, options) end
+--- Rend la caméra normale.
+function Player:clearCamera() end
+--- Fondu de l'écran (durées en secondes, couleur de 0 à 255).
+---@param options? { fadeIn?: number, hold?: number, fadeOut?: number, color?: integer[] }
+function Player:fadeCamera(options) end
+--- Champ de vision (30 à 110), atteint en `duree` secondes.
+---@param champ number
+---@param duree? number
+---@param adoucissement? string
+function Player:setCameraFov(champ, duree, adoucissement) end
+---@param duree? number
+---@param adoucissement? string
+function Player:clearCameraFov(duree, adoucissement) end
+--- Caméra accrochée à une créature ou un joueur.
+---@param entite Creature|Player|string|integer
+function Player:attachCamera(entite) end
+function Player:detachCamera() end
+--- Caméra tournée vers une entité, avec un décalage du centre visé.
+---@param entite Creature|Player|string|integer
+---@param decalage? number[]
+function Player:setCameraTarget(entite, decalage) end
+function Player:removeCameraTarget() end
+--- Joue un chemin enregistré par server.camera.addSpline.
+---@param nom string
+function Player:playCameraSpline(nom) end
 ---@return { helmet: string, chestplate: string, leggings: string, boots: string } noms des pièces portées ("" : rien)
 function Player:getArmor() end
 --- Pose une pièce d'armure ; sans objet, la case se vide.
@@ -1198,6 +1230,17 @@ local HttpResponse = {}
 --- La réponse lue en JSON.
 ---@return any
 function HttpResponse:json() end
+
+--- Caméra : préréglages et chemins des plugins.
+server.camera = {}
+--- Ajoute (ou remplace) un préréglage « monplugin:nom », envoyé à tous et proposé par /camera.
+---@param nom string
+---@param options? { parent?: string, pos?: number[], rot?: number[], rotationSpeed?: number, snapToTarget?: boolean, horizontalLimit?: number[], verticalLimit?: number[], continueTargeting?: boolean, trackingRadius?: number, viewOffset?: number[], entityOffset?: number[], radius?: number, minYaw?: number, maxYaw?: number, audioListener?: "camera"|"player", playerEffects?: boolean, controlScheme?: integer }
+function server.camera.addPreset(nom, options) end
+--- Enregistre un chemin de caméra, joué par joueur:playCameraSpline ou /camera … play_spline.
+---@param nom string
+---@param options { time: number, points: number[][], linear?: boolean, progress?: table[], rotations?: table[] }
+function server.camera.addSpline(nom, options) end
 
 server.http = {}
 --- Requête HTTP : la fonction appelante se met en pause jusqu'à la réponse ; avec `rappel`,
