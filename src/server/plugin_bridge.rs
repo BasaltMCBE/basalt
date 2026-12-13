@@ -1227,6 +1227,56 @@ impl Server {
         out
     }
 
+    /// Comme `fire`, mais une réponse en retard des plugins arrive plus tard au lieu d'être
+    /// perdue (voir `PluginHost::fire_or_later`) ; le serveur la reprend dans `finish_late_events`.
+    pub(super) fn fire_or_later(
+        &mut self,
+        event: &str,
+        fields: Vec<(&str, Json)>,
+    ) -> crate::plugin::host::Fired {
+        if !self.plugins.listens(event) {
+            return crate::plugin::host::Fired::Unheard;
+        }
+        let _t = timings::scope_with(|| format!("Plugins — {}", event));
+        let info = self.info();
+        self.plugins.set_info(&info, self.tick);
+        let state = Json::Obj(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        );
+        let out = self.plugins.fire_or_later(event, &state);
+        self.apply_actions();
+        out
+    }
+
+    /// Événements finis en retard par les plugins (chaque tick) : un message de chat part
+    /// seulement maintenant, avec la mise en forme ou l'annulation qu'ils ont choisie. Au bout
+    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel.
+    pub(super) fn finish_late_events(&mut self) {
+        for (id, out) in self.plugins.take_later() {
+            if let Some((name, message, _)) = self.late_chats.remove(&id) {
+                self.finish_chat(&name, &message, out);
+            }
+        }
+        let stale: Vec<u64> = self
+            .late_chats
+            .iter()
+            .filter(|(_, (_, _, since))| since.elapsed() > Duration::from_secs(10))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stale {
+            if let Some((name, message, _)) = self.late_chats.remove(&id) {
+                warn!(
+                    "Les plugins n'ont pas répondu au message de chat de {} : envoyé sans eux",
+                    name
+                );
+                self.finish_chat(&name, &message, None);
+            }
+        }
+    }
+
     /// Objet tel que les écouteurs le voient : { name, count }.
     pub(super) fn item_json(&self, id: i16, count: u8) -> Json {
         let name = self
