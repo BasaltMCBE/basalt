@@ -5143,16 +5143,22 @@ server.registerEvents(Tirs)
     let (addr, stop, handle) = start(&dir);
     std::thread::sleep(Duration::from_millis(500));
     let mut c = Client::join(addr, "Steve");
-    let (mut arrow, mut snowball, mut landed) = (false, false, false);
+    let (mut arrow, mut snowball, mut landed, mut poof) = (false, false, false, false);
     let until = std::time::Instant::now() + Duration::from_secs(40);
-    while std::time::Instant::now() < until && !(arrow && snowball && landed) {
+    while std::time::Instant::now() < until && !(arrow && snowball && landed && poof) {
         let (id, body) = c.recv_game(true);
         let has = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         arrow |= id == 13 && has(b"minecraft:arrow");
         snowball |= id == 13 && has(b"minecraft:snowball");
         landed |= id == 9 && has(b"touche block");
+        // LevelEvent 0x4000 | 15 : la boule de neige se brise en neige (varint signé : 0x801E)
+        if id == 25 {
+            let mut pos = 0;
+            poof |= read_varu32(&body, &mut pos) == Some(0x801E);
+        }
     }
     assert!(snowball, "le projectile du plugin n'est pas apparu");
+    assert!(poof, "la boule de neige s'est brisée sans particules");
     assert!(
         landed,
         "le plugin n'a pas su que son projectile avait touché le sol"

@@ -1821,19 +1821,21 @@ impl Server {
                 }
                 Touched::Block => {}
             }
+            // Elle se brise en éclats (six particules, comme le jeu) : neige ou débris d'œuf
+            let burst = if kind.ends_with(":snowball") {
+                Some((bedrock::LEVEL_EVENT_PARTICLE_SNOWBALL_POOF, 0))
+            } else {
+                self.item_id("egg")
+                    .map(|id| (bedrock::LEVEL_EVENT_PARTICLE_ITEM_BREAK, (id as i32) << 16))
+            };
+            if let Some((event, data)) = burst {
+                let body = bedrock::level_event(event, at, data);
+                for _ in 0..6 {
+                    self.send_near(at, bedrock::ID_LEVEL_EVENT, &body);
+                }
+            }
             if kind.ends_with(":egg") {
                 // L'œuf se brise ; une fois sur huit il en sort un poussin (rarement quatre)
-                if !self
-                    .refused_extras
-                    .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT)
-                {
-                    let dim = self.world.generator().kind.dimension() as u8;
-                    self.send_near(
-                        at,
-                        bedrock::ID_SPAWN_PARTICLE_EFFECT,
-                        &bedrock::spawn_particle_effect(dim, at, "minecraft:egg_destroy_emitter"),
-                    );
-                }
                 if self.mob_rng.below(8) == 0 {
                     let chicks = if self.mob_rng.below(32) == 0 { 4 } else { 1 };
                     for _ in 0..chicks {
@@ -2068,6 +2070,11 @@ impl Server {
         }
         // (monté sur une créature ou dans un bateau : la perle l'en fait descendre)
         self.dismount(&addr);
+        self.send_near(
+            old,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_TELEPORT, old, 0),
+        );
         self.send_near(
             old,
             bedrock::ID_LEVEL_SOUND_EVENT,
