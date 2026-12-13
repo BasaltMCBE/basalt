@@ -11866,6 +11866,82 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Geste du bras (clic gauche, même dans le vide) : PlayerArmSwingEvent avec l'objet tenu,
+/// une fois par geste. Un paquet d'animation d'une autre forme ne compte pas.
+#[test]
+fn an_arm_swing_is_reported_to_plugins() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-geste-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "geste",
+        r#"
+local T = { n = 0, nom = "aucun" }
+function T:onPlayerArmSwing(event)
+  T.n = T.n + 1
+  local it = event:getItem()
+  T.nom = it and it.name or "vide"
+end
+server.registerEvents(T)
+server.command("t", "essais de geste", function(args, j)
+  if args[1] == "baton" then j:setItemInHand("minecraft:stick", 1)
+  elseif args[1] == "bilan" then j:sendMessage("bilan " .. T.n .. " " .. T.nom) T.n = 0 end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let bilan = |c: &mut Client| -> String {
+        command(c, "/t bilan");
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                let text = String::from_utf8_lossy(&body).to_string();
+                if id == 9 {
+                    if let Some(at) = text.find("bilan ") {
+                        return text[at + 6..]
+                            .chars()
+                            .take_while(|ch| {
+                                ch.is_ascii_alphanumeric() || *ch == ' ' || *ch == ':' || *ch == '_'
+                            })
+                            .collect::<String>()
+                            .trim()
+                            .to_string();
+                    }
+                }
+            }
+        }
+        panic!("pas de bilan");
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/t baton");
+    std::thread::sleep(Duration::from_millis(300));
+    // trois gestes du bras (forme du jeu 1.26.65), puis un paquet d'animation anormal
+    for _ in 0..3 {
+        steve.game(44, &[1, 5, 0, 0, 0, 0, 0, 0], Some(0xff));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    steve.game(44, &[1, 5, 0, 0, 0, 0, 7, 9, 9], Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(bilan(&mut steve), "3 minecraft:stick");
+
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Mort avec des objets à la souris et dans la grille de fabrication : ils tombent avec le
 /// reste. Avant, ils restaient dans la grille et revenaient au sac à la fermeture suivante :
 /// un joueur gardait ainsi ses objets malgré la mort. Un jeu en retard qui envoie encore des
