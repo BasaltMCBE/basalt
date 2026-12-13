@@ -8,7 +8,7 @@
 
 use super::armor::Armor;
 use super::consumable::Food;
-use super::item::{BaseItem, BlockItem, GenericItem, Item};
+use super::item::{BaseItem, BlockItem, DurableItem, GenericItem, Item};
 use super::tool::{Tool, ToolTier, ToolType};
 
 use std::collections::HashMap;
@@ -97,6 +97,24 @@ pub(crate) fn stack_rule(short: &str) -> u8 {
     } else {
         64
     }
+}
+
+/// Durabilité des objets qui s'usent sans être des outils ni des armures, celle de Bedrock
+/// (souvent un de plus que dans l'édition Java). Les outils et les armures ont la leur dans
+/// `tool.rs` et `armor.rs`.
+pub(crate) fn durability_rule(short: &str) -> Option<u32> {
+    Some(match short {
+        "bow" => 385,
+        "crossbow" => 464,
+        "fishing_rod" => 384,
+        "flint_and_steel" => 65,
+        "trident" => 251,
+        "shield" => 337,
+        "elytra" => 432,
+        "carrot_on_a_stick" => 26,
+        "warped_fungus_on_a_stick" => 101,
+        _ => return None,
+    })
 }
 
 /// Outil d'après son nom (« iron_pickaxe »), ou None.
@@ -246,6 +264,12 @@ impl VanillaItems {
         }
         if let Some(f) = Food::from_name(short, stack_size(short)) {
             return Box::new(f);
+        }
+        if let Some(durability) = durability_rule(short) {
+            return Box::new(DurableItem {
+                base: BaseItem::new(short, stack_size(short)),
+                durability,
+            });
         }
         Box::new(GenericItem {
             base: BaseItem::new(short, stack_size(short)),

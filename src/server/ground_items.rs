@@ -182,12 +182,35 @@ impl Server {
                 born: self.tick,
                 age: 0,
                 pickup_at: self.tick + delay,
+                owner: None,
             },
         );
         // (seul ce nouvel objet est montré : refaire le tour de tous les objets au sol pour
         // chaque joueur coûtait plus de 10 ms par bloc cassé à 500 joueurs)
         self.show_ground_item(id);
         true
+    }
+
+    /// Les objets au sol d'un monde, tels que les plugins les voient
+    /// (`monde:getDroppedItems`, objet rendu par `monde:dropItem`).
+    pub(super) fn ground_snaps(
+        &self,
+        ground: &HashMap<i64, GroundItem>,
+    ) -> Vec<crate::lua::GroundSnap> {
+        let d = self.data.as_ref();
+        ground
+            .iter()
+            .map(|(id, g)| crate::lua::GroundSnap {
+                id: *id,
+                name: d
+                    .and_then(|d| d.item_by_id(g.item))
+                    .map(|i| i.name.clone())
+                    .unwrap_or_default(),
+                count: g.count,
+                pos: g.body.pos,
+                owner: g.owner.clone(),
+            })
+            .collect()
     }
 
     /// Montre un objet au sol à ceux qui sont assez près (et ont son chunk).
@@ -485,6 +508,7 @@ impl Server {
                 }
             }
             let mut expired = Vec::new();
+            let lifetime = self.item_lifetime;
             for (id, g) in self.ground.iter_mut() {
                 if near.contains(&(
                     (g.body.pos.0.floor() as i32) >> 7,
@@ -492,7 +516,7 @@ impl Server {
                 )) {
                     g.age += 20;
                 }
-                if g.age > ITEM_LIFETIME {
+                if lifetime > 0 && g.age > lifetime {
                     expired.push(*id);
                 }
             }
@@ -698,6 +722,18 @@ impl Server {
                 grown.push((a, count));
             }
         }
+        // (un tas suivi par un plugin qui en rejoint un autre : le suivi passe au tas restant)
+        for (a, _) in &grown {
+            if self.ground.get(a).is_some_and(|g| g.owner.is_none()) {
+                let owner = gone
+                    .iter()
+                    .filter_map(|b| self.ground.get(b))
+                    .find_map(|g| g.owner.clone());
+                if let (Some(owner), Some(g)) = (owner, self.ground.get_mut(a)) {
+                    g.owner = Some(owner);
+                }
+            }
+        }
         for id in gone {
             self.remove_ground_item(id, None);
         }
@@ -823,6 +859,7 @@ impl Server {
                     born: self.tick,
                     age,
                     pickup_at: 0,
+                    owner: None,
                 },
             );
             loaded += 1;

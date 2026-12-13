@@ -1299,7 +1299,8 @@ impl Config {
             c.max_visible.min(500)
         };
         c.max_per_ip = c.max_per_ip.max(1);
-        c.view_distance = c.view_distance.clamp(2, 16);
+        // (32 : de quoi voir une grande carte de haut, au prix de plus de chunks à générer et envoyer)
+        c.view_distance = c.view_distance.clamp(2, 32);
         c.tick_distance = c.tick_distance.clamp(4, 12);
         if c.timeout_secs == 0 {
             c.timeout_secs = 10;

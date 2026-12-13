@@ -102,6 +102,10 @@ const ARG_STRING: u32 = 0x0010_0038;
 /// Une position : trois coordonnées, éventuellement relatives (`~ ~1 ~`)
 const ARG_POSITION: u32 = 0x0010_0040;
 const ARG_TEXT: u32 = 0x0010_0044;
+/// Un nombre à virgule qui peut être relatif (`~`, `~-10`) : l'angle de `/camera … rot`
+const ARG_VALUE: u32 = 0x0010_0004;
+/// Une position à virgule (`~ ~1.5 ~`) : celle de `/camera … pos` chez le serveur officiel
+const ARG_VEC3: u32 = 0x0010_0041;
 /// Un paramètre pris dans une liste : ce drapeau, plus le numéro de la liste.
 const ARG_ENUM: u32 = 0x0030_0000;
 
@@ -121,6 +125,10 @@ pub enum ArgKind {
     Item,
     /// Une position dans le monde (trois nombres)
     Position,
+    /// Trois nombres à virgule, éventuellement relatifs (`vec3`)
+    Vec3,
+    /// Un nombre à virgule éventuellement relatif (`value` : `~`, `~-10`, `45`)
+    Value,
     /// Un choix parmi quelques mots
     Choice(Vec<String>),
 }
@@ -137,7 +145,8 @@ pub type Overload = Vec<CommandArg>;
 
 /// Formes décrites par la ligne `usage` d'un plugin.yml. `<nom>` est obligatoire, `[nom]`
 /// facultatif ; un type peut suivre le nom (`<rayon:int>`) parmi `string` (par défaut), `int`,
-/// `float`, `player`, `text` (tout le reste de la ligne), `block`, `item`, ou une liste de
+/// `float`, `player`, `text` (tout le reste de la ligne), `block`, `item`, `pos` (position),
+/// `vec3` (position à virgule), `value` (nombre éventuellement relatif), ou une liste de
 /// choix (`<mode:on|off>`), ou un mot imposé (`<mode:set>`, entre guillemets s'il s'écrit
 /// comme un type : `<mode:"item">`). Plusieurs formes se séparent par « | » :
 /// `/set <bloc:block> | /set <motif:text>`.
@@ -228,6 +237,8 @@ fn command_args(usage: &str) -> Overload {
             "block" => ArgKind::Block,
             "item" => ArgKind::Item,
             "pos" | "position" => ArgKind::Position,
+            "vec3" => ArgKind::Vec3,
+            "value" => ArgKind::Value,
             // Les biomes du terrain vanilla, proposés pendant la frappe (`<biome:biomes>` ;
             // `<mode:biome>` reste le mot imposé « biome »)
             "biomes" => ArgKind::Choice(
@@ -451,6 +462,8 @@ pub fn available_commands(
                     ArgKind::String => (ARG_STRING, 0),
                     ArgKind::Text => (ARG_TEXT, 0),
                     ArgKind::Position => (ARG_POSITION, 0),
+                    ArgKind::Vec3 => (ARG_VEC3, 0),
+                    ArgKind::Value => (ARG_VALUE, 0),
                     ArgKind::Block => (ARG_ENUM | enums.list("Block", both(blocks)), 2),
                     ArgKind::Item => (ARG_ENUM | enums.list("Item", both(items)), 2),
                     ArgKind::Choice(words) => (ARG_ENUM | enums.choice(name, &arg.name, words), 0),

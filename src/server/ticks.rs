@@ -638,6 +638,7 @@ impl Server {
                 }
             }
             "gamerule" => self.gamerule_command(sender, args),
+            "camera" => self.camera_command(sender, args),
             "function" => self.function_command(sender, args),
             "difficulty" => {
                 // Sans argument : la difficulté actuelle

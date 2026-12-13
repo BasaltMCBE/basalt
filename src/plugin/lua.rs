@@ -724,6 +724,18 @@ pub struct MobSnap {
     pub name: String,
 }
 
+/// Un objet au sol, tel qu'un plugin le voit dans la liste d'un monde.
+#[derive(Debug, Clone, Default)]
+pub struct GroundSnap {
+    pub id: i64,
+    /// Nom de l'objet (« minecraft:diamond »)
+    pub name: String,
+    pub count: u8,
+    pub pos: (f32, f32, f32),
+    /// Plugin qui l'a lâché et son numéro de suivi (objet rendu par `monde:dropItem`)
+    pub owner: Option<(std::sync::Arc<str>, i64)>,
+}
+
 #[derive(Clone, Default)]
 pub struct Info {
     pub motd: String,
@@ -744,6 +756,8 @@ pub struct Info {
     pub blocks: Option<std::sync::Arc<crate::data::BlockNames>>,
     /// Créatures de chaque monde ouvert (photo du début du tick)
     pub mobs: std::sync::Arc<Vec<(String, Vec<MobSnap>)>>,
+    /// Objets au sol de chaque monde ouvert (photo du début du tick)
+    pub ground: std::sync::Arc<Vec<(String, Vec<GroundSnap>)>>,
     /// Blocs à données de chaque monde ouvert
     pub tiles: std::sync::Arc<Vec<(String, TileChunks)>>,
     /// Heure, météo et règles de chaque monde ouvert
@@ -1705,6 +1719,38 @@ unsafe extern "C" fn l_set_wrap(l: L) -> c_int {
     0
 }
 
+/// server._ground(monde) : les objets au sol d'un monde (vide : le principal), un par ligne,
+/// champs séparés par des tabulations — identifiant, numéro de suivi (0 si l'objet n'a pas été
+/// lâché par ce plugin), objet, nombre, x, y, z.
+unsafe extern "C" fn l_ground(l: L) -> c_int {
+    let c = ctx(l);
+    let world = arg_str(c, l, 1).unwrap_or_default();
+    let main = c.info.worlds.first().cloned().unwrap_or_default();
+    let wanted = if world.is_empty() { main } else { world };
+    let mut out = String::new();
+    if let Some((_, items)) = c
+        .info
+        .ground
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(&wanted))
+    {
+        for g in items {
+            use std::fmt::Write;
+            let ticket = match &g.owner {
+                Some((p, t)) if **p == *c.name => *t,
+                _ => 0,
+            };
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                g.id, ticket, g.name, g.count, g.pos.0, g.pos.1, g.pos.2
+            );
+        }
+    }
+    (c.api.pushlstring)(l, out.as_ptr() as *const c_char, out.len());
+    1
+}
+
 /// `server._pget(pseudo, donnée)` : lit une donnée d'un joueur en jeu.
 /// server._mobs(monde) : les créatures d'un monde (vide : le principal), une par ligne, champs
 /// séparés par des tabulations — identifiant, sorte, apparence, fiche de plugin (0 ou 1),
@@ -2579,7 +2625,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" | "scoretag" => {
+        | "transfer" | "stopsound" | "immobile" | "scoretag" | "time" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()
@@ -3281,7 +3327,7 @@ impl PluginManager {
             };
 
             (api.createtable)(state, 0, 24);
-            let funcs: [(&str, CFn); 56] = [
+            let funcs: [(&str, CFn); 57] = [
                 ("_tileinit\0", l_tileinit),
                 ("_inv\0", l_inv),
                 ("_invset\0", l_invset),
@@ -3305,6 +3351,7 @@ impl PluginManager {
                 ("_wrap\0", l_set_wrap),
                 ("_pget\0", l_pget),
                 ("_mobs\0", l_mobs),
+                ("_ground\0", l_ground),
                 ("_sqlopen\0", l_sql_open),
                 ("_mysqlopen\0", l_mysql_open),
                 ("_mongoopen\0", l_mongo_open),

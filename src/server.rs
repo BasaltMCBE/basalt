@@ -11,6 +11,7 @@ mod blocks;
 mod boats;
 mod books;
 mod bundles;
+mod camera;
 mod carts;
 mod chat;
 mod chests;
@@ -165,6 +166,7 @@ fn packet_label(id: u32) -> &'static str {
         44 => " (geste du bras)",
         47 => " (fermeture d'écran)",
         77 => " (commande)",
+        140 => " (réglage du monde)",
         123 => " (son)",
         144 => " (mouvement)",
         147 => " (inventaire)",
@@ -805,6 +807,9 @@ struct Client {
     ping_ms: Option<u32>,
     /// Ligne sous le pseudo, vue par les autres (`joueur:setScoreTag`) ; vide : aucune
     score_tag: String,
+    /// Heure du jour propre à ce joueur (`joueur:setTime`) : envoyée à la place de celle du
+    /// monde ; None : il voit l'heure du monde
+    time_override: Option<i32>,
     /// Propriétés de joueur posées par les plugins (`joueur:setProperty`) : (numéro, valeur)
     player_props: Vec<(u32, i32)>,
     /// Position au dernier tour des contacts (buissons de baies : il faut bouger pour s'y piquer)
@@ -911,6 +916,12 @@ struct Client {
     /// Anti-abus du chat : début de la fenêtre et messages envoyés dedans
     chat_window: Instant,
     chat_count: u32,
+    /// Modifications de livre : début de la fenêtre (tick) et modifications reçues dedans
+    book_window: u64,
+    book_count: u32,
+    /// Renommages (enclume, cartographie) : début de la fenêtre (tick) et renommages dedans
+    rename_window: u64,
+    rename_count: u32,
     /// Diagnostic : interactions déjà journalisées
     interactions_logged: u8,
     /// Diagnostic : interactions illisibles déjà journalisées
@@ -926,10 +937,9 @@ struct Client {
     /// Changement de dimension : le signal « apparu » part dès ce numéro de chunk envoyé (les
     /// neuf autour du joueur), sans attendre tout le terrain. 0 : pas de raccourci.
     spawn_quick: u64,
-    /// Arrivée par transfert dans la même dimension : faux passage par une autre dimension
-    /// en cours (le jeu y jette tous les chunks du serveur précédent). Tick limite, puis
-    /// place, lacet et tangage d'arrivée ; la suite part quand le jeu confirme ce passage.
-    transfer_wait: Option<(u64, (f32, f32, f32), f32, f32)>,
+    /// Le raccourci `spawn_quick` suit un changement de dimension : le jeu attend aussi
+    /// « changement terminé ». (Faux pour une arrivée par transfert dans la même dimension.)
+    spawn_dimension: bool,
     /// Ticks passés dans un portail (65535 : déjà franchi, tant qu'il n'en sort pas)
     in_portal: u16,
     /// Chunks confiés aux fils d'encodage : numéro du prochain, du prochain à envoyer, et
@@ -1032,6 +1042,8 @@ pub struct Server {
     /// Règle `doweathercycle` de ce monde : la météo change d'elle-même
     do_weather: bool,
     plugins: PluginHost,
+    /// Messages de chat qui attendent la réponse en retard des plugins : id → (pseudo, message, depuis)
+    late_chats: HashMap<u64, (String, String, Instant)>,
     /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
     tile_mirrors: HashMap<String, crate::lua::TileChunks>,
     /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
@@ -1069,6 +1081,9 @@ pub struct Server {
     mobs_dirty: bool,
     /// Objets posés au sol
     ground: HashMap<i64, GroundItem>,
+    /// Durée de vie d'un objet au sol, en ticks (`monde:setItemLifetime`) ; 0 : ils ne
+    /// disparaissent jamais d'eux-mêmes
+    item_lifetime: u64,
     /// Noms des blocs, partagés avec les plugins
     plugin_blocks: Option<Arc<crate::data::BlockNames>>,
     /// Le jeu refuse les objets au sol : le butin retourne directement dans l'inventaire
@@ -1116,6 +1131,8 @@ pub struct Server {
     /// Commande d'un joueur en cours, règle sendCommandFeedback coupée : seules ses erreurs
     /// lui sont répondues
     quiet_feedback: bool,
+    /// Commande d'un réglage des paramètres du jeu (SettingsCommand) : sans réponse
+    quiet_suppressed: bool,
     /// Groupes de permissions (`permissions.yml`), et ce que les plugins en voient
     groups: crate::permission::groups::Groups,
     groups_snap: Arc<Vec<crate::lua::GroupSnap>>,
@@ -1250,6 +1267,8 @@ pub struct Server {
     )>,
     /// Conteneurs dont le couvercle est ouvert
     lids: HashSet<(i32, i32, i32)>,
+    /// Couvercles tenus ouverts par un plugin (monde:setLidOpen)
+    held_lids: HashSet<(i32, i32, i32)>,
     /// Joueurs qui passent le pinceau sur un bloc suspect
     brushing: HashMap<SocketAddr, archaeology::Brushing>,
     /// Coffres-forts : les joueurs déjà servis (`vaults.txt`)
@@ -1299,12 +1318,16 @@ pub struct Server {
     player_list_refused: bool,
     /// Photo des créatures pour les plugins, et le tick où elle a été prise
     mob_snaps: std::cell::RefCell<(u64, Arc<Vec<(String, Vec<crate::lua::MobSnap>)>>)>,
+    /// Objets au sol de chaque monde, pour les plugins (même cache que les créatures)
+    ground_snaps: std::cell::RefCell<(u64, Arc<Vec<(String, Vec<crate::lua::GroundSnap>)>>)>,
     /// Dernière créature apparue par `summon_mob`
     last_summoned: Option<i64>,
     /// Créatures qu'un plugin vient de faire apparaître : (plugin, son numéro d'attente) →
     /// identifiant. `server.entities.spawn` rend la créature avant qu'elle n'existe ; ses
     /// ordres portent ce numéro (négatif), traduit ici.
     tickets: HashMap<(String, i64), i64>,
+    /// Préréglages et chemins de caméra (ceux du jeu, puis ceux des plugins)
+    cameras: camera::Cameras,
     /// Un skin de plugin a été montré ; et le jeu en a refusé un (ils ne sont plus employés)
     plugin_skins_shown: bool,
     plugin_skins_refused: bool,
@@ -1469,6 +1492,8 @@ struct GroundItem {
     age: u64,
     /// Ramassable à partir de ce tick
     pickup_at: u64,
+    /// Plugin qui l'a lâché (`monde:dropItem`) et son numéro de suivi chez ce plugin
+    owner: Option<(Arc<str>, i64)>,
 }
 
 /// Durée de vie d'un objet au sol : 5 minutes.
@@ -1778,6 +1803,7 @@ impl Server {
             time_frozen: None,
             do_weather: true,
             plugins,
+            late_chats: HashMap::new(),
             tile_mirrors: HashMap::new(),
             block_updates: std::collections::BTreeMap::new(),
             crafting_vanilla: HashMap::new(),
@@ -1799,6 +1825,7 @@ impl Server {
             spits: Vec::new(),
             mobs_dirty: false,
             ground: HashMap::new(),
+            item_lifetime: ITEM_LIFETIME,
             plugin_blocks: None,
             drops_refused: false,
             global_window: Instant::now(),
@@ -1824,6 +1851,7 @@ impl Server {
             cmd_output: None,
             fn_budget: None,
             quiet_feedback: false,
+            quiet_suppressed: false,
             groups: Default::default(),
             groups_snap: Default::default(),
             pvp_knock: None,
@@ -1873,6 +1901,7 @@ impl Server {
             crafters_dirty: false,
             rockets: Vec::new(),
             lids: HashSet::new(),
+            held_lids: HashSet::new(),
             brushing: HashMap::new(),
             vaults: HashMap::new(),
             vaults_dirty: false,
@@ -1922,8 +1951,10 @@ impl Server {
             animate_refused: false,
             player_list_refused: false,
             mob_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
+            ground_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
             last_summoned: None,
             tickets: HashMap::new(),
+            cameras: camera::Cameras::default(),
             plugin_skins_shown: false,
             plugin_skins_refused: false,
             releases: Vec::new(),
@@ -2177,6 +2208,10 @@ impl Server {
         }
         let mut events = Vec::new();
         let mut next_tick = Instant::now() + TICK;
+        // La mesure de charge part du premier tick : le chargement (données, mondes, plugins)
+        // compté dans la première fenêtre de cinq secondes donnait un faux « 4.0 ticks/s ».
+        self.perf.window = Instant::now();
+        self.perf.ticks = 0;
         while self.running && !stop.load(Ordering::Relaxed) {
             let read = {
                 let mut read = {
@@ -2293,6 +2328,7 @@ impl Server {
                 {
                     let _t = timings::scope("Tick — minuteries des plugins");
                     self.plugins.run_timers(self.tick);
+                    self.finish_late_events();
                 }
                 {
                     let _t = timings::scope("Tick — actions demandées par les plugins");

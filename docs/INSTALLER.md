@@ -344,7 +344,7 @@ convertis tout seuls au démarrage : les valeurs sont gardées, et les anciens f
 | `level-name` | monde principal : son dossier est `worlds/<level-name>`, avec les autres mondes (voir [MONDE.md](MONDE.md#où-et-comment-le-monde-est-enregistré)) | `world` |
 | `level-type` | terrain d'un **nouveau** monde : `vanilla`, `flat`, `void` (vide, avec une plateforme au point d'apparition) ou `plugin:<nom>` | `vanilla` |
 | `level-seed` | graine d'un **nouveau** monde : un nombre ou un texte (vide : au hasard) | vide |
-| `view-distance` | distance de vue, en chunks, de 2 à 16 (plus grand = plus de calcul) | `6` |
+| `view-distance` | distance de vue, en chunks, de 2 à 32 (plus grand = plus de calcul et de trafic ; le jeu prend la plus petite des deux : celle-ci et celle de ses réglages vidéo) | `6` |
 
 Les valeurs `on`/`off` peuvent aussi s'écrire `true`/`false`.
 

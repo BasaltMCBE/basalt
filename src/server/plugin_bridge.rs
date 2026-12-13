@@ -96,6 +96,7 @@ impl Server {
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
             mobs: self.all_mob_snaps(),
+            ground: self.all_ground_snaps(),
             tiles,
             games,
             tile_edits: HashMap::new(),
@@ -311,12 +312,24 @@ impl Server {
                         || kind == "shoot"
                         || kind == "tile"
                         || kind == "game"
-                        || kind == "schedule" =>
+                        || kind == "schedule"
+                        || kind == "drop-item"
+                        || kind == "ground-remove"
+                        || kind == "lid"
+                        || kind == "item-life" =>
                 {
                     go(self)
                 }
                 Action::Modify(_, kind, n, _, _) if kind == "inv" => {
                     self.enter_player(n);
+                    true
+                }
+                // Un formulaire part vers le joueur, dans le monde où il est (sinon il n'est
+                // trouvé que s'il se trouve dans le monde où le serveur est entré en dernier)
+                Action::Modify(_, kind, _, _, sheet) if kind == "form" => {
+                    if let Some((player, _)) = sheet.split_once('\t') {
+                        self.enter_player(player);
+                    }
                     true
                 }
                 // Une créature est là où elle est : l'ordre la suit dans son monde
@@ -510,6 +523,11 @@ impl Server {
                         warn!("[{}] server.playerProperties.define : « {} » refusée (nom « monplugin:nom », bornes, ou plus de place : 32 au plus)", plugin, name);
                     }
                 }
+                Action::Modify(plugin, kind, name, _, value)
+                    if matches!(kind.as_str(), "camera" | "camera-preset" | "camera-spline") =>
+                {
+                    self.plugin_camera_action(&plugin, &kind, &name, &value)
+                }
                 Action::Modify(plugin, kind, id, op, value) if kind == "map" => {
                     self.plugin_map_action(&plugin, &id, &op, &value)
                 }
@@ -530,6 +548,67 @@ impl Server {
                         }
                     }
                     crate::block::custom::set_behaviour(&name, b);
+                }
+                // monde:setLidOpen : couvercle tenu ouvert (ou refermé)
+                Action::Modify(_, kind, at, _, open) if kind == "lid" => {
+                    let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    if let &[x, y, z] = &v[..] {
+                        self.hold_lid((x, y, z), open == "1");
+                    }
+                }
+                // monde:setItemLifetime : durée de vie des objets au sol (0 : jamais)
+                Action::Modify(_, kind, _, _, ticks) if kind == "item-life" => {
+                    self.item_lifetime = ticks.parse::<u64>().unwrap_or(ITEM_LIFETIME);
+                }
+                // monde:dropItem : un objet tombe au sol
+                Action::Modify(plugin, kind, at, delay, value) if kind == "drop-item" => {
+                    let v: Vec<f32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+                    let (count, sheet) = value.split_once('\t').unwrap_or(("0", ""));
+                    let count = count.parse::<u8>().unwrap_or(0).min(64);
+                    // « délai numéro » : le numéro de suivi de l'objet rendu au plugin
+                    let (delay, ticket) = delay.split_once(' ').unwrap_or((&delay, "0"));
+                    let ticket = ticket.parse::<i64>().unwrap_or(0);
+                    let delay = delay.parse::<u64>().unwrap_or(10).min(20 * 60);
+                    match (&v[..], self.plugin_stack(sheet, count)) {
+                        (&[x, y, z, vx, vy, vz], Some(stack))
+                            if v.iter().all(|n| n.is_finite()) =>
+                        {
+                            let clamp = |n: f32| n.clamp(-4.0, 4.0);
+                            let id = self.next_id;
+                            let dropped = self.drop_stack(
+                                (x, y, z),
+                                (clamp(vx), clamp(vy), clamp(vz)),
+                                stack,
+                                delay,
+                            );
+                            if dropped && ticket > 0 {
+                                if let Some(g) = self.ground.get_mut(&id) {
+                                    g.owner = Some((Arc::from(plugin.as_str()), ticket));
+                                }
+                            }
+                        }
+                        _ => warn!(
+                            "[{}] monde:dropItem : objet inconnu « {} »",
+                            plugin,
+                            crate::log::clean(sheet.split('\t').next().unwrap_or(""), 64)
+                        ),
+                    }
+                }
+                // Retire un objet au sol : « #identifiant » (monde:getDroppedItems) ou le numéro
+                // de suivi d'un objet lâché par ce plugin
+                Action::Modify(plugin, kind, which, _, _) if kind == "ground-remove" => {
+                    let id = match which.strip_prefix('#') {
+                        Some(n) => n.parse::<i64>().ok(),
+                        None => which.parse::<i64>().ok().and_then(|t| {
+                            self.ground.iter().find_map(|(id, g)| match &g.owner {
+                                Some((p, n)) if **p == *plugin && *n == t => Some(*id),
+                                _ => None,
+                            })
+                        }),
+                    };
+                    if let Some(id) = id {
+                        self.remove_ground_item(id, None);
+                    }
                 }
                 Action::Modify(plugin, kind, at, _, ticks) if kind == "schedule" => {
                     let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
@@ -1151,6 +1230,56 @@ impl Server {
         let out = self.plugins.fire(event, &state);
         self.apply_actions();
         out
+    }
+
+    /// Comme `fire`, mais une réponse en retard des plugins arrive plus tard au lieu d'être
+    /// perdue (voir `PluginHost::fire_or_later`) ; le serveur la reprend dans `finish_late_events`.
+    pub(super) fn fire_or_later(
+        &mut self,
+        event: &str,
+        fields: Vec<(&str, Json)>,
+    ) -> crate::plugin::host::Fired {
+        if !self.plugins.listens(event) {
+            return crate::plugin::host::Fired::Unheard;
+        }
+        let _t = timings::scope_with(|| format!("Plugins — {}", event));
+        let info = self.info();
+        self.plugins.set_info(&info, self.tick);
+        let state = Json::Obj(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        );
+        let out = self.plugins.fire_or_later(event, &state);
+        self.apply_actions();
+        out
+    }
+
+    /// Événements finis en retard par les plugins (chaque tick) : un message de chat part
+    /// seulement maintenant, avec la mise en forme ou l'annulation qu'ils ont choisie. Au bout
+    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel.
+    pub(super) fn finish_late_events(&mut self) {
+        for (id, out) in self.plugins.take_later() {
+            if let Some((name, message, _)) = self.late_chats.remove(&id) {
+                self.finish_chat(&name, &message, out);
+            }
+        }
+        let stale: Vec<u64> = self
+            .late_chats
+            .iter()
+            .filter(|(_, (_, _, since))| since.elapsed() > Duration::from_secs(10))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stale {
+            if let Some((name, message, _)) = self.late_chats.remove(&id) {
+                warn!(
+                    "Les plugins n'ont pas répondu au message de chat de {} : envoyé sans eux",
+                    name
+                );
+                self.finish_chat(&name, &message, None);
+            }
+        }
     }
 
     /// Objet tel que les écouteurs le voient : { name, count }.

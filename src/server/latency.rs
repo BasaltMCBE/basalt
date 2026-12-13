@@ -32,6 +32,24 @@ impl Client {
     }
 }
 
+/// La réponse du jeu porte-t-elle le numéro de cette sonde ? Le jeu ne renvoie pas toujours
+/// l'horodatage tel quel : selon la version et l'appareil, il le multiplie ou le divise par
+/// une puissance de dix (×1 000 000 relevé en jeu avec Bedrock 1.26.70, ×1000 ou ÷1000
+/// ailleurs). On accepte donc le numéro envoyé à un facteur 10^k près (k ≤ 9).
+fn answers_probe(sent: i64, stamp: i64) -> bool {
+    if sent == 0 {
+        return stamp == 0;
+    }
+    let mut factor: i64 = 1;
+    for _ in 0..=9 {
+        if stamp == sent.wrapping_mul(factor) || (sent % factor == 0 && stamp == sent / factor) {
+            return true;
+        }
+        factor *= 10;
+    }
+    false
+}
+
 impl Server {
     /// Envoie une sonde aux joueurs dont c'est le tour.
     pub(super) fn latency_tick(&mut self) {
@@ -51,8 +69,8 @@ impl Server {
                 continue;
             };
             c.ping_seq += 1;
-            // (des multiples de 1000 : certains jeux renvoient l'horodatage multiplié ou divisé
-            // par 1000, la réponse se reconnaît quand même)
+            // (des multiples de 1000 : les jeux renvoient l'horodatage multiplié ou divisé par
+            // une puissance de dix, voir answers_probe)
             let stamp = c.ping_seq * 1000;
             c.ping_next = tick + PROBE_EVERY;
             let mut body = Vec::with_capacity(9);
@@ -79,10 +97,7 @@ impl Server {
         let Some((sent, at)) = c.ping_probe else {
             return;
         };
-        let ours = stamp == sent
-            || stamp == sent.wrapping_mul(1000)
-            || (sent % 1000 == 0 && stamp == sent / 1000);
-        if !ours {
+        if !answers_probe(sent, stamp) {
             return;
         }
         c.ping_probe = None;
@@ -92,5 +107,21 @@ impl Server {
             Some(old) => (old + sample).div_ceil(2),
             None => sample,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::answers_probe;
+
+    #[test]
+    fn the_game_may_scale_the_timestamp() {
+        // Relevé en jeu (Bedrock 1.26.70) : sonde 1000, réponse 00ca9a3b00000000 = 10^9
+        assert!(answers_probe(1000, 1_000_000_000));
+        assert!(answers_probe(5000, 5000));
+        assert!(answers_probe(5000, 5_000_000));
+        assert!(answers_probe(5000, 5));
+        assert!(!answers_probe(5000, 6000));
+        assert!(!answers_probe(5000, 6_000_000_000));
     }
 }

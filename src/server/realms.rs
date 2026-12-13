@@ -84,6 +84,7 @@ pub(super) struct Realm {
     boats: HashMap<i64, boats::Boat>,
     boats_dirty: bool,
     lids: HashSet<(i32, i32, i32)>,
+    held_lids: HashSet<(i32, i32, i32)>,
     hooks: HashMap<SocketAddr, fishing::Hook>,
     pairs: HashMap<(i32, i32, i32), (i32, i32)>,
     frost: HashMap<(i32, i32, i32), u64>,
@@ -132,6 +133,7 @@ impl Realm {
             boats: HashMap::new(),
             boats_dirty: false,
             lids: HashSet::new(),
+            held_lids: HashSet::new(),
             hooks: HashMap::new(),
             pairs: HashMap::new(),
             frost: HashMap::new(),
@@ -192,6 +194,7 @@ impl Server {
             boats,
             boats_dirty,
             lids,
+            held_lids,
             hooks,
             pairs,
             frost,
@@ -430,6 +433,26 @@ impl Server {
             *cache = (self.tick, Arc::new(all));
         }
         cache.1.clone()
+    }
+
+    /// Les objets au sol de chaque monde ouvert, pour les plugins. Refaite au plus une fois par
+    /// tick, comme les créatures.
+    pub(super) fn all_ground_snaps(&self) -> Arc<Vec<(String, Vec<crate::lua::GroundSnap>)>> {
+        if let Ok(cache) = self.ground_snaps.try_borrow() {
+            if cache.0 == self.tick && !cache.1.is_empty() {
+                return cache.1.clone();
+            }
+        }
+        let mut all = vec![(self.realm.clone(), self.ground_snaps(&self.ground))];
+        all.extend(
+            self.realms
+                .iter()
+                .filter(|(n, _)| **n != self.realm)
+                .map(|(n, r)| (n.clone(), self.ground_snaps(&r.ground))),
+        );
+        let all = Arc::new(all);
+        *self.ground_snaps.borrow_mut() = (self.tick, all.clone());
+        all
     }
 
     pub(super) fn other_views(&self) -> Vec<(String, crate::world::WorldView)> {
@@ -816,6 +839,7 @@ impl Server {
             // refermé dès que les neuf chunks autour du joueur sont partis, pas à la fin)
             c.spawn_pending = true;
             c.spawn_quick = c.chunk_next + 9;
+            c.spawn_dimension = true;
         }
         self.clients.insert(*addr, c);
         if dimension != old_dimension {

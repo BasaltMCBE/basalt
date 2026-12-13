@@ -395,6 +395,8 @@ local function creator(kind, keys, usage)
         lines[#lines + 1] = "stages\t" .. value
       elseif key == "_drops" then
         lines[#lines + 1] = "drops\t" .. value
+      elseif key == "_box" then
+        lines[#lines + 1] = "box\t" .. value
       else
         lines[#lines + 1] = key .. "\t" .. tostring(value):gsub("[\t\r\n]", " ")
       end
@@ -409,9 +411,9 @@ local NEW_BLOCK_KEYS = {
   name = "string", texture = "string", textureTop = "string", textureBottom = "string", textureFront = "string", rotation = "string", stages = "table",
   hardness = "number", light = "number", friction = "number",
   transparent = "boolean", translucent = "boolean", solid = "boolean", geometry = "string", culling = "string", tool = "string", tier = "string", xp = "number", xpMax = "number",
-  width = "number", height = "number",
+  width = "number", height = "number", box = "table",
   category = "string", group = "string", creative = "boolean", drops = "table", falls = "boolean", needsFloor = "boolean", breakable = "boolean",
-  _stages = "string",
+  _stages = "string", _box = "string",
 }
 local create_block = creator("new-block", NEW_BLOCK_KEYS, "server.blocks.create(\"monserveur:minerai\", { name = \"Minerai\", texture = \"minerai\" })")
 function server.blocks.create(name, values)
@@ -429,6 +431,19 @@ function server.blocks.create(name, values)
     end
     rest.stages = nil
     rest._stages = table.concat(stages, ",")
+  end
+  -- Boîte libre : { x1, y1, z1, x2, y2, z2 }, deux coins opposés, en blocs (0 à 1)
+  local box = rest.box
+  if type(box) == "table" then
+    local parts = {}
+    for i = 1, 6 do
+      if type(box[i]) ~= "number" or box[i] ~= box[i] then
+        error("box attend six nombres de 0 à 1, deux coins opposés : { x1, y1, z1, x2, y2, z2 }", 2)
+      end
+      parts[i] = string.format("%.4f", box[i])
+    end
+    rest.box = nil
+    rest._box = table.concat(parts, " ")
   end
   create_block(name, rest)
   if next(behaviour) then server.blocks.modify(name, behaviour) end
@@ -746,6 +761,12 @@ function Player:sendActionBar(text) pdo(self.name, "actionbar", (tostring(text):
 -- Astuce au-dessus de la barre d'objets (TextPacket « tip ») : joueur:sendTip("+5 pièces").
 -- Elle ne remplace ni le titre ni la barre d'action ; un pack de ressources peut la redessiner
 -- (binding #tip_text du HUD).
+-- Heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ;
+-- joueur:setTime(nil) lui rend l'heure du monde. Les autres joueurs n'en voient rien.
+function Player:setTime(ticks)
+  local t = tonumber(ticks)
+  pdo(self.name, "time", t and tostring(math.floor(math.max(0, t))) or "")
+end
 function Player:sendTip(text) pdo(self.name, "tip", (tostring(text):gsub("[\t\r\n]", " "))) end
 -- Efface le titre affiché
 function Player:clearTitle() pdo(self.name, "cleartitle", "") end
@@ -2054,6 +2075,7 @@ local EVENTS = {
   PlayerItemConsumeEvent = { cancellable = true, fields = { { "player", "player" }, { "item", "item" } } },
   PlayerItemHoldEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
   PlayerItemReleaseEvent = { fields = { { "player", "player" }, { "item", "item" }, { "ticks", "number" } } },
+  PlayerArmSwingEvent = { fields = { { "player", "player" }, { "item", "item" }, { "action", "string" } } },
   PlayerExhaustEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number" } } },
   PlayerExperienceChangeEvent = { cancellable = true, fields = { { "player", "player" }, { "amount", "number", true } } },
   PlayerBedEnterEvent = { cancellable = true, fields = { { "player", "player" }, { "bed", "block" } } },
@@ -2271,6 +2293,60 @@ end
 -- créature de plugin). C'est la photo du début du tick.
 local raw_mobs = server._mobs
 server._mobs = nil
+-- Objets au sol (monde:dropItem, monde:getDroppedItems) : photo du début du tick
+local Dropped = { raw = server._ground, ticket = 0 }
+server._ground = nil
+Dropped.__index = Dropped
+-- Lignes « id, numéro de suivi, objet, nombre, x, y, z » d'un monde
+function Dropped.list(world)
+  local list = {}
+  for line in Dropped.raw(world or ""):gmatch("[^\n]+") do
+    local id, ticket, name, count, x, y, z = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
+    if id then
+      list[#list + 1] = { id = math.tointeger(tonumber(id)), ticket = math.tointeger(tonumber(ticket)) or 0, name = name,
+        count = math.tointeger(tonumber(count)) or 0, x = tonumber(x), y = tonumber(y), z = tonumber(z) }
+    end
+  end
+  return list
+end
+function Dropped.new(world, t)
+  return setmetatable({ world = world, ticket = t.ticket, id = t.id, name = t.name, count = t.count,
+    x = t.x, y = t.y, z = t.z, born = t.born }, Dropped)
+end
+-- Ce que la photo dit de cet objet (nil : plus au sol). Lâché pendant ce tick, il n'est dans la
+-- photo qu'au suivant : jusque-là, sa position de départ.
+function Dropped:_snap()
+  for _, t in ipairs(Dropped.list(self.world)) do
+    if (self.ticket and self.ticket > 0 and t.ticket == self.ticket) or (self.id and t.id == self.id) then
+      self.id, self.seen = t.id, true
+      return t
+    end
+  end
+  if not self.seen and self.born and server.millis() - self.born < 250 then
+    return { x = self.x, y = self.y, z = self.z, name = self.name, count = self.count }
+  end
+  return nil
+end
+function Dropped:getPosition()
+  local t = self:_snap()
+  if t then return t.x, t.y, t.z end
+  return nil
+end
+function Dropped:isValid() return self:_snap() ~= nil end
+function Dropped:getItemName() local t = self:_snap() return t and t.name or self.name end
+function Dropped:getCount() local t = self:_snap() return t and t.count or 0 end
+function Dropped:getWorldName() return (self.world and self.world ~= "") and self.world or server.worlds.default() end
+function Dropped:remove()
+  use_world(self.world or "")
+  local which = (self.ticket and self.ticket > 0) and tostring(self.ticket) or (self.id and ("#" .. self.id))
+  if which then modify("ground-remove", which, "", "") end
+end
+-- Tous les objets au sol de ce monde (photo du début du tick)
+function World:getDroppedItems()
+  local out = {}
+  for _, t in ipairs(Dropped.list(self.name)) do out[#out + 1] = Dropped.new(self.name, t) end
+  return out
+end
 list_entities = function(world, kind)
   if kind ~= nil and type(kind) ~= "string" then error("monde:getEntities(sorte)", 3) end
   local list = {}
@@ -2384,6 +2460,28 @@ function Creature:setStatic(fixed)
   modify("mob-act", string.format("%d", self.id), "static", fixed == false and "0" or "1")
 end
 function Creature:isStatic() return self.static == true end
+-- Créature immobile montée : jusqu'où le cavalier tourne la tête, en degrés de chaque côté
+-- (90 par défaut, 180 : regard libre tout autour)
+function Creature:setRiderLook(degres)
+  degres = tonumber(degres) or 90
+  modify("mob-act", string.format("%d", self.id), "rider-look", tostring(math.max(1, math.min(180, degres))))
+end
+-- Équipement visible d'une créature : creature:setEquipment("hand", "minecraft:iron_sword") ;
+-- cases "hand", "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
+-- Une fois posé, il remplace ce que l'espèce tient d'habitude. Il se voit seulement (ni dégâts
+-- ni protection en plus) : les chiffres restent ceux de la créature.
+function Creature:setEquipment(slot, item)
+  if not ({ hand = true, head = true, chest = true, legs = true, feet = true })[slot] then error('creature:setEquipment("hand"|"head"|"chest"|"legs"|"feet", objet)', 2) end
+  local name = ""
+  if type(item) == "table" and item.name then
+    name = (item.count or 1) > 0 and item.name ~= "minecraft:air" and item.name or ""
+  elseif type(item) == "string" then
+    name = item
+  elseif item ~= nil then
+    error("creature:setEquipment(case, objet) : un objet, un nom ou nil", 2)
+  end
+  modify("mob-act", string.format("%d", self.id), "equip", slot .. "\t" .. (tostring(name):gsub("[%c]", "")))
+end
 -- Créature invisible : creature:setInvisible(true). Avec setStatic(true) et setRider(joueur),
 -- elle fait un siège (le joueur s'assoit, rien ne se voit sous lui).
 function Creature:setInvisible(hidden)
@@ -2461,7 +2559,12 @@ for name, spec in pairs(EVENTS) do
       if kind == "drops" or kind == "item" then
         -- copie : la modifier ne change rien tant qu'elle n'est pas rendue par set…
         local copy = {}
-        if kind == "item" then return { name = v.name, count = v.count } end
+        if kind == "item" then
+          -- (avec son nom propre et sa description, comme le dit la doc « Reconnaître un objet nommé »)
+          local lore = {}
+          for i, l in ipairs(type(v.lore) == "table" and v.lore or {}) do lore[i] = l end
+          return { name = v.name, count = v.count, customName = v.customName or "", lore = lore }
+        end
         for i, d in ipairs(v) do copy[i] = { name = d.name, count = d.count } end
         return copy
       end

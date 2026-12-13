@@ -371,6 +371,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerItemUseEvent` | oui (l'objet ne fait rien) | `getPlayer()`, `getItem()` | — |
 | `PlayerItemHoldEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (ticks depuis le début de l'appui) : à chaque tick tant qu'un objet créé avec `hold = true` est gardé enfoncé | — |
 | `PlayerItemReleaseEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (durée de l'appui) : le clic est relâché, ou l'objet a quitté la main | — |
+| `PlayerArmSwingEvent` | non | `getPlayer()`, `getItem()` (l'objet tenu, `nil` main vide), `getAction()` (la raison du geste donnée par le jeu : `""` ou `"attack"` pour un coup ou un clic dans le vide ; un autre mot quand le geste accompagne une autre action, par exemple `"interact"` en ouvrant un coffre ou une porte, `"build"` en posant un bloc, `"dropitem"` en jetant un objet) : le joueur balance le bras (clic gauche ou appui sur l'écran tactile : frapper, miner, ou cliquer dans le vide). Le jeu répète le geste tant que le clic reste enfoncé (environ toutes les 5 ticks) : de quoi tirer au clic gauche | — |
 | `PlayerItemConsumeEvent` | oui (l'aliment n'est pas mangé) | `getPlayer()`, `getItem()` | — |
 | `PlayerExhaustEvent` | oui (le point de faim n'est pas perdu) | `getPlayer()`, `getAmount()` (fatigue qui va coûter un point) | — |
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |
@@ -548,6 +549,7 @@ De quoi faire des cosmétiques : traînées, effets, annonces à l'écran, pièc
 | | `joueur:sendActionBar(texte)` | au-dessus de la barre d'objets |
 | | `joueur:sendTip(texte)` | astuce brève au-dessus de la barre d'objets ; ne remplace ni le titre ni la barre d'action, et un pack de ressources peut la redessiner (binding `#tip_text` du HUD) |
 | | `joueur:clearTitle()` | efface le titre affiché |
+| Heure | `joueur:setTime(ticks)` | heure du jour vue par ce joueur seul (0 à 24000 : 1000 matin, 6000 midi, 13000 soir, 18000 minuit) ; ni le cycle du monde, ni `/time`, ni `monde:setTime` ne la remplacent chez lui ; `joueur:setTime(nil)` lui rend l'heure du monde |
 | Armure | `joueur:getArmor()` | table `{ helmet, chestplate, leggings, boots }` de noms d'objets (texte vide : rien) |
 | | `joueur:setArmor(case, objet, options)` | pose une pièce (mêmes options que `give`) ; sans objet, la case se vide |
 | Identité | `joueur:getXuid()` | identifiant Xbox, qui ne change pas avec le pseudo ; vide si le compte n'est pas vérifié |
@@ -606,8 +608,8 @@ joueur:give("minecraft:diamond_sword", 1, { name = "§bLame", enchants = { sharp
 
 **Pièces de skin.** Une pièce est une petite forme (export Blockbench « Bedrock Entity ») et son
 image. Chaque os s'accroche à un os du personnage par son champ `parent` : `head`, `body`,
-`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (retourné d'un demi-tour ; il se
-soulève quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
+`leftArm`, `rightArm`, `leftLeg`, `rightLeg`, ou `cape` (l'os de la cape du jeu, sans rotation ; il se
+soulève vers l'arrière quand le joueur court ou vole, pratique pour des ailes). Un os nommé comme un os du personnage et sans
 cube (le squelette que Blockbench exporte avec la pièce) sert seulement de repère. L'image de
 la pièce doit avoir la taille annoncée par sa forme (256 × 256 au plus).
 
@@ -643,7 +645,7 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 | `PlayerDismountEvent` | `onPlayerDismount` | `getPlayer()`, `getEntity()` (`nil` pour un bateau) : le joueur descend, quelle qu'en soit la raison (bouton du jeu, accroupi, mort, ordre d'un plugin) |
 | `PlayerToggleSneakEvent` | `onPlayerToggleSneak` | `getPlayer()`, `isSneaking()` : le joueur s'accroupit ou se relève |
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
-| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
+| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`). Si le fil des plugins est occupé, le message attend leur réponse (10 s au plus) au lieu de partir sans leur mise en forme ni leur annulation |
 
 | `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas. Part aussi à l'arrivée d'une perle de l'Ender et au saut d'un fruit de chorus (annulé : le joueur ne bouge pas) |
 
@@ -820,9 +822,11 @@ appelé pour tous les joueurs en mouvement.
 | `creature:follow(joueur)` | familier : la créature suit ce joueur et réapparaît près de lui s'il la distance ; `creature:follow(nil)` la libère. Enregistré avec la créature |
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
 | `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
+| `creature:setRiderLook(degrés)` | sur une créature immobile montée (siège) : jusqu'où le cavalier tourne la tête, en degrés de chaque côté. 90 par défaut (un quart de tour) ; 180 : il regarde tout autour (siège de navette, de manège, d'observatoire). Pas enregistré avec la créature |
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
 | `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
+| `creature:setEquipment(case, objet)` | ce que la créature porte, vu par les joueurs : `"hand"` (main), `"head"`, `"chest"`, `"legs"`, `"feet"` ; un objet (`server.item(...)`) ou un nom (`"minecraft:iron_helmet"`) ; `nil` vide la case. Une fois posé, il remplace ce que l'espèce tient d'habitude (hache du vindicateur…). Purement visuel : ni dégâts ni protection en plus. Pas enregistré avec la créature. Une créature au modèle personnalisé ne dessine l'armure que si son modèle la prévoit |
 | `creature:setViewDistance(blocs)` | les joueurs la voient jusqu'à cette distance (de 0 à 512 blocs ; 0 : la distance ordinaire, 80 blocs) : un boss, un repère, une icône à voir de loin. Seulement dans les chunks que le joueur a reçus (sa distance de vue). Une telle créature reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature ; `getViewDistance()` |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
@@ -1488,6 +1492,81 @@ server.registerEvents(Monde)
 - `monde:scheduleBlockUpdate(x, y, z, ticks)` programme un `BlockUpdateEvent` (cause
   `"scheduled"`) sur ce bloc dans `ticks` ticks.
 
+### Objets au sol
+
+`monde:dropItem(objet, x, y, z, options)` fait tomber un objet à cette position, comme un objet
+jeté : il tombe, se pose, et un joueur le ramasse en passant dessus (`EntityItemPickupEvent`,
+annulable). L'objet garde son nom propre, sa description et ses enchantements.
+
+```lua
+local w = server.getWorld()
+w:dropItem(server.item("minecraft:diamond", 3), 10.5, 70, -4.5)
+-- ramassable au bout de 2 s, lancé vers le haut
+w:dropItem("minecraft:apple", 0.5, 65, 0.5, { delay = 40, motion = { 0, 0.3, 0 } })
+```
+
+| Option | Défaut | |
+|---|---|---|
+| `delay` | 10 | ticks avant de pouvoir être ramassé (20 min au plus) |
+| `motion` | `{ 0, 0, 0 }` | vitesse de départ `{ x, y, z }` en blocs par tick |
+
+`dropItem` rend l'objet au sol, à suivre (une lueur qui l'accompagne, un butin à effacer) :
+
+```lua
+local objet = w:dropItem("minecraft:emerald", 0.5, 70, 0.5, { motion = { 0.2, 0.3, 0 } })
+server.getScheduler():scheduleRepeatingTask(function()
+  local x, y, z = objet:getPosition()        -- nil : ramassé, fusionné, disparu
+  if x then w:spawnParticle("minecraft:villager_happy", x, y + 0.5, z) end
+end, 5)
+```
+
+| Méthode | |
+|---|---|
+| `objet:getPosition()` | `x, y, z` où il est (photo du début du tick), ou `nil` s'il n'est plus au sol |
+| `objet:isValid()` | encore au sol ? |
+| `objet:getItemName()`, `objet:getCount()` | l'objet et le nombre du tas |
+| `objet:getWorldName()` | son monde |
+| `objet:remove()` | le retire (sans que personne le ramasse) |
+
+Juste après `dropItem`, la position est celle de départ ; la vraie arrive au tick suivant. Quand
+deux tas pareils fusionnent, le suivi passe au tas qui reste. Après un redémarrage du serveur,
+les objets gardés dans le monde ne sont plus suivis.
+
+`monde:getDroppedItems()` liste tous les objets au sol du monde (les mêmes objets, aussi ceux
+des joueurs et des créatures), par exemple pour tout effacer entre deux parties :
+
+```lua
+for _, objet in ipairs(w:getDroppedItems()) do objet:remove() end
+```
+
+### Durée de vie des objets au sol
+
+Comme dans le jeu, un objet au sol disparaît au bout de 5 minutes (6000 ticks), comptées seulement
+quand un joueur est assez près. `monde:setItemLifetime(ticks)` change cette durée pour ce monde,
+objets déjà au sol compris : `0` (ou `false`) et ils ne disparaissent plus d'eux-mêmes, `nil` pour
+revenir aux 5 minutes. Ils partent encore quand on les ramasse, quand un plugin les retire
+(`objet:remove()`), ou quand le monde dépasse 2000 objets au sol (les plus anciens d'abord).
+Pratique pour un mini-jeu où le butin des morts doit rester tant que dure la partie.
+
+```lua
+local w = server.getWorld()
+w:setItemLifetime(0)        -- le butin reste au sol
+w:setItemLifetime(20 * 60)  -- une minute
+w:setItemLifetime(nil)      -- 5 minutes, comme dans le jeu
+```
+
+### Couvercles
+
+`monde:setLidOpen(x, y, z, ouvert)` ouvre le couvercle d'un coffre (ou coffre piégé, boîte de
+Shulker, tonneau) sans que personne ne regarde dedans, avec son bruit. Il reste ouvert, aussi pour
+les joueurs qui arrivent ensuite, jusqu'à `monde:setLidOpen(x, y, z, false)` ou jusqu'à ce que le
+bloc change. Pratique pour montrer qu'un coffre a déjà été fouillé.
+
+```lua
+server.getWorld():setLidOpen(10, 64, -4)          -- ouvert
+server.getWorld():setLidOpen(10, 64, -4, false)   -- refermé
+```
+
 ## Recettes
 
 Comme le `CraftingManager` de PocketMine, `server.getCraftingManager()` ajoute et retire des
@@ -1643,6 +1722,42 @@ joueur:getInventory():addItem(server.maps.item("monplugin:damier"))  -- ou la do
   avant que les joueurs ne le voient. Le cadre, lui, garde sa carte.
 - Une image plus grande se coupe en cartes de 128 × 128, posées dans des cadres côte à côte.
 - 4 096 images au plus.
+
+## Caméra
+
+La caméra d'un joueur se pilote comme avec la commande `/camera` du jeu : préréglages
+(`minecraft:free`, `minecraft:first_person`, `minecraft:third_person`,
+`minecraft:third_person_front`, `minecraft:follow_orbit`, `minecraft:fixed_boom`), fondus,
+champ de vision, caméra accrochée à une entité ou tournée vers elle, chemins.
+
+```lua
+-- Vue d'en haut, atteinte en 2 secondes, puis retour à la normale avec /camera … clear
+j:setCamera("minecraft:free", { pos = {x, y + 20, z}, rot = {90, 0}, ease = {2, "in_out_sine"} })
+j:setCamera("minecraft:free", { pos = {0, 80, 0}, facing = creature })  -- regarde une créature
+j:fadeCamera({ fadeIn = 0.5, hold = 1, fadeOut = 0.5, color = {0, 0, 0} })
+j:clearCamera()
+-- Ou n'importe quelle ligne de /camera, sans les joueurs visés (les ~ partent du joueur)
+j:camera("set minecraft:third_person view_offset 1 0.5 entity_offset 0 0.5 0")
+```
+
+| | | |
+|---|---|---|
+| Préréglage | `joueur:setCamera(préréglage, options)` | options : `pos = {x, y, z}`, `rot = {tangage, lacet}` ou `facing = {x, y, z}` / une créature / un joueur, `ease = {durée, "adoucissement"}`, `viewOffset = {x, y}`, `entityOffset = {x, y, z}`, `default = true` |
+| | `joueur:clearCamera()` | rend la caméra normale (`/camera … clear`) |
+| Ligne `/camera` | `joueur:camera(ligne)` | tout ce que `/camera` accepte après les joueurs visés |
+| Fondu | `joueur:fadeCamera({ fadeIn, hold, fadeOut, color })` | durées en secondes (10 au plus), couleur de 0 à 255 ; sans rien : le fondu du jeu |
+| Champ de vision | `joueur:setCameraFov(champ, durée, adoucissement)` | de 30 à 110 |
+| | `joueur:clearCameraFov(durée, adoucissement)` | champ de vision du joueur |
+| Entité | `joueur:attachCamera(entité)`, `joueur:detachCamera()` | caméra accrochée à une créature ou un joueur |
+| | `joueur:setCameraTarget(entité, {x, y, z})`, `joueur:removeCameraTarget()` | caméra tournée vers une entité (décalage du centre visé facultatif) |
+| Chemin | `joueur:playCameraSpline(nom)` | joue un chemin enregistré par `server.camera.addSpline` (aussi `/camera … play_spline <nom>`) |
+| Préréglage de plugin | `server.camera.addPreset(nom, options)` | `"monplugin:vue"`, avec `parent` (un préréglage existant) et `pos`, `rot`, `rotationSpeed`, `snapToTarget`, `horizontalLimit`, `verticalLimit`, `continueTargeting`, `trackingRadius`, `viewOffset`, `entityOffset`, `radius`, `minYaw`, `maxYaw`, `audioListener` (`"camera"` ou `"player"`), `playerEffects`, `controlScheme` (0 à 4) ; envoyé aussitôt à tous et proposé par `/camera` (64 au plus) |
+| Chemin de plugin | `server.camera.addSpline(nom, options)` | `time` (secondes), `points = { {x, y, z}, … }` (2 à 256), `linear = true` pour des segments droits, `progress = { {valeur 0 à 1, instant, "adoucissement"}, … }`, `rotations = { {tangage, lacet, roulis, instant, "adoucissement"}, … }` |
+
+Adoucissements : `linear`, `spring`, et `in_`, `out_` ou `in_out_` suivi de `quad`, `cubic`,
+`quart`, `quint`, `sine`, `expo`, `circ`, `bounce`, `back` ou `elastic`.
+Une créature pas encore apparue (rendue par `server.entities.spawn`) est attendue : la caméra
+ne peut la viser qu'après `CreatureSpawnEvent`.
 
 ## Propriétés de joueur
 
@@ -2225,6 +2340,7 @@ le pose porte le même nom : `joueur:give("monserveur:minerai_rubis", 16)`.
 | `xp`, `xpMax` | nombre | expérience rendue quand il est cassé (un nombre tiré entre les deux ; `xp` seul : toujours ce nombre) | aucune |
 | `solid` | vrai ou faux | arrête les joueurs ; `false` pour une plante, qu'on traverse | vrai |
 | `width`, `height` | nombre (0,0625 à 1) | boîte du bloc, en blocs : centrée, posée au sol. C'est elle qu'on vise et elle qui arrête le joueur (`height = 0.5` pour une dalle) | 1 et 1 : le cube entier |
+| `box` | liste de six nombres (0 à 1) | boîte libre, en blocs : deux coins opposés `{ x1, y1, z1, x2, y2, z2 }`, au seizième près. Pour un modèle qui n'est ni centré ni posé au sol : accroché en haut, collé au fond du bloc… Elle tourne avec le bloc (`rotation`) et remplace `width` et `height` | aucune : `width` et `height` |
 | `friction` | nombre (0,1 à 1) | glissance (glace : 0,98) | 0,6 |
 | `drops`, `falls`, `needsFloor`, `breakable` | | butin et comportement, comme dans `server.blocks.modify` | se rend lui-même |
 | `category`, `group`, `creative` | | place dans le menu créatif, comme pour un objet | onglet `construction` |
@@ -2711,7 +2827,7 @@ server.entities.create("monserveur:garde", {
 
 | Ordre | Effet |
 |---|---|
-| `creature:walkTo(x, z)` | marche jusqu'à ce point |
+| `creature:walkTo(x, z, allure)` | marche jusqu'à ce point ; `allure` (facultative, 0,1 à 3) multiplie sa vitesse : 1 = sa pleine vitesse, comme quand elle poursuit, 1,3 = elle court. Sans elle, l'allure de promenade de son espèce. `calm()` l'oublie |
 | `creature:attack(joueur)` | s'en prend à ce joueur (créature hostile : `hostile = true` ou un monstre) |
 | `creature:calm()` | oublie sa cible |
 | `follow(joueur)`, `teleport(x, y, z)`, `setHealth(n)`, `setNameTag(texte)`, `kill()`, `remove()` | comme plus bas |

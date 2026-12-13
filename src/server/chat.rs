@@ -32,7 +32,8 @@ impl Server {
             let words = crate::command::tokens(line.trim().trim_start_matches('/'));
             // Règle sendCommandFeedback coupée : seules les erreurs lui reviennent
             let feedback = self.rule_on("sendCommandFeedback");
-            let quiet = std::mem::replace(&mut self.quiet_feedback, !feedback);
+            let quiet =
+                std::mem::replace(&mut self.quiet_feedback, !feedback || self.quiet_suppressed);
             self.run_vanilla(Some(*addr), &command, &words[1.min(words.len())..]);
             self.quiet_feedback = quiet;
             return;
@@ -290,10 +291,15 @@ impl Server {
                 .iter()
                 .filter(|c| self.may_run(&name, c))
                 .map(|c| {
+                    // (les préréglages de caméra des plugins s'ajoutent à ceux du jeu)
+                    let usage = match c.name {
+                        "camera" => self.camera_usage(),
+                        _ => c.usage.to_string(),
+                    };
                     (
                         c.name.to_string(),
                         c.description.to_string(),
-                        Some(bedrock::command_overloads(c.usage)),
+                        Some(bedrock::command_overloads(&usage)),
                     )
                 })
                 .collect();
@@ -360,6 +366,42 @@ impl Server {
             Some(l) if allowed && (1..=256).contains(&len) => l,
             _ => return,
         };
+        self.player_command_line(addr, &line, false);
+    }
+
+    /// SettingsCommand (140) : le jeu l'envoie quand un opérateur change un réglage du monde
+    /// dans ses paramètres (règles du jeu, difficulté…) : la commande correspondante
+    /// (« /gamerule naturalregeneration false »), puis s'il faut taire sa réponse. Sans lui,
+    /// les interrupteurs bougeaient dans le menu du joueur sans rien changer au serveur.
+    pub(super) fn on_settings_command(&mut self, addr: &SocketAddr, body: &[u8]) {
+        let allowed = match self.clients.get_mut(addr) {
+            Some(c) => {
+                if c.chat_window.elapsed() > Duration::from_secs(5) {
+                    c.chat_window = Instant::now();
+                    c.chat_count = 0;
+                }
+                c.chat_count += 1;
+                // (un menu envoie un réglage par interrupteur touché, parfois plusieurs d'un coup)
+                c.chat_count <= 24
+            }
+            None => return,
+        };
+        let mut pos = 0;
+        let len = bedrock::read_varu32(body, &mut pos).unwrap_or(0) as usize;
+        let Some(line) = body
+            .get(pos..pos + len)
+            .filter(|_| allowed && (1..=256).contains(&len))
+            .map(|b| String::from_utf8_lossy(b).to_string())
+        else {
+            return;
+        };
+        let suppress = body.get(pos + len).is_some_and(|b| *b != 0);
+        self.player_command_line(addr, &line, suppress);
+    }
+
+    /// Une commande venue du jeu d'un joueur (tapée, ou réglage de ses paramètres), après
+    /// PlayerCommandPreprocessEvent. `suppress` : sans réponse, sauf les erreurs.
+    fn player_command_line(&mut self, addr: &SocketAddr, line: &str, suppress: bool) {
         let line: String = line.chars().filter(|c| !c.is_control()).collect();
         let out = self.fire(
             "PlayerCommandPreprocessEvent",
@@ -372,7 +414,9 @@ impl Server {
             return;
         }
         let line = text_of(&out, "message", 256).unwrap_or(line);
+        let quiet = std::mem::replace(&mut self.quiet_suppressed, suppress);
         self.run_player_command(addr, &line);
+        self.quiet_suppressed = quiet;
     }
 
     /// Envoie un paquet à tous les joueurs en jeu, sauf éventuellement un.
@@ -409,7 +453,8 @@ impl Server {
             })
             .map(|(a, c)| (*a, c.compression))
             .collect();
-        if body.len() >= CACHE_FROM || self.cfg.debug {
+        // (l'heure passe par `send`, qui remplace celle du monde pour qui a la sienne)
+        if body.len() >= CACHE_FROM || self.cfg.debug || id == bedrock::ID_SET_TIME {
             for (addr, _) in targets {
                 self.send(&addr, id, body);
             }
@@ -466,7 +511,9 @@ impl Server {
         if clean.is_empty() {
             return;
         }
-        let out = self.fire(
+        // Un plugin qui répond en retard (fil occupé) ne fait pas partir le message brut : il
+        // attend sa réponse (`finish_late_events`), puis suit sa mise en forme ou son annulation.
+        let fired = self.fire_or_later(
             "PlayerChatEvent",
             vec![
                 ("player", Json::Str(name.clone())),
@@ -474,6 +521,21 @@ impl Server {
                 ("format", Json::Str(CHAT_FORMAT.to_string())),
             ],
         );
+        let out = match fired {
+            crate::plugin::host::Fired::Unheard => None,
+            crate::plugin::host::Fired::Now(out) => out,
+            crate::plugin::host::Fired::Later(id) => {
+                self.late_chats.insert(id, (name, clean, Instant::now()));
+                return;
+            }
+        };
+        self.finish_chat(&name, &clean, out);
+    }
+
+    /// Fin d'un message de chat, une fois connue la réponse des plugins (`out`).
+    pub(super) fn finish_chat(&mut self, name: &str, clean: &str, out: Option<Json>) {
+        let name = name.to_string();
+        let clean = clean.to_string();
         if cancelled(&out) {
             return;
         }

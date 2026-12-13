@@ -1041,7 +1041,6 @@ impl Server {
         }
         {
             let _t = timings::scope("Tick — envoi du terrain (chunks)");
-            self.transfer_timeouts();
             self.pending_transfers();
             self.send_queued_chunks();
         }

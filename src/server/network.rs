@@ -23,6 +23,18 @@ impl Server {
 
     /// Envoie un paquet de jeu à un joueur (compressé si sa session le demande).
     pub(super) fn send(&mut self, addr: &SocketAddr, id: u32, body: &[u8]) {
+        // Un joueur qui a sa propre heure (`joueur:setTime`) la reçoit à la place de celle du monde
+        let own;
+        let body = match (id == bedrock::ID_SET_TIME)
+            .then(|| self.client_anywhere(addr).and_then(|c| c.time_override))
+            .flatten()
+        {
+            Some(t) => {
+                own = bedrock::set_time(t);
+                &own[..]
+            }
+            None => body,
+        };
         // Un jeu très en retard ne reçoit plus les positions des créatures et des projectiles :
         // elles seraient périmées à l'arrivée, et la prochaine les remplace de toute façon
         if id == bedrock::ID_MOVE_ACTOR_ABSOLUTE

@@ -2500,6 +2500,9 @@ pub(super) struct Mob {
     sheared: bool,
     /// Destination de la promenade en cours
     target: Option<(f32, f32)>,
+    /// Allure demandée par un plugin avec `walkTo(x, z, allure)` (multiplie sa vitesse ; sans
+    /// elle, l'allure de promenade de son espèce)
+    walk_speed: Option<f32>,
     /// Ticks de fuite restants (après un coup)
     panic: u32,
     /// Ticks de recul restants (après un coup)
@@ -2666,10 +2669,17 @@ pub(super) struct Mob {
     fixed: bool,
     /// Invisible pour les joueurs (`creature:setInvisible(true)`) : son cavalier, lui, se voit
     hidden: bool,
+    /// Équipement posé par un plugin (`creature:setEquipment`) : main, casque, plastron,
+    /// jambières, bottes (nom d'objet, vide : rien). Sans lui, ce que l'espèce tient d'habitude.
+    equipment: Option<Box<[String; 5]>>,
     /// Distance (en blocs) jusqu'à laquelle les joueurs la voient, réglée par un plugin
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
     view: f32,
+    /// Créature immobile montée : jusqu'où son cavalier tourne la tête, en degrés de chaque
+    /// côté (`creature:setRiderLook`) ; 0 : un quart de tour (90). 180 : sans limite. Pas
+    /// enregistré
+    rider_look: f32,
     /// Joueurs (pseudo en minuscules) à qui elle est cachée (`creature:hideFrom(joueur)`) ;
     /// pas enregistré : une créature rangée puis revenue est de nouveau vue de tous
     hidden_from: std::collections::HashSet<String>,
@@ -2793,6 +2803,14 @@ impl Mob {
         }
         if self.baby() {
             f |= bedrock::FLAG_BABY;
+        }
+        // Créature nommée : son nom se montre quand on la vise ; toujours, même de loin, si son
+        // nom vient d'un plugin (setNameTag, réglage nameVisible) et pas d'une étiquette
+        if !self.label.is_empty() {
+            f |= bedrock::FLAG_CAN_SHOW_NAME;
+            if self.label_always {
+                f |= bedrock::FLAG_ALWAYS_SHOW_NAME;
+            }
         }
         if self.love > 0 {
             f |= bedrock::FLAG_IN_LOVE;
@@ -5181,6 +5199,7 @@ impl Server {
             love: 0,
             sheared: false,
             target: None,
+            walk_speed: None,
             panic: 0,
             knock: 0,
             hurt_tick: 0,
@@ -5267,7 +5286,9 @@ impl Server {
             leader: None,
             fixed: false,
             hidden: false,
+            equipment: None,
             view: 0.0,
+            rider_look: 0.0,
             hidden_from: std::collections::HashSet::new(),
             interact: String::new(),
             plugin_ridden: false,
@@ -5552,6 +5573,15 @@ impl Server {
             .filter_map(|m| m.body_item())
             .filter_map(|n| self.item_id(n).map(|id| (n.to_string(), id)))
             .collect();
+        // Équipement posé par les plugins
+        let equip_ids: HashMap<String, i16> = self
+            .mobs
+            .values()
+            .filter_map(|m| m.equipment.as_ref())
+            .flat_map(|e| e.iter())
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| self.item_id(n).map(|id| (n.clone(), id)))
+            .collect();
         // Ce que les monstres tiennent en main (arc, épée, hache)
         let held_ids: HashMap<&'static str, i16> = Species::ALL
             .into_iter()
@@ -5628,7 +5658,25 @@ impl Server {
                                 bedrock::mount_attributes(m.id, m.movement(), m.jump),
                             ));
                         }
-                        if let Some(held) = (if m.trident {
+                        if let Some(eq) = m.equipment.as_ref() {
+                            let id = |n: &String| equip_ids.get(n).copied().unwrap_or(0);
+                            let n = |i: i16| if i == 0 { 0 } else { 1 };
+                            let main = id(&eq[0]);
+                            out.push((
+                                *addr,
+                                bedrock::ID_MOB_EQUIPMENT,
+                                bedrock::mob_equipment(m.id, (main, n(main), 0), 0),
+                            ));
+                            let p = |k: usize| {
+                                let i = id(&eq[k]);
+                                (i, n(i), 0u16)
+                            };
+                            out.push((
+                                *addr,
+                                bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                                bedrock::player_armor(m.id, [p(1), p(2), p(3), p(4)]),
+                            ));
+                        } else if let Some(held) = (if m.trident {
                             Some("minecraft:trident")
                         } else {
                             m.species.held()
@@ -5717,6 +5765,7 @@ impl Server {
                 }
                 self.trader_visit = None;
             }
+            self.stray_trader_llamas();
             return;
         }
         // Un marchand resté d'avant un redémarrage : sa visite reprend, puis il repartira
@@ -5736,6 +5785,11 @@ impl Server {
                     })
                     .map(|m| m.id),
             );
+            for id in &ids {
+                if let Some(m) = self.mobs.get_mut(id) {
+                    m.transient = true;
+                }
+            }
             // (apparition coupée : il repart au passage suivant)
             let until = if allowed {
                 tick + TRADER_STAY / 2
@@ -5743,8 +5797,10 @@ impl Server {
                 tick
             };
             self.trader_visit = Some((ids, until));
+            self.stray_trader_llamas();
             return;
         }
+        self.stray_trader_llamas();
         // (dans le monde normal seulement : jamais dans le Nether ni dans l'End)
         if !allowed || self.other_dimension() {
             return;
@@ -5787,8 +5843,45 @@ impl Server {
                 self.add_mob(Species::TraderLlama, (at.0 + 1.0, at.1, at.2)),
                 self.add_mob(Species::TraderLlama, (at.0, at.1, at.2 + 1.0)),
             ];
+            // (de passage : jamais rangés sur le disque, ils ne reviennent pas sans leur visite)
+            for id in [trader, llamas[0], llamas[1]] {
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    m.transient = true;
+                }
+            }
             self.trader_visit = Some((vec![trader, llamas[0], llamas[1]], tick + TRADER_STAY));
             return;
+        }
+    }
+
+    /// Les lamas du marchand n'existent qu'avec lui : un lama de marchand qui n'est pas dans la
+    /// visite en cours disparaît. C'étaient ceux rangés sur le disque avec un chunk quitté
+    /// pendant la visite, ou trop loin du marchand pour repartir avec lui : relus plus tard, ils
+    /// restaient seuls, même apparition des animaux coupée. Restent ceux qu'un joueur a gardés
+    /// (apprivoisé, attaché, nommé) et ceux d'un plugin.
+    fn stray_trader_llamas(&mut self) {
+        let visit: &[i64] = self
+            .trader_visit
+            .as_ref()
+            .map(|(ids, _)| ids.as_slice())
+            .unwrap_or(&[]);
+        let stray: Vec<i64> = self
+            .mobs
+            .values()
+            .filter(|m| {
+                m.species == Species::TraderLlama
+                    && m.dead.is_none()
+                    && !visit.contains(&m.id)
+                    && !m.tamed
+                    && m.owner.is_none()
+                    && m.leash.is_none()
+                    && m.label.is_empty()
+                    && m.custom.is_none()
+            })
+            .map(|m| m.id)
+            .collect();
+        for id in stray {
+            self.remove_mob(id);
         }
     }
 
@@ -6692,7 +6785,12 @@ impl Server {
         }
         let (stroll, panic, tempt, follow) = m.species.multipliers();
         let attr = m.movement();
-        let mut speed = ground_speed(attr * stroll);
+        let mut speed = ground_speed(
+            attr * m
+                .walk_speed
+                .filter(|_| m.target.is_some())
+                .unwrap_or(stroll),
+        );
         let mut stop_at = 0.4;
         let tempting: &[&str] = if m.species.mount() && !m.tamed {
             &[]
@@ -10499,10 +10597,11 @@ impl Server {
                     .filter_map(|n| n.parse::<f32>().ok())
                     .filter(|n| n.is_finite())
                     .collect();
-                if let (&[x, z], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                if let (&[x, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
                     m.leader = None;
                     m.attack = None;
                     m.target = Some((x, z));
+                    m.walk_speed = rest.first().map(|s| s.clamp(0.1, 3.0));
                 }
             }
             "attack" => {
@@ -10525,6 +10624,7 @@ impl Server {
             }
             "calm" => {
                 if let Some(m) = self.mobs.get_mut(&id) {
+                    m.walk_speed = None;
                     m.attack = None;
                     m.angry = None;
                     m.target = None;
@@ -10718,6 +10818,25 @@ impl Server {
                 self.mob_changed(id);
                 self.mobs_dirty = true;
             }
+            // Regard du cavalier d'une créature immobile, en degrés de chaque côté
+            "rider-look" => {
+                let d = value.parse::<f32>().unwrap_or(0.0);
+                let d = if d.is_finite() {
+                    d.clamp(0.0, 180.0)
+                } else {
+                    0.0
+                };
+                let rider = self.mobs.get_mut(&id).and_then(|m| {
+                    m.rider_look = d;
+                    m.rider
+                });
+                // déjà en selle : le verrou change tout de suite
+                if let Some(addr) = rider {
+                    let seat = self.mob_seat(id).map(|(s, _)| s);
+                    self.rider_data(&addr, seat);
+                }
+                return Ok(());
+            }
             // Distance de vue en blocs (« 0 » : l'ordinaire)
             // Cachée à un joueur (pseudo), ou de nouveau montrée
             "hide" | "show" => {
@@ -10747,6 +10866,68 @@ impl Server {
                 }
                 self.mobs_dirty = true;
                 return Ok(());
+            }
+            // Équipement : « case\tobjet » (case : main, casque, plastron, jambières, bottes ;
+            // objet vide : rien)
+            "equip" => {
+                let (slot, item) = value.split_once('\t').unwrap_or((value, ""));
+                let k = match slot {
+                    "hand" => 0,
+                    "head" => 1,
+                    "chest" => 2,
+                    "legs" => 3,
+                    "feet" => 4,
+                    _ => {
+                        return Err(format!(
+                            "case d'équipement inconnue : {}",
+                            crate::log::clean(slot, 16)
+                        ))
+                    }
+                };
+                let item = item.trim().to_string();
+                let item_id = if item.is_empty() {
+                    0
+                } else {
+                    match self.item_id(&item) {
+                        Some(i) => i,
+                        None => {
+                            return Err(format!("objet inconnu : {}", crate::log::clean(&item, 64)))
+                        }
+                    }
+                };
+                let Some(m) = self.mobs.get_mut(&id) else {
+                    return Ok(());
+                };
+                let eq = m.equipment.get_or_insert_with(Default::default);
+                eq[k] = item;
+                let eq: Vec<String> = eq.to_vec();
+                let ids: Vec<i16> = eq
+                    .iter()
+                    .map(|n| {
+                        if n.is_empty() {
+                            0
+                        } else {
+                            self.item_id(n).unwrap_or(0)
+                        }
+                    })
+                    .collect();
+                let _ = item_id;
+                let n = |i: i16| if i == 0 { 0 } else { 1 };
+                if k == 0 {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_EQUIPMENT,
+                        &bedrock::mob_equipment(id, (ids[0], n(ids[0]), 0), 0),
+                    );
+                } else {
+                    let p = |k: usize| (ids[k], n(ids[k]), 0u16);
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_ARMOR_EQUIPMENT,
+                        &bedrock::player_armor(id, [p(1), p(2), p(3), p(4)]),
+                    );
+                }
+                self.mobs_dirty = true;
             }
             // Invisible (« 1 ») ou visible (« 0 »)
             "invisible" => {
@@ -10791,17 +10972,26 @@ impl Server {
                     .filter(|c| *c == '\n' || !c.is_control())
                     .take(512)
                     .collect();
-                if let Some(m) = self.mobs.get_mut(&id) {
-                    m.label = label.clone();
+                let Some(m) = self.mobs.get_mut(&id) else {
+                    return Ok(());
+                };
+                m.label = label.clone();
+                // Toujours visible, sauf pour une créature de plugin créée avec nameVisible = false
+                // (nom montré seulement quand on la vise)
+                if m.custom.is_none() {
                     m.label_always = true;
                 }
-                // Ceux qui la voient déjà reçoivent le nouveau nom (données 4 et 81) ; les
-                // autres l'auront avec la créature
+                let flags = m.flags();
+                let always = m.label_always;
+                // Ceux qui la voient déjà reçoivent le nouveau nom (données 4 et 81, et les
+                // indicateurs 14 et 15 qui le montrent même de loin) ; les autres l'auront avec
+                // la créature
                 let packet = bedrock::set_actor_data(
                     id,
                     &[
+                        (0u32, bedrock::Meta::Long(flags)),
                         (4u32, bedrock::Meta::Text(label)),
-                        (81, bedrock::Meta::Byte(1)),
+                        (81, bedrock::Meta::Byte(always as u8)),
                     ],
                 );
                 self.send_to_viewers(id, bedrock::ID_SET_ACTOR_DATA, &packet);
@@ -10838,9 +11028,11 @@ impl Server {
             }
             _ => return false,
         }
+        let flags = self.mobs.get(&id).map(|m| m.flags()).unwrap_or(0);
         let packet = bedrock::set_actor_data(
             id,
             &[
+                (0u32, bedrock::Meta::Long(flags)),
                 (4u32, bedrock::Meta::Text(label)),
                 (81, bedrock::Meta::Byte(0)),
             ],
@@ -13918,18 +14110,29 @@ impl Server {
         // Sur une créature immobile (un siège posé par un plugin), même verrou mais face à
         // la créature : le corps et les jambes du cavalier restent dans son sens, seule la
         // tête tourne d'un quart de tour de chaque côté.
-        let seated = seat.is_some()
-            && c.riding
-                .and_then(|r| self.mobs.get(&r))
-                .map(|m| m.fixed)
-                .unwrap_or(false);
+        let seated_mob = c
+            .riding
+            .and_then(|r| self.mobs.get(&r))
+            .filter(|m| seat.is_some() && m.fixed);
+        let seated = seated_mob.is_some();
+        // (un plugin peut desserrer ce verrou : creature:setRiderLook ; 180 = regard libre)
+        let look = seated_mob
+            .map(|m| {
+                if m.rider_look > 0.0 {
+                    m.rider_look
+                } else {
+                    90.0
+                }
+            })
+            .unwrap_or(90.0);
         let mut extra: Vec<(u32, bedrock::Meta)> = Vec::new();
         if aboard || seated || seat.is_none() {
-            let on = (aboard || seated) as u8;
+            let on = ((aboard || seated) && (aboard || look < 180.0)) as u8;
             let offset = if aboard { -90.0 } else { 0.0 };
+            let degrees = if aboard { 90.0 } else { look };
             extra = vec![
                 (57, bedrock::Meta::Byte(on)),
-                (58, bedrock::Meta::Float(90.0 * on as f32)),
+                (58, bedrock::Meta::Float(degrees * on as f32)),
                 (59, bedrock::Meta::Byte(on)),
                 (60, bedrock::Meta::Float(offset * on as f32)),
             ];

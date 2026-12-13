@@ -760,6 +760,48 @@ function server.blocks.setBehaviour(name, values)
   if s_match(name, "^minecraft:") then error("server.blocks.setBehaviour : seulement pour les blocs créés par un plugin", 2) end
   set_behaviour(name, values, 2)
 end
+-- Fait tomber un objet au sol à cette position, comme un objet jeté : il tombe, se pose et se
+-- ramasse en passant dessus (EntityItemPickupEvent). `options` : `delay` (ticks avant de pouvoir
+-- le ramasser, 10 par défaut), `motion` ({ x, y, z } : vitesse de départ, en blocs par tick).
+function World:dropItem(item, x, y, z, options)
+  local usage = "monde:dropItem(objet, x, y, z, options)"
+  item = as_item(item, nil, usage)
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error(usage, 2) end
+  if item:isNull() then return end
+  options = options or {}
+  local m = type(options.motion) == "table" and options.motion or {}
+  local delay = math.max(0, math.min(20 * 60, math.floor(tonumber(options.delay) or 10)))
+  use_world(self.name)
+  Dropped.ticket = Dropped.ticket + 1
+  modify("drop-item", x .. " " .. y .. " " .. z .. " " .. (tonumber(m.x or m[1]) or 0) .. " " .. (tonumber(m.y or m[2]) or 0) .. " " .. (tonumber(m.z or m[3]) or 0),
+    delay .. " " .. Dropped.ticket, item.count .. "\t" .. sheet_of(item))
+  -- l'objet au sol, à suivre : position, encore là ?, retirer
+  return Dropped.new(self.name, { ticket = Dropped.ticket, name = item.name, count = item.count,
+    x = tonumber(x), y = tonumber(y), z = tonumber(z), born = server.millis() })
+end
+-- Durée de vie des objets au sol, en ticks (6000 par défaut, 5 minutes, comme dans le jeu ; un
+-- objet ne vieillit que près d'un joueur). 0 ou false : ils ne disparaissent plus d'eux-mêmes
+-- (ils restent jusqu'à être ramassés, retirés, ou poussés dehors par la limite de 2000 objets).
+-- nil : retour aux 5 minutes. Vaut aussi pour les objets déjà au sol.
+function World:setItemLifetime(ticks)
+  local n
+  if ticks == nil then n = 6000
+  elseif ticks == false then n = 0
+  else
+    n = math.tointeger(math.floor(tonumber(ticks) or -1))
+    if not n or n < 0 then error("monde:setItemLifetime(ticks) : un nombre de ticks, 0 ou false pour jamais", 2) end
+  end
+  use_world(self.name)
+  modify("item-life", "", "", tostring(n))
+end
+-- Ouvre (ou referme) le couvercle d'un coffre, d'un coffre piégé, d'une boîte de Shulker ou d'un
+-- tonneau, sans que personne ne regarde dedans : ouvert, il le reste jusqu'à setLidOpen(..., false)
+-- ou jusqu'à ce que le bloc change.
+function World:setLidOpen(x, y, z, open)
+  if not (tonumber(x) and tonumber(y) and tonumber(z)) then error("monde:setLidOpen(x, y, z, ouvert)", 2) end
+  use_world(self.name)
+  modify("lid", math.floor(x) .. " " .. math.floor(y) .. " " .. math.floor(z), "", open == false and "0" or "1")
+end
 -- Programme une mise à jour de ce bloc dans `ticks` ticks (20 par seconde) : BlockUpdateEvent
 -- (cause « scheduled »), et onScheduledUpdate d'un bloc créé
 function World:scheduleBlockUpdate(x, y, z, ticks)
@@ -1267,9 +1309,12 @@ CLASSES.CreatureTickEvent.getEntities = function(self)
   return out
 end
 -- Ordres d'IA : marcher jusqu'à un point, s'en prendre à un joueur (créature hostile), se calmer
-function Creature:walkTo(x, z)
-  if type(x) ~= "number" or type(z) ~= "number" then error("creature:walkTo(x, z)", 2) end
-  modify("mob-act", string.format("%d", self.id), "walk", string.format("%.3f\t%.3f", x, z))
+function Creature:walkTo(x, z, speed)
+  if type(x) ~= "number" or type(z) ~= "number" then error("creature:walkTo(x, z, allure)", 2) end
+  if speed ~= nil and type(speed) ~= "number" then error("creature:walkTo(x, z, allure)", 2) end
+  local v = string.format("%.3f\t%.3f", x, z)
+  if speed then v = v .. string.format("\t%.3f", speed) end
+  modify("mob-act", string.format("%d", self.id), "walk", v)
 end
 function Creature:attack(player)
   local name = type(player) == "table" and player.name or player
@@ -1277,6 +1322,152 @@ function Creature:attack(player)
   modify("mob-act", string.format("%d", self.id), "attack", (s_gsub(name, "[%c]", "")))
 end
 function Creature:calm() modify("mob-act", string.format("%d", self.id), "calm", "") end
+
+-- ---- Caméra (comme /camera) ------------------------------------------------------------
+-- joueur:camera("set minecraft:free ease 2 in_out_sine pos ~ ~10 ~ rot 30 ~") : une ligne de
+-- /camera sans les joueurs visés (les ~ partent du joueur) ; et des raccourcis :
+-- joueur:setCamera("minecraft:free", { pos = {x, y, z}, rot = {tangage, lacet},
+--   facing = {x, y, z} ou une créature/un joueur, ease = {durée, "in_out_sine"},
+--   viewOffset = {x, y}, entityOffset = {x, y, z}, default = true })
+-- joueur:clearCamera(), joueur:fadeCamera({ fadeIn, hold, fadeOut, color = {r, v, b} }),
+-- joueur:setCameraFov(champ, durée, adoucissement), joueur:clearCameraFov(durée, adoucissement),
+-- joueur:attachCamera(entité), joueur:detachCamera(), joueur:setCameraTarget(entité, {x, y, z}),
+-- joueur:removeCameraTarget(), joueur:playCameraSpline(nom).
+-- server.camera.addPreset("monplugin:vue", { parent = "minecraft:free", pos = {…}, … }) et
+-- server.camera.addSpline("monplugin:tour", { time = 10, points = { {x, y, z}, … }, … }).
+local function cam_num(v, usage)
+  local n = tonumber(v)
+  if not n or n ~= n or n == math.huge or n == -math.huge then error(usage, 3) end
+  return (string.format("%.4f", n):gsub("%.?0+$", ""))
+end
+local function cam_entity(v, usage)
+  if math.type(v) == "integer" then return "#" .. v end
+  if type(v) == "string" and v ~= "" and not s_find(v, '[%c"]') then return '"' .. v .. '"' end
+  if type(v) == "table" then
+    if getmetatable(v) == Creature and math.type(v.id) == "integer" then return "#" .. v.id end
+    if type(v.name) == "string" and v.name ~= "" and not s_find(v.name, '[%c"]') then return '"' .. v.name .. '"' end
+  end
+  error(usage, 3)
+end
+local function cam_vec(v, n, usage)
+  if type(v) ~= "table" then error(usage, 3) end
+  local out = {}
+  for i = 1, n do out[i] = cam_num(v[i] or v[({ "x", "y", "z" })[i]], usage) end
+  return t_concat(out, " ")
+end
+local function cam_ease(e, usage)
+  if e == nil then return "linear" end
+  if type(e) ~= "string" or not s_find(e, "^[%a_]+$") then error(usage, 3) end
+  return s_lower(e)
+end
+local function cam(player, line) modify("camera", player.name, "do", line) end
+function Player:camera(line)
+  if type(line) ~= "string" or line == "" then error('joueur:camera("set minecraft:free pos ~ ~10 ~")', 2) end
+  cam(self, (s_gsub(line, "[%c]", " ")))
+end
+function Player:setCamera(preset, o)
+  local usage = 'joueur:setCamera("minecraft:free", { pos = {x, y, z}, rot = {tangage, lacet}, ease = {2, "linear"} })'
+  if type(preset) ~= "string" or not s_find(preset, "^[%w_%.:]+$") or (o ~= nil and type(o) ~= "table") then error(usage, 2) end
+  o = o or {}
+  local line = { "set", preset }
+  if o.ease ~= nil then
+    if type(o.ease) ~= "table" then error(usage, 2) end
+    line[#line + 1] = "ease " .. cam_num(o.ease[1] or o.ease.time, usage) .. " " .. cam_ease(o.ease[2] or o.ease.type, usage)
+  end
+  if o.pos ~= nil then line[#line + 1] = "pos " .. cam_vec(o.pos, 3, usage) end
+  if o.rot ~= nil then line[#line + 1] = "rot " .. cam_num(o.rot[1] or o.rot.pitch, usage) .. " " .. cam_num(o.rot[2] or o.rot.yaw, usage) end
+  if o.facing ~= nil then
+    local f = o.facing
+    if type(f) == "table" and getmetatable(f) == nil and (f[1] ~= nil or f.x ~= nil) then
+      line[#line + 1] = "facing " .. cam_vec(f, 3, usage)
+    else
+      line[#line + 1] = "facing " .. cam_entity(f, usage)
+    end
+  end
+  if o.viewOffset ~= nil then line[#line + 1] = "view_offset " .. cam_vec(o.viewOffset, 2, usage) end
+  if o.entityOffset ~= nil then line[#line + 1] = "entity_offset " .. cam_vec(o.entityOffset, 3, usage) end
+  if o.default then line[#line + 1] = "default" end
+  cam(self, t_concat(line, " "))
+end
+function Player:clearCamera() cam(self, "clear") end
+function Player:fadeCamera(o)
+  local usage = "joueur:fadeCamera({ fadeIn = 0.5, hold = 1, fadeOut = 0.5, color = {0, 0, 0} })"
+  if o ~= nil and type(o) ~= "table" then error(usage, 2) end
+  o = o or {}
+  local line = "fade"
+  if o.fadeIn ~= nil or o.hold ~= nil or o.fadeOut ~= nil then
+    line = line .. " time " .. cam_num(o.fadeIn or 0, usage) .. " " .. cam_num(o.hold or 0, usage) .. " " .. cam_num(o.fadeOut or 0, usage)
+  end
+  if o.color ~= nil then
+    local c = o.color
+    if type(c) ~= "table" then error(usage, 2) end
+    line = line .. string.format(" color %d %d %d", math.floor(tonumber(c[1] or c.r) or 0), math.floor(tonumber(c[2] or c.g) or 0), math.floor(tonumber(c[3] or c.b) or 0))
+  end
+  cam(self, line)
+end
+function Player:setCameraFov(fov, time, ease)
+  local usage = 'joueur:setCameraFov(champ, durée, "linear")'
+  cam(self, "fov_set " .. cam_num(fov, usage) .. " " .. cam_num(time or 0, usage) .. " " .. cam_ease(ease, usage))
+end
+function Player:clearCameraFov(time, ease)
+  local usage = 'joueur:clearCameraFov(durée, "linear")'
+  cam(self, "fov_clear " .. cam_num(time or 0, usage) .. " " .. cam_ease(ease, usage))
+end
+function Player:attachCamera(entity) cam(self, "attach_to_entity " .. cam_entity(entity, "joueur:attachCamera(créature ou joueur)")) end
+function Player:detachCamera() cam(self, "detach_from_entity") end
+function Player:setCameraTarget(entity, offset)
+  local usage = "joueur:setCameraTarget(créature ou joueur, {x, y, z})"
+  local line = "target_entity " .. cam_entity(entity, usage)
+  if offset ~= nil then line = line .. " target_center_offset " .. cam_vec(offset, 3, usage) end
+  cam(self, line)
+end
+function Player:removeCameraTarget() cam(self, "remove_target") end
+function Player:playCameraSpline(name)
+  if type(name) ~= "string" or name == "" or s_find(name, "[%s%c\"]") then error('joueur:playCameraSpline("monplugin:tour")', 2) end
+  cam(self, "play_spline " .. name)
+end
+server.camera = server.camera or {}
+local preset_keys = { pos = 3, rot = 2, rotationSpeed = 1, snapToTarget = 1, horizontalLimit = 2, verticalLimit = 2, continueTargeting = 1, trackingRadius = 1, viewOffset = 2, entityOffset = 3, radius = 1, minYaw = 1, maxYaw = 1, audioListener = 1, playerEffects = 1, controlScheme = 1 }
+function server.camera.addPreset(name, o)
+  local usage = 'server.camera.addPreset("monplugin:vue", { parent = "minecraft:free", pos = {x, y, z}, rot = {tangage, lacet} })'
+  if type(name) ~= "string" or not s_find(name, "^[%w_%.]+:[%w_%.]+$") or (o ~= nil and type(o) ~= "table") then error(usage, 2) end
+  o = o or {}
+  local parts = {}
+  if o.parent ~= nil then
+    if type(o.parent) ~= "string" or not s_find(o.parent, "^[%w_%.:]+$") then error(usage, 2) end
+    parts[#parts + 1] = "parent=" .. o.parent
+  end
+  for k, n in pairs(preset_keys) do
+    local v = o[k]
+    if v ~= nil then
+      if type(v) == "boolean" then v = v and 1 or 0 end
+      if k == "audioListener" and type(v) == "string" then v = (v == "player") and 1 or 0 end
+      parts[#parts + 1] = k .. "=" .. (n == 1 and cam_num(v, usage) or cam_vec(v, n, usage))
+    end
+  end
+  modify("camera-preset", s_lower(name), "add", t_concat(parts, "\t"))
+end
+function server.camera.addSpline(name, o)
+  local usage = 'server.camera.addSpline("monplugin:tour", { time = 10, points = { {x, y, z}, {x, y, z} } })'
+  if type(name) ~= "string" or name == "" or s_find(name, "[%s%c\"]") or type(o) ~= "table" or type(o.points) ~= "table" then error(usage, 2) end
+  local pts = {}
+  for i, p in ipairs(o.points) do pts[i] = cam_vec(p, 3, usage) end
+  local parts = { "time=" .. cam_num(o.time, usage), "linear=" .. ((o.linear or o.type == "linear") and 1 or 0), "points=" .. t_concat(pts, " ") }
+  -- progress = { {valeur, instant, "adoucissement"}, … } ; rotations = { {tangage, lacet, roulis, instant, "adoucissement"}, … }
+  local prog, prog_e = {}, {}
+  for i, k in ipairs(o.progress or {}) do
+    if type(k) ~= "table" then error(usage, 2) end
+    prog[i] = cam_num(k[1], usage) .. " " .. cam_num(k[2], usage); prog_e[i] = cam_ease(k[3], usage)
+  end
+  local rot, rot_e = {}, {}
+  for i, k in ipairs(o.rotations or {}) do
+    if type(k) ~= "table" then error(usage, 2) end
+    rot[i] = cam_num(k[1], usage) .. " " .. cam_num(k[2], usage) .. " " .. cam_num(k[3], usage) .. " " .. cam_num(k[4], usage); rot_e[i] = cam_ease(k[5], usage)
+  end
+  if #prog > 0 then parts[#parts + 1] = "progress=" .. t_concat(prog, " "); parts[#parts + 1] = "progressEase=" .. t_concat(prog_e, " ") end
+  if #rot > 0 then parts[#parts + 1] = "rotations=" .. t_concat(rot, " "); parts[#parts + 1] = "rotationsEase=" .. t_concat(rot_e, " ") end
+  modify("camera-spline", name, "add", t_concat(parts, "\t"))
+end
 
 keep.Item, keep.Tile = true, true
 end)()

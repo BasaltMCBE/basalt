@@ -352,20 +352,9 @@ fn a_player_moves_between_servers_through_the_proxy() {
 
     // 2. Deux secondes plus tard, « a » l'envoie sur « b » : pas de nouveau StartGame, pas de
     // packs, mais un déplacement, le terrain et le signal d'apparition
-    // Même dimension des deux côtés : le jeu passe d'abord par une dimension vide (le Nether),
-    // qui lui fait jeter les chunks de « a », puis revient à la surface une fois qu'il le
-    // confirme (PlayerAction 14). Sans ce détour, il les gardait à l'écran.
-    let (fake, _) = p.wait_for(61, "faux changement de dimension");
-    assert_eq!(
-        fake[0], 2,
-        "faux passage vers le Nether attendu : {:?}",
-        fake
-    );
-    let (empty, _) = p.wait_for(58, "chunk vide du faux passage");
-    assert_eq!(empty[2], 2, "chunk vide hors du Nether : {:?}", &empty[..4]);
-    p.send(36, &[1, 28, 0, 0, 0, 0, 0, 0, 0]);
-    let (back, _) = p.wait_for(61, "retour dans la vraie dimension");
-    assert_eq!(back[0], 0, "retour vers la surface attendu : {:?}", back);
+    // Même dimension des deux côtés : aucun changement de dimension (donc aucun écran de
+    // chargement). Les chunks gardés de « a » sont effacés par des chunks vides, puis le vrai
+    // terrain de « b » arrive.
     let before = p.wait_text("Bienvenue sur B, Voyageur");
     let ids: Vec<u32> = before.iter().map(|x| x.0).collect();
     assert!(
@@ -389,6 +378,30 @@ fn a_player_moves_between_servers_through_the_proxy() {
         ids
     );
     assert!(ids.contains(&58), "pas de terrain à l'arrivée : {:?}", ids);
+    assert!(
+        !ids.contains(&61),
+        "changement de dimension (écran de chargement) entre deux surfaces : {:?}",
+        ids
+    );
+    // Les chunks vides (un sous-chunk sans couche de blocs : 8, 0) partent avant le terrain
+    let chunk_bodies: Vec<&Vec<u8>> = before
+        .iter()
+        .filter(|(id, _)| *id == 58)
+        .map(|(_, b)| b)
+        .collect();
+    let empty = |b: &Vec<u8>| b.len() < 80 && b.windows(3).any(|w| w == [51, 8, 0]);
+    let first_real = chunk_bodies.iter().position(|b| !empty(b));
+    let empties = chunk_bodies.iter().filter(|b| empty(b)).count();
+    assert!(
+        empties > 0,
+        "les chunks de « a » ne sont pas effacés à l'arrivée sur « b »"
+    );
+    if let Some(first_real) = first_real {
+        assert!(
+            chunk_bodies[..first_real].iter().all(|b| empty(b)) && first_real > 0,
+            "un chunk vide est parti après le vrai terrain"
+        );
+    }
     // L'armure de « a » est effacée : « b » envoie la fenêtre d'armure (120), même vide
     let mut armor_window = false;
     for _ in 0..16 {
@@ -1361,9 +1374,12 @@ fn a_transfer_waits_for_the_end_of_a_swing() {
         body.extend_from_slice(&[0, 0, 0]);
         p.send(9, &body);
     };
+    // (« b » est arrivé quand ses chunks vides, qui effacent le terrain de « a », arrivent)
     let changed = |p: &mut Player| {
         p.pump();
-        p.games.iter().any(|(id, _)| *id == 61)
+        p.games
+            .iter()
+            .any(|(id, b)| *id == 58 && b.len() < 80 && b.windows(3).any(|w| w == [51, 8, 0]))
     };
 
     // Il frappe, et le transfert est demandé pendant le geste : il ne part pas tant que le
@@ -1378,14 +1394,17 @@ fn a_transfer_waits_for_the_end_of_a_swing() {
         last = Instant::now();
     }
     // Bras au repos : il part, pas avant 0,3 s environ, et bien avant la limite de 3 s
-    let (_, _) = p.wait_for(61, "transfert après le geste");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !changed(&mut p) {
+        assert!(Instant::now() < deadline, "pas de transfert après le geste");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let waited = last.elapsed();
     assert!(
         waited >= Duration::from_millis(250) && waited < Duration::from_millis(2500),
         "transfert {:?} après le dernier geste",
         waited
     );
-    p.send(36, &[1, 28, 0, 0, 0, 0, 0, 0, 0]);
     p.wait_text("Bienvenue sur B, Frappeur");
 
     stop_p.store(true, Ordering::Relaxed);

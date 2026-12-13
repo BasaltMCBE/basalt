@@ -40,10 +40,28 @@ pub(super) struct Shot {
     pub tipped: Option<(i32, i32, u64)>,
     /// Œil de l'Ender lancé : le point vers lequel il vole (vers le fort le plus proche)
     pub eye: Option<(f32, f32, f32)>,
+    /// Perle de l'Ender prise dans le sac du lanceur (survie, aventure) : l'objet, rendu si
+    /// la téléportation est refusée à l'arrivée (pas de place, déplacement annulé)
+    refund: Option<inventory::ItemStack>,
     /// Dernière position où il volait sans rien toucher (le pas d'avant l'impact) : c'est là,
     /// et jamais dans le bloc touché, qu'une perle de l'Ender pose son lanceur
     free: (f32, f32, f32),
     age: u32,
+}
+
+/// Chute d'une perle de l'Ender par tick : `gravity` de la fiche ender_pearl du jeu (0,025,
+/// pas 0,03 comme la boule de neige).
+const PEARL_GRAVITY: f32 = 0.025;
+
+/// Part de sa vitesse qu'un projectile garde à chaque tick dans l'air (`inertia` des fiches
+/// du jeu) : 0,99 par défaut, 1 pour la perle de l'Ender, que rien ne freine. Avec 0,99, la
+/// perle du serveur tombait bien avant celle que le jeu dessine (52 blocs au lieu de 93 à 45°).
+pub(super) fn inertia(kind: &str) -> f32 {
+    if kind.ends_with(":ender_pearl") {
+        1.0
+    } else {
+        0.99
+    }
 }
 
 /// Durée de vol d'un œil de l'Ender lancé (quatre secondes), et sa vitesse.
@@ -70,6 +88,8 @@ const SHOT_LIFE: u32 = 200;
 const FLAG_LINGER: i64 = 1 << 47;
 /// Donnée d'entité : variante de la potion portée (POTION_AUX_VALUE, entier court)
 const META_POTION_AUX: u32 = 36;
+/// Événement d'entité « objet fini de charger » (ActorEvent 74, arbalète), envoyé au joueur.
+const CHARGED_ITEM: u8 = 74;
 
 /// Données d'entité d'un projectile ; une potion y ajoute sa variante (qui colore la fiole
 /// en vol) et, persistante, l'indicateur LINGER.
@@ -142,12 +162,12 @@ impl Server {
         } else {
             format!("minecraft:{}", kind)
         };
-        let (yaw, _) = heading(vel);
+        let (yaw, pitch) = heading(vel);
         let meta = shot_metadata(potion);
         self.send_near(
             from,
             bedrock::ID_ADD_ACTOR,
-            &bedrock::add_actor(id, &kind, from, vel, yaw, (1.0, 1.0), None, None, &meta),
+            &bedrock::add_projectile(id, &kind, from, vel, pitch, yaw, &meta),
         );
         self.shots.insert(
             id,
@@ -168,6 +188,7 @@ impl Server {
                 homing: None,
                 tipped: None,
                 eye: None,
+                refund: None,
                 free: from,
                 age: 0,
             },
@@ -323,14 +344,27 @@ impl Server {
         {
             return self.throw_trident(addr);
         }
-        // (arbalète : relâcher avant la fin annule le chargement ; après, elle reste chargée)
-        if self
+        // Arbalète : relâcher avant la fin annule le chargement. Relâcher après la charge : le
+        // jeu n'envoie pas toujours de clic de fin de chargement, il relâche seulement ; il
+        // la tient alors pour chargée. Sans cela, le serveur la croyait vide, le clic de tir
+        // relançait un chargement, et l'arbalète ne marchait qu'une fois sur deux.
+        if let Some(c) = self
             .clients
             .get(addr)
-            .map(|c| self.held_name(c) == "crossbow")
-            .unwrap_or(false)
+            .filter(|c| self.held_name(c) == "crossbow")
         {
-            if let Some(c) = self.clients.get_mut(addr) {
+            let held = c.inv.held();
+            let need =
+                Self::crossbow_charge_ticks(held.ench.level(crate::item::enchant::QUICK_CHARGE));
+            let ready = c
+                .drawing
+                .is_some_and(|since| tick.saturating_sub(since) + 5 >= need)
+                && !held.ench.charged()
+                && c.dead.is_none()
+                && !c.mode.is_spectator();
+            if ready {
+                self.load_crossbow(addr);
+            } else if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = None;
             }
             return true;
@@ -452,9 +486,12 @@ impl Server {
         true
     }
 
-    /// Clic avec une arbalète : chargée, elle tire ; sinon elle commence à se charger, s'il y
-    /// a une flèche (ou en créatif). Le chargement s'achève tout seul après 1,25 seconde de
-    /// clic maintenu (voir `crossbows_tick`).
+    /// Clic avec une arbalète, comme le jeu les envoie : un premier clic commence le
+    /// chargement ; le jeu en renvoie un second quand il a fini de la charger de son côté
+    /// (bouton toujours tenu), et c'est lui qui la charge ; chargée, un nouveau clic tire.
+    /// Avant, le serveur la chargeait seul après 25 ticks et attendait un relâchement que le
+    /// jeu n'envoie plus : arbalète qui se rechargeait sous les yeux du joueur, tir manqué.
+    /// (même déroulé que dragonfly et Nukkit)
     fn use_crossbow(&mut self, addr: &SocketAddr) -> bool {
         let tick = self.tick;
         let arrow = self.item_id("arrow");
@@ -467,9 +504,24 @@ impl Server {
         };
         let (held, eye) = (c.inv.held(), c.pos);
         if held.ench.charged() {
-            // (le jeu répète le clic tant que le bouton est tenu : il faut l'avoir relâché depuis le chargement)
-            if c.drawing.is_none() && tick.saturating_sub(c.threw_at) >= 5 {
+            // (pas dans les ticks qui suivent le chargement : le même appui ne tire pas)
+            if tick.saturating_sub(c.threw_at) >= 5 {
                 self.fire_crossbow(addr);
+            }
+            return true;
+        }
+        let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE);
+        if let Some(since) = c.drawing {
+            // Second clic : le jeu a fini de la charger. Accepté avec un peu d'avance (le
+            // temps du trajet), sinon le chargement est annulé et l'arbalète rendue vide.
+            let need = Self::crossbow_charge_ticks(quick);
+            if tick.saturating_sub(since) + 5 >= need {
+                self.load_crossbow(addr);
+            } else {
+                if let Some(c) = self.clients.get_mut(addr) {
+                    c.drawing = None;
+                }
+                self.send_inventory(addr);
             }
             return true;
         }
@@ -480,12 +532,11 @@ impl Server {
                 .iter()
                 .chain(c.inv.offhand.slots.iter())
                 .any(|s| !s.is_empty() && Some(s.id) == arrow);
-        if has_arrow && c.drawing.is_none() && tick.saturating_sub(c.threw_at) >= 5 {
-            let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE) > 0;
+        if has_arrow && tick.saturating_sub(c.threw_at) >= 5 {
             if let Some(c) = self.clients.get_mut(addr) {
                 c.drawing = Some(tick);
             }
-            let sound = if quick {
+            let sound = if quick > 0 {
                 "crossbow.quick_charge.start"
             } else {
                 "crossbow.loading.start"
@@ -499,76 +550,100 @@ impl Server {
         true
     }
 
-    /// Chaque tick : les arbalètes dont le clic est maintenu assez longtemps se chargent
-    /// (25 ticks, 5 de moins par niveau de charge rapide). Une flèche est dépensée.
+    /// Durée du chargement : 25 ticks, 5 de moins par niveau de charge rapide.
+    fn crossbow_charge_ticks(quick: u8) -> u64 {
+        25u64.saturating_sub(5 * quick as u64).max(5)
+    }
+
+    /// Chaque tick : le son du milieu du chargement, à mi-course, chez ceux qui sont près.
     pub(super) fn crossbows_tick(&mut self) {
         let tick = self.tick;
-        let arrow = self.item_id("arrow");
-        let ready: Vec<SocketAddr> = self
+        let middle: Vec<((f32, f32, f32), bool)> = self
             .clients
-            .iter()
-            .filter(|(_, c)| {
-                c.drawing.map(|since| since != u64::MAX).unwrap_or(false)
-                    && c.joined
-                    && c.dead.is_none()
-            })
-            .filter(|(_, c)| {
+            .values()
+            .filter(|c| c.joined && c.dead.is_none() && self.held_name(c) == "crossbow")
+            .filter_map(|c| {
+                let since = c.drawing?;
                 let held = c.inv.held();
-                let need = 25u64
-                    .saturating_sub(5 * held.ench.level(crate::item::enchant::QUICK_CHARGE) as u64)
-                    .max(5);
-                !held.ench.charged()
-                    && self.held_name(c) == "crossbow"
-                    && tick.saturating_sub(c.drawing.unwrap_or(tick)) >= need
+                let need = Self::crossbow_charge_ticks(
+                    held.ench.level(crate::item::enchant::QUICK_CHARGE),
+                );
+                let quick = held.ench.level(crate::item::enchant::QUICK_CHARGE) > 0;
+                (!held.ench.charged() && tick.saturating_sub(since) == need / 2)
+                    .then_some((c.pos, quick))
             })
-            .map(|(a, _)| *a)
             .collect();
-        for addr in ready {
-            let Some(c) = self.clients.get_mut(&addr) else {
-                continue;
-            };
-            if c.mode.takes_damage() {
-                let Some(s) = c
-                    .inv
-                    .offhand
-                    .slots
-                    .iter_mut()
-                    .chain(c.inv.main.slots.iter_mut())
-                    .find(|s| !s.is_empty() && Some(s.id) == arrow)
-                else {
-                    c.drawing = None;
-                    continue;
-                };
-                s.count -= 1;
-                if s.count == 0 {
-                    *s = inventory::ItemStack::EMPTY;
-                }
-            }
-            let slot = (c.inv.selected as usize).min(8);
-            c.inv.main.slots[slot].ench = c.inv.main.slots[slot].ench.with_charged(true);
-            // (chargée : elle attend que le bouton soit relâché, puis un nouveau clic)
-            c.drawing = Some(u64::MAX);
-            c.inv_touched = true;
-            let (eye, quick) = (
-                c.pos,
-                c.inv.main.slots[slot]
-                    .ench
-                    .level(crate::item::enchant::QUICK_CHARGE)
-                    > 0,
-            );
+        for (at, quick) in middle {
             let sound = if quick {
-                "crossbow.quick_charge.end"
+                "crossbow.quick_charge.middle"
             } else {
-                "crossbow.loading.end"
+                "crossbow.loading.middle"
             };
             self.send_near(
-                eye,
+                at,
                 bedrock::ID_LEVEL_SOUND_EVENT,
-                &bedrock::level_sound(sound, eye, "", false, -1),
+                &bedrock::level_sound(sound, at, "", false, -1),
             );
-            self.send_inventory(&addr);
-            self.show_held(&addr);
         }
+    }
+
+    /// Le chargement s'achève : une flèche est dépensée (sauf en créatif), l'arbalète porte
+    /// sa flèche, et le jeu du joueur apprend que c'est fini (événement 74, comme dragonfly).
+    fn load_crossbow(&mut self, addr: &SocketAddr) {
+        let tick = self.tick;
+        let arrow = self.item_id("arrow");
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        c.drawing = None;
+        if c.mode.takes_damage() {
+            let Some(s) = c
+                .inv
+                .offhand
+                .slots
+                .iter_mut()
+                .chain(c.inv.main.slots.iter_mut())
+                .find(|s| !s.is_empty() && Some(s.id) == arrow)
+            else {
+                self.send_inventory(addr);
+                return;
+            };
+            s.count -= 1;
+            if s.count == 0 {
+                *s = inventory::ItemStack::EMPTY;
+            }
+        }
+        let slot = (c.inv.selected as usize).min(8);
+        c.inv.main.slots[slot].ench = c.inv.main.slots[slot].ench.with_charged(true);
+        c.threw_at = tick;
+        c.inv_touched = true;
+        let (eye, id, quick) = (
+            c.pos,
+            c.id,
+            c.inv.main.slots[slot]
+                .ench
+                .level(crate::item::enchant::QUICK_CHARGE)
+                > 0,
+        );
+        let sound = if quick {
+            "crossbow.quick_charge.end"
+        } else {
+            "crossbow.loading.end"
+        };
+        self.send_near(
+            eye,
+            bedrock::ID_LEVEL_SOUND_EVENT,
+            &bedrock::level_sound(sound, eye, "", false, -1),
+        );
+        if !self.refused_extras.contains(&bedrock::ID_ACTOR_EVENT) {
+            self.send(
+                addr,
+                bedrock::ID_ACTOR_EVENT,
+                &bedrock::actor_event(id, CHARGED_ITEM, 0),
+            );
+        }
+        self.send_inventory(addr);
+        self.show_held(addr);
     }
 
     /// L'arbalète chargée tire : une flèche plus rapide et plus forte que celle de l'arc (9 de
@@ -889,8 +964,10 @@ impl Server {
             // (boule de neige, œuf, perle : même lancer que dans le jeu, 1,5 bloc par tick)
             "snowball" => ("minecraft:snowball", 1.5, 0.03, 0.0, 4),
             "egg" => ("minecraft:egg", 1.5, 0.03, 0.0, 4),
-            // (une seconde entre deux perles : le voile d'attente du jeu)
-            "ender_pearl" => ("minecraft:ender_pearl", 1.5, 0.03, 0.0, 20),
+            // (une seconde entre deux perles : le voile d'attente du jeu ; chute de 0,025 par
+            // tick et aucun freinage dans l'air, comme la fiche ender_pearl du jeu : voir
+            // `inertia`)
+            "ender_pearl" => ("minecraft:ender_pearl", 1.5, PEARL_GRAVITY, 0.0, 20),
             _ => return false,
         };
         // (le jeu répète le clic tant que le bouton est tenu)
@@ -947,8 +1024,18 @@ impl Server {
         ) else {
             return true;
         };
+        // (la perle prise du sac : rendue si sa téléportation est refusée)
+        let refund = (survival && kind.ends_with(":ender_pearl"))
+            .then(|| self.clients.get(addr).map(|c| c.inv.held()))
+            .flatten()
+            .filter(|h| !h.is_empty())
+            .map(|mut h| {
+                h.count = 1;
+                h
+            });
         if let Some(s) = self.shots.get_mut(&id) {
             s.archer = Some(*addr);
+            s.refund = refund;
         }
         self.send_near(
             eye,
@@ -1209,8 +1296,21 @@ impl Server {
         for (addr, strength) in near {
             for (effect, level, ticks) in doses {
                 if *ticks <= 1 {
-                    // Instantané : il agit à partir d'une demi-portée
-                    if strength >= 0.5 {
+                    // Soin et dégâts instantanés : comme dans le jeu, leur force baisse avec la
+                    // distance (jusqu'à 4 blocs), au lieu de ne rien faire au-delà de 2 blocs
+                    let lvl = (*level).clamp(0, 5);
+                    if *effect == super::effects::INSTANT_HEALTH {
+                        let soin = (strength * (4i32 << lvl) as f32).round();
+                        if soin >= 1.0 {
+                            self.heal(&addr, soin);
+                        }
+                    } else if *effect == super::effects::INSTANT_DAMAGE {
+                        let coup = (strength * (6i32 << lvl) as f32).round();
+                        if coup >= 1.0 {
+                            self.hurt(&addr, coup, Cause::Magic);
+                        }
+                    } else if strength >= 0.5 {
+                        // Les autres instantanés agissent à partir d'une demi-portée
                         self.give_effect(&addr, *effect, *level, 1, true);
                     }
                 } else {
@@ -1462,7 +1562,16 @@ impl Server {
                     .shots
                     .get(&id)
                     .and_then(|s| s.trident.map(|t| (t, s.archer)));
+                // (une perle qui sort du terrain chargé ne pose personne : elle est rendue)
+                let pearl = self
+                    .shots
+                    .get(&id)
+                    .filter(|s| s.kind.ends_with(":ender_pearl"))
+                    .and_then(|s| s.archer.zip(s.refund));
                 self.end_shot(id);
+                if let Some((addr, stack)) = pearl {
+                    self.refund_pearl(&addr, Some(stack));
+                }
                 // (lanceur parti : il reste là où il s'est perdu, au lieu de disparaître)
                 if let Some((stack, home)) = lost.map(|(t, a)| {
                     (
@@ -1539,13 +1648,14 @@ impl Server {
             };
             s.pos = pos;
             if s.homing.is_none() {
-                s.vel = (s.vel.0 * 0.99, s.vel.1 * 0.99 - s.gravity, s.vel.2 * 0.99);
+                let keep = inertia(&s.kind);
+                s.vel = (s.vel.0 * keep, s.vel.1 * keep - s.gravity, s.vel.2 * keep);
             }
             let (yaw, pitch) = heading(s.vel);
             let packet = bedrock::move_actor_absolute(id, pos, pitch, yaw, yaw, false);
-            let motion = s
-                .kind
-                .contains("thrown_trident")
+            // (le trident et la perle : leur vitesse avec leur position, pour que le jeu
+            // prolonge entre deux positions la même course que le serveur)
+            let motion = (s.kind.contains("thrown_trident") || s.kind.ends_with(":ender_pearl"))
                 .then(|| bedrock::set_actor_motion(id, s.vel));
             // (au-delà de 200 joueurs, une position sur deux)
             if self.clients.len() > 200 && !(self.tick.wrapping_add(id as u64)).is_multiple_of(2) {
@@ -1641,7 +1751,7 @@ impl Server {
             s.punch,
             s.trident,
         );
-        let (homing, tipped, free) = (s.homing.is_some(), s.tipped, s.free);
+        let (homing, tipped, free, refund) = (s.homing.is_some(), s.tipped, s.free, s.refund);
         // Le breeze ne se laisse pas toucher par les projectiles (sauf les charges de vent)
         if let Touched::Mob(m) = target {
             if !kind.contains("wind_charge")
@@ -1755,7 +1865,7 @@ impl Server {
         }
         // Perle de l'Ender : celui qui l'a lancée arrive là où elle tombe
         if kind.ends_with(":ender_pearl") {
-            return self.pearl_lands(at, free, archer);
+            return self.pearl_lands(at, free, archer, refund);
         }
         // Boule de neige et œuf : aucun dégât (sauf au blaze, qui craint la neige), mais le
         // coup se sent — la créature réagit, le joueur est un peu repoussé
@@ -1801,19 +1911,21 @@ impl Server {
                 }
                 Touched::Block => {}
             }
+            // Elle se brise en éclats (six particules, comme le jeu) : neige ou débris d'œuf
+            let burst = if kind.ends_with(":snowball") {
+                Some((bedrock::LEVEL_EVENT_PARTICLE_SNOWBALL_POOF, 0))
+            } else {
+                self.item_id("egg")
+                    .map(|id| (bedrock::LEVEL_EVENT_PARTICLE_ITEM_BREAK, (id as i32) << 16))
+            };
+            if let Some((event, data)) = burst {
+                let body = bedrock::level_event(event, at, data);
+                for _ in 0..6 {
+                    self.send_near(at, bedrock::ID_LEVEL_EVENT, &body);
+                }
+            }
             if kind.ends_with(":egg") {
                 // L'œuf se brise ; une fois sur huit il en sort un poussin (rarement quatre)
-                if !self
-                    .refused_extras
-                    .contains(&bedrock::ID_SPAWN_PARTICLE_EFFECT)
-                {
-                    let dim = self.world.generator().kind.dimension() as u8;
-                    self.send_near(
-                        at,
-                        bedrock::ID_SPAWN_PARTICLE_EFFECT,
-                        &bedrock::spawn_particle_effect(dim, at, "minecraft:egg_destroy_emitter"),
-                    );
-                }
                 if self.mob_rng.below(8) == 0 {
                     let chicks = if self.mob_rng.below(32) == 0 { 4 } else { 1 };
                     for _ in 0..chicks {
@@ -1999,13 +2111,16 @@ impl Server {
     /// Le lanceur est posé au dernier point que la perle a traversé librement (`free`), là où
     /// son corps tient entier, en reculant dans cette case ou en descendant, jamais en montant
     /// ni dans le bloc touché : une perle ne fait passer ni un mur, ni un plafond. Pas de place
-    /// (fente d'un bloc), perle tombée dans le vide, ou déplacement refusé par un plugin (zone
-    /// interdite, par `PlayerMoveEvent`) : la perle se perd, sans téléportation.
+    /// (fente d'un bloc) ou déplacement refusé par un plugin (zone interdite, par
+    /// `PlayerMoveEvent`) : pas de téléportation, et la perle (`refund`, prise du sac en survie)
+    /// est rendue au lanceur, dans son sac ou à ses pieds s'il est plein. Tombée dans le vide,
+    /// elle se perd, comme dans le jeu.
     fn pearl_lands(
         &mut self,
         at: (f32, f32, f32),
         free: (f32, f32, f32),
         archer: Option<SocketAddr>,
+        refund: Option<inventory::ItemStack>,
     ) {
         let Some(addr) = archer else { return };
         let Some(old) = self
@@ -2037,14 +2152,19 @@ impl Server {
             return;
         }
         let Some(feet) = pearl_feet(free, &|x, y, z| self.shot_blocked(x, y, z)) else {
-            return;
+            return self.refund_pearl(&addr, refund);
         };
         let from = (old.0, old.1 - EYE, old.2);
         if !self.plugins_allow_move(&addr, from, feet) {
-            return;
+            return self.refund_pearl(&addr, refund);
         }
         // (monté sur une créature ou dans un bateau : la perle l'en fait descendre)
         self.dismount(&addr);
+        self.send_near(
+            old,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_PARTICLE_TELEPORT, old, 0),
+        );
         self.send_near(
             old,
             bedrock::ID_LEVEL_SOUND_EVENT,
@@ -2060,6 +2180,14 @@ impl Server {
         if self.mob_rng.below(20) == 0 {
             self.add_mob(mobs::Species::Endermite, feet);
         }
+    }
+
+    /// Rend au lanceur la perle dont la téléportation a été refusée : dans son sac, ou à ses
+    /// pieds s'il est plein. Rien en créatif (la perle n'avait pas été prise).
+    fn refund_pearl(&mut self, addr: &SocketAddr, refund: Option<inventory::ItemStack>) {
+        let Some(stack) = refund else { return };
+        self.give_or_drop(addr, stack);
+        self.show_held(addr);
     }
 
     /// Un déplacement que le serveur impose au joueur (perle, fruit de chorus) passe par les
@@ -2483,8 +2611,8 @@ fn keeps_things(name: &str) -> bool {
 /// Orientation d'un projectile d'après sa vitesse : (lacet, tangage), en degrés.
 pub(super) fn heading(vel: (f32, f32, f32)) -> (f32, f32) {
     let flat = (vel.0 * vel.0 + vel.2 * vel.2).sqrt();
-    // (convention du jeu pour un projectile : à l'inverse de celle d'une créature, sans quoi
-    // la flèche vole la pointe en arrière)
+    // (convention du jeu pour un projectile : à l'inverse de celle d'une créature, comme
+    // PocketMine et Dragonfly ; sans quoi la flèche vole la pointe en arrière)
     (
         vel.0.atan2(vel.2).to_degrees(),
         vel.1.atan2(flat).to_degrees(),
@@ -2621,14 +2749,38 @@ mod tests {
         assert!(yaw.abs() < 0.01 && pitch.abs() < 0.01);
         let (yaw, _) = heading((1.0, 0.0, 0.0));
         assert!((yaw - 90.0).abs() < 0.01);
-        // Une flèche qui retombe pique du nez : tangage négatif
+        // Une flèche qui retombe pique du nez : tangage négatif ; tirée en l'air, positif
         let (_, pitch) = heading((0.0, -1.0, 1.0));
         assert!((pitch + 45.0).abs() < 0.01);
+        let (_, pitch) = heading((0.0, 1.0, 1.0));
+        assert!((pitch - 45.0).abs() < 0.01);
     }
 
     /// Un petit monde de blocs pleins pour les tests de la perle.
     fn solid(cells: &[(i32, i32, i32)]) -> impl Fn(i32, i32, i32) -> bool + '_ {
         move |x, y, z| cells.contains(&(x, y, z))
+    }
+
+    #[test]
+    fn a_pearl_flies_as_far_as_the_game_draws_it() {
+        // Lancée à 45° depuis les yeux (1,5 bloc au-dessus du sol plat), à 1,5 bloc par tick :
+        // la fiche du jeu (chute 0,025, aucun freinage) la pose vers 93 blocs ; avec le
+        // freinage des autres projectiles (0,99) et une chute de 0,03, elle tombait à 52
+        let range = |kind: &str, gravity: f32| {
+            let a = 45f32.to_radians();
+            let (mut x, mut y, mut vx, mut vy) = (0.0f32, 1.5f32, 1.5 * a.cos(), 1.5 * a.sin());
+            let keep = inertia(kind);
+            while y > 0.0 {
+                x += vx;
+                y += vy;
+                vx *= keep;
+                vy = vy * keep - gravity;
+            }
+            x
+        };
+        let pearl = range("minecraft:ender_pearl", PEARL_GRAVITY);
+        assert!((90.0..96.0).contains(&pearl), "perle à {pearl} blocs");
+        assert!(range("minecraft:snowball", 0.03) < 55.0);
     }
 
     #[test]

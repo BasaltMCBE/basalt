@@ -4,10 +4,12 @@
 proxy les amène sur les serveurs Basalt du réseau (lobby, mini-jeux…). Ils passent ensuite d'un
 serveur à l'autre **sans écran de chargement** : leur jeu reste connecté au proxy, seule la
 liaison entre le proxy et les serveurs change.
-Le jeu ne se reconnecte pas (ni packs ni chargement du monde) ; il montre seulement un court
-écran de dimension, refermé dès que le terrain autour du joueur est arrivé. C'est le seul moyen
-de lui faire oublier les chunks du serveur précédent : entre deux serveurs de même dimension,
-il passe un instant par une autre, vide.
+Le jeu ne se reconnecte pas (ni packs ni chargement du monde). Entre deux serveurs de même
+dimension (surface vers surface, par exemple), il n'y a aucun écran : le joueur est déplacé, les
+chunks que le jeu garde du serveur précédent sont effacés par des chunks vides, et le vrai
+terrain les remplace du centre vers l'extérieur. Vers une autre dimension (surface vers Nether),
+le jeu montre son court écran de dimension, refermé dès que le terrain autour du joueur est
+arrivé.
 
 ```
              Internet                         réseau privé / cette machine
@@ -91,7 +93,8 @@ alias de `aliases`) ; le port est ignoré.
 2. Le serveur d'arrivée ne renvoie ni packs ni StartGame : il fait comme un changement de
    monde (position, état du joueur, terrain). Le joueur garde le même numéro d'entité sur tout
    le réseau. Si la dimension change (surface → Nether), le jeu montre son court écran de
-   dimension, sinon rien. Ce que le jeu ne reçoit qu'une fois, à l'entrée sur le réseau,
+   dimension ; sinon aucun écran, et les chunks du serveur précédent sont effacés (chunks
+   vides) avant l'arrivée du vrai terrain. Ce que le jeu ne reçoit qu'une fois, à l'entrée sur le réseau,
    n'est pas renvoyé : les ornements d'armure (`server.trims`) restent ceux du premier
    serveur. Déclarez donc les mêmes sur tous les serveurs.
 

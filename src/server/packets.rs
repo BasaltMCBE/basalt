@@ -110,30 +110,6 @@ impl Server {
                     debug!("[paquets] <- {} : id {} ({} octets)", addr, id, body.len());
                 }
             }
-            // Faux passage d'un transfert : le jeu confirme qu'il est dans l'autre dimension
-            // (PlayerAction « changement terminé », ou fin de l'écran de chargement)
-            if (id == bedrock::ID_PLAYER_ACTION || id == bedrock::ID_SERVERBOUND_LOADING_SCREEN)
-                && self
-                    .clients
-                    .get(&addr)
-                    .map(|c| c.transfer_wait.is_some())
-                    .unwrap_or(false)
-            {
-                let done = if id == bedrock::ID_PLAYER_ACTION {
-                    matches!(
-                        bedrock::read_player_action(&body),
-                        Some((_, bedrock::ACTION_DIMENSION_CHANGE_DONE))
-                    )
-                } else {
-                    // (type 2 : fin de l'écran)
-                    let mut pos = 0;
-                    bedrock::read_vari32(&body, &mut pos) == Some(2)
-                };
-                if done {
-                    self.transfer_settle(&addr);
-                }
-                continue;
-            }
             if id == super::latency::ID_NETWORK_STACK_LATENCY {
                 // Réponse du jeu à une sonde de ping
                 self.latency_reply(&addr, &body);
@@ -586,8 +562,14 @@ impl Server {
                             &bedrock::jigsaw_structure_data(),
                         );
                     }
-                    if features.voxel_shapes {
-                        self.send(&addr, bedrock::ID_VOXEL_SHAPES, &bedrock::voxel_shapes());
+                    if features.voxel_shapes && !self.send_captured(&addr, bedrock::ID_VOXEL_SHAPES)
+                    {
+                        let protocol = self.clients.get(&addr).map(|c| c.protocol).unwrap_or(0);
+                        self.send(
+                            &addr,
+                            bedrock::ID_VOXEL_SHAPES,
+                            &bedrock::voxel_shapes(protocol),
+                        );
                     }
                     self.send(&addr, bedrock::ID_START_GAME, &start);
                     if self.cfg.debug {
@@ -1070,6 +1052,8 @@ impl Server {
                 // PlayerToggleCrafterSlotRequest
                 (Stage::InGame, 306) => self.on_crafter_slot(&addr, &body),
                 (Stage::InGame, 77) => self.on_command_request(&addr, &body),
+                // SettingsCommand : un réglage du monde changé dans les paramètres du jeu
+                (Stage::InGame, 140) => self.on_settings_command(&addr, &body),
                 (Stage::InGame, command_blocks::ID_COMMAND_BLOCK_UPDATE) => {
                     self.on_command_block_update(&addr, &body)
                 }
@@ -1091,6 +1075,12 @@ impl Server {
                     // Geste du bras (frapper, miner, poser) : montré aux joueurs qui le voient,
                     // au plus quatre fois par seconde
                     let now = self.tick;
+                    // PlayerArmSwingEvent : chaque geste du bras (clic gauche, même dans le vide)
+                    if body.first() == Some(&1) && self.plugins.listens("PlayerArmSwingEvent") {
+                        if let Some(action) = bedrock::swing_action(&body) {
+                            self.arm_swing_event(&addr, action);
+                        }
+                    }
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.last_gesture = now;
                     }
@@ -1545,6 +1535,7 @@ impl Server {
                     } else if !message.is_empty() {
                         self.broadcast_all(bedrock::ID_TEXT, &bedrock::text_raw(&message));
                     }
+                    self.send_camera_presets(&addr);
                     self.send_commands(&addr);
                 }
                 _ => {}
@@ -1632,6 +1623,7 @@ impl Server {
                         ping_next: 0,
                         ping_ms: None,
                         score_tag: String::new(),
+                        time_override: None,
                         player_props: Vec::new(),
                         contact_at: None,
                         in_wall: 0,
@@ -1676,13 +1668,17 @@ impl Server {
                         hurt_amount: 0.0,
                         chat_window: Instant::now(),
                         chat_count: 0,
+                        book_window: 0,
+                        book_count: 0,
+                        rename_window: 0,
+                        rename_count: 0,
                         interactions_logged: 0,
                         unread_logged: 0,
                         gesture_logged: 0,
                         last_input: Instant::now(),
                         spawn_pending: false,
                         spawn_quick: 0,
-                        transfer_wait: None,
+                        spawn_dimension: false,
                         in_portal: 0,
                         chunk_next: 0,
                         chunk_sent: 0,

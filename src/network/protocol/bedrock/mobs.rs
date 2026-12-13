@@ -284,6 +284,10 @@ pub fn boat_metadata(wood: i32) -> Vec<(u32, Meta)> {
 
 /// Indicateurs (numéros du jeu) : bébé, amoureux, tondu.
 pub const FLAG_BABY: i64 = 1 << 11;
+/// Nom affiché quand on vise l'entité (14), ou toujours, même de loin (15). Le jeu lit ces
+/// indicateurs : la donnée 81 seule ne suffit pas à montrer le nom sans viser.
+pub const FLAG_CAN_SHOW_NAME: i64 = 1 << 14;
+pub const FLAG_ALWAYS_SHOW_NAME: i64 = 1 << 15;
 pub const FLAG_IN_LOVE: i64 = 1 << 7;
 pub const FLAG_SHEARED: i64 = 1 << 31;
 /// Montures : sellée, apprivoisée, dirigée au clavier par son cavalier, saut chargé
@@ -570,6 +574,13 @@ pub const LEVEL_EVENT_START_BREAK: i32 = 3600;
 pub const LEVEL_EVENT_STOP_BREAK: i32 = 3601;
 /// Éclaboussures colorées d'une potion qui se brise (la couleur est donnée avec)
 pub const LEVEL_EVENT_PARTICLE_SPLASH: i32 = 2002;
+/// Particule « ancienne » : 0x4000 | numéro de particule (ParticleIds de pmmp/BedrockProtocol,
+/// LevelEventParticleLegacyEvent de gophertunnel). Boule de neige qui se brise (« poof »).
+pub const LEVEL_EVENT_PARTICLE_SNOWBALL_POOF: i32 = 0x4000 | 15;
+/// Débris d'un objet qui se brise (œuf) ; donnée = identifiant de l'objet << 16 | méta.
+pub const LEVEL_EVENT_PARTICLE_ITEM_BREAK: i32 = 0x4000 | 14;
+/// Nuage violet d'une téléportation (perle de l'Ender, enderman, fruit de chorus).
+pub const LEVEL_EVENT_PARTICLE_TELEPORT: i32 = 2013;
 /// Nuage d'une explosion (particule « huge_explode_seed » ; numéro non vérifié en jeu)
 pub const LEVEL_EVENT_PARTICLE_EXPLOSION: i32 = 0x4000 | 17;
 /// Sifflement d'une mèche de TNT qui s'allume
@@ -1040,6 +1051,24 @@ mod property_tests {
     }
 
     #[test]
+    fn a_projectile_appears_already_tilted() {
+        // (identifiants 5 sur un octet, nom de 15 lettres précédé de sa longueur, puis
+        // position et vitesse : le tangage suit, puis le lacet)
+        let p = super::add_projectile(
+            5,
+            "minecraft:arrow",
+            (0.0, 70.0, 0.0),
+            (0.0, 1.0, 1.0),
+            45.0,
+            30.0,
+            &[],
+        );
+        let at = 1 + 1 + 1 + 15 + 6 * 4;
+        let f = |i: usize| f32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
+        assert_eq!((f(at), f(at + 4)), (45.0, 30.0));
+    }
+
+    #[test]
     fn the_armadillo_property_matches_the_official_server() {
         let hex: String = super::actor_property_armadillo()
             .iter()
@@ -1091,6 +1120,51 @@ pub fn add_actor_with(
     metadata: &[(u32, Meta)],
     properties: &[(u32, i32)],
 ) -> Vec<u8> {
+    add_actor_full(
+        id, kind, pos, motion, 0.0, yaw, health, mount, rider, metadata, properties,
+    )
+}
+
+/// AddActor d'un projectile : il apparaît déjà incliné (tangage, positif vers le haut). Le jeu
+/// garde l'inclinaison de l'apparition : sans elle, une flèche tirée en l'air vole à plat.
+pub fn add_projectile(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    metadata: &[(u32, Meta)],
+) -> Vec<u8> {
+    add_actor_full(
+        id,
+        kind,
+        pos,
+        motion,
+        pitch,
+        yaw,
+        (1.0, 1.0),
+        None,
+        None,
+        metadata,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_actor_full(
+    id: i64,
+    kind: &str,
+    pos: (f32, f32, f32),
+    motion: (f32, f32, f32),
+    pitch: f32,
+    yaw: f32,
+    health: (f32, f32),
+    mount: Option<(f32, f32)>,
+    rider: Option<i64>,
+    metadata: &[(u32, Meta)],
+    properties: &[(u32, i32)],
+) -> Vec<u8> {
     let mut w = W::default();
     w.vari64(id); // identifiant unique
     w.varu64(id as u64); // identifiant d'exécution
@@ -1098,7 +1172,7 @@ pub fn add_actor_with(
     for v in [pos.0, pos.1, pos.2, motion.0, motion.1, motion.2] {
         w.f32(v);
     }
-    w.f32(0.0); // tangage
+    w.f32(pitch); // tangage
     w.f32(yaw);
     w.f32(yaw); // tête
     w.f32(yaw); // corps
