@@ -2810,7 +2810,7 @@ server.entities.create("monserveur:garde", {
 
 | Ordre | Effet |
 |---|---|
-| `creature:walkTo(x, z)` | marche jusqu'à ce point |
+| `creature:walkTo(x, z, allure)` | marche jusqu'à ce point ; `allure` (facultative, 0,1 à 3) multiplie sa vitesse : 1 = sa pleine vitesse, comme quand elle poursuit, 1,3 = elle court. Sans elle, l'allure de promenade de son espèce. `calm()` l'oublie |
 | `creature:attack(joueur)` | s'en prend à ce joueur (créature hostile : `hostile = true` ou un monstre) |
 | `creature:calm()` | oublie sa cible |
 | `follow(joueur)`, `teleport(x, y, z)`, `setHealth(n)`, `setNameTag(texte)`, `kill()`, `remove()` | comme plus bas |

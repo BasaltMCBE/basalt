@@ -1294,9 +1294,12 @@ CLASSES.CreatureTickEvent.getEntities = function(self)
   return out
 end
 -- Ordres d'IA : marcher jusqu'à un point, s'en prendre à un joueur (créature hostile), se calmer
-function Creature:walkTo(x, z)
-  if type(x) ~= "number" or type(z) ~= "number" then error("creature:walkTo(x, z)", 2) end
-  modify("mob-act", string.format("%d", self.id), "walk", string.format("%.3f\t%.3f", x, z))
+function Creature:walkTo(x, z, speed)
+  if type(x) ~= "number" or type(z) ~= "number" then error("creature:walkTo(x, z, allure)", 2) end
+  if speed ~= nil and type(speed) ~= "number" then error("creature:walkTo(x, z, allure)", 2) end
+  local v = string.format("%.3f\t%.3f", x, z)
+  if speed then v = v .. string.format("\t%.3f", speed) end
+  modify("mob-act", string.format("%d", self.id), "walk", v)
 end
 function Creature:attack(player)
   local name = type(player) == "table" and player.name or player

@@ -2500,6 +2500,9 @@ pub(super) struct Mob {
     sheared: bool,
     /// Destination de la promenade en cours
     target: Option<(f32, f32)>,
+    /// Allure demandée par un plugin avec `walkTo(x, z, allure)` (multiplie sa vitesse ; sans
+    /// elle, l'allure de promenade de son espèce)
+    walk_speed: Option<f32>,
     /// Ticks de fuite restants (après un coup)
     panic: u32,
     /// Ticks de recul restants (après un coup)
@@ -5185,6 +5188,7 @@ impl Server {
             love: 0,
             sheared: false,
             target: None,
+            walk_speed: None,
             panic: 0,
             knock: 0,
             hurt_tick: 0,
@@ -6742,7 +6746,7 @@ impl Server {
         }
         let (stroll, panic, tempt, follow) = m.species.multipliers();
         let attr = m.movement();
-        let mut speed = ground_speed(attr * stroll);
+        let mut speed = ground_speed(attr * m.walk_speed.filter(|_| m.target.is_some()).unwrap_or(stroll));
         let mut stop_at = 0.4;
         let tempting: &[&str] = if m.species.mount() && !m.tamed {
             &[]
@@ -10549,10 +10553,11 @@ impl Server {
                     .filter_map(|n| n.parse::<f32>().ok())
                     .filter(|n| n.is_finite())
                     .collect();
-                if let (&[x, z], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                if let (&[x, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
                     m.leader = None;
                     m.attack = None;
                     m.target = Some((x, z));
+                    m.walk_speed = rest.first().map(|s| s.clamp(0.1, 3.0));
                 }
             }
             "attack" => {
@@ -10575,6 +10580,7 @@ impl Server {
             }
             "calm" => {
                 if let Some(m) = self.mobs.get_mut(&id) {
+                    m.walk_speed = None;
                     m.attack = None;
                     m.angry = None;
                     m.target = None;
