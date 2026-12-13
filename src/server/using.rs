@@ -22,10 +22,7 @@ impl Server {
             0
         };
         gliding
-            | if c.using_until > 0
-                || c.eating.is_some()
-                || c.drawing.map(|t| t != u64::MAX).unwrap_or(false)
-            {
+            | if c.using_until > 0 || c.eating.is_some() || c.drawing.is_some() {
                 FLAG_USING
             } else {
                 0
