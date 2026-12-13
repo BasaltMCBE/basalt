@@ -371,6 +371,7 @@ annulé n'est plus transmis aux écouteurs suivants, sauf à ceux qui demandent 
 | `PlayerItemUseEvent` | oui (l'objet ne fait rien) | `getPlayer()`, `getItem()` | — |
 | `PlayerItemHoldEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (ticks depuis le début de l'appui) : à chaque tick tant qu'un objet créé avec `hold = true` est gardé enfoncé | — |
 | `PlayerItemReleaseEvent` | non | `getPlayer()`, `getItem()`, `getTicks()` (durée de l'appui) : le clic est relâché, ou l'objet a quitté la main | — |
+| `PlayerArmSwingEvent` | non | `getPlayer()`, `getItem()` (l'objet tenu, `nil` main vide) : le joueur balance le bras (clic gauche ou appui sur l'écran tactile : frapper, miner, ou cliquer dans le vide). Le jeu répète le geste tant que le clic reste enfoncé (environ toutes les 5 ticks) : de quoi tirer au clic gauche | — |
 | `PlayerItemConsumeEvent` | oui (l'aliment n'est pas mangé) | `getPlayer()`, `getItem()` | — |
 | `PlayerExhaustEvent` | oui (le point de faim n'est pas perdu) | `getPlayer()`, `getAmount()` (fatigue qui va coûter un point) | — |
 | `PlayerExperienceChangeEvent` | oui | `getPlayer()`, `getAmount()` (points gagnés) | `setAmount(n)` |

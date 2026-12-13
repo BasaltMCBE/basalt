@@ -1099,6 +1099,13 @@ impl Server {
                     // Geste du bras (frapper, miner, poser) : montré aux joueurs qui le voient,
                     // au plus quatre fois par seconde
                     let now = self.tick;
+                    // PlayerArmSwingEvent : chaque geste du bras (clic gauche, même dans le vide)
+                    if body.first() == Some(&1)
+                        && bedrock::animate_tail(&body).is_some()
+                        && self.plugins.listens("PlayerArmSwingEvent")
+                    {
+                        self.arm_swing_event(&addr);
+                    }
                     if let Some(c) = self.clients.get_mut(&addr) {
                         c.last_gesture = now;
                     }
