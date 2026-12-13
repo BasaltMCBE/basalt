@@ -1670,6 +1670,8 @@ impl Server {
                         chat_count: 0,
                         book_window: 0,
                         book_count: 0,
+                        rename_window: 0,
+                        rename_count: 0,
                         interactions_logged: 0,
                         unread_logged: 0,
                         gesture_logged: 0,
