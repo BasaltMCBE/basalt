@@ -5370,6 +5370,100 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// L'arbalète, comme le jeu la manie : un clic commence le chargement, le jeu renvoie un clic
+/// quand il a fini de la charger (bouton toujours tenu) et c'est lui qui la charge (avec
+/// l'événement 74 « fini de charger ») ; un clic suivant tire, sans relâchement entre les
+/// deux. Un second clic trop tôt annule le chargement.
+#[test]
+fn players_load_and_fire_a_crossbow() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-arbalete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local Arbalete = {}
+function Arbalete:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:setGamemode(0)
+  p:give("minecraft:crossbow", 1)
+  p:give("minecraft:arrow", 64)
+end
+server.registerEvents(Arbalete)
+server.command("fleches", "Flèches restantes", function(args, p)
+  p:sendMessage("fleches=" .. p:getInventory():getItem(1):getCount())
+end)
+"#;
+    write_plugin(&dir, "arbalete", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Alex");
+    let drain = |c: &mut Client, ms: u64| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            c.recv_game(true);
+        }
+    };
+    drain(&mut c, 2000);
+    let click = |c: &mut Client| c.game(30, &[0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], Some(0xff));
+    // (événement d'entité 74 : après l'identifiant, en entier variable)
+    let charged_event = |id: u32, body: &[u8]| {
+        id == 27
+            && body
+                .iter()
+                .position(|b| *b < 0x80)
+                .is_some_and(|i| body.get(i + 1) == Some(&74))
+    };
+    // Second clic bien trop tôt : pas chargée
+    click(&mut c);
+    drain(&mut c, 150);
+    click(&mut c);
+    let mut loaded = false;
+    let until = std::time::Instant::now() + Duration::from_millis(800);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        loaded |= charged_event(id, &body);
+    }
+    assert!(!loaded, "l'arbalète s'est chargée en un instant");
+    // Chargement complet : le second clic du jeu la charge
+    click(&mut c);
+    drain(&mut c, 1300);
+    click(&mut c);
+    let (mut event, mut item) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && !(event && item) {
+        let (id, body) = c.recv_game(true);
+        event |= charged_event(id, &body);
+        item |= body.windows(11).any(|w| w == b"chargedItem");
+    }
+    assert!(event, "le jeu n'apprend pas que l'arbalète est chargée");
+    assert!(item, "l'arbalète renvoyée ne porte pas sa flèche");
+    // Le clic suivant tire, sans relâchement entre les deux
+    drain(&mut c, 400);
+    click(&mut c);
+    let mut arrow = false;
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && !arrow {
+        let (id, body) = c.recv_game(true);
+        arrow = id == 13 && body.windows(15).any(|w| w == b"minecraft:arrow");
+    }
+    assert!(arrow, "l'arbalète chargée ne tire pas");
+    // Une seule flèche dépensée (le chargement annulé n'en prend pas)
+    let text = "/fleches";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let mut count = false;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until && !count {
+        let (id, body) = c.recv_game(true);
+        count = id == 9 && body.windows(10).any(|w| w == b"fleches=63");
+    }
+    assert!(count, "il fallait une seule flèche dépensée");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un plugin de cosmétiques : particule, son, titre, barre d'action et casque arrivent chez le
 /// joueur, et le plugin relit ce qu'il porte.
 #[test]
