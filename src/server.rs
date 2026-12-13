@@ -1307,6 +1307,8 @@ pub struct Server {
     player_list_refused: bool,
     /// Photo des créatures pour les plugins, et le tick où elle a été prise
     mob_snaps: std::cell::RefCell<(u64, Arc<Vec<(String, Vec<crate::lua::MobSnap>)>>)>,
+    /// Objets au sol de chaque monde, pour les plugins (même cache que les créatures)
+    ground_snaps: std::cell::RefCell<(u64, Arc<Vec<(String, Vec<crate::lua::GroundSnap>)>>)>,
     /// Dernière créature apparue par `summon_mob`
     last_summoned: Option<i64>,
     /// Créatures qu'un plugin vient de faire apparaître : (plugin, son numéro d'attente) →
@@ -1479,6 +1481,8 @@ struct GroundItem {
     age: u64,
     /// Ramassable à partir de ce tick
     pickup_at: u64,
+    /// Plugin qui l'a lâché (`monde:dropItem`) et son numéro de suivi chez ce plugin
+    owner: Option<(Arc<str>, i64)>,
 }
 
 /// Durée de vie d'un objet au sol : 5 minutes.
@@ -1934,6 +1938,7 @@ impl Server {
             animate_refused: false,
             player_list_refused: false,
             mob_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
+            ground_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
             last_summoned: None,
             tickets: HashMap::new(),
             cameras: camera::Cameras::default(),

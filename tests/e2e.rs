@@ -12947,6 +12947,83 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// monde:dropItem rend l'objet au sol : sa position suit sa chute, il est listé par
+/// monde:getDroppedItems, et objet:remove() le retire
+#[test]
+fn a_plugin_follows_and_removes_an_item_it_dropped() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-suivi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "suivi",
+        r#"
+local T = {}
+server.command("t", "suivi d'un objet au sol", function(args, j)
+  local w = server.getWorld()
+  if args[1] == "lance" then
+    local x, y, z = j:getPosition()
+    T.depart = { x + 4, y + 3, z }
+    T.objet = w:dropItem("minecraft:diamond", x + 4, y + 3, z, { delay = 200, motion = { 0.3, 0.2, 0 } })
+    local a, b, c = T.objet:getPosition()
+    j:sendMessage("lance " .. tostring(a ~= nil and math.abs(a - x - 4) < 0.01))
+  elseif args[1] == "ou" then
+    local a, b, c = T.objet:getPosition()
+    local bouge = a ~= nil and (math.abs(a - T.depart[1]) > 0.5 or math.abs(b - T.depart[2]) > 0.5)
+    j:sendMessage("ou " .. tostring(T.objet:isValid()) .. "," .. tostring(bouge) .. "," .. T.objet:getItemName() .. "," .. #w:getDroppedItems())
+    T.objet:remove()
+  elseif args[1] == "fin" then
+    j:sendMessage("fin " .. tostring(T.objet:isValid()) .. "," .. #w:getDroppedItems())
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let reponse = |c: &mut Client, mot: &str| -> String {
+        let until = std::time::Instant::now() + Duration::from_millis(2000);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                let text = String::from_utf8_lossy(&body).to_string();
+                if id == 9 {
+                    if let Some(at) = text.find(&format!("{} ", mot)) {
+                        return text[at + mot.len() + 1..]
+                            .chars()
+                            .take_while(|c| c.is_ascii_graphic())
+                            .collect();
+                    }
+                }
+            }
+        }
+        String::new()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/t lance");
+    assert_eq!(
+        reponse(&mut steve, "lance"),
+        "true",
+        "position de départ tout de suite"
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    command(&mut steve, "/t ou");
+    assert_eq!(reponse(&mut steve, "ou"), "true,true,minecraft:diamond,1");
+    command(&mut steve, "/t fin");
+    assert_eq!(reponse(&mut steve, "fin"), "false,0");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// monde:setLidOpen : le couvercle reste ouvert, aussi pour un joueur arrivé après
 #[test]
 fn a_plugin_holds_a_chest_lid_open() {

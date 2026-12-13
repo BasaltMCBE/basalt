@@ -1509,6 +1509,35 @@ w:dropItem("minecraft:apple", 0.5, 65, 0.5, { delay = 40, motion = { 0, 0.3, 0 }
 | `delay` | 10 | ticks avant de pouvoir être ramassé (20 min au plus) |
 | `motion` | `{ 0, 0, 0 }` | vitesse de départ `{ x, y, z }` en blocs par tick |
 
+`dropItem` rend l'objet au sol, à suivre (une lueur qui l'accompagne, un butin à effacer) :
+
+```lua
+local objet = w:dropItem("minecraft:emerald", 0.5, 70, 0.5, { motion = { 0.2, 0.3, 0 } })
+server.getScheduler():scheduleRepeatingTask(function()
+  local x, y, z = objet:getPosition()        -- nil : ramassé, fusionné, disparu
+  if x then w:spawnParticle("minecraft:villager_happy", x, y + 0.5, z) end
+end, 5)
+```
+
+| Méthode | |
+|---|---|
+| `objet:getPosition()` | `x, y, z` où il est (photo du début du tick), ou `nil` s'il n'est plus au sol |
+| `objet:isValid()` | encore au sol ? |
+| `objet:getItemName()`, `objet:getCount()` | l'objet et le nombre du tas |
+| `objet:getWorldName()` | son monde |
+| `objet:remove()` | le retire (sans que personne le ramasse) |
+
+Juste après `dropItem`, la position est celle de départ ; la vraie arrive au tick suivant. Quand
+deux tas pareils fusionnent, le suivi passe au tas qui reste. Après un redémarrage du serveur,
+les objets gardés dans le monde ne sont plus suivis.
+
+`monde:getDroppedItems()` liste tous les objets au sol du monde (les mêmes objets, aussi ceux
+des joueurs et des créatures), par exemple pour tout effacer entre deux parties :
+
+```lua
+for _, objet in ipairs(w:getDroppedItems()) do objet:remove() end
+```
+
 ### Couvercles
 
 `monde:setLidOpen(x, y, z, ouvert)` ouvre le couvercle d'un coffre (ou coffre piégé, boîte de

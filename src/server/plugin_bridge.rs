@@ -96,6 +96,7 @@ impl Server {
             others: self.other_views(),
             blocks: self.plugin_blocks.clone(),
             mobs: self.all_mob_snaps(),
+            ground: self.all_ground_snaps(),
             tiles,
             games,
             tile_edits: HashMap::new(),
@@ -313,6 +314,7 @@ impl Server {
                         || kind == "game"
                         || kind == "schedule"
                         || kind == "drop-item"
+                        || kind == "ground-remove"
                         || kind == "lid" =>
                 {
                     go(self)
@@ -558,24 +560,49 @@ impl Server {
                     let v: Vec<f32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
                     let (count, sheet) = value.split_once('\t').unwrap_or(("0", ""));
                     let count = count.parse::<u8>().unwrap_or(0).min(64);
+                    // « délai numéro » : le numéro de suivi de l'objet rendu au plugin
+                    let (delay, ticket) = delay.split_once(' ').unwrap_or((&delay, "0"));
+                    let ticket = ticket.parse::<i64>().unwrap_or(0);
                     let delay = delay.parse::<u64>().unwrap_or(10).min(20 * 60);
                     match (&v[..], self.plugin_stack(sheet, count)) {
                         (&[x, y, z, vx, vy, vz], Some(stack))
                             if v.iter().all(|n| n.is_finite()) =>
                         {
                             let clamp = |n: f32| n.clamp(-4.0, 4.0);
-                            self.drop_stack(
+                            let id = self.next_id;
+                            let dropped = self.drop_stack(
                                 (x, y, z),
                                 (clamp(vx), clamp(vy), clamp(vz)),
                                 stack,
                                 delay,
                             );
+                            if dropped && ticket > 0 {
+                                if let Some(g) = self.ground.get_mut(&id) {
+                                    g.owner = Some((Arc::from(plugin.as_str()), ticket));
+                                }
+                            }
                         }
                         _ => warn!(
                             "[{}] monde:dropItem : objet inconnu « {} »",
                             plugin,
                             crate::log::clean(sheet.split('\t').next().unwrap_or(""), 64)
                         ),
+                    }
+                }
+                // Retire un objet au sol : « #identifiant » (monde:getDroppedItems) ou le numéro
+                // de suivi d'un objet lâché par ce plugin
+                Action::Modify(plugin, kind, which, _, _) if kind == "ground-remove" => {
+                    let id = match which.strip_prefix('#') {
+                        Some(n) => n.parse::<i64>().ok(),
+                        None => which.parse::<i64>().ok().and_then(|t| {
+                            self.ground.iter().find_map(|(id, g)| match &g.owner {
+                                Some((p, n)) if **p == *plugin && *n == t => Some(*id),
+                                _ => None,
+                            })
+                        }),
+                    };
+                    if let Some(id) = id {
+                        self.remove_ground_item(id, None);
                     }
                 }
                 Action::Modify(plugin, kind, at, _, ticks) if kind == "schedule" => {

@@ -772,8 +772,12 @@ function World:dropItem(item, x, y, z, options)
   local m = type(options.motion) == "table" and options.motion or {}
   local delay = math.max(0, math.min(20 * 60, math.floor(tonumber(options.delay) or 10)))
   use_world(self.name)
+  Dropped.ticket = Dropped.ticket + 1
   modify("drop-item", x .. " " .. y .. " " .. z .. " " .. (tonumber(m.x or m[1]) or 0) .. " " .. (tonumber(m.y or m[2]) or 0) .. " " .. (tonumber(m.z or m[3]) or 0),
-    tostring(delay), item.count .. "\t" .. sheet_of(item))
+    delay .. " " .. Dropped.ticket, item.count .. "\t" .. sheet_of(item))
+  -- l'objet au sol, à suivre : position, encore là ?, retirer
+  return Dropped.new(self.name, { ticket = Dropped.ticket, name = item.name, count = item.count,
+    x = tonumber(x), y = tonumber(y), z = tonumber(z), born = server.millis() })
 end
 -- Ouvre (ou referme) le couvercle d'un coffre, d'un coffre piégé, d'une boîte de Shulker ou d'un
 -- tonneau, sans que personne ne regarde dedans : ouvert, il le reste jusqu'à setLidOpen(..., false)
