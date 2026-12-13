@@ -522,6 +522,11 @@ impl Server {
                         warn!("[{}] server.playerProperties.define : « {} » refusée (nom « monplugin:nom », bornes, ou plus de place : 32 au plus)", plugin, name);
                     }
                 }
+                Action::Modify(plugin, kind, name, _, value)
+                    if matches!(kind.as_str(), "camera" | "camera-preset" | "camera-spline") =>
+                {
+                    self.plugin_camera_action(&plugin, &kind, &name, &value)
+                }
                 Action::Modify(plugin, kind, id, op, value) if kind == "map" => {
                     self.plugin_map_action(&plugin, &id, &op, &value)
                 }

@@ -11,6 +11,7 @@ mod blocks;
 mod boats;
 mod books;
 mod bundles;
+mod camera;
 mod carts;
 mod chat;
 mod chests;
@@ -1314,6 +1315,8 @@ pub struct Server {
     /// identifiant. `server.entities.spawn` rend la créature avant qu'elle n'existe ; ses
     /// ordres portent ce numéro (négatif), traduit ici.
     tickets: HashMap<(String, i64), i64>,
+    /// Préréglages et chemins de caméra (ceux du jeu, puis ceux des plugins)
+    cameras: camera::Cameras,
     /// Un skin de plugin a été montré ; et le jeu en a refusé un (ils ne sont plus employés)
     plugin_skins_shown: bool,
     plugin_skins_refused: bool,
@@ -1938,6 +1941,7 @@ impl Server {
             ground_snaps: std::cell::RefCell::new((0, Arc::new(Vec::new()))),
             last_summoned: None,
             tickets: HashMap::new(),
+            cameras: camera::Cameras::default(),
             plugin_skins_shown: false,
             plugin_skins_refused: false,
             releases: Vec::new(),

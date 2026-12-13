@@ -1706,6 +1706,42 @@ joueur:getInventory():addItem(server.maps.item("monplugin:damier"))  -- ou la do
 - Une image plus grande se coupe en cartes de 128 × 128, posées dans des cadres côte à côte.
 - 4 096 images au plus.
 
+## Caméra
+
+La caméra d'un joueur se pilote comme avec la commande `/camera` du jeu : préréglages
+(`minecraft:free`, `minecraft:first_person`, `minecraft:third_person`,
+`minecraft:third_person_front`, `minecraft:follow_orbit`, `minecraft:fixed_boom`), fondus,
+champ de vision, caméra accrochée à une entité ou tournée vers elle, chemins.
+
+```lua
+-- Vue d'en haut, atteinte en 2 secondes, puis retour à la normale avec /camera … clear
+j:setCamera("minecraft:free", { pos = {x, y + 20, z}, rot = {90, 0}, ease = {2, "in_out_sine"} })
+j:setCamera("minecraft:free", { pos = {0, 80, 0}, facing = creature })  -- regarde une créature
+j:fadeCamera({ fadeIn = 0.5, hold = 1, fadeOut = 0.5, color = {0, 0, 0} })
+j:clearCamera()
+-- Ou n'importe quelle ligne de /camera, sans les joueurs visés (les ~ partent du joueur)
+j:camera("set minecraft:third_person view_offset 1 0.5 entity_offset 0 0.5 0")
+```
+
+| | | |
+|---|---|---|
+| Préréglage | `joueur:setCamera(préréglage, options)` | options : `pos = {x, y, z}`, `rot = {tangage, lacet}` ou `facing = {x, y, z}` / une créature / un joueur, `ease = {durée, "adoucissement"}`, `viewOffset = {x, y}`, `entityOffset = {x, y, z}`, `default = true` |
+| | `joueur:clearCamera()` | rend la caméra normale (`/camera … clear`) |
+| Ligne `/camera` | `joueur:camera(ligne)` | tout ce que `/camera` accepte après les joueurs visés |
+| Fondu | `joueur:fadeCamera({ fadeIn, hold, fadeOut, color })` | durées en secondes (10 au plus), couleur de 0 à 255 ; sans rien : le fondu du jeu |
+| Champ de vision | `joueur:setCameraFov(champ, durée, adoucissement)` | de 30 à 110 |
+| | `joueur:clearCameraFov(durée, adoucissement)` | champ de vision du joueur |
+| Entité | `joueur:attachCamera(entité)`, `joueur:detachCamera()` | caméra accrochée à une créature ou un joueur |
+| | `joueur:setCameraTarget(entité, {x, y, z})`, `joueur:removeCameraTarget()` | caméra tournée vers une entité (décalage du centre visé facultatif) |
+| Chemin | `joueur:playCameraSpline(nom)` | joue un chemin enregistré par `server.camera.addSpline` (aussi `/camera … play_spline <nom>`) |
+| Préréglage de plugin | `server.camera.addPreset(nom, options)` | `"monplugin:vue"`, avec `parent` (un préréglage existant) et `pos`, `rot`, `rotationSpeed`, `snapToTarget`, `horizontalLimit`, `verticalLimit`, `continueTargeting`, `trackingRadius`, `viewOffset`, `entityOffset`, `radius`, `minYaw`, `maxYaw`, `audioListener` (`"camera"` ou `"player"`), `playerEffects`, `controlScheme` (0 à 4) ; envoyé aussitôt à tous et proposé par `/camera` (64 au plus) |
+| Chemin de plugin | `server.camera.addSpline(nom, options)` | `time` (secondes), `points = { {x, y, z}, … }` (2 à 256), `linear = true` pour des segments droits, `progress = { {valeur 0 à 1, instant, "adoucissement"}, … }`, `rotations = { {tangage, lacet, roulis, instant, "adoucissement"}, … }` |
+
+Adoucissements : `linear`, `spring`, et `in_`, `out_` ou `in_out_` suivi de `quad`, `cubic`,
+`quart`, `quint`, `sine`, `expo`, `circ`, `bounce`, `back` ou `elastic`.
+Une créature pas encore apparue (rendue par `server.entities.spawn`) est attendue : la caméra
+ne peut la viser qu'après `CreatureSpawnEvent`.
+
 ## Propriétés de joueur
 
 Une propriété de joueur est un nombre entier que le serveur donne au jeu pour chaque joueur.
