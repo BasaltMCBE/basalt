@@ -6746,7 +6746,12 @@ impl Server {
         }
         let (stroll, panic, tempt, follow) = m.species.multipliers();
         let attr = m.movement();
-        let mut speed = ground_speed(attr * m.walk_speed.filter(|_| m.target.is_some()).unwrap_or(stroll));
+        let mut speed = ground_speed(
+            attr * m
+                .walk_speed
+                .filter(|_| m.target.is_some())
+                .unwrap_or(stroll),
+        );
         let mut stop_at = 0.4;
         let tempting: &[&str] = if m.species.mount() && !m.tamed {
             &[]
