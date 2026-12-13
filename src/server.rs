@@ -165,6 +165,7 @@ fn packet_label(id: u32) -> &'static str {
         44 => " (geste du bras)",
         47 => " (fermeture d'écran)",
         77 => " (commande)",
+        140 => " (réglage du monde)",
         123 => " (son)",
         144 => " (mouvement)",
         147 => " (inventaire)",
@@ -1119,6 +1120,8 @@ pub struct Server {
     /// Commande d'un joueur en cours, règle sendCommandFeedback coupée : seules ses erreurs
     /// lui sont répondues
     quiet_feedback: bool,
+    /// Commande d'un réglage des paramètres du jeu (SettingsCommand) : sans réponse
+    quiet_suppressed: bool,
     /// Groupes de permissions (`permissions.yml`), et ce que les plugins en voient
     groups: crate::permission::groups::Groups,
     groups_snap: Arc<Vec<crate::lua::GroupSnap>>,
@@ -1827,6 +1830,7 @@ impl Server {
             cmd_output: None,
             fn_budget: None,
             quiet_feedback: false,
+            quiet_suppressed: false,
             groups: Default::default(),
             groups_snap: Default::default(),
             pvp_knock: None,
