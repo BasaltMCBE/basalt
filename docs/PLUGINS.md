@@ -645,7 +645,7 @@ Un fichier `.geo.json` du même nom que l'image donne au joueur un personnage su
 | `PlayerDismountEvent` | `onPlayerDismount` | `getPlayer()`, `getEntity()` (`nil` pour un bateau) : le joueur descend, quelle qu'en soit la raison (bouton du jeu, accroupi, mort, ordre d'un plugin) |
 | `PlayerToggleSneakEvent` | `onPlayerToggleSneak` | `getPlayer()`, `isSneaking()` : le joueur s'accroupit ou se relève |
 | `PlayerJumpEvent` | `onPlayerJump` | `getPlayer()` : le joueur saute |
-| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`) |
+| `PlayerChatEvent` | `onPlayerChat` | en plus de `setMessage` : `setFormat("[VIP] {name}: {message}")` change la mise en forme (elle doit contenir `{message}`). Si le fil des plugins est occupé, le message attend leur réponse (10 s au plus) au lieu de partir sans leur mise en forme ni leur annulation |
 
 | `PlayerMoveEvent` | `onPlayerMove` | `getPlayer()`, `getFrom()` et `getTo()` (chacun rend `x, y, z`) : le joueur a changé de bloc. Annulé (`event:cancel()`), le joueur est renvoyé à `getFrom()` : une zone interdite, une arène qu'on ne quitte pas. Part aussi à l'arrivée d'une perle de l'Ender et au saut d'un fruit de chorus (annulé : le joueur ne bouge pas) |
 

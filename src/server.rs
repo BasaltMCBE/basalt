@@ -1042,6 +1042,8 @@ pub struct Server {
     /// Règle `doweathercycle` de ce monde : la météo change d'elle-même
     do_weather: bool,
     plugins: PluginHost,
+    /// Messages de chat qui attendent la réponse en retard des plugins : id → (pseudo, message, depuis)
+    late_chats: HashMap<u64, (String, String, Instant)>,
     /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
     tile_mirrors: HashMap<String, crate::lua::TileChunks>,
     /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
@@ -1798,6 +1800,7 @@ impl Server {
             time_frozen: None,
             do_weather: true,
             plugins,
+            late_chats: HashMap::new(),
             tile_mirrors: HashMap::new(),
             block_updates: std::collections::BTreeMap::new(),
             crafting_vanilla: HashMap::new(),
@@ -2321,6 +2324,7 @@ impl Server {
                 {
                     let _t = timings::scope("Tick — minuteries des plugins");
                     self.plugins.run_timers(self.tick);
+                    self.finish_late_events();
                 }
                 {
                     let _t = timings::scope("Tick — actions demandées par les plugins");

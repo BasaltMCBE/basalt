@@ -13418,3 +13418,75 @@ end)
     assert!(main, "l'épée est envoyée (MobEquipment)");
     assert!(refus, "une case inconnue est refusée");
 }
+
+#[test]
+fn a_late_plugin_answer_still_formats_chat() {
+    // Le fil des plugins répond après le délai d'attente du serveur (150 ms) : le message ne part
+    // pas brut (« <Steve> … »), il attend la réponse et suit la mise en forme ou l'annulation.
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-chat-tardif-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    // Un plugin occupe le fil à chaque tick (calcul d'environ 100 ms, sous la limite de 250 ms
+    // d'un appel) : l'événement de chat attend derrière lui, au-delà de l'attente du serveur.
+    let occupe = r#"
+server.getScheduler():scheduleRepeatingTask(function()
+  local x = 0
+  for i = 1, 8000000 do x = x + i end
+end, 1)
+"#;
+    let plugin = r#"
+local E = {}
+function E:onPlayerChat(event)
+  if event:getMessage() == "annule" then
+    event:cancel()
+    server.broadcast("ANNULE PAR LE PLUGIN")
+  else
+    event:setFormat("[Lent] {name}: {message}")
+  end
+end
+server.registerEvents(E)
+"#;
+    write_plugin(&dir, "occupe", occupe).unwrap();
+    write_plugin(&dir, "lent", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    say(&mut c, "bonjour");
+    say(&mut c, "annule");
+    let (mut formatted, mut cancelled, mut raw) = (false, false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        if id != 9 {
+            continue;
+        }
+        formatted |= has(&body, b"[Lent] Steve: bonjour");
+        cancelled |= has(&body, b"ANNULE PAR LE PLUGIN");
+        raw |= has(&body, b"<Steve>") || has(&body, b"Steve: annule");
+    }
+    assert!(
+        formatted,
+        "le message en retard n'a pas reçu la mise en forme du plugin"
+    );
+    assert!(cancelled, "le plugin n'a pas vu le second message");
+    assert!(
+        !raw,
+        "un message est parti sans attendre la réponse du plugin"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

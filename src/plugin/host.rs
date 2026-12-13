@@ -77,6 +77,20 @@ pub struct PluginHost {
     /// La liste ci-dessus a-t-elle déjà été reçue du fil des plugins ?
     listening_known: bool,
     commands_changed: bool,
+    /// Événements dont le serveur attend la réponse plus tard (voir `fire_or_later`)
+    later: std::collections::HashSet<u64>,
+    /// Leurs réponses arrivées, pas encore reprises par le serveur
+    arrived: Vec<(u64, Option<crate::json::Value>)>,
+}
+
+/// Réponse à un événement que le serveur peut attendre (`PluginHost::fire_or_later`).
+pub enum Fired {
+    /// Aucun plugin n'écoute cet événement
+    Unheard,
+    /// État final de l'événement (None : la file des plugins est pleine)
+    Now(Option<crate::json::Value>),
+    /// Les plugins n'ont pas répondu à temps : la réponse viendra par `take_later`
+    Later(u64),
 }
 
 /// Ce que le serveur peut savoir des plugins sans attendre leur fil.
@@ -209,6 +223,8 @@ impl PluginHost {
             rx,
             next_id: 1,
             pending: 1, // l'annonce de démarrage du fil
+            later: std::collections::HashSet::new(),
+            arrived: Vec::new(),
             late_since: None,
             last_warning: None,
             dropped: 0,
@@ -247,6 +263,13 @@ impl PluginHost {
                     );
                 }
             }
+        }
+        if self.later.remove(&d.id) {
+            let state = match d.results.first() {
+                Some(LVal::Str(s)) => crate::json::parse(s).ok(),
+                _ => None,
+            };
+            self.arrived.push((d.id, state));
         }
         (d.id, d.results)
     }
@@ -476,6 +499,45 @@ impl PluginHost {
             Some(LVal::Str(s)) => crate::json::parse(s).ok(),
             _ => None,
         }
+    }
+
+    /// Comme `fire`, mais une réponse en retard n'est pas perdue : si le fil des plugins est
+    /// occupé ou ne répond pas dans le temps habituel, l'événement reste en file et son état
+    /// final arrive plus tard par `take_later`. Pour les événements que le serveur peut
+    /// finir après coup (un message de chat attend sa mise en forme au lieu de partir brut).
+    pub fn fire_or_later(&mut self, event: &str, state: &crate::json::Value) -> Fired {
+        if !self.listens(event) {
+            return Fired::Unheard;
+        }
+        self.drain();
+        let free = self.pending == 0;
+        let info = self.job_info();
+        let id = match self.submit(Job::Fire(
+            event.to_string(),
+            state.to_json(),
+            info,
+            self.tick,
+        )) {
+            Some(id) => id,
+            None => return Fired::Now(None),
+        };
+        if free {
+            if let Some(results) = self.wait_for(id, WAIT_ANSWER) {
+                return Fired::Now(match results.first() {
+                    Some(LVal::Str(s)) => crate::json::parse(s).ok(),
+                    _ => None,
+                });
+            }
+        } else {
+            self.note_late();
+        }
+        self.later.insert(id);
+        Fired::Later(id)
+    }
+
+    /// Réponses arrivées depuis le dernier appel aux événements de `fire_or_later`.
+    pub fn take_later(&mut self) -> Vec<(u64, Option<crate::json::Value>)> {
+        std::mem::take(&mut self.arrived)
     }
 
     /// Fait avancer les minuteries ; ne poste rien si le fil n'a pas fini la demande précédente.
