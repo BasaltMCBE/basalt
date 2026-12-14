@@ -779,6 +779,21 @@ function World:dropItem(item, x, y, z, options)
   return Dropped.new(self.name, { ticket = Dropped.ticket, name = item.name, count = item.count,
     x = tonumber(x), y = tonumber(y), z = tonumber(z), born = server.millis() })
 end
+-- Durée de vie des objets au sol, en ticks (6000 par défaut, 5 minutes, comme dans le jeu ; un
+-- objet ne vieillit que près d'un joueur). 0 ou false : ils ne disparaissent plus d'eux-mêmes
+-- (ils restent jusqu'à être ramassés, retirés, ou poussés dehors par la limite de 2000 objets).
+-- nil : retour aux 5 minutes. Vaut aussi pour les objets déjà au sol.
+function World:setItemLifetime(ticks)
+  local n
+  if ticks == nil then n = 6000
+  elseif ticks == false then n = 0
+  else
+    n = math.tointeger(math.floor(tonumber(ticks) or -1))
+    if not n or n < 0 then error("monde:setItemLifetime(ticks) : un nombre de ticks, 0 ou false pour jamais", 2) end
+  end
+  use_world(self.name)
+  modify("item-life", "", "", tostring(n))
+end
 -- Ouvre (ou referme) le couvercle d'un coffre, d'un coffre piégé, d'une boîte de Shulker ou d'un
 -- tonneau, sans que personne ne regarde dedans : ouvert, il le reste jusqu'à setLidOpen(..., false)
 -- ou jusqu'à ce que le bloc change.

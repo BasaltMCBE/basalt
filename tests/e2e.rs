@@ -13078,6 +13078,83 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// monde:setItemLifetime : une durée courte fait disparaître l'objet, 0 le garde au sol
+#[test]
+fn a_plugin_sets_how_long_ground_items_last() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-duree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "duree",
+        r#"
+server.command("t", "duree des objets au sol", function(args, j)
+  local w = server.getWorld()
+  if args[1] == "court" or args[1] == "jamais" then
+    w:setItemLifetime(args[1] == "court" and 40 or 0)
+    local x, y, z = j:getPosition()
+    w:dropItem("minecraft:diamond", x + 3, y + 1, z, { delay = 2000 })
+  else
+    j:sendMessage("reste " .. #w:getDroppedItems())
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let reponse = |c: &mut Client, mot: &str| -> String {
+        let until = std::time::Instant::now() + Duration::from_millis(2000);
+        while std::time::Instant::now() < until {
+            for (id, body) in c.drain_games(Duration::from_millis(100)) {
+                let text = String::from_utf8_lossy(&body).to_string();
+                if id == 9 {
+                    if let Some(at) = text.find(&format!("{} ", mot)) {
+                        return text[at + mot.len() + 1..]
+                            .chars()
+                            .take_while(|c| c.is_ascii_graphic())
+                            .collect();
+                    }
+                }
+            }
+        }
+        String::new()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    // 40 ticks : parti au bout de 3 à 4 s
+    command(&mut steve, "/t court");
+    command(&mut steve, "/t voir");
+    assert_eq!(reponse(&mut steve, "reste"), "1");
+    std::thread::sleep(Duration::from_millis(4000));
+    command(&mut steve, "/t voir");
+    assert_eq!(
+        reponse(&mut steve, "reste"),
+        "0",
+        "l'objet aurait dû disparaître"
+    );
+    // 0 : toujours là bien après
+    command(&mut steve, "/t jamais");
+    std::thread::sleep(Duration::from_millis(5000));
+    command(&mut steve, "/t voir");
+    assert_eq!(
+        reponse(&mut steve, "reste"),
+        "1",
+        "l'objet ne doit plus disparaître"
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// monde:setLidOpen : le couvercle reste ouvert, aussi pour un joueur arrivé après
 #[test]
 fn a_plugin_holds_a_chest_lid_open() {

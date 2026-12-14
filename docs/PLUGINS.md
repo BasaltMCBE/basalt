@@ -1539,6 +1539,22 @@ des joueurs et des créatures), par exemple pour tout effacer entre deux parties
 for _, objet in ipairs(w:getDroppedItems()) do objet:remove() end
 ```
 
+### Durée de vie des objets au sol
+
+Comme dans le jeu, un objet au sol disparaît au bout de 5 minutes (6000 ticks), comptées seulement
+quand un joueur est assez près. `monde:setItemLifetime(ticks)` change cette durée pour ce monde,
+objets déjà au sol compris : `0` (ou `false`) et ils ne disparaissent plus d'eux-mêmes, `nil` pour
+revenir aux 5 minutes. Ils partent encore quand on les ramasse, quand un plugin les retire
+(`objet:remove()`), ou quand le monde dépasse 2000 objets au sol (les plus anciens d'abord).
+Pratique pour un mini-jeu où le butin des morts doit rester tant que dure la partie.
+
+```lua
+local w = server.getWorld()
+w:setItemLifetime(0)        -- le butin reste au sol
+w:setItemLifetime(20 * 60)  -- une minute
+w:setItemLifetime(nil)      -- 5 minutes, comme dans le jeu
+```
+
 ### Couvercles
 
 `monde:setLidOpen(x, y, z, ouvert)` ouvre le couvercle d'un coffre (ou coffre piégé, boîte de

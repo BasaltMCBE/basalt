@@ -1081,6 +1081,9 @@ pub struct Server {
     mobs_dirty: bool,
     /// Objets posés au sol
     ground: HashMap<i64, GroundItem>,
+    /// Durée de vie d'un objet au sol, en ticks (`monde:setItemLifetime`) ; 0 : ils ne
+    /// disparaissent jamais d'eux-mêmes
+    item_lifetime: u64,
     /// Noms des blocs, partagés avec les plugins
     plugin_blocks: Option<Arc<crate::data::BlockNames>>,
     /// Le jeu refuse les objets au sol : le butin retourne directement dans l'inventaire
@@ -1822,6 +1825,7 @@ impl Server {
             spits: Vec::new(),
             mobs_dirty: false,
             ground: HashMap::new(),
+            item_lifetime: ITEM_LIFETIME,
             plugin_blocks: None,
             drops_refused: false,
             global_window: Instant::now(),
