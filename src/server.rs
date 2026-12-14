@@ -890,6 +890,9 @@ struct Client {
     vel: (f32, f32, f32),
     /// Le jeu de ce joueur a reçu sa vitesse du serveur : il l'attend désormais à chaque changement d'allure
     speed_managed: bool,
+    /// Tick de la dernière course refusée (en arrière ou de côté), pour ne pas la lui
+    /// redire à chaque mouvement
+    sprint_denied_at: u64,
     /// Tick du dernier message « objet désactivé » qu'il a reçu
     told_off_at: u64,
     /// Heure du monde de son dernier repos (nuit dormie, mort ou arrivée) : au bout de trois

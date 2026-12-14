@@ -38,6 +38,17 @@ pub fn read_input(body: &[u8]) -> Option<Input> {
     })
 }
 
+/// Vecteur de déplacement voulu par le joueur dans PlayerAuthInput : (de côté, vers l'avant).
+/// L'avant est positif (touche « avancer » : 1), reculer le rend négatif.
+pub fn move_vector(body: &[u8]) -> Option<(f32, f32)> {
+    let f = |at: usize| -> Option<f32> {
+        body.get(at..at + 4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .filter(|v| v.is_finite())
+    };
+    Some((f(20)?, f(24)?))
+}
+
 /// Déplace un joueur chez un client. `teleport` : repositionnement imposé par le serveur.
 pub fn move_player(
     id: i64,

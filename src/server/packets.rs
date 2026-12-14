@@ -762,6 +762,7 @@ impl Server {
                             .map(|c| c.stage == Stage::InGame)
                             .unwrap_or(false);
                     let was_sneaking = self.clients.get(&addr).map(|c| c.sneaking).unwrap_or(false);
+                    let mut deny_sprint = false;
                     if let Some(c) = self.clients.get_mut(&addr) {
                         // La course se lit à ses débuts (25) et à ses fins (26), comme la nage :
                         // la touche relâchée, le joueur court encore tant qu'il avance. La suivre
@@ -779,6 +780,24 @@ impl Server {
                             && c.data.as_ref().map(|d| d.food <= 6.0).unwrap_or(false)
                         {
                             posture.1 = false;
+                        }
+                        // On ne court qu'en avançant, comme dans le jeu : à reculer ou à
+                        // marcher de côté seulement, la course cesse. Le jeu la gardait,
+                        // touche de course enfoncée, et le joueur reculait à toute allure.
+                        // (Pas à la nage, en selle ni en élytres, qui ont leurs propres règles.)
+                        if !c.swimming && !c.gliding && c.riding.is_none() {
+                            if let Some((side, ahead)) = bedrock::move_vector(&body) {
+                                let backwards = ahead < 0.0 || (ahead == 0.0 && side != 0.0);
+                                if backwards
+                                    && (posture.1 || moves.contains(&20) || moves.contains(&25))
+                                {
+                                    posture.1 = false;
+                                    if self.tick >= c.sprint_denied_at + 10 || c.sprinting {
+                                        c.sprint_denied_at = self.tick;
+                                        deny_sprint = true;
+                                    }
+                                }
+                            }
                         }
                         // (29 et 30 : le jeu commence à nager, cesse de nager)
                         if moves.contains(&29) {
@@ -824,9 +843,22 @@ impl Server {
                     {
                         self.dismount(&addr);
                     }
+                    // Course refusée : le jeu la quitte quand il reçoit sa vitesse de marche, et
+                    // ses indicateurs sans « court » (comme quand un plugin l'annule)
+                    if deny_sprint
+                        && self
+                            .clients
+                            .get(&addr)
+                            .map(|c| c.stage == Stage::InGame)
+                            .unwrap_or(false)
+                    {
+                        self.sync_speed(&addr);
+                        self.show_using(&addr);
+                    }
                     // Un jeu qui a déjà reçu sa vitesse du serveur (effet de rapidité ou de
                     // lenteur) l'attend à chaque changement d'allure, sprint compris
                     if changed_posture.is_some()
+                        && !deny_sprint
                         && self
                             .clients
                             .get(&addr)
@@ -1663,6 +1695,7 @@ impl Server {
                         rocket_until: 0,
                         vel: (0.0, 0.0, 0.0),
                         speed_managed: false,
+                        sprint_denied_at: 0,
                         told_off_at: 0,
                         rested_at: self.world_time(),
                         hurt_amount: 0.0,
