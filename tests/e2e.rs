@@ -13155,6 +13155,73 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// creature:pathTo : la créature contourne un mur que walkTo lui ferait heurter
+#[test]
+fn a_plugin_creature_walks_around_a_wall() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-chemin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "chemin",
+        r#"
+local but
+server.entities.create("essai:marcheur", { looks = "minecraft:villager", ownModel = true,
+  speed = 0.3, onTick = function(c) if but then c:pathTo(but[1], but[2], but[3]) end end })
+server.command("t", "", function(args, j)
+  local w = server.getWorld()
+  local x, y, z = j:getPosition()
+  local py = y
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  if args[1] == "poser" then
+    -- un mur de 9 de large, assez haut pour qu'on ne l'enjambe pas, entre la créature et son but
+    for dz = -4, 4 do for dy = -1, 4 do w:setBlock(x + 4, y + dy, z + dz, "minecraft:stone") end end
+    but = { x + 8.5, py, z + 0.5 }
+    server.entities.spawn("essai:marcheur", x + 2.5, py, z + 0.5)
+  else
+    local c = (w:getEntities("essai:marcheur") or {})[1]
+    local cx = c and c:getPosition()
+    j:sendMessage("passe " .. tostring(cx ~= nil and cx > x + 6))
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/t poser");
+    // (autour du mur : une dizaine de blocs)
+    let mut passe = false;
+    let started = std::time::Instant::now();
+    while !passe && started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(1500));
+        command(&mut steve, "/t ou");
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            if let Some((9, body)) = steve.poll_game(Duration::from_millis(100)) {
+                if body.windows(10).any(|w| w == b"passe true") {
+                    passe = true;
+                }
+            }
+        }
+    }
+    assert!(passe, "la créature n'a pas contourné le mur");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// monde:setLidOpen : le couvercle reste ouvert, aussi pour un joueur arrivé après
 #[test]
 fn a_plugin_holds_a_chest_lid_open() {

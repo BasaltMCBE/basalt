@@ -1316,6 +1316,15 @@ function Creature:walkTo(x, z, speed)
   if speed then v = v .. string.format("\t%.3f", speed) end
   modify("mob-act", string.format("%d", self.id), "walk", v)
 end
+-- Comme walkTo, mais par un chemin calculé (recherche A*, 40 blocs autour d'elle) : elle monte
+-- les marches d'un bloc, en descend jusqu'à trois, contourne les murs et passe les portes en bois ;
+-- bloquée trois secondes, elle cherche un autre chemin ; sans chemin, elle va tout droit. Redemander
+-- le même point (à 1,5 bloc près) garde le chemin en cours. `allure` : 1 par défaut.
+function Creature:pathTo(x, y, z, speed)
+  if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then error("creature:pathTo(x, y, z, allure)", 2) end
+  if speed ~= nil and type(speed) ~= "number" then error("creature:pathTo(x, y, z, allure)", 2) end
+  modify("mob-act", string.format("%d", self.id), "path", string.format("%.3f\t%.3f\t%.3f\t%.3f", x, y, z, speed or 1))
+end
 function Creature:attack(player)
   local name = type(player) == "table" and player.name or player
   if type(name) ~= "string" then error("creature:attack(joueur)", 2) end

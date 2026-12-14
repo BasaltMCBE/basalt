@@ -2735,6 +2735,8 @@ pub(super) struct Mob {
     door: u16,
     /// Pas de nouveau calcul de chemin avant ce tick
     path_wait: u64,
+    /// Destination d'un plugin à rejoindre par un chemin calculé (`creature:pathTo`)
+    path_dest: Option<(f32, f32, f32)>,
     /// Ticks passés à viser le même point du chemin (au-delà de trois secondes : bloqué)
     path_ticks: u32,
     /// État des créatures arrivées plus tard (gardien, shulker, vex, boss…) : voir `kin.rs`
@@ -5316,6 +5318,7 @@ impl Server {
             path: Vec::new(),
             door: 0,
             path_wait: 0,
+            path_dest: None,
             path_ticks: 0,
             ext: Ext::default(),
         };
@@ -6782,6 +6785,22 @@ impl Server {
         }
         if m.species == Species::Llama {
             m.caravan = None;
+        }
+        // Chemin demandé par un plugin (`creature:pathTo`) : le point suivant du chemin, un
+        // nouveau calcul s'il bute trois secondes, et l'arrêt à l'arrivée
+        if let Some(dest) = m.path_dest {
+            let d2 = (dest.0 - m.pos.0).powi(2) + (dest.2 - m.pos.2).powi(2);
+            if m.attack.is_some() {
+                m.path_dest = None;
+                m.path.clear();
+            } else if d2 < 0.8 * 0.8 && (dest.1 - m.pos.1).abs() < 2.5 {
+                m.path_dest = None;
+                m.path.clear();
+                m.target = None;
+                m.walk_speed = None;
+            } else {
+                self.villager_go(m, (dest.0, Some(dest.1), dest.2));
+            }
         }
         let (stroll, panic, tempt, follow) = m.species.multipliers();
         let attr = m.movement();
@@ -10600,8 +10619,37 @@ impl Server {
                 if let (&[x, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
                     m.leader = None;
                     m.attack = None;
+                    m.path_dest = None;
+                    m.path.clear();
                     m.target = Some((x, z));
                     m.walk_speed = rest.first().map(|s| s.clamp(0.1, 3.0));
+                }
+            }
+            // creature:pathTo : un chemin calculé (marches, détours, portes) jusqu'au point
+            "path" => {
+                let v: Vec<f32> = value
+                    .split('\t')
+                    .filter_map(|n| n.parse::<f32>().ok())
+                    .filter(|n| n.is_finite())
+                    .collect();
+                if let (&[x, y, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                    m.leader = None;
+                    m.attack = None;
+                    m.walk_speed = Some(rest.first().map(|s| s.clamp(0.1, 3.0)).unwrap_or(1.0));
+                    // (le même but, redemandé chaque seconde : le chemin en cours est gardé)
+                    let same = m
+                        .path_dest
+                        .map(|d| {
+                            (d.0 - x).powi(2) + (d.1 - y).powi(2) + (d.2 - z).powi(2) < 1.5 * 1.5
+                        })
+                        .unwrap_or(false);
+                    if !same {
+                        m.path_dest = Some((x, y, z));
+                        m.path.clear();
+                        m.target = None;
+                        m.path_ticks = 0;
+                        m.path_wait = 0;
+                    }
                 }
             }
             "attack" => {
@@ -10625,6 +10673,8 @@ impl Server {
             "calm" => {
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.walk_speed = None;
+                    m.path_dest = None;
+                    m.path.clear();
                     m.attack = None;
                     m.angry = None;
                     m.target = None;

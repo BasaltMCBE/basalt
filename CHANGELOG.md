@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `creature:pathTo(x, y, z, allure)`, une marche par un chemin calculé (marches, détours, portes en bois), comme les villageois : `walkTo` va tout droit et bute contre les murs. Voir [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Ajouté** : les blocs de slime et de miel entraînent ce qui les touche quand un piston les pousse ou les tire, comme dans Bedrock (le miel et le slime ne collent pas l'un à l'autre, 12 blocs au plus, la céramique émaillée se pousse mais ne se tire pas ni ne colle) : portes à pistons, ascenseurs et machines volantes marchent. Un piston peut aussi pousser un piston rentré, et un observateur déplacé par un piston se déclenche, comme dans le jeu.
 - **Modifié** : ce qu'un piston détruit au lieu de le pousser suit Bedrock : citrouilles, pastèques, feuilles, boîtes de Shulker, torches, poudre, portes… sont cassés et tombent en objets (avant, ils disparaissaient sans rien rendre) ; trappes, rails, enclumes, capteurs de lumière, chaînes se poussent (avant, ils étaient détruits). Le juke-box, la meule, la balise, la magnétite, le coffre de l'Ender, les générateurs, les capteurs sculk et les blocs de commande ne bougent plus.
 - **Corrigé** : un rail de propulsion (ou d'activation) alimenté n'allumait pas les rails qui le prolongent : seul le rail touché par la torche ou le levier marchait. Comme dans le jeu, le courant passe maintenant jusqu'à 8 rails plus loin sur la ligne, pentes comprises.
