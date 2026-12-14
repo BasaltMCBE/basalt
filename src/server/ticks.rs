@@ -567,12 +567,32 @@ impl Server {
                 } else {
                     from
                 };
-                let block = match parse_pattern(self.data.as_deref(), arg(if fill { 6 } else { 3 }))
-                {
+                let at = if fill { 6 } else { 3 };
+                let mut block = match parse_pattern(self.data.as_deref(), arg(at)) {
                     Ok(b) if b.len() == 1 => b[0],
                     Ok(_) => return usage(self),
                     Err(e) => return self.reply(sender, &format!("§c{}", e)),
                 };
+                // États du bloc, comme dans le jeu : ["minecraft:facing_direction"="west",…]
+                if arg(at + 1).starts_with('[') {
+                    let mut text = String::new();
+                    for part in args.iter().skip(at + 1) {
+                        text.push_str(part);
+                        if part.ends_with(']') {
+                            break;
+                        }
+                        text.push(' ');
+                    }
+                    match self
+                        .data
+                        .as_deref()
+                        .ok_or_else(|| "les données du jeu ne sont pas chargées".to_string())
+                        .and_then(|d| with_block_states(d, block, &text))
+                    {
+                        Ok(b) => block = b,
+                        Err(e) => return self.reply(sender, &format!("§c{}", e)),
+                    }
+                }
                 let cell = |p: (f32, f32, f32)| {
                     (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32)
                 };
@@ -1508,4 +1528,55 @@ impl Server {
             _ => {}
         }
     }
+}
+
+/// Applique à `block` les états d'une commande (`["minecraft:facing_direction"="west",
+/// "open_bit"=true]`, `["facing_direction":4]` des anciennes versions). Les clés s'écrivent
+/// avec ou sans « minecraft: ».
+pub(super) fn with_block_states(
+    data: &crate::data::GameData,
+    block: u32,
+    text: &str,
+) -> Result<u32, String> {
+    use crate::data::Prop;
+    let inner = text.trim().trim_start_matches('[').trim_end_matches(']');
+    let mut out = block;
+    for pair in inner.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        // (« = » depuis la 1.20 ; « : » avant, la clé entre guillemets pouvant en contenir un)
+        let split = match pair.split_once('=') {
+            Some(kv) => Some(kv),
+            None if pair.starts_with('"') => pair[1..].find('"').and_then(|end| {
+                let (k, rest) = pair.split_at(end + 2);
+                rest.trim_start().strip_prefix(':').map(|v| (k, v))
+            }),
+            None => pair.rsplit_once(':'),
+        };
+        let Some((k, v)) = split else {
+            return Err(format!("état mal écrit : {}", pair));
+        };
+        let key = k.trim().trim_matches('"');
+        let raw = v.trim();
+        let value = if raw.starts_with('"') {
+            Prop::Str(raw.trim_matches('"').to_string())
+        } else {
+            match raw {
+                "true" => Prop::Int(1),
+                "false" => Prop::Int(0),
+                _ => raw
+                    .parse::<i32>()
+                    .map(Prop::Int)
+                    .unwrap_or_else(|_| Prop::Str(raw.to_string())),
+            }
+        };
+        let bare = key.trim_start_matches("minecraft:");
+        let prefixed = format!("minecraft:{}", bare);
+        let next = [bare, prefixed.as_str()]
+            .iter()
+            .find_map(|k| data.with_props(out, &[(k, value.clone())]));
+        match next {
+            Some(n) => out = n,
+            None => return Err(format!("état inconnu pour ce bloc : {}", pair)),
+        }
+    }
+    Ok(out)
 }
