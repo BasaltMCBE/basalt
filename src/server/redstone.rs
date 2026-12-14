@@ -104,6 +104,14 @@ impl Server {
             )
         }));
         engine.step_on(&mut self.world, &data, self.tick, &feet);
+        // (les pistons ne bougent qu'à la distance de simulation des joueurs)
+        let near: Vec<(i32, i32)> = self
+            .clients
+            .values()
+            .filter(|c| c.joined && c.stage == Stage::InGame)
+            .map(|c| ((c.pos.0.floor() as i32) >> 4, (c.pos.2.floor() as i32) >> 4))
+            .collect();
+        engine.simulated = Some((near, self.cfg.tick_distance.max(1)));
         engine.ask_pistons = self.plugins.listens("BlockPistonExtendEvent")
             || self.plugins.listens("BlockPistonRetractEvent");
         let (mut changed, mut actions) = engine.tick(&mut self.world, &data, self.tick);
@@ -199,6 +207,7 @@ impl Server {
                     self.show_piston(pos, face, sticky, extended);
                 }
                 Action::PistonAsk { .. } => {}
+                Action::Crushed(p, state) => self.crushed_by_piston(p, state),
                 Action::PluginPower(pos, power, before) => {
                     if self.plugins.listens("BlockRedstoneEvent") {
                         let state = self.world.get(pos.0, pos.1, pos.2);
@@ -233,6 +242,29 @@ impl Server {
             self.daylight_tick();
         }
         self.trapped_chests_tick();
+    }
+
+    /// Un piston a détruit un bloc (citrouille, fleur, torche…) : il se casse comme à la main,
+    /// avec ses objets, et ce qui s'y appuyait suit.
+    fn crushed_by_piston(&mut self, p: Pos, state: u32) {
+        let centre = (p.0 as f32 + 0.5, p.1 as f32 + 0.5, p.2 as f32 + 0.5);
+        self.send_near(
+            centre,
+            bedrock::ID_LEVEL_EVENT,
+            &bedrock::level_event(bedrock::LEVEL_EVENT_DESTROY, centre, state as i32),
+        );
+        // (une porte : seule la moitié basse rend l'objet)
+        let upper = self
+            .data
+            .as_ref()
+            .map(|d| d.prop(state, "upper_block_bit") == Some(crate::data::Prop::Int(1)))
+            .unwrap_or(false);
+        if !upper {
+            for (item, count) in self.natural_drops(state) {
+                self.drop_item(centre, (0.0, 0.1, 0.0), item, count, 10);
+            }
+        }
+        self.support_check(p);
     }
 
     /// Les capteurs de lumière relisent le ciel : la lumière du ciel qui leur arrive, l'heure

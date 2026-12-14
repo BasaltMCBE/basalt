@@ -9,6 +9,13 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : les blocs de slime et de miel entraînent ce qui les touche quand un piston les pousse ou les tire, comme dans Bedrock (le miel et le slime ne collent pas l'un à l'autre, 12 blocs au plus, la céramique émaillée se pousse mais ne se tire pas ni ne colle) : portes à pistons, ascenseurs et machines volantes marchent. Un piston peut aussi pousser un piston rentré, et un observateur déplacé par un piston se déclenche, comme dans le jeu.
+- **Modifié** : ce qu'un piston détruit au lieu de le pousser suit Bedrock : citrouilles, pastèques, feuilles, boîtes de Shulker, torches, poudre, portes… sont cassés et tombent en objets (avant, ils disparaissaient sans rien rendre) ; trappes, rails, enclumes, capteurs de lumière, chaînes se poussent (avant, ils étaient détruits). Le juke-box, la meule, la balise, la magnétite, le coffre de l'Ender, les générateurs, les capteurs sculk et les blocs de commande ne bougent plus.
+- **Corrigé** : un rail de propulsion (ou d'activation) alimenté n'allumait pas les rails qui le prolongent : seul le rail touché par la torche ou le levier marchait. Comme dans le jeu, le courant passe maintenant jusqu'à 8 rails plus loin sur la ligne, pentes comprises.
+- **Corrigé** : une machine volante qui s'éloignait des joueurs avançait sans fin en faisant générer le monde devant elle. Les pistons ne bougent plus au-delà de la distance de simulation des joueurs (`tick-distance`), comme dans le jeu.
+- **Corrigé** : un comparateur ne lisait pas un coffre (ou un autre conteneur) placé derrière un bloc plein, comme dans le jeu (trieurs d'objets).
+- **Ajouté** : `/setblock` et `/fill` acceptent les états de bloc du jeu : `/setblock ~ ~ ~ observer ["minecraft:facing_direction"="west"]`, `["open_bit"=true]`, ou l'ancienne écriture avec « : ».
+
 ## [0.5.0] — 2026-12-14
 
 - **Ajouté** (plugins) : `monde:setItemLifetime(ticks)` change la durée de vie des objets au sol (5 minutes par défaut, comme dans le jeu) ; `0` ou `false` : ils ne disparaissent plus d'eux-mêmes. Voir [docs/PLUGINS.md](docs/PLUGINS.md#durée-de-vie-des-objets-au-sol).

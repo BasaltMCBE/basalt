@@ -13596,3 +13596,112 @@ server.registerEvents(E)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Redstone sur le vrai serveur : une machine volante bâtie par /setblock avec états de blocs
+/// avance toute seule (le joueur voit les blocs bouger), et un piston qui écrase une citrouille
+/// la fait tomber en objet.
+#[test]
+fn a_flying_machine_built_by_commands_flies_on_the_server() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-flying-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = *b.get(*at)?;
+            *at += 1;
+            v |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    let zig = |v: u64| ((v >> 1) as i64 ^ -((v & 1) as i64)) as i32;
+    // Positions où un bloc a été posé (pas de l'air), et objets tombés
+    let mut placed: Vec<(i32, i32, i32)> = Vec::new();
+    let mut items = 0;
+    let listen = |c: &mut Client, ms: u64, placed: &mut Vec<(i32, i32, i32)>, items: &mut usize| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            match c.poll_game(Duration::from_millis(50)) {
+                Some((21, body)) => {
+                    let mut at = 0;
+                    if let (Some(x), Some(y), Some(z), Some(s)) = (
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                        varint(&body, &mut at),
+                    ) {
+                        if s != 0 {
+                            placed.push((zig(x), zig(y), zig(z)));
+                        }
+                    }
+                }
+                Some((15, _)) => *items += 1,
+                _ => {}
+            }
+        }
+    };
+    let y = -50;
+    for (x, dy, block) in [
+        (1, 0, "slime"),
+        (0, 0, "slime"),
+        (1, -1, "piston [\"facing_direction\"=4]"),
+        (0, -1, "observer [\"minecraft:facing_direction\"=\"west\"]"),
+        (2, -1, "slime"),
+        (3, -1, "slime"),
+        (2, 0, "sticky_piston [\"facing_direction\"=5]"),
+        (3, 0, "observer [\"minecraft:facing_direction\"=\"east\"]"),
+    ] {
+        command(
+            &mut steve,
+            &format!("/setblock {} {} 5 {}", x, y + dy, block),
+        );
+    }
+    // (8 commandes au plus par 5 secondes et par joueur)
+    listen(&mut steve, 5200, &mut placed, &mut items);
+    placed.clear();
+    // Départ : un bloc posé puis retiré devant l'observateur arrière
+    command(&mut steve, &format!("/setblock -1 {} 5 stone", y - 1));
+    listen(&mut steve, 200, &mut placed, &mut items);
+    command(&mut steve, &format!("/setblock -1 {} 5 air", y - 1));
+    listen(&mut steve, 3000, &mut placed, &mut items);
+    let furthest = placed
+        .iter()
+        .filter(|p| p.1 == y - 1 && p.2 == 5)
+        .map(|p| p.0)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        furthest >= 8,
+        "la machine avance (bloc le plus loin en x = {})",
+        furthest
+    );
+    // Un piston écrase une citrouille : elle tombe en objet
+    command(&mut steve, "/setblock 20 -60 20 pumpkin");
+    command(
+        &mut steve,
+        "/setblock 19 -60 20 piston [\"facing_direction\"=4]",
+    );
+    listen(&mut steve, 400, &mut placed, &mut items);
+    items = 0;
+    command(&mut steve, "/setblock 18 -60 20 redstone_block");
+    listen(&mut steve, 1000, &mut placed, &mut items);
+    assert!(items >= 1, "la citrouille tombe en objet");
+    // Le serveur répond toujours
+    assert!(!steve.ping().is_empty());
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

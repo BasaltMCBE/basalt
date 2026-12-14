@@ -20,10 +20,11 @@
 //! redstone sont renvoyés par `tick`, avec les **actions** que seul le serveur sait faire
 //! (amorcer une TNT, distribuer un objet, jouer une note, montrer un piston).
 //!
-//! Ce que cette première version ne fait pas (voir aussi `docs/ROADMAP.md`) : la quasi-
-//! connectivité (Java seulement de toute façon), les blocs de slime et de miel, le
-//! déplacement des blocs à données (coffres…) par un piston (ils le bloquent), l'animation
-//! du piston (il sort d'un coup).
+//! Pistons : comme dans Bedrock, les blocs de slime et de miel entraînent leurs voisins (12
+//! blocs au plus), un observateur déplacé se déclenche, les blocs fragiles sont détruits (le
+//! serveur les fait tomber en objets), et rien ne bouge loin des joueurs (distance de
+//! simulation). Pas encore fait : le déplacement des blocs à données (coffres…, ils bloquent
+//! le piston), l'animation du piston (il sort d'un coup). Pas de quasi-connectivité (Java).
 //!
 //! Le capteur de lumière, la cible et le coffre piégé tirent leur signal du serveur (l'heure
 //! et le ciel, le projectile, les joueurs qui regardent dedans) ; le crochet et son fil se
@@ -68,6 +69,10 @@ const BURNOUT_TOGGLES: usize = 8;
 const BURNOUT_WINDOW: u64 = 60;
 /// … et reste éteinte ce temps-là.
 const BURNOUT_REST: u64 = 160;
+/// Rails de propulsion qu'un rail alimenté allume plus loin sur sa ligne (comme le jeu).
+const RAIL_REACH: usize = 8;
+/// Rails d'une même ligne revus au plus d'un coup.
+const MAX_RAIL_LINE: usize = 256;
 /// Fil de déclenchement le plus long entre deux crochets.
 const MAX_STRING: usize = 40;
 
@@ -212,6 +217,8 @@ pub enum Action {
     PluginPower(Pos, u8, u8),
     /// Un bloc de commande reçoit du courant (vrai) ou n'en reçoit plus
     CommandPower(Pos, bool),
+    /// Un piston a détruit ce bloc (fleur, citrouille…) : il tombe en objets
+    Crushed(Pos, u32),
     /// Un piston va sortir (`extend`) ou rentrer, en déplaçant ces blocs (`moved`, avant le
     /// mouvement) : il attend l'accord des plugins (voir `ask_pistons`)
     PistonAsk {
@@ -221,6 +228,46 @@ pub enum Action {
         extend: bool,
         moved: Vec<Pos>,
     },
+}
+
+/// Ce que fait un piston d'un bloc.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PushRule {
+    Air,
+    /// Il ne bouge pas (obsidienne, piston sorti, coffre de l'Ender…) : le piston est bloqué
+    Blocked,
+    /// Détruit à la place (fleur, torche, poudre, citrouille…) ; un piston collant ne le tire pas
+    Breaks,
+    /// Poussé et tiré
+    Moves,
+    /// Poussé mais jamais tiré ni collé (céramique émaillée)
+    PushOnly,
+    /// Bloc collant : 0 slime, 1 miel (ils ne collent pas l'un à l'autre)
+    Sticky(u8),
+}
+
+/// Ce que déplace un piston : blocs qui glissent d'un cran, et blocs détruits.
+#[derive(Default, Debug)]
+struct PistonPlan {
+    moved: Vec<Pos>,
+    crushed: Vec<Pos>,
+}
+
+struct Calc {
+    piston: Pos,
+    dir: usize,
+    extending: bool,
+    moved: Vec<Pos>,
+    crushed: Vec<Pos>,
+}
+
+impl Calc {
+    fn into_plan(self) -> PistonPlan {
+        PistonPlan {
+            moved: self.moved,
+            crushed: self.crushed,
+        }
+    }
 }
 
 /// Le moteur de redstone d'un monde.
@@ -254,6 +301,13 @@ pub struct Redstone {
     /// (`Action::PistonAsk`), et le serveur le fait bouger avec `perform_piston` si aucun
     /// écouteur ne l'annule
     pub ask_pistons: bool,
+    /// Chunks des joueurs et distance de simulation (en chunks) : hors de cette distance, les
+    /// pistons ne bougent pas (comme le jeu, qui n'y fait rien tourner). Une machine volante
+    /// s'arrête donc loin des joueurs au lieu de faire générer le monde sans fin. None : tout
+    /// est simulé (essais).
+    pub simulated: Option<(Vec<(i32, i32)>, i32)>,
+    /// Case comptée comme vide par `push_rule` (la tête d'un piston qui va rentrer)
+    hollow: std::cell::Cell<Option<Pos>>,
     /// Comparateurs connus, relus de temps en temps (contenu des coffres derrière eux)
     comparators: HashSet<Pos>,
     /// Cibles touchées : (signal, fin)
@@ -287,6 +341,8 @@ impl Redstone {
             burnt: HashMap::new(),
             pressed: HashMap::new(),
             ask_pistons: false,
+            hollow: std::cell::Cell::new(None),
+            simulated: None,
             comparators: HashSet::new(),
             targets: HashMap::new(),
             viewers: HashMap::new(),
@@ -1123,18 +1179,7 @@ impl Redstone {
                     self.actions.push(Action::CommandPower(p, on));
                 }
             }
-            Kind::Rail => {
-                let on = self.receives(w, data, p, None);
-                if let Some(Prop::Int(bit)) = data.prop(s, "rail_data_bit") {
-                    if (bit == 1) != on {
-                        if let Some(next) =
-                            data.with_props(s, &[("rail_data_bit", Prop::Int(on as i32))])
-                        {
-                            self.set(w, data, now, p, next);
-                        }
-                    }
-                }
-            }
+            Kind::Rail => self.rail_line(w, data, now, p),
             Kind::Hopper => {
                 let on = self.receives(w, data, p, None);
                 if let Some(Prop::Int(bit)) = data.prop(s, "toggle_bit") {
@@ -1371,7 +1416,16 @@ impl Redstone {
         let back = step(p, opposite(out));
         let rear = match container_signal(w, back) {
             Some(level) => level,
-            None => self.input(w, data, p, opposite(out), false),
+            None => {
+                let level = self.input(w, data, p, opposite(out), false);
+                // Comme le jeu : à travers un bloc plein, il lit le conteneur qui est derrière
+                // (le tri d'objets classique, coffre derrière un bloc)
+                let further = step(back, opposite(out));
+                match container_signal(w, further) {
+                    Some(c) if level < 15 && self.conductor_at(w, data, back) => c,
+                    _ => level,
+                }
+            }
         };
         // Côtés : seulement la poudre, les répéteurs, les comparateurs et le bloc de redstone
         let side = SIDES
@@ -1394,6 +1448,67 @@ impl Redstone {
             rear
         } else {
             0
+        }
+    }
+
+    /// Rails de propulsion ou d'activation : comme dans le jeu, un rail alimenté passe le
+    /// courant à ceux de même sorte qui le prolongent (en ligne droite ou en pente), jusqu'à
+    /// 8 rails plus loin. Toute la ligne qui passe par `p` est revue d'un coup.
+    fn rail_line(&mut self, w: &mut World, data: &GameData, now: u64, p: Pos) {
+        let s = w.get(p.0, p.1, p.2);
+        let Some(kind) = data.block_name(s) else {
+            return;
+        };
+        let mut nodes = vec![p];
+        let mut index: HashMap<Pos, usize> = HashMap::from([(p, 0)]);
+        let mut edges: Vec<Vec<usize>> = Vec::new();
+        let mut i = 0;
+        while i < nodes.len() {
+            let mut list = Vec::new();
+            for q in rail_links(data, w, nodes[i], kind) {
+                let j = match index.get(&q) {
+                    Some(j) => *j,
+                    None if nodes.len() < MAX_RAIL_LINE => {
+                        index.insert(q, nodes.len());
+                        nodes.push(q);
+                        nodes.len() - 1
+                    }
+                    None => continue,
+                };
+                list.push(j);
+            }
+            edges.push(list);
+            i += 1;
+        }
+        // Distance au rail alimenté directement le plus proche
+        let mut dist: Vec<usize> = vec![usize::MAX; nodes.len()];
+        let mut todo = VecDeque::new();
+        for (i, q) in nodes.iter().enumerate() {
+            if self.receives(w, data, *q, None) {
+                dist[i] = 0;
+                todo.push_back(i);
+            }
+        }
+        while let Some(i) = todo.pop_front() {
+            for &j in &edges[i] {
+                if dist[j] == usize::MAX {
+                    dist[j] = dist[i] + 1;
+                    todo.push_back(j);
+                }
+            }
+        }
+        for (i, q) in nodes.iter().enumerate() {
+            let on = dist[i] <= RAIL_REACH;
+            let qs = w.get(q.0, q.1, q.2);
+            if let Some(Prop::Int(bit)) = data.prop(qs, "rail_data_bit") {
+                if (bit == 1) != on {
+                    if let Some(next) =
+                        data.with_props(qs, &[("rail_data_bit", Prop::Int(on as i32))])
+                    {
+                        self.set(w, data, now, *q, next);
+                    }
+                }
+            }
         }
     }
 
@@ -1449,18 +1564,18 @@ impl Redstone {
         if self.ask_pistons && want != extended {
             // (un piston bloqué ne demande rien : il ne bougera pas de toute façon)
             let moved = if want {
-                match self.push_line(w, data, p, face) {
-                    Some(line) => line,
+                match self.structure(w, data, p, face, true) {
+                    Some(plan) => plan.moved,
                     None => return,
                 }
+            } else if sticky {
+                // (comme au vrai retrait, la tête compte comme déjà retirée)
+                self.hollow.set(Some(front));
+                let plan = self.structure(w, data, p, face, false);
+                self.hollow.set(None);
+                plan.map(|p| p.moved).unwrap_or_default()
             } else {
-                let next = step(front, face);
-                let s = w.get(next.0, next.1, next.2);
-                if sticky && s != self.air && self.movable(w, data, next) == Some(false) {
-                    vec![next]
-                } else {
-                    Vec::new()
-                }
+                Vec::new()
             };
             self.actions.push(Action::PistonAsk {
                 pos: p,
@@ -1500,74 +1615,303 @@ impl Redstone {
         )
     }
 
-    /// Blocs qu'un piston pousserait en sortant, du plus proche au plus loin ; `None` s'il
-    /// est bloqué (bloc immobile, ou plus de `PUSH_LIMIT` blocs).
-    fn push_line(&self, w: &World, data: &GameData, p: Pos, face: usize) -> Option<Vec<Pos>> {
-        let mut line = Vec::new();
-        let mut cur = step(p, face);
-        loop {
-            match self.movable(w, data, cur) {
-                None => return None,
-                Some(true) => return Some(line),
-                Some(false) => {
-                    if line.len() >= PUSH_LIMIT {
-                        return None;
-                    }
-                    line.push(cur);
-                    cur = step(cur, face);
-                }
-            }
+    /// Comment le bloc en `p` réagit à un piston (voir `PushRule`).
+    fn push_rule(&self, w: &World, data: &GameData, p: Pos) -> PushRule {
+        // (un chunk pas encore généré ou chargé arrête la machine : rien n'est généré pour
+        // elle, comme le jeu qui ne fait pas tourner ce qui est loin des joueurs)
+        if !World::in_bounds(p.1) || !self.simulated_at(w, p) {
+            return PushRule::Blocked;
         }
-    }
-
-    /// Le bloc peut-il être poussé ? None : il bloque le piston ; Some(vrai) : il est
-    /// détruit à la place (fleur, torche, poudre…).
-    fn movable(&self, w: &World, data: &GameData, p: Pos) -> Option<bool> {
-        if !World::in_bounds(p.1) {
-            return None;
+        if self.hollow.get() == Some(p) {
+            return PushRule::Air;
         }
         let s = w.get(p.0, p.1, p.2);
         if s == self.air {
-            return Some(true);
+            return PushRule::Air;
         }
+        // (un bloc qui porte des données : coffre, four, entonnoir… ne bouge pas encore)
         if w.tiles.get(p).is_some() {
-            return None;
-        }
-        let name = data.block_name(s)?;
-        let n = name.trim_start_matches("minecraft:");
-        if data.hardness(s).map(|h| h < 0.0).unwrap_or(false)
-            || matches!(
-                n,
-                "obsidian"
-                    | "crying_obsidian"
-                    | "bedrock"
-                    | "barrier"
-                    | "end_portal_frame"
-                    | "end_portal"
-                    | "portal"
-                    | "end_gateway"
-                    | "reinforced_deepslate"
-                    | "respawn_anchor"
-                    | "enchanting_table"
-                    | "piston_arm_collision"
-                    | "sticky_piston_arm_collision"
-                    | "moving_block"
-                    | "light_block"
-            )
-        {
-            return None;
+            return PushRule::Blocked;
         }
         match self.info(data, s).kind {
-            // Un piston sorti ne bouge pas
+            // Un piston sorti ne bouge pas ; rentré, il se pousse comme un bloc
             Kind::Piston(_) => {
-                let f = piston_facing(data, s)?;
+                let Some(f) = piston_facing(data, s) else {
+                    return PushRule::Blocked;
+                };
                 let ahead = step(p, f);
-                return (self.kind_at(w, data, ahead) != Kind::Head).then_some(false);
+                return if self.kind_at(w, data, ahead) == Kind::Head {
+                    PushRule::Blocked
+                } else {
+                    PushRule::Moves
+                };
             }
-            Kind::Head => return None,
+            Kind::Head => return PushRule::Blocked,
             _ => {}
         }
-        Some(fragile(data, s))
+        push_rule(data, s)
+    }
+
+    /// La case est-elle dans la distance de simulation d'un joueur (et son chunk prêt) ?
+    fn simulated_at(&self, w: &World, p: Pos) -> bool {
+        let c = (p.0 >> 4, p.2 >> 4);
+        if !w.is_ready(c.0, c.1) {
+            return false;
+        }
+        match &self.simulated {
+            None => true,
+            Some((players, reach)) => players
+                .iter()
+                .any(|q| (q.0 - c.0).abs() <= *reach && (q.1 - c.1).abs() <= *reach),
+        }
+    }
+
+    /// Le bloc en `p` peut-il bouger d'un cran vers `dir` ? (`crush` : un bloc fragile compte
+    /// comme bougeable, il sera détruit). Comme `canPush` du jeu.
+    fn can_push(
+        &self,
+        w: &World,
+        data: &GameData,
+        p: Pos,
+        dir: usize,
+        crush: bool,
+        extending: bool,
+    ) -> bool {
+        let to = step(p, dir);
+        if !World::in_bounds(p.1) || !World::in_bounds(to.1) {
+            return false;
+        }
+        match self.push_rule(w, data, p) {
+            PushRule::Blocked => false,
+            PushRule::PushOnly => extending,
+            PushRule::Breaks => crush,
+            _ => true,
+        }
+    }
+
+    /// Les blocs que déplace un piston en `p` qui pousse vers `face` (`extending`) ou qui
+    /// rentre (collant : il tire le bloc devant sa tête, que la tête soit déjà retirée). Blocs
+    /// de slime et de miel compris : ils entraînent ce qui les touche (le miel ne colle pas au
+    /// slime), 12 blocs au plus. None : le piston est bloqué.
+    fn structure(
+        &self,
+        w: &World,
+        data: &GameData,
+        p: Pos,
+        face: usize,
+        extending: bool,
+    ) -> Option<PistonPlan> {
+        let dir = if extending { face } else { opposite(face) };
+        let start = if extending {
+            step(p, face)
+        } else {
+            step(step(p, face), face)
+        };
+        let mut calc = Calc {
+            piston: p,
+            dir,
+            extending,
+            moved: Vec::new(),
+            crushed: Vec::new(),
+        };
+        match self.push_rule(w, data, start) {
+            PushRule::Air => return Some(calc.into_plan()),
+            PushRule::Breaks => {
+                if extending {
+                    calc.crushed.push(start);
+                }
+                return Some(calc.into_plan());
+            }
+            _ => {}
+        }
+        if !self.can_push(w, data, start, dir, true, extending) {
+            return if extending {
+                None
+            } else {
+                Some(calc.into_plan())
+            };
+        }
+        if !self.add_line(w, data, &mut calc, start, start, true)
+            || !self.add_branches(w, data, &mut calc)
+        {
+            return if extending {
+                None
+            } else {
+                Some(PistonPlan::default())
+            };
+        }
+        Some(calc.into_plan())
+    }
+
+    /// Le bloc `b` colle-t-il au bloc collant `a` ?
+    fn sticks(&self, w: &World, data: &GameData, a: Pos, b: Pos) -> bool {
+        let PushRule::Sticky(ka) = self.push_rule(w, data, a) else {
+            return false;
+        };
+        match self.push_rule(w, data, b) {
+            PushRule::Sticky(kb) => ka == kb,
+            PushRule::Moves => true,
+            _ => false,
+        }
+    }
+
+    fn add_line(
+        &self,
+        w: &World,
+        data: &GameData,
+        c: &mut Calc,
+        origin: Pos,
+        from: Pos,
+        main: bool,
+    ) -> bool {
+        if self.push_rule(w, data, origin) == PushRule::Air {
+            return true;
+        }
+        if !main && !self.sticks(w, data, from, origin) {
+            return true;
+        }
+        if !self.can_push(w, data, origin, c.dir, false, c.extending)
+            || origin == c.piston
+            || c.moved.contains(&origin)
+        {
+            return true;
+        }
+        if c.moved.len() >= PUSH_LIMIT {
+            return false;
+        }
+        c.moved.push(origin);
+        // Les blocs collés derrière (du côté du piston) viennent avec
+        let back = opposite(c.dir);
+        let mut stuck = Vec::new();
+        let mut cur = origin;
+        loop {
+            let next = step(cur, back);
+            if !self.sticks(w, data, cur, next) {
+                break;
+            }
+            if self.push_rule(w, data, next) == PushRule::Air
+                || !self.can_push(w, data, next, c.dir, false, c.extending)
+                || next == c.piston
+            {
+                break;
+            }
+            if stuck.len() + 1 + c.moved.len() > PUSH_LIMIT {
+                return false;
+            }
+            stuck.push(next);
+            cur = next;
+        }
+        let mut count = stuck.len();
+        stuck.reverse();
+        c.moved.extend(stuck);
+        // Puis ce qui est devant, poussé à la file
+        let mut ahead = origin;
+        loop {
+            ahead = step(ahead, c.dir);
+            if let Some(index) = c.moved.iter().position(|q| *q == ahead) {
+                // (la file rejoint des blocs déjà comptés : remise en ordre, comme le jeu)
+                let len = c.moved.len();
+                let mut list: Vec<Pos> = c.moved[..index].to_vec();
+                list.extend_from_slice(&c.moved[len - count..]);
+                list.extend_from_slice(&c.moved[index..len - count]);
+                c.moved = list;
+                return self.add_branches(w, data, c);
+            }
+            match self.push_rule(w, data, ahead) {
+                PushRule::Air => return true,
+                _ if !self.can_push(w, data, ahead, c.dir, true, c.extending)
+                    || ahead == c.piston =>
+                {
+                    return false
+                }
+                PushRule::Breaks => {
+                    c.crushed.push(ahead);
+                    return true;
+                }
+                _ => {}
+            }
+            if c.moved.len() >= PUSH_LIMIT {
+                return false;
+            }
+            c.moved.push(ahead);
+            count += 1;
+        }
+    }
+
+    /// Les blocs collants de la structure entraînent leurs voisins de côté.
+    fn add_branches(&self, w: &World, data: &GameData, c: &mut Calc) -> bool {
+        let mut i = 0;
+        while i < c.moved.len() {
+            let q = c.moved[i];
+            if matches!(self.push_rule(w, data, q), PushRule::Sticky(_)) {
+                for f in 0..6 {
+                    if f / 2 == c.dir / 2 {
+                        continue;
+                    }
+                    if !self.add_line(w, data, c, step(q, f), q, false) {
+                        return false;
+                    }
+                }
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Déplace d'un cran vers `dir` les blocs du plan : les fragiles sont détruits (le serveur
+    /// les fait tomber en objets), les autres glissent ensemble. Ce qui regarde les cases
+    /// vidées ou remplies (observateurs compris, même déplacés) le voit.
+    fn move_blocks(
+        &mut self,
+        w: &mut World,
+        data: &GameData,
+        now: u64,
+        plan: &PistonPlan,
+        dir: usize,
+    ) {
+        let air = self.air;
+        for q in &plan.crushed {
+            let s = w.get(q.0, q.1, q.2);
+            if s != air {
+                self.actions.push(Action::Crushed(*q, s));
+                self.set(w, data, now, *q, air);
+            }
+        }
+        let states: Vec<u32> = plan.moved.iter().map(|q| w.get(q.0, q.1, q.2)).collect();
+        for q in &plan.moved {
+            self.set(w, data, now, *q, air);
+        }
+        for (q, s) in plan.moved.iter().zip(states) {
+            self.set(w, data, now, step(*q, dir), s);
+        }
+        // Un observateur déplacé se déclenche (comme dans le jeu : mise à jour « déplacé »,
+        // voir `BlockObserver` de PowerNukkitX) ; ce qui regarde une case vidée ou remplie aussi
+        let mut touched: HashSet<Pos> = HashSet::new();
+        for q in &plan.moved {
+            let to = step(*q, dir);
+            let s = w.get(to.0, to.1, to.2);
+            if self.info(data, s).kind == Kind::Observer
+                && data.prop(s, "powered_bit") == Some(Prop::Int(0))
+            {
+                self.plan(now + 2, to);
+            }
+        }
+        for q in &plan.moved {
+            touched.insert(*q);
+            touched.insert(step(*q, dir));
+        }
+        for q in touched {
+            for f in 0..6 {
+                let n = step(q, f);
+                let s = w.get(n.0, n.1, n.2);
+                if self.info(data, s).kind == Kind::Observer
+                    && observer_facing(data, s) == Some(opposite(f))
+                    && data.prop(s, "powered_bit") == Some(Prop::Int(0))
+                {
+                    self.plan(now + 2, n);
+                }
+            }
+        }
     }
 
     fn extend(
@@ -1579,14 +1923,9 @@ impl Redstone {
         face: usize,
         sticky: bool,
     ) {
-        let Some(line) = self.push_line(w, data, p, face) else {
+        let Some(plan) = self.structure(w, data, p, face, true) else {
             return;
         };
-        // le bloc après la rangée : air ou bloc fragile, qui disparaît
-        for q in line.iter().rev() {
-            let s = w.get(q.0, q.1, q.2);
-            self.set(w, data, now, step(*q, face), s);
-        }
         let head = if sticky {
             "minecraft:sticky_piston_arm_collision"
         } else {
@@ -1597,11 +1936,8 @@ impl Redstone {
         }) else {
             return;
         };
-        let front = step(p, face);
-        if line.is_empty() {
-            // (le bloc fragile devant le piston laisse sa place à la tête)
-        }
-        self.set(w, data, now, front, head);
+        self.move_blocks(w, data, now, &plan, face);
+        self.set(w, data, now, step(p, face), head);
         self.actions.push(Action::Piston {
             pos: p,
             face,
@@ -1623,11 +1959,8 @@ impl Redstone {
         let air = self.air;
         self.set(w, data, now, front, air);
         if sticky {
-            let next = step(front, face);
-            let s = w.get(next.0, next.1, next.2);
-            if s != air && self.movable(w, data, next) == Some(false) {
-                self.set(w, data, now, next, air);
-                self.set(w, data, now, front, s);
+            if let Some(plan) = self.structure(w, data, p, face, false) {
+                self.move_blocks(w, data, now, &plan, opposite(face));
             }
         }
         self.actions.push(Action::Piston {
@@ -1753,23 +2086,181 @@ fn conducts(data: &GameData, state: u32, n: &str) -> bool {
         )
 }
 
-/// Bloc qu'un piston détruit au lieu de le pousser.
-fn fragile(data: &GameData, state: u32) -> bool {
-    if crate::block::placement::is_full_block(data, state) {
-        return false;
-    }
+/// Réaction d'un bloc (sans données attachées) à un piston, comme dans Bedrock (relevé dans
+/// PowerNukkitX : `canBePushed`, `canBePulled`, `breaksWhenMoved`, `canStickBlocks`).
+fn push_rule(data: &GameData, state: u32) -> PushRule {
     let n = data
         .block_name(state)
         .unwrap_or("")
         .trim_start_matches("minecraft:");
-    const PUSHED: [&str; 9] = [
-        "slab", "stairs", "fence", "_wall", "pane", "bars", "glass", "leaves", "chain",
-    ];
-    !PUSHED.iter().any(|x| n.contains(x))
-        && !matches!(
+    if n.is_empty() {
+        return PushRule::Blocked;
+    }
+    if n == "slime" || n == "slime_block" {
+        return PushRule::Sticky(0);
+    }
+    if n == "honey_block" {
+        return PushRule::Sticky(1);
+    }
+    if n.ends_with("glazed_terracotta") {
+        return PushRule::PushOnly;
+    }
+    if data.hardness(state).map(|h| h < 0.0).unwrap_or(false)
+        || matches!(
             n,
-            "observer" | "piston" | "sticky_piston" | "redstone_block" | "slime" | "honey_block"
+            "obsidian"
+                | "crying_obsidian"
+                | "glowingobsidian"
+                | "bedrock"
+                | "barrier"
+                | "end_portal_frame"
+                | "end_portal"
+                | "portal"
+                | "end_gateway"
+                | "reinforced_deepslate"
+                | "respawn_anchor"
+                | "enchanting_table"
+                | "moving_block"
+                | "light_block"
+                | "jukebox"
+                | "grindstone"
+                | "beacon"
+                | "lodestone"
+                | "ender_chest"
+                | "mob_spawner"
+                | "trial_spawner"
+                | "vault"
+                | "pointed_dripstone"
+                | "sculk_sensor"
+                | "calibrated_sculk_sensor"
+                | "sculk_shrieker"
+                | "sculk_catalyst"
+                | "creaking_heart"
+                | "command_block"
+                | "chain_command_block"
+                | "repeating_command_block"
+                | "structure_block"
+                | "structure_void"
+                | "jigsaw"
+                | "allow"
+                | "deny"
+                | "border_block"
         )
+        || n.starts_with("light_block")
+    {
+        return PushRule::Blocked;
+    }
+    if breaks_when_moved(n) {
+        return PushRule::Breaks;
+    }
+    if crate::block::placement::is_full_block(data, state) {
+        return PushRule::Moves;
+    }
+    // Bloc qui ne remplit pas sa case : poussé s'il tient seul (dalle, escalier, barrière,
+    // trappe, rail, chaîne, enclume…), détruit sinon (plantes et le reste)
+    const PUSHED: [&str; 26] = [
+        "slab",
+        "stairs",
+        "fence",
+        "_wall",
+        "pane",
+        "bars",
+        "glass",
+        "chain",
+        "trapdoor",
+        "rail",
+        "anvil",
+        "daylight_detector",
+        "end_rod",
+        "lightning_rod",
+        "scaffolding",
+        "farmland",
+        "grass_path",
+        "dirt_path",
+        "hopper",
+        "cauldron",
+        "brewing_stand",
+        "lectern",
+        "bell",
+        "conduit",
+        "stonecutter",
+        "observer",
+    ];
+    if PUSHED.iter().any(|x| n.contains(x))
+        || matches!(
+            n,
+            "piston" | "sticky_piston" | "redstone_block" | "chest" | "trapped_chest" | "barrel"
+        )
+    {
+        PushRule::Moves
+    } else {
+        PushRule::Breaks
+    }
+}
+
+/// Blocs que Bedrock détruit quand un piston les pousse, même pleins (citrouille, pastèque,
+/// feuilles, boîte de Shulker…), ou qui s'accrochent à un autre bloc (torches, portes…).
+fn breaks_when_moved(n: &str) -> bool {
+    const PARTS: [&str; 35] = [
+        "torch",
+        "carpet",
+        "button",
+        "lever",
+        "pressure_plate",
+        "redstone_wire",
+        "repeater",
+        "comparator",
+        "sign",
+        "banner",
+        "candle",
+        "skull",
+        "ladder",
+        "vine",
+        "leaves",
+        "cactus",
+        "cocoa",
+        "chorus",
+        "shulker_box",
+        "campfire",
+        "snow_layer",
+        "dragon_egg",
+        "lichen",
+        "sculk_vein",
+        "frog_spawn",
+        "frogspawn",
+        "amethyst_cluster",
+        "amethyst_bud",
+        "budding_amethyst",
+        "pot",
+        "tripwire",
+        "trip_wire",
+        "web",
+        "dripleaf",
+        "propagule",
+    ];
+    (n.contains("door") && !n.contains("trapdoor"))
+        || (n.contains("lantern") && n != "sea_lantern")
+        || n == "bed"
+        || n.ends_with("_bed")
+        || n.ends_with("_head")
+        || n == "cake"
+        || n.ends_with("frame")
+        || n.contains("pumpkin")
+        || n.starts_with("melon")
+        || n == "bamboo"
+        || n == "bamboo_sapling"
+        || n == "fire"
+        || n == "soul_fire"
+        || n == "heavy_core"
+        || n == "hanging_roots"
+        || n == "nether_wart"
+        || n == "reeds"
+        || n == "sugar_cane"
+        || n == "kelp"
+        || n == "waterlily"
+        || n == "sweet_berry_bush"
+        || n.ends_with("_egg")
+        || PARTS.iter().any(|x| n.contains(x))
 }
 
 fn name_is(data: &GameData, s: u32, name: &str) -> bool {
@@ -1803,6 +2294,57 @@ fn swap_block(data: &GameData, s: u32, name: &str) -> Option<u32> {
         .collect();
     let refs: Vec<(&str, Prop)> = props.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     Some(data.with_props(base, &refs).unwrap_or(base))
+}
+
+/// Les deux sorties d'un rail droit (`rail_direction` 0 à 5) : (dx, dy, dz), dy = 1 quand la
+/// voie monte de ce côté.
+fn rail_exits(data: &GameData, s: u32) -> Option<[(i32, i32, i32); 2]> {
+    Some(match data.prop(s, "rail_direction") {
+        Some(Prop::Int(0)) => [(0, 0, -1), (0, 0, 1)],
+        Some(Prop::Int(1)) => [(-1, 0, 0), (1, 0, 0)],
+        Some(Prop::Int(2)) => [(-1, 0, 0), (1, 1, 0)],
+        Some(Prop::Int(3)) => [(-1, 1, 0), (1, 0, 0)],
+        Some(Prop::Int(4)) => [(0, 1, -1), (0, 0, 1)],
+        Some(Prop::Int(5)) => [(0, 0, -1), (0, 1, 1)],
+        _ => return None,
+    })
+}
+
+/// Rails de même sorte (`kind`) reliés à celui en `p` : chacun mène à l'autre.
+fn rail_links(data: &GameData, w: &World, p: Pos, kind: &str) -> Vec<Pos> {
+    let leads = |from: Pos, to: Pos| -> bool {
+        let fs = w.get(from.0, from.1, from.2);
+        rail_exits(data, fs)
+            .map(|exits| {
+                exits.iter().any(|e| {
+                    from.0 + e.0 == to.0
+                        && from.2 + e.2 == to.2
+                        && (from.1 + e.1 == to.1 || (e.1 == 0 && from.1 - 1 == to.1))
+                })
+            })
+            .unwrap_or(false)
+    };
+    let s = w.get(p.0, p.1, p.2);
+    let Some(exits) = rail_exits(data, s) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in exits {
+        let mut spots = vec![(p.0 + e.0, p.1 + e.1, p.2 + e.2)];
+        if e.1 == 0 {
+            spots.push((p.0 + e.0, p.1 - 1, p.2 + e.2));
+        }
+        for q in spots {
+            if World::in_bounds(q.1)
+                && data.block_name(w.get(q.0, q.1, q.2)) == Some(kind)
+                && leads(q, p)
+            {
+                out.push(q);
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Côté où se trouve le bloc qui porte la torche.
@@ -3213,3 +3755,7 @@ mod tests {
         assert_eq!(target_signal((0.5, 1.0, 0.75), (0.0, -1.0, 0.0)), 8);
     }
 }
+
+#[cfg(test)]
+#[path = "redstone_machines.rs"]
+mod machines;
