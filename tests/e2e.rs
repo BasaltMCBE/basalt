@@ -13772,3 +13772,58 @@ fn a_flying_machine_built_by_commands_flies_on_the_server() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// On ne court pas en arrière : le jeu qui l'annonce reçoit sa vitesse de marche (0,1) et
+/// ses indicateurs sans « court ». En avançant, la course est laissée telle quelle.
+#[test]
+fn sprinting_backwards_is_refused() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-backsprint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    // PlayerAuthInput : position, vecteur de déplacement (de côté, avant), drapeaux
+    // 25 (début de course) et 20 (court), en zigzag
+    let input = |c: &mut Client, ahead: f32| {
+        let mut b = vec![0u8; 8];
+        for v in [0.5f32, -58.38, 0.5, 0.0, ahead] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.resize(32, 0);
+        b.extend_from_slice(&[2, 50, 40]);
+        b.resize(52, 0);
+        c.game(144, &b, Some(0xff));
+    };
+    let movement_speed = |games: &[(u32, Vec<u8>)]| -> Option<f32> {
+        games
+            .iter()
+            .filter(|(id, _)| *id == 29)
+            .find_map(|(_, body)| {
+                let at = body.windows(18).position(|w| w == b"minecraft:movement")?;
+                // (valeur : troisième flottant, 4 octets après le minimum et le maximum)
+                let start = at.checked_sub(1 + 24)? + 8;
+                let v = f32::from_le_bytes(body[start..start + 4].try_into().ok()?);
+                Some(v)
+            })
+    };
+    steve.drain_games(Duration::from_millis(300));
+    input(&mut steve, 1.0);
+    let forward = steve.drain_games(Duration::from_millis(400));
+    assert_eq!(
+        movement_speed(&forward),
+        None,
+        "la course en avant est laissée au jeu"
+    );
+    input(&mut steve, -1.0);
+    let back = steve.drain_games(Duration::from_millis(400));
+    let speed = movement_speed(&back).expect("course en arrière : vitesse de marche renvoyée");
+    assert!((speed - 0.1).abs() < 1e-4, "vitesse renvoyée : {}", speed);
+    assert!(
+        back.iter().any(|(id, _)| *id == 39),
+        "indicateurs renvoyés au joueur"
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
