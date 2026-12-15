@@ -2467,11 +2467,11 @@ function Creature:setRiderLook(degres)
   modify("mob-act", string.format("%d", self.id), "rider-look", tostring(math.max(1, math.min(180, degres))))
 end
 -- Équipement visible d'une créature : creature:setEquipment("hand", "minecraft:iron_sword") ;
--- cases "hand", "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
+-- cases "hand", "offhand" (seconde main), "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
 -- Une fois posé, il remplace ce que l'espèce tient d'habitude. Il se voit seulement (ni dégâts
 -- ni protection en plus) : les chiffres restent ceux de la créature.
 function Creature:setEquipment(slot, item)
-  if not ({ hand = true, head = true, chest = true, legs = true, feet = true })[slot] then error('creature:setEquipment("hand"|"head"|"chest"|"legs"|"feet", objet)', 2) end
+  if not ({ hand = true, offhand = true, head = true, chest = true, legs = true, feet = true })[slot] then error('creature:setEquipment("hand"|"offhand"|"head"|"chest"|"legs"|"feet", objet)', 2) end
   local name = ""
   if type(item) == "table" and item.name then
     name = (item.count or 1) > 0 and item.name ~= "minecraft:air" and item.name or ""
