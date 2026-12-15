@@ -25,6 +25,12 @@ arrivé.
 - **Liaison signée.** Chaque liaison du proxy vers un serveur prouve qu'elle connaît le secret
   partagé (`proxy-secret.key`) : HMAC-SHA256 sur un défi tiré au hasard par le serveur, donc
   rien à rejouer. Sans le secret, impossible de se présenter sous l'identité d'un autre.
+  **Seule cette présentation est signée** : la suite de la liaison (paquets des joueurs,
+  ordres comme « opérateur du réseau ») passe en clair sur TCP, sans chiffrement ni
+  signature. Quelqu'un placé sur le chemin entre le proxy et un serveur peut la lire et y
+  glisser des paquets au nom d'un joueur. Sur une même machine (127.0.0.1, par défaut) ou un
+  réseau privé de confiance, rien à faire ; entre deux machines reliées par Internet, faites
+  passer la liaison dans un tunnel chiffré (WireGuard, tunnel SSH) et réglez `proxy.allowed`.
 - **Serveurs injoignables en direct.** Avec `proxy.only: true` (par défaut), un serveur n'ouvre
   ni sa signalisation ni NetherNet : on ne peut entrer que par le proxy. Sa liaison écoute sur
   `proxy.bind` (127.0.0.1 par défaut) et n'accepte que les adresses de `proxy.allowed`.

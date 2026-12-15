@@ -1172,6 +1172,9 @@ pub struct Server {
     plugin_updates: crate::plugin::updates::Updates,
     /// Vérification de ces mises à jour à faire (au démarrage, après un reload)
     updates_next: Option<Instant>,
+    /// Erreurs internes rattrapées dans le tick des mondes (instants), pour s'arrêter si
+    /// elles se répètent au lieu de tourner en boucle sur un monde abîmé
+    tick_faults: std::collections::VecDeque<Instant>,
     /// (vérification avancée par un reload : celle de Basalt n'a pas à être refaite)
     updates_reload: bool,
     /// Couleurs des blocs tirées des textures, pour la carte (voir `map_colours`)
@@ -1933,6 +1936,7 @@ impl Server {
             api_cache: HashMap::new(),
             plugin_updates: crate::plugin::updates::Updates::default(),
             updates_next: Some(Instant::now() + Duration::from_secs(5)),
+            tick_faults: std::collections::VecDeque::new(),
             updates_reload: false,
             map_colours: Default::default(),
             map_colours_started: false,
@@ -2313,7 +2317,7 @@ impl Server {
                 let info = self.info();
                 self.plugins.set_info(&info, self.tick);
                 self.collect_chunks();
-                self.each_world(|s| s.world_tick());
+                self.each_world(|s| s.guarded_world_tick());
                 {
                     let _t = timings::scope("Tick — API de gestion");
                     self.api_tick();

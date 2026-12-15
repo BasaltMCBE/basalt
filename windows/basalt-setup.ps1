@@ -44,9 +44,14 @@ $StateFile   = Join-Path $InstallDir 'install.json'
 $ExePath     = Join-Path $InstallDir 'basalt.exe'
 $RuleName    = 'Basalt (serveur Minecraft)'
 # Archives LuaBinaries contenant lua54.dll (64 bits), essayees dans l'ordre
+# Lua 5.4.8 (LuaBinaries) : chaque archive avec son empreinte SHA-256, vérifiée avant
+# d'en tirer lua54.dll (cette bibliothèque s'exécute dans le serveur). Empreintes relevées
+# le 15/12/2026 et comparées aux sommes MD5 publiées par SourceForge.
 $LuaUrls     = @(
-    'https://sourceforge.net/projects/luabinaries/files/5.4.2/Tools%20Executables/lua-5.4.2_Win64_bin.zip/download',
-    'https://sourceforge.net/projects/luabinaries/files/5.4.2/Windows%20Libraries/Dynamic/lua-5.4.2_Win64_dllw6_lib.zip/download'
+    @{ Url = 'https://sourceforge.net/projects/luabinaries/files/5.4.8/Tools%20Executables/lua-5.4.8_Win64_bin.zip/download';
+       Sha256 = '20321e893509e575d2454dd7bbf05342c1f3cb1b3788c0ec5a55ae4279dde169' },
+    @{ Url = 'https://sourceforge.net/projects/luabinaries/files/5.4.8/Windows%20Libraries/Dynamic/lua-5.4.8_Win64_dllw6_lib.zip/download';
+       Sha256 = '45506b8fcb83fa3aec17e343a56d415ea22d02319dc38350a4743cd5be3573a1' }
 )
 $RustupUrl   = 'https://win.rustup.rs/x86_64'
 
@@ -403,6 +408,22 @@ function Get-FromGitHub($release) {
     $stage = Join-Path $env:TEMP ('basalt-stage-' + [Guid]::NewGuid().ToString('N'))
     Say "Téléchargement de $($asset.name)..."
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+    # Empreinte publiée avec l'archive (basalt-windows-x64.zip.sha256) : une archive abîmée
+    # ou remplacée en route n'est jamais installée
+    $sum = $release.assets | Where-Object { $_.name -eq ($asset.name + '.sha256') } | Select-Object -First 1
+    if (-not $sum) {
+        Remove-Item $zip -ErrorAction SilentlyContinue
+        Fail "La version $($release.tag_name) ne publie pas l'empreinte $($asset.name).sha256 : installation refusée."
+    }
+    $sumFile = Join-Path $env:TEMP ($asset.name + '.sha256')
+    Invoke-WebRequest -Uri $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
+    $expected = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0].ToLower()
+    Remove-Item $sumFile -ErrorAction SilentlyContinue
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if (-not $expected -or $expected -ne $actual) {
+        Remove-Item $zip -ErrorAction SilentlyContinue
+        Fail 'Archive corrompue : empreinte inattendue. Rien n''a été modifié.'
+    }
     Expand-Archive -Path $zip -DestinationPath $stage -Force
     Remove-Item $zip -ErrorAction SilentlyContinue
     $exe = Get-ChildItem -Path $stage -Recurse -Filter 'basalt.exe' | Select-Object -First 1
@@ -457,11 +478,13 @@ function Install-Lua {
     if (Test-Path $dll) { return }
     Say 'Téléchargement de Lua 5.4 (nécessaire aux plugins)...'
     $lastError = ''
-    foreach ($url in $LuaUrls) {
+    foreach ($lua in $LuaUrls) {
         $zip = Join-Path $env:TEMP 'basalt-lua.zip'
         $dir = Join-Path $env:TEMP ('basalt-lua-' + [Guid]::NewGuid().ToString('N'))
         try {
-            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -UserAgent 'Wget/1.21'
+            Invoke-WebRequest -Uri $lua.Url -OutFile $zip -UseBasicParsing -UserAgent 'Wget/1.21'
+            $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $lua.Sha256) { throw "empreinte inattendue pour l'archive de Lua ($hash)" }
             Expand-Archive -Path $zip -DestinationPath $dir -Force
             $found = Get-ChildItem -Path $dir -Recurse -Filter 'lua54.dll' | Select-Object -First 1
             if (-not $found) { throw 'lua54.dll absent de l''archive' }
