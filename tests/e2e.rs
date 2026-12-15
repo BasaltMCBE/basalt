@@ -13835,3 +13835,63 @@ fn sprinting_backwards_is_refused() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_creature_variant_is_sent_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-variante-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local V = {}
+local attendue = false
+function V:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  if event:getMessage() == "v" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  end
+end
+function V:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    c:setVariant(37)
+    server.broadcast("variante " .. c:getVariant())
+  end
+end
+server.registerEvents(V)
+"#;
+    write_plugin(&dir, "variante", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(1);
+    body.extend_from_slice(b"v");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    // donnée 2 (variante), type entier, 37 en zigzag = 74
+    let entry: &[u8] = &[2, 2, 74];
+    let (mut sent, mut read) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(sent && read) {
+        let (id, body) = c.recv_game(true);
+        if (id == 39 || id == 13) && body.windows(entry.len()).any(|w| w == entry) {
+            sent = true;
+        }
+        if id == 9 && body.windows(11).any(|w| w == b"variante 37") {
+            read = true;
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(read, "getVariant rend la variante donnée");
+    assert!(sent, "la variante part chez le joueur (donnée 2)");
+}

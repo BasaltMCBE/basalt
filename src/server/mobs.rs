@@ -10422,6 +10422,7 @@ impl Server {
             ("name".into(), Json::Str(m.label.clone())),
             ("static".into(), Json::Bool(m.fixed)),
             ("invisible".into(), Json::Bool(m.hidden)),
+            ("variant".into(), Json::Num(m.variant as f64)),
             ("viewDistance".into(), n(m.view)),
             ("interact".into(), Json::Str(m.interact.clone())),
             ("baby".into(), Json::Bool(m.baby())),
@@ -11014,6 +11015,26 @@ impl Server {
                     m.hidden = hidden;
                 }
                 self.mob_changed(id);
+                self.mobs_dirty = true;
+            }
+            // Variante (donnée d'entité 2, lue par le pack en `query.variant`) : un modèle de
+            // créature propre peut s'en servir pour choisir sa texture, sa forme ou ses accessoires
+            "variant" => {
+                let variant: i32 = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| "variant attend un nombre entier".to_string())?;
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.variant == variant {
+                        return Ok(());
+                    }
+                    m.variant = variant;
+                }
+                self.send_to_viewers(
+                    id,
+                    bedrock::ID_SET_ACTOR_DATA,
+                    &bedrock::set_actor_data(id, &[(2, bedrock::Meta::Int(variant))]),
+                );
                 self.mobs_dirty = true;
             }
             // Texte du bouton d'interaction (vide : plus de bouton)

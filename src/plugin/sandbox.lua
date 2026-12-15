@@ -2488,6 +2488,17 @@ function Creature:setInvisible(hidden)
   modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
 end
 function Creature:isInvisible() return self.invisible == true end
+-- Variante : creature:setVariant(n) (entier). Le jeu la lit en query.variant : un modèle de pack
+-- (ownModel) peut y prendre sa texture, sa forme, ses accessoires. Enregistrée avec la créature.
+function Creature:setVariant(n)
+  local v = tonumber(n)
+  if not v or v ~= v or v ~= math.floor(v) or v < -2147483648 or v > 2147483647 then
+    error("creature:setVariant(n) : un nombre entier", 2)
+  end
+  self.variant = v
+  modify("mob-act", string.format("%d", self.id), "variant", string.format("%d", v))
+end
+function Creature:getVariant() return tonumber(self.variant) or 0 end
 -- Distance de vue : creature:setViewDistance(200) la montre aux joueurs jusqu'à 200 blocs (de 0
 -- à 512 ; 0 : la distance ordinaire, 80 blocs). Pour un boss, un repère, une icône à voir de loin.
 function Creature:setViewDistance(blocks)
