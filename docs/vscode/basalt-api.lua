@@ -1144,6 +1144,11 @@ function Creature:playAnimation(animation, options) end
 --- plus que par `teleport`. `false` lui rend sa vie.
 ---@param immobile boolean
 function Creature:setStatic(immobile) end
+--- Variante de la créature (query.variant dans le pack) : texture, forme ou accessoires d'un modèle propre.
+---@param n integer
+function Creature:setVariant(n) end
+---@return integer
+function Creature:getVariant() end
 
 --- Vrai si la créature est immobile (`setStatic`).
 ---@return boolean
