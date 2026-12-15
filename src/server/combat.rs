@@ -215,7 +215,8 @@ impl Server {
             }
             _ => return false,
         };
-        self.send_inventory(addr);
+        // (bouclier cassé en seconde main : la case vide doit partir aussi)
+        self.send_inventory_with(addr, broke);
         self.send_near(
             at,
             bedrock::ID_LEVEL_SOUND_EVENT,
@@ -1071,6 +1072,10 @@ impl Server {
             .unwrap_or(false);
         if hit && critical {
             self.critical_stars(victim_id);
+        }
+        // Le coup use l'arme, sur un joueur comme sur une créature
+        if hit {
+            self.wear_held(addr, crate::item::Usage::Strike);
         }
         // Armure à épines : l'agresseur se blesse
         if hit {
