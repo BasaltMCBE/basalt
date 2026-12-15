@@ -13527,6 +13527,7 @@ end)
 server.command("habiller", "", function(args, joueur)
   garde:setEquipment("head", server.item("minecraft:diamond_helmet"))
   garde:setEquipment("hand", "minecraft:iron_sword")
+  garde:setEquipment("offhand", "minecraft:shield")
   local ok = pcall(garde.setEquipment, garde, "dos", "minecraft:stick")
   joueur:sendMessage("case refusée " .. tostring(not ok))
 end)
@@ -13557,9 +13558,9 @@ end)
     }
     let id = id.expect("le garde n'est jamais apparu");
     command(&mut steve, "/habiller");
-    let (mut armure, mut main, mut refus) = (false, false, false);
+    let (mut armure, mut main, mut refus, mut seconde) = (false, false, false, false);
     let started = std::time::Instant::now();
-    while !(armure && main && refus) && started.elapsed() < Duration::from_secs(8) {
+    while !(armure && main && refus && seconde) && started.elapsed() < Duration::from_secs(8) {
         if let Some((p, body)) = steve.poll_game(Duration::from_millis(200)) {
             let mut pos = 0;
             let quoi = if p == 31 || p == 32 {
@@ -13572,7 +13573,10 @@ end)
                 if p == 32 && body[pos] != 0 {
                     armure = true;
                 }
-                if p == 31 && body[pos] != 0 {
+                // (fenêtre 119 : la seconde main)
+                if p == 31 && body[pos] != 0 && body.last() == Some(&119) {
+                    seconde = true;
+                } else if p == 31 && body[pos] != 0 {
                     main = true;
                 }
             }
@@ -13590,6 +13594,10 @@ end)
     assert!(armure, "le casque est envoyé (MobArmorEquipment)");
     assert!(main, "l'épée est envoyée (MobEquipment)");
     assert!(refus, "une case inconnue est refusée");
+    assert!(
+        seconde,
+        "le bouclier est envoyé en seconde main (fenêtre 119)"
+    );
 }
 
 #[test]

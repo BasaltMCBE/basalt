@@ -2671,7 +2671,7 @@ pub(super) struct Mob {
     hidden: bool,
     /// Équipement posé par un plugin (`creature:setEquipment`) : main, casque, plastron,
     /// jambières, bottes (nom d'objet, vide : rien). Sans lui, ce que l'espèce tient d'habitude.
-    equipment: Option<Box<[String; 5]>>,
+    equipment: Option<Box<[String; 6]>>,
     /// Distance (en blocs) jusqu'à laquelle les joueurs la voient, réglée par un plugin
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
@@ -5679,6 +5679,19 @@ impl Server {
                                 bedrock::ID_MOB_ARMOR_EQUIPMENT,
                                 bedrock::player_armor(m.id, [p(1), p(2), p(3), p(4)]),
                             ));
+                            let off = id(&eq[5]);
+                            if off != 0 {
+                                out.push((
+                                    *addr,
+                                    bedrock::ID_MOB_EQUIPMENT,
+                                    bedrock::mob_equipment_in(
+                                        m.id,
+                                        (off, 1, 0),
+                                        0,
+                                        bedrock::WINDOW_OFFHAND,
+                                    ),
+                                ));
+                            }
                         } else if let Some(held) = (if m.trident {
                             Some("minecraft:trident")
                         } else {
@@ -10928,6 +10941,7 @@ impl Server {
                     "chest" => 2,
                     "legs" => 3,
                     "feet" => 4,
+                    "offhand" => 5,
                     _ => {
                         return Err(format!(
                             "case d'équipement inconnue : {}",
@@ -10969,6 +10983,17 @@ impl Server {
                         id,
                         bedrock::ID_MOB_EQUIPMENT,
                         &bedrock::mob_equipment(id, (ids[0], n(ids[0]), 0), 0),
+                    );
+                } else if k == 5 {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_EQUIPMENT,
+                        &bedrock::mob_equipment_in(
+                            id,
+                            (ids[5], n(ids[5]), 0),
+                            0,
+                            bedrock::WINDOW_OFFHAND,
+                        ),
                     );
                 } else {
                     let p = |k: usize| (ids[k], n(ids[k]), 0u16);

@@ -330,12 +330,17 @@ pub fn mob_equipment_full(id: i64, held: super::Slot, slot: u8, window: u8) -> V
 
 /// Objet qu'un autre joueur tient en main, montré à un client.
 pub fn mob_equipment(id: i64, held: (i16, u8, u32), slot: u8) -> Vec<u8> {
+    mob_equipment_in(id, held, slot, 0)
+}
+
+/// Même chose dans une fenêtre donnée : 0 la main, `WINDOW_OFFHAND` la seconde main.
+pub fn mob_equipment_in(id: i64, held: (i16, u8, u32), slot: u8, window: u8) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(id as u64);
     super::item_stack(&mut w, held.0, held.1, 0, held.2);
     w.u8(slot); // case de l'inventaire
     w.u8(slot); // case de la barre
-    w.u8(0); // inventaire principal
+    w.u8(window);
     w.0
 }
 
