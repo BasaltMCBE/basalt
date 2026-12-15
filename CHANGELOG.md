@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** : avec un objet en seconde main (bouclier, totem, flèches…), le serveur prenait le paquet du jeu pour la seconde main pour un changement de case de la barre : il croyait le joueur sur la case 0 ou 1, et l'usure (épée, pioche…) tombait sur la mauvaise case, ou sur rien. Les armes s'usent aussi maintenant en frappant un joueur (avant, seulement les créatures), et un bouclier qui casse en seconde main disparaît bien de l'écran.
 - **Corrigé** : on ne peut plus courir en arrière (ni seulement de côté) : comme dans le jeu, la course demande d'avancer. Le serveur renvoie au jeu sa vitesse de marche et ses indicateurs sans « court ».
 - **Ajouté** (plugins) : `creature:pathTo(x, y, z, allure)`, une marche par un chemin calculé (marches, détours, portes en bois), comme les villageois : `walkTo` va tout droit et bute contre les murs. Voir [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Ajouté** : les blocs de slime et de miel entraînent ce qui les touche quand un piston les pousse ou les tire, comme dans Bedrock (le miel et le slime ne collent pas l'un à l'autre, 12 blocs au plus, la céramique émaillée se pousse mais ne se tire pas ni ne colle) : portes à pistons, ascenseurs et machines volantes marchent. Un piston peut aussi pousser un piston rentré, et un observateur déplacé par un piston se déclenche, comme dans le jeu.
