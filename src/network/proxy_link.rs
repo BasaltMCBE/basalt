@@ -13,13 +13,23 @@
 //! | 0x70 | serveur → proxy | défi : version (1 octet), puis 32 octets aléatoires |
 //! | 0x71 | proxy → serveur | présentation : HMAC-SHA256 (32 octets), puis l'identité en JSON |
 //! | 0xfe | les deux | un lot de paquets du jeu, tel que le jeu l'envoie |
-//! | 0x74 | serveur → proxy | ordre en JSON (`transfer`, `ready`, `close`) |
+//! | 0x74 | les deux | ordre en JSON (`transfer`, `ready`, `close` ; `op` du proxy) |
+//!
+//! Après la présentation, chaque message (lots et ordres, dans les deux sens) est précédé de
+//! sa signature : 16 octets de HMAC-SHA256, avec une clé propre à la liaison et au sens
+//! (tirée du secret et du défi), sur le numéro du message puis son contenu. Le numéro n'est
+//! pas envoyé : chaque côté compte. Un message modifié, ajouté, rejoué, retiré ou déplacé
+//! ferme la liaison.
 //!
 //! **Sécurité.** Le serveur n'écoute que sur l'adresse réglée (`proxy.bind`, 127.0.0.1 par
 //! défaut) et n'accepte que les adresses de `proxy.allowed`. Chaque liaison doit prouver
 //! qu'elle connaît le secret partagé : la présentation est signée (HMAC-SHA256) avec le défi,
 //! tiré au hasard pour cette liaison, donc une présentation interceptée ne peut pas être
-//! rejouée. Sans présentation valable dans les 5 secondes, la liaison est fermée.
+//! rejouée. Sans présentation valable dans les 5 secondes, la liaison est fermée. Ensuite,
+//! la signature de chaque message empêche d'y glisser un paquet ou un ordre (par exemple
+//! « opérateur du réseau ») et prouve au proxy que le serveur connaît, lui aussi, le secret.
+//! Les messages ne sont pas chiffrés : entre deux machines, un tunnel (WireGuard, SSH) garde
+//! le trafic des joueurs confidentiel.
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -30,7 +40,7 @@ use crate::json::{self, Value};
 use crate::transport::{NetEvent, Traffic, MAX_PACKET_GAME, MAX_PACKET_LOGIN};
 
 /// Version de la liaison : un proxy et un serveur de versions différentes refusent de se parler.
-pub const LINK_VERSION: u8 = 1;
+pub const LINK_VERSION: u8 = 2;
 pub const MSG_CHALLENGE: u8 = 0x70;
 pub const MSG_HELLO: u8 = 0x71;
 pub const MSG_CONTROL: u8 = 0x74;
@@ -47,6 +57,78 @@ const MAX_UNVERIFIED: usize = 64;
 
 /// Contexte signé avec le défi : une signature faite pour autre chose ne vaut pas ici.
 const HMAC_CONTEXT: &[u8] = b"basalt-proxy-link-1";
+/// Longueur de la signature placée devant chaque message après la présentation.
+pub const TAG: usize = 16;
+
+/// Signatures des messages d'une liaison présentée : une clé par sens, tirée du secret et du
+/// défi de cette liaison, et le nombre de messages déjà passés dans chaque sens.
+struct Seal {
+    send_key: [u8; 32],
+    recv_key: [u8; 32],
+    sent: u64,
+    received: u64,
+}
+
+impl Seal {
+    /// `proxy` : vrai du côté du proxy (il envoie avec la clé « proxy → serveur »).
+    fn new(secret: &[u8], nonce: &[u8], proxy: bool) -> Seal {
+        let key = |direction: &[u8]| {
+            let mut label = b"basalt-proxy-link-2 ".to_vec();
+            label.extend_from_slice(direction);
+            label.extend_from_slice(nonce);
+            let mac = crate::security::crypto::hmac(
+                &|d: &[u8]| crate::security::crypto::sha256(d).to_vec(),
+                secret,
+                &label,
+            );
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&mac[..32]);
+            out
+        };
+        let (to_server, to_proxy) = (key(b"proxy->server"), key(b"server->proxy"));
+        Seal {
+            send_key: if proxy { to_server } else { to_proxy },
+            recv_key: if proxy { to_proxy } else { to_server },
+            sent: 0,
+            received: 0,
+        }
+    }
+
+    fn tag(key: &[u8; 32], number: u64, payload: &[u8]) -> [u8; TAG] {
+        let mut message = Vec::with_capacity(8 + payload.len());
+        message.extend_from_slice(&number.to_le_bytes());
+        message.extend_from_slice(payload);
+        let mac = crate::security::crypto::hmac(
+            &|d: &[u8]| crate::security::crypto::sha256(d).to_vec(),
+            key,
+            &message,
+        );
+        let mut out = [0u8; TAG];
+        out.copy_from_slice(&mac[..TAG]);
+        out
+    }
+
+    /// Le message à envoyer : signature, puis contenu.
+    fn seal(&mut self, payload: &[u8]) -> Vec<u8> {
+        let mut out = Self::tag(&self.send_key, self.sent, payload).to_vec();
+        self.sent += 1;
+        out.extend_from_slice(payload);
+        out
+    }
+
+    /// Le contenu d'un message reçu, si sa signature est la bonne pour son rang.
+    fn open(&mut self, message: &[u8]) -> Option<Vec<u8>> {
+        if message.len() <= TAG {
+            return None;
+        }
+        let (tag, payload) = message.split_at(TAG);
+        if !same(tag, &Self::tag(&self.recv_key, self.received, payload)) {
+            return None;
+        }
+        self.received += 1;
+        Some(payload.to_vec())
+    }
+}
 
 /// Signature d'une présentation.
 pub fn sign(secret: &[u8], nonce: &[u8], hello: &[u8]) -> [u8; 32] {
@@ -349,6 +431,7 @@ struct Conn {
     close_at: Option<Instant>,
     aborted: Option<&'static str>,
     hello: Hello,
+    seal: Seal,
 }
 
 /// Côté serveur : les joueurs qui arrivent par le proxy.
@@ -511,6 +594,7 @@ impl LinkServer {
                 match verdict {
                     Ok(hello) => {
                         let key = self.free_key(hello.address, taken);
+                        let seal = Seal::new(&self.settings.secret, &p.nonce, false);
                         let mut conn = Conn {
                             stream: p.stream,
                             inbuf: p.inbuf,
@@ -519,6 +603,7 @@ impl LinkServer {
                             close_at: None,
                             aborted: None,
                             hello,
+                            seal,
                         };
                         // (ce qui suit la présentation, déjà arrivé, est gardé pour le serveur)
                         let rest: Vec<Vec<u8>> = messages.into_iter().skip(1).collect();
@@ -573,12 +658,17 @@ impl LinkServer {
             let closed = read_into(
                 &mut c.stream,
                 &mut c.inbuf,
-                c.max_packet + 4,
+                c.max_packet + TAG + 4,
                 &mut self.traffic.bytes_in,
             );
             let mut messages = Vec::new();
-            let fault = take_messages(&mut c.inbuf, c.max_packet, &mut messages).err();
+            let mut fault = take_messages(&mut c.inbuf, c.max_packet + TAG, &mut messages).err();
             for m in messages {
+                // Message modifié, glissé, rejoué ou retiré en route : la liaison est fermée
+                let Some(m) = c.seal.open(&m) else {
+                    fault = Some("message de la liaison proxy mal signé");
+                    break;
+                };
                 read += 1;
                 self.traffic.datagrams_in += 1;
                 // Les lots du jeu, et le rang d'opérateur du réseau : le proxy n'a rien
@@ -613,7 +703,8 @@ impl LinkServer {
     /// Met un lot (avec son 0xfe) en attente d'envoi.
     pub fn send(&mut self, addr: &SocketAddr, payload: &[u8]) {
         if let Some(c) = self.conns.get_mut(addr) {
-            push_message(&mut c.outbuf, payload);
+            let sealed = c.seal.seal(payload);
+            push_message(&mut c.outbuf, &sealed);
             self.traffic.datagrams_out += 1;
             self.traffic.bytes_out += payload.len() as u64;
             if c.outbuf.len() > MAX_BACKLOG {
@@ -721,6 +812,8 @@ pub struct LinkClient {
     secret: Vec<u8>,
     /// Lots du jeu reçus avant le défi : ils partent après la présentation
     queued: Vec<Vec<u8>>,
+    /// Signatures des messages, dès le défi reçu
+    seal: Option<Seal>,
     pub opened_at: Instant,
     pub bytes_in: u64,
 }
@@ -750,6 +843,7 @@ impl LinkClient {
             hello: Some(hello.to_json().into_bytes()),
             secret: secret.to_vec(),
             queued: Vec::new(),
+            seal: None,
             opened_at: Instant::now(),
             bytes_in: 0,
         })
@@ -767,10 +861,12 @@ impl LinkClient {
 
     /// Lot du jeu (avec son 0xfe) vers le serveur.
     pub fn send(&mut self, batch: &[u8]) {
-        if self.hello.is_some() {
-            self.queued.push(batch.to_vec());
-        } else {
-            push_message(&mut self.outbuf, batch);
+        match self.seal.as_mut() {
+            Some(seal) => {
+                let sealed = seal.seal(batch);
+                push_message(&mut self.outbuf, &sealed);
+            }
+            None => self.queued.push(batch.to_vec()),
         }
     }
 
@@ -799,6 +895,19 @@ impl LinkClient {
             return;
         }
         for m in messages {
+            // Après le défi, tout message du serveur porte sa signature
+            let m = match self.seal.as_mut() {
+                None => m,
+                Some(seal) => match seal.open(&m) {
+                    Some(m) => m,
+                    None => {
+                        out.push(LinkEvent::Closed(Some(
+                            "message du serveur mal signé (secret différent, ou liaison modifiée en route)",
+                        )));
+                        return;
+                    }
+                },
+            };
             match m.first() {
                 Some(&MSG_CHALLENGE) if self.hello.is_some() => {
                     if m.get(1) != Some(&LINK_VERSION) || m.len() != 2 + 32 {
@@ -813,12 +922,15 @@ impl LinkClient {
                     msg.extend_from_slice(&mac);
                     msg.extend_from_slice(&hello);
                     push_message(&mut self.outbuf, &msg);
+                    let mut seal = Seal::new(&self.secret, &m[2..], true);
                     for q in std::mem::take(&mut self.queued) {
-                        push_message(&mut self.outbuf, &q);
+                        let sealed = seal.seal(&q);
+                        push_message(&mut self.outbuf, &sealed);
                     }
+                    self.seal = Some(seal);
                 }
-                Some(&MSG_BATCH) => out.push(LinkEvent::Batch(m)),
-                Some(&MSG_CONTROL) => {
+                Some(&MSG_BATCH) if self.seal.is_some() => out.push(LinkEvent::Batch(m)),
+                Some(&MSG_CONTROL) if self.seal.is_some() => {
                     if let Some(c) = Control::decode(&m) {
                         out.push(LinkEvent::Control(c));
                     }
@@ -998,5 +1110,109 @@ mod tests {
         assert!(closed);
         assert!(events.is_empty());
         assert!(server.is_empty());
+    }
+
+    /// Chaque message porte une signature liée à son sens et à son rang : un message modifié,
+    /// rejoué, sauté ou renvoyé dans l'autre sens est refusé.
+    #[test]
+    fn sealed_messages_refuse_tampering_replay_and_reordering() {
+        let (secret, nonce) = ([7u8; 32], [3u8; 32]);
+        let mut proxy = Seal::new(&secret, &nonce, true);
+        let mut server = Seal::new(&secret, &nonce, false);
+        let a = proxy.seal(&[0xfe, 1, 2, 3]);
+        let b = proxy.seal(&[0xfe, 4, 5, 6]);
+        let c = proxy.seal(&[0xfe, 7, 8, 9]);
+        // Modifié
+        let mut bad = a.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert_eq!(server.open(&bad), None);
+        assert_eq!(server.open(&a), Some(vec![0xfe, 1, 2, 3]));
+        // Rejoué
+        assert_eq!(server.open(&a), None);
+        // Sauté (c avant b)
+        assert_eq!(server.open(&c), None);
+        assert_eq!(server.open(&b), Some(vec![0xfe, 4, 5, 6]));
+        assert_eq!(server.open(&c), Some(vec![0xfe, 7, 8, 9]));
+        // Un message du serveur ne passe pas pour un message du proxy (et inversement)
+        let mut proxy2 = Seal::new(&secret, &nonce, true);
+        let echo = Seal::new(&secret, &nonce, false).seal(&[0xfe, 1]);
+        assert_eq!(Seal::new(&secret, &nonce, false).open(&echo), None);
+        assert_eq!(proxy2.open(&echo), Some(vec![0xfe, 1]));
+        // Une autre liaison (autre défi) ou un autre secret : refusé
+        let other = Seal::new(&secret, &[4u8; 32], true).seal(&[0xfe, 1]);
+        assert_eq!(Seal::new(&secret, &nonce, false).open(&other), None);
+        let other = Seal::new(&[8u8; 32], &nonce, true).seal(&[0xfe, 1]);
+        assert_eq!(Seal::new(&secret, &nonce, false).open(&other), None);
+        // Trop court pour porter une signature
+        assert_eq!(server.open(&[0xfe]), None);
+    }
+
+    /// Quelqu'un sur le chemin glisse un lot et un ordre « opérateur » non signés après une
+    /// présentation valable : le serveur ne les lit pas et ferme la liaison.
+    #[test]
+    fn messages_slipped_into_the_link_are_refused() {
+        use std::io::{Read, Write};
+        let secret = vec![7u8; 32];
+        let mut server = LinkServer::bind(
+            LinkSettings {
+                bind: "127.0.0.1".into(),
+                port: 0,
+                secret: secret.clone(),
+                allowed: vec![],
+            },
+            8,
+        )
+        .unwrap();
+        let addr = server.local_addr().unwrap();
+        let mut raw = TcpStream::connect(addr).unwrap();
+        raw.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut events = Vec::new();
+        // Le défi
+        let mut challenge = [0u8; 4 + 2 + 32];
+        let mut got = 0;
+        for _ in 0..200 {
+            server.poll(&mut events, &|_| false);
+            server.flush();
+            raw.set_nonblocking(true).unwrap();
+            if let Ok(n) = raw.read(&mut challenge[got..]) {
+                got += n;
+            }
+            if got == challenge.len() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got, challenge.len());
+        assert_eq!(challenge[5], LINK_VERSION);
+        // Présentation valable (un joueur ordinaire), puis un ordre « op » et un lot en clair
+        let mut h = hello();
+        h.op = false;
+        let body = h.to_json().into_bytes();
+        let mut msg = vec![MSG_HELLO];
+        msg.extend_from_slice(&sign(&secret, &challenge[6..], &body));
+        msg.extend_from_slice(&body);
+        let mut out = Vec::new();
+        push_message(&mut out, &msg);
+        push_message(&mut out, &Control::Op(true).encode());
+        push_message(&mut out, &[0xfe, 0xff, 1, 2]);
+        raw.set_nonblocking(false).unwrap();
+        raw.write_all(&out).unwrap();
+        let mut gone = false;
+        for _ in 0..200 {
+            server.poll(&mut events, &|_| false);
+            server.flush();
+            if events
+                .iter()
+                .any(|e| matches!(e, NetEvent::Disconnected(_, Some(_))))
+            {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(gone, "liaison non fermée : {:?}", events.len());
+        assert!(!events.iter().any(|e| matches!(e, NetEvent::Packet(..))));
+        assert!(server.take_op_changes().is_empty());
+        assert!(!server.is_network_op(&h.name));
     }
 }

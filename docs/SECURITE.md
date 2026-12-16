@@ -15,10 +15,11 @@ par exemple). Voir aussi [RESEAU.md](RESEAU.md) (protections réseau) et
 - **Comptes Xbox vérifiés** (`xbox-auth: true`, par défaut) : pseudo et XUID viennent du
   jeton signé par Microsoft, le login est lié à la clé de la liaison (pas de rejeu). Les
   bans par pseudo suivent le compte ; `ban-ip` en plus pour les adresses.
-- **Proxy** : présentation signée (HMAC) de chaque liaison avec les serveurs, `proxy.only`
-  ferme l'accès direct, et un serveur en `xbox-auth: true` refuse les joueurs qu'un proxy n'a
-  pas vérifiés. La suite de la liaison n'est pas chiffrée : entre deux machines, passez-la
-  par un tunnel (WireGuard, SSH), voir [PROXY.md](PROXY.md).
+- **Proxy** : liaison avec les serveurs signée de bout en bout (HMAC sur la présentation
+  puis sur chaque message, dans les deux sens), `proxy.only` ferme l'accès direct, et un
+  serveur en `xbox-auth: true` refuse les joueurs qu'un proxy n'a pas vérifiés. La liaison
+  n'est pas chiffrée : entre deux machines, passez-la par un tunnel (WireGuard, SSH) pour
+  garder le trafic confidentiel, voir [PROXY.md](PROXY.md).
 - **Bibliothèques chargées** (Windows) : `lua54.dll` et `sqlite3.dll` ne sont cherchées qu'à
   côté de `basalt.exe` et dans le dossier système, jamais dans le dossier courant ni le PATH
   (une fausse DLL posée là ne s'exécute pas dans le serveur). L'installateur Windows vérifie
