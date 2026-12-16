@@ -13964,23 +13964,36 @@ server.registerEvents(V)
                 for b in &body[p + 2..] {
                     v |= ((b & 0x7f) as u64) << s;
                     s += 7;
-                    if b & 0x80 == 0 { break; }
+                    if b & 0x80 == 0 {
+                        break;
+                    }
                 }
                 let flags = ((v >> 1) as i64) ^ -((v & 1) as i64);
-                if flags & (1 << 57) != 0 { swim = true; }
+                if flags & (1 << 57) != 0 {
+                    swim = true;
+                }
             }
         }
     }
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(hurt, "creature:hurt envoie l'évènement « coup reçu » à ceux qui la voient");
-    assert!(swim, "joueur:setSwimPose(true) lui envoie l'indicateur « nage »");
+    assert!(
+        hurt,
+        "creature:hurt envoie l'évènement « coup reçu » à ceux qui la voient"
+    );
+    assert!(
+        swim,
+        "joueur:setSwimPose(true) lui envoie l'indicateur « nage »"
+    );
 }
 
 #[test]
 fn a_creature_variant_given_at_spawn_reaches_the_player() {
-    let dir = std::env::temp_dir().join(format!("basalt-e2e-variante-tout-de-suite-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "basalt-e2e-variante-tout-de-suite-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("world")).unwrap();
     let plugin = r#"
@@ -14024,5 +14037,8 @@ server.registerEvents(V)
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!("VARIANTE VUE DANS : {:?}", seen);
-    assert!(!seen.is_empty(), "la variante donnée juste après spawn part chez le joueur");
+    assert!(
+        !seen.is_empty(),
+        "la variante donnée juste après spawn part chez le joueur"
+    );
 }
