@@ -6,6 +6,65 @@ use super::*;
 /// Grille de fabrication du jeu : 2×2 de l'inventaire (28 à 31) et 3×3 de l'établi (32 à 40).
 const CRAFT_GRID: [usize; 13] = [28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
 
+/// Distance au-delà de laquelle une ouverture en attente des plugins est abandonnée : celle
+/// d'un clic sur un bloc (`on_block_use`).
+const OPEN_REACH: f32 = 8.0;
+
+/// Ouverture de bloc en attente de la réponse en retard des plugins (InventoryOpenEvent).
+pub(super) struct LateOpen {
+    pub(super) addr: SocketAddr,
+    /// Pseudo du joueur (une adresse reprise par une nouvelle connexion n'hérite de rien)
+    pub(super) player: String,
+    /// Monde du bloc
+    pub(super) realm: String,
+    pub(super) pos: (i32, i32, i32),
+    /// Bloc cliqué : changé entre-temps (cassé, remplacé), l'ouverture est abandonnée
+    pub(super) state: u32,
+    pub(super) container: crate::block::ContainerType,
+    pub(super) name: String,
+    pub(super) since: Instant,
+}
+
+/// Écran du jeu d'un bloc : (type d'écran, four, atelier sans inventaire propre) ; None :
+/// écran pas encore géré par le serveur.
+fn screen_of(container: crate::block::ContainerType) -> Option<(u8, bool, bool)> {
+    use crate::block::ContainerType as C;
+    let (screen, furnace) = match container {
+        C::Chest | C::Barrel | C::ShulkerBox | C::EnderChest => (Some(0u8), false),
+        C::CraftingTable => (Some(1), false),
+        C::Furnace => (Some(2), true),
+        C::BlastFurnace => (Some(27), true),
+        C::Smoker => (Some(28), true),
+        C::Dispenser => (Some(6), false),
+        C::Dropper => (Some(7), false),
+        C::Hopper => (Some(8), false),
+        C::EnchantingTable => (Some(3), false),
+        C::BrewingStand => (Some(4), false),
+        C::Stonecutter => (Some(29), false),
+        C::SmithingTable => (Some(33), false),
+        C::Anvil => (Some(5), false),
+        C::Grindstone => (Some(26), false),
+        C::Loom => (Some(24), false),
+        C::Beacon => (Some(13), false),
+        C::Crafter => (Some(36), false),
+        C::CartographyTable => (Some(30), false),
+        _ => (None, false),
+    };
+    // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
+    let station = matches!(
+        container,
+        C::EnchantingTable
+            | C::Stonecutter
+            | C::SmithingTable
+            | C::Anvil
+            | C::Grindstone
+            | C::Loom
+            | C::Beacon
+            | C::CartographyTable
+    );
+    screen.map(|s| (s, furnace, station))
+}
+
 impl Server {
     pub(super) fn add_item(&mut self, addr: &SocketAddr, id: i16, count: u16) -> bool {
         let left = match self.clients.get_mut(addr) {
@@ -1623,42 +1682,8 @@ impl Server {
             Some(mobs::Prey::Player(*addr)),
             35,
         ));
-        use crate::block::ContainerType as C;
         // Type d'écran du jeu ; None : écran pas encore géré par le serveur
-        let (screen, furnace) = match container {
-            C::Chest | C::Barrel | C::ShulkerBox | C::EnderChest => (Some(0u8), false),
-            C::CraftingTable => (Some(1), false),
-            C::Furnace => (Some(2), true),
-            C::BlastFurnace => (Some(27), true),
-            C::Smoker => (Some(28), true),
-            C::Dispenser => (Some(6), false),
-            C::Dropper => (Some(7), false),
-            C::Hopper => (Some(8), false),
-            C::EnchantingTable => (Some(3), false),
-            C::BrewingStand => (Some(4), false),
-            C::Stonecutter => (Some(29), false),
-            C::SmithingTable => (Some(33), false),
-            C::Anvil => (Some(5), false),
-            C::Grindstone => (Some(26), false),
-            C::Loom => (Some(24), false),
-            C::Beacon => (Some(13), false),
-            C::Crafter => (Some(36), false),
-            C::CartographyTable => (Some(30), false),
-            _ => (None, false),
-        };
-        // Ateliers sans inventaire propre : leurs cases sont celles de l'écran du joueur
-        let station = matches!(
-            container,
-            C::EnchantingTable
-                | C::Stonecutter
-                | C::SmithingTable
-                | C::Anvil
-                | C::Grindstone
-                | C::Loom
-                | C::Beacon
-                | C::CartographyTable
-        );
-        let screen = match screen {
+        let (screen, furnace, station) = match screen_of(container) {
             Some(s) => s,
             None => {
                 if self.cfg.debug {
@@ -1677,19 +1702,108 @@ impl Server {
             Some(c) if c.stage == Stage::InGame && c.inv.open_window == 0 => {}
             _ => return,
         }
-        // Les plugins peuvent refuser l'ouverture (coffre protégé…)
-        if self.plugins.listens("InventoryOpenEvent") {
-            let state = self.world.get(pos.0, pos.1, pos.2);
-            let fields = vec![
-                ("player", self.name_json(addr)),
-                ("block", self.block_json(state, pos)),
-                ("inventoryType", Json::Str(format!("{:?}", container))),
-                ("world", Json::Str(self.realm.clone())),
-            ];
-            if cancelled(&self.fire("InventoryOpenEvent", fields)) {
+        // Une ouverture déjà en attente de la réponse des plugins : le clic répété du jeu
+        // (bouton tenu) ne refait pas d'événement
+        if self.late_opens.values().any(|o| o.addr == *addr) {
+            return;
+        }
+        // Les plugins peuvent refuser l'ouverture (coffre protégé…). Un plugin qui répond en
+        // retard (fil occupé) ne fait pas ouvrir l'écran sans lui : la demande attend sa réponse
+        // (`finish_late_events`), et l'écran ne s'ouvre que s'il ne l'a pas annulée.
+        let state = self.world.get(pos.0, pos.1, pos.2);
+        let fields = vec![
+            ("player", self.name_json(addr)),
+            ("block", self.block_json(state, pos)),
+            ("inventoryType", Json::Str(format!("{:?}", container))),
+            ("world", Json::Str(self.realm.clone())),
+        ];
+        match self.fire_or_later("InventoryOpenEvent", fields) {
+            crate::plugin::host::Fired::Unheard => {}
+            crate::plugin::host::Fired::Now(out) => {
+                if cancelled(&out) {
+                    return;
+                }
+            }
+            crate::plugin::host::Fired::Later(id) => {
+                let player = self
+                    .clients
+                    .get(addr)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_default();
+                self.late_opens.insert(
+                    id,
+                    LateOpen {
+                        addr: *addr,
+                        player,
+                        realm: self.realm.clone(),
+                        pos,
+                        state,
+                        container,
+                        name: name.to_string(),
+                        since: Instant::now(),
+                    },
+                );
                 return;
             }
         }
+        self.open_container_now(addr, pos, container, name, screen, furnace, station);
+    }
+
+    /// Ouverture différée, une fois la réponse des plugins arrivée sans annulation. Abandonnée
+    /// si le joueur est parti, mort, a changé de monde, a ouvert autre chose ou s'est éloigné,
+    /// ou si le bloc a changé entre-temps.
+    pub(super) fn resume_open(&mut self, open: LateOpen) {
+        let ok = match self.clients.get(&open.addr) {
+            Some(c) => {
+                let (dx, dy, dz) = (
+                    c.pos.0 - open.pos.0 as f32 - 0.5,
+                    c.pos.1 - open.pos.1 as f32 - 0.5,
+                    c.pos.2 - open.pos.2 as f32 - 0.5,
+                );
+                c.stage == Stage::InGame
+                    && c.dead.is_none()
+                    && c.inv.open_window == 0
+                    && c.name.as_deref().unwrap_or_default() == open.player
+                    && dx * dx + dy * dy + dz * dz <= OPEN_REACH * OPEN_REACH
+            }
+            None => false,
+        };
+        if !ok || self.world.get(open.pos.0, open.pos.1, open.pos.2) != open.state {
+            if self.cfg.debug {
+                debug!(
+                    "{} : ouverture de {} abandonnée (joueur éloigné ou bloc changé pendant l'attente des plugins)",
+                    open.addr, open.name
+                );
+            }
+            return;
+        }
+        let Some((screen, furnace, station)) = screen_of(open.container) else {
+            return;
+        };
+        self.open_container_now(
+            &open.addr,
+            open.pos,
+            open.container,
+            &open.name,
+            screen,
+            furnace,
+            station,
+        );
+    }
+
+    /// Ouvre l'écran, les plugins ayant laissé faire.
+    #[allow(clippy::too_many_arguments)]
+    fn open_container_now(
+        &mut self,
+        addr: &SocketAddr,
+        pos: (i32, i32, i32),
+        container: crate::block::ContainerType,
+        name: &str,
+        screen: u8,
+        furnace: bool,
+        station: bool,
+    ) {
+        use crate::block::ContainerType as C;
         if let Some(c) = self.clients.get_mut(addr) {
             c.plugin_open = Some((pos, format!("{:?}", container)));
         }

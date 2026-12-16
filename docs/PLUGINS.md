@@ -410,7 +410,13 @@ bloc est cassé, brûle ou saute, même quand aucun joueur n'y est pour rien. `g
 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
-continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement
+continue comme si personne n'écoutait (il ne reste jamais bloqué). Deux exceptions, que le
+serveur peut finir après coup : un message de chat (`PlayerChatEvent`) attend la réponse pour
+suivre sa mise en forme ou son annulation, et l'ouverture d'un coffre ou de tout autre bloc à
+écran (`InventoryOpenEvent`) attend aussi : l'écran ne s'ouvre que si aucun plugin ne l'a
+annulée. Elle est abandonnée si, entre-temps, le joueur s'est éloigné de plus de 8 blocs, a
+changé de monde, est mort, a ouvert autre chose ou si le bloc a changé, ou sans réponse au
+bout de 10 s. Le déplacement
 (`PlayerMoveEvent`) ne part qu'au changement de bloc, pour rester supportable.
 
 ### Dégâts et messages de mort
