@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Hauteur de la zone de coups d'un joueur couché comme à la nage (celle d'un nageur du jeu)
+const SWIM_HEIGHT: f32 = 0.6;
+
 impl Server {
     /// Les pseudos que tout le monde a le droit de connaître : sans les joueurs qu'un plugin
     /// a rendus invisibles (`joueur:setVanished`), que `/list`, `/tell` et Query révélaient.
@@ -427,7 +430,10 @@ impl Server {
                                         ));
                                     }
                                     // (sa taille, si un plugin l'a changée)
-                                    if o.scale != 1.0 {
+                                    // (couché par un plugin : la zone d'un nageur)
+                                    let lying = o.using & bedrock::FLAG_SWIMMING != 0;
+                                    if o.scale != 1.0 || lying {
+                                        let height = if lying { SWIM_HEIGHT } else { 1.8 };
                                         packets.push((
                                             bedrock::ID_SET_ACTOR_DATA,
                                             bedrock::set_actor_data(
@@ -435,7 +441,7 @@ impl Server {
                                                 &[
                                                     (38u32, bedrock::Meta::Float(o.scale)),
                                                     (53, bedrock::Meta::Float(0.6 * o.scale)),
-                                                    (54, bedrock::Meta::Float(1.8 * o.scale)),
+                                                    (54, bedrock::Meta::Float(height * o.scale)),
                                                 ],
                                             ),
                                         ));
@@ -907,6 +913,9 @@ impl Server {
                 if c.swim_pose != on {
                     c.swim_pose = on;
                     self.show_using(addr);
+                    // couché, la zone qu'on vise est celle d'un nageur (0,6 de haut, comme dans
+                    // le jeu) : sans elle, les coups visent encore un joueur debout
+                    self.send_swim_box(addr);
                 }
             }
             // Ligne sous le pseudo (donnée 84, SCORE_TAG), vue par les autres : envoyée à ceux
@@ -994,9 +1003,9 @@ impl Server {
                     .first()
                     .map(|v| (*v as f32).clamp(0.1, 10.0))
                     .unwrap_or(1.0);
-                let Some(id) = self.clients.get_mut(addr).map(|c| {
+                let Some((id, height)) = self.clients.get_mut(addr).map(|c| {
                     c.scale = scale;
-                    c.id
+                    (c.id, if c.swim_pose { SWIM_HEIGHT } else { 1.8 })
                 }) else {
                     return;
                 };
@@ -1007,7 +1016,7 @@ impl Server {
                     &[
                         (38u32, bedrock::Meta::Float(scale)),
                         (53, bedrock::Meta::Float(0.6 * scale)),
-                        (54, bedrock::Meta::Float(1.8 * scale)),
+                        (54, bedrock::Meta::Float(height * scale)),
                     ],
                 );
                 let viewers: Vec<SocketAddr> = self

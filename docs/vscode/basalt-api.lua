@@ -1768,7 +1768,8 @@ function Player:setImmobile(oui) end
 ---@return boolean
 function Player:isImmobile() end
 --- Couché comme à la nage, même hors de l'eau, vu par lui et par les autres (joueur à terre,
---- rampe). `setSwimPose(false)` le relève. Ne survit pas à une déconnexion.
+--- rampe), avec la zone de coups d'un nageur (0,6 de haut). `setSwimPose(false)` le relève.
+--- Ne survit pas à une déconnexion.
 ---@param oui boolean
 function Player:setSwimPose(oui) end
 --- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
