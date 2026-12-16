@@ -1050,6 +1050,8 @@ pub struct Server {
     plugins: PluginHost,
     /// Messages de chat qui attendent la réponse en retard des plugins : id → (pseudo, message, depuis)
     late_chats: HashMap<u64, (String, String, Instant)>,
+    /// Ouvertures de blocs (coffres…) qui attendent la réponse en retard des plugins : id → demande
+    late_opens: HashMap<u64, inventories::LateOpen>,
     /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
     tile_mirrors: HashMap<String, crate::lua::TileChunks>,
     /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
@@ -1813,6 +1815,7 @@ impl Server {
             do_weather: true,
             plugins,
             late_chats: HashMap::new(),
+            late_opens: HashMap::new(),
             tile_mirrors: HashMap::new(),
             block_updates: std::collections::BTreeMap::new(),
             crafting_vanilla: HashMap::new(),

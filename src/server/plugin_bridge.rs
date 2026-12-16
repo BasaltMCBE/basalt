@@ -1258,13 +1258,22 @@ impl Server {
 
     /// Événements finis en retard par les plugins (chaque tick) : un message de chat part
     /// seulement maintenant, avec la mise en forme ou l'annulation qu'ils ont choisie. Au bout
-    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel.
+    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel. Un coffre (ou
+    /// tout autre bloc à écran) ne s'ouvre que si les plugins n'ont pas annulé l'ouverture ;
+    /// sans réponse au bout de 10 s, la demande est abandonnée.
     pub(super) fn finish_late_events(&mut self) {
         for (id, out) in self.plugins.take_later() {
             if let Some((name, message, _)) = self.late_chats.remove(&id) {
                 self.finish_chat(&name, &message, out);
+            } else if let Some(open) = self.late_opens.remove(&id) {
+                if !cancelled(&out) {
+                    let realm = open.realm.clone();
+                    self.with_world(&realm, |s| s.resume_open(open));
+                }
             }
         }
+        self.late_opens
+            .retain(|_, o| o.since.elapsed() <= Duration::from_secs(10));
         let stale: Vec<u64> = self
             .late_chats
             .iter()

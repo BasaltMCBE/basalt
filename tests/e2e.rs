@@ -14114,3 +14114,97 @@ server.registerEvents(V)
     );
     assert!(!seen.is_empty(), "sa variante part chez le joueur");
 }
+
+/// Un plugin qui répond en retard à InventoryOpenEvent (fil occupé) ne laisse plus le coffre
+/// s'ouvrir sans lui : la demande attend sa réponse et l'écran ne s'ouvre que s'il ne l'a pas
+/// annulée. Elle est abandonnée si le joueur s'éloigne pendant l'attente.
+#[test]
+fn a_late_plugin_answer_still_guards_a_chest() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-coffre-tardif-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    // Un plugin occupe le fil à chaque tick : l'événement attend derrière lui, au-delà de
+    // l'attente du serveur (150 ms)
+    let occupe = r#"
+server.getScheduler():scheduleRepeatingTask(function()
+  local x = 0
+  for i = 1, 8000000 do x = x + i end
+end, 1)
+"#;
+    let garde = r#"
+local ferme = true
+local E = {}
+function E:onInventoryOpen(event)
+  if ferme then event:cancel() end
+end
+server.registerEvents(E)
+server.command("garde", "ouvre ou ferme", function(args)
+  ferme = args[1] == "ferme"
+end)
+"#;
+    write_plugin(&dir, "occupe", occupe).unwrap();
+    write_plugin(&dir, "garde", garde).unwrap();
+    if !PluginManager::new(&dir).available() {
+        return;
+    }
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    // Clic droit sur le coffre en 1 -59 1 (voir `a_plugin_menu_opened_from_a_chest_animates_its_lid`)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/setblock 1 -59 1 chest");
+    steve.wait_for(21);
+    let opened = |c: &mut Client, secs: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < until {
+            if c.recv_game(true).0 == 46 {
+                return true;
+            }
+        }
+        false
+    };
+
+    // Le plugin refuse, en retard : l'écran ne s'ouvre pas
+    steve.game(30, &click, Some(0xff));
+    assert!(
+        !opened(&mut steve, 3),
+        "le coffre s'est ouvert sans attendre le refus du plugin"
+    );
+
+    // Le plugin laisse faire, en retard : l'écran s'ouvre quand même
+    command(&mut steve, "/garde ouvre");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.game(30, &click, Some(0xff));
+    assert!(
+        opened(&mut steve, 5),
+        "le coffre accepté ne s'est pas ouvert"
+    );
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Le joueur s'éloigne pendant l'attente : la demande est abandonnée
+    steve.game(30, &click, Some(0xff));
+    command(&mut steve, "/tp Steve 100 -59 100");
+    assert!(
+        !opened(&mut steve, 3),
+        "le coffre s'est ouvert chez un joueur parti loin"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
