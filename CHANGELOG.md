@@ -9,6 +9,11 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (sécurité) : une erreur interne dans le tick d'un monde (blocs, créatures, redstone…) arrêtait tout le serveur. Elle est maintenant rattrapée comme celles des paquets : rapport dans `crashdumps/`, tick sauté, le serveur continue. Cinq en une minute : arrêt propre avec sauvegarde, plutôt qu'une boucle sur un monde abîmé.
+- **Corrigé** (sécurité, Windows) : `lua54.dll` et `sqlite3.dll` ne sont plus cherchées dans le dossier courant ni dans le PATH, seulement à côté de `basalt.exe` et dans le dossier système : une fausse DLL posée ailleurs ne s'exécute plus dans le serveur. Un dossier d'installation au nom accentué ne fait plus perdre la `lua54.dll` livrée.
+- **Corrigé** (sécurité, Windows) : l'installateur vérifie l'empreinte SHA-256 de l'archive de Basalt (fichier `.sha256` de la version) et de l'archive de Lua avant de les installer. Lua téléchargé passe de 5.4.2 (failles connues) à 5.4.8 ; celui livré avec `basalt.exe` de 5.4.7 à 5.4.9, compilé depuis une archive à l'empreinte vérifiée.
+- **Corrigé** (sécurité) : dépendances mises à jour (avis RustSec RUSTSEC-2026-0387 sur `crypto-bigint` 0.5, RUSTSEC-2026-0620 sur `curve25519-dalek` 5.0) : `p384` 0.14, `curve25519-dalek` 5.1. `cargo audit` ne signale plus rien.
+- **Modifié** (CI) : les compilations et les tests n'ont plus que la lecture du dépôt ; seule la publication peut écrire.
 - **Corrigé** : avec un objet en seconde main (bouclier, totem, flèches…), le serveur prenait le paquet du jeu pour la seconde main pour un changement de case de la barre : il croyait le joueur sur la case 0 ou 1, et l'usure (épée, pioche…) tombait sur la mauvaise case, ou sur rien. Les armes s'usent aussi maintenant en frappant un joueur (avant, seulement les créatures), et un bouclier qui casse en seconde main disparaît bien de l'écran.
 - **Corrigé** : on ne peut plus courir en arrière (ni seulement de côté) : comme dans le jeu, la course demande d'avancer. Le serveur renvoie au jeu sa vitesse de marche et ses indicateurs sans « court ».
 - **Ajouté** (plugins) : `creature:pathTo(x, y, z, allure)`, une marche par un chemin calculé (marches, détours, portes en bois), comme les villageois : `walkTo` va tout droit et bute contre les murs. Voir [docs/PLUGINS.md](docs/PLUGINS.md).

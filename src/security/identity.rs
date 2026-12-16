@@ -85,7 +85,7 @@ impl ServerIdentity {
                 found.ok_or("impossible de générer la clé du serveur")?
             }
         };
-        let point = key.verifying_key().to_encoded_point(false);
+        let point = key.verifying_key().to_sec1_point(false);
         let raw = point.as_bytes(); // 0x04 || X || Y
         if raw.len() != 97 {
             return Err("clé publique du serveur inattendue".into());

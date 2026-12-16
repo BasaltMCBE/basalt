@@ -193,13 +193,27 @@ pub(crate) mod dl {
     #[link(name = "kernel32")]
     extern "system" {
         /// Équivalents Windows.
-        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
+    /// Dossier du programme, System32 et dossiers ajoutés par AddDllDirectory : jamais le
+    /// dossier courant ni le PATH, où n'importe quel programme (ou un dossier partagé) peut
+    /// poser une fausse lua54.dll ou sqlite3.dll qui s'exécuterait dans le serveur.
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
     pub const NAMES: &[&str] = &["lua54.dll\0", "lua5.4.dll\0", "lua.dll\0"];
-    /// Ouvre une bibliothèque (nom terminé par \0) ; nul si elle est absente.
+    /// Ouvre une bibliothèque (nom terminé par \0, ou chemin complet) ; nul si elle est absente.
+    /// Le nom passe en UTF-16 : un dossier au nom accentué (« C:\Users\Zoé ») se lit bien.
     pub unsafe fn open(name: &str) -> *mut c_void {
-        LoadLibraryA(name.as_ptr() as *const c_char)
+        let wide: Vec<u16> = name
+            .trim_end_matches('\0')
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )
     }
     /// Adresse d'une fonction de la bibliothèque (nom terminé par \0).
     pub unsafe fn sym(h: *mut c_void, name: &str) -> *mut c_void {

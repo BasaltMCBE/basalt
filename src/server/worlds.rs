@@ -3,6 +3,24 @@
 
 use super::*;
 
+/// Erreurs internes dans le tick des mondes, en une minute, avant l'arrêt du serveur.
+const TICK_FAULTS_MAX: usize = 5;
+
+/// Note une erreur de tick ; vrai s'il y en a eu `TICK_FAULTS_MAX` dans la dernière minute.
+pub(super) fn too_many_faults(
+    faults: &mut std::collections::VecDeque<Instant>,
+    now: Instant,
+) -> bool {
+    while faults
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60))
+    {
+        faults.pop_front();
+    }
+    faults.push_back(now);
+    faults.len() >= TICK_FAULTS_MAX
+}
+
 impl Server {
     /// Heure du monde, en ticks de jeu (20 par seconde).
     pub(super) fn world_time(&self) -> i64 {
@@ -822,6 +840,30 @@ impl Server {
         self.load_weather();
     }
 
+    /// `world_tick` sous filet de sécurité : une erreur interne (déclenchée par exemple par
+    /// un bloc ou une créature qu'un joueur a mis dans un état imprévu) ne fait plus tomber
+    /// tout le serveur. Elle est notée (rapport dans crashdumps/) et le tick suivant reprend.
+    /// Si elles se répètent (`TICK_FAULTS_MAX` en une minute), le monde est sans doute abîmé :
+    /// le serveur s'arrête proprement, avec sauvegarde, plutôt que de tourner en boucle.
+    pub(super) fn guarded_world_tick(&mut self) {
+        if crate::utils::crash::guarded(|| self.world_tick()).is_ok() {
+            return;
+        }
+        let now = Instant::now();
+        if too_many_faults(&mut self.tick_faults, now) {
+            error!(
+                "Erreurs internes répétées dans le tick du monde {} : arrêt du serveur avec sauvegarde (rapports dans crashdumps/)",
+                self.realm
+            );
+            self.running = false;
+        } else {
+            error!(
+                "Erreur interne dans le tick du monde {} : tick sauté, le serveur continue (rapport dans crashdumps/)",
+                self.realm
+            );
+        }
+    }
+
     /// Le travail d'un tick dans le monde où le serveur se trouve (voir `realms.rs`).
     pub(super) fn world_tick(&mut self) {
         if let Some(d) = &self.data {
@@ -1055,6 +1097,33 @@ impl Server {
         }
         if self.tick.is_multiple_of(20) {
             self.check_deadlines();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une erreur isolée dans le tick laisse le serveur tourner ; cinq en une minute l'arrêtent.
+    #[test]
+    fn repeated_tick_faults_stop_the_server_but_one_does_not() {
+        let mut faults = std::collections::VecDeque::new();
+        let start = Instant::now();
+        for i in 0..4 {
+            assert!(!too_many_faults(
+                &mut faults,
+                start + Duration::from_secs(i)
+            ));
+        }
+        assert!(too_many_faults(&mut faults, start + Duration::from_secs(5)));
+        // Une par minute et demie : jamais assez pour arrêter
+        let mut faults = std::collections::VecDeque::new();
+        for i in 0..20 {
+            assert!(!too_many_faults(
+                &mut faults,
+                start + Duration::from_secs(90 * i)
+            ));
         }
     }
 }

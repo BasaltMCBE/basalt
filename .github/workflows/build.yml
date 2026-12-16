@@ -18,8 +18,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+# Lecture seule par défaut : seul le travail « publish » (plus bas) peut écrire dans le dépôt
+# (préversion dev-latest, versions). Les compilations et les tests des PR n'ont pas ce droit.
 permissions:
-  contents: write
+  contents: read
 
 # Un nouvel envoi sur la meme branche (ou la meme demande de fusion) annule la compilation
 # precedente, devenue inutile
@@ -125,9 +127,12 @@ jobs:
       - name: Lua 5.4 (lua54.dll)
         shell: cmd
         run: |
-          curl -L -o lua.tar.gz https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          curl -fsSL -o lua.tar.gz https://www.lua.org/ftp/lua-5.4.9.tar.gz
+          rem Empreinte de lua-5.4.9.tar.gz (la même chez Homebrew et Ubuntu) : la bibliothèque
+          rem livrée avec basalt.exe n'est compilée que si l'archive est bien celle de lua.org
+          powershell -NoProfile -Command "if ((Get-FileHash lua.tar.gz -Algorithm SHA256).Hash -ne '2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6') { Write-Error 'lua-5.4.9.tar.gz : empreinte inattendue'; exit 1 }" || exit /b 1
           tar xzf lua.tar.gz
-          cd lua-5.4.7\src
+          cd lua-5.4.9\src
           del lua.c luac.c
           cl /nologo /O2 /MD /LD /DLUA_BUILD_AS_DLL /Felua54.dll *.c
           copy lua54.dll ..\..\lua54.dll
@@ -179,15 +184,17 @@ jobs:
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Lua 5.4 (liblua.5.4.dylib)
         run: |
-          curl -L -o lua.tar.gz https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          curl -fsSL -o lua.tar.gz https://www.lua.org/ftp/lua-5.4.9.tar.gz
+          # Empreinte de lua-5.4.9.tar.gz (la meme chez Homebrew et Ubuntu)
+          echo "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6  lua.tar.gz" | shasum -a 256 -c -
           tar xzf lua.tar.gz
-          cd lua-5.4.7/src
+          cd lua-5.4.9/src
           rm lua.c luac.c
           cc -O2 -arch arm64 -arch x86_64 -DLUA_USE_MACOSX -dynamiclib \
             -install_name @rpath/liblua.5.4.dylib -o ../../liblua.5.4.dylib *.c
           cd ../..
           # Licence de Lua (MIT), telle qu'elle figure a la fin de lua.h
-          sed -n '/Copyright (C) 1994/,/^\*\*\*\*\*/p' lua-5.4.7/src/lua.h > LICENCE-Lua.txt
+          sed -n '/Copyright (C) 1994/,/^\*\*\*\*\*/p' lua-5.4.9/src/lua.h > LICENCE-Lua.txt
           lipo -info liblua.5.4.dylib
       - name: Compilation
         run: |
@@ -243,6 +250,8 @@ jobs:
   # que les archives publiees soient toujours testees et toujours les memes
   publish:
     needs: [tests, linux, windows, macos]
+    permissions:
+      contents: write
     # Sur dev, macOS est saute : la publication part quand meme. Sur une etiquette, il doit
     # avoir reussi.
     if: >-

@@ -15,8 +15,14 @@ par exemple). Voir aussi [RESEAU.md](RESEAU.md) (protections réseau) et
 - **Comptes Xbox vérifiés** (`xbox-auth: true`, par défaut) : pseudo et XUID viennent du
   jeton signé par Microsoft, le login est lié à la clé de la liaison (pas de rejeu). Les
   bans par pseudo suivent le compte ; `ban-ip` en plus pour les adresses.
-- **Proxy** : liaison signée (HMAC) avec les serveurs, `proxy.only` ferme l'accès direct, et
-  un serveur en `xbox-auth: true` refuse les joueurs qu'un proxy n'a pas vérifiés.
+- **Proxy** : présentation signée (HMAC) de chaque liaison avec les serveurs, `proxy.only`
+  ferme l'accès direct, et un serveur en `xbox-auth: true` refuse les joueurs qu'un proxy n'a
+  pas vérifiés. La suite de la liaison n'est pas chiffrée : entre deux machines, passez-la
+  par un tunnel (WireGuard, SSH), voir [PROXY.md](PROXY.md).
+- **Bibliothèques chargées** (Windows) : `lua54.dll` et `sqlite3.dll` ne sont cherchées qu'à
+  côté de `basalt.exe` et dans le dossier système, jamais dans le dossier courant ni le PATH
+  (une fausse DLL posée là ne s'exécute pas dans le serveur). L'installateur Windows vérifie
+  l'empreinte SHA-256 de l'archive de Basalt et de celle de Lua avant de les installer.
 - **Inventaires vérifiés par le serveur** : chaque déplacement d'objets est rejoué sur une
   copie et refusé en entier s'il est impossible (recettes, échanges, ateliers, sacs,
   inventaires verrouillés des plugins). Les réponses de formulaires sont contrôlées
@@ -102,6 +108,12 @@ Restent sur la machine, lisibles par l'utilisateur `basalt` seulement : `proxy-s
 `api-token.txt`, `api-admin-token.txt` (créés en 600), `basalt.yml` (mot de passe RCON,
 bases de données des plugins). Les sauvegardes (`backups/`) contiennent `basalt.yml` :
 si vous les copiez ailleurs, chiffrez-les (`tar c backups | gpg -c > sauvegarde.tar.gpg`).
+
+## Bases de données des plugins
+
+Les clients MySQL/MariaDB et MongoDB de Basalt ne chiffrent pas la connexion (pas de TLS) :
+mot de passe et données passent en clair. Gardez la base sur la même machine ou sur un réseau
+privé ; pour une base hébergée ailleurs, passez par un tunnel (SSH, WireGuard).
 
 ## Données des joueurs
 
