@@ -13416,12 +13416,17 @@ server.registerEvents(B)
     say(&mut c, "couche");
     // hauteur 0,5 (donnée 54, flottant : type 3)
     let low: &[u8] = &[54, 3, 3, 0, 0, 0, 0x3f];
-    assert!(wait(&mut c, low, 5), "setHitbox(1.5, 0.5) : hauteur 0,5 pas envoyée");
-    say(&mut c, "couche");
+    assert!(
+        wait(&mut c, low, 5),
+        "setHitbox(1.5, 0.5) : hauteur 0,5 pas envoyée"
+    );
     say(&mut c, "debout");
     // le cochon du jeu : 0,9 de haut
     let pig: &[u8] = &[54, 3, 3, 0x66, 0x66, 0x66, 0x3f];
-    assert!(wait(&mut c, pig, 5), "setHitbox() : la boîte du cochon ne revient pas");
+    assert!(
+        wait(&mut c, pig, 5),
+        "setHitbox() : la boîte du cochon ne revient pas"
+    );
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
