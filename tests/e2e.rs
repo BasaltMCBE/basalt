@@ -14283,3 +14283,66 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un totem qui sauve d'un coup mortel : le jeu ne doit jamais recevoir une vie à 0, sinon il
+/// passe en écran de réapparition et le demi-cœur rendu par le totem ne l'en sort plus.
+#[test]
+fn totem_never_sends_zero_health() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-totem-zero-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    write_plugin(
+        &dir,
+        "totem",
+        r#"
+local T = {}
+function T:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:setGamemode(0)
+  p:setItemInHand("minecraft:totem_of_undying", 1)
+end
+function T:onPlayerChat(event)
+  if event:getMessage() == "coup" then event:getPlayer():damage(100) end
+  event:cancel()
+end
+server.registerEvents(T)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let value = |body: &[u8], name: &str| -> Option<f32> {
+        let at = body
+            .windows(name.len())
+            .position(|w| w == name.as_bytes())?;
+        let start = at.checked_sub(1 + 24)?;
+        Some(f32::from_le_bytes(
+            body[start + 8..start + 12].try_into().unwrap(),
+        ))
+    };
+    std::thread::sleep(Duration::from_millis(800));
+    let mut body = vec![0u8, 1, 1];
+    body.push(5);
+    body.extend_from_slice(b"Steve");
+    body.push(4);
+    body.extend_from_slice(b"coup");
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(9, &body, Some(0xff));
+    let mut saved = false;
+    for _ in 0..600 {
+        let (id, body) = steve.recv_game(true);
+        if id != 29 {
+            continue;
+        }
+        let h = value(&body, "minecraft:health");
+        assert_ne!(h, Some(0.0), "vie à 0 envoyée avant que le totem ne sauve");
+        if h == Some(1.0) {
+            saved = true;
+            break;
+        }
+    }
+    assert!(saved, "le totem rend un demi-cœur");
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+}
