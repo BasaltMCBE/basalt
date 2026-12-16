@@ -2472,6 +2472,14 @@ function Creature:setRiderLook(degres)
   degres = tonumber(degres) or 90
   modify("mob-act", string.format("%d", self.id), "rider-look", tostring(math.max(1, math.min(180, degres))))
 end
+-- Boîte de coups et de collision d'une créature, en blocs : creature:setHitbox(0.6, 0.6) (créature
+-- couchée, accroupie…) ; creature:setHitbox() rend celle de sa fiche ou de son espèce. Pas
+-- enregistrée avec la créature.
+function Creature:setHitbox(largeur, hauteur)
+  local w, h = tonumber(largeur), tonumber(hauteur)
+  local v = (w and h) and string.format("%g,%g", w, h) or ""
+  modify("mob-act", string.format("%d", self.id), "box", v)
+end
 -- Équipement visible d'une créature : creature:setEquipment("hand", "minecraft:iron_sword") ;
 -- cases "hand", "offhand" (seconde main), "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
 -- Une fois posé, il remplace ce que l'espèce tient d'habitude. Il se voit seulement (ni dégâts

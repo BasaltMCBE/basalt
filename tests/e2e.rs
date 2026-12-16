@@ -13352,6 +13352,86 @@ server.registerEvents(Siege)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `creature:setHitbox(l, h)` : la nouvelle boîte part tout de suite à ceux qui voient la
+/// créature (SetActorData, données 53 et 54) ; `setHitbox()` rend celle de l'espèce
+#[test]
+fn a_plugin_can_change_a_creatures_hitbox() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-boite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local B = { c = nil }
+local attendue = false
+function B:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  local m = event:getMessage()
+  if m == "cochon" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif m == "couche" and B.c then
+    B.c:setHitbox(1.5, 0.5)
+  elseif m == "debout" and B.c then
+    B.c:setHitbox()
+  end
+end
+function B:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    B.c = c
+  end
+end
+server.registerEvents(B)
+"#;
+    write_plugin(&dir, "boite", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, text: &str| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    let wait = |c: &mut Client, pat: &[u8], secs: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < until {
+            let (id, body) = c.recv_game(true);
+            if id == 39 && body.windows(pat.len()).any(|w| w == pat) {
+                return true;
+            }
+        }
+        false
+    };
+    say(&mut c, "cochon");
+    std::thread::sleep(Duration::from_secs(1));
+    say(&mut c, "couche");
+    // hauteur 0,5 (donnée 54, flottant : type 3)
+    let low: &[u8] = &[54, 3, 3, 0, 0, 0, 0x3f];
+    assert!(
+        wait(&mut c, low, 5),
+        "setHitbox(1.5, 0.5) : hauteur 0,5 pas envoyée"
+    );
+    say(&mut c, "debout");
+    // le cochon du jeu : 0,9 de haut
+    let pig: &[u8] = &[54, 3, 3, 0x66, 0x66, 0x66, 0x3f];
+    assert!(
+        wait(&mut c, pig, 5),
+        "setHitbox() : la boîte du cochon ne revient pas"
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `/camera` : les préréglages arrivent avec le joueur (CameraPresets, 198), la commande est
 /// annoncée et envoie CameraInstruction (300) au joueur visé ; un plugin fait de même
 /// (`joueur:setCamera`, `joueur:fadeCamera`), avec ses propres préréglages
