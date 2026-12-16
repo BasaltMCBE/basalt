@@ -712,6 +712,18 @@ impl Client {
         (self.joined && self.stage == Stage::InGame)
             || (self.stage == Stage::Spawning && self.chunks_sent && !self.spawn_pending)
     }
+
+    /// Hauteur du corps, sans la taille : 0,6 couché par un plugin (`joueur:setSwimPose`), comme
+    /// la zone de coups envoyée au jeu, sinon 1,8. Les projectiles, les poussées et la pose
+    /// d'un bloc s'en servent : sans elle, une flèche touchait le vide au-dessus d'un joueur
+    /// couché.
+    fn body_height(&self) -> f32 {
+        if self.swim_pose {
+            0.6
+        } else {
+            1.8
+        }
+    }
 }
 
 struct Client {

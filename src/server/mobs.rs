@@ -9026,7 +9026,8 @@ impl Server {
             let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
             grid.entry(cell(feet))
                 .or_default()
-                .push((c.id, feet, 0.6 * c.scale, 1.8 * c.scale));
+                // (couché par un plugin, setSwimPose : la zone d'un nageur, comme celle vue par le jeu)
+                .push((c.id, feet, 0.6 * c.scale, c.body_height() * c.scale));
         }
         grid
     }
