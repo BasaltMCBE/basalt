@@ -2530,6 +2530,9 @@ pub(super) struct Mob {
     custom_scale: f32,
     /// Boîte de collision donnée par la fiche : (largeur, hauteur) en blocs
     custom_box: Option<(f32, f32)>,
+    /// Boîte changée en cours de route par un plugin (`creature:setHitbox`), prioritaire sur
+    /// celle de la fiche ; pas enregistrée avec la créature
+    set_box: Option<(f32, f32)>,
     /// Nom sous lequel elle est annoncée au jeu quand son apparence vient du pack de ressources
     ident: Option<String>,
     /// Monstre apparu de lui-même la nuit : il disparaît quand plus aucun joueur n'est près
@@ -2976,7 +2979,8 @@ impl Mob {
         let (w, h) = (w * self.slime_size(), h * self.slime_size());
         // (boîte de la fiche si le plugin en a donné une ; sinon celle de l'espèce, à sa taille)
         let (w, h) = self
-            .custom_box
+            .set_box
+            .or(self.custom_box)
             .unwrap_or((w * self.custom_scale, h * self.custom_scale));
         if self.baby() {
             (w / 2.0, h / 2.0)
@@ -3074,7 +3078,7 @@ impl Mob {
     }
     fn hitbox(&self) -> (f32, f32) {
         let adult = self.species.scale(false);
-        match self.custom_box {
+        match self.set_box.or(self.custom_box) {
             // Boîte voulue par un plugin : annoncée divisée par la taille d'affichage, pour
             // que le jeu, qui la multiplie, retombe sur les dimensions demandées
             Some((w, h)) => (
@@ -5216,6 +5220,7 @@ impl Server {
             custom_speed: 0.0,
             custom_scale: 1.0,
             custom_box: None,
+            set_box: None,
             ident: None,
             custom_hostile: None,
             custom_ranged: trident.then(|| ("minecraft:thrown_trident".to_string(), 8.0, 40, 10.0)),
@@ -10899,6 +10904,25 @@ impl Server {
                 }
                 self.mob_changed(id);
                 self.mobs_dirty = true;
+            }
+            // Boîte de coups et de collision (« largeur,hauteur » en blocs ; vide : celle de la
+            // fiche ou de l'espèce), envoyée tout de suite à ceux qui la voient
+            "box" => {
+                let mut it = value.split(',').map(|v| v.trim().parse::<f32>());
+                let b = match (it.next(), it.next()) {
+                    (Some(Ok(w)), Some(Ok(h))) if w.is_finite() && h.is_finite() => {
+                        Some((w.clamp(0.05, 16.0), h.clamp(0.05, 16.0)))
+                    }
+                    _ => None,
+                };
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.set_box == b {
+                        return Ok(());
+                    }
+                    m.set_box = b;
+                }
+                self.mob_changed(id);
+                return Ok(());
             }
             // Regard du cavalier d'une créature immobile, en degrés de chaque côté
             "rider-look" => {
