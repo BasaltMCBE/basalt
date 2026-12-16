@@ -14042,3 +14042,62 @@ server.registerEvents(V)
         "la variante donnée juste après spawn part chez le joueur"
     );
 }
+
+#[test]
+fn a_custom_creature_variant_reaches_the_player() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-variante-propre-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.entities.create("essai:bot", { looks = "minecraft:vindicator", ownModel = true, health = 20, hostile = false, speed = 0.3, width = 0.6, height = 1.8, drops = {}, xp = 0 })
+local V = {}
+function V:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  if event:getMessage() == "v" then
+    local c = server.entities.spawn("essai:bot", x + 1, y, z)
+    c:setViewDistance(512)
+    c:setEquipment("hand", nil)
+    c:setVariant(37)
+    c:setNameTag("§r§1")
+  end
+end
+server.registerEvents(V)
+"#;
+    write_plugin(&dir, "variante3", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(1);
+    body.extend_from_slice(b"v");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let entry: &[u8] = &[2, 2, 74];
+    let mut seen = Vec::new();
+    let mut adds = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(6);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        if id == 13 && body.windows(9).any(|w| w == b"essai:bot") {
+            adds.push(body.len());
+        }
+        if (id == 39 || id == 13) && body.windows(entry.len()).any(|w| w == entry) {
+            seen.push(id);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("AJOUTS : {:?} ; VARIANTE VUE DANS : {:?}", adds, seen);
+    assert!(
+        !adds.is_empty(),
+        "la créature propre apparaît chez le joueur"
+    );
+    assert!(!seen.is_empty(), "sa variante part chez le joueur");
+}
