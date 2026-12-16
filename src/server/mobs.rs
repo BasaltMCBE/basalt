@@ -7383,8 +7383,9 @@ impl Server {
 
     /// Chemin à pied (recherche A*) de `from` jusqu'à un bloc de `dest` : pas de côté d'un
     /// bloc, marches d'un bloc à monter, jusqu'à trois à descendre, portes en bois franchies.
-    /// Points de passage au centre des cases, du premier au dernier. None : pas de chemin
-    /// dans les limites (40 blocs, 1 500 cases explorées) ou destination inaccessible.
+    /// Points de passage au centre des cases, du premier au dernier. Destination hors d'atteinte
+    /// dans les limites (40 blocs, 1 500 cases explorées) : le chemin vers la case la plus proche
+    /// d'elle. None : aucune case plus proche que le départ.
     fn villager_path(
         &self,
         from: (f32, f32, f32),
@@ -7427,31 +7428,47 @@ impl Server {
         let mut came: HashMap<(i32, i32, i32), (i32, i32, i32)> = HashMap::new();
         open.push(Reverse((guess(sx, sy, sz), 0, start)));
         cost.insert(start, 0);
+        // Chemin jusqu'à une case (de la case après le départ jusqu'à elle)
+        let trace = |came: &HashMap<(i32, i32, i32), (i32, i32, i32)>, at: (i32, i32, i32)| {
+            let mut cells = vec![at];
+            let mut cur = at;
+            while let Some(prev) = came.get(&cur) {
+                cells.push(*prev);
+                cur = *prev;
+            }
+            cells.reverse();
+            // (la case de départ n'est pas un point à viser)
+            cells
+                .into_iter()
+                .skip(1)
+                .map(|c| (c.0 as f32 + 0.5, c.2 as f32 + 0.5))
+                .collect::<Vec<_>>()
+        };
+        // Comme dans le jeu, une destination hors d'atteinte (trop loin, dans un mur, fermée)
+        // donne le chemin vers la case explorée la plus proche d'elle, s'il en rapproche : la
+        // créature avance au mieux, et un nouveau calcul repart de là.
+        let mut best = (guess(sx, sy, sz), start);
+        let partial = |came: &HashMap<(i32, i32, i32), (i32, i32, i32)>,
+                       best: (i32, (i32, i32, i32))| {
+            (best.1 != start)
+                .then(|| trace(came, best.1))
+                .filter(|p| !p.is_empty())
+        };
         let mut explored = 0;
         while let Some(Reverse((_, g, at))) = open.pop() {
             if cost.get(&at).map(|c| g > *c).unwrap_or(false) {
                 continue;
             }
             if arrived(at.0, at.1, at.2) {
-                let mut cells = vec![at];
-                let mut cur = at;
-                while let Some(prev) = came.get(&cur) {
-                    cells.push(*prev);
-                    cur = *prev;
-                }
-                cells.reverse();
-                // (la case de départ n'est pas un point à viser)
-                return Some(
-                    cells
-                        .into_iter()
-                        .skip(1)
-                        .map(|c| (c.0 as f32 + 0.5, c.2 as f32 + 0.5))
-                        .collect(),
-                );
+                return Some(trace(&came, at));
+            }
+            let h = guess(at.0, at.1, at.2);
+            if h < best.0 {
+                best = (h, at);
             }
             explored += 1;
             if explored > 1500 {
-                return None;
+                return partial(&came, best);
             }
             let (x, y, z) = at;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -7482,7 +7499,7 @@ impl Server {
                 }
             }
         }
-        None
+        partial(&came, best)
     }
 
     /// Lit libre à moins de trois blocs de `home` : où s'y coucher (au milieu de l'oreiller,

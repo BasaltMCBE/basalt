@@ -14209,6 +14209,81 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// creature:pathTo vers un point hors d'atteinte (au-delà de 40 blocs, en l'air) depuis un
+/// enclos ouvert dans son dos : le chemin partiel la fait sortir et contourner, au lieu de
+/// marcher tout droit contre le mur du fond.
+#[test]
+fn a_plugin_creature_walks_out_toward_a_far_unreachable_point() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-chemin-partiel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "chemin",
+        r#"
+local but
+server.entities.create("essai:marcheur", { looks = "minecraft:villager", ownModel = true,
+  speed = 0.3, onTick = function(c) if but then c:pathTo(but[1], but[2], but[3]) end end })
+server.command("t", "", function(args, j)
+  local w = server.getWorld()
+  local x, y, z = j:getPosition()
+  local py = y
+  x, y, z = math.floor(x), math.floor(y), math.floor(z)
+  if args[1] == "poser" then
+    -- un enclos en U, ouvert vers -x : mur du fond en x + 4, côtés en z - 4 et z + 4
+    for dy = -1, 4 do
+      for dz = -4, 4 do w:setBlock(x + 4, y + dy, z + dz, "minecraft:stone") end
+      for dx = -2, 4 do
+        w:setBlock(x + dx, y + dy, z - 4, "minecraft:stone")
+        w:setBlock(x + dx, y + dy, z + 4, "minecraft:stone")
+      end
+    end
+    but = { x + 70.5, py + 10, z + 0.5 }
+    server.entities.spawn("essai:marcheur", x + 2.5, py, z + 0.5)
+  else
+    local c = (w:getEntities("essai:marcheur") or {})[1]
+    local cx = c and c:getPosition()
+    j:sendMessage("passe " .. tostring(cx ~= nil and cx > x + 8))
+  end
+end)
+"#,
+    )
+    .unwrap();
+    let command = |c: &mut Client, text: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    steve.walk_to(0.5, 0.5);
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    command(&mut steve, "/t poser");
+    let mut passe = false;
+    let started = std::time::Instant::now();
+    while !passe && started.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(1500));
+        command(&mut steve, "/t ou");
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        while std::time::Instant::now() < until {
+            if let Some((9, body)) = steve.poll_game(Duration::from_millis(100)) {
+                if body.windows(10).any(|w| w == b"passe true") {
+                    passe = true;
+                }
+            }
+        }
+    }
+    assert!(passe, "la créature est restée dans l'enclos");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un totem qui sauve d'un coup mortel : le jeu ne doit jamais recevoir une vie à 0, sinon il
 /// passe en écran de réapparition et le demi-cœur rendu par le totem ne l'en sort plus.
 #[test]
