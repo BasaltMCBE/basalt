@@ -464,12 +464,14 @@ impl Server {
         };
         // Le joueur rougit, chez lui et chez ceux qui le voient
         self.actor_event_around(addr, id, bedrock::EVENT_HURT);
+        // (le totem ne sauve ni du vide ni d'une commande) : il est essayé AVANT d'envoyer la vie
+        // au joueur. Une vie à 0 reçue, même un instant, fait passer le jeu en écran de
+        // réapparition, et le demi-cœur rendu ensuite par le totem ne l'en sort plus.
+        if dead && !unstoppable && self.totem_saves(addr) {
+            return;
+        }
         self.sync_attributes(addr);
         if dead {
-            // (le totem ne sauve ni du vide ni d'une commande)
-            if !unstoppable && self.totem_saves(addr) {
-                return;
-            }
             self.die(addr, cause);
         }
     }
