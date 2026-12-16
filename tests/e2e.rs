@@ -13954,9 +13954,18 @@ server.registerEvents(V)
     say(&mut c, b"n");
     // SetActorData (39) de ses indicateurs (donnée 0, entier long) avec le bit 57 (nage)
     let mut swim = false;
+    // … et la zone de coups d'un nageur : donnée 54 (hauteur, flottant) à 0,6
+    let mut low_box = false;
+    let low: Vec<u8> = [54u8, 3, 3]
+        .into_iter()
+        .chain(0.6f32.to_le_bytes())
+        .collect();
     let until = std::time::Instant::now() + Duration::from_secs(6);
-    while std::time::Instant::now() < until && !swim {
+    while std::time::Instant::now() < until && !(swim && low_box) {
         let (id, body) = c.recv_game(true);
+        if id == 39 && body.windows(low.len()).any(|w| w == low.as_slice()) {
+            low_box = true;
+        }
         if id == 39 {
             // donnée 0 de type 7 (long, zigzag) : on décode le varint qui suit [0, 7]
             if let Some(p) = body.windows(2).position(|w| w == [0, 7]) {
@@ -13985,6 +13994,10 @@ server.registerEvents(V)
     assert!(
         swim,
         "joueur:setSwimPose(true) lui envoie l'indicateur « nage »"
+    );
+    assert!(
+        low_box,
+        "joueur:setSwimPose(true) baisse sa zone de coups à celle d'un nageur (0,6)"
     );
 }
 

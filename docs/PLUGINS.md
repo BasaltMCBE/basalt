@@ -522,7 +522,8 @@ contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'ac
 tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
 
 `joueur:setSwimPose(true)` le couche comme à la nage, même hors de l'eau, pour lui et pour ceux
-qui le voient (joueur à terre, passage où il rampe). `setSwimPose(false)` le relève. Cela ne survit
+qui le voient (joueur à terre, passage où il rampe). Sa zone de coups devient celle d'un nageur
+(0,6 bloc de haut) : on le vise couché, pas debout. `setSwimPose(false)` le relève. Cela ne survit
 pas à une déconnexion.
 
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
