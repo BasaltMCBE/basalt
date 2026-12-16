@@ -799,6 +799,9 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Couché comme à la nage, même hors de l'eau, à la demande d'un plugin
+    /// (`joueur:setSwimPose`) : indicateur « nage » envoyé à lui et à ceux qui le voient
+    swim_pose: bool,
     /// Ping mesuré (`latency.rs`) : sonde en attente (numéro, heure d'envoi), numéro de la
     /// suivante, tick où l'envoyer, et ping lissé en millisecondes (None : pas encore mesuré)
     ping_probe: Option<(i64, Instant)>,

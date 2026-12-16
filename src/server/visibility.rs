@@ -898,6 +898,17 @@ impl Server {
                     self.show_using(addr);
                 }
             }
+            // Couché comme à la nage, même hors de l'eau (pour lui et pour ceux qui le voient)
+            "swimpose" => {
+                let on = text == "true";
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                if c.swim_pose != on {
+                    c.swim_pose = on;
+                    self.show_using(addr);
+                }
+            }
             // Ligne sous le pseudo (donnée 84, SCORE_TAG), vue par les autres : envoyée à ceux
             // qui le voient déjà ; les autres la reçoivent à son apparition
             "scoretag" => {
@@ -1322,7 +1333,7 @@ impl Server {
         // l'eau était interrompu à chaque mise à jour de l'air)
         // (… ou regarde dans sa longue-vue, souffle dans une corne, passe le pinceau)
         let using = Self::using_flag(c) & (1 << 4) != 0;
-        (Self::using_flag(c) & flight::FLAG_GLIDING)
+        (Self::using_flag(c) & (flight::FLAG_GLIDING | bedrock::FLAG_SWIMMING))
             | (if c.sneaking {
                 bedrock::FLAG_SNEAKING
             } else {

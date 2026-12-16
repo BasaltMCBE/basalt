@@ -11017,6 +11017,19 @@ impl Server {
                 self.mob_changed(id);
                 self.mobs_dirty = true;
             }
+            // Effet d'un coup reçu (elle rougit), sans dégâts : ActorEvent « hurt » à ceux qui la voient
+            "hurt" => {
+                if !self.mobs.contains_key(&id) {
+                    return Err("cette créature n'existe plus".to_string());
+                }
+                if !self.refused_extras.contains(&bedrock::ID_ACTOR_EVENT) {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_ACTOR_EVENT,
+                        &bedrock::actor_event(id, bedrock::EVENT_HURT, 0),
+                    );
+                }
+            }
             // Variante (donnée d'entité 2, lue par le pack en `query.variant`) : un modèle de
             // créature propre peut s'en servir pour choisir sa texture, sa forme ou ses accessoires
             "variant" => {

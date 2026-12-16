@@ -1650,6 +1650,7 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        swim_pose: false,
                         ping_probe: None,
                         ping_seq: 0,
                         ping_next: 0,

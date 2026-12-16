@@ -886,6 +886,12 @@ function Player:isVanished() return pget(self.name, "vanished") == true end
 -- icône ni effet visible. joueur:setImmobile(false) le libère.
 function Player:setImmobile(on) pdo(self.name, "immobile", on and "true" or "false") end
 function Player:isImmobile() return pget(self.name, "immobile") == true end
+-- Couché comme à la nage, même hors de l'eau (joueur à terre, rampe) : joueur:setSwimPose(true),
+-- vu par lui et par les autres. setSwimPose(false) le relève. Ne survit pas à une déconnexion.
+function Player:setSwimPose(on)
+  if type(on) ~= "boolean" then error("joueur:setSwimPose(true ou false)", 2) end
+  pdo(self.name, "swimpose", on and "true" or "false")
+end
 -- Adresse IP de sa connexion
 function Player:getAddress() return pget(self.name, "address") or "" end
 Player.getIp = Player.getAddress
@@ -2499,6 +2505,11 @@ function Creature:setVariant(n)
   modify("mob-act", string.format("%d", self.id), "variant", string.format("%d", v))
 end
 function Creature:getVariant() return tonumber(self.variant) or 0 end
+-- Effet d'un coup reçu (la créature rougit, comme frappée) chez ceux qui la voient, sans dégâts :
+-- pour des coups qu'un plugin règle lui-même (setHealth ne montre rien).
+function Creature:hurt()
+  modify("mob-act", string.format("%d", self.id), "hurt", "")
+end
 -- Distance de vue : creature:setViewDistance(200) la montre aux joueurs jusqu'à 200 blocs (de 0
 -- à 512 ; 0 : la distance ordinaire, 80 blocs). Pour un boss, un repère, une icône à voir de loin.
 function Creature:setViewDistance(blocks)

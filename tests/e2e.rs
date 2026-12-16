@@ -13895,3 +13895,209 @@ server.registerEvents(V)
     assert!(read, "getVariant rend la variante donnée");
     assert!(sent, "la variante part chez le joueur (donnée 2)");
 }
+
+#[test]
+fn a_creature_hurt_effect_and_a_player_swim_pose_are_sent() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-blesse-nage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local V = {}
+local attendue = false
+function V:onPlayerChat(event)
+  local j = event:getPlayer()
+  local x, y, z = j:getPosition()
+  if event:getMessage() == "h" then
+    attendue = true
+    server.entities.spawn("minecraft:pig", x + 1, y, z)
+  elseif event:getMessage() == "n" then
+    j:setSwimPose(true)
+  end
+end
+function V:onCreatureSpawn(event)
+  local c = event:getEntity()
+  if attendue and c:getType() == "minecraft:pig" then
+    attendue = false
+    c:setStatic(true)
+    server.getScheduler():scheduleDelayedTask(function() c:hurt() end, 10)
+  end
+end
+server.registerEvents(V)
+"#;
+    write_plugin(&dir, "blesse", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let say = |c: &mut Client, m: &[u8]| {
+        let mut body = vec![0u8, 1, 1, 5];
+        body.extend_from_slice(b"Steve");
+        body.push(m.len() as u8);
+        body.extend_from_slice(m);
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(9, &body, Some(0xff));
+    };
+    say(&mut c, b"h");
+    // ActorEvent (27) : identifiant, puis l'évènement 2 (coup reçu)
+    let mut hurt = false;
+    let until = std::time::Instant::now() + Duration::from_secs(6);
+    while std::time::Instant::now() < until && !hurt {
+        let (id, body) = c.recv_game(true);
+        if id == 27 && body.len() >= 2 && body.iter().skip(1).take(10).any(|b| *b == 2) {
+            hurt = true;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(5200));
+    say(&mut c, b"n");
+    // SetActorData (39) de ses indicateurs (donnée 0, entier long) avec le bit 57 (nage)
+    let mut swim = false;
+    let until = std::time::Instant::now() + Duration::from_secs(6);
+    while std::time::Instant::now() < until && !swim {
+        let (id, body) = c.recv_game(true);
+        if id == 39 {
+            // donnée 0 de type 7 (long, zigzag) : on décode le varint qui suit [0, 7]
+            if let Some(p) = body.windows(2).position(|w| w == [0, 7]) {
+                let (mut v, mut s) = (0u64, 0);
+                for b in &body[p + 2..] {
+                    v |= ((b & 0x7f) as u64) << s;
+                    s += 7;
+                    if b & 0x80 == 0 {
+                        break;
+                    }
+                }
+                let flags = ((v >> 1) as i64) ^ -((v & 1) as i64);
+                if flags & (1 << 57) != 0 {
+                    swim = true;
+                }
+            }
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        hurt,
+        "creature:hurt envoie l'évènement « coup reçu » à ceux qui la voient"
+    );
+    assert!(
+        swim,
+        "joueur:setSwimPose(true) lui envoie l'indicateur « nage »"
+    );
+}
+
+#[test]
+fn a_creature_variant_given_at_spawn_reaches_the_player() {
+    let dir = std::env::temp_dir().join(format!(
+        "basalt-e2e-variante-tout-de-suite-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+local V = {}
+function V:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  if event:getMessage() == "v" then
+    local c = server.entities.spawn("minecraft:pig", x + 1, y, z)
+    c:setStatic(true)
+    c:setViewDistance(128)
+    c:setEquipment("hand", nil)
+    c:setVariant(37)
+  end
+end
+server.registerEvents(V)
+"#;
+    write_plugin(&dir, "variante2", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(1);
+    body.extend_from_slice(b"v");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let entry: &[u8] = &[2, 2, 74];
+    let mut seen = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(6);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        if (id == 39 || id == 13) && body.windows(entry.len()).any(|w| w == entry) {
+            seen.push(id);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("VARIANTE VUE DANS : {:?}", seen);
+    assert!(
+        !seen.is_empty(),
+        "la variante donnée juste après spawn part chez le joueur"
+    );
+}
+
+#[test]
+fn a_custom_creature_variant_reaches_the_player() {
+    let dir =
+        std::env::temp_dir().join(format!("basalt-e2e-variante-propre-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r#"
+server.entities.create("essai:bot", { looks = "minecraft:vindicator", ownModel = true, health = 20, hostile = false, speed = 0.3, width = 0.6, height = 1.8, drops = {}, xp = 0 })
+local V = {}
+function V:onPlayerChat(event)
+  local x, y, z = event:getPlayer():getPosition()
+  if event:getMessage() == "v" then
+    local c = server.entities.spawn("essai:bot", x + 1, y, z)
+    c:setViewDistance(512)
+    c:setEquipment("hand", nil)
+    c:setVariant(37)
+    c:setNameTag("§r§1")
+  end
+end
+server.registerEvents(V)
+"#;
+    write_plugin(&dir, "variante3", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        c.recv_game(true);
+    }
+    let mut body = vec![0u8, 1, 1, 5];
+    body.extend_from_slice(b"Steve");
+    body.push(1);
+    body.extend_from_slice(b"v");
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(9, &body, Some(0xff));
+    let entry: &[u8] = &[2, 2, 74];
+    let mut seen = Vec::new();
+    let mut adds = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(6);
+    while std::time::Instant::now() < until {
+        let (id, body) = c.recv_game(true);
+        if id == 13 && body.windows(9).any(|w| w == b"essai:bot") {
+            adds.push(body.len());
+        }
+        if (id == 39 || id == 13) && body.windows(entry.len()).any(|w| w == entry) {
+            seen.push(id);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("AJOUTS : {:?} ; VARIANTE VUE DANS : {:?}", adds, seen);
+    assert!(
+        !adds.is_empty(),
+        "la créature propre apparaît chez le joueur"
+    );
+    assert!(!seen.is_empty(), "sa variante part chez le joueur");
+}
