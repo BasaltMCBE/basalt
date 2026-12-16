@@ -1147,6 +1147,9 @@ function Creature:setStatic(immobile) end
 --- Variante de la créature (query.variant dans le pack) : texture, forme ou accessoires d'un modèle propre.
 ---@param n integer
 function Creature:setVariant(n) end
+--- Effet d'un coup reçu (la créature rougit) chez ceux qui la voient, sans dégâts : pour des
+--- coups réglés par le plugin (setHealth ne montre rien).
+function Creature:hurt() end
 ---@return integer
 function Creature:getVariant() end
 
@@ -1764,6 +1767,10 @@ function Player:setImmobile(oui) end
 --- Immobilisé par `setImmobile(true)`.
 ---@return boolean
 function Player:isImmobile() end
+--- Couché comme à la nage, même hors de l'eau, vu par lui et par les autres (joueur à terre,
+--- rampe). `setSwimPose(false)` le relève. Ne survit pas à une déconnexion.
+---@param oui boolean
+function Player:setSwimPose(oui) end
 --- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
 ---@param adresse string
 ---@param port? integer 19132 par défaut

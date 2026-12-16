@@ -514,11 +514,16 @@ joueur:showPlayer(autre)
 joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
 joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
 joueur:setImmobile(true)           -- figé sur place (compte à rebours, arrivée) ; isImmobile()
+joueur:setSwimPose(true)           -- couché comme à la nage, même hors de l'eau (vu de tous)
 ```
 
 `joueur:setImmobile(true)` fige le joueur sans rien afficher (pas d'icône d'effet ni de zoom,
 contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'accroupir, mais il
 tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
+
+`joueur:setSwimPose(true)` le couche comme à la nage, même hors de l'eau, pour lui et pour ceux
+qui le voient (joueur à terre, passage où il rampe). `setSwimPose(false)` le relève. Cela ne survit
+pas à une déconnexion.
 
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
 et le fait d'être caché, cessent à sa déconnexion.
@@ -827,6 +832,7 @@ appelé pour tous les joueurs en mouvement.
 | `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
 | `creature:setVariant(n)` | donne à la créature la variante `n` (entier), que le jeu lit en `query.variant`. Un modèle de pack (`ownModel`) peut s'en servir pour choisir, parmi plusieurs, sa texture, sa forme ou ses accessoires (des PNJ tous différents avec une seule créature). Envoyée tout de suite à ceux qui la voient et enregistrée avec la créature ; `getVariant()` |
+| `creature:hurt()` | joue l'effet d'un coup reçu (la créature rougit) chez ceux qui la voient, sans dégâts : pour des coups que le plugin règle lui-même (`setHealth` ne montre rien) |
 | `creature:setEquipment(case, objet)` | ce que la créature porte, vu par les joueurs : `"hand"` (main), `"offhand"` (seconde main : bouclier, totem…), `"head"`, `"chest"`, `"legs"`, `"feet"` ; un objet (`server.item(...)`) ou un nom (`"minecraft:iron_helmet"`) ; `nil` vide la case. Une fois posé, il remplace ce que l'espèce tient d'habitude (hache du vindicateur…). Purement visuel : ni dégâts ni protection en plus. Pas enregistré avec la créature. Une créature au modèle personnalisé ne dessine l'armure que si son modèle la prévoit |
 | `creature:setViewDistance(blocs)` | les joueurs la voient jusqu'à cette distance (de 0 à 512 blocs ; 0 : la distance ordinaire, 80 blocs) : un boss, un repère, une icône à voir de loin. Seulement dans les chunks que le joueur a reçus (sa distance de vue). Une telle créature reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature ; `getViewDistance()` |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |

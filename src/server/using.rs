@@ -21,7 +21,15 @@ impl Server {
         } else {
             0
         };
+        // (une posture de nage voulue par un plugin passe avec les indicateurs de geste : elle
+        // part ainsi vers ceux qui le voient à chaque mise à jour, comme le vol plané)
+        let swim = if c.swim_pose {
+            bedrock::FLAG_SWIMMING
+        } else {
+            0
+        };
         gliding
+            | swim
             | if c.using_until > 0 || c.eating.is_some() || c.drawing.is_some() {
                 FLAG_USING
             } else {
