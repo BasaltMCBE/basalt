@@ -417,13 +417,8 @@ impl Skin {
                     .map(|n| n.to_string())
             })
             .collect();
-        // Rangement des images : à droite du skin, puis en dessous, de gauche à droite, une
-        // nouvelle rangée au besoin. Trois pièces de 64 × 64 tiennent ainsi dans 128 × 128.
-        let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
-        let (mut x, mut y, mut row) = (64usize, 0usize, 64usize);
-        // (128 de large tant que tout tient en 128 × 128, sinon 256)
-        let mut line = if paths.len() <= 3 { 128 } else { 256 };
-        for (rank, path) in paths.iter().enumerate() {
+        let mut images = Vec::with_capacity(paths.len());
+        for path in paths {
             let image = read_image(&format!("{path}.png"))?;
             if image.w > 256 || image.h > 256 {
                 return Err(format!(
@@ -431,19 +426,14 @@ impl Skin {
                     image.w, image.h
                 ));
             }
-            if image.w > 64 {
-                line = 256;
-            }
-            if x + image.w > line.max(image.w) {
-                x = 0;
-                y += row;
-                row = 0;
-            }
-            if y + image.h > 512 {
-                return Err(
-                    "trop de pièces : leurs images ne tiennent plus dans celle du skin".into(),
-                );
-            }
+            images.push(image);
+        }
+        let sizes: Vec<(usize, usize)> = images.iter().map(|i| (i.w, i.h)).collect();
+        let spots = place_parts(&sizes)
+            .ok_or("trop de pièces : leurs images ne tiennent plus dans celle du skin")?;
+        let mut placed: Vec<(crate::utils::image::Image, usize, usize)> = Vec::new();
+        for (rank, (path, image)) in paths.iter().zip(images).enumerate() {
+            let (x, y) = spots[rank];
             let file = format!("{path}.geo.json");
             let size = std::fs::metadata(&file)
                 .map_err(|_| format!("{file} : fichier introuvable"))?
@@ -539,10 +529,7 @@ impl Skin {
                 }
                 bones.push(Value::Obj(out));
             }
-            row = row.max(image.h);
-            let at = x;
-            x += image.w;
-            placed.push((image, at, y));
+            placed.push((image, x, y));
         }
         let width = placed
             .iter()
@@ -744,6 +731,64 @@ fn read_image(file: &str) -> Result<crate::utils::image::Image, String> {
     Ok(image)
 }
 
+/// Où ranger les images des pièces, à côté de l'image 64 × 64 du skin (en haut à gauche).
+///
+/// Le jeu n'accepte qu'une image de skin carrée (64, 128, 256…), et pas toujours 256 × 256 pour
+/// un skin ordinaire : on essaie donc d'abord de tout faire tenir dans 128 × 128, en serrant les
+/// images (les plus hautes d'abord, chacune au plus haut puis au plus à gauche possible). Si
+/// ça ne tient pas, rangement en lignes de 256 de large, comme avant (512 de haut au plus).
+fn place_parts(sizes: &[(usize, usize)]) -> Option<Vec<(usize, usize)>> {
+    let skin = (0usize, 0usize, 64usize, 64usize);
+    let overlaps = |a: &(usize, usize, usize, usize), b: &(usize, usize, usize, usize)| {
+        a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+    };
+    let tight = || -> Option<Vec<(usize, usize)>> {
+        let mut order: Vec<usize> = (0..sizes.len()).collect();
+        order.sort_by_key(|&i| {
+            (
+                std::cmp::Reverse(sizes[i].1),
+                std::cmp::Reverse(sizes[i].0),
+                i,
+            )
+        });
+        let mut taken = vec![skin];
+        let mut spots = vec![(0, 0); sizes.len()];
+        for i in order {
+            let (w, h) = sizes[i];
+            if w > 128 || h > 128 {
+                return None;
+            }
+            let spot = (0..=128 - h).find_map(|y| {
+                (0..=128 - w)
+                    .find(|&x| !taken.iter().any(|t| overlaps(t, &(x, y, w, h))))
+                    .map(|x| (x, y))
+            })?;
+            taken.push((spot.0, spot.1, w, h));
+            spots[i] = spot;
+        }
+        Some(spots)
+    };
+    if let Some(spots) = tight() {
+        return Some(spots);
+    }
+    let mut spots = Vec::with_capacity(sizes.len());
+    let (mut x, mut y, mut row) = (64usize, 0usize, 64usize);
+    for &(w, h) in sizes {
+        if x + w > 256 {
+            x = 0;
+            y += row;
+            row = 0;
+        }
+        if y + h > 512 {
+            return None;
+        }
+        spots.push((x, y));
+        row = row.max(h);
+        x += w;
+    }
+    Some(spots)
+}
+
 /// Courte empreinte d'un contenu, pour les identifiants.
 fn mark(data: &[u8]) -> String {
     crate::crypto::sha256(data)[..8]
@@ -913,6 +958,22 @@ mod tests {
             .with_parts(&[at("grande"), at("grande"), at("grande")])
             .unwrap();
         assert_eq!((big.width, big.height), (256, 256));
+        // Quatre petites pièces tiennent dans 128 × 128 (le jeu refuse souvent 256 × 256 pour
+        // un skin ordinaire) ; quatre pièces de 64 × 64 n'y tiennent pas
+        std::fs::write(at("moyenne.png"), png(64, 64, 0x66)).unwrap();
+        std::fs::write(
+            at("moyenne.geo.json"),
+            br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.moyenne","texture_width":64,"texture_height":64},"bones":[{"name":"m","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[0,20,2],"size":[1,1,0],"uv":{"north":{"uv":[0,0],"uv_size":[4,4]}}}]}]}]}"#,
+        )
+        .unwrap();
+        let four = roi
+            .with_parts(&[at("chapeau"), at("chapeau"), at("chapeau"), at("moyenne")])
+            .unwrap();
+        assert_eq!((four.width, four.height), (128, 128));
+        let crowded = roi
+            .with_parts(&[at("moyenne"), at("moyenne"), at("moyenne"), at("moyenne")])
+            .unwrap();
+        assert_eq!((crowded.width, crowded.height), (256, 256));
         assert!(Skin {
             width: 64,
             height: 32,
