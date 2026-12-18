@@ -755,6 +755,11 @@ impl Server {
                 }
                 info!("Nom du serveur : {}", self.motd);
             }
+            "version" | "ver" | "about" if !args.is_empty() => {
+                // version <plugin> : la fiche du plugin, comme en jeu
+                let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+                self.run_vanilla(None, "version", &args);
+            }
             "version" | "ver" | "about" => {
                 // Même contenu que /version en jeu, puis le détail des protocoles
                 self.run_vanilla(None, "version", &[]);

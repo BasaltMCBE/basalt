@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** : `/version <plugin>` (en jeu et dans la console) affiche la version d'un plugin chargé, avec sa description, ses auteurs et son site. Le nom ne tient pas compte des majuscules et peut être abrégé s'il ne désigne qu'un plugin.
+
 - **Modifié** (plugins) : `world:setBlocks` (et `/fill`) au-delà de 512 blocs changés n'envoie plus les chunks entiers par la file d'envoi des joueurs, qui pouvaient arriver plusieurs ticks plus tard (on voyait encore l'ancien sol) : jusqu'à 16 384 blocs, un paquet par sous-chunk touché (UpdateSubChunkBlocks) part tout de suite. Au-delà, les chunks entiers comme avant.
 
 ## [0.6.0] — 2026-12-18

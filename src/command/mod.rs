@@ -94,7 +94,7 @@ impl VanillaCommands {
             def("stop", "commands.stop.description", "/stop", true),
             // Commandes propres au serveur, comme sur PocketMine
             def("status", "Affiche la charge et l'état du serveur", "/status", true),
-            def("version", "Affiche la version du serveur", "/version", true),
+            def("version", "Affiche la version du serveur ou d'un plugin", "/version [plugin:text]", true),
             def("itemname", "Renomme l'objet tenu en main", "/itemname [name:text]", true),
             def("lore", "Écrit la description de l'objet tenu en main", "/lore [lines:text]", true),
             def("timings", "Mesure où passe le temps du serveur", "/timings <option:on|off|reset|report>", true),
