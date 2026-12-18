@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (plugins) : `world:setBlocks` (et `/fill`) au-delà de 512 blocs changés n'envoie plus les chunks entiers par la file d'envoi des joueurs, qui pouvaient arriver plusieurs ticks plus tard (on voyait encore l'ancien sol) : jusqu'à 16 384 blocs, un paquet par sous-chunk touché (UpdateSubChunkBlocks) part tout de suite. Au-delà, les chunks entiers comme avant.
+
 ## [0.6.0] — 2026-12-18
 
 - **Ajouté** (plugins) : `joueur:setOffhandPlacing(true)` permet à un joueur de poser des blocs depuis la seconde main, pour un rush : avec une épée (ou n'importe quel objet qui ne se pose pas, ou la main vide) en main et des blocs dans la seconde main, un clic droit sur un bloc pose un bloc de la seconde main. Éteint par défaut (pas dans le jeu vanilla). Ce que fait l'objet de la main passe avant (seau, briquet, coffre ouvert…). Le jeu Bedrock ne laisse pas mettre un bloc dans la seconde main par l'inventaire : le plugin l'y met avec `joueur:getOffHandInventory():setItem(0, …)`.

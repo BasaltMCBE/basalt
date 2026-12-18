@@ -378,13 +378,21 @@ fn parse_pattern(data: Option<&GameData>, text: &str) -> Result<Vec<u32>, String
     Ok(out)
 }
 
-/// Blocs changés en une fois : envoyés un par un s'ils sont peu nombreux, sinon par chunks.
+/// Blocs changés en une fois : envoyés un par un s'ils sont peu nombreux (jusqu'à
+/// `EDIT_ONE_BY_ONE`), par sous-chunk (un paquet par sous-chunk touché) jusqu'à
+/// `EDIT_BY_SUB_CHUNK`, sinon en renvoyant les chunks entiers. `blocks` vide = chunks entiers.
 #[derive(Debug, Default)]
 struct Outcome {
     changed: usize,
     chunks: Vec<(i32, i32)>,
     blocks: Vec<((i32, i32, i32), u32)>,
 }
+
+/// Au plus tant de blocs changés d'un coup envoyés un par un (paquet UpdateBlock chacun).
+const EDIT_ONE_BY_ONE: usize = 512;
+/// Au plus tant de blocs changés d'un coup envoyés par sous-chunk (UpdateSubChunkBlocks) ;
+/// au-delà, renvoyer les chunks entiers coûte moins.
+const EDIT_BY_SUB_CHUNK: usize = 16384;
 
 /// Catalogue des objets pour les données attachées aux blocs : noms, numéros, numéros de pile.
 struct ItemCatalog<'a> {

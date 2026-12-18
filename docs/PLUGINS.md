@@ -989,8 +989,11 @@ escalier, couleur de la laine…) : c'est ce qu'il faut garder pour recopier un 
 l'identique. Un nom désigne le bloc dans son état par défaut.
 
 La lecture voit le monde tel qu'il était au début de l'appel. Les blocs posés sont appliqués
-par le serveur à la fin de l'appel (envoyés aux joueurs bloc par bloc s'ils sont peu nombreux,
-sinon par chunks entiers) et visibles dès l'appel suivant.
+par le serveur à la fin de l'appel et visibles dès l'appel suivant. Les joueurs les reçoivent
+tout de suite : bloc par bloc jusqu'à 512 blocs changés, puis un paquet par sous-chunk
+(16 × 16 × 16) touché jusqu'à 16 384 blocs. Au-delà, les chunks entiers sont renvoyés par la
+file d'envoi de chaque joueur et peuvent arriver quelques ticks plus tard : pour un changement
+qu'on doit voir à un moment précis (un sol de mini-jeu), restez sous 16 384 blocs par appel.
 
 Un appel qui dure plus d'un quart de seconde est interrompu (voir
 [Un plugin ne peut pas bloquer le serveur](#un-plugin-ne-peut-pas-bloquer-le-serveur)). Pour

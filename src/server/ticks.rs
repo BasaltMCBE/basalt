@@ -778,7 +778,7 @@ impl Server {
                 }
                 let outcome = Outcome {
                     changed: count,
-                    blocks: if changed.len() <= 512 {
+                    blocks: if changed.len() <= EDIT_BY_SUB_CHUNK {
                         changed
                     } else {
                         Vec::new()

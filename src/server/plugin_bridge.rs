@@ -1119,8 +1119,8 @@ impl Server {
         }
     }
 
-    /// Après une édition en volume : les joueurs reçoivent les blocs changés, un par un s'ils
-    /// sont peu nombreux, sinon par chunks entiers.
+    /// Après une édition en volume : les joueurs reçoivent les blocs changés (voir
+    /// `refresh_after_edit`).
     /// Blocs posés par un plugin (`world:setBlock`, `world:setBlocks`). Les états inconnus du
     /// jeu sont ignorés.
     pub(super) fn set_blocks_from_plugin(&mut self, list: Vec<(i32, i32, i32, u32)>) {
@@ -1147,7 +1147,7 @@ impl Server {
                 linked.push((x, y, z));
             }
             chunks.insert((x >> 4, z >> 4));
-            if outcome.blocks.len() <= 512 {
+            if outcome.blocks.len() <= EDIT_BY_SUB_CHUNK {
                 outcome.blocks.push(((x, y, z), state));
             }
         }
@@ -1159,7 +1159,7 @@ impl Server {
             chunks.insert((p.0 >> 4, p.2 >> 4));
             outcome.blocks.push((p, state));
         }
-        if outcome.changed > 512 || outcome.blocks.len() > 512 {
+        if outcome.changed > EDIT_BY_SUB_CHUNK || outcome.blocks.len() > EDIT_BY_SUB_CHUNK {
             outcome.blocks.clear();
         }
         outcome.chunks = chunks.into_iter().collect();
@@ -1170,14 +1170,35 @@ impl Server {
         }
     }
 
-    /// Après une édition de plugin : envoie les blocs changés, ou les chunks entiers s'ils
-    /// sont nombreux.
+    /// Après une édition de plugin : envoie les blocs changés, un par un s'ils sont peu
+    /// nombreux, sinon un paquet par sous-chunk touché ; ou les chunks entiers s'ils sont très
+    /// nombreux (`blocks` vide). Les deux premiers partent tout de suite ; les chunks entiers
+    /// passent par la file d'envoi de chaque joueur et peuvent arriver plusieurs ticks après.
     pub(super) fn refresh_after_edit(&mut self, outcome: &Outcome) {
-        if !outcome.blocks.is_empty() {
+        if !outcome.blocks.is_empty() && outcome.blocks.len() <= EDIT_ONE_BY_ONE {
             for ((x, y, z), block) in &outcome.blocks {
                 self.broadcast(
                     bedrock::ID_UPDATE_BLOCK,
                     &bedrock::update_block(*x, *y, *z, *block),
+                    None,
+                );
+            }
+        } else if !outcome.blocks.is_empty() {
+            // (regroupés par sous-chunk, dans l'ordre où ils ont changé)
+            let mut subs: Vec<((i32, i32, i32), Vec<((i32, i32, i32), u32)>)> = Vec::new();
+            let mut index: HashMap<(i32, i32, i32), usize> = HashMap::new();
+            for (p, block) in &outcome.blocks {
+                let sub = (p.0 >> 4, p.1 >> 4, p.2 >> 4);
+                let i = *index.entry(sub).or_insert_with(|| {
+                    subs.push((sub, Vec::new()));
+                    subs.len() - 1
+                });
+                subs[i].1.push((*p, *block));
+            }
+            for (sub, blocks) in subs {
+                self.broadcast(
+                    bedrock::ID_UPDATE_SUB_CHUNK_BLOCKS,
+                    &bedrock::update_sub_chunk_blocks(sub, &blocks),
                     None,
                 );
             }

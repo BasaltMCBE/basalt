@@ -433,6 +433,17 @@ impl Server {
                 (Some(x), Some(_), Some(z)) => Some((x >> 4, z >> 4)),
                 _ => None,
             }
+        } else if id == bedrock::ID_UPDATE_SUB_CHUNK_BLOCKS {
+            // (la position est déjà celle du sous-chunk)
+            let mut pos = 0;
+            match (
+                bedrock::read_vari32(body, &mut pos),
+                bedrock::read_vari32(body, &mut pos),
+                bedrock::read_vari32(body, &mut pos),
+            ) {
+                (Some(x), Some(_), Some(z)) => Some((x, z)),
+                _ => None,
+            }
         } else {
             None
         };

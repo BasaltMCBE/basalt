@@ -14549,3 +14549,103 @@ end)
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Beaucoup de blocs posés d'un coup par un plugin (plus de 512) partent tout de suite, un
+/// paquet par sous-chunk touché (UpdateSubChunkBlocks), au lieu de renvoyer les chunks entiers
+/// par la file d'envoi (ils arrivaient plusieurs ticks plus tard : le joueur voyait encore
+/// l'ancien sol).
+#[test]
+fn a_big_edit_is_sent_by_sub_chunk() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-souschunk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_plugin(
+        &dir,
+        "souschunk",
+        r#"
+server.command("piste", "pose une piste de 32 × 32 × 2", function(args, joueur)
+  local x, y, z = joueur:getPosition()
+  x, y, z = math.floor(x) - 16, math.floor(y) - 1, math.floor(z) - 16
+  local rouge, bleu = server.blockState("minecraft:red_concrete"), server.blockState("minecraft:blue_concrete")
+  local cells = {}
+  for dx = 0, 31 do
+    for dz = 0, 31 do
+      for dy = 0, 1 do
+        cells[#cells + 1] = x + dx
+        cells[#cells + 1] = y + 3 * dy
+        cells[#cells + 1] = z + dz
+        cells[#cells + 1] = (dx + dz) % 2 == 0 and rouge or bleu
+      end
+    end
+  end
+  server.getWorld():setBlocks(cells)
+  joueur:sendMessage("posee " .. rouge .. " " .. bleu)
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(1500));
+    steve.drain_games(Duration::from_millis(500));
+    let text = "/piste";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(77, &body, Some(0xff));
+    let (mut entries, mut packets, mut chunks, mut singles) = (0usize, 0, 0, 0);
+    let mut states = std::collections::HashSet::new();
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    while std::time::Instant::now() < until {
+        for (id, body) in steve.drain_games(Duration::from_millis(100)) {
+            match id {
+                172 => {
+                    packets += 1;
+                    let mut p = 0;
+                    let sub: Vec<i32> = (0..3)
+                        .map(|_| basalt::bedrock::read_vari32(&body, &mut p).unwrap())
+                        .collect();
+                    let n = read_varu32(&body, &mut p).unwrap();
+                    for _ in 0..n {
+                        let pos: Vec<i32> = (0..3)
+                            .map(|_| basalt::bedrock::read_vari32(&body, &mut p).unwrap())
+                            .collect();
+                        assert_eq!(
+                            (pos[0] >> 4, pos[1] >> 4, pos[2] >> 4),
+                            (sub[0], sub[1], sub[2]),
+                            "un bloc hors de son sous-chunk"
+                        );
+                        states.insert(read_varu32(&body, &mut p).unwrap());
+                        let _flags = read_varu32(&body, &mut p).unwrap();
+                        let mut synced = 0;
+                        while body[p] & 0x80 != 0 {
+                            p += 1;
+                            synced += 1;
+                            assert!(synced < 10);
+                        }
+                        p += 1;
+                        let _kind = read_varu32(&body, &mut p).unwrap();
+                        entries += 1;
+                    }
+                    assert_eq!(read_varu32(&body, &mut p), Some(0), "couche 1 non vide");
+                    assert_eq!(p, body.len(), "paquet mal formé");
+                }
+                58 => chunks += 1,
+                21 => singles += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        entries, 2048,
+        "{packets} paquets par sous-chunk, {entries} blocs"
+    );
+    assert_eq!(states.len(), 2, "états reçus : {states:?}");
+    assert_eq!(chunks, 0, "les chunks entiers ont encore été renvoyés");
+    assert_eq!(singles, 0, "des blocs envoyés un par un");
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
