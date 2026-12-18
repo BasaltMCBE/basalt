@@ -14281,9 +14281,27 @@ end)
     steve.game(47, &[2, 0, 0], Some(0xff));
     std::thread::sleep(Duration::from_millis(300));
 
-    // Le joueur s'éloigne pendant l'attente : la demande est abandonnée
-    steve.game(30, &click, Some(0xff));
-    command(&mut steve, "/tp Steve 100 -59 100");
+    // Le joueur s'éloigne pendant l'attente : la demande est abandonnée. Le clic et le /tp
+    // partent dans le même lot, pour que le /tp arrive avant la réponse du plugin même si le
+    // test est ralenti entre deux envois (machine chargée)
+    let mut lot = vec![0xfe, 0xff];
+    for (id, body) in [
+        (30u32, click.clone()),
+        (77, {
+            let text = "/tp Steve 100 -59 100";
+            let mut body = vec![text.len() as u8];
+            body.extend_from_slice(text.as_bytes());
+            body.extend_from_slice(&[0, 0, 0]);
+            body
+        }),
+    ] {
+        let mut inner = Vec::new();
+        write_varu32(&mut inner, id);
+        inner.extend_from_slice(&body);
+        write_varu32(&mut lot, inner.len() as u32);
+        lot.extend_from_slice(&inner);
+    }
+    steve.send(&lot);
     assert!(
         !opened(&mut steve, 3),
         "le coffre s'est ouvert chez un joueur parti loin"
