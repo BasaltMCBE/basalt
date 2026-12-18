@@ -42,12 +42,14 @@ impl Server {
         if near && item.count > 0 && !item_off && self.fill_bottle(addr, item.id, (x, y, z), face) {
             return;
         }
-        // Rien de posable en main, mais un bloc dans la seconde main : c'est lui qui se pose,
-        // comme dans Java (épée en main, blocs dans l'autre pour un rush). Le jeu Bedrock ne
-        // le fait pas de lui-même : il envoie le clic avec l'objet de la main, sans rien prévoir.
+        // Rien de posable en main, mais un bloc dans la seconde main : si un plugin l'a permis
+        // à ce joueur (`joueur:setOffhandPlacing`, pour un rush), c'est lui qui se pose. Pas
+        // dans le jeu vanilla : éteint par défaut. Le jeu Bedrock envoie le clic avec l'objet
+        // de la main, sans rien prévoir.
         let offhand = self
             .clients
             .get(addr)
+            .filter(|c| c.offhand_placing)
             .and_then(|c| c.inv.offhand.slots.first().copied())
             .unwrap_or(inventory::ItemStack::EMPTY);
         let from_off = (item.count == 0 || self.block_for(item.id).is_none())

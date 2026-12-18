@@ -61,6 +61,7 @@ impl Server {
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
                     allow_flight: c.allow_flight,
+                    offhand_placing: c.offhand_placing,
                     on_ground: c.grounded,
                     skin: c.own_skin.clone().map(crate::plugin::lua::SkinRef),
                     parts_ok: c
@@ -905,6 +906,12 @@ impl Server {
                     }
                     if let ("gamemode", LVal::Num(v)) = (key.as_str(), &value) {
                         self.set_gamemode(&addr, GameMode::from_save_id(*v as i32));
+                        continue;
+                    }
+                    if let ("offhand_placing", LVal::Bool(b)) = (key.as_str(), &value) {
+                        if let Some(c) = self.clients.get_mut(&addr) {
+                            c.offhand_placing = *b;
+                        }
                         continue;
                     }
                     if let ("allow_flight", LVal::Bool(b)) = (key.as_str(), &value) {

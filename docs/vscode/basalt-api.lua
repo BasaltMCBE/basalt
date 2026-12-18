@@ -1190,6 +1190,14 @@ function Player:setAllowFlight(permis) end
 ---@return boolean
 function Player:getAllowFlight() end
 
+--- Pose depuis la seconde main (rush) : avec un objet qui ne se pose pas en main (épée, outil,
+--- main vide), un clic droit sur un bloc pose le bloc de la seconde main. Éteinte par défaut.
+---@param permis boolean
+function Player:setOffhandPlacing(permis) end
+
+---@return boolean
+function Player:getOffhandPlacing() end
+
 --- Ajoute au skin du joueur la pièce resources/parts/<nom>.png et <nom>.geo.json.
 ---@param nom string
 function Player:addSkinPart(nom) end

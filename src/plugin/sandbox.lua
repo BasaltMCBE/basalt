@@ -907,6 +907,13 @@ function Player:setAllowFlight(allow)
   pset(self.name, "allow_flight", allow)
 end
 function Player:getAllowFlight() return pget(self.name, "allow_flight") == true end
+-- Pose depuis la seconde main (rush) : avec un objet qui ne se pose pas en main (épée, main
+-- vide…), un clic droit sur un bloc pose le bloc de la seconde main. Éteinte par défaut.
+function Player:setOffhandPlacing(allow)
+  if type(allow) ~= "boolean" then error("joueur:setOffhandPlacing(true ou false)", 2) end
+  pset(self.name, "offhand_placing", allow)
+end
+function Player:getOffhandPlacing() return pget(self.name, "offhand_placing") == true end
 function Player:isOnGround() return pget(self.name, "on_ground") == true end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
