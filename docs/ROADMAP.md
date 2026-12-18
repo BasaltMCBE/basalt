@@ -119,7 +119,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Dégâts de l'environnement : cactus, bloc de magma, buissons de baies, étouffement dans un bloc (`block-damage`)
 ## 6. Objets et inventaires
 
-- [x] Inventaire, objets au sol, `/give`, `/clear`
+- [x] Inventaire, objets au sol, `/give`, `/clear`, `/replaceitem`
+- [x] Blocs posés depuis la seconde main (épée en main, blocs dans l'autre)
 - [x] Fabrication et cuisson, vérifiées par le serveur
 - [x] Coffres des structures avec leur butin
 - [x] Seaux, cisailles, laisses, selles

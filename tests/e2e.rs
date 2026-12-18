@@ -14426,3 +14426,87 @@ server.registerEvents(T)
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
 }
+
+/// Seconde main : avec une épée en main et des blocs dans l'autre (donnés par `/replaceitem`),
+/// un clic droit sur un bloc pose un bloc de la seconde main, comme dans Java, pour un rush.
+#[test]
+fn blocks_are_placed_from_the_offhand() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-seconde-main-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "seconde",
+        r#"
+server.command("pose", "pose un bloc", function(args, joueur)
+  server.getWorld():setBlock(1, -59, 1, args[1])
+end)
+server.command("voisins", "compte la pierre autour du bloc et dans la seconde main", function(args, joueur)
+  local w, n = server.getWorld(), 0
+  for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} }) do
+    if w:getBlock(1 + d[1], -59 + d[2], 1 + d[3]).state == server.blockState("minecraft:stone") then n = n + 1 end
+  end
+  joueur:sendMessage("pierre " .. n .. " main2 " .. joueur:getOffHandInventory():getItem(0):getCount())
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ({:?})", needle, seen);
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/gamemode survival");
+    command(&mut steve, "/clear");
+    command(
+        &mut steve,
+        "/replaceitem entity @s slot.hotbar 0 diamond_sword",
+    );
+    expect_text(&mut steve, "remplacée par diamond_sword");
+    command(
+        &mut steve,
+        "/replaceitem entity @s slot.weapon.offhand 0 stone 5",
+    );
+    expect_text(&mut steve, "remplacée par stone * 5");
+    command(&mut steve, "/pose minecraft:dirt");
+    std::thread::sleep(Duration::from_millis(500));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/voisins");
+    expect_text(&mut steve, "pierre 1 main2 4");
+    // keep : une case occupée n'est pas remplacée
+    command(
+        &mut steve,
+        "/replaceitem entity @s slot.weapon.offhand 0 keep dirt 3",
+    );
+    expect_text(&mut steve, "déjà occupée");
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
