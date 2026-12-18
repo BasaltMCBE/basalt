@@ -9,6 +9,8 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.6.0] — 2026-12-18
+
 - **Ajouté** (plugins) : `joueur:setOffhandPlacing(true)` permet à un joueur de poser des blocs depuis la seconde main, pour un rush : avec une épée (ou n'importe quel objet qui ne se pose pas, ou la main vide) en main et des blocs dans la seconde main, un clic droit sur un bloc pose un bloc de la seconde main. Éteint par défaut (pas dans le jeu vanilla). Ce que fait l'objet de la main passe avant (seau, briquet, coffre ouvert…). Le jeu Bedrock ne laisse pas mettre un bloc dans la seconde main par l'inventaire : le plugin l'y met avec `joueur:getOffHandInventory():setItem(0, …)`.
 - **Ajouté** : commande `/replaceitem entity <joueur> <case> <numéro> [destroy|keep] <objet> [quantité] [variante]`, comme dans le jeu (`slot.weapon.mainhand`, `slot.weapon.offhand`, `slot.hotbar`, `slot.inventory`, `slot.armor.*`, `slot.enderchest`).
 - **Corrigé** (plugins) : quand le fil des plugins répondait en plus de 150 ms à `InventoryOpenEvent`, le coffre (ou tout bloc à écran) s'ouvrait sans attendre leur avis : un coffre protégé s'ouvrait si le serveur était chargé. La demande attend maintenant leur réponse, comme un message de chat, et l'écran ne s'ouvre que si aucun plugin ne l'a annulée. Elle est abandonnée si le joueur s'éloigne, change de monde, meurt, ouvre autre chose, si le bloc change, ou sans réponse au bout de 10 s.
