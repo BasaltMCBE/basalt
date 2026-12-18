@@ -38,6 +38,32 @@ pub struct Catalog {
     pub command_decls: Vec<(String, String, String)>,
 }
 
+impl Catalog {
+    /// Plugin chargé de ce nom, sans tenir compte des majuscules ; à défaut, le seul dont
+    /// le nom commence par ce texte (comme `/version` sur PocketMine).
+    pub fn find(&self, name: &str) -> Option<&Manifest> {
+        let wanted = name.trim().to_lowercase();
+        if wanted.is_empty() {
+            return None;
+        }
+        if let Some((m, _)) = self
+            .plugins
+            .iter()
+            .find(|(m, _)| m.name.to_lowercase() == wanted)
+        {
+            return Some(m);
+        }
+        let mut starts = self
+            .plugins
+            .iter()
+            .filter(|(m, _)| m.name.to_lowercase().starts_with(&wanted));
+        match (starts.next(), starts.next()) {
+            (Some((m, _)), None) => Some(m),
+            _ => None,
+        }
+    }
+}
+
 enum Job {
     Load(Info, Vec<(&'static str, LVal)>),
     Event(String, Vec<LVal>, Info, u64),
@@ -613,5 +639,36 @@ impl Drop for PluginHost {
     fn drop(&mut self) {
         // Le fil s'arrête de lui-même ; s'il est coincé dans un plugin, on ne l'attend pas
         let _ = self.tx.try_send((u64::MAX, Job::Quit));
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    fn catalog(names: &[&str]) -> Catalog {
+        Catalog {
+            plugins: names
+                .iter()
+                .map(|n| (Manifest::implicit(n, "main.lua"), false))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn find_par_nom_ou_debut_unique() {
+        let c = catalog(&["EasyEdit", "Area", "AreaPlus"]);
+        assert_eq!(
+            c.find("easyedit").map(|m| m.name.as_str()),
+            Some("EasyEdit")
+        );
+        assert_eq!(c.find("Easy").map(|m| m.name.as_str()), Some("EasyEdit"));
+        // Nom exact prioritaire sur un début partagé
+        assert_eq!(c.find("area").map(|m| m.name.as_str()), Some("Area"));
+        // Début commun à deux plugins : ambigu
+        assert!(c.find("Ar").is_none());
+        assert!(c.find("Inconnu").is_none());
+        assert!(c.find("").is_none());
     }
 }

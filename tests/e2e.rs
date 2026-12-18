@@ -1403,6 +1403,8 @@ fn a_chest_opens_and_keeps_what_is_put_in_it() {
     expect_text(&mut steve, "Joueurs : §f1/");
     command(&mut steve, "/version");
     expect_text(&mut steve, &format!("Basalt {}", env!("CARGO_PKG_VERSION")));
+    command(&mut steve, "/version PluginInconnu");
+    expect_text(&mut steve, "Aucun plugin nommé « PluginInconnu »");
     // Mesures de temps : rien sans les avoir allumées, puis un résumé et un fichier de rapport
     command(&mut steve, "/timings on");
     expect_text(&mut steve, "Mesures allumées");
