@@ -849,6 +849,7 @@ appelé pour tous les joueurs en mouvement.
 | `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
 | `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
 | `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur, ou vol permis) ; les pieds sur un bloc |
+| `joueur:setOffhandPlacing(true)`, `getOffhandPlacing()` | pose depuis la seconde main, pour un rush : avec un objet qui ne se pose pas en main (épée, outil, main vide), un clic droit sur un bloc pose le bloc tenu dans la seconde main (ce que fait l'objet de la main passe avant : seau, briquet, coffre…). Éteinte par défaut, comme dans le jeu. Le jeu Bedrock refuse un bloc dans la seconde main par l'inventaire : le plugin l'y met avec `joueur:getOffHandInventory():setItem(0, objet)` (ou `/replaceitem`). Le jeu ne dessine pas ce bloc d'avance : il apparaît après l'aller-retour réseau |
 | `joueur:setAllowFlight(true)`, `getAllowFlight()` | vol permis en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, et le contrôle du vol le laisse tranquille. `false` le fait redescendre |
 | `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
 

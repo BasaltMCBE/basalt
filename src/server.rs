@@ -923,6 +923,8 @@ struct Client {
     flying: bool,
     /// Vol permis par un plugin en survie ou en aventure
     allow_flight: bool,
+    /// Pose depuis la seconde main permise par un plugin (`joueur:setOffhandPlacing`)
+    offhand_placing: bool,
     /// Tick où il s'est accroupi (le bouclier se lève cinq ticks après)
     sneak_since: u64,
     /// Bouclier abaissé de force jusqu'à ce tick (frappé à la hache)

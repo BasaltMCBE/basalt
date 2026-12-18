@@ -120,7 +120,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 ## 6. Objets et inventaires
 
 - [x] Inventaire, objets au sol, `/give`, `/clear`, `/replaceitem`
-- [x] Blocs posés depuis la seconde main (épée en main, blocs dans l'autre)
+- [x] Blocs posés depuis la seconde main pour les plugins (`joueur:setOffhandPlacing`)
 - [x] Fabrication et cuisson, vérifiées par le serveur
 - [x] Coffres des structures avec leur butin
 - [x] Seaux, cisailles, laisses, selles

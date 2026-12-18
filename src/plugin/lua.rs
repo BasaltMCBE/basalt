@@ -498,6 +498,8 @@ pub struct PlayerSnap {
     pub flying: bool,
     /// Vol permis par un plugin en survie ou en aventure (`joueur:setAllowFlight`)
     pub allow_flight: bool,
+    /// Pose depuis la seconde main permise par un plugin (`joueur:setOffhandPlacing`)
+    pub offhand_placing: bool,
     pub on_ground: bool,
     /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
     pub parts_ok: bool,
@@ -1886,9 +1888,11 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             }
             None => 0,
         },
-        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
+        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile"
+        | "offhand_placing" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
+                "offhand_placing" => p.offhand_placing,
                 "immobile" => p.immobile,
                 "flying" => p.flying,
                 "allow_flight" => p.allow_flight,
@@ -1960,6 +1964,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             LVal::Bool(_) => flag,
             _ => return bad_call(c, "joueur:setAllowFlight(true ou false)"),
         },
+        "offhand_placing" => match flag {
+            LVal::Bool(_) => flag,
+            _ => return bad_call(c, "joueur:setOffhandPlacing(true ou false)"),
+        },
         "display" | "tag" | "effect" | "menu" | "world" => match arg_str(c, l, 3) {
             Some(s) => LVal::Str(s),
             None => return bad_call(c, "un texte est attendu"),
@@ -2003,6 +2011,7 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             ("xp_progress", LVal::Num(v)) => p.xp_progress = *v as f32,
             ("gamemode", LVal::Num(v)) => p.gamemode = *v as i32,
             ("op", LVal::Bool(b)) => p.op = *b,
+            ("offhand_placing", LVal::Bool(b)) => p.offhand_placing = *b,
             ("allow_flight", LVal::Bool(b)) => {
                 p.allow_flight = *b;
                 if !*b {

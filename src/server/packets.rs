@@ -1636,6 +1636,7 @@ impl Server {
                         grounded: true,
                         flying: false,
                         allow_flight: false,
+                        offhand_placing: false,
                         sneak_since: 0,
                         shield_off_until: 0,
                         shown_blocking: false,

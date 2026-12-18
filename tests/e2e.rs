@@ -14428,7 +14428,8 @@ server.registerEvents(T)
 }
 
 /// Seconde main : avec une épée en main et des blocs dans l'autre (donnés par `/replaceitem`),
-/// un clic droit sur un bloc pose un bloc de la seconde main, comme dans Java, pour un rush.
+/// un clic droit sur un bloc pose un bloc de la seconde main, pour un rush, seulement si un
+/// plugin l'a permis (`joueur:setOffhandPlacing`).
 #[test]
 fn blocks_are_placed_from_the_offhand() {
     let dir = std::env::temp_dir().join(format!("basalt-e2e-seconde-main-{}", std::process::id()));
@@ -14441,6 +14442,10 @@ fn blocks_are_placed_from_the_offhand() {
         r#"
 server.command("pose", "pose un bloc", function(args, joueur)
   server.getWorld():setBlock(1, -59, 1, args[1])
+end)
+server.command("rush", "pose depuis la seconde main", function(args, joueur)
+  joueur:setOffhandPlacing(args[1] == "oui")
+  joueur:sendMessage("rush " .. tostring(joueur:getOffhandPlacing()))
 end)
 server.command("voisins", "compte la pierre autour du bloc et dans la seconde main", function(args, joueur)
   local w, n = server.getWorld(), 0
@@ -14495,6 +14500,17 @@ end)
     expect_text(&mut steve, "remplacée par stone * 5");
     command(&mut steve, "/pose minecraft:dirt");
     std::thread::sleep(Duration::from_millis(500));
+    // Pas en vanilla : sans l'accord d'un plugin, rien n'est posé
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/voisins");
+    expect_text(&mut steve, "pierre 0 main2 5");
+    // (le jeu n'accepte que 8 commandes par 5 secondes et par joueur)
+    std::thread::sleep(Duration::from_millis(5200));
+    command(&mut steve, "/rush oui");
+    expect_text(&mut steve, "rush true");
+    std::thread::sleep(Duration::from_millis(200));
     steve.drain_games(Duration::from_millis(200));
     steve.game(30, &click, Some(0xff));
     std::thread::sleep(Duration::from_millis(300));
