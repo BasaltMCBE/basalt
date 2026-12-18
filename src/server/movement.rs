@@ -681,7 +681,7 @@ impl Server {
                 && c.stage == Stage::InGame
                 && c.dead.is_none()
                 && !c.mode.is_spectator()
-                && hits((c.pos.0, c.pos.1 - EYE, c.pos.2), 0.6, 1.8)
+                && hits((c.pos.0, c.pos.1 - EYE, c.pos.2), 0.6, c.body_height())
         }) || self.mobs_in_block(&hits)
     }
 }

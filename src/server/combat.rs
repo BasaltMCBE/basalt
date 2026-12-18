@@ -215,7 +215,8 @@ impl Server {
             }
             _ => return false,
         };
-        self.send_inventory(addr);
+        // (bouclier cassé en seconde main : la case vide doit partir aussi)
+        self.send_inventory_with(addr, broke);
         self.send_near(
             at,
             bedrock::ID_LEVEL_SOUND_EVENT,
@@ -463,12 +464,14 @@ impl Server {
         };
         // Le joueur rougit, chez lui et chez ceux qui le voient
         self.actor_event_around(addr, id, bedrock::EVENT_HURT);
+        // (le totem ne sauve ni du vide ni d'une commande) : il est essayé AVANT d'envoyer la vie
+        // au joueur. Une vie à 0 reçue, même un instant, fait passer le jeu en écran de
+        // réapparition, et le demi-cœur rendu ensuite par le totem ne l'en sort plus.
+        if dead && !unstoppable && self.totem_saves(addr) {
+            return;
+        }
         self.sync_attributes(addr);
         if dead {
-            // (le totem ne sauve ni du vide ni d'une commande)
-            if !unstoppable && self.totem_saves(addr) {
-                return;
-            }
             self.die(addr, cause);
         }
     }
@@ -1071,6 +1074,10 @@ impl Server {
             .unwrap_or(false);
         if hit && critical {
             self.critical_stars(victim_id);
+        }
+        // Le coup use l'arme, sur un joueur comme sur une créature
+        if hit {
+            self.wear_held(addr, crate::item::Usage::Strike);
         }
         // Armure à épines : l'agresseur se blesse
         if hit {

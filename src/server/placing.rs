@@ -42,6 +42,20 @@ impl Server {
         if near && item.count > 0 && !item_off && self.fill_bottle(addr, item.id, (x, y, z), face) {
             return;
         }
+        // Rien de posable en main, mais un bloc dans la seconde main : si un plugin l'a permis
+        // à ce joueur (`joueur:setOffhandPlacing`, pour un rush), c'est lui qui se pose. Pas
+        // dans le jeu vanilla : éteint par défaut. Le jeu Bedrock envoie le clic avec l'objet
+        // de la main, sans rien prévoir.
+        let offhand = self
+            .clients
+            .get(addr)
+            .filter(|c| c.offhand_placing)
+            .and_then(|c| c.inv.offhand.slots.first().copied())
+            .unwrap_or(inventory::ItemStack::EMPTY);
+        let from_off = (item.count == 0 || self.block_for(item.id).is_none())
+            && offhand.count > 0
+            && self.block_for(offhand.id).is_some();
+        let item = if from_off { offhand } else { item };
         let block = match self.block_for(item.id) {
             Some(b) if item.count > 0 => b,
             _ => {
@@ -277,7 +291,7 @@ impl Server {
         let refused = refused || (!self.npc_passable(block) && self.body_in((x, y, z)));
         // Bloc ou objet désactivé par l'administration
         let off = !self.disabled.is_empty()
-            && (self.held_disabled(addr)
+            && ((!from_off && self.held_disabled(addr))
                 || self
                     .data
                     .as_ref()
@@ -315,8 +329,17 @@ impl Server {
         // le retire pas non plus de son côté, et les deux inventaires resteraient d'accord)
         if let Some(c) = self.clients.get_mut(addr) {
             if c.mode != GameMode::Creative {
-                c.inv.consume_held();
+                if from_off {
+                    c.inv.consume_offhand();
+                    c.inv_touched = true;
+                } else {
+                    c.inv.consume_held();
+                }
             }
+        }
+        // (seconde main : le jeu n'a rien retiré de son côté, il reçoit la nouvelle pile)
+        if from_off {
+            self.send_inventory_with(addr, true);
         }
         // Dernier bloc de la pile posé : les autres joueurs voient la main vide
         self.show_held(addr);

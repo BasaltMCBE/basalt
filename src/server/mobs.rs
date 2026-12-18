@@ -2530,6 +2530,9 @@ pub(super) struct Mob {
     custom_scale: f32,
     /// Boîte de collision donnée par la fiche : (largeur, hauteur) en blocs
     custom_box: Option<(f32, f32)>,
+    /// Boîte changée en cours de route par un plugin (`creature:setHitbox`), prioritaire sur
+    /// celle de la fiche ; pas enregistrée avec la créature
+    set_box: Option<(f32, f32)>,
     /// Nom sous lequel elle est annoncée au jeu quand son apparence vient du pack de ressources
     ident: Option<String>,
     /// Monstre apparu de lui-même la nuit : il disparaît quand plus aucun joueur n'est près
@@ -2671,7 +2674,7 @@ pub(super) struct Mob {
     hidden: bool,
     /// Équipement posé par un plugin (`creature:setEquipment`) : main, casque, plastron,
     /// jambières, bottes (nom d'objet, vide : rien). Sans lui, ce que l'espèce tient d'habitude.
-    equipment: Option<Box<[String; 5]>>,
+    equipment: Option<Box<[String; 6]>>,
     /// Distance (en blocs) jusqu'à laquelle les joueurs la voient, réglée par un plugin
     /// (`creature:setViewDistance`) ; 0 : la distance ordinaire (`VIEW`). Plus loin que les
     /// chunks gardés autour des joueurs, elle reste en mémoire tant que quelqu'un la voit.
@@ -2735,6 +2738,8 @@ pub(super) struct Mob {
     door: u16,
     /// Pas de nouveau calcul de chemin avant ce tick
     path_wait: u64,
+    /// Destination d'un plugin à rejoindre par un chemin calculé (`creature:pathTo`)
+    path_dest: Option<(f32, f32, f32)>,
     /// Ticks passés à viser le même point du chemin (au-delà de trois secondes : bloqué)
     path_ticks: u32,
     /// État des créatures arrivées plus tard (gardien, shulker, vex, boss…) : voir `kin.rs`
@@ -2974,7 +2979,8 @@ impl Mob {
         let (w, h) = (w * self.slime_size(), h * self.slime_size());
         // (boîte de la fiche si le plugin en a donné une ; sinon celle de l'espèce, à sa taille)
         let (w, h) = self
-            .custom_box
+            .set_box
+            .or(self.custom_box)
             .unwrap_or((w * self.custom_scale, h * self.custom_scale));
         if self.baby() {
             (w / 2.0, h / 2.0)
@@ -3072,7 +3078,7 @@ impl Mob {
     }
     fn hitbox(&self) -> (f32, f32) {
         let adult = self.species.scale(false);
-        match self.custom_box {
+        match self.set_box.or(self.custom_box) {
             // Boîte voulue par un plugin : annoncée divisée par la taille d'affichage, pour
             // que le jeu, qui la multiplie, retombe sur les dimensions demandées
             Some((w, h)) => (
@@ -5214,6 +5220,7 @@ impl Server {
             custom_speed: 0.0,
             custom_scale: 1.0,
             custom_box: None,
+            set_box: None,
             ident: None,
             custom_hostile: None,
             custom_ranged: trident.then(|| ("minecraft:thrown_trident".to_string(), 8.0, 40, 10.0)),
@@ -5316,6 +5323,7 @@ impl Server {
             path: Vec::new(),
             door: 0,
             path_wait: 0,
+            path_dest: None,
             path_ticks: 0,
             ext: Ext::default(),
         };
@@ -5676,6 +5684,19 @@ impl Server {
                                 bedrock::ID_MOB_ARMOR_EQUIPMENT,
                                 bedrock::player_armor(m.id, [p(1), p(2), p(3), p(4)]),
                             ));
+                            let off = id(&eq[5]);
+                            if off != 0 {
+                                out.push((
+                                    *addr,
+                                    bedrock::ID_MOB_EQUIPMENT,
+                                    bedrock::mob_equipment_in(
+                                        m.id,
+                                        (off, 1, 0),
+                                        0,
+                                        bedrock::WINDOW_OFFHAND,
+                                    ),
+                                ));
+                            }
                         } else if let Some(held) = (if m.trident {
                             Some("minecraft:trident")
                         } else {
@@ -6783,6 +6804,22 @@ impl Server {
         if m.species == Species::Llama {
             m.caravan = None;
         }
+        // Chemin demandé par un plugin (`creature:pathTo`) : le point suivant du chemin, un
+        // nouveau calcul s'il bute trois secondes, et l'arrêt à l'arrivée
+        if let Some(dest) = m.path_dest {
+            let d2 = (dest.0 - m.pos.0).powi(2) + (dest.2 - m.pos.2).powi(2);
+            if m.attack.is_some() {
+                m.path_dest = None;
+                m.path.clear();
+            } else if d2 < 0.8 * 0.8 && (dest.1 - m.pos.1).abs() < 2.5 {
+                m.path_dest = None;
+                m.path.clear();
+                m.target = None;
+                m.walk_speed = None;
+            } else {
+                self.villager_go(m, (dest.0, Some(dest.1), dest.2));
+            }
+        }
         let (stroll, panic, tempt, follow) = m.species.multipliers();
         let attr = m.movement();
         let mut speed = ground_speed(
@@ -7351,8 +7388,9 @@ impl Server {
 
     /// Chemin à pied (recherche A*) de `from` jusqu'à un bloc de `dest` : pas de côté d'un
     /// bloc, marches d'un bloc à monter, jusqu'à trois à descendre, portes en bois franchies.
-    /// Points de passage au centre des cases, du premier au dernier. None : pas de chemin
-    /// dans les limites (40 blocs, 1 500 cases explorées) ou destination inaccessible.
+    /// Points de passage au centre des cases, du premier au dernier. Destination hors d'atteinte
+    /// dans les limites (40 blocs, 1 500 cases explorées) : le chemin vers la case la plus proche
+    /// d'elle. None : aucune case plus proche que le départ.
     fn villager_path(
         &self,
         from: (f32, f32, f32),
@@ -7395,31 +7433,47 @@ impl Server {
         let mut came: HashMap<(i32, i32, i32), (i32, i32, i32)> = HashMap::new();
         open.push(Reverse((guess(sx, sy, sz), 0, start)));
         cost.insert(start, 0);
+        // Chemin jusqu'à une case (de la case après le départ jusqu'à elle)
+        let trace = |came: &HashMap<(i32, i32, i32), (i32, i32, i32)>, at: (i32, i32, i32)| {
+            let mut cells = vec![at];
+            let mut cur = at;
+            while let Some(prev) = came.get(&cur) {
+                cells.push(*prev);
+                cur = *prev;
+            }
+            cells.reverse();
+            // (la case de départ n'est pas un point à viser)
+            cells
+                .into_iter()
+                .skip(1)
+                .map(|c| (c.0 as f32 + 0.5, c.2 as f32 + 0.5))
+                .collect::<Vec<_>>()
+        };
+        // Comme dans le jeu, une destination hors d'atteinte (trop loin, dans un mur, fermée)
+        // donne le chemin vers la case explorée la plus proche d'elle, s'il en rapproche : la
+        // créature avance au mieux, et un nouveau calcul repart de là.
+        let mut best = (guess(sx, sy, sz), start);
+        let partial = |came: &HashMap<(i32, i32, i32), (i32, i32, i32)>,
+                       best: (i32, (i32, i32, i32))| {
+            (best.1 != start)
+                .then(|| trace(came, best.1))
+                .filter(|p| !p.is_empty())
+        };
         let mut explored = 0;
         while let Some(Reverse((_, g, at))) = open.pop() {
             if cost.get(&at).map(|c| g > *c).unwrap_or(false) {
                 continue;
             }
             if arrived(at.0, at.1, at.2) {
-                let mut cells = vec![at];
-                let mut cur = at;
-                while let Some(prev) = came.get(&cur) {
-                    cells.push(*prev);
-                    cur = *prev;
-                }
-                cells.reverse();
-                // (la case de départ n'est pas un point à viser)
-                return Some(
-                    cells
-                        .into_iter()
-                        .skip(1)
-                        .map(|c| (c.0 as f32 + 0.5, c.2 as f32 + 0.5))
-                        .collect(),
-                );
+                return Some(trace(&came, at));
+            }
+            let h = guess(at.0, at.1, at.2);
+            if h < best.0 {
+                best = (h, at);
             }
             explored += 1;
             if explored > 1500 {
-                return None;
+                return partial(&came, best);
             }
             let (x, y, z) = at;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -7450,7 +7504,7 @@ impl Server {
                 }
             }
         }
-        None
+        partial(&came, best)
     }
 
     /// Lit libre à moins de trois blocs de `home` : où s'y coucher (au milieu de l'oreiller,
@@ -8977,7 +9031,8 @@ impl Server {
             let feet = (c.pos.0, c.pos.1 - EYE, c.pos.2);
             grid.entry(cell(feet))
                 .or_default()
-                .push((c.id, feet, 0.6 * c.scale, 1.8 * c.scale));
+                // (couché par un plugin, setSwimPose : la zone d'un nageur, comme celle vue par le jeu)
+                .push((c.id, feet, 0.6 * c.scale, c.body_height() * c.scale));
         }
         grid
     }
@@ -10390,6 +10445,7 @@ impl Server {
             ("name".into(), Json::Str(m.label.clone())),
             ("static".into(), Json::Bool(m.fixed)),
             ("invisible".into(), Json::Bool(m.hidden)),
+            ("variant".into(), Json::Num(m.variant as f64)),
             ("viewDistance".into(), n(m.view)),
             ("interact".into(), Json::Str(m.interact.clone())),
             ("baby".into(), Json::Bool(m.baby())),
@@ -10600,8 +10656,37 @@ impl Server {
                 if let (&[x, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
                     m.leader = None;
                     m.attack = None;
+                    m.path_dest = None;
+                    m.path.clear();
                     m.target = Some((x, z));
                     m.walk_speed = rest.first().map(|s| s.clamp(0.1, 3.0));
+                }
+            }
+            // creature:pathTo : un chemin calculé (marches, détours, portes) jusqu'au point
+            "path" => {
+                let v: Vec<f32> = value
+                    .split('\t')
+                    .filter_map(|n| n.parse::<f32>().ok())
+                    .filter(|n| n.is_finite())
+                    .collect();
+                if let (&[x, y, z, ref rest @ ..], Some(m)) = (&v[..], self.mobs.get_mut(&id)) {
+                    m.leader = None;
+                    m.attack = None;
+                    m.walk_speed = Some(rest.first().map(|s| s.clamp(0.1, 3.0)).unwrap_or(1.0));
+                    // (le même but, redemandé chaque seconde : le chemin en cours est gardé)
+                    let same = m
+                        .path_dest
+                        .map(|d| {
+                            (d.0 - x).powi(2) + (d.1 - y).powi(2) + (d.2 - z).powi(2) < 1.5 * 1.5
+                        })
+                        .unwrap_or(false);
+                    if !same {
+                        m.path_dest = Some((x, y, z));
+                        m.path.clear();
+                        m.target = None;
+                        m.path_ticks = 0;
+                        m.path_wait = 0;
+                    }
                 }
             }
             "attack" => {
@@ -10625,6 +10710,8 @@ impl Server {
             "calm" => {
                 if let Some(m) = self.mobs.get_mut(&id) {
                     m.walk_speed = None;
+                    m.path_dest = None;
+                    m.path.clear();
                     m.attack = None;
                     m.angry = None;
                     m.target = None;
@@ -10818,6 +10905,25 @@ impl Server {
                 self.mob_changed(id);
                 self.mobs_dirty = true;
             }
+            // Boîte de coups et de collision (« largeur,hauteur » en blocs ; vide : celle de la
+            // fiche ou de l'espèce), envoyée tout de suite à ceux qui la voient
+            "box" => {
+                let mut it = value.split(',').map(|v| v.trim().parse::<f32>());
+                let b = match (it.next(), it.next()) {
+                    (Some(Ok(w)), Some(Ok(h))) if w.is_finite() && h.is_finite() => {
+                        Some((w.clamp(0.05, 16.0), h.clamp(0.05, 16.0)))
+                    }
+                    _ => None,
+                };
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.set_box == b {
+                        return Ok(());
+                    }
+                    m.set_box = b;
+                }
+                self.mob_changed(id);
+                return Ok(());
+            }
             // Regard du cavalier d'une créature immobile, en degrés de chaque côté
             "rider-look" => {
                 let d = value.parse::<f32>().unwrap_or(0.0);
@@ -10877,6 +10983,7 @@ impl Server {
                     "chest" => 2,
                     "legs" => 3,
                     "feet" => 4,
+                    "offhand" => 5,
                     _ => {
                         return Err(format!(
                             "case d'équipement inconnue : {}",
@@ -10919,6 +11026,17 @@ impl Server {
                         bedrock::ID_MOB_EQUIPMENT,
                         &bedrock::mob_equipment(id, (ids[0], n(ids[0]), 0), 0),
                     );
+                } else if k == 5 {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_MOB_EQUIPMENT,
+                        &bedrock::mob_equipment_in(
+                            id,
+                            (ids[5], n(ids[5]), 0),
+                            0,
+                            bedrock::WINDOW_OFFHAND,
+                        ),
+                    );
                 } else {
                     let p = |k: usize| (ids[k], n(ids[k]), 0u16);
                     self.send_to_viewers(
@@ -10939,6 +11057,39 @@ impl Server {
                     m.hidden = hidden;
                 }
                 self.mob_changed(id);
+                self.mobs_dirty = true;
+            }
+            // Effet d'un coup reçu (elle rougit), sans dégâts : ActorEvent « hurt » à ceux qui la voient
+            "hurt" => {
+                if !self.mobs.contains_key(&id) {
+                    return Err("cette créature n'existe plus".to_string());
+                }
+                if !self.refused_extras.contains(&bedrock::ID_ACTOR_EVENT) {
+                    self.send_to_viewers(
+                        id,
+                        bedrock::ID_ACTOR_EVENT,
+                        &bedrock::actor_event(id, bedrock::EVENT_HURT, 0),
+                    );
+                }
+            }
+            // Variante (donnée d'entité 2, lue par le pack en `query.variant`) : un modèle de
+            // créature propre peut s'en servir pour choisir sa texture, sa forme ou ses accessoires
+            "variant" => {
+                let variant: i32 = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| "variant attend un nombre entier".to_string())?;
+                if let Some(m) = self.mobs.get_mut(&id) {
+                    if m.variant == variant {
+                        return Ok(());
+                    }
+                    m.variant = variant;
+                }
+                self.send_to_viewers(
+                    id,
+                    bedrock::ID_SET_ACTOR_DATA,
+                    &bedrock::set_actor_data(id, &[(2, bedrock::Meta::Int(variant))]),
+                );
                 self.mobs_dirty = true;
             }
             // Texte du bouton d'interaction (vide : plus de bouton)

@@ -712,6 +712,18 @@ impl Client {
         (self.joined && self.stage == Stage::InGame)
             || (self.stage == Stage::Spawning && self.chunks_sent && !self.spawn_pending)
     }
+
+    /// Hauteur du corps, sans la taille : 0,6 couché par un plugin (`joueur:setSwimPose`), comme
+    /// la zone de coups envoyée au jeu, sinon 1,8. Les projectiles, les poussées et la pose
+    /// d'un bloc s'en servent : sans elle, une flèche touchait le vide au-dessus d'un joueur
+    /// couché.
+    fn body_height(&self) -> f32 {
+        if self.swim_pose {
+            0.6
+        } else {
+            1.8
+        }
+    }
 }
 
 struct Client {
@@ -799,6 +811,9 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Couché comme à la nage, même hors de l'eau, à la demande d'un plugin
+    /// (`joueur:setSwimPose`) : indicateur « nage » envoyé à lui et à ceux qui le voient
+    swim_pose: bool,
     /// Ping mesuré (`latency.rs`) : sonde en attente (numéro, heure d'envoi), numéro de la
     /// suivante, tick où l'envoyer, et ping lissé en millisecondes (None : pas encore mesuré)
     ping_probe: Option<(i64, Instant)>,
@@ -890,6 +905,9 @@ struct Client {
     vel: (f32, f32, f32),
     /// Le jeu de ce joueur a reçu sa vitesse du serveur : il l'attend désormais à chaque changement d'allure
     speed_managed: bool,
+    /// Tick de la dernière course refusée (en arrière ou de côté), pour ne pas la lui
+    /// redire à chaque mouvement
+    sprint_denied_at: u64,
     /// Tick du dernier message « objet désactivé » qu'il a reçu
     told_off_at: u64,
     /// Heure du monde de son dernier repos (nuit dormie, mort ou arrivée) : au bout de trois
@@ -905,6 +923,8 @@ struct Client {
     flying: bool,
     /// Vol permis par un plugin en survie ou en aventure
     allow_flight: bool,
+    /// Pose depuis la seconde main permise par un plugin (`joueur:setOffhandPlacing`)
+    offhand_placing: bool,
     /// Tick où il s'est accroupi (le bouclier se lève cinq ticks après)
     sneak_since: u64,
     /// Bouclier abaissé de force jusqu'à ce tick (frappé à la hache)
@@ -1044,6 +1064,8 @@ pub struct Server {
     plugins: PluginHost,
     /// Messages de chat qui attendent la réponse en retard des plugins : id → (pseudo, message, depuis)
     late_chats: HashMap<u64, (String, String, Instant)>,
+    /// Ouvertures de blocs (coffres…) qui attendent la réponse en retard des plugins : id → demande
+    late_opens: HashMap<u64, inventories::LateOpen>,
     /// Photo des blocs à données de chaque monde, telle que les plugins la lisent
     tile_mirrors: HashMap<String, crate::lua::TileChunks>,
     /// Mises à jour de blocs demandées par les plugins : tick → (monde, position)
@@ -1169,6 +1191,9 @@ pub struct Server {
     plugin_updates: crate::plugin::updates::Updates,
     /// Vérification de ces mises à jour à faire (au démarrage, après un reload)
     updates_next: Option<Instant>,
+    /// Erreurs internes rattrapées dans le tick des mondes (instants), pour s'arrêter si
+    /// elles se répètent au lieu de tourner en boucle sur un monde abîmé
+    tick_faults: std::collections::VecDeque<Instant>,
     /// (vérification avancée par un reload : celle de Basalt n'a pas à être refaite)
     updates_reload: bool,
     /// Couleurs des blocs tirées des textures, pour la carte (voir `map_colours`)
@@ -1804,6 +1829,7 @@ impl Server {
             do_weather: true,
             plugins,
             late_chats: HashMap::new(),
+            late_opens: HashMap::new(),
             tile_mirrors: HashMap::new(),
             block_updates: std::collections::BTreeMap::new(),
             crafting_vanilla: HashMap::new(),
@@ -1930,6 +1956,7 @@ impl Server {
             api_cache: HashMap::new(),
             plugin_updates: crate::plugin::updates::Updates::default(),
             updates_next: Some(Instant::now() + Duration::from_secs(5)),
+            tick_faults: std::collections::VecDeque::new(),
             updates_reload: false,
             map_colours: Default::default(),
             map_colours_started: false,
@@ -2310,7 +2337,7 @@ impl Server {
                 let info = self.info();
                 self.plugins.set_info(&info, self.tick);
                 self.collect_chunks();
-                self.each_world(|s| s.world_tick());
+                self.each_world(|s| s.guarded_world_tick());
                 {
                     let _t = timings::scope("Tick — API de gestion");
                     self.api_tick();

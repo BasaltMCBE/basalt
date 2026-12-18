@@ -61,6 +61,7 @@ impl Server {
                     flying: c.mode.is_spectator()
                         || (c.flying && (c.mode.may_fly() || c.allow_flight)),
                     allow_flight: c.allow_flight,
+                    offhand_placing: c.offhand_placing,
                     on_ground: c.grounded,
                     skin: c.own_skin.clone().map(crate::plugin::lua::SkinRef),
                     parts_ok: c
@@ -907,6 +908,12 @@ impl Server {
                         self.set_gamemode(&addr, GameMode::from_save_id(*v as i32));
                         continue;
                     }
+                    if let ("offhand_placing", LVal::Bool(b)) = (key.as_str(), &value) {
+                        if let Some(c) = self.clients.get_mut(&addr) {
+                            c.offhand_placing = *b;
+                        }
+                        continue;
+                    }
                     if let ("allow_flight", LVal::Bool(b)) = (key.as_str(), &value) {
                         self.set_allow_flight(&addr, *b);
                         continue;
@@ -1258,13 +1265,22 @@ impl Server {
 
     /// Événements finis en retard par les plugins (chaque tick) : un message de chat part
     /// seulement maintenant, avec la mise en forme ou l'annulation qu'ils ont choisie. Au bout
-    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel.
+    /// de 10 s sans réponse (fil des plugins bloqué), le message part tel quel. Un coffre (ou
+    /// tout autre bloc à écran) ne s'ouvre que si les plugins n'ont pas annulé l'ouverture ;
+    /// sans réponse au bout de 10 s, la demande est abandonnée.
     pub(super) fn finish_late_events(&mut self) {
         for (id, out) in self.plugins.take_later() {
             if let Some((name, message, _)) = self.late_chats.remove(&id) {
                 self.finish_chat(&name, &message, out);
+            } else if let Some(open) = self.late_opens.remove(&id) {
+                if !cancelled(&out) {
+                    let realm = open.realm.clone();
+                    self.with_world(&realm, |s| s.resume_open(open));
+                }
             }
         }
+        self.late_opens
+            .retain(|_, o| o.since.elapsed() <= Duration::from_secs(10));
         let stale: Vec<u64> = self
             .late_chats
             .iter()

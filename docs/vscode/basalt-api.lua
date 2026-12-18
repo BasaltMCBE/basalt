@@ -1144,6 +1144,14 @@ function Creature:playAnimation(animation, options) end
 --- plus que par `teleport`. `false` lui rend sa vie.
 ---@param immobile boolean
 function Creature:setStatic(immobile) end
+--- Variante de la créature (query.variant dans le pack) : texture, forme ou accessoires d'un modèle propre.
+---@param n integer
+function Creature:setVariant(n) end
+--- Effet d'un coup reçu (la créature rougit) chez ceux qui la voient, sans dégâts : pour des
+--- coups réglés par le plugin (setHealth ne montre rien).
+function Creature:hurt() end
+---@return integer
+function Creature:getVariant() end
 
 --- Vrai si la créature est immobile (`setStatic`).
 ---@return boolean
@@ -1181,6 +1189,14 @@ function Player:setAllowFlight(permis) end
 
 ---@return boolean
 function Player:getAllowFlight() end
+
+--- Pose depuis la seconde main (rush) : avec un objet qui ne se pose pas en main (épée, outil,
+--- main vide), un clic droit sur un bloc pose le bloc de la seconde main. Éteinte par défaut.
+---@param permis boolean
+function Player:setOffhandPlacing(permis) end
+
+---@return boolean
+function Player:getOffhandPlacing() end
 
 --- Ajoute au skin du joueur la pièce resources/parts/<nom>.png et <nom>.geo.json.
 ---@param nom string
@@ -1759,6 +1775,11 @@ function Player:setImmobile(oui) end
 --- Immobilisé par `setImmobile(true)`.
 ---@return boolean
 function Player:isImmobile() end
+--- Couché comme à la nage, même hors de l'eau, vu par lui et par les autres (joueur à terre,
+--- rampe), avec la zone de coups d'un nageur (0,6 de haut). `setSwimPose(false)` le relève.
+--- Ne survit pas à une déconnexion.
+---@param oui boolean
+function Player:setSwimPose(oui) end
 --- Envoie le joueur sur un autre serveur (ses données sont enregistrées avant).
 ---@param adresse string
 ---@param port? integer 19132 par défaut

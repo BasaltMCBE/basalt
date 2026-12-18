@@ -386,6 +386,24 @@ impl PlayerWindows {
         self.main.consume_in_hand(HeldSlot(self.selected))
     }
 
+    /// Retire un objet de la pile de la seconde main (bloc posé de cette main). Faux si elle
+    /// est vide.
+    pub fn consume_offhand(&mut self) -> bool {
+        let stack = self.offhand.get_item(0).unwrap_or(ItemStack::EMPTY);
+        if stack.count == 0 {
+            return false;
+        }
+        let left = if stack.count == 1 {
+            ItemStack::EMPTY
+        } else {
+            ItemStack {
+                count: stack.count - 1,
+                ..stack
+            }
+        };
+        self.offhand.set_item(0, left)
+    }
+
     /// Remet à sa case un objet dont le lâcher a été annulé (par un plugin) : dans la case
     /// d'où il a été jeté, ajouté à ce qui y reste ; jeté depuis la souris, dans la case d'où
     /// la souris l'avait pris. Ce qui n'y tient pas (case prise entre-temps par un autre objet,

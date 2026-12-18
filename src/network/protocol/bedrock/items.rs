@@ -108,7 +108,11 @@ pub fn read_selected_slot(body: &[u8]) -> Option<u8> {
     read_varu64(body, &mut pos)?;
     skip_item(body, &mut pos)?;
     let slot = *body.get(pos.checked_add(1)?)?;
-    if slot < 9 {
+    // (fenêtre : 0 = l'inventaire. Le jeu envoie aussi ce paquet pour la seconde main, 119,
+    // avec son propre numéro de case : le prendre pour la barre changeait l'objet « en main »
+    // côté serveur, et l'usure tombait sur la mauvaise case)
+    let window = *body.get(pos.checked_add(2)?)?;
+    if window == 0 && slot < 9 {
         Some(slot)
     } else {
         None
@@ -128,6 +132,10 @@ mod item_tests {
         ];
         assert_eq!(read_selected_slot(&equip), Some(0));
         assert_eq!(read_selected_slot(&[1, 2]), None);
+        // Le même, pour la seconde main (fenêtre 119) : ce n'est pas un choix de case
+        let mut off = equip;
+        off[off.len() - 1] = 119;
+        assert_eq!(read_selected_slot(&off), None);
     }
 
     #[test]

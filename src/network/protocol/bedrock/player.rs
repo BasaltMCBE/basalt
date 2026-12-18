@@ -38,6 +38,17 @@ pub fn read_input(body: &[u8]) -> Option<Input> {
     })
 }
 
+/// Vecteur de déplacement voulu par le joueur dans PlayerAuthInput : (de côté, vers l'avant).
+/// L'avant est positif (touche « avancer » : 1), reculer le rend négatif.
+pub fn move_vector(body: &[u8]) -> Option<(f32, f32)> {
+    let f = |at: usize| -> Option<f32> {
+        body.get(at..at + 4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .filter(|v| v.is_finite())
+    };
+    Some((f(20)?, f(24)?))
+}
+
 /// Déplace un joueur chez un client. `teleport` : repositionnement imposé par le serveur.
 pub fn move_player(
     id: i64,
@@ -319,12 +330,17 @@ pub fn mob_equipment_full(id: i64, held: super::Slot, slot: u8, window: u8) -> V
 
 /// Objet qu'un autre joueur tient en main, montré à un client.
 pub fn mob_equipment(id: i64, held: (i16, u8, u32), slot: u8) -> Vec<u8> {
+    mob_equipment_in(id, held, slot, 0)
+}
+
+/// Même chose dans une fenêtre donnée : 0 la main, `WINDOW_OFFHAND` la seconde main.
+pub fn mob_equipment_in(id: i64, held: (i16, u8, u32), slot: u8, window: u8) -> Vec<u8> {
     let mut w = W::default();
     w.varu64(id as u64);
     super::item_stack(&mut w, held.0, held.1, 0, held.2);
     w.u8(slot); // case de l'inventaire
     w.u8(slot); // case de la barre
-    w.u8(0); // inventaire principal
+    w.u8(window);
     w.0
 }
 

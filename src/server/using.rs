@@ -21,7 +21,15 @@ impl Server {
         } else {
             0
         };
+        // (une posture de nage voulue par un plugin passe avec les indicateurs de geste : elle
+        // part ainsi vers ceux qui le voient à chaque mise à jour, comme le vol plané)
+        let swim = if c.swim_pose {
+            bedrock::FLAG_SWIMMING
+        } else {
+            0
+        };
         gliding
+            | swim
             | if c.using_until > 0 || c.eating.is_some() || c.drawing.is_some() {
                 FLAG_USING
             } else {
@@ -198,6 +206,32 @@ impl Server {
     /// Envoie les indicateurs du joueur à lui-même et à ceux qui le voient.
     pub(super) fn show_using(&mut self, addr: &SocketAddr) {
         self.send_using(addr, true);
+    }
+
+    /// Zone de coups d'un joueur couché ou relevé par un plugin (setSwimPose) : 0,6 de haut
+    /// couché, comme un nageur, 1,8 debout ; envoyée à lui et à ceux qui le voient.
+    pub(super) fn send_swim_box(&mut self, addr: &SocketAddr) {
+        let Some(c) = self.clients.get(addr) else {
+            return;
+        };
+        let id = c.id;
+        let height = if c.swim_pose { 0.6 } else { 1.8 };
+        let packet = bedrock::set_actor_data(
+            id,
+            &[
+                (53u32, bedrock::Meta::Float(0.6 * c.scale)),
+                (54, bedrock::Meta::Float(height * c.scale)),
+            ],
+        );
+        let viewers: Vec<SocketAddr> = self
+            .clients
+            .iter()
+            .filter(|(a, o)| *a == addr || o.visible.contains(&id))
+            .map(|(a, _)| *a)
+            .collect();
+        for v in viewers {
+            self.send(&v, bedrock::ID_SET_ACTOR_DATA, &packet);
+        }
     }
 
     /// Envoie les indicateurs du joueur à ceux qui le voient, et à lui-même si `own_too`.

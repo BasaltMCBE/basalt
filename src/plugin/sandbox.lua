@@ -886,6 +886,12 @@ function Player:isVanished() return pget(self.name, "vanished") == true end
 -- icône ni effet visible. joueur:setImmobile(false) le libère.
 function Player:setImmobile(on) pdo(self.name, "immobile", on and "true" or "false") end
 function Player:isImmobile() return pget(self.name, "immobile") == true end
+-- Couché comme à la nage, même hors de l'eau (joueur à terre, rampe) : joueur:setSwimPose(true),
+-- vu par lui et par les autres. setSwimPose(false) le relève. Ne survit pas à une déconnexion.
+function Player:setSwimPose(on)
+  if type(on) ~= "boolean" then error("joueur:setSwimPose(true ou false)", 2) end
+  pdo(self.name, "swimpose", on and "true" or "false")
+end
 -- Adresse IP de sa connexion
 function Player:getAddress() return pget(self.name, "address") or "" end
 Player.getIp = Player.getAddress
@@ -901,6 +907,13 @@ function Player:setAllowFlight(allow)
   pset(self.name, "allow_flight", allow)
 end
 function Player:getAllowFlight() return pget(self.name, "allow_flight") == true end
+-- Pose depuis la seconde main (rush) : avec un objet qui ne se pose pas en main (épée, main
+-- vide…), un clic droit sur un bloc pose le bloc de la seconde main. Éteinte par défaut.
+function Player:setOffhandPlacing(allow)
+  if type(allow) ~= "boolean" then error("joueur:setOffhandPlacing(true ou false)", 2) end
+  pset(self.name, "offhand_placing", allow)
+end
+function Player:getOffhandPlacing() return pget(self.name, "offhand_placing") == true end
 function Player:isOnGround() return pget(self.name, "on_ground") == true end
 -- Regard et objet tenu
 function Player:getYaw() return pget(self.name, "yaw") or 0 end
@@ -2466,12 +2479,20 @@ function Creature:setRiderLook(degres)
   degres = tonumber(degres) or 90
   modify("mob-act", string.format("%d", self.id), "rider-look", tostring(math.max(1, math.min(180, degres))))
 end
+-- Boîte de coups et de collision d'une créature, en blocs : creature:setHitbox(0.6, 0.6) (créature
+-- couchée, accroupie…) ; creature:setHitbox() rend celle de sa fiche ou de son espèce. Pas
+-- enregistrée avec la créature.
+function Creature:setHitbox(largeur, hauteur)
+  local w, h = tonumber(largeur), tonumber(hauteur)
+  local v = (w and h) and string.format("%g,%g", w, h) or ""
+  modify("mob-act", string.format("%d", self.id), "box", v)
+end
 -- Équipement visible d'une créature : creature:setEquipment("hand", "minecraft:iron_sword") ;
--- cases "hand", "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
+-- cases "hand", "offhand" (seconde main), "head", "chest", "legs", "feet" ; un objet (server.item) ou un nom ; nil = rien.
 -- Une fois posé, il remplace ce que l'espèce tient d'habitude. Il se voit seulement (ni dégâts
 -- ni protection en plus) : les chiffres restent ceux de la créature.
 function Creature:setEquipment(slot, item)
-  if not ({ hand = true, head = true, chest = true, legs = true, feet = true })[slot] then error('creature:setEquipment("hand"|"head"|"chest"|"legs"|"feet", objet)', 2) end
+  if not ({ hand = true, offhand = true, head = true, chest = true, legs = true, feet = true })[slot] then error('creature:setEquipment("hand"|"offhand"|"head"|"chest"|"legs"|"feet", objet)', 2) end
   local name = ""
   if type(item) == "table" and item.name then
     name = (item.count or 1) > 0 and item.name ~= "minecraft:air" and item.name or ""
@@ -2488,6 +2509,22 @@ function Creature:setInvisible(hidden)
   modify("mob-act", string.format("%d", self.id), "invisible", hidden == false and "0" or "1")
 end
 function Creature:isInvisible() return self.invisible == true end
+-- Variante : creature:setVariant(n) (entier). Le jeu la lit en query.variant : un modèle de pack
+-- (ownModel) peut y prendre sa texture, sa forme, ses accessoires. Enregistrée avec la créature.
+function Creature:setVariant(n)
+  local v = tonumber(n)
+  if not v or v ~= v or v ~= math.floor(v) or v < -2147483648 or v > 2147483647 then
+    error("creature:setVariant(n) : un nombre entier", 2)
+  end
+  self.variant = v
+  modify("mob-act", string.format("%d", self.id), "variant", string.format("%d", v))
+end
+function Creature:getVariant() return tonumber(self.variant) or 0 end
+-- Effet d'un coup reçu (la créature rougit, comme frappée) chez ceux qui la voient, sans dégâts :
+-- pour des coups qu'un plugin règle lui-même (setHealth ne montre rien).
+function Creature:hurt()
+  modify("mob-act", string.format("%d", self.id), "hurt", "")
+end
 -- Distance de vue : creature:setViewDistance(200) la montre aux joueurs jusqu'à 200 blocs (de 0
 -- à 512 ; 0 : la distance ordinaire, 80 blocs). Pour un boss, un repère, une icône à voir de loin.
 function Creature:setViewDistance(blocks)

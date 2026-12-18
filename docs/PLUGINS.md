@@ -410,7 +410,13 @@ bloc est cassé, brûle ou saute, même quand aucun joueur n'y est pour rien. `g
 
 Un événement que personne n'écoute ne coûte rien au serveur. Les plugins tournent sur leur
 propre fil : si tous les écouteurs d'un événement n'ont pas répondu en 150 ms, le serveur
-continue comme si personne n'écoutait (il ne reste jamais bloqué). Le déplacement
+continue comme si personne n'écoutait (il ne reste jamais bloqué). Deux exceptions, que le
+serveur peut finir après coup : un message de chat (`PlayerChatEvent`) attend la réponse pour
+suivre sa mise en forme ou son annulation, et l'ouverture d'un coffre ou de tout autre bloc à
+écran (`InventoryOpenEvent`) attend aussi : l'écran ne s'ouvre que si aucun plugin ne l'a
+annulée. Elle est abandonnée si, entre-temps, le joueur s'est éloigné de plus de 8 blocs, a
+changé de monde, est mort, a ouvert autre chose ou si le bloc a changé, ou sans réponse au
+bout de 10 s. Le déplacement
 (`PlayerMoveEvent`) ne part qu'au changement de bloc, pour rester supportable.
 
 ### Dégâts et messages de mort
@@ -514,11 +520,17 @@ joueur:showPlayer(autre)
 joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
 joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
 joueur:setImmobile(true)           -- figé sur place (compte à rebours, arrivée) ; isImmobile()
+joueur:setSwimPose(true)           -- couché comme à la nage, même hors de l'eau (vu de tous)
 ```
 
 `joueur:setImmobile(true)` fige le joueur sans rien afficher (pas d'icône d'effet ni de zoom,
 contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'accroupir, mais il
 tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
+
+`joueur:setSwimPose(true)` le couche comme à la nage, même hors de l'eau, pour lui et pour ceux
+qui le voient (joueur à terre, passage où il rampe). Sa zone de coups devient celle d'un nageur
+(0,6 bloc de haut) : on le vise couché, pas debout. `setSwimPose(false)` le relève. Cela ne survit
+pas à une déconnexion.
 
 Un joueur caché ne peut pas être frappé par celui qui ne le voit pas. Ce qu'un joueur cache,
 et le fait d'être caché, cessent à sa déconnexion.
@@ -823,10 +835,13 @@ appelé pour tous les joueurs en mouvement.
 | `creature:rideOn(joueur, place)` | pose la créature sur ce joueur : sur sa tête par défaut, ou à la `place` donnée depuis ses yeux (`{ x = 0.4, y = -0.2, z = 0 }` pour l'épaule) ; `creature:rideOn(nil)` la repose à terre. Portée, elle ne bouge plus d'elle-même et ne peut pas être frappée |
 | `creature:setStatic(true)` | créature immobile : ni IA, ni gravité, ni recul. Elle reste où on la met, même en l'air, et ne bouge plus que par `teleport` (PNJ, coffre, décor) ; `setStatic(false)` lui rend sa vie. Enregistré avec la créature ; `isStatic()`. Un joueur mis en selle par `setRider` sur une créature immobile ne la dirige pas : il y reste assis, le corps et les jambes tournés dans le sens de la créature (seule sa tête tourne, d'un quart de tour de chaque côté) |
 | `creature:setRiderLook(degrés)` | sur une créature immobile montée (siège) : jusqu'où le cavalier tourne la tête, en degrés de chaque côté. 90 par défaut (un quart de tour) ; 180 : il regarde tout autour (siège de navette, de manège, d'observatoire). Pas enregistré avec la créature |
+| `creature:setHitbox(largeur, hauteur)` | change sa boîte de coups et de collision, en blocs (ex. `0.6, 0.6` pour une créature couchée) ; envoyée tout de suite aux joueurs qui la voient, qui la visent alors à cette taille. `setHitbox()` rend celle de sa fiche (`hitbox`) ou de son espèce. Pas enregistrée avec la créature |
 | `creature:setYaw(degrés)` | tourne la créature : 0 = sud, 90 = ouest, 180 = nord, 270 = est, comme le yaw des joueurs. Avec `setStatic(true)`, elle garde cette orientation (décor, coffre, PNJ tourné vers une allée). Enregistré avec la créature |
 | `creature:playAnimation(animation, options)` | le jeu de ceux qui la voient joue une animation de son pack de ressources (`"animation.monserveur.gardien.frappe"`) : coup, cri, saut d'un boss. Options : `nextState` (état du contrôleur d'animation où aller ensuite), `stopWhen` (expression molang qui l'arrête ; par défaut, sa fin), `controller` (contrôleur qui la joue), `blendOut` (fondu de sortie en secondes). Rien n'est enregistré : un joueur qui arrive après ne la voit pas. Voir « Lui donner sa propre apparence » |
 | `creature:setInvisible(true)` | le jeu ne dessine plus la créature (son cavalier reste visible) ; `setInvisible(false)` la montre de nouveau. Enregistré avec la créature ; `isInvisible()`. Avec `setStatic(true)` et `setRider(joueur)`, elle fait un siège : voir l'exemple plus bas |
-| `creature:setEquipment(case, objet)` | ce que la créature porte, vu par les joueurs : `"hand"` (main), `"head"`, `"chest"`, `"legs"`, `"feet"` ; un objet (`server.item(...)`) ou un nom (`"minecraft:iron_helmet"`) ; `nil` vide la case. Une fois posé, il remplace ce que l'espèce tient d'habitude (hache du vindicateur…). Purement visuel : ni dégâts ni protection en plus. Pas enregistré avec la créature. Une créature au modèle personnalisé ne dessine l'armure que si son modèle la prévoit |
+| `creature:setVariant(n)` | donne à la créature la variante `n` (entier), que le jeu lit en `query.variant`. Un modèle de pack (`ownModel`) peut s'en servir pour choisir, parmi plusieurs, sa texture, sa forme ou ses accessoires (des PNJ tous différents avec une seule créature). Envoyée tout de suite à ceux qui la voient et enregistrée avec la créature ; `getVariant()` |
+| `creature:hurt()` | joue l'effet d'un coup reçu (la créature rougit) chez ceux qui la voient, sans dégâts : pour des coups que le plugin règle lui-même (`setHealth` ne montre rien) |
+| `creature:setEquipment(case, objet)` | ce que la créature porte, vu par les joueurs : `"hand"` (main), `"offhand"` (seconde main : bouclier, totem…), `"head"`, `"chest"`, `"legs"`, `"feet"` ; un objet (`server.item(...)`) ou un nom (`"minecraft:iron_helmet"`) ; `nil` vide la case. Une fois posé, il remplace ce que l'espèce tient d'habitude (hache du vindicateur…). Purement visuel : ni dégâts ni protection en plus. Pas enregistré avec la créature. Une créature au modèle personnalisé ne dessine l'armure que si son modèle la prévoit |
 | `creature:setViewDistance(blocs)` | les joueurs la voient jusqu'à cette distance (de 0 à 512 blocs ; 0 : la distance ordinaire, 80 blocs) : un boss, un repère, une icône à voir de loin. Seulement dans les chunks que le joueur a reçus (sa distance de vue). Une telle créature reste en mémoire tant qu'un joueur est à sa portée. Enregistré avec la créature ; `getViewDistance()` |
 | `creature:setInteractText("Ouvrir")` | bouton d'interaction que le jeu montre quand on la vise au doigt ou à la manette (au clavier : clic droit) ; il déclenche `CreatureInteractEvent`. `""` le retire ; `getInteractText()` |
 | `creature:setPersistent(false)` | créature de passage : jamais enregistrée dans le monde. Elle disparaît à l'arrêt du serveur ou quand plus aucun joueur n'est près d'elle ; au plugin de la recréer (familier, cosmétique) |
@@ -834,6 +849,7 @@ appelé pour tous les joueurs en mouvement.
 | `server.entities.spawn(nom, x, y, z)`, `monde:spawnEntity(…)` | rendent la créature : ses ordres (`teleport`, `follow`, `rideOn`, `setRider`, `setPersistent`, `remove`…) sont utilisables tout de suite |
 | `monde:getEntities(sorte)` | les créatures du monde, toutes ou d'une sorte (`"minecraft:pig"`, ou le nom d'une créature de plugin) ; photo du début du tick |
 | `joueur:isFlying()`, `joueur:isOnGround()` | en vol (créatif, spectateur, ou vol permis) ; les pieds sur un bloc |
+| `joueur:setOffhandPlacing(true)`, `getOffhandPlacing()` | pose depuis la seconde main, pour un rush : avec un objet qui ne se pose pas en main (épée, outil, main vide), un clic droit sur un bloc pose le bloc tenu dans la seconde main (ce que fait l'objet de la main passe avant : seau, briquet, coffre…). Éteinte par défaut, comme dans le jeu. Le jeu Bedrock refuse un bloc dans la seconde main par l'inventaire : le plugin l'y met avec `joueur:getOffHandInventory():setItem(0, objet)` (ou `/replaceitem`). Le jeu ne dessine pas ce bloc d'avance : il apparaît après l'aller-retour réseau |
 | `joueur:setAllowFlight(true)`, `getAllowFlight()` | vol permis en survie ou en aventure (lobby, avantage VIP) : double saut pour s'envoler, pas de dégâts de chute en vol, et le contrôle du vol le laisse tranquille. `false` le fait redescendre |
 | `creature:setRider(joueur)` | met ce joueur en selle ; `creature:setRider(nil)` le fait descendre. Le cavalier dirige la créature, quelle que soit son espèce, sans selle ni dressage |
 
@@ -2828,6 +2844,7 @@ server.entities.create("monserveur:garde", {
 | Ordre | Effet |
 |---|---|
 | `creature:walkTo(x, z, allure)` | marche jusqu'à ce point ; `allure` (facultative, 0,1 à 3) multiplie sa vitesse : 1 = sa pleine vitesse, comme quand elle poursuit, 1,3 = elle court. Sans elle, l'allure de promenade de son espèce. `calm()` l'oublie |
+| `creature:pathTo(x, y, z, allure)` | comme `walkTo`, mais par un chemin calculé (40 blocs autour d'elle au plus) : elle monte les marches d'un bloc, en descend jusqu'à trois, contourne les murs et passe les portes en bois. Bloquée trois secondes, elle cherche un autre chemin ; sans chemin, elle va tout droit. Redemander le même point garde le chemin en cours. `allure` : 1 par défaut. Plus loin que 40 blocs, viser une étape sur la route |
 | `creature:attack(joueur)` | s'en prend à ce joueur (créature hostile : `hostile = true` ou un monstre) |
 | `creature:calm()` | oublie sa cible |
 | `follow(joueur)`, `teleport(x, y, z)`, `setHealth(n)`, `setNameTag(texte)`, `kill()`, `remove()` | comme plus bas |

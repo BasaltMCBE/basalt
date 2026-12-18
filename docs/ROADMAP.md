@@ -84,7 +84,7 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Explosions (creeper, boule de feu du ghast)
 - [x] Feu qui se propage, lave qui brûle, TNT
 - [x] Redstone : poudre, torches, répéteurs, comparateurs, leviers, boutons, plaques de pression, observateurs, lampes, portes, TNT, rails alimentés
-- [x] Pistons et pistons collants (sans animation, sans blocs de slime ni de miel, ils ne poussent pas les blocs à données)
+- [x] Pistons et pistons collants, blocs de slime et de miel, machines volantes (sans animation, ils ne poussent pas encore les blocs à données : coffres, fours, entonnoirs)
 - [x] Rail détecteur, accord des blocs musicaux
 - [x] Redstone : capteur de lumière (inversé d'un clic), cible, coffre piégé, crochet et fil de déclenchement
 - [x] Temps de minage selon l'outil, fissures, bruits et miettes
@@ -119,7 +119,8 @@ complète. Une case cochée est écrite et testée ; le détail de chaque versio
 - [x] Dégâts de l'environnement : cactus, bloc de magma, buissons de baies, étouffement dans un bloc (`block-damage`)
 ## 6. Objets et inventaires
 
-- [x] Inventaire, objets au sol, `/give`, `/clear`
+- [x] Inventaire, objets au sol, `/give`, `/clear`, `/replaceitem`
+- [x] Blocs posés depuis la seconde main pour les plugins (`joueur:setOffhandPlacing`)
 - [x] Fabrication et cuisson, vérifiées par le serveur
 - [x] Coffres des structures avec leur butin
 - [x] Seaux, cisailles, laisses, selles

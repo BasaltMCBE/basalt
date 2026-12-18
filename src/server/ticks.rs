@@ -250,6 +250,143 @@ impl Server {
                     self.reply(sender, &format!("{} a reçu {} * {}", name, what, count));
                 }
             }
+            "replaceitem" => {
+                // /replaceitem entity <cible> <case> <numéro> [destroy|keep] <objet> [quantité] [variante]
+                // Seule façon, comme dans le jeu, de mettre n'importe quel objet dans la seconde
+                // main (le jeu n'y accepte que boucliers, totems, flèches… par l'inventaire).
+                if arg(0) != "entity" {
+                    if arg(0) == "block" {
+                        return self.reply(
+                            sender,
+                            "§c/replaceitem block n'est pas encore pris en charge : seulement entity",
+                        );
+                    }
+                    return usage(self);
+                }
+                let slot_type = arg(2).to_lowercase();
+                let slot_id: usize = match arg(3).parse() {
+                    Ok(n) => n,
+                    Err(_) => return usage(self),
+                };
+                // (le mode de remplacement est facultatif : keep ne touche pas une case occupée)
+                let (keep, rest) = match arg(4) {
+                    "keep" => (true, 5),
+                    "destroy" => (false, 5),
+                    _ => (false, 4),
+                };
+                let item = arg(rest).to_lowercase();
+                if item.is_empty() {
+                    return usage(self);
+                }
+                let id = match self.item_id(&item) {
+                    Some(id) => id,
+                    None => {
+                        return self.reply(
+                            sender,
+                            &format!("§cObjet inconnu : {}", crate::log::clean(&item, 64)),
+                        )
+                    }
+                };
+                let count: u8 = match args.get(rest + 1) {
+                    Some(c) => match c.parse::<u16>() {
+                        Ok(n) if (1..=64).contains(&n) => {
+                            (n as u8).min(crate::item::max_stack_of(id))
+                        }
+                        _ => return usage(self),
+                    },
+                    None => 1,
+                };
+                let meta: u16 = match args.get(rest + 2) {
+                    Some(m) => match m.parse() {
+                        Ok(m) => m,
+                        Err(_) => return usage(self),
+                    },
+                    None => 0,
+                };
+                // (case visée : liste, numéro de la case dans cette liste)
+                let place = match slot_type.as_str() {
+                    "slot.weapon.mainhand" if slot_id == 0 => Some(("main", None)),
+                    "slot.weapon.offhand" if slot_id == 0 => Some(("offhand", Some(0))),
+                    "slot.hotbar" if slot_id < 9 => Some(("main", Some(slot_id))),
+                    "slot.inventory" if slot_id < 27 => Some(("main", Some(9 + slot_id))),
+                    "slot.armor.head" if slot_id == 0 => Some(("armor", Some(0))),
+                    "slot.armor.chest" if slot_id == 0 => Some(("armor", Some(1))),
+                    "slot.armor.legs" if slot_id == 0 => Some(("armor", Some(2))),
+                    "slot.armor.feet" if slot_id == 0 => Some(("armor", Some(3))),
+                    "slot.enderchest" if slot_id < inventory::ENDER_SLOTS => {
+                        Some(("ender", Some(slot_id)))
+                    }
+                    _ => None,
+                };
+                let Some((list, at)) = place else {
+                    return self.reply(
+                        sender,
+                        &format!(
+                            "§cCase inconnue : {} {}",
+                            crate::log::clean(&slot_type, 32),
+                            slot_id
+                        ),
+                    );
+                };
+                let targets = self.targets(sender, arg(1));
+                if targets.is_empty() {
+                    return self.reply(sender, NO_TARGET);
+                }
+                for t in targets {
+                    let done = match self.clients.get_mut(&t) {
+                        Some(c) => {
+                            let net_id = c.inv.fresh_net_id();
+                            let stack = inventory::ItemStack {
+                                id,
+                                count,
+                                net_id,
+                                meta,
+                                damage: 0,
+                                ench: Default::default(),
+                                label: 0,
+                            };
+                            let at = at.unwrap_or(c.inv.selected.min(8) as usize);
+                            let slots = match list {
+                                "main" => &mut c.inv.main.slots,
+                                "offhand" => &mut c.inv.offhand.slots,
+                                "armor" => &mut c.inv.armor.slots,
+                                _ => &mut c.inv.ender,
+                            };
+                            match slots.get_mut(at) {
+                                Some(s) if keep && !s.is_empty() => false,
+                                Some(s) => {
+                                    *s = stack;
+                                    c.inv_touched = true;
+                                    true
+                                }
+                                None => false,
+                            }
+                        }
+                        None => false,
+                    };
+                    let name = self.name_at(&t);
+                    if !done {
+                        self.reply(
+                            sender,
+                            &format!("§cCase de {} déjà occupée : rien n'a été remplacé", name),
+                        );
+                        continue;
+                    }
+                    self.send_inventory_with(&t, true);
+                    self.show_held(&t);
+                    self.reply(
+                        sender,
+                        &format!(
+                            "Case {} {} de {} remplacée par {} * {}",
+                            slot_type,
+                            slot_id,
+                            name,
+                            item.trim_start_matches("minecraft:"),
+                            count
+                        ),
+                    );
+                }
+            }
             "enchant" => {
                 // Enchante l'objet tenu en main (niveau 0 : retire l'enchantement)
                 let targets = if args.is_empty() {
@@ -567,12 +704,32 @@ impl Server {
                 } else {
                     from
                 };
-                let block = match parse_pattern(self.data.as_deref(), arg(if fill { 6 } else { 3 }))
-                {
+                let at = if fill { 6 } else { 3 };
+                let mut block = match parse_pattern(self.data.as_deref(), arg(at)) {
                     Ok(b) if b.len() == 1 => b[0],
                     Ok(_) => return usage(self),
                     Err(e) => return self.reply(sender, &format!("§c{}", e)),
                 };
+                // États du bloc, comme dans le jeu : ["minecraft:facing_direction"="west",…]
+                if arg(at + 1).starts_with('[') {
+                    let mut text = String::new();
+                    for part in args.iter().skip(at + 1) {
+                        text.push_str(part);
+                        if part.ends_with(']') {
+                            break;
+                        }
+                        text.push(' ');
+                    }
+                    match self
+                        .data
+                        .as_deref()
+                        .ok_or_else(|| "les données du jeu ne sont pas chargées".to_string())
+                        .and_then(|d| with_block_states(d, block, &text))
+                    {
+                        Ok(b) => block = b,
+                        Err(e) => return self.reply(sender, &format!("§c{}", e)),
+                    }
+                }
                 let cell = |p: (f32, f32, f32)| {
                     (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32)
                 };
@@ -1508,4 +1665,55 @@ impl Server {
             _ => {}
         }
     }
+}
+
+/// Applique à `block` les états d'une commande (`["minecraft:facing_direction"="west",
+/// "open_bit"=true]`, `["facing_direction":4]` des anciennes versions). Les clés s'écrivent
+/// avec ou sans « minecraft: ».
+pub(super) fn with_block_states(
+    data: &crate::data::GameData,
+    block: u32,
+    text: &str,
+) -> Result<u32, String> {
+    use crate::data::Prop;
+    let inner = text.trim().trim_start_matches('[').trim_end_matches(']');
+    let mut out = block;
+    for pair in inner.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        // (« = » depuis la 1.20 ; « : » avant, la clé entre guillemets pouvant en contenir un)
+        let split = match pair.split_once('=') {
+            Some(kv) => Some(kv),
+            None if pair.starts_with('"') => pair[1..].find('"').and_then(|end| {
+                let (k, rest) = pair.split_at(end + 2);
+                rest.trim_start().strip_prefix(':').map(|v| (k, v))
+            }),
+            None => pair.rsplit_once(':'),
+        };
+        let Some((k, v)) = split else {
+            return Err(format!("état mal écrit : {}", pair));
+        };
+        let key = k.trim().trim_matches('"');
+        let raw = v.trim();
+        let value = if raw.starts_with('"') {
+            Prop::Str(raw.trim_matches('"').to_string())
+        } else {
+            match raw {
+                "true" => Prop::Int(1),
+                "false" => Prop::Int(0),
+                _ => raw
+                    .parse::<i32>()
+                    .map(Prop::Int)
+                    .unwrap_or_else(|_| Prop::Str(raw.to_string())),
+            }
+        };
+        let bare = key.trim_start_matches("minecraft:");
+        let prefixed = format!("minecraft:{}", bare);
+        let next = [bare, prefixed.as_str()]
+            .iter()
+            .find_map(|k| data.with_props(out, &[(k, value.clone())]));
+        match next {
+            Some(n) => out = n,
+            None => return Err(format!("état inconnu pour ce bloc : {}", pair)),
+        }
+    }
+    Ok(out)
 }

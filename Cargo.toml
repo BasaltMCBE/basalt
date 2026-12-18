@@ -1,6 +1,6 @@
 [package]
 name = "basalt"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Serveur Minecraft Bedrock léger, écrit en Rust, avec plugins Lua"
 license = "MIT"
@@ -16,7 +16,7 @@ nethernet = ["dep:str0m", "dep:p384"]
 
 [dependencies]
 str0m = { version = "0.25", default-features = false, features = ["rust-crypto"], optional = true }
-p384 = { version = "0.13", optional = true }
+p384 = { version = "0.14", optional = true }
 
 [profile.release]
 opt-level = 3

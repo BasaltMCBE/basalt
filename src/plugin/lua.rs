@@ -193,13 +193,27 @@ pub(crate) mod dl {
     #[link(name = "kernel32")]
     extern "system" {
         /// Équivalents Windows.
-        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
+    /// Dossier du programme, System32 et dossiers ajoutés par AddDllDirectory : jamais le
+    /// dossier courant ni le PATH, où n'importe quel programme (ou un dossier partagé) peut
+    /// poser une fausse lua54.dll ou sqlite3.dll qui s'exécuterait dans le serveur.
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
     pub const NAMES: &[&str] = &["lua54.dll\0", "lua5.4.dll\0", "lua.dll\0"];
-    /// Ouvre une bibliothèque (nom terminé par \0) ; nul si elle est absente.
+    /// Ouvre une bibliothèque (nom terminé par \0, ou chemin complet) ; nul si elle est absente.
+    /// Le nom passe en UTF-16 : un dossier au nom accentué (« C:\Users\Zoé ») se lit bien.
     pub unsafe fn open(name: &str) -> *mut c_void {
-        LoadLibraryA(name.as_ptr() as *const c_char)
+        let wide: Vec<u16> = name
+            .trim_end_matches('\0')
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )
     }
     /// Adresse d'une fonction de la bibliothèque (nom terminé par \0).
     pub unsafe fn sym(h: *mut c_void, name: &str) -> *mut c_void {
@@ -484,6 +498,8 @@ pub struct PlayerSnap {
     pub flying: bool,
     /// Vol permis par un plugin en survie ou en aventure (`joueur:setAllowFlight`)
     pub allow_flight: bool,
+    /// Pose depuis la seconde main permise par un plugin (`joueur:setOffhandPlacing`)
+    pub offhand_placing: bool,
     pub on_ground: bool,
     /// Son skin accepte les pièces ajoutées par `joueur:addSkinPart`
     pub parts_ok: bool,
@@ -1872,9 +1888,11 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             }
             None => 0,
         },
-        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile" => {
+        "riding" | "flying" | "on_ground" | "parts_ok" | "allow_flight" | "immobile"
+        | "offhand_placing" => {
             let v = match key.as_str() {
                 "riding" => p.riding,
+                "offhand_placing" => p.offhand_placing,
                 "immobile" => p.immobile,
                 "flying" => p.flying,
                 "allow_flight" => p.allow_flight,
@@ -1946,6 +1964,10 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             LVal::Bool(_) => flag,
             _ => return bad_call(c, "joueur:setAllowFlight(true ou false)"),
         },
+        "offhand_placing" => match flag {
+            LVal::Bool(_) => flag,
+            _ => return bad_call(c, "joueur:setOffhandPlacing(true ou false)"),
+        },
         "display" | "tag" | "effect" | "menu" | "world" => match arg_str(c, l, 3) {
             Some(s) => LVal::Str(s),
             None => return bad_call(c, "un texte est attendu"),
@@ -1989,6 +2011,7 @@ unsafe extern "C" fn l_pset(l: L) -> c_int {
             ("xp_progress", LVal::Num(v)) => p.xp_progress = *v as f32,
             ("gamemode", LVal::Num(v)) => p.gamemode = *v as i32,
             ("op", LVal::Bool(b)) => p.op = *b,
+            ("offhand_placing", LVal::Bool(b)) => p.offhand_placing = *b,
             ("allow_flight", LVal::Bool(b)) => {
                 p.allow_flight = *b;
                 if !*b {
@@ -2625,7 +2648,7 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" | "scoretag" | "time" => {
+        | "transfer" | "stopsound" | "immobile" | "swimpose" | "scoretag" | "time" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()

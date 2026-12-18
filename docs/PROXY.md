@@ -25,6 +25,14 @@ arrivé.
 - **Liaison signée.** Chaque liaison du proxy vers un serveur prouve qu'elle connaît le secret
   partagé (`proxy-secret.key`) : HMAC-SHA256 sur un défi tiré au hasard par le serveur, donc
   rien à rejouer. Sans le secret, impossible de se présenter sous l'identité d'un autre.
+  **Chaque message est ensuite signé**, dans les deux sens (lots des joueurs, ordres comme
+  « opérateur du réseau ») : HMAC-SHA256 avec une clé propre à la liaison et au sens, sur le
+  numéro du message et son contenu. Un message modifié, glissé, rejoué ou retiré en route
+  ferme la liaison, et un faux serveur qui ne connaît pas le secret est repéré par le proxy.
+  Les messages ne sont **pas chiffrés** : entre deux machines reliées par Internet, faites
+  passer la liaison dans un tunnel (WireGuard, tunnel SSH) pour que le trafic des joueurs
+  reste confidentiel, et réglez `proxy.allowed`. Le proxy et ses serveurs doivent avoir la
+  même version de liaison (2 après Basalt 0.5.0) : mettez-les à jour ensemble.
 - **Serveurs injoignables en direct.** Avec `proxy.only: true` (par défaut), un serveur n'ouvre
   ni sa signalisation ni NetherNet : on ne peut entrer que par le proxy. Sa liaison écoute sur
   `proxy.bind` (127.0.0.1 par défaut) et n'accepte que les adresses de `proxy.allowed`.
@@ -172,7 +180,8 @@ opérateur s'il change de pseudo, et un autre compte qui prend son ancien pseudo
 La liste blanche du réseau suit la même règle.
 
 - Le proxy dit au serveur que le joueur est opérateur dans la **présentation signée** de sa
-  liaison : un serveur ne croit que son proxy, qui connaît le secret.
+  liaison, puis par des ordres signés eux aussi : un serveur ne croit que son proxy, qui
+  connaît le secret.
 - Un `op`/`deop` s'applique **tout de suite** au serveur où joue le joueur : le jeu reçoit ses
   nouvelles capacités et la liste des commandes, et le joueur est prévenu dans le tchat. Il
   suit le joueur quand il change de serveur.

@@ -1271,7 +1271,7 @@ impl Server {
                             name,
                             true,
                             (c.pos.0, c.pos.1 - EYE, c.pos.2),
-                            (0.6, 1.8),
+                            (0.6, c.body_height()),
                             c.yaw,
                         ),
                     ));
