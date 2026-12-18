@@ -14216,6 +14216,11 @@ end, 1)
 local ferme = true
 local E = {}
 function E:onInventoryOpen(event)
+  -- (réponse toujours en retard : 180 ms, plus que les 150 ms d'attente du serveur et moins
+  -- que la limite de 250 ms d'un appel ; sans cela, un événement qui tombe entre deux tâches
+  -- du plugin « occupe » répond à temps, et le coffre s'ouvre tout de suite)
+  local t = server.clock()
+  while server.clock() - t < 0.18 do end
   if ferme then event:cancel() end
 end
 server.registerEvents(E)
