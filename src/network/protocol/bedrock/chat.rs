@@ -6,6 +6,8 @@ use super::*;
 
 pub const ID_TEXT: u32 = 9;
 pub const ID_UPDATE_BLOCK: u32 = 21;
+/// Plusieurs blocs changés dans un même sous-chunk (16 × 16 × 16), en un seul paquet.
+pub const ID_UPDATE_SUB_CHUNK_BLOCKS: u32 = 172;
 pub const ID_TRANSFER: u32 = 0x55;
 pub const ID_SET_SPAWN_POSITION: u32 = 0x2b;
 
@@ -538,6 +540,40 @@ pub fn update_block_layer(x: i32, y: i32, z: i32, block: u32, layer: u32) -> Vec
     w.varu32(3); // prévenir les voisins et les joueurs
     w.varu32(layer);
     w.0
+}
+
+/// Changement de plusieurs blocs d'un même sous-chunk en un paquet (couche 0 seulement).
+/// `sub` : position du sous-chunk (coordonnées de bloc divisées par 16) ; `blocks` : positions
+/// absolues des blocs et leur nouvel état.
+pub fn update_sub_chunk_blocks(sub: (i32, i32, i32), blocks: &[((i32, i32, i32), u32)]) -> Vec<u8> {
+    let mut w = W::default();
+    w.vari32(sub.0);
+    w.vari32(sub.1);
+    w.vari32(sub.2);
+    w.varu32(blocks.len() as u32);
+    for ((x, y, z), block) in blocks {
+        w.vari32(*x);
+        w.vari32(*y);
+        w.vari32(*z);
+        w.varu32(*block);
+        w.varu32(3); // prévenir les voisins et les joueurs, comme update_block
+        w.varu64(0); // pas de transition bloc <-> bloc qui tombe
+        w.varu32(0);
+    }
+    w.varu32(0); // couche 1 (eau dans les blocs) : rien
+    w.0
+}
+
+#[cfg(test)]
+mod sub_chunk_blocks_tests {
+    use super::*;
+
+    #[test]
+    fn a_sub_chunk_update_lists_absolute_positions() {
+        let p = update_sub_chunk_blocks((1, -1, 0), &[((17, -3, 2), 300)]);
+        // sous-chunk (1, -1, 0), 1 bloc : (17, -3, 2) -> 300, drapeaux 3, 0, 0 ; couche 1 vide
+        assert_eq!(p, vec![2, 1, 0, 1, 34, 5, 4, 0xac, 0x02, 3, 0, 0, 0]);
+    }
 }
 
 #[cfg(test)]
