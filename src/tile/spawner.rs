@@ -1,7 +1,7 @@
 //! Générateur de monstres (`MobSpawner`) : la créature qu'il fait naître et ses réglages,
 //! avec les noms et les valeurs par défaut du jeu.
 //!
-//! Le serveur décide où et quand une créature naît (voir `server/mobs.rs`) ; ici, seulement
+//! Le serveur décide où et quand une créature naît (voir `server/mobs/spawning.rs`) ; ici, seulement
 //! ce qui est gardé dans le bloc : relu d'un monde du jeu, enregistré, montré aux joueurs
 //! (la petite créature qui tourne dans la cage).
 
