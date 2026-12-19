@@ -29,7 +29,7 @@ Organisation du code, tests et publication des versions. Les gabarits d'objets e
 | `src/command/` | les commandes du jeu (`/tp`, `/give`, `/locate`…) et leurs arguments |
 | `src/tools/` | outils en ligne de commande : capture des données du serveur officiel (`capture`), palette des blocs (`gen-palette`), vérification des paquets d'une nouvelle version (`check-packets`) |
 | `data/` | fichiers de données du jeu (tirés du serveur officiel par le dépôt bedrock-data) ; `data/<protocole>/packets/` : paquets relevés auprès du serveur officiel par l'outil de capture |
-| `src/plugin/` | fiche `plugin.yml` (`manifest.rs`), moteur Lua et API (`lua.rs`), préambule et bac à sable (`sandbox.lua`), fil d'exécution dédié (`host.rs`), générateurs de terrain en Lua (`generator.rs`) |
+| `src/plugin/` | fiche `plugin.yml` (`manifest.rs`), moteur Lua et API (`lua.rs`), ce que les plugins voient du serveur et la valeur `LVal` (`snapshots.rs`), préambule et bac à sable (`sandbox.lua`), fil d'exécution dédié (`host.rs`), générateurs de terrain en Lua (`generator.rs`) |
 | `examples/stress.rs` | outil de charge : simule des centaines ou milliers de joueurs |
 | `tests/e2e.rs` | faux client : connexion, login, entrée en jeu, combat, objets, fabrication, coffres, plugins, terrain, `/locate`, générateur d'un plugin, PNJ |
 | `examples/plugins/` | plugins d'exemple (non livrés : Basalt n'installe aucun plugin) : EasyEdit (édition du monde en volume, plugin en plusieurs fichiers), MultiWorld, Area (zones protégées : sphères, cuboïdes, mondes, flags), Gardien, Archipel (générateur de terrain : îles, palmiers, phares, `level-type=plugin:archipel`) |
