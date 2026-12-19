@@ -58,8 +58,12 @@ use crate::transport::NetEvent;
 const CONFIG_CHECK: Duration = Duration::from_secs(2);
 /// Délai pour se connecter (de la liaison ouverte au login vérifié).
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
-/// Délai pour qu'un serveur accueille un joueur transféré.
+/// Délai pour qu'un serveur accueille un joueur transféré. À la première arrivée, c'est le
+/// silence toléré du serveur : le jeu y télécharge les packs de ressources, ce qui peut
+/// prendre plusieurs minutes sur une connexion lente.
 const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Durée maximale d'une première arrivée (packs compris), même si elle avance encore.
+const FIRST_ARRIVAL_MAX: Duration = Duration::from_secs(600);
 /// Délai d'ouverture d'une liaison vers un serveur.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 /// Fenêtre des demandes de connexion par adresse.
@@ -368,11 +372,25 @@ struct Session {
 
 struct Arrival {
     since: Instant,
+    /// Dernière avancée : un lot du serveur passé au jeu, ou une file d'envoi pas encore vide
+    progress: Instant,
     transfer: bool,
     /// Serveur quitté (pour revenir en arrière si l'arrivée échoue)
     from: Option<String>,
     /// Lots retenus pendant l'arrivée s'ils portent une déconnexion
     refusal: Option<String>,
+}
+
+/// Arrivée qui a trop duré. Un transfert (sans packs à télécharger) a ARRIVAL_TIMEOUT en
+/// tout ; une première arrivée, pendant laquelle le jeu télécharge les packs, n'est coupée
+/// que si rien n'avance depuis ARRIVAL_TIMEOUT, ou au bout de FIRST_ARRIVAL_MAX.
+fn arrival_late(a: &Arrival, now: Instant) -> bool {
+    if a.transfer {
+        now.duration_since(a.since) > ARRIVAL_TIMEOUT
+    } else {
+        now.duration_since(a.since) > FIRST_ARRIVAL_MAX
+            || now.duration_since(a.progress) > ARRIVAL_TIMEOUT
+    }
 }
 
 /// Le proxy.
@@ -1496,6 +1514,7 @@ impl Proxy {
             s.server = backend.name.clone();
             s.arriving = Some(Arrival {
                 since: Instant::now(),
+                progress: Instant::now(),
                 transfer: from.is_some(),
                 from,
                 refusal: None,
@@ -1554,6 +1573,9 @@ impl Proxy {
         let Some(s) = self.sessions.get_mut(key) else {
             return;
         };
+        if let Some(a) = s.arriving.as_mut() {
+            a.progress = Instant::now();
+        }
         if let Some(a) = s.arriving.as_mut().filter(|a| a.transfer) {
             if let Ok(packets) = bedrock::decode_batch(&batch[1..], true, 8 * 1024 * 1024) {
                 if let Some((_, body)) = packets.iter().find(|(id, _)| *id == ID_DISCONNECT) {
@@ -1746,19 +1768,21 @@ impl Proxy {
         let now = Instant::now();
         let mut late_login = Vec::new();
         let mut late_arrival = Vec::new();
-        for (k, s) in &self.sessions {
+        for (k, s) in self.sessions.iter_mut() {
             if s.closing {
                 continue;
             }
             if s.stage != Stage::Linked && now.duration_since(s.connected_at) > LOGIN_TIMEOUT {
                 late_login.push(*k);
             }
-            if s.arriving
-                .as_ref()
-                .map(|a| now.duration_since(a.since) > ARRIVAL_TIMEOUT)
-                .unwrap_or(false)
-            {
-                late_arrival.push(*k);
+            if let Some(a) = s.arriving.as_mut() {
+                // (le jeu n'a pas fini de recevoir ce qui lui est destiné : ça avance encore)
+                if self.nether.backlog(k) > 0 {
+                    a.progress = now;
+                }
+                if arrival_late(a, now) {
+                    late_arrival.push(*k);
+                }
             }
         }
         for k in late_login {
@@ -2003,5 +2027,27 @@ mod tests {
     #[test]
     fn disconnect_messages_are_read() {
         assert_eq!(read_disconnect(&bedrock::disconnect("Banni")), "Banni");
+    }
+
+    #[test]
+    fn a_first_arrival_downloading_packs_is_not_cut_at_fifteen_seconds() {
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let arrival = |transfer: bool, progress: u64| Arrival {
+            since: t0,
+            progress: at(progress),
+            transfer,
+            from: None,
+            refusal: None,
+        };
+        // Première arrivée : 40 s de packs qui avancent encore, puis 15 s de silence
+        assert!(!arrival_late(&arrival(false, 38), at(40)));
+        assert!(!arrival_late(&arrival(false, 30), at(45)));
+        assert!(arrival_late(&arrival(false, 30), at(46)));
+        // … jamais au-delà de FIRST_ARRIVAL_MAX
+        assert!(arrival_late(&arrival(false, 600), at(601)));
+        // Transfert : 15 s en tout, même si le serveur parle
+        assert!(!arrival_late(&arrival(true, 14), at(14)));
+        assert!(arrival_late(&arrival(true, 16), at(16)));
     }
 }
