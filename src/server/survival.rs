@@ -1014,10 +1014,13 @@ impl Server {
                 let Some(def) = d.item_by_id(held.id).filter(|_| held.count == 1) else {
                     return false;
                 };
+                // (pièce d'armure créée par un plugin : sa case vient de sa fiche)
+                let custom = crate::item::custom::armor_slot(&def.name);
                 let name = def.name.trim_start_matches("minecraft:");
                 // (le jeu répète le clic, et peut avoir envoyé sa propre demande pour ce geste :
                 // une pièce qui vient de changer n'est pas échangée une seconde fois)
-                let wearable = name.ends_with("_helmet")
+                let wearable = custom.is_some()
+                    || name.ends_with("_helmet")
                     || name.ends_with("_chestplate")
                     || name == "elytra"
                     || name.ends_with("_leggings")
@@ -1029,7 +1032,9 @@ impl Server {
                 if wearable && (self.tick.saturating_sub(c.armor_at) < 6 || asked) {
                     return true;
                 }
-                let piece = if name.ends_with("_helmet") {
+                let piece = if let Some(p) = custom {
+                    p as usize
+                } else if name.ends_with("_helmet") {
                     0
                 } else if name.ends_with("_chestplate") || name == "elytra" {
                     1
