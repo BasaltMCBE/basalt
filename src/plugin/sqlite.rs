@@ -153,6 +153,15 @@ pub fn open(path: &str) -> Result<usize, String> {
             &[],
             true,
         );
+        // Les plugins écrivent depuis leur fil, que le serveur n'attend que 150 ms pour un
+        // événement annulable. En journal par défaut, chaque écriture attend que le disque ait
+        // tout écrit (plusieurs ms, des dizaines sur un disque partagé) : quelques écritures
+        // dans un même événement suffisaient à dépasser le délai. Journal WAL et `synchronous
+        // = NORMAL` : l'écriture ne bloque plus sur le disque ; une coupure de courant peut
+        // perdre les dernières écritures, jamais abîmer la base. Un plugin peut revenir au
+        // réglage d'origine (`PRAGMA synchronous = FULL`).
+        let _ = run(handle, b"PRAGMA journal_mode = WAL", &[], true);
+        let _ = run(handle, b"PRAGMA synchronous = NORMAL", &[], true);
         Ok(handle)
     }
 }
@@ -399,6 +408,9 @@ mod tests {
         );
         let reply = run(db, b"SELECT nom, points, taux FROM t", &[], false).unwrap();
         assert!(reply.windows(5).any(|w| w == b"Steve") && reply.ends_with(b"n"));
+        // Journal WAL d'office (les écritures n'attendent pas le disque)
+        let reply = run(db, b"PRAGMA journal_mode", &[], false).unwrap();
+        assert!(reply.windows(3).any(|w| w == b"wal"));
         // Refus : mauvais nombre de valeurs, deux instructions, sortie du fichier, limite de taille
         assert!(run(db, b"INSERT INTO t VALUES (?, ?, ?)", b"n", false).is_err());
         assert!(run(db, b"SELECT 1; DROP TABLE t", &[], false).is_err());
@@ -409,5 +421,7 @@ mod tests {
         assert!(run(db, b"SELECT * FROM absente", &[], false).is_err());
         close(db);
         let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(format!("{}-wal", file.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", file.display()));
     }
 }

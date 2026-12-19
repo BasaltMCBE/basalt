@@ -3152,6 +3152,11 @@ end
 - Une instruction par appel, 10 000 lignes au plus par réponse (ajoutez `LIMIT`), 256 Mo par
   base, quatre bases ouvertes à la fois par plugin. Une base ne sort pas de son fichier
   (`ATTACH` et `VACUUM INTO` sont refusés).
+- Les bases s'ouvrent en journal WAL avec `synchronous = NORMAL` : une écriture n'attend pas le
+  disque (le serveur n'attend un plugin que 150 ms pour un événement qu'il peut annuler). Une
+  coupure de courant peut perdre les toutes dernières écritures, jamais abîmer la base ; pour
+  tout garder à ce prix, `db:execute("PRAGMA synchronous = FULL")`. À côté du fichier `.db`
+  apparaissent `.db-wal` et `.db-shm` : copiez les trois pour une sauvegarde à chaud.
 - Basalt charge la bibliothèque SQLite de la machine : elle est déjà là sur macOS, sur
   Windows 10 et 11, et sur la plupart des Linux (sinon `apt install libsqlite3-0`).
 
