@@ -67,6 +67,10 @@ pub struct CustomDef {
     pub hold: bool,
     /// Vitesse de marche pendant l'appui (1 : normale ; 0,35 : comme en mangeant)
     pub hold_speed: f32,
+    /// Pièce d'armure : case où elle se porte (0 tête, 1 torse, 2 jambes, 3 pieds)
+    pub armor: Option<u8>,
+    /// Points d'armure de la pièce (chacun retire 4 % des coups, 20 au plus en tout)
+    pub armor_points: u8,
 }
 
 impl CustomDef {
@@ -105,6 +109,8 @@ impl CustomDef {
             cooldown_time: 1.0,
             hold: false,
             hold_speed: 1.0,
+            armor: None,
+            armor_points: 0,
         };
         let (mut category, mut listed) = (None, true);
         let (mut food, mut saturation, mut always, mut leftover, mut stack) =
@@ -177,6 +183,21 @@ impl CustomDef {
                 "cooldownTime" => def.cooldown_time = number()?.min(3600.0) as f32,
                 "hold" => def.hold = flag()?,
                 "holdSpeed" => def.hold_speed = number()?.min(1.0) as f32,
+                "armor" => {
+                    def.armor = Some(match value {
+                        "head" => 0,
+                        "chest" => 1,
+                        "legs" => 2,
+                        "feet" => 3,
+                        _ => {
+                            return Err(format!(
+                                "armor attend head, chest, legs ou feet, reçu « {} »",
+                                value
+                            ))
+                        }
+                    })
+                }
+                "armorPoints" => def.armor_points = number()?.min(20.0).round() as u8,
                 _ => return Err(format!("réglage inconnu « {} »", key)),
             }
         }
@@ -194,6 +215,14 @@ impl CustomDef {
         } else if saturation.is_some() || always || leftover.is_some() {
             return Err("saturation, alwaysEdible et leftover demandent aussi « food »".into());
         }
+        if def.armor.is_none() && def.armor_points > 0 {
+            return Err("armorPoints demande aussi « armor » (head, chest, legs ou feet)".into());
+        }
+        if def.armor.is_some() && (def.food.is_some() || def.hold) {
+            return Err(
+                "une pièce d'armure (armor) ne peut pas se manger ni se garder enfoncée".into(),
+            );
+        }
         if def.hold && def.food.is_some() {
             return Err(
                 "un objet ne peut pas à la fois se manger (food) et se garder enfoncé (hold)"
@@ -206,14 +235,21 @@ impl CustomDef {
         } else {
             stack.unwrap_or(64)
         };
-        if def.durability > 0 {
+        if def.durability > 0 && def.armor.is_none() {
             def.hand_equipped = true;
+        }
+        if def.armor.is_some() {
+            def.max_stack = 1;
         }
         // Par défaut : avec l'équipement pour ce qui s'use ou frappe, avec les objets sinon
         def.category = match (listed, category) {
             (false, _) => 0,
             (true, Some(c)) => c,
-            (true, None) if def.durability > 0 || def.attack_damage > 1.0 => 3,
+            (true, None)
+                if def.durability > 0 || def.attack_damage > 1.0 || def.armor.is_some() =>
+            {
+                3
+            }
             (true, None) => 4,
         };
         Ok(def)
@@ -245,8 +281,20 @@ impl CustomDef {
                     0
                 }),
             ),
-            ("enchantable_slot", text("none")),
-            ("enchantable_value", Tag::Int(0)),
+            (
+                "enchantable_slot",
+                text(match self.armor {
+                    Some(0) => "armor_head",
+                    Some(1) => "armor_torso",
+                    Some(2) => "armor_legs",
+                    Some(3) => "armor_feet",
+                    _ => "none",
+                }),
+            ),
+            (
+                "enchantable_value",
+                Tag::Int(if self.armor.is_some() { 10 } else { 0 }),
+            ),
             ("foil", byte(self.glint)),
             ("frame_count", Tag::Int(1)),
             ("hand_equipped", byte(self.hand_equipped)),
@@ -333,6 +381,28 @@ impl CustomDef {
                     ("max_durability", Tag::Int(self.durability as i32)),
                 ]),
             ));
+        }
+        // Pièce d'armure : le jeu la laisse poser dans sa case d'armure et compte ses points
+        // dans la barre d'armure. Son dessin sur le joueur vient d'un « attachable » du pack.
+        if let Some(slot) = self.armor {
+            components.push((
+                "minecraft:wearable",
+                Tag::compound(vec![
+                    ("protection", Tag::Int(self.armor_points as i32)),
+                    (
+                        "slot",
+                        text(
+                            [
+                                "slot.armor.head",
+                                "slot.armor.chest",
+                                "slot.armor.legs",
+                                "slot.armor.feet",
+                            ][slot as usize],
+                        ),
+                    ),
+                ]),
+            ));
+            tags.push(text("minecraft:is_armor"));
         }
         if self.attack_damage > 1.0 {
             components.push((
@@ -438,6 +508,13 @@ impl Item for CustomItem {
     fn food(&self) -> Option<FoodValues> {
         self.def.food
     }
+    fn armor_points(&self) -> u8 {
+        if self.def.armor.is_some() {
+            self.def.armor_points
+        } else {
+            0
+        }
+    }
 }
 
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -505,6 +582,19 @@ pub fn holds(name: &str) -> bool {
             .ok()
             .and_then(|t| t.as_ref().and_then(|m| m.get(name).map(|(d, _)| d.hold)))
             .unwrap_or(false)
+}
+
+/// Case d'armure de l'objet créé sous ce nom (0 tête … 3 pieds), si c'est une pièce d'armure.
+pub fn armor_slot(name: &str) -> Option<u8> {
+    if !any() {
+        return None;
+    }
+    TABLE
+        .read()
+        .ok()?
+        .as_ref()?
+        .get(name)
+        .and_then(|(d, _)| d.armor)
 }
 
 /// L'objet créé sous ce nom complet, s'il existe.
@@ -600,6 +690,41 @@ mod tests {
         ] {
             assert!(CustomDef::parse(name, text).is_err(), "{} {}", name, text);
         }
+    }
+
+    #[test]
+    fn an_armor_piece_goes_in_its_slot_and_counts_its_points() {
+        let def = CustomDef::parse(
+            "essai:casque",
+            "name\tCasque\narmor\thead\narmorPoints\t3\ndurability\t400",
+        )
+        .unwrap();
+        assert_eq!(
+            (def.armor, def.armor_points, def.max_stack),
+            (Some(0), 3, 1)
+        );
+        assert!(!def.hand_equipped);
+        let tag = def.components();
+        let inner = tag.get("components").unwrap();
+        let wearable = inner.get("minecraft:wearable").unwrap();
+        assert_eq!(wearable.get("protection").and_then(|t| t.as_int()), Some(3));
+        let text = format!("{:?}", tag);
+        assert!(
+            text.contains("slot.armor.head")
+                && text.contains("armor_head")
+                && text.contains("minecraft:is_armor"),
+            "{}",
+            text
+        );
+        assert!(CustomDef::parse("essai:x", "armor\tdos").is_err());
+        assert!(CustomDef::parse("essai:x", "armorPoints\t2").is_err());
+        assert!(CustomDef::parse("essai:x", "armor\tchest\nfood\t2").is_err());
+        let def = CustomDef::parse("essai:plastron", "armor\tchest\narmorPoints\t8").unwrap();
+        let item = CustomItem {
+            base: BaseItem::new(&def.name, def.max_stack),
+            def,
+        };
+        assert_eq!(item.armor_points(), 8);
     }
 
     #[test]

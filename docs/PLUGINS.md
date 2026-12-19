@@ -2158,6 +2158,44 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
 | `hold` | vrai ou faux | se garde enfoncé (arme automatique, objet qu'on charge) : `PlayerItemHoldEvent` à chaque tick tant que le clic reste tenu, voir « Garder le clic enfoncé » | faux |
 | `holdSpeed` | nombre (0 à 1) | vitesse de marche pendant l'appui (0,35 : comme en mangeant) | 1 |
+| `armor` | texte : `head`, `chest`, `legs` ou `feet` | pièce d'armure : se porte dans cette case (glissée dans l'inventaire ou clic droit), une seule par pile, rangée avec l'équipement | aucune |
+| `armorPoints` | nombre (0 à 20) | points d'armure de la pièce : chacun retire 4 % des dégâts d'un coup, comme l'armure du jeu (20 au plus en tout) ; avec `durability`, la pièce s'use à chaque coup reçu | 0 |
+
+### Pièces d'armure
+
+Avec `armor`, l'objet se porte : le joueur le pose dans sa case d'armure, ou le met d'un clic
+droit en le tenant. Ses `armorPoints` s'ajoutent à la barre d'armure et réduisent les coups
+reçus, et une pièce qui a une `durability` s'use comme une armure du jeu (la solidité compte).
+
+```lua
+server.items.create("monserveur:casque_runique", {
+  name = "Casque runique", icon = "monserveur_casque_runique",
+  armor = "head", armorPoints = 3, durability = 400,
+})
+```
+
+Le serveur décide de la case et des dégâts ; **le dessin de la pièce sur le joueur vient du
+pack de ressources**, comme l'icône. Sans dessin, la pièce se porte mais ne se voit pas sur le
+corps. Il faut un « attachable » dans le pack, au nom de l'objet :
+
+```json
+{
+  "format_version": "1.10.0",
+  "minecraft:attachable": {
+    "description": {
+      "identifier": "monserveur:casque_runique",
+      "materials": { "default": "armor", "enchanted": "armor_enchanted" },
+      "textures": { "default": "textures/models/armor/casque_runique", "enchanted": "textures/misc/enchanted_item_glint" },
+      "geometry": { "default": "geometry.player.armor.helmet" },
+      "scripts": { "parent_setup": "variable.helmet_layer_visible = 0.0;" },
+      "render_controllers": ["controller.render.armor"]
+    }
+  }
+}
+```
+
+(`attachables/casque_runique.json` ; géométries du jeu : `geometry.player.armor.helmet`,
+`.chestplate`, `.leggings`, `.boots` ; la texture suit le patron des armures du jeu.)
 
 ### Temps de recharge
 
