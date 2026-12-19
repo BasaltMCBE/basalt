@@ -17,6 +17,7 @@ pub mod pack_crypt;
 pub mod packs;
 pub mod timings;
 pub mod vanilla;
+pub mod varint;
 pub mod yaml;
 
 /// Passe le fil courant en priorité basse (Linux : « nice 10 »). Pour les fils de fond
@@ -33,4 +34,17 @@ pub fn lower_thread_priority() {
             setpriority(0, 0, 10);
         }
     }
+}
+
+/// Les 16 octets d'un UUID écrit en hexadécimal, avec ou sans tirets.
+pub fn uuid_bytes(text: &str) -> Option<[u8; 16]> {
+    let hex: Vec<u8> = text.bytes().filter(|b| *b != b'-').collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(out)
 }

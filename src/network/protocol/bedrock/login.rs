@@ -31,19 +31,6 @@ pub fn disconnect(message: &str) -> Vec<u8> {
     b
 }
 
-/// Lit un identifiant universel écrit « xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx ».
-fn parse_uuid(text: &str) -> Option<[u8; 16]> {
-    let hex: Vec<u8> = text.bytes().filter(|b| *b != b'-').collect();
-    if hex.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 16];
-    for (i, pair) in hex.chunks(2).enumerate() {
-        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(out)
-}
-
 #[derive(Debug, Clone)]
 pub struct Login {
     pub protocol: i32,
@@ -181,11 +168,14 @@ pub fn parse_login(body: &[u8]) -> Result<Login, &'static str> {
     Ok(Login {
         protocol,
         name,
-        uuid: stated.as_deref().and_then(parse_uuid).or_else(|| {
-            xuid.as_deref()
-                .filter(|x| !x.is_empty())
-                .map(crate::crypto::player_uuid)
-        }),
+        uuid: stated
+            .as_deref()
+            .and_then(crate::utils::uuid_bytes)
+            .or_else(|| {
+                xuid.as_deref()
+                    .filter(|x| !x.is_empty())
+                    .map(crate::crypto::player_uuid)
+            }),
         xuid: crate::log::clean(&xuid.unwrap_or_default(), 32),
         game_version: crate::log::clean(&game_version, 24),
         language,

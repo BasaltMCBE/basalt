@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::utils::varint::read_varu64;
+
 const BLOCK_SIZE: usize = 32 * 1024;
 const TABLE_MAGIC: u64 = 0xdb47_7524_8b80_fb57;
 const COMPARATOR: &str = "leveldb.BytewiseComparator";
@@ -72,7 +74,7 @@ fn mask(crc: u32) -> u32 {
     crc.rotate_right(15).wrapping_add(0xa282_ead8)
 }
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+fn put_read_varu64(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
         v >>= 7;
@@ -80,28 +82,15 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-fn varint(d: &[u8], pos: &mut usize) -> Option<u64> {
-    let mut v = 0u64;
-    for shift in (0..64).step_by(7) {
-        let b = *d.get(*pos)?;
-        *pos += 1;
-        v |= ((b & 0x7f) as u64) << shift;
-        if b & 0x80 == 0 {
-            return Some(v);
-        }
-    }
-    None
-}
-
 fn sized<'a>(d: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
-    let n = varint(d, pos)? as usize;
+    let n = read_varu64(d, pos)? as usize;
     let s = d.get(*pos..pos.checked_add(n)?)?;
     *pos += n;
     Some(s)
 }
 
 fn put_sized(out: &mut Vec<u8>, s: &[u8]) {
-    put_varint(out, s.len() as u64);
+    put_read_varu64(out, s.len() as u64);
     out.extend_from_slice(s);
 }
 
@@ -147,7 +136,7 @@ fn cmp_internal(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
 
 fn unsnappy(d: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0;
-    let total = varint(d, &mut pos)? as usize;
+    let total = read_varu64(d, &mut pos)? as usize;
     if total > MAX_BLOCK {
         return None;
     }
@@ -295,9 +284,9 @@ fn block_entries(block: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
     let mut pos = 0;
     let mut key: Vec<u8> = Vec::new();
     while pos < end {
-        let shared = varint(block, &mut pos)? as usize;
-        let fresh = varint(block, &mut pos)? as usize;
-        let value_len = varint(block, &mut pos)? as usize;
+        let shared = read_varu64(block, &mut pos)? as usize;
+        let fresh = read_varu64(block, &mut pos)? as usize;
+        let value_len = read_varu64(block, &mut pos)? as usize;
         if shared > key.len() {
             return None;
         }
@@ -321,9 +310,9 @@ fn build_block(entries: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
     let mut restarts = Vec::with_capacity(entries.len().max(1));
     for (key, value) in entries {
         restarts.push(out.len() as u32);
-        put_varint(&mut out, 0);
-        put_varint(&mut out, key.len() as u64);
-        put_varint(&mut out, value.len() as u64);
+        put_read_varu64(&mut out, 0);
+        put_read_varu64(&mut out, key.len() as u64);
+        put_read_varu64(&mut out, value.len() as u64);
         out.extend_from_slice(key);
         out.extend_from_slice(value);
     }
@@ -376,7 +365,7 @@ fn read_block(file: &mut std::fs::File, offset: u64, size: u64) -> Result<Vec<u8
 }
 
 fn handle(d: &[u8], pos: &mut usize) -> Option<(u64, u64)> {
-    Some((varint(d, pos)?, varint(d, pos)?))
+    Some((read_varu64(d, pos)?, read_varu64(d, pos)?))
 }
 
 impl Table {
@@ -448,8 +437,8 @@ fn write_table(
             _ => (block, NONE),
         };
         let mut h = Vec::new();
-        put_varint(&mut h, out.len() as u64);
-        put_varint(&mut h, body.len() as u64);
+        put_read_varu64(&mut h, out.len() as u64);
+        put_read_varu64(&mut h, body.len() as u64);
         out.extend_from_slice(&body);
         out.push(kind);
         out.extend_from_slice(&mask(crc32c(&[&body, &[kind]])).to_le_bytes());
@@ -543,7 +532,7 @@ impl Db {
             let mut pos = 0;
             while pos < record.len() {
                 let bad = || "MANIFEST illisible".to_string();
-                match varint(&record, &mut pos).ok_or_else(bad)? {
+                match read_varu64(&record, &mut pos).ok_or_else(bad)? {
                     1 => {
                         let name = sized(&record, &mut pos).ok_or_else(bad)?;
                         if name != COMPARATOR.as_bytes() {
@@ -553,23 +542,23 @@ impl Db {
                             ));
                         }
                     }
-                    2 => log_number = varint(&record, &mut pos).ok_or_else(bad)?,
-                    9 => prev_log = varint(&record, &mut pos).ok_or_else(bad)?,
-                    3 => db.next_file = varint(&record, &mut pos).ok_or_else(bad)?,
-                    4 => db.last_seq = varint(&record, &mut pos).ok_or_else(bad)?,
+                    2 => log_number = read_varu64(&record, &mut pos).ok_or_else(bad)?,
+                    9 => prev_log = read_varu64(&record, &mut pos).ok_or_else(bad)?,
+                    3 => db.next_file = read_varu64(&record, &mut pos).ok_or_else(bad)?,
+                    4 => db.last_seq = read_varu64(&record, &mut pos).ok_or_else(bad)?,
                     5 => {
-                        varint(&record, &mut pos).ok_or_else(bad)?;
+                        read_varu64(&record, &mut pos).ok_or_else(bad)?;
                         sized(&record, &mut pos).ok_or_else(bad)?;
                     }
                     6 => {
-                        varint(&record, &mut pos).ok_or_else(bad)?;
-                        let number = varint(&record, &mut pos).ok_or_else(bad)?;
+                        read_varu64(&record, &mut pos).ok_or_else(bad)?;
+                        let number = read_varu64(&record, &mut pos).ok_or_else(bad)?;
                         files.remove(&number);
                     }
                     7 => {
-                        let level = varint(&record, &mut pos).ok_or_else(bad)? as u32;
-                        let number = varint(&record, &mut pos).ok_or_else(bad)?;
-                        varint(&record, &mut pos).ok_or_else(bad)?;
+                        let level = read_varu64(&record, &mut pos).ok_or_else(bad)? as u32;
+                        let number = read_varu64(&record, &mut pos).ok_or_else(bad)?;
+                        read_varu64(&record, &mut pos).ok_or_else(bad)?;
                         let smallest = sized(&record, &mut pos).ok_or_else(bad)?.to_vec();
                         let largest = sized(&record, &mut pos).ok_or_else(bad)?.to_vec();
                         files.insert(number, (level, smallest, largest));
@@ -833,20 +822,20 @@ impl Db {
         let number = self.next_file;
         self.next_file += 1;
         let mut edit = Vec::new();
-        put_varint(&mut edit, 1);
+        put_read_varu64(&mut edit, 1);
         put_sized(&mut edit, COMPARATOR.as_bytes());
         // (aucun journal : tout ce qui est écrit l'est dans des tables)
-        put_varint(&mut edit, 2);
-        put_varint(&mut edit, self.next_file);
-        put_varint(&mut edit, 3);
-        put_varint(&mut edit, self.next_file + 1);
-        put_varint(&mut edit, 4);
-        put_varint(&mut edit, self.last_seq);
+        put_read_varu64(&mut edit, 2);
+        put_read_varu64(&mut edit, self.next_file);
+        put_read_varu64(&mut edit, 3);
+        put_read_varu64(&mut edit, self.next_file + 1);
+        put_read_varu64(&mut edit, 4);
+        put_read_varu64(&mut edit, self.last_seq);
         for t in &self.tables {
-            put_varint(&mut edit, 7);
-            put_varint(&mut edit, t.level as u64);
-            put_varint(&mut edit, t.number);
-            put_varint(&mut edit, t.size);
+            put_read_varu64(&mut edit, 7);
+            put_read_varu64(&mut edit, t.level as u64);
+            put_read_varu64(&mut edit, t.number);
+            put_read_varu64(&mut edit, t.size);
             put_sized(&mut edit, &t.smallest);
             put_sized(&mut edit, &t.largest);
         }

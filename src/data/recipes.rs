@@ -418,29 +418,15 @@ impl Recipes {
 
     /// Le numéro qui termine une recette, lu à partir de la fin du nom de son atelier.
     fn trailing_net_id(packet: &[u8], mut pos: usize) -> Option<u32> {
-        fn varint(d: &[u8], pos: &mut usize) -> Option<u32> {
-            let (mut value, mut shift) = (0u32, 0);
-            loop {
-                let byte = *d.get(*pos)?;
-                *pos += 1;
-                value |= ((byte & 0x7f) as u32) << shift;
-                if byte < 0x80 {
-                    return Some(value);
-                }
-                shift += 7;
-                if shift > 28 {
-                    return None;
-                }
-            }
-        }
+        use crate::utils::varint::read_varu32;
         fn skip_text(d: &[u8], pos: &mut usize) -> Option<()> {
-            let len = varint(d, pos)? as usize;
+            let len = read_varu32(d, pos)? as usize;
             *pos = pos.checked_add(len).filter(|end| *end <= d.len())?;
             Some(())
         }
-        varint(packet, &mut pos)?; // priorité
+        read_varu32(packet, &mut pos)?; // priorité
         pos += 3; // ce qui débloque la recette : trois octets (relevés : 01 00 01), puis ses ingrédients
-        let items = varint(packet, &mut pos)?;
+        let items = read_varu32(packet, &mut pos)?;
         if items > 8 {
             return None;
         }
@@ -448,10 +434,10 @@ impl Recipes {
             pos += 1; // type d'ingrédient
             skip_text(packet, &mut pos)?; // « name » ou « item_tag »
             skip_text(packet, &mut pos)?; // l'objet ou la famille
-            varint(packet, &mut pos)?; // variante
-            varint(packet, &mut pos)?; // quantité
+            read_varu32(packet, &mut pos)?; // variante
+            read_varu32(packet, &mut pos)?; // quantité
         }
-        varint(packet, &mut pos)
+        read_varu32(packet, &mut pos)
     }
 
     /// Table de forgeron : l'objet obtenu avec ce modèle, cet objet et cette matière.

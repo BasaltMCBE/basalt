@@ -251,36 +251,21 @@ fn write_value(w: &mut W, tag: &Tag) {
 /// Lit un document NBT au format réseau (entiers en varint, longueurs en varint), tel que le
 /// jeu l'envoie (données d'un bloc, d'un objet). Limité en taille et en profondeur.
 pub fn read_network(data: &[u8], pos: &mut usize) -> Option<Tag> {
-    fn varu(d: &[u8], pos: &mut usize) -> Option<u64> {
-        let mut v = 0u64;
-        for shift in (0..70).step_by(7) {
-            let b = *d.get(*pos)?;
-            *pos += 1;
-            v |= ((b & 0x7f) as u64) << shift;
-            if b & 0x80 == 0 {
-                return Some(v);
-            }
-        }
-        None
-    }
-    fn vari(d: &[u8], pos: &mut usize) -> Option<i64> {
-        let v = varu(d, pos)?;
-        Some(((v >> 1) as i64) ^ -((v & 1) as i64))
-    }
+    use crate::utils::varint::{read_vari64, read_varu64};
     fn take<'a>(d: &'a [u8], pos: &mut usize, n: usize) -> Option<&'a [u8]> {
         let s = d.get(*pos..pos.checked_add(n)?)?;
         *pos += n;
         Some(s)
     }
     fn string(d: &[u8], pos: &mut usize) -> Option<String> {
-        let n = varu(d, pos)? as usize;
+        let n = read_varu64(d, pos)? as usize;
         if n > 32_767 {
             return None;
         }
         String::from_utf8(take(d, pos, n)?.to_vec()).ok()
     }
     fn len(d: &[u8], pos: &mut usize) -> Option<usize> {
-        let n = vari(d, pos)?;
+        let n = read_vari64(d, pos)?;
         (0..=d.len() as i64).contains(&n).then_some(n as usize)
     }
     fn value(d: &[u8], pos: &mut usize, id: u8, depth: u32, budget: &mut u32) -> Option<Tag> {
@@ -294,8 +279,8 @@ pub fn read_network(data: &[u8], pos: &mut usize) -> Option<Tag> {
                 let b = take(d, pos, 2)?;
                 Tag::Short(i16::from_le_bytes([b[0], b[1]]))
             }
-            3 => Tag::Int(vari(d, pos)? as i32),
-            4 => Tag::Long(vari(d, pos)?),
+            3 => Tag::Int(read_vari64(d, pos)? as i32),
+            4 => Tag::Long(read_vari64(d, pos)?),
             5 => {
                 let b = take(d, pos, 4)?;
                 Tag::Float(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -336,7 +321,7 @@ pub fn read_network(data: &[u8], pos: &mut usize) -> Option<Tag> {
                 let n = len(d, pos)?;
                 let mut v = Vec::with_capacity(n.min(1024));
                 for _ in 0..n {
-                    v.push(vari(d, pos)? as i32);
+                    v.push(read_vari64(d, pos)? as i32);
                 }
                 Tag::IntArray(v)
             }
@@ -344,7 +329,7 @@ pub fn read_network(data: &[u8], pos: &mut usize) -> Option<Tag> {
                 let n = len(d, pos)?;
                 let mut v = Vec::with_capacity(n.min(1024));
                 for _ in 0..n {
-                    v.push(vari(d, pos)?);
+                    v.push(read_vari64(d, pos)?);
                 }
                 Tag::LongArray(v)
             }

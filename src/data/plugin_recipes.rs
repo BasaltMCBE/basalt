@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use super::recipes::{Ingredient, Recipe, Recipes, Shape};
+use crate::utils::varint::{read_vari32, read_varu32, write_vari32, write_varu32};
 
 /// Au plus autant de recettes de chaque sorte par serveur.
 pub const MAX_RECIPES: usize = 4096;
@@ -522,22 +523,10 @@ impl Reader<'_> {
         Some(b)
     }
     fn varu(&mut self) -> Option<u32> {
-        let (mut v, mut shift) = (0u32, 0);
-        loop {
-            let b = self.byte()?;
-            v |= ((b & 0x7f) as u32) << shift;
-            if b < 0x80 {
-                return Some(v);
-            }
-            shift += 7;
-            if shift > 28 {
-                return None;
-            }
-        }
+        read_varu32(self.d, &mut self.pos)
     }
     fn vari(&mut self) -> Option<i32> {
-        let v = self.varu()?;
-        Some(((v >> 1) as i32) ^ -((v & 1) as i32))
+        read_vari32(self.d, &mut self.pos)
     }
     fn skip(&mut self, n: usize) -> Option<()> {
         self.pos = self.pos.checked_add(n).filter(|e| *e <= self.d.len())?;
@@ -614,20 +603,8 @@ impl Reader<'_> {
     }
 }
 
-fn varu(out: &mut Vec<u8>, mut v: u32) {
-    while v >= 0x80 {
-        out.push((v as u8) | 0x80);
-        v >>= 7;
-    }
-    out.push(v as u8);
-}
-
-fn vari(out: &mut Vec<u8>, v: i32) {
-    varu(out, ((v << 1) ^ (v >> 31)) as u32);
-}
-
 fn text(out: &mut Vec<u8>, s: &str) {
-    varu(out, s.len() as u32);
+    write_varu32(out, s.len() as u32);
     out.extend_from_slice(s.as_bytes());
 }
 
@@ -646,8 +623,8 @@ fn write_ingredient(out: &mut Vec<u8>, cell: Option<&str>) {
                     text(out, t);
                 }
             }
-            vari(out, 32767);
-            vari(out, 1);
+            write_vari32(out, 32767);
+            write_vari32(out, 1);
         }
     }
 }
@@ -677,19 +654,19 @@ fn write_recipe(
     }
     text(out, &c.id);
     if c.width > 0 {
-        vari(out, c.width as i32);
-        vari(out, c.height as i32);
+        write_vari32(out, c.width as i32);
+        write_vari32(out, c.height as i32);
     }
-    varu(out, c.cells.len() as u32);
+    write_varu32(out, c.cells.len() as u32);
     for cell in &c.cells {
         write_ingredient(out, cell.as_deref());
     }
-    varu(out, 1);
-    vari(out, id as i32);
+    write_varu32(out, 1);
+    write_vari32(out, id as i32);
     out.extend_from_slice(&(c.count as u16).to_le_bytes());
-    varu(out, c.meta as u32);
-    vari(out, block as i32); // (bloc posé : entier signé)
-    varu(out, 10);
+    write_varu32(out, c.meta as u32);
+    write_vari32(out, block as i32); // (bloc posé : entier signé)
+    write_varu32(out, 10);
     out.extend_from_slice(&[0; 10]);
     // Identifiant : tiré du nom, le même d'un envoi à l'autre
     for salt in [0u8, 1] {
@@ -698,21 +675,21 @@ fn write_recipe(
         out.extend_from_slice(&h.finish().to_le_bytes());
     }
     text(out, station);
-    vari(out, 0); // priorité
+    write_vari32(out, 0); // priorité
     if c.width > 0 {
         out.push(1); // symétrie
     }
     out.extend_from_slice(&[1, 2, 0]); // toujours débloquée
-    varu(out, net_id);
+    write_varu32(out, net_id);
     Some(())
 }
 
 fn write_item(out: &mut Vec<u8>, id: i16, count: u8, block: u32) {
-    vari(out, id as i32);
+    write_vari32(out, id as i32);
     out.extend_from_slice(&(count as u16).to_le_bytes());
-    varu(out, 0);
-    vari(out, block as i32);
-    varu(out, 10);
+    write_varu32(out, 0);
+    write_vari32(out, block as i32);
+    write_varu32(out, 10);
     out.extend_from_slice(&[0; 10]);
 }
 
@@ -735,7 +712,7 @@ fn write_smith(
     }
     write_item(out, id, 1, block);
     text(out, "smithing_table");
-    varu(out, net_id);
+    write_varu32(out, net_id);
     Some(())
 }
 
@@ -811,7 +788,7 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
                 }
             }
         }
-        varu(&mut out, kept.len() as u32 + n);
+        write_varu32(&mut out, kept.len() as u32 + n);
         for (s, e) in kept {
             out.extend_from_slice(&body[s..e]);
         }
@@ -863,7 +840,7 @@ pub fn rewrite_crafting(body: &[u8], item: &dyn Fn(&str) -> Option<(i16, u32)>) 
             }
         }
         let mut part = body[r.pos..head].to_vec();
-        varu(&mut part, kept.len() as u32 + n);
+        write_varu32(&mut part, kept.len() as u32 + n);
         for (a, b) in kept {
             part.extend_from_slice(&body[a..b]);
         }
