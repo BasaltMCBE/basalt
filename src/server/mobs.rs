@@ -11313,6 +11313,18 @@ impl Server {
                 }
             }
         }
+        // Créature de plugin créée avec `invulnerable = true` (décor, ressource à frapper) :
+        // le coup ne porte jamais, même si les plugins n'ont pas répondu à temps
+        if self
+            .mobs
+            .get(&id)
+            .and_then(|m| m.custom)
+            .and_then(crate::entity::custom::get)
+            .map(|d| d.invulnerable)
+            .unwrap_or(false)
+        {
+            return true;
+        }
         // Shulker fermé, grinceur lié à son cœur, boss : voir `kin_damage`
         let damage = match self.kin_damage(id, damage, by) {
             Some(d) => d,

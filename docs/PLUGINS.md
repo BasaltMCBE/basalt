@@ -2548,6 +2548,7 @@ server.entities.create("monserveur:loup_alpha", { looks = "minecraft:wolf", heal
 | `name` | texte | nom affiché au-dessus d'elle | aucun |
 | `nameVisible` | vrai ou faux | le nom se voit de loin ; `false` : seulement en la visant | vrai |
 | `health` | nombre (1 à 1024) | points de vie | ceux de l'espèce |
+| `invulnerable` | vrai ou faux | elle ne perd jamais de vie sous les coups (joueurs, créatures, projectiles, feu, foudre) : ni recul, ni clignotement rouge. `CreatureDamageEvent` est quand même appelé, pour réagir au coup (ouvrir un menu, récolter…). Pour un décor, un PNJ ou une cible : contrairement à `event:cancel()`, le coup ne porte pas même si le plugin répond en retard | faux |
 | `speed` | nombre (0,01 à 1) | vitesse, à l'échelle du jeu (vache 0,25 ; loup 0,3) | celle de l'espèce |
 | `scale` | nombre (0,1 à 10) | taille par rapport à l'espèce (2 : deux fois plus grande) ; agrandit aussi sa boîte de collision | 1 |
 | `width`, `height` | nombre (0,1 à 16) | boîte de collision propre, en blocs (largeur et hauteur, toujours les deux) : là où on peut la viser et la frapper, et ce qui bute contre les blocs | celle de l'espèce, à l'échelle de `scale` |

@@ -64,6 +64,9 @@ pub struct CustomEntity {
     pub spawn: Option<SpawnRule>,
     /// Le plugin la fait réfléchir chaque seconde (`onTick` : CreatureTickEvent)
     pub think: bool,
+    /// Elle ne perd jamais de vie sous les coups (joueurs, créatures, projectiles, feu,
+    /// foudre) : ni recul, ni clignotement rouge. `CreatureDamageEvent` est quand même appelé.
+    pub invulnerable: bool,
 }
 
 /// Apparition naturelle d'une créature de plugin.
@@ -183,6 +186,7 @@ impl CustomEntity {
             cause: "",
             spawn: None,
             think: false,
+            invulnerable: false,
         };
         let (mut width, mut height) = (None, None);
         let (mut projectile, mut shot_damage, mut shot_every, mut shot_range) =
@@ -228,6 +232,18 @@ impl CustomEntity {
                         _ => {
                             return Err(format!(
                                 "nameVisible attend true ou false, reçu « {} »",
+                                value
+                            ))
+                        }
+                    }
+                }
+                "invulnerable" => {
+                    def.invulnerable = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(format!(
+                                "invulnerable attend true ou false, reçu « {} »",
                                 value
                             ))
                         }
@@ -434,6 +450,15 @@ pub fn names() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invulnerable_creatures_are_parsed() {
+        let decor = CustomEntity::parse("essai:forge", "looks\tiron_golem\ninvulnerable\ttrue").unwrap();
+        assert!(decor.invulnerable);
+        let cow = CustomEntity::parse("essai:vache", "looks\tcow").unwrap();
+        assert!(!cow.invulnerable);
+        assert!(CustomEntity::parse("essai:x", "looks\tcow\ninvulnerable\toui").is_err());
+    }
 
     #[test]
     fn plugins_describe_new_creatures() {
