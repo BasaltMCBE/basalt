@@ -446,8 +446,13 @@ const MAX_VIOLATIONS_LOGGED: u8 = 6;
 const MAX_GLOBAL_BYTES_PER_SEC: usize = 64 * 1024 * 1024;
 /// Délai pour envoyer le login après la connexion.
 const LOGIN_DEADLINE: Duration = Duration::from_secs(30);
-/// Délai pour apparaître dans le monde après la connexion.
+/// Délai pour apparaître dans le monde après la connexion, ou après le dernier morceau de
+/// pack envoyé : un jeu qui télécharge encore ses packs n'est pas « trop lent », seulement
+/// un jeu qui n'avance plus.
 const SPAWN_DEADLINE: Duration = Duration::from_secs(90);
+/// Durée maximale de la connexion (packs compris), même pour un jeu qui avance encore :
+/// au-delà, il occupe la place pour rien.
+const JOIN_DEADLINE_MAX: Duration = Duration::from_secs(600);
 /// Chunks envoyés par joueur et par tick quand il se déplace (4 = 80 par seconde).
 const CHUNKS_PER_TICK: usize = 4;
 /// Chunks d'un joueur confiés aux fils d'encodage et pas encore envoyés, au plus.
@@ -1037,6 +1042,9 @@ struct Client {
     violations_logged: u8,
     /// Morceaux de packs de ressources envoyés à cette connexion
     pack_chunks: u32,
+    /// Dernier signe d'avancée de la connexion (son début, puis chaque morceau de pack
+    /// envoyé) : point de départ de SPAWN_DEADLINE
+    join_progress: Instant,
     /// Morceaux de packs demandés, pas encore envoyés : ils partent au rythme du joueur
     /// (voir `pack_upload_tick`)
     pack_queue: VecDeque<(String, u32)>,
