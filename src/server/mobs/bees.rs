@@ -496,10 +496,9 @@ impl Server {
                         }
                         c.inv.main.slots[slot] = s;
                     }
-                    c.inv.add(honey, 1);
-                    c.inv_touched = true;
                 }
-                self.send_inventory(addr);
+                // (sac plein : le flacon de miel tombe à ses pieds)
+                self.give_or_drop(addr, inventory::ItemStack::new(honey, 1, 0));
             }
             _ => return false,
         }

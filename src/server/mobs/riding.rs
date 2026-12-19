@@ -183,7 +183,7 @@ impl Server {
             .map(|(s, n)| {
                 n.as_ref()
                     .filter(|_| s.meta != 0 || s.damage != 0 || !s.ench.is_empty() || s.label != 0)
-                    .map(|(name, _)| (name.clone(), s.meta, s.damage, s.ench.0, s.label))
+                    .map(|(name, _)| Mob::kind_of(name, s))
             })
             .collect();
         let Some(m) = self.mobs.get_mut(&id) else {

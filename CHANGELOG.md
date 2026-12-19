@@ -11,6 +11,12 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 - **Ajouté** : `/version <plugin>` (en jeu et dans la console) affiche la version d'un plugin chargé, avec sa description, ses auteurs et son site. Le nom ne tient pas compte des majuscules et peut être abrégé s'il ne désigne qu'un plugin.
 
+- **Corrigé** (sécurité, duplication) : deux objets au sol fusionnaient dès qu'ils avaient le même numéro : une épée cassée posée près d'une épée enchantée devenait une seconde épée enchantée et neuve (de même pour une potion, un livre enchanté, un objet renommé), et des objets qui ne s'empilent pas s'empilaient. Seuls des objets pareils en tout fusionnent maintenant, jusqu'à leur taille de pile.
+- **Corrigé** : un coffre (ou un autre bloc qui garde des objets : four, tonneau…) cassé à la main rendait ses objets réduits à leur numéro : un outil usé ressortait neuf, un livre enchanté vide, un objet renommé sans nom. Ils tombent maintenant tels qu'ils étaient rangés.
+- **Corrigé** : un allay rend l'objet qu'on lui a confié tel qu'il l'a reçu (avant : un outil usé ressortait neuf, sans enchantement ni nom), ne ramasse que des objets pareils en tout, et garde cet objet après un redémarrage du serveur (avant : perdu). Le harnais d'un happy ghast n'est plus perdu au redémarrage non plus.
+- **Corrigé** : sac plein, ce que tenait la souris ou ce qui restait dans la grille de fabrication, un atelier ou devant un villageois à la fermeture de l'écran disparaissait ; il tombe maintenant aux pieds du joueur. De même pour le flacon de miel, la bouteille d'eau et le seau d'eau rendu par un poisson-globe.
+- **Corrigé** : l'objet de la seconde main (bouclier, totem…) perdait son usure, ses enchantements et son nom à la reconnexion.
+
 - **Modifié** (plugins) : `world:setBlocks` (et `/fill`) au-delà de 512 blocs changés n'envoie plus les chunks entiers par la file d'envoi des joueurs, qui pouvaient arriver plusieurs ticks plus tard (on voyait encore l'ancien sol) : jusqu'à 16 384 blocs, un paquet par sous-chunk touché (UpdateSubChunkBlocks) part tout de suite. Au-delà, les chunks entiers comme avant.
 
 ## [0.6.0] — 2026-12-18

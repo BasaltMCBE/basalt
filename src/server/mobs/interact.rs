@@ -1255,11 +1255,14 @@ impl Server {
             let player = self.clients.get(addr).and_then(|c| c.name.clone());
             if held.is_empty() {
                 if let Some((name, n)) = m.items.first().cloned().flatten() {
+                    // (rendu tel qu'il a été confié : usure, enchantements, nom)
                     if let Some(it) = self.item_id(&name) {
-                        self.drop_item(m.pos, (0.0, 0.2, 0.0), it, n.max(1), 10);
+                        let stack = m.stack_at(0, it, n.max(1));
+                        self.drop_stack(m.pos, (0.0, 0.2, 0.0), stack, 10);
                     }
                     if let Some(a) = self.mobs.get_mut(&id) {
                         a.items.clear();
+                        a.item_kinds.clear();
                         a.owner = None;
                     }
                     return true;
@@ -1267,8 +1270,15 @@ impl Server {
                 return false;
             }
             if m.items.iter().all(|i| i.is_none()) {
+                // Ce que l'objet a en propre est gardé avec lui : réduit à son nom, un outil
+                // usé confié puis repris ressortait neuf, un objet enchanté sans enchantement
+                let given = self
+                    .clients
+                    .get(addr)
+                    .map(|c| Mob::kind_of(&held, &c.inv.held()));
                 if let Some(a) = self.mobs.get_mut(&id) {
                     a.items = vec![Some((held.clone(), 1))];
+                    a.item_kinds = vec![given];
                     a.owner = player;
                 }
                 if let Some(it) = self.item_id(&held) {
@@ -1683,11 +1693,11 @@ impl Server {
         };
         // Ce qu'elle portait : selle, armure ou tapis, coffre et son contenu
         // (chaque objet tombe comme il était : usé, enchanté, nommé)
-        let mut worn: Vec<(String, u8, Option<ItemKind>)> = m
+        let mut worn: Vec<(String, u8, Option<usize>)> = m
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, it)| it.as_ref().map(|(n, c)| (n.clone(), *c, m.kind_at(i))))
+            .filter_map(|(i, it)| it.as_ref().map(|(n, c)| (n.clone(), *c, Some(i))))
             .collect();
         if m.saddled && !m.species.mount() && m.species != Species::HappyGhast {
             worn.push(("saddle".into(), 1, None));
@@ -1695,23 +1705,16 @@ impl Server {
         if m.chested {
             worn.push(("chest".into(), 1, None));
         }
-        for (name, count, kind) in worn {
+        for (name, count, slot) in worn {
             if let Some(item) = self.item_id(&name) {
                 let vel = (
                     (self.mob_rng.unit() as f32 - 0.5) * 0.2,
                     0.2,
                     (self.mob_rng.unit() as f32 - 0.5) * 0.2,
                 );
-                let plain = inventory::ItemStack::new(item, count, 0);
-                let stack = match kind {
-                    Some((_, meta, damage, ench, label)) => inventory::ItemStack {
-                        meta,
-                        damage,
-                        ench: crate::item::Ench(ench),
-                        label,
-                        ..plain
-                    },
-                    None => plain,
+                let stack = match slot {
+                    Some(i) => m.stack_at(i, item, count),
+                    None => inventory::ItemStack::new(item, count, 0),
                 };
                 self.drop_stack((m.pos.0, m.pos.1 + 0.5, m.pos.2), vel, stack, 10);
             }

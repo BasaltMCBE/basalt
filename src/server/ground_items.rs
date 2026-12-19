@@ -674,10 +674,17 @@ impl Server {
             if gone.contains(&a) {
                 continue;
             }
-            let (pa, item, mut count) = match self.ground.get(&a) {
-                Some(g) => (g.body.pos, g.item, g.count),
+            let (pa, item, kind, mut count) = match self.ground.get(&a) {
+                Some(g) => (
+                    g.body.pos,
+                    g.item,
+                    (g.meta, g.damage, g.ench, g.label),
+                    g.count,
+                ),
                 None => continue,
             };
+            // (au plus une pile pleine de cet objet : une épée ne s'empile pas)
+            let most = crate::item::max_stack_of(item).min(64) as u16;
             let base = (
                 pa.0.floor() as i32,
                 pa.1.floor() as i32,
@@ -705,11 +712,16 @@ impl Server {
                             g.body.pos.1 - pa.1,
                             g.body.pos.2 - pa.2,
                         );
+                        // Seuls des objets pareils en tout fusionnent : même variante, même
+                        // usure, mêmes enchantements, même nom. Le tas restant garde ce qu'a le
+                        // sien ; comparer le seul numéro changeait une épée cassée posée près
+                        // d'une épée enchantée en une seconde épée enchantée et neuve.
                         if g.item == item
+                            && (g.meta, g.damage, g.ench, g.label) == kind
                             && ex.abs() <= MERGE_RADIUS
                             && ez.abs() <= MERGE_RADIUS
                             && ey.abs() <= 0.5
-                            && count as u16 + g.count as u16 <= 64
+                            && count as u16 + g.count as u16 <= most
                         {
                             count += g.count;
                             gone.insert(*b);

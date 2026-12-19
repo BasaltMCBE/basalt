@@ -878,10 +878,9 @@ impl Server {
             if c.mode != GameMode::Creative {
                 c.inv.consume_held();
             }
-            c.inv.add(potion, 1);
-            c.inv_touched = true;
         }
-        self.send_inventory(addr);
+        // (sac plein : la bouteille d'eau tombe à ses pieds)
+        self.give_or_drop(addr, inventory::ItemStack::new(potion, 1, 0));
         self.show_held(addr);
         true
     }
