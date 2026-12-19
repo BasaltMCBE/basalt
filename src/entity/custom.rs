@@ -453,7 +453,8 @@ mod tests {
 
     #[test]
     fn invulnerable_creatures_are_parsed() {
-        let decor = CustomEntity::parse("essai:forge", "looks\tiron_golem\ninvulnerable\ttrue").unwrap();
+        let decor =
+            CustomEntity::parse("essai:forge", "looks\tiron_golem\ninvulnerable\ttrue").unwrap();
         assert!(decor.invulnerable);
         let cow = CustomEntity::parse("essai:vache", "looks\tcow").unwrap();
         assert!(!cow.invulnerable);
