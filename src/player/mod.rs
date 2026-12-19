@@ -395,6 +395,30 @@ impl Player {
             let name = item.str_of("BasaltName").unwrap_or("").to_string();
             (!name.is_empty() || !lore.is_empty()).then_some((name, lore))
         };
+        // Un objet relu, avec ce qu'il a en propre : variante (« Damage », comme PocketMine),
+        // usure (« Wear »), enchantements (« BasaltEnch » : voir `item::Ench`), nom et
+        // description. Même lecture pour le sac, l'armure, la seconde main et le coffre de l'Ender.
+        let keep =
+            |p: &mut PlayerData, item: &Tag, container: String, at: u8, name: String, count: u8| {
+                let meta = item
+                    .get("Damage")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 32767) as u16;
+                let wear = item
+                    .get("Wear")
+                    .and_then(|t| t.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 65535) as u16;
+                let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
+                if meta != 0 || wear != 0 || ench != 0 {
+                    p.kinds.push((container.clone(), at, meta, wear, ench));
+                }
+                if let Some(label) = label_of(item) {
+                    p.labels.push((container.clone(), at, label.0, label.1));
+                }
+                p.items.push((container, at, name, count));
+            };
         for item in doc
             .get("Inventory")
             .and_then(|t| t.as_list())
@@ -416,30 +440,14 @@ impl Player {
                 _ => None,
             };
             if let Some((container, at)) = placed {
-                // Variante (« Damage », comme PocketMine) et usure (« Wear »)
-                let meta = item
-                    .get("Damage")
-                    .and_then(|t| t.as_i64())
-                    .unwrap_or(0)
-                    .clamp(0, 32767) as u16;
-                let wear = item
-                    .get("Wear")
-                    .and_then(|t| t.as_i64())
-                    .unwrap_or(0)
-                    .clamp(0, 65535) as u16;
-                // Enchantements (« BasaltEnch » : voir `item::Ench`)
-                let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
-                if meta != 0 || wear != 0 || ench != 0 {
-                    p.kinds.push((container.clone(), at, meta, wear, ench));
-                }
-                if let Some(label) = label_of(item) {
-                    p.labels.push((container.clone(), at, label.0, label.1));
-                }
-                p.items.push((container, at, name, count));
+                keep(&mut p, item, container, at, name, count);
             }
         }
-        if let Some((name, count)) = doc.get("OffHandItem").and_then(item_of) {
-            p.items.push(("offhand".to_string(), 0, name, count));
+        // (seconde main : avec son usure, ses enchantements et son nom, comme elle est écrite)
+        if let Some(item) = doc.get("OffHandItem") {
+            if let Some((name, count)) = item_of(item) {
+                keep(&mut p, item, "offhand".to_string(), 0, name, count);
+            }
         }
         // Coffre de l'Ender (cases 0 à 26, comme PocketMine)
         for item in doc
@@ -453,26 +461,7 @@ impl Player {
             let (Some((name, count)), 0..=26) = (item_of(item), slot) else {
                 continue;
             };
-            let meta = item
-                .get("Damage")
-                .and_then(|t| t.as_i64())
-                .unwrap_or(0)
-                .clamp(0, 32767) as u16;
-            let wear = item
-                .get("Wear")
-                .and_then(|t| t.as_i64())
-                .unwrap_or(0)
-                .clamp(0, 65535) as u16;
-            let ench = item.get("BasaltEnch").and_then(|t| t.as_i64()).unwrap_or(0) as u64;
-            if meta != 0 || wear != 0 || ench != 0 {
-                p.kinds
-                    .push(("ender".to_string(), slot as u8, meta, wear, ench));
-            }
-            if let Some(label) = label_of(item) {
-                p.labels
-                    .push(("ender".to_string(), slot as u8, label.0, label.1));
-            }
-            p.items.push(("ender".to_string(), slot as u8, name, count));
+            keep(&mut p, item, "ender".to_string(), slot as u8, name, count);
         }
         let perms = own
             .and_then(|o| o.get("Permissions"))
@@ -811,6 +800,28 @@ mod tests {
             .unwrap();
         assert_eq!(back.xp_level, 7);
         assert!(!lossy.exists() && PlayerData::path(&dir, "Jean Dupont").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_offhand_item_comes_back_as_it_was() {
+        // AUD-04 (audit du 19/12) : la seconde main était écrite avec son usure, ses
+        // enchantements et son nom, mais relue sans : un bouclier usé revenait neuf à la
+        // reconnexion, un totem renommé perdait son nom
+        let dir = std::env::temp_dir().join(format!("basalt-offhand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = PlayerData::new("Enzo", 1000);
+        p.items
+            .push(("offhand".into(), 0, "minecraft:shield".into(), 1));
+        p.kinds.push(("offhand".into(), 0, 0, 200, 1 << 20));
+        p.labels
+            .push(("offhand".into(), 0, "Rempart".into(), vec!["ligne".into()]));
+        p.save(&dir).unwrap();
+        let back = PlayerData::load(&dir, "Enzo").unwrap().unwrap();
+        assert_eq!(
+            (back.items, back.kinds, back.labels),
+            (p.items, p.kinds, p.labels)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

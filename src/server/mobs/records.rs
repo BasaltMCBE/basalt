@@ -146,7 +146,17 @@ impl Server {
             m.trade_xp = r.trade_xp;
             m.trade_uses = r.trade_uses;
             m.trade_restock = r.trade_restock;
-            m.items = vec![None; m.inventory_size()];
+            // (une monture : selle, armure et coffre ; une autre créature garde aussi ce qui lui
+            // a été confié, l'objet d'un allay ou le harnais d'un happy ghast : la liste taillée
+            // pour une monture, vide pour elles, perdait ces objets à chaque rechargement)
+            let kept = r
+                .items
+                .iter()
+                .map(|(slot, _, _)| *slot as usize + 1)
+                .max()
+                .unwrap_or(0)
+                .min(MAX_MOB_SLOTS);
+            m.items = vec![None; m.inventory_size().max(kept)];
             for (slot, name, count) in r.items {
                 if let Some(cell) = m.items.get_mut(slot as usize) {
                     *cell = Some((name, count));

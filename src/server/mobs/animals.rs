@@ -882,11 +882,11 @@ impl Server {
                         if near2(p) < 3.0 * 3.0 {
                             if let Some(it) = item {
                                 let d = near2(p).sqrt().max(0.1);
-                                self.drop_item(
+                                let stack = m.stack_at(0, it, carried - 1);
+                                self.drop_stack(
                                     m.pos,
                                     ((p.0 - m.pos.0) / d * 0.2, 0.2, (p.2 - m.pos.2) / d * 0.2),
-                                    it,
-                                    carried - 1,
+                                    stack,
                                     40,
                                 );
                             }
@@ -900,13 +900,20 @@ impl Server {
                     }
                     return;
                 }
-                // Sinon il cherche, à 32 blocs, un objet pareil au sol
+                // Sinon il cherche, à 32 blocs, un objet pareil au sol : de la même variante, avec
+                // la même usure, les mêmes enchantements et le même nom (il rapporte tout sous la
+                // forme de l'objet confié : il effaçait sinon ce que les autres avaient en propre)
                 let Some(it) = item else { return };
+                let like = m.stack_at(0, it, 1);
                 let found = self
                     .ground
                     .iter()
                     .filter(|(_, g)| {
-                        g.item == it && g.pickup_at <= self.tick && near2(g.body.pos) < 32.0 * 32.0
+                        g.item == it
+                            && (g.meta, g.damage, g.ench, g.label)
+                                == (like.meta, like.damage, like.ench, like.label)
+                            && g.pickup_at <= self.tick
+                            && near2(g.body.pos) < 32.0 * 32.0
                     })
                     .min_by(|a, b| near2(a.1.body.pos).total_cmp(&near2(b.1.body.pos)))
                     .map(|(gid, g)| (*gid, g.body.pos, g.count));

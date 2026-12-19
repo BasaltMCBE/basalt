@@ -610,7 +610,7 @@ impl Mob {
         f | self.ext.flags as i64
     }
     /// Taille de l'inventaire d'une monture : selle et armure, plus le coffre (15 cases pour
-    /// l'âne et la mule, 3 par point de force pour le lama)
+    /// l'âne et la mule, 3 par point de force pour le lama ; au plus `MAX_MOB_SLOTS`)
     fn inventory_size(&self) -> usize {
         if !self.species.mount() {
             return 0;
@@ -634,6 +634,31 @@ impl Mob {
         let kind = self.item_kinds.get(slot)?.as_ref()?;
         let (name, _) = self.items.get(slot)?.as_ref()?;
         (kind.0 == *name).then(|| kind.clone())
+    }
+    /// La pile `item` × `count` telle que la case `slot` la garde : avec la variante, l'usure,
+    /// les enchantements et le nom de l'objet qui y a été mis.
+    fn stack_at(&self, slot: usize, item: i16, count: u8) -> inventory::ItemStack {
+        let plain = inventory::ItemStack::new(item, count, 0);
+        match self.kind_at(slot) {
+            Some((_, meta, damage, ench, label)) => inventory::ItemStack {
+                meta,
+                damage,
+                ench: crate::item::Ench(ench),
+                label,
+                ..plain
+            },
+            None => plain,
+        }
+    }
+    /// Ce qu'une pile a en propre, à ranger dans `item_kinds` avec son nom.
+    fn kind_of(name: &str, stack: &inventory::ItemStack) -> ItemKind {
+        (
+            name.to_string(),
+            stack.meta,
+            stack.damage,
+            stack.ench.0,
+            stack.label,
+        )
     }
     /// Armure ou tapis porté (case 1)
     fn body_item(&self) -> Option<&str> {
@@ -849,6 +874,9 @@ const POPULATE_RADIUS: i32 = 4;
 /// Ce qu'on enregistre d'une créature.
 /// Variante, usure, enchantements et étiquette d'un objet rangé dans une monture.
 type ItemKind = (String, u16, u16, u64, u32);
+
+/// Cases d'objets d'une créature, au plus : celles du plus grand lama (selle, tapis, 15 cases)
+const MAX_MOB_SLOTS: usize = 2 + 15;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct MobRecord {

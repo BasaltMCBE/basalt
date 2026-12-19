@@ -1382,10 +1382,7 @@ impl Server {
                     use_held(self);
                     if held == "pufferfish_bucket" && !creative {
                         if let Some(item) = self.item_id("water_bucket") {
-                            if let Some(c) = self.clients.get_mut(addr) {
-                                c.inv.add(item, 1);
-                            }
-                            self.send_inventory(addr);
+                            self.give_or_drop(addr, inventory::ItemStack::new(item, 1, 0));
                         }
                     }
                     // (« tameable » du jeu : une chance sur trois)

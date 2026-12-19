@@ -14651,3 +14651,277 @@ end)
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Plugin des tests d'objets « tels qu'ils étaient » : une épée usée, enchantée et nommée,
+/// mise dans un coffre ou dans la main, puis relue dans l'inventaire du joueur.
+const SWORD_PLUGIN: &str = r#"
+local function epee()
+  return server.item("minecraft:diamond_sword", 1, { damage = 1000, enchantments = { sharpness = 3 }, customName = "Lame" })
+end
+server.command("poser", "pose le coffre", function()
+  server.getWorld():setBlock(1, -59, 1, "minecraft:chest")
+end)
+server.command("remplir", "met l'épée dans le coffre", function()
+  server.getWorld():getTile(1, -59, 1):getInventory():setItem(0, epee())
+end)
+server.command("tenir", "met l'épée en main", function(args, joueur)
+  joueur:getInventory():setItem(0, epee())
+end)
+server.command("plein", "remplit le sac", function(args, joueur)
+  local inv = joueur:getInventory()
+  for i = 0, 35 do inv:setItem(i, server.item("minecraft:stone", 64)) end
+end)
+server.command("vider", "vide une case", function(args, joueur)
+  joueur:getInventory():setItem(tonumber(args[1]) or 0, server.air())
+end)
+server.command("toutvider", "vide le sac", function(args, joueur)
+  joueur:getInventory():clearAll()
+end)
+server.command("jeter", "jette deux épées au même endroit", function()
+  local w = server.getWorld()
+  w:dropItem(epee(), 3.5, -59.5, 3.5, { delay = 60 })
+  w:dropItem(server.item("minecraft:diamond_sword", 1, { damage = 1500 }), 3.5, -59.5, 3.5, { delay = 60 })
+end)
+server.command("figer", "fige l'allay", function()
+  for _, c in ipairs(server.getWorld():getEntities()) do
+    if string.find(tostring(c:getType()), "allay") then
+      c:setStatic(true)
+      c:teleport(0.5, -60, 0.5)
+    end
+  end
+end)
+server.command("lire", "lit les épées du sac", function(args, joueur)
+  local n, seen = 0, ""
+  local inv = joueur:getInventory()
+  for i = 0, 35 do
+    local it = inv:getItem(i)
+    if it.name == "minecraft:diamond_sword" then
+      n = n + 1
+      seen = seen .. " " .. it:getDamage() .. "/" .. it:getEnchantmentLevel("sharpness") .. "/" .. it.customName
+    end
+  end
+  joueur:sendMessage("epees " .. n .. seen)
+end)
+"#;
+
+/// Envoie une commande au serveur et attend la réponse « epees … » de `/lire` (au plus 10 s).
+fn read_swords(c: &mut Client) -> String {
+    let text = "/lire";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        if let Some((9, body)) = c.poll_game(Duration::from_millis(200)) {
+            let said = String::from_utf8_lossy(&body).to_string();
+            if let Some(at) = said.find("epees ") {
+                return said[at..].trim_end_matches('\0').to_string();
+            }
+        }
+    }
+    panic!("réponse de /lire jamais reçue");
+}
+
+/// Attend que `/lire` réponde ce qui est attendu (un objet au sol met un instant à être
+/// ramassé), et rend la dernière réponse.
+fn swords_become(c: &mut Client, expected: &str) -> String {
+    let mut last = String::new();
+    for _ in 0..12 {
+        last = read_swords(c);
+        if last.contains(expected) {
+            break;
+        }
+        // (8 commandes au plus en 5 secondes par joueur)
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    last
+}
+
+/// Commande tapée par un joueur des tests d'objets, au rythme permis (8 en 5 secondes).
+fn slow_command(c: &mut Client, text: &str) {
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    std::thread::sleep(Duration::from_millis(700));
+}
+
+/// Serveur des tests d'objets : Steve, opérateur, avec le plugin de l'épée, sac vide et coffre
+/// posé en 1 -59 1 qui contient l'épée.
+fn sword_server(
+    tag: &str,
+) -> (
+    PathBuf,
+    Client,
+    Arc<AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(&dir, "epee", SWORD_PLUGIN).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    slow_command(&mut steve, "/toutvider");
+    slow_command(&mut steve, "/poser");
+    slow_command(&mut steve, "/remplir");
+    assert_eq!(read_swords(&mut steve), "epees 0");
+    (dir, steve, stop, handle)
+}
+
+/// AUD-01 (audit du 19/12) : un coffre cassé rend ses objets tels qu'ils y étaient rangés
+/// (avant : réduits à leur numéro, un outil usé ressortait neuf, sans enchantement ni nom).
+#[test]
+fn a_broken_chest_gives_back_its_items_as_they_were() {
+    let (dir, mut steve, stop, handle) = sword_server("broken-chest");
+    // PlayerAuthInput avec PerformItemInteraction : casser (2) le bloc 1 -59 1, face 1
+    let mut b = vec![0u8; 8];
+    for v in [0.5f32, -58.38, 0.5] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.resize(32, 0);
+    b.extend_from_slice(&[1, 68]); // un drapeau : 34 (zigzag)
+    b.extend_from_slice(&[0, 0, 0]); // saisie, mode, modèle d'interaction
+    b.extend_from_slice(&[0; 8]); // rotation d'interaction
+    b.push(0); // tick
+    b.extend_from_slice(&[0; 12]); // vitesse
+    b.extend_from_slice(&[1, 0, 0, 0]); // transaction : présente, sans cases ni actions
+    b.extend_from_slice(&[4, 0, 2, 117, 2, 1]); // casser, origine, x 1, y -59, z 1, face
+    steve.game(144, &b, Some(0xff));
+    std::thread::sleep(Duration::from_millis(500));
+    steve.walk_to(1.5, 1.5);
+    assert_eq!(swords_become(&mut steve, "epees 1"), "epees 1 1000/3/Lame");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AUD-03 (audit du 19/12) : ce que tient la souris à la fermeture d'un écran, sac plein, tombe
+/// aux pieds du joueur (avant : il disparaissait).
+#[test]
+fn a_full_bag_does_not_swallow_what_the_cursor_holds() {
+    let (dir, mut steve, stop, handle) = sword_server("full-bag");
+    // Clic droit sur le coffre en 1 -59 1 (relevé du jeu, comme a_chest_opens_and_keeps_what_is_put_in_it)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    // L'épée passe du coffre à la souris, le sac se remplit, le coffre est fermé
+    steve.game(30, &click, Some(0xff));
+    steve.wait_for(46);
+    let mut take = vec![1, 0x09, 1, 1, 0, 1];
+    take.extend_from_slice(&[7, 0, 0, 0, 0, 0, 0]);
+    take.extend_from_slice(&[59, 0, 0, 0, 0, 0, 0]);
+    take.extend_from_slice(&[0, 0, 0, 0, 0]);
+    steve.game(147, &take, Some(0xff));
+    let answer = steve.wait_for(148);
+    assert_eq!(
+        &answer[..3],
+        &[1, 0, 0x09],
+        "prise refusée : {:02x?}",
+        answer
+    );
+    slow_command(&mut steve, "/plein");
+    steve.game(47, &[2, 0, 0], Some(0xff));
+    steve.wait_for(47);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        read_swords(&mut steve),
+        "epees 0",
+        "l'épée n'a nulle part où aller"
+    );
+    // Une case libérée : l'épée restée au sol est ramassée, intacte
+    slow_command(&mut steve, "/vider 5");
+    assert_eq!(swords_become(&mut steve, "epees 1"), "epees 1 1000/3/Lame");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AUD-02 et AUD-06 (audit du 19/12) : un allay rend l'objet qu'on lui a confié tel qu'il l'a
+/// reçu (avant : réduit à son nom, un outil usé confié puis repris ressortait neuf), même
+/// après un redémarrage du serveur (avant : l'objet était perdu au rechargement).
+#[test]
+fn an_allay_gives_back_the_item_as_it_was_given() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-allay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(&dir, "epee", SWORD_PLUGIN).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    slow_command(&mut steve, "/gamemode survival");
+    slow_command(&mut steve, "/toutvider");
+    slow_command(&mut steve, "/summon allay ~1 ~ ~1");
+    // L'allay montré au joueur, et figé près de lui : ce qu'il rend tombe à sa portée
+    let find_allay = |c: &mut Client| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if let Some((13, body)) = c.poll_game(Duration::from_millis(300)) {
+                if body.windows(15).any(|w| w == b"minecraft:allay") {
+                    slow_command(c, "/figer");
+                    return body[1];
+                }
+            }
+        }
+        panic!("l'allay n'est pas montré");
+    };
+    let click = |c: &mut Client, allay: u8| {
+        let mut b = vec![0x00, 0x03, 0x00, allay, 0x00];
+        b.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+        c.game(30, &b, Some(0xff));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    let allay = find_allay(&mut steve);
+    // L'épée lui est confiée (elle quitte la main)
+    slow_command(&mut steve, "/tenir");
+    click(&mut steve, allay);
+    assert_eq!(swords_become(&mut steve, "epees 0"), "epees 0");
+    // AUD-06 : le serveur redémarre ; l'allay la garde (avant : perdue au rechargement, sa
+    // liste d'objets étant taillée pour une monture)
+    drop(steve);
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    let allay = find_allay(&mut steve);
+    // Reprise main vide : rendue telle qu'elle a été confiée
+    click(&mut steve, allay);
+    assert_eq!(swords_become(&mut steve, "epees 1"), "epees 1 1000/3/Lame");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AUD-05 (audit du 19/12) : deux objets au sol ne fusionnent que s'ils sont pareils en tout
+/// (avant : seul le numéro comptait ; une épée cassée posée près d'une épée enchantée devenait
+/// une seconde épée enchantée et neuve, et des objets qui ne s'empilent pas s'empilaient).
+#[test]
+fn different_items_on_the_ground_do_not_merge() {
+    let (dir, mut steve, stop, handle) = sword_server("ground-kinds");
+    slow_command(&mut steve, "/jeter");
+    // (le temps qu'elles tombent, se posent et puissent fusionner)
+    std::thread::sleep(Duration::from_millis(1500));
+    steve.walk_to(1.5, 1.5);
+    steve.walk_to(2.5, 2.5);
+    steve.walk_to(3.5, 3.5);
+    let seen = swords_become(&mut steve, "epees 2");
+    assert!(
+        seen.starts_with("epees 2 ") && seen.contains("1000/3/Lame") && seen.contains("1500/0/"),
+        "{}",
+        seen
+    );
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

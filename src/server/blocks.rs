@@ -783,6 +783,7 @@ impl Server {
         // Bannière : l'objet rendu garde sa couleur et ses motifs
         let mut banner_patterns = 0u64;
         let mut banner_base: Option<u16> = None;
+        let mut kept: Vec<inventory::ItemStack> = Vec::new();
         if let Some(tile) = self.world.tiles.remove((x, y, z)) {
             // (un juke-box cassé se tait)
             if tile.tile_type() == crate::block::TileType::Jukebox {
@@ -793,11 +794,13 @@ impl Server {
                     self.stop_record((x, y, z), disc.id);
                 }
             }
+            // (chaque objet rendu tel qu'il était rangé : variante, usure, enchantements, nom.
+            // Réduit à son seul numéro, un outil usé ressortait neuf et un livre enchanté vide)
             if let Some(inv) = tile.inventory() {
-                loot.extend(
+                kept.extend(
                     inv.contents()
                         .into_iter()
-                        .map(|(_, item)| (item.id, item.count)),
+                        .map(|(_, item)| inventory::ItemStack { net_id: 0, ..item }),
                 );
             }
             if tile.tile_type() == crate::block::TileType::Banner {
@@ -821,8 +824,7 @@ impl Server {
         let bed_item = bed_colour.and_then(|_| self.item_id("bed"));
         // Le butin saute du centre du bloc et retombe (ou va dans l'inventaire si le jeu refuse
         // les objets au sol)
-        for (n, (id, count)) in loot.into_iter().enumerate() {
-            let vel = self.scatter(n as u64, 0.2);
+        let made = loot.into_iter().map(|(id, count)| {
             let meta = if Some(id) == bed_item {
                 bed_colour.unwrap_or(0) as u16
             } else if Some(id) == banner_item {
@@ -835,7 +837,7 @@ impl Server {
             } else {
                 Default::default()
             };
-            let stack = inventory::ItemStack {
+            inventory::ItemStack {
                 id,
                 count,
                 net_id: 0,
@@ -843,7 +845,11 @@ impl Server {
                 damage: 0,
                 ench,
                 label: 0,
-            };
+            }
+        });
+        let stacks: Vec<inventory::ItemStack> = made.chain(kept).collect();
+        for (n, stack) in stacks.into_iter().enumerate() {
+            let vel = self.scatter(n as u64, 0.2);
             if !self.drop_stack(
                 (x as f32 + 0.5, y as f32 + 0.25, z as f32 + 0.5),
                 vel,
@@ -851,7 +857,7 @@ impl Server {
                 10,
             ) {
                 if let Some(c) = self.clients.get_mut(addr) {
-                    c.inv.add_kind(stack, count as u32);
+                    c.inv.add_kind(stack, stack.count as u32);
                 }
                 self.send_inventory(addr);
             }
